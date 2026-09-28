@@ -23,6 +23,7 @@ import {
   visibleOrders,
 } from '../order-status.js';
 import { Alert, DeskPanel, EmptyDesk, PageHead, SessionWait } from '../components/Desk.jsx';
+import StockNav from '../components/StockNav.jsx';
 
 function stamp(value) {
   if (!value) return '';
@@ -151,6 +152,7 @@ export default function Orders() {
     <div className="page desk">
       <PageHead kicker="Account" title="Orders" lede={`${ESCROW_LINE} ${NO_SHIP_GUARANTEE}`}>
         <Link className="btn ghost" to="/protection">Buyer protection</Link>
+        <Link className="btn ghost" to="/bought">Buy history</Link>
         <Link className="btn ghost" to="/sales">Sold history</Link>
         <Link className="btn ghost" to="/cart">Cart</Link>
       </PageHead>
