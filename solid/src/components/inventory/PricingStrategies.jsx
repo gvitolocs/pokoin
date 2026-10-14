@@ -74,7 +74,7 @@ function formatPknLite(value) {
 const sellerUid = () => authUid() || accountProfile()?.uid || '';
 
 /**
- * pricing strategies (market/src/components/PricingStrategies.jsx):
+ * pricing strategies:
  * any number of rules, applied to live inventory after a dry-run preview.
  */
 export default function PricingStrategies(props) {
