@@ -343,7 +343,8 @@ fn seconds(header: Option<&str>) -> Option<i64> {
 
 /// The alarm route of this host: `POST <url>`, the setting with the route path added once.
 pub fn url() -> Option<String> {
-    let base = env::get(URL_KEY)?.trim_end_matches('/');
+    let setting = env::get(URL_KEY)?;
+    let base = setting.trim_end_matches('/');
     Some(if base.ends_with(ROUTE) { base.to_string() } else { format!("{base}{ROUTE}") })
 }
 
@@ -638,7 +639,7 @@ mod tests {
         s.apply(&key, &first, Outcome::Delivered, 100);
         s.close("shop.down", msg(Kind::Over));
         s.open("shop.down", msg(Kind::Fault));
-        assert_eq!(queued_kinds(&s, "shop.down"), [], "the route has the fault already");
+        assert_eq!(queued_kinds(&s, "shop.down"), Vec::<Kind>::new(), "the route has the fault already");
         s.close("shop.down", msg(Kind::Over));
         let (key, second) = s.claim(200).into_next();
         assert_eq!(second.kind, Kind::Over);

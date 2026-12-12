@@ -468,7 +468,7 @@ fn the_other_machine_is_asked_in_one_read_only_command() {
     h.standin("ssh", "echo pokoin-ops-mounts\necho '/dev/sdb1 /mnt/standin ext4 rw 0 0'\necho pokoin-ops-klog\nmarker-kernel-9131 quiet");
     h.run(&["sentinel", "--role", "nezopt"]);
     assert_eq!(said(&h, "disk.web"), ["fault".to_string(), "over".to_string()]);
-    assert_eq!(said(&h, "checks.web-disk"), [], "an answer that came is not a dead check");
+    assert_eq!(said(&h, "checks.web-disk"), Vec::<String>::new(), "an answer that came is not a dead check");
     assert_nothing_twice(&h);
 }
 
@@ -485,7 +485,7 @@ fn a_check_that_cannot_answer_becomes_a_fault_of_its_own() {
     }
     h.run(&["sentinel", "--role", "nezopt"]);
     assert_eq!(said(&h, "checks.web-disk"), ["fault".to_string()]);
-    assert_eq!(said(&h, "disk.web"), [], "an answer that did not come says nothing about the disk");
+    assert_eq!(said(&h, "disk.web"), Vec::<String>::new(), "an answer that did not come says nothing about the disk");
     assert_said_nothing_of_the_fixture(&h);
     // The check working again ends it.
     h.ssh_healthy();
