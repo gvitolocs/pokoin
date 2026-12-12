@@ -112,7 +112,8 @@ impl Fault {
     /// only repeats a fault the route already has, so it says nothing about where the state is.
     fn owed_newest(&self) -> Option<Kind> {
         let owed = self.pending.iter().rev().find(|m| m.kind != Kind::Reminder);
-        owed.map(|m| m.kind).or_else(|| self.inflight.as_ref().map(|m| m.kind))
+        owed.map(|m| m.kind)
+            .or_else(|| self.inflight.as_ref().map(|m| m.kind))
     }
 }
 
@@ -162,7 +163,9 @@ impl Store {
     /// is enough: a fault that began and ended before anything went out still says "fault" then
     /// "over", and a fault that flaps says each end it has.
     pub fn close(&mut self, key: &str, m: Message) {
-        let Some(f) = self.faults.get_mut(key) else { return };
+        let Some(f) = self.faults.get_mut(key) else {
+            return;
+        };
         if !f.active {
             return;
         }
@@ -182,8 +185,14 @@ impl Store {
             if f.last_delivered == 0 || now - f.last_delivered < REMIND_S {
                 continue;
             }
-            let Some(open) = f.opened.clone().filter(|m| m.kind == Kind::Fault) else { continue };
-            f.pending.push(Message { kind: Kind::Reminder, title: open.title, text: open.text });
+            let Some(open) = f.opened.clone().filter(|m| m.kind == Kind::Fault) else {
+                continue;
+            };
+            f.pending.push(Message {
+                kind: Kind::Reminder,
+                title: open.title,
+                text: open.text,
+            });
         }
     }
 
@@ -228,7 +237,9 @@ impl Store {
     /// Write the answer back: done, back into the queue, or the fault reopened. A fault that
     /// is over and has nothing left owed is dropped from the file.
     pub fn apply(&mut self, key: &str, m: &Message, out: Outcome, now: i64) {
-        let Some(f) = self.faults.get_mut(key) else { return };
+        let Some(f) = self.faults.get_mut(key) else {
+            return;
+        };
         f.inflight = None;
         f.claimed_at = 0;
         match out {
@@ -314,7 +325,10 @@ pub enum Outcome {
 }
 
 fn backoff(attempts: u32) -> i64 {
-    BACKOFF_S.get(attempts as usize).copied().unwrap_or(BACKOFF_MAX_S)
+    BACKOFF_S
+        .get(attempts as usize)
+        .copied()
+        .unwrap_or(BACKOFF_MAX_S)
 }
 
 /// The whole answer table of the contract. `retry_after` is the `Retry-After` header.
@@ -345,11 +359,17 @@ fn seconds(header: Option<&str>) -> Option<i64> {
 pub fn url() -> Option<String> {
     let setting = env::get(URL_KEY)?;
     let base = setting.trim_end_matches('/');
-    Some(if base.ends_with(ROUTE) { base.to_string() } else { format!("{base}{ROUTE}") })
+    Some(if base.ends_with(ROUTE) {
+        base.to_string()
+    } else {
+        format!("{base}{ROUTE}")
+    })
 }
 
 pub fn token_path() -> PathBuf {
-    env::get(TOKEN_FILE_KEY).map(PathBuf::from).unwrap_or_else(|| env::home().join(DEFAULT_TOKEN_FILE))
+    env::get(TOKEN_FILE_KEY)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| env::home().join(DEFAULT_TOKEN_FILE))
 }
 
 /// The one line of the token file, read now. The line itself is never part of an error.
@@ -377,8 +397,13 @@ fn check_key(key: &str) -> Result<()> {
     if n == 0 || n > KEY_MAX {
         return Err(anyhow!("key of {n} characters is outside 1..={KEY_MAX}"));
     }
-    if !key.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | ':' | '-')) {
-        return Err(anyhow!("key {key} holds a character outside a-z 0-9 . _ : -"));
+    if !key
+        .chars()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | ':' | '-'))
+    {
+        return Err(anyhow!(
+            "key {key} holds a character outside a-z 0-9 . _ : -"
+        ));
     }
     Ok(())
 }
@@ -386,11 +411,15 @@ fn check_key(key: &str) -> Result<()> {
 fn check(m: &Message) -> Result<()> {
     let title = m.title.chars().count();
     if title == 0 || title > TITLE_MAX {
-        return Err(anyhow!("title of {title} characters is outside 1..={TITLE_MAX}"));
+        return Err(anyhow!(
+            "title of {title} characters is outside 1..={TITLE_MAX}"
+        ));
     }
     let text = m.text.chars().count();
     if text == 0 || text > TEXT_MAX {
-        return Err(anyhow!("text of {text} characters is outside 1..={TEXT_MAX}"));
+        return Err(anyhow!(
+            "text of {text} characters is outside 1..={TEXT_MAX}"
+        ));
     }
     if m.text.chars().any(|c| c.is_control()) {
         return Err(anyhow!("text holds a control character"));
@@ -428,7 +457,11 @@ struct Lock(File);
 
 impl Lock {
     fn acquire(dir: &Path) -> Result<Lock> {
-        let file = OpenOptions::new().create(true).append(true).mode(0o600).open(dir.join(LOCK_FILE))?;
+        let file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .open(dir.join(LOCK_FILE))?;
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
             return Err(std::io::Error::last_os_error().into());
         }
@@ -443,13 +476,21 @@ impl Drop for Lock {
 }
 
 fn read(dir: &Path) -> Store {
-    std::fs::read(dir.join(STATE_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    std::fs::read(dir.join(STATE_FILE))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
 }
 
 fn write(dir: &Path, store: &Store) -> Result<()> {
     let tmp = dir.join(format!("{STATE_FILE}.{}.tmp", std::process::id()));
     let bytes = serde_json::to_vec_pretty(store)?;
-    let file = OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(&tmp)?;
+    let file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp)?;
     file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
     (&file).write_all(&bytes)?;
     std::fs::rename(&tmp, dir.join(STATE_FILE))?;
@@ -480,7 +521,12 @@ pub fn print_pending(store: &Store) {
     for (key, f) in &store.faults {
         for m in &f.pending {
             n += 1;
-            println!("[dry-run alarm] {} {key}: {} — {}", m.kind.label(), m.title, m.text);
+            println!(
+                "[dry-run alarm] {} {key}: {} — {}",
+                m.kind.label(),
+                m.title,
+                m.text
+            );
         }
     }
     if n == 0 {
@@ -509,8 +555,14 @@ pub fn push(key: &str, m: &Message, dl: &Deadline) -> Outcome {
             return Outcome::Later;
         }
     };
-    let agent = ureq::AgentBuilder::new().timeout(dl.left().min(Duration::from_secs(CALL_LIMIT_S))).build();
-    match agent.post(&url).set("Authorization", &format!("Bearer {token}")).send_json(body) {
+    let agent = ureq::AgentBuilder::new()
+        .timeout(dl.left().min(Duration::from_secs(CALL_LIMIT_S)))
+        .build();
+    match agent
+        .post(&url)
+        .set("Authorization", &format!("Bearer {token}"))
+        .send_json(body)
+    {
         Ok(resp) => said(key, m, resp.status(), None),
         Err(ureq::Error::Status(code, resp)) => said(key, m, code, resp.header("Retry-After")),
         Err(err) => {
@@ -525,8 +577,13 @@ fn said(key: &str, m: &Message, code: u16, retry_after: Option<&str>) -> Outcome
     match out {
         Outcome::Delivered => {}
         Outcome::Dropped => eprintln!("alarm: {key} {} dropped: HTTP {code}", m.kind.label()),
-        Outcome::Reopen => eprintln!("alarm: {key} {} dropped: HTTP {code}, the fault is opened again", m.kind.label()),
-        Outcome::Later | Outcome::After(_) => eprintln!("alarm: {key} {} kept: HTTP {code}", m.kind.label()),
+        Outcome::Reopen => eprintln!(
+            "alarm: {key} {} dropped: HTTP {code}, the fault is opened again",
+            m.kind.label()
+        ),
+        Outcome::Later | Outcome::After(_) => {
+            eprintln!("alarm: {key} {} kept: HTTP {code}", m.kind.label())
+        }
     }
     out
 }
@@ -577,11 +634,18 @@ mod tests {
     use super::*;
 
     fn msg(kind: Kind) -> Message {
-        Message { kind, title: "The shop does not answer".into(), text: "Its health check failed twice.".into() }
+        Message {
+            kind,
+            title: "The shop does not answer".into(),
+            text: "Its health check failed twice.".into(),
+        }
     }
 
     fn store_with(key: &str, f: Fault) -> Store {
-        Store { faults: BTreeMap::from([(key.to_string(), f)]), ..Store::default() }
+        Store {
+            faults: BTreeMap::from([(key.to_string(), f)]),
+            ..Store::default()
+        }
     }
 
     fn queued_kinds(store: &Store, key: &str) -> Vec<Kind> {
@@ -596,7 +660,11 @@ mod tests {
         assert_eq!(s.faults["shop.down"].pending.len(), 1);
         s.close("shop.down", msg(Kind::Over));
         s.close("shop.down", msg(Kind::Over));
-        let kinds: Vec<Kind> = s.faults["shop.down"].pending.iter().map(|m| m.kind).collect();
+        let kinds: Vec<Kind> = s.faults["shop.down"]
+            .pending
+            .iter()
+            .map(|m| m.kind)
+            .collect();
         assert_eq!(kinds, vec![Kind::Fault, Kind::Over]);
         assert!(!s.faults["shop.down"].active);
     }
@@ -623,7 +691,11 @@ mod tests {
         s.open("shop.down", msg(Kind::Fault));
         s.close("shop.down", msg(Kind::Over));
         s.open("shop.down", msg(Kind::Fault));
-        assert_eq!(queued_kinds(&s, "shop.down"), [Kind::Fault], "the end was undone");
+        assert_eq!(
+            queued_kinds(&s, "shop.down"),
+            [Kind::Fault],
+            "the end was undone"
+        );
         assert!(s.faults["shop.down"].active);
         s.close("shop.down", msg(Kind::Over));
         assert_eq!(queued_kinds(&s, "shop.down"), [Kind::Fault, Kind::Over]);
@@ -639,7 +711,11 @@ mod tests {
         s.apply(&key, &first, Outcome::Delivered, 100);
         s.close("shop.down", msg(Kind::Over));
         s.open("shop.down", msg(Kind::Fault));
-        assert_eq!(queued_kinds(&s, "shop.down"), Vec::<Kind>::new(), "the route has the fault already");
+        assert_eq!(
+            queued_kinds(&s, "shop.down"),
+            Vec::<Kind>::new(),
+            "the route has the fault already"
+        );
         s.close("shop.down", msg(Kind::Over));
         let (key, second) = s.claim(200).into_next();
         assert_eq!(second.kind, Kind::Over);
@@ -653,7 +729,11 @@ mod tests {
         for n in 0..20 {
             s.open("disk.main", msg(Kind::Fault));
             s.close("disk.main", msg(Kind::Over));
-            assert_eq!(queued_kinds(&s, "disk.main"), [Kind::Fault, Kind::Over], "flap {n}");
+            assert_eq!(
+                queued_kinds(&s, "disk.main"),
+                [Kind::Fault, Kind::Over],
+                "flap {n}"
+            );
         }
         // The same flapping with every message delivered: each flap is announced, nothing is left
         // behind and no minute is asked for more than the two calls of one flap.
@@ -674,8 +754,16 @@ mod tests {
 
     #[test]
     fn reminders_come_four_hours_after_a_delivery_only() {
-        let mut f = Fault { active: true, opened: Some(msg(Kind::Fault)), last_delivered: 1_000, ..Fault::default() };
-        let mut s = Store { faults: BTreeMap::from([("shop.down".to_string(), f.clone())]), ..Store::default() };
+        let mut f = Fault {
+            active: true,
+            opened: Some(msg(Kind::Fault)),
+            last_delivered: 1_000,
+            ..Fault::default()
+        };
+        let mut s = Store {
+            faults: BTreeMap::from([("shop.down".to_string(), f.clone())]),
+            ..Store::default()
+        };
         s.reminders(1_000 + REMIND_S - 1);
         assert!(s.faults["shop.down"].pending.is_empty());
         s.reminders(1_000 + REMIND_S);
@@ -705,7 +793,11 @@ mod tests {
         assert_eq!(s.faults[&key].inflight.as_ref().unwrap().kind, Kind::Fault);
         assert_eq!(s.claim(500 + CLAIM_S), Claimed::Nothing);
         s.recover(500 + CLAIM_S);
-        let back = s.faults[&key].pending.iter().map(|m| m.kind).collect::<Vec<_>>();
+        let back = s.faults[&key]
+            .pending
+            .iter()
+            .map(|m| m.kind)
+            .collect::<Vec<_>>();
         assert_eq!(back, vec![Kind::Fault, Kind::Over]);
         assert!(s.faults[&key].inflight.is_none());
     }
@@ -723,7 +815,11 @@ mod tests {
         assert_eq!(s.faults[&key].next_try, 103);
         let (key, m) = s.claim(103).into_next();
         s.apply(&key, &m, Outcome::After(60), 103);
-        assert_eq!(s.faults[&key].pending.len(), 1, "a retry is the same one message, not a copy");
+        assert_eq!(
+            s.faults[&key].pending.len(),
+            1,
+            "a retry is the same one message, not a copy"
+        );
         let (key, m) = s.claim(163).into_next();
         s.apply(&key, &m, Outcome::Delivered, 163);
         assert_eq!(s.faults[&key].last_delivered, 163);
@@ -752,7 +848,10 @@ mod tests {
         assert_eq!(answer(429, Kind::Fault, Some("7")), Outcome::After(7));
         assert_eq!(answer(429, Kind::Fault, Some("soon")), Outcome::Later);
         assert_eq!(answer(429, Kind::Fault, Some("-4")), Outcome::Later);
-        assert_eq!(answer(429, Kind::Fault, Some("999999")), Outcome::After(3600));
+        assert_eq!(
+            answer(429, Kind::Fault, Some("999999")),
+            Outcome::After(3600)
+        );
         assert_eq!(answer(502, Kind::Fault, None), Outcome::Later);
         assert_eq!(answer(503, Kind::Test, None), Outcome::Later);
     }
@@ -816,24 +915,86 @@ mod tests {
         assert!(body("Bad Key", &msg(Kind::Fault)).is_err());
         assert!(body("", &msg(Kind::Fault)).is_err());
         assert!(body(&"k".repeat(121), &msg(Kind::Fault)).is_err());
-        assert!(body("shop.down", &Message { kind: Kind::Fault, title: String::new(), text: "t".into() }).is_err());
-        assert!(body("shop.down", &Message { kind: Kind::Fault, title: "t".into(), text: String::new() }).is_err());
+        assert!(body(
+            "shop.down",
+            &Message {
+                kind: Kind::Fault,
+                title: String::new(),
+                text: "t".into()
+            }
+        )
+        .is_err());
+        assert!(body(
+            "shop.down",
+            &Message {
+                kind: Kind::Fault,
+                title: "t".into(),
+                text: String::new()
+            }
+        )
+        .is_err());
         let long = "é".repeat(121);
-        assert!(body("shop.down", &Message { kind: Kind::Fault, title: long.clone(), text: "t".into() }).is_err());
-        assert!(body("shop.down", &Message { kind: Kind::Fault, title: "t".into(), text: "é".repeat(1001) }).is_err());
-        assert!(body("shop.down", &Message { kind: Kind::Fault, title: "t".into(), text: "two\nlines".into() }).is_err());
-        assert!(body("shop.down", &Message { kind: Kind::Fault, title: "t".into(), text: "!shout".into() }).is_err());
+        assert!(body(
+            "shop.down",
+            &Message {
+                kind: Kind::Fault,
+                title: long.clone(),
+                text: "t".into()
+            }
+        )
+        .is_err());
+        assert!(body(
+            "shop.down",
+            &Message {
+                kind: Kind::Fault,
+                title: "t".into(),
+                text: "é".repeat(1001)
+            }
+        )
+        .is_err());
+        assert!(body(
+            "shop.down",
+            &Message {
+                kind: Kind::Fault,
+                title: "t".into(),
+                text: "two\nlines".into()
+            }
+        )
+        .is_err());
+        assert!(body(
+            "shop.down",
+            &Message {
+                kind: Kind::Fault,
+                title: "t".into(),
+                text: "!shout".into()
+            }
+        )
+        .is_err());
         assert!(body("shop.down", &msg(Kind::Test)).is_ok());
     }
 
     #[test]
     fn the_state_file_is_private_and_replaced_whole() {
         let dir = tempfile::tempdir().unwrap();
-        let store = store_with("shop.down", Fault { active: true, opened: Some(msg(Kind::Fault)), ..Fault::default() });
+        let store = store_with(
+            "shop.down",
+            Fault {
+                active: true,
+                opened: Some(msg(Kind::Fault)),
+                ..Fault::default()
+            },
+        );
         assert_eq!(read(dir.path()).faults.len(), 0);
         write(dir.path(), &store).unwrap();
         assert_eq!(read(dir.path()), store);
-        assert_eq!(std::fs::metadata(dir.path().join(STATE_FILE)).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            std::fs::metadata(dir.path().join(STATE_FILE))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
         std::fs::write(dir.path().join(STATE_FILE), "not json").unwrap();
         assert_eq!(read(dir.path()), Store::default());

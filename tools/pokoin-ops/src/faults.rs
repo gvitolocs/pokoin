@@ -141,7 +141,8 @@ const SAY_CHECKS_WEB_DISK: Say = Say {
 };
 
 const TEST_TITLE: &str = "Test alarm from the operations checks";
-const TEST_TEXT: &str = "This is the fixed text of the alarm test command. It says nothing about a real \
+const TEST_TEXT: &str =
+    "This is the fixed text of the alarm test command. It says nothing about a real \
                          fault: it only shows that the route, the token and the queue work.";
 
 /// What a disk probe could learn. `Unknown` is a probe that could not run: never good news.
@@ -165,8 +166,16 @@ const WEB_PROBE: &str = "echo pokoin-ops-mounts; cat /proc/self/mounts; echo pok
                         test -n \"$(journalctl -k -n1 -o cat)\" || echo pokoin-ops-klog-no";
 
 fn message(say: &Say, kind: alarm::Kind) -> alarm::Message {
-    let (title, text) = if kind == alarm::Kind::Over { (say.back, say.back_text) } else { (say.open, say.open_text) };
-    alarm::Message { kind, title: title.to_string(), text: text.to_string() }
+    let (title, text) = if kind == alarm::Kind::Over {
+        (say.back, say.back_text)
+    } else {
+        (say.open, say.open_text)
+    };
+    alarm::Message {
+        kind,
+        title: title.to_string(),
+        text: text.to_string(),
+    }
 }
 
 /// Start a fault once, end it once. `may_open` holds a start (the grace after a boot), never an
@@ -200,7 +209,15 @@ fn streak(s: &mut alarm::Store, key: &str, seen: bool, after: u32, say: &Say, ma
 /// The other program's stamp: a fault once it is older than the allowed age. A stamp that is
 /// missing is counted from the first run that found it missing, not from the last one that
 /// wrote it.
-fn stale_stamp(s: &mut alarm::Store, key: &str, stamp: Option<i64>, age: i64, now: i64, say: &Say, may_open: bool) {
+fn stale_stamp(
+    s: &mut alarm::Store,
+    key: &str,
+    stamp: Option<i64>,
+    age: i64,
+    now: i64,
+    say: &Say,
+    may_open: bool,
+) {
     let mut c = s.counters.get(key).copied().unwrap_or_default();
     let stale = match stamp {
         Some(at) => {
@@ -229,7 +246,10 @@ fn read_only_mounts(table: &str) -> Vec<String> {
             continue;
         }
         let (dev, mount, fstype, opts) = (c[0], c[1].replace("\\040", " "), c[2], c[3]);
-        if !dev.starts_with("/dev/") || dev.starts_with("/dev/loop") || !DISK_FSTYPES.contains(&fstype) {
+        if !dev.starts_with("/dev/")
+            || dev.starts_with("/dev/loop")
+            || !DISK_FSTYPES.contains(&fstype)
+        {
             continue;
         }
         if SKIP_MOUNTS.iter().any(|skip| under(&mount, skip)) {
@@ -244,16 +264,24 @@ fn read_only_mounts(table: &str) -> Vec<String> {
 
 /// `mount` is `dir` itself or something below it: `/snapshot` is not under `/snap`.
 fn under(mount: &str, dir: &str) -> bool {
-    mount == dir || mount.strip_prefix(dir).is_some_and(|rest| rest.starts_with('/'))
+    mount == dir
+        || mount
+            .strip_prefix(dir)
+            .is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// A kernel log that names a disk or a file-system error. The kernel's own case is not ours, so
 /// every needle is matched lower-cased.
 fn klog_damage(log: &str) -> bool {
-    const NEEDLES: [&str; 3] = ["i/o error", "ext4-fs error", "remounting filesystem read-only"];
+    const NEEDLES: [&str; 3] = [
+        "i/o error",
+        "ext4-fs error",
+        "remounting filesystem read-only",
+    ];
     log.lines().any(|line| {
         let low = line.to_lowercase();
-        NEEDLES.iter().any(|n| low.contains(n)) || (low.contains("xfs") && (low.contains("corruption") || low.contains("shut down")))
+        NEEDLES.iter().any(|n| low.contains(n))
+            || (low.contains("xfs") && (low.contains("corruption") || low.contains("shut down")))
     })
 }
 
@@ -290,7 +318,12 @@ fn disk_state(mounts: &str, klog: &str) -> Disk {
 
 /// Seconds since this machine booted; `None` when the kernel's counter is not there.
 fn uptime_s() -> Option<f64> {
-    std::fs::read_to_string(UPTIME_PATH).ok()?.split_whitespace().next()?.parse().ok()
+    std::fs::read_to_string(UPTIME_PATH)
+        .ok()?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
 }
 
 /// Right after a boot the other program has not had its timer yet, so no `checks.` fault starts
@@ -307,11 +340,16 @@ fn write_stamp(name: &str) -> Result<()> {
     let dir = env::state_dir();
     std::fs::create_dir_all(&dir).with_context(|| format!("{}", dir.display()))?;
     let path = dir.join(name);
-    std::fs::write(&path, format!("{}\n", chrono::Utc::now().timestamp())).with_context(|| format!("{}", path.display()))
+    std::fs::write(&path, format!("{}\n", chrono::Utc::now().timestamp()))
+        .with_context(|| format!("{}", path.display()))
 }
 
 fn read_stamp(name: &str) -> Option<i64> {
-    std::fs::read_to_string(env::state_dir().join(name)).ok()?.trim().parse().ok()
+    std::fs::read_to_string(env::state_dir().join(name))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
 }
 
 /// `sys::output` with a hard total limit, for a command that crosses the network. Its pipes are
@@ -324,8 +362,14 @@ fn capped(program: &str, args: &[&str], limit: Duration) -> Result<String> {
         .stderr(Stdio::piped())
         .spawn()
         .with_context(|| format!("spawn {program}"))?;
-    let mut out = child.stdout.take().ok_or_else(|| anyhow!("{program} has no stdout pipe"))?;
-    let mut err = child.stderr.take().ok_or_else(|| anyhow!("{program} has no stderr pipe"))?;
+    let mut out = child
+        .stdout
+        .take()
+        .ok_or_else(|| anyhow!("{program} has no stdout pipe"))?;
+    let mut err = child
+        .stderr
+        .take()
+        .ok_or_else(|| anyhow!("{program} has no stderr pipe"))?;
     nonblocking(out.as_raw_fd()).context("stdout")?;
     nonblocking(err.as_raw_fd()).context("stderr")?;
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
@@ -347,7 +391,10 @@ fn capped(program: &str, args: &[&str], limit: Duration) -> Result<String> {
     drain(&mut err, &mut stderr)?;
     if !status.success() {
         let tail = String::from_utf8_lossy(&stderr);
-        bail!("{program} exited {status}: {}", secretary::clip(tail.trim(), 200));
+        bail!(
+            "{program} exited {status}: {}",
+            secretary::clip(tail.trim(), 200)
+        );
     }
     Ok(String::from_utf8_lossy(&stdout).into_owned())
 }
@@ -370,7 +417,14 @@ fn drain<R: Read>(pipe: &mut R, into: &mut Vec<u8>) -> Result<()> {
         match pipe.read(&mut buf) {
             Ok(0) => return Ok(()),
             Ok(n) => into.extend_from_slice(&buf[..n]),
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted) => return Ok(()),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+                ) =>
+            {
+                return Ok(())
+            }
             Err(e) => return Err(e.into()),
         }
     }
@@ -379,13 +433,17 @@ fn drain<R: Read>(pipe: &mut R, into: &mut Vec<u8>) -> Result<()> {
 /// The shop's public health check: HTTP 2xx with `ok` true, and nothing less is good.
 fn shop_answers() -> bool {
     let url = env::get_or(HEALTH_URL_KEY, HEALTH_URL_DEFAULT);
-    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(SHOP_LIMIT_S)).build();
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(SHOP_LIMIT_S))
+        .build();
     match agent.get(&url).call() {
         Ok(resp) => {
             let code = resp.status();
             // A body that is not JSON, or that does not answer the check, is not good news.
             let body = resp.into_json::<serde_json::Value>().ok();
-            let ok = body.as_ref().and_then(|v| v.get("ok").and_then(serde_json::Value::as_bool));
+            let ok = body
+                .as_ref()
+                .and_then(|v| v.get("ok").and_then(serde_json::Value::as_bool));
             matches!(code, 200..=299) && ok == Some(true)
         }
         Err(ureq::Error::Status(code, _)) => {
@@ -412,7 +470,10 @@ fn main_disk(dl: &alarm::Deadline) -> Disk {
         Ok(klog) => disk_state(&mounts, &klog),
         Err(err) => {
             // A mount table that can be read while the kernel log cannot is not a clean answer.
-            eprintln!("alarm: {KEY_DISK_MAIN}: kernel log: {}", secretary::clip(&format!("{err:#}"), 200));
+            eprintln!(
+                "alarm: {KEY_DISK_MAIN}: kernel log: {}",
+                secretary::clip(&format!("{err:#}"), 200)
+            );
             Disk::Unknown
         }
     }
@@ -427,7 +488,14 @@ fn web_disk(dl: &alarm::Deadline) -> Disk {
         eprintln!("alarm: {KEY_CHECKS_WEB_DISK}: out of time to ask");
         return Disk::Unknown;
     }
-    let args = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", dest.as_str(), WEB_PROBE];
+    let args = [
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ConnectTimeout=5",
+        dest.as_str(),
+        WEB_PROBE,
+    ];
     match capped("ssh", &args, Duration::from_secs(WEB_LIMIT_S)) {
         Ok(text) => web_answer(&text),
         Err(err) => {
@@ -495,10 +563,32 @@ fn apply_sentinel(s: &mut alarm::Store, seen: &Seen, now: i64) {
     disk(s, KEY_DISK_MAIN, seen.main, &SAY_DISK_MAIN);
     if let Some(web) = seen.web {
         disk(s, KEY_DISK_WEB, web, &SAY_DISK_WEB);
-        streak(s, KEY_CHECKS_WEB_DISK, web == Disk::Unknown, PROBE_RUNS, &SAY_CHECKS_WEB_DISK, seen.may_open);
+        streak(
+            s,
+            KEY_CHECKS_WEB_DISK,
+            web == Disk::Unknown,
+            PROBE_RUNS,
+            &SAY_CHECKS_WEB_DISK,
+            seen.may_open,
+        );
     }
-    streak(s, KEY_CHECKS_MAIN_DISK, seen.main == Disk::Unknown, PROBE_RUNS, &SAY_CHECKS_MAIN_DISK, seen.may_open);
-    stale_stamp(s, KEY_CHECKS_PI_HEALTH, seen.peer_stamp, seen.age, now, &SAY_CHECKS_PI_HEALTH, seen.may_open);
+    streak(
+        s,
+        KEY_CHECKS_MAIN_DISK,
+        seen.main == Disk::Unknown,
+        PROBE_RUNS,
+        &SAY_CHECKS_MAIN_DISK,
+        seen.may_open,
+    );
+    stale_stamp(
+        s,
+        KEY_CHECKS_PI_HEALTH,
+        seen.peer_stamp,
+        seen.age,
+        now,
+        &SAY_CHECKS_PI_HEALTH,
+        seen.may_open,
+    );
 }
 
 /// The alarms of the shop and of the two machines, from what `pi-health` just saw.
@@ -509,7 +599,15 @@ fn apply_pi_health(s: &mut alarm::Store, seen: &Watched, now: i64) {
     if !seen.held {
         set(s, KEY_MACHINES, seen.web_down, &SAY_MACHINES, true);
     }
-    stale_stamp(s, KEY_CHECKS_SENTINEL, seen.peer_stamp, seen.age, now, &SAY_CHECKS_SENTINEL, seen.may_open);
+    stale_stamp(
+        s,
+        KEY_CHECKS_SENTINEL,
+        seen.peer_stamp,
+        seen.age,
+        now,
+        &SAY_CHECKS_SENTINEL,
+        seen.may_open,
+    );
 }
 
 /// The alarm phase of `sentinel --role nezopt`. Nothing happens for the `pi` role: it is the
@@ -563,9 +661,15 @@ pub fn pi_health_phase() {
 pub fn alarm_test() -> Result<()> {
     if alarm::dry() {
         println!("[dry-run alarm] test {TEST_KEY}: {TEST_TITLE} — {TEST_TEXT}");
-        return Err(anyhow!("POKOIN_OPS_DRY_RUN is set, so alarm-test sent nothing"));
+        return Err(anyhow!(
+            "POKOIN_OPS_DRY_RUN is set, so alarm-test sent nothing"
+        ));
     }
-    let m = alarm::Message { kind: alarm::Kind::Test, title: TEST_TITLE.to_string(), text: TEST_TEXT.to_string() };
+    let m = alarm::Message {
+        kind: alarm::Kind::Test,
+        title: TEST_TITLE.to_string(),
+        text: TEST_TEXT.to_string(),
+    };
     let dl = alarm::Deadline::start();
     match alarm::push(TEST_KEY, &m, &dl) {
         alarm::Outcome::Delivered => Ok(()),
@@ -580,12 +684,25 @@ mod tests {
 
     /// A machine with plenty of free time for its checks, seen by the sentinel.
     fn seen(main: Disk, web: Option<Disk>, stamp: Option<i64>) -> Seen {
-        Seen { main, web, peer_stamp: stamp, age: i64::MAX, may_open: true }
+        Seen {
+            main,
+            web,
+            peer_stamp: stamp,
+            age: i64::MAX,
+            may_open: true,
+        }
     }
 
     /// The same for `pi-health`, with the shop asked and no window held.
     fn watched(shop: Option<bool>, web_down: bool) -> Watched {
-        Watched { shop, web_down, held: false, peer_stamp: Some(0), age: i64::MAX, may_open: true }
+        Watched {
+            shop,
+            web_down,
+            held: false,
+            peer_stamp: Some(0),
+            age: i64::MAX,
+            may_open: true,
+        }
     }
 
     /// Everything one run took out of the queue and got delivered, oldest key first.
@@ -608,8 +725,14 @@ mod tests {
                      /dev/loop7 /snap/firefox/4000 squashfs ro,nodev 0 0\n\
                      overlayfs /var/lib/docker/overlay2/x overlay ro 0 0\n";
         assert!(read_only_mounts(table).is_empty());
-        assert_eq!(read_only_mounts(&table.replace("/data ext4 rw", "/data ext4 ro,relatime")), ["/data"]);
-        assert_eq!(read_only_mounts(&table.replace("/data ext4 rw", "/data ext4 rw,emergency_ro")), ["/data"]);
+        assert_eq!(
+            read_only_mounts(&table.replace("/data ext4 rw", "/data ext4 ro,relatime")),
+            ["/data"]
+        );
+        assert_eq!(
+            read_only_mounts(&table.replace("/data ext4 rw", "/data ext4 rw,emergency_ro")),
+            ["/data"]
+        );
         // Squashfs, loop devices and snaps are read-only by design; so is a mount that is not a
         // disk at all. None of them wakes anyone.
         assert!(read_only_mounts("/dev/loop3 /mnt/x ext4 ro 0 0\n").is_empty());
@@ -617,23 +740,45 @@ mod tests {
         assert!(read_only_mounts("/dev/sda1 /var/snap/keep/1 ext4 ro 0 0\n").is_empty());
         assert!(read_only_mounts("/dev/sda1 /mnt/x squashfs ro 0 0\n").is_empty());
         assert!(read_only_mounts("tmpfs /run tmpfs ro 0 0\n").is_empty());
-        assert_eq!(read_only_mounts("/dev/sda1 /snapshot ext4 ro 0 0\n"), ["/snapshot"]);
-        assert_eq!(read_only_mounts("/dev/sda1 /mnt/my\\040disk ext4 ro 0 0\n"), ["/mnt/my disk"]);
+        assert_eq!(
+            read_only_mounts("/dev/sda1 /snapshot ext4 ro 0 0\n"),
+            ["/snapshot"]
+        );
+        assert_eq!(
+            read_only_mounts("/dev/sda1 /mnt/my\\040disk ext4 ro 0 0\n"),
+            ["/mnt/my disk"]
+        );
         assert!(read_only_mounts("short line\n/dev/sda1 /x ext4\n").is_empty());
     }
 
     #[test]
     fn the_kernel_log_words_that_name_a_disk() {
-        assert!(klog_damage("blk_update_request: I/O error, dev sda, sector 1234"));
+        assert!(klog_damage(
+            "blk_update_request: I/O error, dev sda, sector 1234"
+        ));
         assert!(klog_damage("Buffer I/O error on dev sdb1, logical block 0"));
-        assert!(klog_damage("EXT4-fs error (device dm-0): ext4_find_entry: inode #2"));
-        assert!(klog_damage("EXT4-fs (dm-0): Remounting filesystem read-only"));
-        assert!(klog_damage("XFS (sdb1): Corruption detected. Unmount and run xfs_repair"));
-        assert!(klog_damage("XFS (sdb1): Metadata I/O Error (0x1) detected; filesystem has been shut down"));
-        assert!(!klog_damage("systemd-journald[312]: Received client request to flush runtime journal."));
+        assert!(klog_damage(
+            "EXT4-fs error (device dm-0): ext4_find_entry: inode #2"
+        ));
+        assert!(klog_damage(
+            "EXT4-fs (dm-0): Remounting filesystem read-only"
+        ));
+        assert!(klog_damage(
+            "XFS (sdb1): Corruption detected. Unmount and run xfs_repair"
+        ));
+        assert!(klog_damage(
+            "XFS (sdb1): Metadata I/O Error (0x1) detected; filesystem has been shut down"
+        ));
+        assert!(!klog_damage(
+            "systemd-journald[312]: Received client request to flush runtime journal."
+        ));
         // XFS alone, or a shutdown alone, is not what the fault is about.
-        assert!(!klog_damage("kernel: xfs_repair was never run on /dev/sdb1"));
-        assert!(!klog_damage("kernel: the queue of /dev/sda was shut down cleanly"));
+        assert!(!klog_damage(
+            "kernel: xfs_repair was never run on /dev/sdb1"
+        ));
+        assert!(!klog_damage(
+            "kernel: the queue of /dev/sda was shut down cleanly"
+        ));
         assert!(!klog_damage(""));
     }
 
@@ -642,12 +787,28 @@ mod tests {
         let table = "/dev/mapper/vg-root / ext4 rw 0 0\n/dev/sda2 /data ext4 rw 0 0\n";
         let quiet = format!("{MOUNT_MARK}\n{table}{KLOG_MARK}\nkernel is quiet\n");
         assert_eq!(web_answer(&quiet), Disk::Healthy);
-        assert_eq!(web_answer(&format!("{MOUNT_MARK}\n{table}{KLOG_MARK}\nEXT4-fs error (device sda2)\n")), Disk::Damaged);
-        assert_eq!(web_answer(&format!("{MOUNT_MARK}\n/dev/sda2 /data ext4 ro 0 0\n{KLOG_MARK}\n")), Disk::Damaged);
+        assert_eq!(
+            web_answer(&format!(
+                "{MOUNT_MARK}\n{table}{KLOG_MARK}\nEXT4-fs error (device sda2)\n"
+            )),
+            Disk::Damaged
+        );
+        assert_eq!(
+            web_answer(&format!(
+                "{MOUNT_MARK}\n/dev/sda2 /data ext4 ro 0 0\n{KLOG_MARK}\n"
+            )),
+            Disk::Damaged
+        );
         // The mount table came and the kernel log did not, and an answer that lost a marker.
-        assert_eq!(web_answer(&format!("{MOUNT_MARK}\n{table}{KLOG_MARK}\n{KLOG_NONE}\n")), Disk::Unknown);
+        assert_eq!(
+            web_answer(&format!("{MOUNT_MARK}\n{table}{KLOG_MARK}\n{KLOG_NONE}\n")),
+            Disk::Unknown
+        );
         assert_eq!(web_answer(&format!("{MOUNT_MARK}\n{table}")), Disk::Unknown);
-        assert_eq!(web_answer("ssh: Permission denied (publickey)"), Disk::Unknown);
+        assert_eq!(
+            web_answer("ssh: Permission denied (publickey)"),
+            Disk::Unknown
+        );
         assert_eq!(web_answer(""), Disk::Unknown);
     }
 
@@ -682,9 +843,15 @@ mod tests {
         assert_eq!((key.as_str(), m.kind), (KEY_MACHINES, Kind::Fault));
         s.apply(&key, &m, alarm::Outcome::Delivered, 1_060);
         apply_pi_health(&mut s, &watched(Some(true), false), 3_000);
-        assert_eq!(drained(&mut s, 3_000), [(KEY_MACHINES.to_string(), Kind::Over)]);
+        assert_eq!(
+            drained(&mut s, 3_000),
+            [(KEY_MACHINES.to_string(), Kind::Over)]
+        );
         // A declared window holds the alarm an outage would cause, and mutes nothing else.
-        let window = Watched { held: true, ..watched(Some(false), true) };
+        let window = Watched {
+            held: true,
+            ..watched(Some(false), true)
+        };
         let mut once = alarm::Store::default();
         for n in 0..SHOP_BAD_RUNS {
             apply_pi_health(&mut once, &window, 5_000 + 60 * i64::from(n));
@@ -699,12 +866,23 @@ mod tests {
         apply_sentinel(&mut s, &seen(Disk::Damaged, None, Some(0)), 1_000);
         apply_sentinel(&mut s, &seen(Disk::Damaged, None, Some(0)), 1_300);
         assert_eq!(s.faults[KEY_DISK_MAIN].pending.len(), 1);
-        assert_eq!(s.faults[KEY_DISK_MAIN].opened.as_ref().unwrap().kind, Kind::Fault);
+        assert_eq!(
+            s.faults[KEY_DISK_MAIN].opened.as_ref().unwrap().kind,
+            Kind::Fault
+        );
         // Not asked this run: the web server keeps the state it has.
         assert!(!s.faults.contains_key(KEY_DISK_WEB));
-        apply_sentinel(&mut s, &seen(Disk::Damaged, Some(Disk::Damaged), Some(0)), 1_600);
+        apply_sentinel(
+            &mut s,
+            &seen(Disk::Damaged, Some(Disk::Damaged), Some(0)),
+            1_600,
+        );
         assert_eq!(s.faults[KEY_DISK_WEB].pending.len(), 1);
-        apply_sentinel(&mut s, &seen(Disk::Healthy, Some(Disk::Healthy), Some(0)), 1_900);
+        apply_sentinel(
+            &mut s,
+            &seen(Disk::Healthy, Some(Disk::Healthy), Some(0)),
+            1_900,
+        );
         assert_eq!(
             drained(&mut s, 1_900),
             [
@@ -727,8 +905,16 @@ mod tests {
         }
         apply_sentinel(&mut s, &broken, 1_600);
         assert_eq!(s.queued(), 2);
-        apply_sentinel(&mut s, &seen(Disk::Healthy, Some(Disk::Healthy), Some(0)), 1_900);
-        let mut ended: Vec<String> = drained(&mut s, 1_900).into_iter().filter(|(_, k)| *k == Kind::Over).map(|(key, _)| key).collect();
+        apply_sentinel(
+            &mut s,
+            &seen(Disk::Healthy, Some(Disk::Healthy), Some(0)),
+            1_900,
+        );
+        let mut ended: Vec<String> = drained(&mut s, 1_900)
+            .into_iter()
+            .filter(|(_, k)| *k == Kind::Over)
+            .map(|(key, _)| key)
+            .collect();
         ended.sort();
         assert_eq!(ended, [KEY_CHECKS_MAIN_DISK, KEY_CHECKS_WEB_DISK]);
         // The counters of the two checks are gone with their records.
@@ -737,7 +923,13 @@ mod tests {
 
     #[test]
     fn a_stale_or_missing_stamp_starts_the_other_programs_fault() {
-        let at = |stamp| Seen { main: Disk::Healthy, web: None, peer_stamp: stamp, age: 600, may_open: true };
+        let at = |stamp| Seen {
+            main: Disk::Healthy,
+            web: None,
+            peer_stamp: stamp,
+            age: 600,
+            may_open: true,
+        };
         let mut s = alarm::Store::default();
         apply_sentinel(&mut s, &at(Some(1_000)), 1_601);
         assert_eq!(s.claim(1_601).into_next().0, KEY_CHECKS_PI_HEALTH);
@@ -752,19 +944,31 @@ mod tests {
         apply_sentinel(&mut fresh, &at(Some(2_900)), 3_000);
         assert_eq!(
             drained(&mut fresh, 3_000),
-            [(KEY_CHECKS_PI_HEALTH.to_string(), Kind::Fault), (KEY_CHECKS_PI_HEALTH.to_string(), Kind::Over)]
+            [
+                (KEY_CHECKS_PI_HEALTH.to_string(), Kind::Fault),
+                (KEY_CHECKS_PI_HEALTH.to_string(), Kind::Over)
+            ]
         );
     }
 
     #[test]
     fn no_checks_fault_opens_in_the_first_minutes_after_a_boot() {
-        let early = Seen { main: Disk::Unknown, web: None, peer_stamp: None, age: 600, may_open: false };
+        let early = Seen {
+            main: Disk::Unknown,
+            web: None,
+            peer_stamp: None,
+            age: 600,
+            may_open: false,
+        };
         let mut s = alarm::Store::default();
         for n in 1..=4 {
             apply_sentinel(&mut s, &early, 100 * n);
         }
         assert!(s.faults.is_empty(), "a young machine is not a broken one");
-        let late = Seen { may_open: true, ..early };
+        let late = Seen {
+            may_open: true,
+            ..early
+        };
         apply_sentinel(&mut s, &late, 1_000);
         assert_eq!(s.queued(), 2);
         assert!(past_grace(600.0, 600));
@@ -773,7 +977,12 @@ mod tests {
 
     #[test]
     fn every_alarm_stays_within_the_limits_of_the_route() {
-        let say_test = Say { open: TEST_TITLE, open_text: TEST_TEXT, back: TEST_TITLE, back_text: TEST_TEXT };
+        let say_test = Say {
+            open: TEST_TITLE,
+            open_text: TEST_TEXT,
+            back: TEST_TITLE,
+            back_text: TEST_TEXT,
+        };
         let all = [
             (KEY_SHOP, &SAY_SHOP),
             (KEY_MACHINES, &SAY_MACHINES),
@@ -789,12 +998,18 @@ mod tests {
         for (key, say) in all {
             for kind in [Kind::Fault, Kind::Over] {
                 // The same limits `alarm::body` enforces before it sends anything.
-                assert!(alarm::body(key, &message(say, kind)).is_ok(), "{key} {kind:?}");
+                assert!(
+                    alarm::body(key, &message(say, kind)).is_ok(),
+                    "{key} {kind:?}"
+                );
             }
             for text in [say.open, say.open_text, say.back, say.back_text] {
                 // The wording of an error log says "I/O": that slash is a word, not a mount path.
                 let bare = text.replace("I/O", "");
-                assert!(!text.contains("nezopt") && !text.contains("pokoin") && !bare.contains('/'), "{text}");
+                assert!(
+                    !text.contains("nezopt") && !text.contains("pokoin") && !bare.contains('/'),
+                    "{text}"
+                );
             }
         }
     }
@@ -802,9 +1017,14 @@ mod tests {
     #[test]
     fn the_web_probe_command_reads_and_writes_nothing() {
         assert!(WEB_PROBE.starts_with("echo pokoin-ops-mounts; cat /proc/self/mounts"));
-        assert!(!WEB_PROBE.contains("sudo") && !WEB_PROBE.contains('>') && !WEB_PROBE.contains("mount -"));
+        assert!(
+            !WEB_PROBE.contains("sudo")
+                && !WEB_PROBE.contains('>')
+                && !WEB_PROBE.contains("mount -")
+        );
         assert!(WEB_PROBE.contains("journalctl -k --since=-15min --no-pager -o cat"));
         // A journal this user cannot read answers with success and no line: that is no answer.
-        assert!(WEB_PROBE.contains("test -n \"$(journalctl -k -n1 -o cat)\" || echo pokoin-ops-klog-no"));
+        assert!(WEB_PROBE
+            .contains("test -n \"$(journalctl -k -n1 -o cat)\" || echo pokoin-ops-klog-no"));
     }
 }
