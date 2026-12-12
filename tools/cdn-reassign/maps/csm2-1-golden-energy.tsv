@@ -1,0 +1,59 @@
+# CSM2.1 Golden Energy (chinese print): the picture stored for card n shows card
+# n-1, from card 002 on. One line per card, to_id TAB from_id TAB new_stem: card
+# to_id takes the bytes of card from_id, and gets them a second time under the
+# new names <to_id>_<new_stem>.jpg and <to_id>_<new_stem>_homepage.webp. Every
+# new stem is the card's own page name plus -ge1, which is the name a card page
+# builds. Card 054 (419163) only lends a picture: the map never writes it, and
+# its stored address stays as it is. See docs/HD_CARD_IMAGES.md.
+419111	419112	fixed-escape-rope-002-csm2-ge1
+419112	419113	fixed-electropower-003-csm2-ge1
+419113	419114	fixed-enhanced-hammer-004-csm2-ge1
+419114	419115	fixed-acro-bike-005-csm2-ge1
+419115	419116	fixed-pal-pad-006-csm2-ge1
+419116	419117	fixed-nest-ball-007-csm2-ge1
+419117	419118	fixed-net-ball-008-csm2-ge1
+419118	419119	fixed-ultra-ball-009-csm2-ge1
+419119	419120	fixed-fiery-flint-010-csm2-ge1
+419120	419121	fixed-beast-ring-011-csm2-ge1
+419121	419122	fixed-field-blower-012-csm2-ge1
+419122	419123	fixed-cherish-ball-013-csm2-ge1
+419123	419124	fixed-adventure-bag-014-csm2-ge1
+419124	419125	fixed-pokegear-3-ge1
+419125	419126	fixed-pokemon-communication-016-csm2-ge1
+419126	419127	fixed-max-potion-017-csm2-ge1
+419127	419128	fixed-mysterious-treasure-018-csm2-ge1
+419128	419129	fixed-rescue-stretcher-019-csm2-ge1
+419129	419130	fixed-rotom-dex-020-csm2-ge1
+419130	419131	fixed-escape-board-021-csm2-ge1
+419131	419132	fixed-metal-frying-pan-022-csm2-ge1
+419132	419133	fixed-choice-band-023-csm2-ge1
+419133	419134	fixed-acerola-024-csm2-ge1
+419134	419135	fixed-professor-elm-s-lecture-025-csm2-ge1
+419135	419136	fixed-lady-026-csm2-ge1
+419136	419137	fixed-kiawe-027-csm2-ge1
+419137	419138	fixed-sightseer-028-csm2-ge1
+419138	419139	fixed-guzma-029-csm2-ge1
+419139	419140	fixed-gladion-030-csm2-ge1
+419140	419141	fixed-cynthia-031-csm2-ge1
+419141	419142	fixed-volkner-032-csm2-ge1
+419142	419143	fixed-tate-liza-033-csm2-ge1
+419143	419144	fixed-welder-034-csm2-ge1
+419144	419145	fixed-lillie-035-csm2-ge1
+419145	419146	fixed-lusamine-036-csm2-ge1
+419146	419147	fixed-grass-energy-037-csm2-ge1
+419147	419148	fixed-fire-energy-038-csm2-ge1
+419148	419149	fixed-water-energy-039-csm2-ge1
+419149	419150	fixed-lightning-energy-040-csm2-ge1
+419150	419151	fixed-psychic-energy-041-csm2-ge1
+419151	419152	fixed-fighting-energy-042-csm2-ge1
+419152	419153	fixed-darkness-energy-043-csm2-ge1
+419153	419154	fixed-metal-energy-044-csm2-ge1
+419154	419155	fixed-fairy-energy-045-csm2-ge1
+419155	419156	fixed-tapu-bulu-gx-046-csm2-ge1
+419156	419157	fixed-charizard-gx-047-csm2-ge1
+419157	419158	fixed-slowpoke-psyduck-gx-048-csm2-ge1
+419158	419159	fixed-tapu-fini-gx-049-csm2-ge1
+419159	419160	fixed-tapu-koko-gx-050-csm2-ge1
+419160	419161	fixed-gengar-mimikyu-gx-051-csm2-ge1
+419161	419162	fixed-tapu-lele-gx-052-csm2-ge1
+419162	419163	fixed-rayquaza-gx-053-csm2-ge1
