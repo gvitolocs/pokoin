@@ -12,6 +12,10 @@
 //! Planned work on the Pi: `pokoin-ops pi-health --maintenance 2h --reason "SSD move"` declares a
 //! window. It pauses the healthchecks at once and says so in one notice, and the down/back alerts
 //! are held. If the window ends with the Pi still down, that alert goes out then (`notice`).
+//!
+//! Every run ends with the phone-alarm phase (`faults.rs`): the shop's public health check, the
+//! one-machine state, the sentinel's stamp, and whatever the alarm queue still owed. The window
+//! above holds only the one-machine alarm; the declared window never mutes the shop.
 
 use crate::sentinel::{CheckOut, Sev};
 use crate::{env, mail, secretary, sys};
@@ -452,6 +456,7 @@ pub fn run() -> Result<()> {
     }
     // No dead-man check of its own (the healthchecks plan is at its check limit): a failing
     // run alerts through OnFailure=, a stopped timer through the sentinel's timer check.
+    crate::faults::pi_health_phase();
     Ok(())
 }
 
