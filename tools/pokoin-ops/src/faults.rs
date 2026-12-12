@@ -7,8 +7,9 @@
 //!
 //! `sentinel --role nezopt` and `pi-health` call one function here at the end of their run,
 //! after their mail and ping work. Each phase is probes first (outside the state lock, with a
-//! budget of its own) and then one change of the shared queue: `crate::alarm` owns that file,
-//! the retries and the sending.
+//! budget of its own) and then one change of the shared queue, and a start of the sender when the
+//! queue holds a message that was never tried. `crate::alarm` owns that file and the retries;
+//! `alarm-send`, the unit `pokoin-alarm-send.service`, is the one that calls the route.
 
 use crate::{alarm, env, pi, secretary};
 use anyhow::{anyhow, bail, Context, Result};
@@ -168,6 +169,19 @@ const TEST_TEXT: &str =
     "This is the fixed text of the alarm test command. It says nothing about a real \
                          fault: it only shows that the route, the token and the queue work.";
 
+/// The short message that takes the place of a fault the route answered with a 400, or that our own
+/// field check would not let out. From then on the key owes this one, and the opening message of
+/// the key becomes it too.
+const REFUSED_TITLE: &str = "A fault was reported";
+const REFUSED_TEXT: &str = "The operations checks found a fault and its full message was refused. \
+                           Look at the main server.";
+
+/// How a check starts the sender after it wrote the queue: it does not wait for the run, and one
+/// log line is all that happens when the start fails.
+const SENDER_ARGS: [&str; 4] = ["--user", "--no-block", "start", alarm::UNIT];
+/// How long a check may spend on that start, and never more than its own budget has left.
+const SENDER_START_S: u64 = 5;
+
 /// What a disk probe could learn. `Unknown` is a probe that could not run: never good news.
 /// `ReadOnly` and `Damaged` start the same fault; which of them it was decides what ends it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,33 +208,35 @@ const WEB_PROBE: &str = "echo pokoin-ops-mounts; cat /proc/self/mounts; echo pok
                         journalctl -k --since=-15min --no-pager -o cat || echo pokoin-ops-klog-no; \
                         test -n \"$(journalctl -k -n1 -o cat)\" || echo pokoin-ops-klog-no";
 
-fn message(say: &Say, kind: alarm::Kind) -> alarm::Message {
+fn message(say: &Say, kind: alarm::Kind, now: i64) -> alarm::Message {
     let (title, text) = if kind == alarm::Kind::Over {
         (say.back, say.back_text)
     } else {
         (say.open, say.open_text)
     };
-    alarm::Message {
-        kind,
-        title: title.to_string(),
-        text: text.to_string(),
-    }
+    alarm::Message::new(kind, title, text, now)
+}
+
+/// The short message a refused fault is replaced by. The sender queues it with the time the fault
+/// it replaces was queued at, so the age of an undelivered fault does not start anew.
+fn refused(now: i64) -> alarm::Message {
+    alarm::Message::new(alarm::Kind::Fault, REFUSED_TITLE, REFUSED_TEXT, now)
 }
 
 /// Start a fault once, end it once. `may_open` holds a start (the grace after a boot), never an
 /// end; a fault that was never opened has nothing to say either way.
-fn set(s: &mut alarm::Store, key: &str, active: bool, say: &Say, may_open: bool) {
+fn set(s: &mut alarm::Store, key: &str, active: bool, say: &Say, may_open: bool, now: i64) {
     match (active, may_open) {
-        (true, true) => s.open(key, message(say, alarm::Kind::Fault)),
+        (true, true) => s.open(key, message(say, alarm::Kind::Fault, now)),
         (true, false) => {}
-        (false, _) => s.close(key, message(say, alarm::Kind::Over)),
+        (false, _) => s.close(key, message(say, alarm::Kind::Over, now)),
     }
 }
 
 /// A damaged disk starts the fault, a healthy one ends it, and a probe that could not run
 /// changes nothing: `checks.*` is the fault for that. Which words end it is decided by what the
 /// probe last saw, kept in the state because the end usually comes in another run.
-fn disk(s: &mut alarm::Store, key: &str, state: Disk, say: &Say, writable: &Say) {
+fn disk(s: &mut alarm::Store, key: &str, state: Disk, say: &Say, writable: &Say, now: i64) {
     let mut c = s.counters.get(key).copied().unwrap_or_default();
     match state {
         Disk::Healthy => {
@@ -229,28 +245,36 @@ fn disk(s: &mut alarm::Store, key: &str, state: Disk, say: &Say, writable: &Say)
             } else {
                 say
             };
-            set(s, key, false, back, true);
+            set(s, key, false, back, true, now);
         }
         Disk::ReadOnly => {
             c.cause = CAUSE_MOUNT;
             s.counters.insert(key.to_string(), c);
-            set(s, key, true, say, true);
+            set(s, key, true, say, true, now);
         }
         Disk::Damaged => {
             c.cause = CAUSE_LOG;
             s.counters.insert(key.to_string(), c);
-            set(s, key, true, say, true);
+            set(s, key, true, say, true, now);
         }
         Disk::Unknown => {}
     }
 }
 
 /// The streak of one detector, and the fault its streak is worth.
-fn streak(s: &mut alarm::Store, key: &str, seen: bool, after: u32, say: &Say, may_open: bool) {
+fn streak(
+    s: &mut alarm::Store,
+    key: &str,
+    seen: bool,
+    after: u32,
+    say: &Say,
+    may_open: bool,
+    now: i64,
+) {
     let mut c = s.counters.get(key).copied().unwrap_or_default();
     c.streak = if seen { c.streak + 1 } else { 0 };
     s.counters.insert(key.to_string(), c);
-    set(s, key, c.streak >= after, say, may_open);
+    set(s, key, c.streak >= after, say, may_open, now);
 }
 
 /// The other program's stamp: a fault once it is older than the allowed age. A stamp that is
@@ -279,7 +303,7 @@ fn stale_stamp(
         }
     };
     s.counters.insert(key.to_string(), c);
-    set(s, key, stale, say, may_open);
+    set(s, key, stale, say, may_open, now);
 }
 
 /// A read-only real disk mount in a mount table: a device under `/dev/`, in a file system that
@@ -640,9 +664,16 @@ fn probe_pi_health(dl: &alarm::Deadline, now: i64) -> Watched {
 
 /// The alarms of the main server, from what its run just saw. Pure, so a test can hand it a time.
 fn apply_sentinel(s: &mut alarm::Store, seen: &Seen, now: i64) {
-    disk(s, KEY_DISK_MAIN, seen.main, &SAY_DISK_MAIN, &SAY_RO_MAIN);
+    disk(
+        s,
+        KEY_DISK_MAIN,
+        seen.main,
+        &SAY_DISK_MAIN,
+        &SAY_RO_MAIN,
+        now,
+    );
     if let Some(web) = seen.web {
-        disk(s, KEY_DISK_WEB, web, &SAY_DISK_WEB, &SAY_RO_WEB);
+        disk(s, KEY_DISK_WEB, web, &SAY_DISK_WEB, &SAY_RO_WEB, now);
         streak(
             s,
             KEY_CHECKS_WEB_DISK,
@@ -650,6 +681,7 @@ fn apply_sentinel(s: &mut alarm::Store, seen: &Seen, now: i64) {
             PROBE_RUNS,
             &SAY_CHECKS_WEB_DISK,
             seen.may_open,
+            now,
         );
     }
     streak(
@@ -659,6 +691,7 @@ fn apply_sentinel(s: &mut alarm::Store, seen: &Seen, now: i64) {
         PROBE_RUNS,
         &SAY_CHECKS_MAIN_DISK,
         seen.may_open,
+        now,
     );
     stale_stamp(
         s,
@@ -674,10 +707,10 @@ fn apply_sentinel(s: &mut alarm::Store, seen: &Seen, now: i64) {
 /// The alarms of the shop and of the two machines, from what `pi-health` just saw.
 fn apply_pi_health(s: &mut alarm::Store, seen: &Watched, now: i64) {
     if let Some(ok) = seen.shop {
-        streak(s, KEY_SHOP, !ok, SHOP_BAD_RUNS, &SAY_SHOP, true);
+        streak(s, KEY_SHOP, !ok, SHOP_BAD_RUNS, &SAY_SHOP, true, now);
     }
     if !seen.held {
-        set(s, KEY_MACHINES, seen.web_down, &SAY_MACHINES, true);
+        set(s, KEY_MACHINES, seen.web_down, &SAY_MACHINES, true, now);
     }
     stale_stamp(
         s,
@@ -692,7 +725,9 @@ fn apply_pi_health(s: &mut alarm::Store, seen: &Watched, now: i64) {
 
 /// The alarm phase of `sentinel --role nezopt`. Nothing happens for the `pi` role: it is the
 /// main server that owns these faults. With no alarm address the phase does nothing at all: no
-/// probe, no ask, no state file, no stamp. A dry run still says what it would see.
+/// probe, no ask, no state file, no stamp. A dry run still says what it would see. The phase ends
+/// with the queue written: the sender is started and not waited for, so a slow answer of the route
+/// holds up no check.
 pub fn sentinel_phase(dry_run: bool) {
     let dl = alarm::Deadline::start();
     let now = chrono::Utc::now().timestamp();
@@ -703,24 +738,30 @@ pub fn sentinel_phase(dry_run: bool) {
     let seen = probe_sentinel(&dl, now);
     if shown {
         let mut s = alarm::snapshot();
-        s.recover(now);
         apply_sentinel(&mut s, &seen, now);
-        s.reminders(now);
         alarm::print_pending(&s);
         return;
     }
-    if let Err(err) = alarm::update(&dl, |s, t| apply_sentinel(s, &seen, t)) {
-        eprintln!("alarm: state: {err:#}");
-        return;
-    }
+    let owed = match alarm::update(&dl, |s, t| {
+        apply_sentinel(s, &seen, t);
+        s.owes_new()
+    }) {
+        Ok(owed) => owed,
+        Err(err) => {
+            eprintln!("alarm: state: {err:#}");
+            return;
+        }
+    };
     if let Err(err) = write_stamp(STAMP_SENTINEL) {
         eprintln!("alarm: stamp: {err:#}");
     }
-    alarm::deliver(&dl);
+    if owed {
+        start_sender(&dl);
+    }
 }
 
 /// The alarm phase of `pi-health`. With no alarm address it does nothing at all, as the other
-/// phase does.
+/// phase does, and it ends with the queue written as that one does.
 pub fn pi_health_phase() {
     let dl = alarm::Deadline::start();
     let now = chrono::Utc::now().timestamp();
@@ -731,23 +772,50 @@ pub fn pi_health_phase() {
     let seen = probe_pi_health(&dl, now);
     if shown {
         let mut s = alarm::snapshot();
-        s.recover(now);
         apply_pi_health(&mut s, &seen, now);
-        s.reminders(now);
         alarm::print_pending(&s);
         return;
     }
-    if let Err(err) = alarm::update(&dl, |s, t| apply_pi_health(s, &seen, t)) {
-        eprintln!("alarm: state: {err:#}");
-        return;
-    }
+    let owed = match alarm::update(&dl, |s, t| {
+        apply_pi_health(s, &seen, t);
+        s.owes_new()
+    }) {
+        Ok(owed) => owed,
+        Err(err) => {
+            eprintln!("alarm: state: {err:#}");
+            return;
+        }
+    };
     if let Err(err) = write_stamp(STAMP_PI_HEALTH) {
         eprintln!("alarm: stamp: {err:#}");
     }
-    alarm::deliver(&dl);
+    if owed {
+        start_sender(&dl);
+    }
 }
 
-/// `pokoin-ops alarm-test`: one test message, now, outside the queue and the state file.
+/// Asks systemd to start the sender and does not wait for it. The message stays in the queue
+/// whatever happens here: the next run of either check starts the sender again, and so does the
+/// timer of the sender itself.
+fn start_sender(dl: &alarm::Deadline) {
+    let limit = Duration::from_secs(SENDER_START_S).min(dl.left());
+    if limit.is_zero() {
+        eprintln!("alarm: out of time to start the sender; the queue keeps the message");
+        return;
+    }
+    if let Err(err) = capped("systemctl", &SENDER_ARGS, limit) {
+        eprintln!("alarm: {err:#}");
+    }
+}
+
+/// `pokoin-ops alarm-send`: the one run that calls the route. All of it is in `crate::alarm::send`;
+/// what is here is the short message a refused fault is replaced by.
+pub fn alarm_send() {
+    alarm::send(refused(chrono::Utc::now().timestamp()));
+}
+
+/// `pokoin-ops alarm-test`: one test message, now, outside the queue and the state file. It reads
+/// the credential the way the sender does, so by hand it has to run inside a unit that loads it.
 pub fn alarm_test() -> Result<()> {
     if alarm::dry() {
         println!("[dry-run alarm] test {TEST_KEY}: {TEST_TITLE} — {TEST_TEXT}");
@@ -755,13 +823,13 @@ pub fn alarm_test() -> Result<()> {
             "POKOIN_OPS_DRY_RUN is set, so alarm-test sent nothing"
         ));
     }
-    let m = alarm::Message {
-        kind: alarm::Kind::Test,
-        title: TEST_TITLE.to_string(),
-        text: TEST_TEXT.to_string(),
-    };
-    let dl = alarm::Deadline::start();
-    match alarm::push(TEST_KEY, &m, &dl) {
+    // Without the credential there is no call to make: one line names it, and the command fails.
+    alarm::token()?;
+    // Neither time is used: this message never enters the queue.
+    let m = alarm::Message::new(alarm::Kind::Test, TEST_TITLE, TEST_TEXT, 0);
+    let dl = alarm::Deadline::sender();
+    let (out, _status) = alarm::push(TEST_KEY, &m, &dl);
+    match out {
         alarm::Outcome::Delivered => Ok(()),
         other => Err(anyhow!("the alarm route did not take the test ({other:?})")),
     }
@@ -933,7 +1001,7 @@ mod tests {
         assert_eq!(drained(&mut s, 1_180), [(KEY_SHOP.to_string(), Kind::Over)]);
         // A run that could not ask the shop leaves the state as it was.
         let mut quiet = alarm::Store::default();
-        quiet.open(KEY_SHOP, message(&SAY_SHOP, Kind::Fault));
+        quiet.open(KEY_SHOP, message(&SAY_SHOP, Kind::Fault, 1_240));
         apply_pi_health(&mut quiet, &watched(None, false), 1_240);
         assert_eq!(quiet.queued(), 1);
         assert!(quiet.faults[KEY_SHOP].active);
@@ -993,8 +1061,8 @@ mod tests {
             drained(&mut s, 1_900),
             [
                 (KEY_DISK_MAIN.to_string(), Kind::Fault),
-                (KEY_DISK_MAIN.to_string(), Kind::Over),
                 (KEY_DISK_WEB.to_string(), Kind::Fault),
+                (KEY_DISK_MAIN.to_string(), Kind::Over),
                 (KEY_DISK_WEB.to_string(), Kind::Over),
             ],
             "both say what happened once, in order"
@@ -1133,6 +1201,14 @@ mod tests {
             back: TEST_TITLE,
             back_text: TEST_TEXT,
         };
+        // The short message that takes the place of a fault the route refused. It is a fault only;
+        // the same words stand in the two fields because no end of it is ever sent.
+        let say_refused = Say {
+            open: REFUSED_TITLE,
+            open_text: REFUSED_TEXT,
+            back: REFUSED_TITLE,
+            back_text: REFUSED_TEXT,
+        };
         let all = [
             (KEY_SHOP, &SAY_SHOP),
             (KEY_MACHINES, &SAY_MACHINES),
@@ -1145,12 +1221,13 @@ mod tests {
             (KEY_CHECKS_MAIN_DISK, &SAY_CHECKS_MAIN_DISK),
             (KEY_CHECKS_WEB_DISK, &SAY_CHECKS_WEB_DISK),
             (TEST_KEY, &say_test),
+            (KEY_SHOP, &say_refused),
         ];
         for (key, say) in all {
             for kind in [Kind::Fault, Kind::Over] {
                 // The same limits `alarm::body` enforces before it sends anything.
                 assert!(
-                    alarm::body(key, &message(say, kind)).is_ok(),
+                    alarm::body(key, &message(say, kind, 1_000)).is_ok(),
                     "{key} {kind:?}"
                 );
             }
