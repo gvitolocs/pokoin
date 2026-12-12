@@ -124,6 +124,7 @@ pub const CHECKS: &[CheckSpec] = &[
     CheckSpec { slug: "nezopt-backup-mirror", period_s: DAY, grace_s: 3 * HOUR, what: "nezopt mirror of the wal-g store to mybook" },
     CheckSpec { slug: "nezopt-restore-test", period_s: 31 * DAY, grace_s: DAY, what: "nezopt monthly restore tests" },
     CheckSpec { slug: "nezopt-sentinel", period_s: 5 * MIN, grace_s: 15 * MIN, what: "nezopt sentinel, every 5 min" },
+    CheckSpec { slug: "nezopt-alarm-send", period_s: MIN, grace_s: 10 * MIN, what: "nezopt phone alarm sender, every minute" },
     CheckSpec { slug: "oracle-cardtrader-daily-market-refresh", period_s: DAY, grace_s: 36 * HOUR, what: "Oracle CardTrader market refresh, 01:00 UTC, up to 36 h" },
 ];
 
@@ -161,6 +162,7 @@ mod tests {
         assert_eq!(slug_for_unit("pi-", "pokoin-rust-job@search-delta.service"), "pi-job-search-delta");
         assert_eq!(slug_for_unit("pi-", "pokoin-pi-watchdog.service"), "pi-watchdog");
         assert_eq!(slug_for_unit("nezopt-", "pokoin-all-cardtrader-daily.service"), "nezopt-all-cardtrader-daily");
+        assert_eq!(slug_for_unit("nezopt-", "pokoin-alarm-send.service"), "nezopt-alarm-send");
         assert_eq!(
             slug_for_unit("oracle-", "pokoin-cardtrader-daily-market-refresh.service"),
             "oracle-cardtrader-daily-market-refresh"
@@ -188,6 +190,7 @@ mod tests {
             ("nezopt-", "pokoin-backup-mirror.service"),
             ("nezopt-", "pokoin-restore-test.service"),
             ("nezopt-", "pokoin-sentinel.service"),
+            ("nezopt-", "pokoin-alarm-send.service"),
             ("oracle-", "pokoin-cardtrader-daily-market-refresh.service"),
         ] {
             let slug = slug_for_unit(prefix, unit);

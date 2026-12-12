@@ -12,8 +12,10 @@
 //! recovery) there (`health.rs`).
 //!
 //! A nezopt run ends with the phone-alarm phase (`faults.rs`, `alarm.rs`): the disk checks of
-//! both machines, the pi-health stamp, and whatever the alarm queue still owed. The `pi` role
-//! does nothing there; the main server owns those faults.
+//! both machines, the pi-health stamp, and the queue written with what that run saw. The phase
+//! starts the sender (`alarm-send`, `pokoin-alarm-send.service`) and does not wait for it, so a
+//! slow answer of the route holds up no check. The `pi` role does nothing there; the main server
+//! owns those faults.
 
 use crate::health::{self, Meta};
 use crate::{digest, env, hc, mail, nezopt, secretary, sys};
