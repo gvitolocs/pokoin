@@ -1,9 +1,11 @@
-//! pokoin-ops: failure mail, dead-man pings, the cross-host sentinel, and Postgres
-//! backups / restore tests. See docs/BACKUPS_AND_ALERTS.md.
+//! pokoin-ops: failure mail, dead-man pings, the cross-host sentinel, phone alarms to the
+//! owner, and Postgres backups / restore tests. See docs/BACKUPS_AND_ALERTS.md.
 
+mod alarm;
 mod backup;
 mod digest;
 mod env;
+mod faults;
 mod hc;
 mod health;
 mod mail;
@@ -88,6 +90,8 @@ enum Cmd {
         #[arg(long)]
         end_maintenance: bool,
     },
+    /// Exit non-zero unless the alarm route took one test message.
+    AlarmTest,
     /// Exit non-zero unless the alert sender and recipient are configured (prints no values).
     MailConfigCheck {
         /// Test only: REPLACES the host's default env file list, so on a host it changes what is
@@ -192,6 +196,7 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Cmd::MailConfigCheck { env_files } => mailcheck::run(&env_files),
+        Cmd::AlarmTest => faults::alarm_test(),
         Cmd::Digest { dry_run } => digest::run(dry_run),
         Cmd::HcProvision => hc::provision(),
         Cmd::Sentinel { role, dry_run } => sentinel::run(role, dry_run),

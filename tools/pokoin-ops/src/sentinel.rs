@@ -10,6 +10,10 @@
 //! On nezopt it also watches what OnFailure= cannot see (`nezopt.rs`), posts the full
 //! snapshot to the Secretary app every run, and pushes each change into crit (and the
 //! recovery) there (`health.rs`).
+//!
+//! A nezopt run ends with the phone-alarm phase (`faults.rs`, `alarm.rs`): the disk checks of
+//! both machines, the pi-health stamp, and whatever the alarm queue still owed. The `pi` role
+//! does nothing there; the main server owns those faults.
 
 use crate::health::{self, Meta};
 use crate::{digest, env, hc, mail, nezopt, secretary, sys};
@@ -747,6 +751,9 @@ pub fn run(role: Role, dry_run: bool) -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(snap)?);
             }
         }
+        if role == Role::Nezopt {
+            crate::faults::sentinel_phase(true);
+        }
         return Ok(());
     }
 
@@ -792,6 +799,9 @@ pub fn run(role: Role, dry_run: bool) -> Result<()> {
     let kind = if delivered { hc::Kind::Success } else { hc::Kind::Fail };
     if let Err(err) = hc::ping(&slug, kind, &summary) {
         eprintln!("{err:#}");
+    }
+    if role == Role::Nezopt {
+        crate::faults::sentinel_phase(false);
     }
     if delivered { Ok(()) } else { Err(anyhow!("alert mail not delivered; will retry next run")) }
 }
