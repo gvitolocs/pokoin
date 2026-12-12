@@ -792,7 +792,9 @@ mod tests {
                 assert!(alarm::body(key, &message(say, kind)).is_ok(), "{key} {kind:?}");
             }
             for text in [say.open, say.open_text, say.back, say.back_text] {
-                assert!(!text.contains("nezopt") && !text.contains("pokoin") && !text.contains('/'), "{text}");
+                // The wording of an error log says "I/O": that slash is a word, not a mount path.
+                let bare = text.replace("I/O", "");
+                assert!(!text.contains("nezopt") && !text.contains("pokoin") && !bare.contains('/'), "{text}");
             }
         }
     }

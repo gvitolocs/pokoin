@@ -457,7 +457,7 @@ fn a_disk_error_in_the_log_is_said_once() {
 #[test]
 fn the_other_machine_is_asked_in_one_read_only_command() {
     let h = Harness::start();
-    h.standin("ssh", "echo pokoin-ops-mounts\necho '/dev/sdb1 /mnt/standin ext4 ro 0 0'\necho pokoin-ops-klog\nmarker-kernel-9131 quiet");
+    h.standin("ssh", "echo pokoin-ops-mounts\necho '/dev/sdb1 /mnt/standin ext4 ro 0 0'\necho pokoin-ops-klog\necho marker-kernel-9131 quiet");
     h.run(&["sentinel", "--role", "nezopt"]);
     assert_eq!(said(&h, "disk.web"), ["fault".to_string()]);
     h.run(&["sentinel", "--role", "nezopt"]);
@@ -465,7 +465,7 @@ fn the_other_machine_is_asked_in_one_read_only_command() {
     // What the answer was made of never travels to the phone.
     assert_said_nothing_of_the_fixture(&h);
     // The same question with a healthy table ends it.
-    h.standin("ssh", "echo pokoin-ops-mounts\necho '/dev/sdb1 /mnt/standin ext4 rw 0 0'\necho pokoin-ops-klog\nmarker-kernel-9131 quiet");
+    h.standin("ssh", "echo pokoin-ops-mounts\necho '/dev/sdb1 /mnt/standin ext4 rw 0 0'\necho pokoin-ops-klog\necho marker-kernel-9131 quiet");
     h.run(&["sentinel", "--role", "nezopt"]);
     assert_eq!(said(&h, "disk.web"), ["fault".to_string(), "over".to_string()]);
     assert_eq!(said(&h, "checks.web-disk"), Vec::<String>::new(), "an answer that came is not a dead check");
