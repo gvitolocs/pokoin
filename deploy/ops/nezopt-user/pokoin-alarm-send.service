@@ -1,0 +1,15 @@
+[Unit]
+Description=Phone alarms for nezopt: one run that sends what the alarm queue holds
+After=network-online.target
+# No opt-out of the OnFailure= of service.d/90-alert.conf: the sender exits 0 whatever the route
+# answered, and its healthchecks ping is what speaks of a fault. A missing credential is the one
+# case in which the unit fails, so the credential goes in place first and the address last.
+
+[Service]
+Type=oneshot
+LoadCredentialEncrypted=monitor.token:%h/.config/pokoin/monitor.token.cred
+ExecStart=%h/.local/bin/pokoin-ops alarm-send
+TimeoutStartSec=6min
+Nice=5
+# A missing or damaged credential stops systemd before the program runs, so the dead-man is told from here.
+ExecStopPost=/bin/sh -c 'test "$$SERVICE_RESULT" = success || exec %h/.local/bin/pokoin-ops hc-ping --unit pokoin-alarm-send.service fail'

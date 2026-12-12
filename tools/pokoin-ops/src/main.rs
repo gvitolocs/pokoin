@@ -90,6 +90,8 @@ enum Cmd {
         #[arg(long)]
         end_maintenance: bool,
     },
+    /// Send what the alarm queue holds; exits 0 whatever the route answered.
+    AlarmSend,
     /// Exit non-zero unless the alarm route took one test message.
     AlarmTest,
     /// Exit non-zero unless the alert sender and recipient are configured (prints no values).
@@ -196,6 +198,10 @@ fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Cmd::MailConfigCheck { env_files } => mailcheck::run(&env_files),
+        Cmd::AlarmSend => {
+            faults::alarm_send();
+            Ok(())
+        }
         Cmd::AlarmTest => faults::alarm_test(),
         Cmd::Digest { dry_run } => digest::run(dry_run),
         Cmd::HcProvision => hc::provision(),

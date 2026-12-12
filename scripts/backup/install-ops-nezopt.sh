@@ -2,7 +2,7 @@
 # Installs pokoin-ops pieces on nezopt as user units (no sudo). Each step is a host
 # change that needs Giuseppe's OK first (docs/BACKUPS_AND_ALERTS.md).
 #
-#   scripts/backup/install-ops-nezopt.sh alerts          # notify@, OnFailure for all services, dead-man drop-ins, sentinel
+#   scripts/backup/install-ops-nezopt.sh alerts          # notify@, OnFailure for all services, dead-man drop-ins, sentinel, phone alarm sender
 #   scripts/backup/install-ops-nezopt.sh slot-cap        # writer max_slot_wal_keep_size = 50GB (reload only)
 #   scripts/backup/install-ops-nezopt.sh backups         # nightly pg_dump, wal-g mirror, monthly restore tests
 #   scripts/backup/install-ops-nezopt.sh pi-follow       # Pi offline = skip; pi-health; Pi notify hook; Pi CDN tunnel
@@ -128,7 +128,7 @@ alerts() {
     ( umask 077; printf 'POKOIN_HC_PING_KEY=\nPOKOIN_HC_SLUG_PREFIX=nezopt-\n' >"$cfg/alerts.env" )
     say "wrote $cfg/alerts.env; add the healthchecks ping key when the project exists"
   fi
-  vinstall -m 644 "$ops/pokoin-notify@.service" "$ops/pokoin-sentinel.service" "$ops/pokoin-sentinel.timer" "$ops/pokoin-digest.service" "$ops/pokoin-digest.timer" "$units/"
+  vinstall -m 644 "$ops/pokoin-notify@.service" "$ops/pokoin-sentinel.service" "$ops/pokoin-sentinel.timer" "$ops/pokoin-digest.service" "$ops/pokoin-digest.timer" "$ops/pokoin-alarm-send.service" "$ops/pokoin-alarm-send.timer" "$units/"
   # OnFailure for every user service, the notifier's recursion guard, and the uptime-mail opt-out.
   vinstall -D -m 644 "$ops/service.d-90-alert.conf" "$units/service.d/90-alert.conf"
   vinstall -D -m 644 "$ops/pokoin-notify@.service.d-90-alert.conf" "$units/pokoin-notify@.service.d/90-alert.conf"
@@ -150,6 +150,14 @@ alerts() {
   "$HOME/.local/bin/pokoin-ops" sentinel --role nezopt --dry-run
   systemctl --user enable --now pokoin-sentinel.timer pokoin-digest.timer
   systemctl --user list-timers pokoin-sentinel.timer pokoin-digest.timer --no-pager
+  # The sender's credential is put there by hand and the repository never holds or makes it, and
+  # without it systemd will not start the unit at all: its timer stays off until the file is there.
+  if [[ -f "$cfg/monitor.token.cred" ]]; then
+    systemctl --user enable --now pokoin-alarm-send.timer
+    systemctl --user list-timers pokoin-alarm-send.timer --no-pager
+  else
+    say "the alarm timer stays off until $cfg/monitor.token.cred is there"
+  fi
 }
 
 slot_cap() {
