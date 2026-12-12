@@ -166,3 +166,94 @@ $B match --catalog catalog.tsv --objects ~/data/pokoin-leftovers/objects --data 
   --tcgdex-root /nonexistent --no-tcgdex --ap-western --only-ids tcgdex.ids --min-gain 1.0 \
   --ap-printings ap-printings.tsv --ap-sets ap-sets.tsv --ap-root <artofpkm> --out run1
 ```
+
+## Pictures one card late (12 December 2026)
+
+CSM2.1 Golden Energy, cards 002 to 053 (`419111` to `419162`): the picture stored
+for card n showed card n-1. The keys, the ids, the slugs and the database were
+right; only the bytes behind each key were its neighbour's. The site the scans
+came from has the same off-by-one, so downloading them again would put the
+pictures back one card late.
+
+A card page builds its picture address from the page name, and ignores a stored
+name that does not begin with it: moving bytes under the old keys would leave the
+pages pointing where they already point. So each card also gets a **new pair of
+names**, its own page name with `-ge1` on the end, and the store is pointed at it:
+
+- new files `<to_id>_<new_stem>.jpg` and `<to_id>_<new_stem>_homepage.webp`;
+- every card keeps its **present names** as well, under the same fixed picture, so
+  nothing that still asks for an old address is left without a file;
+- the map `tools/cdn-reassign/maps/csm2-1-golden-energy.tsv`, 52 lines
+  `to_id<TAB>from_id<TAB>new_stem`. Card 054 (`419163`) is on it as a `from_id`
+  only: it lends a picture, is never written, and keeps its own address.
+
+`tools/cdn-reassign` (Rust, own workspace, standard library only) moves the files.
+On each store root (`~/data/pokoin-leftovers/` on the nezopt NVMe,
+`~/mnt/mybook/pokoin-pi-card-images/` on the 15T, `/srv/pokoin/card-images/` on
+the Pi), with `O=<root>/objects` and `K=<root>/backups/ge1-20261212`:
+
+```bash
+cd tools/cdn-reassign && CARGO_TARGET_DIR=~/tmp/hd-card-images/target cargo build --release
+B=~/tmp/hd-card-images/target/release/cdn-reassign
+M=maps/csm2-1-golden-energy.tsv
+$B backup --objects $O --backup $K --map $M
+$B apply  --objects $O --backup $K --map $M --only=419111   # dry run: one line per file
+$B apply  --objects $O --backup $K --map $M --only=419111 --write
+$B apply  --objects $O --backup $K --map $M --write
+```
+
+`apply` reads every source out of the backup, never out of `objects/`: one card's
+source is another card's target, so a copy would destroy it. Nothing is written
+before every file has been checked: an id may carry its present pair and the new
+pair of the map and nothing else, each a regular non-empty file sharing one stem;
+the present name must hold either its own snapshot or the bytes the map sends it;
+a new-name file must be absent or already hold exactly those bytes, and it takes
+the mode of the present-name file. The backup also says which name of a card is
+the present one, because after an apply `objects/` holds both. Every write goes
+through a temporary file in the same directory and is read back and compared.
+
+The store is on nezopt, so the database half runs there and nowhere else. `sql`
+prints one PostgreSQL transaction to stdout and connects to nothing: read it, then
+pipe it into `psql`, which runs inside the `pokoin-marketplace-postgres-15t`
+container and takes the database `pokoin_marketplace`. Without `--commit` it ends
+in `ROLLBACK`, so a plain pipe cannot change the store.
+
+```bash
+$B sql --backup $K --map $M              # the 52 cards, present name to new name
+$B sql --backup $K --map $M |
+  docker exec -i pokoin-marketplace-postgres-15t psql -U pokoin_marketplace -d pokoin_marketplace
+$B sql --backup $K --map $M --commit |
+  docker exec -i pokoin-marketplace-postgres-15t psql -U pokoin_marketplace -d pokoin_marketplace
+```
+
+One transaction with `ON_ERROR_STOP` and a 10 s `lock_timeout`, the cards in a
+temp `ON COMMIT DROP` table, then one UPDATE per table - `marketplace_cards`,
+`marketplace_card_versions`, `marketplace_search_candidates` (whose UPDATE also
+sets `projected_at = now()`) and `pokoin_pokemon_blueprints` - joining on the id
+and requiring every column it names to still hold the value it is about to
+replace. Four whole values move per card: the JPEG address, the tile address and
+the two keys; `pokoin_pokemon_blueprints.image_url` is another site and is left
+alone. Right after each UPDATE `GET DIAGNOSTICS` must count exactly the chosen
+cards, and a second block compares the row saved before the change with the row
+after it and refuses any field outside the named ones. Only names of digits, lower
+case letters, `-`, `_` and `.` reach the script.
+
+- Order: the files first on every store, then the committed script on nezopt. **The
+  Pi needs the new files before it serves pictures again**, since its addresses now
+  point at them; the 15T copy follows the Pi.
+- Backup: `backups/ge1-20261212/` beside `objects/` on each store, the 104 present
+  files as they were before the move. It is what `undo` puts back, so a second
+  `backup` after an apply refuses to overwrite it.
+- Nothing in `market/` changes: no rule in `catalog-image-cache.json`, no test. The
+  new address is a name, not a mark on an old one.
+- Way back: `$B sql --backup $K --map $M --undo --commit` piped into the same
+  `psql`, **first**, so that no address points at a file that is already gone; then
+  `$B undo --objects $O --backup $K --map $M --write` on each store. `undo` puts the
+  present names back from the backup and removes the two new-name files, and refuses
+  to touch a new-name file that does not hold exactly what `apply` wrote.
+- Open: card 054 (`419163`) has no picture of its own yet and still shows 053. Its
+  stored address must not be emptied: the nightly import would fetch the same wrong
+  picture again. Card 001 (`419109`) was never late.
+  Done on nezopt on 12 December 2026: files first, then the database, 52 cards and
+  208 files. Pictures of a set are checked after the nightly import next morning.
+
