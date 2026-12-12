@@ -35,7 +35,7 @@ Audit of 2026-10-15:
 | Dead-man pings | all hosts | healthchecks.io: one project and one ping key per host, one slug per timer (`ExecStartPre … start`, `ExecStartPost …` on success). `pokoin-ops hc-provision` creates every check with its period and grace from `tools/pokoin-ops/src/hc.rs`. Without a key the pings do nothing, so the drop-ins can go in first. |
 | Sentinel | Pi + nezopt | `pokoin-sentinel.timer` runs every 5 min (`pokoin-ops sentinel --role pi\|nezopt`). **nezopt** checks: writer client connections (warn at 100, crit at 120), a streaming standby present in `pg_stat_replication`, replay lag over 60 s, slot `wal_status` lost/unreserved or more than 40 GB retained, free space on `/` below 40 GB, the newest pg_dump older than 30 h or mybook unmounted, the writer container against the `docker run` recorded for it (`writer-run.<name>`, one critical finding that lists every difference on the container's own row, see [POSTGRES_VERSION.md](POSTGRES_VERSION.md)), and failed system and user units. **Pi** checks: the replica is in recovery and its WAL receiver is streaming (if the receiver is down, nezopt is gone), replay lag, archiver failures plus the `.ready` backlog, the WAL spool backlog, API errors from `/metrics` (more than 25 new errors per run), disk on `/` and `/srv/pokoin` below 10 GB, failed units, and TCP to the writer. A problem mails after 2 consecutive bad runs (units and disk: 1), again on escalation, again every 6 h while it lasts, and once when it clears. Transient units (`systemd-run`) and desktop units are not reported. If a whole host dies, its sentinel's healthchecks ping stops. |
 | Secretary push (nezopt) | nezopt | `sentinel --role nezopt` also watches what OnFailure cannot see: restart storms (NRestarts/RestartCount in the last hour, warn ≥ 3, crit ≥ 10), units and containers listed in `~/.config/pokoin/expected-active.txt` that are not running, `unless-stopped`/`always` containers that are stopped or unhealthy, failed k3s Jobs in `pokoin-overflow` new since the previous run (warn for 1 h), the live API pods of that namespace (`pods.rs`, one `kubectl get pods -o json` per run: no Ready replica of `pokoin-api`/`cloudflared` at all, a container `restartCount` that rose in the last hour with its `lastState.terminated.reason`, so an OOM kill is named, memory at or over 80 % of the pod's own limit, and pods left in phase Failed), the local target of every active `ssh -R` unit plus Infisical `:8088`, silent degradation in logs (`no CARDTRADER_AUTH_TOKEN`, `invalid_grant`, `moderation_failed`), timers whose last run failed, disks below 10 %/5 % free and CPU Tctl ≥ 90/95 °C sustained for 15 minutes (every 5-minute sample in that window; short build bursts do not alert). Pod memory comes from `kubectl top pods`, and when that cannot answer from the container cgroup `memory.current` read inside the k3s container; a pod that neither could measure is a digest warning, never an all-clear. Every run posts the full snapshot (healthy checks included) to `POST $POKOIN_SECRETARY_URL/v1/system/health`. A change into crit pushes `POST /v1/notify` once (`dedupKey` `<host>:<check id>`, route `/server-health`); the return to ok pushes one "recovered" with the same key. The first run only records a baseline. Token: `POKOIN_SECRETARY_TOKEN_FILE` (default `/home/nez/Projects/Lucina/private/lucina/secretary-service.token`); a missing token or an HTTP error is logged and never fails the run. |
-| Phone alarm (nezopt) | nezopt | `sentinel --role nezopt` and `pi-health` finish every run with the alarm phase (`faults.rs`, `alarm.rs`): `POST $POKOIN_OPS_ALARM_URL/v1/monitor/alarm` with `Authorization: Bearer` from the one line of `POKOIN_OPS_ALARM_TOKEN_FILE` (default `~/.config/pokoin-ops/alarm.token`), read at the moment of sending. Four things reach the phone: `shop.down` (the public health check of the shop fails twice in a row, `pi-health` every minute), `machines.single` (only one of the two machines answers; a declared Pi window holds this one), `disk.main` and `disk.web` (a real disk mounted read-only, or a disk or file-system error in the kernel log of the last 15 min; the web server is asked over `POKOIN_PI_SSH` with one fixed read-only command), and `checks.sentinel` / `checks.pi-health` / `checks.main-disk` / `checks.web-disk` (a check that stopped producing results, seen from the other program's stamp in the state directory once it is older than `POKOIN_CHECK_MAX_AGE_S`, 600 s by default). A fault says "fault" once, "reminder" every 4 h while it lasts and "over" once; what could not be sent stays in `alarms.json` (0600, one `flock`ed file both programs share) and is retried by whichever of them runs next, so an alarm is never skipped and never sent twice. At most 10 calls a minute, 8 s for one call, 20 s for the alarm work of a run. Every title and text is a constant of `faults.rs`: no address, host name or mount path, and no word taken from a log, a command or a setting. `pokoin-ops alarm-test` sends one test message now, outside the queue, and exits 0 only when the route took it. |
+| Phone alarm (nezopt) | nezopt | `sentinel --role nezopt` and `pi-health` finish every run with the alarm phase (`faults.rs`, `alarm.rs`): `POST $POKOIN_OPS_ALARM_URL/v1/monitor/alarm` with `Authorization: Bearer` from the one line of `POKOIN_OPS_ALARM_TOKEN_FILE` (default `~/.config/pokoin-ops/alarm.token`), read at the moment of sending. Four things reach the phone: `shop.down` (the public health check of the shop fails twice in a row, `pi-health` every minute), `machines.single` (only one of the two machines answers; a declared Pi window holds this one), `disk.main` and `disk.web` (a real disk mounted read-only, or a disk or file-system error in the kernel log of the last 15 min; the web server is asked over `POKOIN_PI_SSH` with one fixed read-only command), and `checks.sentinel` / `checks.pi-health` / `checks.main-disk` / `checks.web-disk` (a check that stopped producing results, seen from the other program's stamp in the state directory once it is older than `POKOIN_CHECK_MAX_AGE_S`, 600 s by default). A fault says "fault" once, "reminder" every 4 h while it lasts and "over" once; what could not be sent stays in `alarms.json` (0600, one `flock`ed file both programs share) and is retried by whichever of them runs next, so every alarm reaches the route at least once and the route drops a repeat by its key. At most 10 calls a minute, 8 s for one call, 20 s for the alarm work of a run, and every command it runs is cut off by the same budget. The address must begin with `https://` (a plain one is taken only for this machine); with no usable address the alarm part of a run does nothing at all: no probe, no ask, no state file, no stamp. Every title and text is a constant of `faults.rs`: no address, host name or mount path, and no word taken from a log, a command or a setting. The end of a disk fault never promises a repaired disk: it says no new error was logged, or that the disk is writable again. `pokoin-ops alarm-test` sends one test message now, outside the queue, and exits 0 only when the route took it. |
 
 Everything new is one Rust binary, `tools/pokoin-ops` (own Cargo workspace, so the API
 lockfile is untouched). The only shell is the archive command, which runs inside the
@@ -45,6 +45,30 @@ replica's BusyBox. Zero API latency cost:
 - The Pi does no compression for dumps.
 - Its background work runs with `Nice`, `IOSchedulingClass=idle` and `CPUQuota`, and the
   base backup is rate-limited (`WALG_DISK_RATE_LIMIT` 30 MB/s, network 12 MB/s).
+
+### What the alarm route answers
+
+The sender and the receiver of a phone alarm both run on the main server, and so does the address
+they post to. When that machine is down, has lost power or its internet line, nothing runs at all:
+no alarm goes out and none is kept for later either. The only thing that can report such an outage
+is the outside check: the dead-man pings of `pokoin-sentinel.timer` and `pokoin-pi-health.timer`
+stop, and healthchecks.io mails from elsewhere. Everything in this table is about the faults the
+two programs could see.
+
+| Answer | The message | Wait before the next try |
+| --- | --- | --- |
+| 200, 201 | delivered | a reminder after 4 h while the fault stays open |
+| 400 | dropped, except an "over", which is kept: losing it would leave the key open at the route | 1 h (an "over") |
+| 401 | kept | 1 h |
+| 409 | an "over" is the end of a key the route no longer has, so it counts as done; a reminder means the key was lost, so the fault is said again; a fault means the key is open there already | nothing |
+| 429 | kept | `Retry-After` clamped to 1 s..1 h, or the ladder without the header |
+| a redirect, 5xx, no answer, no connection | kept | 1, 2, 4, 8 s, then every 15 min |
+
+A redirect is never followed, because the bearer token travels with the request. What is kept lives
+in `~/.local/state/pokoin-ops/alarms.json` (0600): it also holds which faults are open and when each
+one is due a reminder, so delete it only while no fault is open, or those reminders go with it.
+Both programs rebuild the file, and neither holds its lock across a network call: a lock the other
+program still holds after 2 s ends the alarm part of this run with one logged line.
 
 ### What mails and what waits
 
@@ -205,11 +229,12 @@ owner to fill in; the installer refuses until they are set. The alarm token of N
 hand and copied by nothing: it is read at the moment of sending and appears in no log, error,
 argument, queue file or mail.
 
-To undo N5, remove its two lines and delete `~/.config/pokoin-ops/alarm.token`. The two programs
-then log one `alarm: … kept:` line for each message still owed and change nothing else: mail,
-Secretary pushes and healthchecks pings keep their behaviour. `alarms.json` and `alarms.lock` in
-`~/.local/state/pokoin-ops` may be deleted at any time; they hold only what the route has not
-received yet, and both programs rebuild them.
+To undo N5, remove its two lines and delete `~/.config/pokoin-ops/alarm.token`. With no alarm
+address the two programs do nothing at all for the alarms - no probe, no ask, no state file, no
+stamp - and mail, Secretary pushes and healthchecks pings keep their behaviour. `alarms.json` and
+`alarms.lock` in `~/.local/state/pokoin-ops` may be deleted while no fault is open; the file also
+holds which faults are open and when each one is due a reminder, so deleting it during a fault
+loses that fault's reminders. Both programs rebuild both files.
 
 ## 6. Restoring
 

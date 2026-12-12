@@ -5,6 +5,7 @@
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -15,12 +16,15 @@ use std::time::{Duration, Instant};
 const TOKEN_MARK: &str = "marker-alarm-token-4471";
 const ALARM_PATH: &str = "/v1/monitor/alarm";
 const KLOG_QUIET: &str = "echo standin-kernel-9131 quiet";
+/// What the web server answers when nothing is wrong with its disks.
+const SSH_HEALTHY: &str = "echo pokoin-ops-mounts\necho '/dev/sdb1 /mnt/standin ext4 rw 0 0'\necho pokoin-ops-klog\necho standin-kernel-9131 quiet";
 
 /// One answer of the stand-in route.
 #[derive(Clone)]
 struct Answer {
     status: u16,
     retry_after: Option<String>,
+    location: Option<String>,
 }
 
 impl Answer {
@@ -28,18 +32,29 @@ impl Answer {
         Answer {
             status: 201,
             retry_after: None,
+            location: None,
         }
     }
     fn with(status: u16) -> Answer {
         Answer {
             status,
             retry_after: None,
+            location: None,
         }
     }
     fn after(seconds: &str) -> Answer {
         Answer {
             status: 429,
             retry_after: Some(seconds.to_string()),
+            location: None,
+        }
+    }
+    /// A redirect to `url`: an alarm sender must not follow it, because the token goes with it.
+    fn to(url: &str) -> Answer {
+        Answer {
+            status: 302,
+            retry_after: None,
+            location: Some(url.to_string()),
         }
     }
 }
@@ -48,6 +63,8 @@ impl Answer {
 struct Route {
     port: u16,
     alarms: Arc<Mutex<Vec<(String, String, String)>>>,
+    /// Every path it was asked for, the health check included: what a probe would look like.
+    asked: Arc<Mutex<Vec<String>>>,
     script: Arc<Mutex<VecDeque<Answer>>>,
     fallback: Arc<Mutex<Answer>>,
     shop_ok: Arc<AtomicBool>,
@@ -61,13 +78,15 @@ impl Route {
         let route = Route {
             port,
             alarms: Arc::new(Mutex::new(Vec::new())),
+            asked: Arc::new(Mutex::new(Vec::new())),
             script: Arc::new(Mutex::new(VecDeque::new())),
             fallback: Arc::new(Mutex::new(Answer::taken())),
             shop_ok: Arc::new(AtomicBool::new(true)),
             pause: Arc::new(Mutex::new(Duration::ZERO)),
         };
-        let (alarms, script, fallback, shop_ok, pause) = (
+        let (alarms, asked, script, fallback, shop_ok, pause) = (
             route.alarms.clone(),
+            route.asked.clone(),
             route.script.clone(),
             route.fallback.clone(),
             route.shop_ok.clone(),
@@ -76,8 +95,9 @@ impl Route {
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { break };
-                let (alarms, script, fallback, shop_ok, pause) = (
+                let (alarms, asked, script, fallback, shop_ok, pause) = (
                     alarms.clone(),
+                    asked.clone(),
                     script.clone(),
                     fallback.clone(),
                     shop_ok.clone(),
@@ -88,9 +108,17 @@ impl Route {
                     let Some((path, auth, body)) = read_request(&mut stream) else {
                         return;
                     };
+                    asked.lock().unwrap().push(path.clone());
                     if path.starts_with("/healthz") {
                         let ok = shop_ok.load(Ordering::SeqCst);
-                        reply(&mut stream, 200, "OK", None, &format!("{{\"ok\":{ok}}}"));
+                        reply(
+                            &mut stream,
+                            200,
+                            "OK",
+                            None,
+                            None,
+                            &format!("{{\"ok\":{ok}}}"),
+                        );
                         return;
                     }
                     alarms.lock().unwrap().push((path, auth, body));
@@ -108,6 +136,7 @@ impl Route {
                         next.status,
                         "Answer",
                         next.retry_after.as_deref(),
+                        next.location.as_deref(),
                         "{}",
                     );
                 });
@@ -136,6 +165,12 @@ impl Route {
 
     fn clear(&self) {
         self.alarms.lock().unwrap().clear();
+        self.asked.lock().unwrap().clear();
+    }
+
+    /// Every path this route was asked for, oldest first.
+    fn asks(&self) -> Vec<String> {
+        self.asked.lock().unwrap().clone()
     }
 
     /// The alarm calls, oldest first.
@@ -226,10 +261,20 @@ fn read_request(stream: &mut TcpStream) -> Option<(String, String, String)> {
     Some((path, auth, String::from_utf8_lossy(&body).into_owned()))
 }
 
-fn reply(stream: &mut TcpStream, code: u16, reason: &str, retry_after: Option<&str>, body: &str) {
+fn reply(
+    stream: &mut TcpStream,
+    code: u16,
+    reason: &str,
+    retry_after: Option<&str>,
+    location: Option<&str>,
+    body: &str,
+) {
     let mut text = format!("HTTP/1.1 {code} {reason}\r\n");
     if let Some(after) = retry_after {
         text.push_str(&format!("retry-after: {after}\r\n"));
+    }
+    if let Some(where_to) = location {
+        text.push_str(&format!("location: {where_to}\r\n"));
     }
     text.push_str(&format!(
         "content-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
@@ -334,7 +379,7 @@ impl Harness {
     }
 
     fn ssh_healthy(&self) {
-        self.standin("ssh", &format!("echo pokoin-ops-mounts\necho '/dev/sdb1 /mnt/standin ext4 rw 0 0'\necho pokoin-ops-klog\n{KLOG_QUIET}"));
+        self.standin("ssh", SSH_HEALTHY);
     }
 
     fn envs(&self) -> Vec<(String, String)> {
@@ -601,7 +646,10 @@ fn a_disk_error_in_the_log_is_said_once() {
 #[test]
 fn the_other_machine_is_asked_in_one_read_only_command() {
     let h = Harness::start();
-    h.standin("ssh", "echo pokoin-ops-mounts\necho '/dev/sdb1 /mnt/standin ext4 ro 0 0'\necho pokoin-ops-klog\necho marker-kernel-9131 quiet");
+    h.standin(
+        "ssh",
+        "echo pokoin-ops-mounts\necho '/dev/sdb1 /mnt/standin ext4 ro 0 0'\necho pokoin-ops-klog\necho marker-kernel-9131 quiet",
+    );
     h.run(&["sentinel", "--role", "nezopt"]);
     assert_eq!(said(&h, "disk.web"), ["fault".to_string()]);
     h.run(&["sentinel", "--role", "nezopt"]);
@@ -613,7 +661,10 @@ fn the_other_machine_is_asked_in_one_read_only_command() {
     // What the answer was made of never travels to the phone.
     assert_said_nothing_of_the_fixture(&h);
     // The same question with a healthy table ends it.
-    h.standin("ssh", "echo pokoin-ops-mounts\necho '/dev/sdb1 /mnt/standin ext4 rw 0 0'\necho pokoin-ops-klog\necho marker-kernel-9131 quiet");
+    h.standin(
+        "ssh",
+        "echo pokoin-ops-mounts\necho '/dev/sdb1 /mnt/standin ext4 rw 0 0'\necho pokoin-ops-klog\necho marker-kernel-9131 quiet",
+    );
     h.run(&["sentinel", "--role", "nezopt"]);
     assert_eq!(
         said(&h, "disk.web"),
@@ -631,7 +682,10 @@ fn the_other_machine_is_asked_in_one_read_only_command() {
 fn a_check_that_cannot_answer_becomes_a_fault_of_its_own() {
     let h = Harness::start();
     // The mount table comes and the kernel log does not: that is not a clean answer.
-    h.standin("ssh", "echo pokoin-ops-mounts\necho '/dev/sdb1 /mnt/standin ext4 rw 0 0'\necho pokoin-ops-klog\necho pokoin-ops-klog-no");
+    h.standin(
+        "ssh",
+        "echo pokoin-ops-mounts\necho '/dev/sdb1 /mnt/standin ext4 rw 0 0'\necho pokoin-ops-klog\necho pokoin-ops-klog-no",
+    );
     stamp(&h.state, "pi-health.stamp", chrono::Utc::now().timestamp());
     for _ in 0..2 {
         h.run(&["sentinel", "--role", "nezopt"]);
@@ -710,7 +764,6 @@ fn a_push_that_cannot_be_made_is_a_failure_never_a_skip() {
         "/nonexistent/standin/alarm.token".to_string(),
     )];
     let empty_token: Vec<(String, String)> = Vec::new();
-    let no_url = vec![("POKOIN_OPS_ALARM_URL".to_string(), String::new())];
     let dead_url = vec![(
         "POKOIN_OPS_ALARM_URL".to_string(),
         format!("http://127.0.0.1:{}", closed_port()),
@@ -718,7 +771,6 @@ fn a_push_that_cannot_be_made_is_a_failure_never_a_skip() {
     for (name, extra) in [
         ("a token file that is not there", missing),
         ("a token file with no line", empty_token),
-        ("no route named", no_url),
         ("a route that is not there", dead_url),
     ] {
         let h = Harness::start();
@@ -972,39 +1024,49 @@ fn two_programs_at_once_lose_nothing_and_send_nothing_twice() {
         "echo 'standin-kernel-9131 EXT4-fs error (device sdb1)'",
     );
     h.run(&["sentinel", "--role", "nezopt"]);
-    let owed = h.pending();
-    assert!(
-        owed.contains(&("shop.down".to_string(), "fault".to_string())),
-        "{owed:?}"
+    let mut owed = h.pending();
+    owed.sort();
+    assert_eq!(
+        owed,
+        [
+            ("disk.main".to_string(), "fault".to_string()),
+            ("shop.down".to_string(), "fault".to_string())
+        ],
+        "two faults are owed, and nothing else"
     );
-    assert!(
-        owed.contains(&("disk.main".to_string(), "fault".to_string())),
-        "{owed:?}"
-    );
-    // The route works again and both programs deliver from one queue at the same time.
+    // The route works again, and both programs deliver from one queue at the same time. The
+    // overlap is repeated: a queue both programs share must answer the same way every time.
     h.route.answer(Vec::new(), Answer::taken());
-    h.route.hold(Duration::from_millis(200));
-    h.route.clear();
+    h.route.hold(Duration::from_millis(60));
     std::thread::sleep(Duration::from_millis(1_200));
-    let mut one = h.spawn(&["pi-health"]);
-    let mut two = h.spawn(&["sentinel", "--role", "nezopt"]);
-    let _ = one.wait();
-    let _ = two.wait();
-    let mut went: Vec<(String, String)> = h
-        .route
-        .sent()
-        .into_iter()
-        .filter(|(key, _)| key == "shop.down" || key == "disk.main")
-        .collect();
-    let mut want = vec![
-        ("disk.main".to_string(), "fault".to_string()),
-        ("shop.down".to_string(), "fault".to_string()),
-    ];
-    went.sort();
-    want.sort();
-    assert_eq!(went, want, "each kept message went out exactly once");
+    for round in 1..=10 {
+        h.route.clear();
+        let mut one = h.spawn(&["pi-health"]);
+        let mut two = h.spawn(&["sentinel", "--role", "nezopt"]);
+        let (first, second) = (one.wait(), two.wait());
+        for (name, done) in [("pi-health", &first), ("sentinel", &second)] {
+            assert!(
+                matches!(done, Ok(status) if status.success()),
+                "round {round}: {name} failed: {done:?}"
+            );
+        }
+        let sent = h.route.sent();
+        // The first pair empties the queue; after it nothing is owed, so nothing may be sent.
+        let want: Vec<(String, String)> = if round == 1 {
+            vec![
+                ("disk.main".to_string(), "fault".to_string()),
+                ("shop.down".to_string(), "fault".to_string()),
+            ]
+        } else {
+            Vec::new()
+        };
+        let mut got = sent.clone();
+        got.sort();
+        assert_eq!(got, want, "round {round} made {} requests", sent.len());
+        assert_nothing_twice(&h);
+    }
     assert_eq!(h.pending(), [], "and nothing was left behind");
-    assert_nothing_twice(&h);
+    assert_said_nothing_of_the_fixture(&h);
 }
 
 #[test]
@@ -1118,4 +1180,292 @@ fn the_other_role_runs_no_alarms() {
     h.run(&["sentinel", "--role", "pi"]);
     assert_eq!(h.route.count(), 0, "the web server runs no alarm phase");
     assert!(!h.state.join("alarms.json").exists());
+}
+
+/// A stand-in command that writes down every call it was asked for, and still answers `body`.
+fn recorder(h: &Harness, name: &str, to: &Path, body: &str) {
+    h.standin(
+        name,
+        &format!(
+            "echo \"$*\" >> {}\n{body}",
+            to.display().to_string().replace('"', "\\\"")
+        ),
+    );
+}
+
+fn asked(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap_or_default()
+}
+
+#[test]
+fn no_alarm_address_means_no_probe_and_no_file_at_all() {
+    for (args, stamp) in [
+        (vec!["pi-health"], "pi-health.stamp"),
+        (vec!["sentinel", "--role", "nezopt"], "sentinel.stamp"),
+    ] {
+        let h = Harness::start();
+        let marks = h.state.join("asked");
+        recorder(
+            &h,
+            "journalctl",
+            &marks,
+            "echo 'standin-kernel-9131 Buffer I/O error on dev sdb1, logical block 0'",
+        );
+        recorder(
+            &h,
+            "ssh",
+            &marks,
+            "echo pokoin-ops-mounts\necho '/dev/sdb1 /mnt/standin ext4 ro 0 0'\necho pokoin-ops-klog\necho standin-kernel-9131 quiet",
+        );
+        h.route.shop(false);
+        let gone = h.alarm_url("");
+        let out = h.run_extra(&gone, &args);
+        assert!(out.status.success(), "{}", h.text(&out));
+        let printed = h.text(&out);
+        assert!(!printed.contains("alarm:"), "{printed}");
+        assert_eq!(h.route.count(), 0, "{args:?} sent an alarm");
+        assert!(
+            !h.route.asks().iter().any(|p| p.starts_with("/healthz")),
+            "{args:?} probed the shop: {:?}",
+            h.route.asks()
+        );
+        let marks = asked(&marks);
+        assert!(
+            !marks.contains("--since=-15min"),
+            "{args:?} read the kernel log: {marks}"
+        );
+        assert!(
+            !marks.contains("pokoin-ops-mounts"),
+            "{args:?} asked the web server: {marks}"
+        );
+        assert!(
+            !h.state.join("alarms.json").exists(),
+            "{args:?} wrote a queue without an address"
+        );
+        assert!(
+            !h.state.join(stamp).exists(),
+            "{args:?} wrote a result it will never send"
+        );
+    }
+    // A dry run with no address still says what it would see.
+    let h = Harness::start();
+    h.standin(
+        "journalctl",
+        "echo 'standin-kernel-9131 Buffer I/O error on dev sdb1, logical block 0'",
+    );
+    let gone = h.alarm_url("");
+    let out = h.run_extra(&gone, &["sentinel", "--role", "nezopt", "--dry-run"]);
+    let printed = h.text(&out);
+    assert!(
+        printed.contains("[dry-run alarm] fault disk.main:"),
+        "{printed}"
+    );
+    assert_eq!(h.route.count(), 0);
+    assert!(!h.state.join("alarms.json").exists());
+}
+
+#[test]
+fn an_address_that_is_not_tls_nor_this_machine_is_no_address() {
+    for url in [
+        "http://monitor.example.invalid",
+        "https:/monitor.example.invalid",
+        "http://127.0.0.1.evil.example.invalid",
+        "http://localhost.evil.example.invalid",
+        "ftp://127.0.0.1",
+    ] {
+        let h = Harness::start();
+        let marks = h.state.join("asked");
+        recorder(&h, "journalctl", &marks, KLOG_QUIET);
+        h.route.shop(false);
+        let other = h.alarm_url(url);
+        let out = h.run_extra(&other, &["sentinel", "--role", "nezopt"]);
+        let printed = h.text(&out);
+        assert!(out.status.success(), "{url}: {printed}");
+        assert_eq!(
+            printed.matches("is neither a TLS address").count(),
+            1,
+            "{url}: {printed}"
+        );
+        assert_eq!(h.route.count(), 0, "{url}: a call went to the fixture");
+        assert!(
+            !asked(&marks).contains("--since=-15min"),
+            "{url}: a probe ran: {marks:?}"
+        );
+        assert!(
+            !h.state.join("alarms.json").exists(),
+            "{url}: a queue was written"
+        );
+    }
+}
+
+#[test]
+fn a_child_that_never_answers_is_cut_off_by_the_run_budget() {
+    let h = Harness::start();
+    stamp(&h.state, "pi-health.stamp", chrono::Utc::now().timestamp());
+    h.standin(
+        "journalctl",
+        "case \"$*\" in *--since=-15min*) exec sleep 600;; esac\necho standin-kernel-9131 quiet",
+    );
+    let started = Instant::now();
+    let out = h.run(&["sentinel", "--role", "nezopt"]);
+    let took = started.elapsed();
+    assert!(out.status.success(), "{}", h.text(&out));
+    assert!(
+        took <= Duration::from_secs(25),
+        "the alarms of one run took {took:?}"
+    );
+    assert!(
+        h.text(&out).contains("kernel log"),
+        "a command that had to be killed is no answer: {}",
+        h.text(&out)
+    );
+    assert_eq!(
+        said(&h, "disk.main"),
+        Vec::<String>::new(),
+        "a probe that was cut off says nothing about the disk"
+    );
+}
+
+#[test]
+fn a_state_file_held_by_another_process_ends_only_the_alarm_part() {
+    let h = Harness::start();
+    h.route.shop(false);
+    let held = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(h.state.join("alarms.lock"))
+        .unwrap();
+    assert_eq!(unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_EX) }, 0);
+    let started = Instant::now();
+    let out = h.run(&["pi-health"]);
+    let took = started.elapsed();
+    drop(held);
+    let printed = h.text(&out);
+    assert!(out.status.success(), "{printed}");
+    assert!(
+        took <= Duration::from_secs(25),
+        "the run waited {took:?} for the state file"
+    );
+    assert!(printed.contains("alarm: state"), "{printed}");
+    assert_eq!(
+        h.route.count(),
+        0,
+        "nothing was sent while the state was held"
+    );
+    assert!(
+        !h.state.join("alarms.json").exists(),
+        "and no queue was written"
+    );
+    assert!(!h.state.join("pi-health.stamp").exists());
+    // The same program does its alarm work as soon as the file is free again.
+    h.run(&["pi-health"]);
+    h.run(&["pi-health"]);
+    assert_eq!(
+        h.route.sent(),
+        [("shop.down".to_string(), "fault".to_string())]
+    );
+}
+
+#[test]
+fn a_redirect_is_not_followed() {
+    let h = Harness::start();
+    let other = Route::start();
+    h.route
+        .answer(vec![Answer::to(&other.base())], Answer::taken());
+    h.route.shop(false);
+    h.run(&["pi-health"]);
+    h.run(&["pi-health"]);
+    assert_eq!(h.route.count(), 1);
+    assert_eq!(
+        other.asks(),
+        Vec::<String>::new(),
+        "the redirect target received no request at all"
+    );
+    assert_eq!(
+        h.pending(),
+        [("shop.down".to_string(), "fault".to_string())],
+        "a redirect is not an answer: the message is kept"
+    );
+    std::thread::sleep(Duration::from_millis(1_200));
+    let out = h.run(&["pi-health"]);
+    assert!(
+        h.text(&out).contains("alarm: shop.down fault delivered"),
+        "{}",
+        h.text(&out)
+    );
+    assert_eq!(
+        other.asks(),
+        Vec::<String>::new(),
+        "and still no request went to that address"
+    );
+    assert_eq!(h.pending(), []);
+}
+
+#[test]
+fn the_shop_is_the_first_message_the_route_is_asked_for() {
+    let h = Harness::start();
+    h.route.answer(Vec::new(), Answer::with(502));
+    h.route.shop(false);
+    h.run(&["pi-health"]);
+    h.run(&["pi-health"]);
+    assert_eq!(
+        h.route.sent(),
+        [("shop.down".to_string(), "fault".to_string())],
+        "the second run is the first try of the shop"
+    );
+    h.standin(
+        "journalctl",
+        "echo 'standin-kernel-9131 EXT4-fs error (device sdb1)'",
+    );
+    std::thread::sleep(Duration::from_millis(1_200));
+    h.route.clear();
+    h.run(&["sentinel", "--role", "nezopt"]);
+    assert_eq!(
+        h.route.sent(),
+        [
+            ("shop.down".to_string(), "fault".to_string()),
+            ("disk.main".to_string(), "fault".to_string())
+        ],
+        "the shop is said before the disk"
+    );
+}
+
+#[test]
+fn a_web_server_destination_that_is_not_plain_is_a_dead_check() {
+    for dest in [
+        "-oProxyCommand=sh".to_string(),
+        "web server.example.invalid".to_string(),
+        "web\tserver".to_string(),
+        "web\u{1}server".to_string(),
+    ] {
+        let h = Harness::start();
+        let marks = h.state.join("asked");
+        recorder(
+            &h,
+            "ssh",
+            &marks,
+            "echo pokoin-ops-mounts\necho '/dev/sdb1 /mnt/standin ext4 rw 0 0'\necho pokoin-ops-klog\necho standin-kernel-9131 quiet",
+        );
+        stamp(&h.state, "pi-health.stamp", chrono::Utc::now().timestamp());
+        let bad = vec![("POKOIN_PI_SSH".to_string(), dest.clone())];
+        let mut printed = String::new();
+        for _ in 0..3 {
+            let out = h.run_extra(&bad, &["sentinel", "--role", "nezopt"]);
+            assert!(out.status.success(), "{dest:?}: {}", h.text(&out));
+            printed.push_str(&h.text(&out));
+        }
+        assert!(
+            !asked(&marks).contains("pokoin-ops-mounts"),
+            "{dest:?} was still asked: {marks:?}"
+        );
+        assert_eq!(
+            said(&h, "checks.web-disk"),
+            ["fault".to_string()],
+            "{dest:?} is a check that cannot run: {printed}"
+        );
+        assert!(
+            h.route.sent().iter().all(|(key, _)| key != "disk.web"),
+            "{dest:?}: a question that was never asked says nothing about a disk"
+        );
+    }
 }

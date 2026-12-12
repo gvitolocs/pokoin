@@ -10,14 +10,15 @@
 //! budget of its own) and then one change of the shared queue: `crate::alarm` owns that file,
 //! the retries and the sending.
 
-use crate::{alarm, env, pi, secretary, sys};
+use crate::{alarm, env, pi, secretary};
 use anyhow::{anyhow, bail, Context, Result};
 use std::io::Read;
 use std::os::fd::AsRawFd;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-const KEY_SHOP: &str = "shop.down";
+/// The key the queue asks for first: the same one `crate::alarm` puts before the others.
+const KEY_SHOP: &str = alarm::FIRST;
 const KEY_MACHINES: &str = "machines.single";
 const KEY_DISK_MAIN: &str = "disk.main";
 const KEY_DISK_WEB: &str = "disk.web";
@@ -43,8 +44,9 @@ const MOUNTS_PATH: &str = "/proc/self/mounts";
 const UPTIME_PATH: &str = "/proc/uptime";
 /// The kernel log of the window the disk faults speak of.
 const KLOG_ARGS: [&str; 5] = ["-k", "--since=-15min", "--no-pager", "-o", "cat"];
-/// The file systems a real disk is made of: no squashfs, no tmpfs, no vfat boot partition.
-const DISK_FSTYPES: [&str; 5] = ["ext4", "xfs", "btrfs", "f2fs", "zfs"];
+/// The file systems a real disk is made of: no squashfs, no tmpfs, no vfat boot partition. ZFS is
+/// not among them: its mounts name a pool, not a device under `/dev/`.
+const DISK_FSTYPES: [&str; 4] = ["ext4", "xfs", "btrfs", "f2fs"];
 /// Snap mounts are read-only by design.
 const SKIP_MOUNTS: [&str; 2] = ["/snap", "/var/snap"];
 
@@ -58,6 +60,7 @@ const WEB_LIMIT_S: u64 = 15;
 const POLL: Duration = Duration::from_millis(20);
 
 /// One fault's fixed words: what starts it, and what ends it.
+#[derive(Clone, Copy)]
 struct Say {
     open: &'static str,
     open_text: &'static str,
@@ -89,9 +92,10 @@ const SAY_DISK_MAIN: Say = Say {
                 minutes names a disk I/O or file-system error. Writes there are failing now: the \
                 databases, the backups and anything spooled on that disk are at risk. Do not reboot \
                 the machine before you have looked at that log.",
-    back: "The main server disks look healthy",
-    back_text: "The main server has no read-only disk mount and no disk error in its kernel log of the \
-                last 15 minutes.",
+    back: "No new disk errors for 15 minutes",
+    back_text: "No new disk or file-system error was logged on the main server in the last 15 minutes. \
+                Nothing here says a disk is repaired: the machine may still be running on a damaged \
+                one, and what made that log is still there to be looked at.",
 };
 
 const SAY_DISK_WEB: Say = Say {
@@ -99,9 +103,28 @@ const SAY_DISK_WEB: Say = Say {
     open_text: "The main server asked the web server about its disks and found a read-only mount or a \
                 disk error in its kernel log of the last 15 minutes. The database replica and the \
                 spooled write-ahead log live on that machine, so a backup or a failover could fail there.",
-    back: "The web server disks look healthy",
-    back_text: "The web server reports no read-only disk mount and no disk error in its kernel log of \
-                the last 15 minutes.",
+    back: "No new disk errors for 15 minutes",
+    back_text: "The web server logged no new disk or file-system error in the last 15 minutes, which is \
+                what it was asked about. Nothing here says a disk is repaired: the machine may still be \
+                running on a damaged one, and what made that log is still there to be looked at.",
+};
+
+/// The end of a disk fault that was a disk mounted read-only, and is mounted read-write again. The
+/// fault's own words start it; an alarm never promises that a disk was fixed.
+const SAY_RO_MAIN: Say = Say {
+    back: "The disk is writable again",
+    back_text: "The disk of the main server that was mounted read-only is mounted read-write again, and \
+                its kernel log of the last 15 minutes names no disk or file-system error. Nothing here \
+                says the disk is repaired: what made it read-only still has to be looked at.",
+    ..SAY_DISK_MAIN
+};
+
+const SAY_RO_WEB: Say = Say {
+    back: "The disk is writable again",
+    back_text: "The disk of the web server that was mounted read-only is mounted read-write again, and \
+                its kernel log of the last 15 minutes names no disk or file-system error. Nothing here \
+                says the disk is repaired: what made it read-only still has to be looked at.",
+    ..SAY_DISK_WEB
 };
 
 const SAY_CHECKS_SENTINEL: Say = Say {
@@ -146,12 +169,18 @@ const TEST_TEXT: &str =
                          fault: it only shows that the route, the token and the queue work.";
 
 /// What a disk probe could learn. `Unknown` is a probe that could not run: never good news.
+/// `ReadOnly` and `Damaged` start the same fault; which of them it was decides what ends it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Disk {
     Healthy,
     Damaged,
+    ReadOnly,
     Unknown,
 }
+
+/// What a disk probe last saw, kept in the shared state for the words of the fault's end.
+const CAUSE_MOUNT: u8 = 1;
+const CAUSE_LOG: u8 = 2;
 
 /// The markers of the web server's answer. A kernel log that could not be read makes the whole
 /// answer unusable, even when its mount table came through.
@@ -189,11 +218,29 @@ fn set(s: &mut alarm::Store, key: &str, active: bool, say: &Say, may_open: bool)
 }
 
 /// A damaged disk starts the fault, a healthy one ends it, and a probe that could not run
-/// changes nothing: `checks.*` is the fault for that.
-fn disk(s: &mut alarm::Store, key: &str, state: Disk, say: &Say) {
+/// changes nothing: `checks.*` is the fault for that. Which words end it is decided by what the
+/// probe last saw, kept in the state because the end usually comes in another run.
+fn disk(s: &mut alarm::Store, key: &str, state: Disk, say: &Say, writable: &Say) {
+    let mut c = s.counters.get(key).copied().unwrap_or_default();
     match state {
-        Disk::Healthy => set(s, key, false, say, true),
-        Disk::Damaged => set(s, key, true, say, true),
+        Disk::Healthy => {
+            let back = if c.cause == CAUSE_MOUNT {
+                writable
+            } else {
+                say
+            };
+            set(s, key, false, back, true);
+        }
+        Disk::ReadOnly => {
+            c.cause = CAUSE_MOUNT;
+            s.counters.insert(key.to_string(), c);
+            set(s, key, true, say, true);
+        }
+        Disk::Damaged => {
+            c.cause = CAUSE_LOG;
+            s.counters.insert(key.to_string(), c);
+            set(s, key, true, say, true);
+        }
         Disk::Unknown => {}
     }
 }
@@ -271,16 +318,19 @@ fn under(mount: &str, dir: &str) -> bool {
 }
 
 /// A kernel log that names a disk or a file-system error. The kernel's own case is not ours, so
-/// every needle is matched lower-cased.
+/// every needle is matched lower-cased. A timeout is only a disk when the line names an nvme
+/// device: a service that gives up on a socket says nothing about a disk.
 fn klog_damage(log: &str) -> bool {
-    const NEEDLES: [&str; 3] = [
+    const NEEDLES: [&str; 4] = [
         "i/o error",
         "ext4-fs error",
         "remounting filesystem read-only",
+        "critical medium error",
     ];
     log.lines().any(|line| {
         let low = line.to_lowercase();
         NEEDLES.iter().any(|n| low.contains(n))
+            || (low.contains("nvme") && low.contains("timeout"))
             || (low.contains("xfs") && (low.contains("corruption") || low.contains("shut down")))
     })
 }
@@ -309,39 +359,48 @@ fn web_answer(text: &str) -> Disk {
 }
 
 fn disk_state(mounts: &str, klog: &str) -> Disk {
-    if read_only_mounts(mounts).is_empty() && !klog_damage(klog) {
-        Disk::Healthy
-    } else {
+    if !read_only_mounts(mounts).is_empty() {
+        Disk::ReadOnly
+    } else if klog_damage(klog) {
         Disk::Damaged
+    } else {
+        Disk::Healthy
     }
 }
 
-/// Seconds since this machine booted; `None` when the kernel's counter is not there.
-fn uptime_s() -> Option<f64> {
-    std::fs::read_to_string(UPTIME_PATH)
-        .ok()?
-        .split_whitespace()
-        .next()?
-        .parse()
-        .ok()
+/// The seconds since boot in the text of `/proc/uptime`; nothing at all for a text that does not
+/// hold a number.
+fn uptime_of(text: Option<&str>) -> Option<f64> {
+    text?.split_whitespace().next()?.parse().ok()
 }
 
 /// Right after a boot the other program has not had its timer yet, so no `checks.` fault starts
-/// until the machine has been up for the age of a check.
+/// until the machine has been up for the age of a check. A counter that cannot be read is not a
+/// young machine: the checks are not held back by it.
+fn may_start(up: Option<f64>, age: i64) -> bool {
+    match up {
+        Some(seconds) => past_grace(seconds, age),
+        None => {
+            eprintln!("alarm: {UPTIME_PATH} cannot be read: no grace for the checks");
+            true
+        }
+    }
+}
+
 fn past_grace(up_s: f64, age: i64) -> bool {
     up_s >= age as f64
 }
 
 fn may_start_checks(age: i64) -> bool {
-    uptime_s().is_some_and(|up| past_grace(up, age))
+    let text = std::fs::read_to_string(UPTIME_PATH).ok();
+    may_start(uptime_of(text.as_deref()), age)
 }
 
 fn write_stamp(name: &str) -> Result<()> {
     let dir = env::state_dir();
     std::fs::create_dir_all(&dir).with_context(|| format!("{}", dir.display()))?;
-    let path = dir.join(name);
-    std::fs::write(&path, format!("{}\n", chrono::Utc::now().timestamp()))
-        .with_context(|| format!("{}", path.display()))
+    let at = format!("{}\n", chrono::Utc::now().timestamp());
+    alarm::write_atomic(&dir.join(name), at.as_bytes())
 }
 
 fn read_stamp(name: &str) -> Option<i64> {
@@ -352,8 +411,9 @@ fn read_stamp(name: &str) -> Option<i64> {
         .ok()
 }
 
-/// `sys::output` with a hard total limit, for a command that crosses the network. Its pipes are
-/// drained while it runs, so a long answer cannot fill them and hang the child.
+/// One child run with a hard total limit, for a command that crosses the network or may never
+/// answer. Its pipes are drained while it runs, so a long answer cannot fill them and hang the
+/// child; at the limit the child is killed and there is no answer at all.
 fn capped(program: &str, args: &[&str], limit: Duration) -> Result<String> {
     let mut child = Command::new(program)
         .args(args)
@@ -466,7 +526,9 @@ fn main_disk(dl: &alarm::Deadline) -> Disk {
         eprintln!("alarm: {KEY_DISK_MAIN}: out of time for the kernel log");
         return Disk::Unknown;
     }
-    match sys::output("journalctl", &KLOG_ARGS) {
+    // The same capped run as the ask of the web server: a command that does not answer within
+    // what the alarm part of this run has left is killed, and is no answer at all.
+    match capped("journalctl", &KLOG_ARGS, dl.left()) {
         Ok(klog) => disk_state(&mounts, &klog),
         Err(err) => {
             // A mount table that can be read while the kernel log cannot is not a clean answer.
@@ -479,9 +541,23 @@ fn main_disk(dl: &alarm::Deadline) -> Disk {
     }
 }
 
-fn web_disk(dl: &alarm::Deadline) -> Disk {
+/// The web server as it may be asked about: a plain name, because the value goes to `ssh` as one
+/// argument of its own. A leading `-` would become an option, and white space several arguments.
+/// Nothing at all when there is no way to ask.
+fn ssh_target() -> Option<String> {
     let Some(dest) = env::get(PI_SSH_KEY) else {
         eprintln!("alarm: {KEY_CHECKS_WEB_DISK}: {PI_SSH_KEY} is not set");
+        return None;
+    };
+    if dest.starts_with('-') || dest.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        eprintln!("alarm: {KEY_CHECKS_WEB_DISK}: {PI_SSH_KEY} is not a plain host name");
+        return None;
+    }
+    Some(dest)
+}
+
+fn web_disk(dl: &alarm::Deadline) -> Disk {
+    let Some(dest) = ssh_target() else {
         return Disk::Unknown;
     };
     if dl.expired() {
@@ -496,7 +572,11 @@ fn web_disk(dl: &alarm::Deadline) -> Disk {
         dest.as_str(),
         WEB_PROBE,
     ];
-    match capped("ssh", &args, Duration::from_secs(WEB_LIMIT_S)) {
+    match capped(
+        "ssh",
+        &args,
+        Duration::from_secs(WEB_LIMIT_S).min(dl.left()),
+    ) {
         Ok(text) => web_answer(&text),
         Err(err) => {
             eprintln!("alarm: {KEY_CHECKS_WEB_DISK}: {err:#}");
@@ -560,9 +640,9 @@ fn probe_pi_health(dl: &alarm::Deadline, now: i64) -> Watched {
 
 /// The alarms of the main server, from what its run just saw. Pure, so a test can hand it a time.
 fn apply_sentinel(s: &mut alarm::Store, seen: &Seen, now: i64) {
-    disk(s, KEY_DISK_MAIN, seen.main, &SAY_DISK_MAIN);
+    disk(s, KEY_DISK_MAIN, seen.main, &SAY_DISK_MAIN, &SAY_RO_MAIN);
     if let Some(web) = seen.web {
-        disk(s, KEY_DISK_WEB, web, &SAY_DISK_WEB);
+        disk(s, KEY_DISK_WEB, web, &SAY_DISK_WEB, &SAY_RO_WEB);
         streak(
             s,
             KEY_CHECKS_WEB_DISK,
@@ -611,12 +691,17 @@ fn apply_pi_health(s: &mut alarm::Store, seen: &Watched, now: i64) {
 }
 
 /// The alarm phase of `sentinel --role nezopt`. Nothing happens for the `pi` role: it is the
-/// main server that owns these faults.
+/// main server that owns these faults. With no alarm address the phase does nothing at all: no
+/// probe, no ask, no state file, no stamp. A dry run still says what it would see.
 pub fn sentinel_phase(dry_run: bool) {
     let dl = alarm::Deadline::start();
     let now = chrono::Utc::now().timestamp();
+    let shown = dry_run || alarm::dry();
+    if !shown && alarm::url().is_none() {
+        return;
+    }
     let seen = probe_sentinel(&dl, now);
-    if dry_run || alarm::dry() {
+    if shown {
         let mut s = alarm::snapshot();
         s.recover(now);
         apply_sentinel(&mut s, &seen, now);
@@ -624,7 +709,7 @@ pub fn sentinel_phase(dry_run: bool) {
         alarm::print_pending(&s);
         return;
     }
-    if let Err(err) = alarm::update(|s, t| apply_sentinel(s, &seen, t)) {
+    if let Err(err) = alarm::update(&dl, |s, t| apply_sentinel(s, &seen, t)) {
         eprintln!("alarm: state: {err:#}");
         return;
     }
@@ -634,12 +719,17 @@ pub fn sentinel_phase(dry_run: bool) {
     alarm::deliver(&dl);
 }
 
-/// The alarm phase of `pi-health`.
+/// The alarm phase of `pi-health`. With no alarm address it does nothing at all, as the other
+/// phase does.
 pub fn pi_health_phase() {
     let dl = alarm::Deadline::start();
     let now = chrono::Utc::now().timestamp();
+    let shown = alarm::dry();
+    if !shown && alarm::url().is_none() {
+        return;
+    }
     let seen = probe_pi_health(&dl, now);
-    if alarm::dry() {
+    if shown {
         let mut s = alarm::snapshot();
         s.recover(now);
         apply_pi_health(&mut s, &seen, now);
@@ -647,7 +737,7 @@ pub fn pi_health_phase() {
         alarm::print_pending(&s);
         return;
     }
-    if let Err(err) = alarm::update(|s, t| apply_pi_health(s, &seen, t)) {
+    if let Err(err) = alarm::update(&dl, |s, t| apply_pi_health(s, &seen, t)) {
         eprintln!("alarm: state: {err:#}");
         return;
     }
@@ -739,6 +829,8 @@ mod tests {
         assert!(read_only_mounts("/dev/sda1 /snap/keep/1 ext4 ro 0 0\n").is_empty());
         assert!(read_only_mounts("/dev/sda1 /var/snap/keep/1 ext4 ro 0 0\n").is_empty());
         assert!(read_only_mounts("/dev/sda1 /mnt/x squashfs ro 0 0\n").is_empty());
+        // A ZFS mount names a pool, not a device: it is not one of the file systems of a disk.
+        assert!(read_only_mounts("/dev/sda1 /mnt/x zfs ro 0 0\n").is_empty());
         assert!(read_only_mounts("tmpfs /run tmpfs ro 0 0\n").is_empty());
         assert_eq!(
             read_only_mounts("/dev/sda1 /snapshot ext4 ro 0 0\n"),
@@ -769,6 +861,12 @@ mod tests {
         assert!(klog_damage(
             "XFS (sdb1): Metadata I/O Error (0x1) detected; filesystem has been shut down"
         ));
+        assert!(klog_damage(
+            "ata3.00: failed command: READ FPDMA QUEUED, critical medium error, dev sda"
+        ));
+        // A timeout is a disk only when the line names the device it timed out on.
+        assert!(klog_damage("nvme nvme0: I/O 128 QID 1 timeout, aborting"));
+        assert!(klog_damage("NVME0(nvme0c0n1): timeout, reset controller"));
         assert!(!klog_damage(
             "systemd-journald[312]: Received client request to flush runtime journal."
         ));
@@ -778,6 +876,14 @@ mod tests {
         ));
         assert!(!klog_damage(
             "kernel: the queue of /dev/sda was shut down cleanly"
+        ));
+        // Neither a stick that is slow, nor a healthy disk line, nor a service that gave up.
+        assert!(!klog_damage(
+            "usb 3-1: device descriptor read/64, error -110 (timeout)"
+        ));
+        assert!(!klog_damage("nvme nvme0: allocated 8 queues, 8 per pool"));
+        assert!(!klog_damage(
+            "podman[904]: timeout waiting for the container to answer"
         ));
         assert!(!klog_damage(""));
     }
@@ -797,7 +903,7 @@ mod tests {
             web_answer(&format!(
                 "{MOUNT_MARK}\n/dev/sda2 /data ext4 ro 0 0\n{KLOG_MARK}\n"
             )),
-            Disk::Damaged
+            Disk::ReadOnly
         );
         // The mount table came and the kernel log did not, and an answer that lost a marker.
         assert_eq!(
@@ -976,6 +1082,50 @@ mod tests {
     }
 
     #[test]
+    fn an_uptime_that_cannot_be_read_is_past_the_grace_time() {
+        assert_eq!(uptime_of(Some("4000.12 8100.00")), Some(4_000.12));
+        assert_eq!(uptime_of(Some("   77.5 rest")), Some(77.5));
+        assert_eq!(uptime_of(Some("")), None);
+        assert_eq!(uptime_of(Some("   ")), None);
+        assert_eq!(uptime_of(Some("not a number")), None);
+        assert_eq!(uptime_of(None), None);
+        // A machine whose counter cannot be read is not a young one: no check fault is held back.
+        assert!(may_start(None, 600));
+        assert!(may_start(Some(600.0), 600));
+        assert!(!may_start(Some(599.9), 600));
+        assert!(!may_start(Some(1.0), 120));
+    }
+
+    #[test]
+    fn a_disk_fault_ends_with_the_words_of_what_it_last_saw() {
+        let ended = |state| {
+            let mut s = alarm::Store::default();
+            apply_sentinel(&mut s, &seen(state, None, Some(0)), 1_000);
+            // A run that saw nothing this time changes neither the fault nor what ended it.
+            apply_sentinel(&mut s, &seen(Disk::Unknown, None, Some(0)), 1_300);
+            apply_sentinel(&mut s, &seen(Disk::Healthy, None, Some(0)), 1_600);
+            let (key, m) = s.claim(1_600).into_next();
+            assert_eq!((key.as_str(), m.kind), (KEY_DISK_MAIN, Kind::Fault));
+            s.apply(&key, &m, alarm::Outcome::Delivered, 1_600);
+            s.claim(1_601).into_next().1
+        };
+        let mount = ended(Disk::ReadOnly);
+        assert_eq!(mount.title, SAY_RO_MAIN.back);
+        assert!(mount.text.contains("read-write again"));
+        let log = ended(Disk::Damaged);
+        assert_eq!(log.title, SAY_DISK_MAIN.back);
+        assert_ne!(mount.title, log.title);
+        for over in [mount, log] {
+            // An end never promises that a disk was fixed.
+            assert!(
+                over.text.contains("repaired"),
+                "the end says what it does not mean: {}",
+                over.text
+            );
+        }
+    }
+
+    #[test]
     fn every_alarm_stays_within_the_limits_of_the_route() {
         let say_test = Say {
             open: TEST_TITLE,
@@ -988,13 +1138,14 @@ mod tests {
             (KEY_MACHINES, &SAY_MACHINES),
             (KEY_DISK_MAIN, &SAY_DISK_MAIN),
             (KEY_DISK_WEB, &SAY_DISK_WEB),
+            (KEY_DISK_MAIN, &SAY_RO_MAIN),
+            (KEY_DISK_WEB, &SAY_RO_WEB),
             (KEY_CHECKS_SENTINEL, &SAY_CHECKS_SENTINEL),
             (KEY_CHECKS_PI_HEALTH, &SAY_CHECKS_PI_HEALTH),
             (KEY_CHECKS_MAIN_DISK, &SAY_CHECKS_MAIN_DISK),
             (KEY_CHECKS_WEB_DISK, &SAY_CHECKS_WEB_DISK),
             (TEST_KEY, &say_test),
         ];
-        assert_eq!(all.len(), 9);
         for (key, say) in all {
             for kind in [Kind::Fault, Kind::Over] {
                 // The same limits `alarm::body` enforces before it sends anything.
@@ -1010,6 +1161,13 @@ mod tests {
                     !text.contains("nezopt") && !text.contains("pokoin") && !bare.contains('/'),
                     "{text}"
                 );
+            }
+            // A disk that stopped logging errors is not a disk that was fixed: no word of an alarm
+            // may be read as an all-clear for the disks.
+            if key == KEY_DISK_MAIN || key == KEY_DISK_WEB {
+                for text in [say.open, say.open_text, say.back, say.back_text] {
+                    assert!(!text.contains("healthy"), "{key}: {text}");
+                }
             }
         }
     }
