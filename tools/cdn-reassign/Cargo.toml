@@ -1,0 +1,18 @@
+[package]
+name = "cdn-reassign"
+version = "0.1.0"
+edition = "2021"
+license = "UNLICENSED"
+description = "Move leftover scan bytes from one ct_id key to another (a set whose pictures are off by one card), over a backup taken by this same tool"
+
+# Own workspace: asset tooling must not change the production API lockfile.
+[workspace]
+
+[[bin]]
+name = "cdn-reassign"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+strip = true
