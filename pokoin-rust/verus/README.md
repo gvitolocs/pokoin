@@ -8,8 +8,8 @@ workspace; the normal build and tests never need Verus.
 pokoin-rust/verus/run.sh            # every file; VERUS=/path/to/verus to override
 ```
 
-Verus lives in user space on nezopt: `~/tools/verus/verus-x86-linux/verus`
-(release 0.2026.10.18, unpacked from the GitHub release zip; it brings its
+Verus lives in user space on nezopt: `~/tools/verus/0.2026.12.06.d8ac11a/verus-x86-linux/verus`
+(release 0.2026.12.06.d8ac11a, unpacked from the GitHub release zip; it brings its
 own Rust toolchain through rustup). No root is needed.
 
 ## `ct_fees.rs` — CardTrader fees, the gross-up, the pricer floor, the push claim
