@@ -1,9 +1,9 @@
-//! What the phone alarms say and when they start and end. Four things are worth waking
-//! someone for: the shop not answering, only one of the two machines running, a disk that has
-//! gone read-only or is failing, and one of the checks themselves not running. Every title and
-//! text is a constant of this file: nothing is ever taken from a log, a command's output, a
-//! website, a unit description or a setting, and no address, host name or mount path is sent.
-//! The two machines are "the main server" and "the web server".
+//! What the phone alarms say and when they start and end. Six things are worth waking someone
+//! for: the shop or CardRails not answering, only one of the two machines running, a disk that has
+//! gone read-only or is failing, a stopped part of the shop or of CardRails, and one of the checks
+//! themselves not running. Every title and text is a constant of this file: nothing is ever taken
+//! from a log, a command's output, a website, a unit description or a setting, and no address,
+//! host name or mount path is sent. The two machines are "the main server" and "the web server".
 //!
 //! `sentinel --role nezopt` and `pi-health` call one function here at the end of their run,
 //! after their mail and ping work. Each phase is probes first (outside the state lock, with a
@@ -20,13 +20,17 @@ use std::time::{Duration, Instant};
 
 /// The key the queue asks for first: the same one `crate::alarm` puts before the others.
 const KEY_SHOP: &str = alarm::FIRST;
+const KEY_CARDRAILS: &str = "cardrails.down";
 const KEY_MACHINES: &str = "machines.single";
 const KEY_DISK_MAIN: &str = "disk.main";
 const KEY_DISK_WEB: &str = "disk.web";
+const KEY_CONTAINERS_SHOP: &str = "containers.shop";
+const KEY_CONTAINERS_CARDRAILS: &str = "containers.cardrails";
 const KEY_CHECKS_SENTINEL: &str = "checks.sentinel";
 const KEY_CHECKS_PI_HEALTH: &str = "checks.pi-health";
 const KEY_CHECKS_MAIN_DISK: &str = "checks.main-disk";
 const KEY_CHECKS_WEB_DISK: &str = "checks.web-disk";
+const KEY_CHECKS_CONTAINERS: &str = "checks.containers";
 /// The key of `pokoin-ops alarm-test`, which never enters the queue.
 const TEST_KEY: &str = "test.alarm";
 
@@ -38,6 +42,10 @@ const PI_SSH_KEY: &str = "POKOIN_PI_SSH";
 /// The same setting and the same default as `scripts/pokoin-uptime-mail.sh`.
 const HEALTH_URL_KEY: &str = "POKOIN_UPTIME_HEALTH_URL";
 const HEALTH_URL_DEFAULT: &str = "https://api.pokoin.com/healthz";
+
+/// The health endpoint of CardRails, on the same host the app reaches it at.
+const CARDRAILS_URL_KEY: &str = "POKOIN_CARDRAILS_HEALTH_URL";
+const CARDRAILS_URL_DEFAULT: &str = "https://cardrails-api.pokoin.com/healthz";
 
 const STAMP_SENTINEL: &str = "sentinel.stamp";
 const STAMP_PI_HEALTH: &str = "pi-health.stamp";
@@ -53,12 +61,27 @@ const SKIP_MOUNTS: [&str; 2] = ["/snap", "/var/snap"];
 
 /// The shop has to fail this many `pi-health` runs in a row (its timer runs every minute).
 const SHOP_BAD_RUNS: u32 = 2;
+/// CardRails has to fail this many of those runs in a row.
+const CARDRAILS_BAD_RUNS: u32 = 3;
 /// A check that cannot run is only worth an alarm after this many runs in a row.
 const PROBE_RUNS: u32 = 3;
+/// A group of containers seen stopped without a break for longer than this is a fault.
+const CONTAINER_STOPPED_S: i64 = 300;
 /// The shop's health check, and the whole ask of the web server.
 const SHOP_LIMIT_S: u64 = 8;
 const WEB_LIMIT_S: u64 = 15;
+/// CardRails' health check, and the list both container groups come out of.
+const CARDRAILS_LIMIT_S: u64 = 6;
+const CONTAINER_LIMIT_S: u64 = 4;
 const POLL: Duration = Duration::from_millis(20);
+
+/// The containers of each group. One list of the run answers for both groups, so the names are
+/// fixed here and not a setting.
+const SHOP_CONTAINERS: [&str; 2] = ["pokoin-marketplace-postgres-15t", "pokoin-k3s"];
+const CARDRAILS_CONTAINERS: [&str; 2] = ["cardrails-postgres", "cardrails-api"];
+const CONTAINER_FORMAT: &str = "{{.Names}}\t{{.State}}";
+const CONTAINER_ARGS: [&str; 4] = ["ps", "-a", "--format", CONTAINER_FORMAT];
+const CONTAINER_RUNNING: &str = "running";
 
 /// One fault's fixed words: what starts it, and what ends it.
 #[derive(Clone, Copy)]
@@ -76,6 +99,16 @@ const SAY_SHOP: Say = Say {
                 alarm says nothing about the databases.",
     back: "The shop answers again",
     back_text: "The public health check of the shop is good when the main server asks it.",
+};
+
+const SAY_CARDRAILS: Say = Say {
+    open: "CardRails does not answer",
+    open_text:
+        "The public health check of CardRails failed three times in a row when the main server \
+                asked it. CardRails may be unreachable for the app while both machines still look \
+                healthy. This alarm says nothing about the databases.",
+    back: "CardRails answers again",
+    back_text: "The public health check of CardRails is good when the main server asks it.",
 };
 
 const SAY_MACHINES: Say = Say {
@@ -108,6 +141,26 @@ const SAY_DISK_WEB: Say = Say {
     back_text: "The web server logged no new disk or file-system error in the last 15 minutes, which is \
                 what it was asked about. Nothing here says a disk is repaired: the machine may still be \
                 running on a damaged one, and what made that log is still there to be looked at.",
+};
+
+const SAY_CONTAINERS_SHOP: Say = Say {
+    open: "A part of the shop is stopped",
+    open_text: "The shop runs on two containers: the writer database and the overflow node. One of them \
+                has been stopped on the main server, or is not there at all, for more than five minutes, \
+                so the shop may still answer while it cannot be written to. Look at what stopped there \
+                first, then at the disk of that machine.",
+    back: "All parts of the shop run again",
+    back_text: "Both containers the shop runs on are up again on the main server.",
+};
+
+const SAY_CONTAINERS_CARDRAILS: Say = Say {
+    open: "A part of CardRails is stopped",
+    open_text: "CardRails runs on two containers: its database and its service. One of them has been \
+                stopped on the main server, or is not there at all, for more than five minutes, so \
+                CardRails may be unreachable while the shop still answers. Look at what stopped there \
+                first, then at the disk of that machine.",
+    back: "All parts of CardRails run again",
+    back_text: "Both containers CardRails runs on are up again on the main server.",
 };
 
 /// The end of a disk fault that was a disk mounted read-only, and is mounted read-write again. The
@@ -164,6 +217,15 @@ const SAY_CHECKS_WEB_DISK: Say = Say {
     back_text: "The main server can ask the web server about its disks again.",
 };
 
+const SAY_CHECKS_CONTAINERS: Say = Say {
+    open: "The container check cannot run",
+    open_text: "The check that lists the containers of the shop and of CardRails cannot read that list on \
+                the main server: the command is missing, answered with an error or never answered. Until \
+                it works again, a stopped container on that machine can go unnoticed.",
+    back: "The container check runs again",
+    back_text: "The check that lists the containers can read that list on the main server again.",
+};
+
 const TEST_TITLE: &str = "Test alarm from the operations checks";
 const TEST_TEXT: &str =
     "This is the fixed text of the alarm test command. It says nothing about a real \
@@ -190,6 +252,19 @@ enum Disk {
     Damaged,
     ReadOnly,
     Unknown,
+}
+
+/// What the container list of one `pi-health` run could say. `NotAsked` and `Unreadable` are kept
+/// apart because only one of them is a bad run of the check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Listed {
+    /// The list was not asked for: the run had no time left for it. Nothing about containers
+    /// changes, not the counts and not the times.
+    NotAsked,
+    /// It could not be read: the command is missing, answered with an error or never answered.
+    Unreadable,
+    /// It came in, with whether every container of each group runs.
+    Groups { shop: bool, cardrails: bool },
 }
 
 /// What a disk probe last saw, kept in the shared state for the words of the fault's end.
@@ -304,6 +379,32 @@ fn stale_stamp(
     };
     s.counters.insert(key.to_string(), c);
     set(s, key, stale, say, may_open, now);
+}
+
+/// A group of containers not all running, seen without a break for longer than the wait, is its own
+/// fault. The time it was first seen stopped is kept in `Counter::since`, as a missing stamp keeps
+/// its own; a group that runs again ends the fault and forgets that time.
+fn stopped_group(
+    s: &mut alarm::Store,
+    key: &str,
+    running: bool,
+    wait: i64,
+    say: &Say,
+    may_open: bool,
+    now: i64,
+) {
+    let mut c = s.counters.get(key).copied().unwrap_or_default();
+    let down = if running {
+        c.since = 0;
+        false
+    } else {
+        if c.since == 0 {
+            c.since = now;
+        }
+        now - c.since > wait
+    };
+    s.counters.insert(key.to_string(), c);
+    set(s, key, down, say, may_open, now);
 }
 
 /// A read-only real disk mount in a mount table: a device under `/dev/`, in a file system that
@@ -514,6 +615,16 @@ fn drain<R: Read>(pipe: &mut R, into: &mut Vec<u8>) -> Result<()> {
     }
 }
 
+/// A probe of the run is only started while the run still has all of the time its own limit asks
+/// for. Being out of time is not a bad answer: it changes no count and no time.
+fn can_ask(dl: &alarm::Deadline, key: &str, limit: u64) -> bool {
+    if dl.left() >= Duration::from_secs(limit) {
+        return true;
+    }
+    eprintln!("alarm: {key}: out of time for its {limit} s");
+    false
+}
+
 /// The shop's public health check: HTTP 2xx with `ok` true, and nothing less is good.
 fn shop_answers() -> bool {
     let url = env::get_or(HEALTH_URL_KEY, HEALTH_URL_DEFAULT);
@@ -537,6 +648,69 @@ fn shop_answers() -> bool {
         Err(err) => {
             eprintln!("alarm: {KEY_SHOP}: {err}");
             false
+        }
+    }
+}
+
+/// The CardRails health check: exactly HTTP 200, and the body says nothing. A redirect is neither
+/// followed nor good, and no other code is either.
+fn cardrails_answers() -> bool {
+    let url = env::get_or(CARDRAILS_URL_KEY, CARDRAILS_URL_DEFAULT);
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(CARDRAILS_LIMIT_S))
+        .redirects(0)
+        .build();
+    match agent.get(&url).call() {
+        Ok(resp) => {
+            let code = resp.status();
+            if code != 200 {
+                eprintln!("alarm: {KEY_CARDRAILS}: HTTP {code}");
+            }
+            code == 200
+        }
+        Err(ureq::Error::Status(code, _)) => {
+            eprintln!("alarm: {KEY_CARDRAILS}: HTTP {code}");
+            false
+        }
+        Err(err) => {
+            eprintln!("alarm: {KEY_CARDRAILS}: {err}");
+            false
+        }
+    }
+}
+
+/// Whether every name of one group stands in the list with the state `running`. A name that is not
+/// in the list at all is not running: a container that is gone is as stopped as one that is down.
+fn all_running(list: &str, names: &[&str]) -> bool {
+    names.iter().all(|name| {
+        list.lines().any(|row| {
+            let mut fields = row.split('\t');
+            fields.next() == Some(*name) && fields.next() == Some(CONTAINER_RUNNING)
+        })
+    })
+}
+
+/// Both groups come out of the one list the run reads, so one ask answers for the two faults and
+/// for the check of the command itself.
+fn read_containers(dl: &alarm::Deadline) -> Listed {
+    if !can_ask(dl, KEY_CHECKS_CONTAINERS, CONTAINER_LIMIT_S) {
+        return Listed::NotAsked;
+    }
+    match capped(
+        "docker",
+        &CONTAINER_ARGS,
+        Duration::from_secs(CONTAINER_LIMIT_S),
+    ) {
+        Ok(list) => Listed::Groups {
+            shop: all_running(&list, &SHOP_CONTAINERS),
+            cardrails: all_running(&list, &CARDRAILS_CONTAINERS),
+        },
+        Err(err) => {
+            eprintln!(
+                "alarm: {KEY_CHECKS_CONTAINERS}: {}",
+                secretary::clip(&format!("{err:#}"), 200)
+            );
+            Listed::Unreadable
         }
     }
 }
@@ -623,6 +797,10 @@ struct Seen {
 struct Watched {
     /// `None` = the shop was not asked.
     shop: Option<bool>,
+    /// `None` = CardRails was not asked.
+    cardrails: Option<bool>,
+    /// The one list of the run, which answers for both container groups and for its own check.
+    containers: Listed,
     web_down: bool,
     /// A declared maintenance window holds the alarms an outage would cause.
     held: bool,
@@ -652,8 +830,15 @@ fn probe_sentinel(dl: &alarm::Deadline, now: i64) -> Seen {
 fn probe_pi_health(dl: &alarm::Deadline, now: i64) -> Watched {
     let age = env::get_num(CHECK_AGE_KEY, CHECK_AGE_S);
     let state = pi::load();
+    // The probes share the time of the run and are taken in this order: the shop, the containers,
+    // CardRails. One that can no longer get its full limit is left out rather than cut short.
+    let shop = (!dl.expired()).then(shop_answers);
+    let containers = read_containers(dl);
+    let cardrails = can_ask(dl, KEY_CARDRAILS, CARDRAILS_LIMIT_S).then(cardrails_answers);
     Watched {
-        shop: (!dl.expired()).then(shop_answers),
+        shop,
+        cardrails,
+        containers,
         web_down: state.link == pi::Link::Down,
         held: state.maintenance_until > now,
         peer_stamp: read_stamp(STAMP_SENTINEL),
@@ -704,10 +889,63 @@ fn apply_sentinel(s: &mut alarm::Store, seen: &Seen, now: i64) {
     );
 }
 
-/// The alarms of the shop and of the two machines, from what `pi-health` just saw.
+/// The alarms of the shop, of CardRails, of the containers and of the two machines, from what
+/// `pi-health` just saw.
 fn apply_pi_health(s: &mut alarm::Store, seen: &Watched, now: i64) {
     if let Some(ok) = seen.shop {
         streak(s, KEY_SHOP, !ok, SHOP_BAD_RUNS, &SAY_SHOP, true, now);
+    }
+    if let Some(ok) = seen.cardrails {
+        streak(
+            s,
+            KEY_CARDRAILS,
+            !ok,
+            CARDRAILS_BAD_RUNS,
+            &SAY_CARDRAILS,
+            seen.may_open,
+            now,
+        );
+    }
+    match seen.containers {
+        Listed::NotAsked => {}
+        Listed::Unreadable => streak(
+            s,
+            KEY_CHECKS_CONTAINERS,
+            true,
+            PROBE_RUNS,
+            &SAY_CHECKS_CONTAINERS,
+            seen.may_open,
+            now,
+        ),
+        Listed::Groups { shop, cardrails } => {
+            stopped_group(
+                s,
+                KEY_CONTAINERS_SHOP,
+                shop,
+                CONTAINER_STOPPED_S,
+                &SAY_CONTAINERS_SHOP,
+                seen.may_open,
+                now,
+            );
+            stopped_group(
+                s,
+                KEY_CONTAINERS_CARDRAILS,
+                cardrails,
+                CONTAINER_STOPPED_S,
+                &SAY_CONTAINERS_CARDRAILS,
+                seen.may_open,
+                now,
+            );
+            streak(
+                s,
+                KEY_CHECKS_CONTAINERS,
+                false,
+                PROBE_RUNS,
+                &SAY_CHECKS_CONTAINERS,
+                seen.may_open,
+                now,
+            );
+        }
     }
     if !seen.held {
         set(s, KEY_MACHINES, seen.web_down, &SAY_MACHINES, true, now);
@@ -851,16 +1089,36 @@ mod tests {
         }
     }
 
-    /// The same for `pi-health`, with the shop asked and no window held.
+    /// The same for `pi-health`, with both servers answering, every container running and no
+    /// window held.
     fn watched(shop: Option<bool>, web_down: bool) -> Watched {
         Watched {
             shop,
+            cardrails: Some(true),
+            containers: Listed::Groups {
+                shop: true,
+                cardrails: true,
+            },
             web_down,
             held: false,
             peer_stamp: Some(0),
             age: i64::MAX,
             may_open: true,
         }
+    }
+
+    /// The same with the container list of the run as it came, or as it did not.
+    fn list(state: Listed) -> Watched {
+        Watched {
+            containers: state,
+            ..watched(Some(true), false)
+        }
+    }
+
+    /// The same with one list that came in and said this about the two groups.
+    fn groups(shop: bool, cardrails: bool) -> Watched {
+        let state = Listed::Groups { shop, cardrails };
+        list(state)
     }
 
     /// Everything one run took out of the queue and got delivered, oldest key first.
@@ -1008,6 +1266,47 @@ mod tests {
     }
 
     #[test]
+    fn a_cardrails_outage_needs_three_runs_and_ends_at_the_first_good_one() {
+        let bad = Watched {
+            cardrails: Some(false),
+            ..watched(Some(true), false)
+        };
+        let not_asked = Watched {
+            cardrails: None,
+            ..watched(Some(true), false)
+        };
+        let mut s = alarm::Store::default();
+        for n in 1..=2 {
+            apply_pi_health(&mut s, &bad, 1_000 + 60 * n);
+            assert_eq!(s.queued(), 0, "run {n} of three is a blip");
+        }
+        apply_pi_health(&mut s, &bad, 1_180);
+        let (key, m) = s.claim(1_180).into_next();
+        assert_eq!((key.as_str(), m.kind), (KEY_CARDRAILS, Kind::Fault));
+        s.apply(&key, &m, alarm::Outcome::Delivered, 1_180);
+        // One good answer says the end, and starts the counting again from nothing.
+        apply_pi_health(&mut s, &not_asked, 1_240);
+        apply_pi_health(&mut s, &watched(Some(true), false), 1_300);
+        assert_eq!(
+            drained(&mut s, 1_300),
+            [(KEY_CARDRAILS.to_string(), Kind::Over)]
+        );
+        apply_pi_health(&mut s, &bad, 1_360);
+        apply_pi_health(&mut s, &bad, 1_420);
+        assert_eq!(
+            s.queued(),
+            0,
+            "two bad runs behind the end are a blip again"
+        );
+        // A run that could not ask CardRails leaves an open fault as it was.
+        let mut quiet = alarm::Store::default();
+        quiet.open(KEY_CARDRAILS, message(&SAY_CARDRAILS, Kind::Fault, 1_480));
+        apply_pi_health(&mut quiet, &not_asked, 1_480);
+        assert_eq!(quiet.queued(), 1);
+        assert!(quiet.faults[KEY_CARDRAILS].active);
+    }
+
+    #[test]
     fn one_machine_down_is_said_once_and_holds_during_a_window() {
         let mut s = alarm::Store::default();
         apply_pi_health(&mut s, &watched(Some(true), true), 1_000);
@@ -1066,6 +1365,190 @@ mod tests {
                 (KEY_DISK_WEB.to_string(), Kind::Over),
             ],
             "both say what happened once, in order"
+        );
+    }
+
+    #[test]
+    fn only_a_running_container_in_the_list_counts_as_running() {
+        // One list of the run, with any state wanted for the node of the shop.
+        let rows = |shop_last: &str| {
+            [
+                "pokoin-marketplace-postgres-15t\trunning",
+                shop_last,
+                "cardrails-postgres\trunning",
+                "cardrails-api\trunning",
+            ]
+            .join("\n")
+        };
+        let four = rows("pokoin-k3s\trunning");
+        assert!(all_running(&four, &SHOP_CONTAINERS));
+        assert!(all_running(&four, &CARDRAILS_CONTAINERS));
+        // Any other state is a stopped container, and only for the group that names it.
+        for state in ["restarting", "paused", "exited", "dead", "created"] {
+            let one = rows(&format!("pokoin-k3s\t{state}"));
+            assert!(
+                !all_running(&one, &SHOP_CONTAINERS),
+                "{state} is not running"
+            );
+            assert!(all_running(&one, &CARDRAILS_CONTAINERS));
+        }
+        // A name that is not in the list at all is as stopped as one that is down.
+        assert!(!all_running(
+            "cardrails-api\trunning\n",
+            &CARDRAILS_CONTAINERS
+        ));
+        assert!(!all_running("", &SHOP_CONTAINERS));
+        // The name has to be the whole first field, and the state the second one.
+        assert!(!all_running("pokoin-k3s-2\trunning\n", &SHOP_CONTAINERS));
+        assert!(!all_running("pokoin-k3s\tnot running\n", &SHOP_CONTAINERS));
+        assert!(!all_running("pokoin-k3s\n", &SHOP_CONTAINERS));
+    }
+
+    #[test]
+    fn a_stopped_group_of_containers_is_a_fault_after_five_minutes_of_it() {
+        let stopped = groups(false, true);
+        let mut s = alarm::Store::default();
+        for n in 0..=5 {
+            apply_pi_health(&mut s, &stopped, 1_000 + 60 * n);
+            assert_eq!(s.queued(), 0, "five minutes of it are not past the wait");
+        }
+        assert_eq!(s.counters[KEY_CONTAINERS_SHOP].since, 1_000);
+        apply_pi_health(&mut s, &stopped, 1_301);
+        let (key, m) = s.claim(1_301).into_next();
+        assert_eq!((key.as_str(), m.kind), (KEY_CONTAINERS_SHOP, Kind::Fault));
+        s.apply(&key, &m, alarm::Outcome::Delivered, 1_301);
+        assert!(
+            !s.faults.contains_key(KEY_CONTAINERS_CARDRAILS),
+            "the other group runs, so it says nothing"
+        );
+        // The group running again ends the fault and forgets the time it was first seen stopped.
+        apply_pi_health(&mut s, &groups(true, true), 1_400);
+        assert_eq!(
+            drained(&mut s, 1_400),
+            [(KEY_CONTAINERS_SHOP.to_string(), Kind::Over)]
+        );
+        let kept = s
+            .counters
+            .get(KEY_CONTAINERS_SHOP)
+            .copied()
+            .unwrap_or_default();
+        assert_eq!(kept.since, 0, "the end leaves no time behind");
+        // Stopped again, it has to be seen stopped for the whole wait once more.
+        apply_pi_health(&mut s, &stopped, 1_460);
+        assert_eq!(s.counters[KEY_CONTAINERS_SHOP].since, 1_460);
+        assert_eq!(s.queued(), 0);
+    }
+
+    #[test]
+    fn each_group_of_containers_is_a_fault_of_its_own() {
+        let keys_of = |shop, cardrails| {
+            let mut s = alarm::Store::default();
+            for n in 0..=6 {
+                apply_pi_health(&mut s, &groups(shop, cardrails), 1_000 + 60 * n);
+            }
+            let mut keys: Vec<String> = drained(&mut s, 1_360)
+                .into_iter()
+                .filter(|(_, kind)| *kind == Kind::Fault)
+                .map(|(key, _)| key)
+                .collect();
+            keys.sort();
+            keys
+        };
+        assert_eq!(keys_of(false, true), [KEY_CONTAINERS_SHOP]);
+        assert_eq!(keys_of(true, false), [KEY_CONTAINERS_CARDRAILS]);
+        assert_eq!(
+            keys_of(false, false),
+            [KEY_CONTAINERS_CARDRAILS, KEY_CONTAINERS_SHOP],
+            "one stopped container of each group is two faults"
+        );
+    }
+
+    #[test]
+    fn an_unreadable_container_list_changes_nothing_about_the_groups() {
+        let mut s = alarm::Store::default();
+        apply_pi_health(&mut s, &groups(false, true), 1_000);
+        for n in 1..=2 {
+            apply_pi_health(&mut s, &list(Listed::Unreadable), 1_000 + 600 * n);
+            assert_eq!(s.queued(), 0, "run {n} of the check is not a fault yet");
+        }
+        // The group that was stopped keeps the time it had, and is not called a fault by a run that
+        // never saw it.
+        assert_eq!(s.counters[KEY_CONTAINERS_SHOP].since, 1_000);
+        assert!(!s.faults.contains_key(KEY_CONTAINERS_SHOP));
+        apply_pi_health(&mut s, &list(Listed::Unreadable), 2_800);
+        let (key, m) = s.claim(2_800).into_next();
+        assert_eq!((key.as_str(), m.kind), (KEY_CHECKS_CONTAINERS, Kind::Fault));
+        s.apply(&key, &m, alarm::Outcome::Delivered, 2_800);
+        // The list coming back ends that fault; the group that was stopped all along is a fault of
+        // its own from that run on.
+        apply_pi_health(&mut s, &groups(false, true), 2_860);
+        let ended: Vec<String> = drained(&mut s, 2_860)
+            .into_iter()
+            .filter(|(_, kind)| *kind == Kind::Over)
+            .map(|(key, _)| key)
+            .collect();
+        assert_eq!(ended, [KEY_CHECKS_CONTAINERS]);
+        assert!(s.faults[KEY_CONTAINERS_SHOP].active);
+    }
+
+    #[test]
+    fn a_container_probe_that_was_not_asked_changes_no_count_and_no_time() {
+        let mut s = alarm::Store::default();
+        for n in 0..=5 {
+            apply_pi_health(&mut s, &groups(false, false), 1_000 + 60 * n);
+        }
+        apply_pi_health(&mut s, &list(Listed::NotAsked), 1_301);
+        let before = s.clone();
+        // A run with no time left for the list is neither a bad run of the check nor a good one.
+        for n in 0..3 {
+            apply_pi_health(&mut s, &list(Listed::NotAsked), 1_360 + 60 * n);
+        }
+        assert_eq!(s, before, "not asked leaves no trace");
+        // A probe is left out only when the run cannot give it all of the time it asks for.
+        let dl = alarm::Deadline::start();
+        assert!(can_ask(&dl, KEY_CONTAINERS_SHOP, 1));
+        assert!(!can_ask(&dl, KEY_CONTAINERS_SHOP, 999));
+    }
+
+    #[test]
+    fn no_container_or_cardrails_fault_opens_in_the_first_minutes_after_a_boot() {
+        // Neither server answers and neither group runs, on a machine that has just booted.
+        let young = Watched {
+            shop: Some(false),
+            cardrails: Some(false),
+            may_open: false,
+            ..groups(false, false)
+        };
+        let mut s = alarm::Store::default();
+        for n in 0..=10 {
+            apply_pi_health(&mut s, &young, 1_000 + 60 * n);
+        }
+        // The shop is not held by the window after a boot: it is said while the machine is young,
+        // and it is the only key that is.
+        let mut said: Vec<String> = s.faults.keys().cloned().collect();
+        said.sort();
+        assert_eq!(said, [KEY_SHOP]);
+        // The runs it counted and the time it kept were held back, not lost, so the first run
+        // that may says them all.
+        let grown = Watched {
+            may_open: true,
+            ..young
+        };
+        apply_pi_health(&mut s, &grown, 1_700);
+        let mut opened: Vec<String> = drained(&mut s, 1_700)
+            .into_iter()
+            .filter(|(_, kind)| *kind == Kind::Fault)
+            .map(|(key, _)| key)
+            .collect();
+        opened.sort();
+        assert_eq!(
+            opened,
+            [
+                KEY_CARDRAILS.to_string(),
+                KEY_CONTAINERS_CARDRAILS.to_string(),
+                KEY_CONTAINERS_SHOP.to_string(),
+                KEY_SHOP.to_string(),
+            ]
         );
     }
 
@@ -1211,15 +1694,19 @@ mod tests {
         };
         let all = [
             (KEY_SHOP, &SAY_SHOP),
+            (KEY_CARDRAILS, &SAY_CARDRAILS),
             (KEY_MACHINES, &SAY_MACHINES),
             (KEY_DISK_MAIN, &SAY_DISK_MAIN),
             (KEY_DISK_WEB, &SAY_DISK_WEB),
             (KEY_DISK_MAIN, &SAY_RO_MAIN),
             (KEY_DISK_WEB, &SAY_RO_WEB),
+            (KEY_CONTAINERS_SHOP, &SAY_CONTAINERS_SHOP),
+            (KEY_CONTAINERS_CARDRAILS, &SAY_CONTAINERS_CARDRAILS),
             (KEY_CHECKS_SENTINEL, &SAY_CHECKS_SENTINEL),
             (KEY_CHECKS_PI_HEALTH, &SAY_CHECKS_PI_HEALTH),
             (KEY_CHECKS_MAIN_DISK, &SAY_CHECKS_MAIN_DISK),
             (KEY_CHECKS_WEB_DISK, &SAY_CHECKS_WEB_DISK),
+            (KEY_CHECKS_CONTAINERS, &SAY_CHECKS_CONTAINERS),
             (TEST_KEY, &say_test),
             (KEY_SHOP, &say_refused),
         ];
