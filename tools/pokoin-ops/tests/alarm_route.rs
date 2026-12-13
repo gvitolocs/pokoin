@@ -18,6 +18,9 @@ const ALARM_PATH: &str = "/v1/monitor/alarm";
 const KLOG_QUIET: &str = "echo standin-kernel-9131 quiet";
 /// What the web server answers when nothing is wrong with its disks.
 const SSH_HEALTHY: &str = "echo pokoin-ops-mounts\necho '/dev/sdb1 /mnt/standin ext4 rw 0 0'\necho pokoin-ops-klog\necho standin-kernel-9131 quiet";
+/// The stand-in `docker` by default: the container list of both groups, every one of them running.
+/// Any other call of it is answered with nothing and success, as it was before.
+const DOCKER_RUNNING: &str = "[ \"$1 $2 $3\" = \"ps -a --format\" ] && printf '%s\\trunning\\n' pokoin-marketplace-postgres-15t pokoin-k3s cardrails-postgres cardrails-api\nexit 0";
 /// The ping key and the slug prefix pinned to the stand-in dead-man check. Invented values: a real
 /// account is never reached, and the slug is the one of the sender.
 const PING_KEY: &str = "marker-ping-key-8823";
@@ -73,7 +76,8 @@ impl Answer {
     }
 }
 
-/// The stand-in route. It records every alarm call and doubles as the shop's public health check.
+/// The stand-in route. It records every alarm call and stands for the health check of the shop and
+/// of CardRails, so no probe of a run can reach an address that is not this one.
 struct Route {
     port: u16,
     alarms: Arc<Mutex<Vec<(String, String, String)>>>,
@@ -82,6 +86,8 @@ struct Route {
     script: Arc<Mutex<VecDeque<Answer>>>,
     fallback: Arc<Mutex<Answer>>,
     shop_ok: Arc<AtomicBool>,
+    /// What the stand-in answers the CardRails health check with. Good by default.
+    cardrails: Arc<Mutex<Answer>>,
     pause: Arc<Mutex<Duration>>,
 }
 
@@ -96,25 +102,28 @@ impl Route {
             script: Arc::new(Mutex::new(VecDeque::new())),
             fallback: Arc::new(Mutex::new(Answer::taken())),
             shop_ok: Arc::new(AtomicBool::new(true)),
+            cardrails: Arc::new(Mutex::new(Answer::with(200))),
             pause: Arc::new(Mutex::new(Duration::ZERO)),
         };
-        let (alarms, asked, script, fallback, shop_ok, pause) = (
+        let (alarms, asked, script, fallback, shop_ok, cardrails, pause) = (
             route.alarms.clone(),
             route.asked.clone(),
             route.script.clone(),
             route.fallback.clone(),
             route.shop_ok.clone(),
+            route.cardrails.clone(),
             route.pause.clone(),
         );
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { break };
-                let (alarms, asked, script, fallback, shop_ok, pause) = (
+                let (alarms, asked, script, fallback, shop_ok, cardrails, pause) = (
                     alarms.clone(),
                     asked.clone(),
                     script.clone(),
                     fallback.clone(),
                     shop_ok.clone(),
+                    cardrails.clone(),
                     pause.clone(),
                 );
                 std::thread::spawn(move || {
@@ -132,6 +141,19 @@ impl Route {
                             None,
                             None,
                             &format!("{{\"ok\":{ok}}}"),
+                        );
+                        return;
+                    }
+                    // The health check of CardRails: the answer the test chose, whatever it is.
+                    if path.starts_with("/cardrails") {
+                        let next = cardrails.lock().unwrap().clone();
+                        reply(
+                            &mut stream,
+                            next.status,
+                            "Answer",
+                            next.retry_after.as_deref(),
+                            next.location.as_deref(),
+                            "{}",
                         );
                         return;
                     }
@@ -171,6 +193,16 @@ impl Route {
 
     fn shop(&self, ok: bool) {
         self.shop_ok.store(ok, Ordering::SeqCst);
+    }
+
+    /// The health check of CardRails answers (200) or does not (503).
+    fn cardrails(&self, ok: bool) {
+        *self.cardrails.lock().unwrap() = Answer::with(if ok { 200 } else { 503 });
+    }
+
+    /// The same with the answer of the test's own: only a 200 is CardRails answering.
+    fn cardrails_answer(&self, answer: Answer) {
+        *self.cardrails.lock().unwrap() = answer;
     }
 
     fn hold(&self, wait: Duration) {
@@ -438,7 +470,7 @@ impl Harness {
         std::fs::create_dir_all(h.credential_dir()).unwrap();
         std::fs::write(h.credential_file(), format!("{TOKEN_MARK}\n")).unwrap();
         h.standin("systemctl", "exit 0");
-        h.standin("docker", "exit 0");
+        h.standin("docker", DOCKER_RUNNING);
         h.standin("kubectl", "exit 0");
         h.standin("journalctl", KLOG_QUIET);
         h.ssh_healthy();
@@ -454,6 +486,22 @@ impl Harness {
 
     fn ssh_healthy(&self) {
         self.standin("ssh", SSH_HEALTHY);
+    }
+
+    /// The stand-in `docker` answers a container list with exactly these rows, name and state. A
+    /// container that is not among them is not there at all.
+    fn docker_rows(&self, rows: &[(&str, &str)]) {
+        let listed = rows
+            .iter()
+            .map(|(name, state)| format!("{name}\\t{state}"))
+            .collect::<Vec<String>>()
+            .join("\\n");
+        self.standin("docker", &format!("printf '{listed}\\n'\nexit 0"));
+    }
+
+    /// Every container of both groups running, as the stand-in answers by default.
+    fn containers_up(&self) {
+        self.standin("docker", DOCKER_RUNNING);
     }
 
     /// The directory a unit's credentials are loaded into.
@@ -495,6 +543,10 @@ impl Harness {
             (
                 "POKOIN_UPTIME_HEALTH_URL",
                 format!("{}/healthz", self.route.base()),
+            ),
+            (
+                "POKOIN_CARDRAILS_HEALTH_URL",
+                format!("{}/cardrails/healthz", self.route.base()),
             ),
             ("POKOIN_PI_SSH", "standin@example.invalid".to_string()),
             ("POKOIN_PI_ADDR", format!("127.0.0.1:{}", self.up)),
@@ -643,6 +695,18 @@ impl Harness {
         self.replace_queue(&q);
     }
 
+    /// Puts back in time the moment a detector first saw what it is watching: a test does not wait
+    /// for the five minutes a stopped container has to be stopped for.
+    fn seen_since(&self, key: &str, ago: i64) {
+        let mut q = self.queue_of();
+        q["counters"][key] = serde_json::json!({
+            "streak": q["counters"][key]["streak"].as_u64().unwrap_or_default(),
+            "since": chrono::Utc::now().timestamp() - ago,
+            "cause": q["counters"][key]["cause"].as_u64().unwrap_or_default(),
+        });
+        self.replace_queue(&q);
+    }
+
     /// Ends the hold a 401 put on every key, the way the passing of time would.
     fn hold_ended(&self) {
         let mut q = self.queue_of();
@@ -788,6 +852,275 @@ fn the_shop_fault_goes_out_once_and_its_end_once() {
     assert_eq!(h.pending(), []);
     assert_said_nothing_of_the_fixture(&h);
     assert_nothing_twice(&h);
+}
+
+#[test]
+fn a_cardrails_outage_needs_three_runs_and_ends_at_the_first_good_one() {
+    let h = Harness::start();
+    h.route.cardrails(false);
+    for n in 1..=2 {
+        h.run(&["pi-health"]);
+        h.run_extra(&h.credential(), &["alarm-send"]);
+        assert_eq!(h.route.count(), 0, "run {n} of three is a blip");
+    }
+    h.run(&["pi-health"]);
+    h.run_extra(&h.credential(), &["alarm-send"]);
+    assert_eq!(
+        h.route.sent(),
+        [("cardrails.down".to_string(), "fault".to_string())]
+    );
+    // The outage goes on, and the fault is not repeated.
+    h.run(&["pi-health"]);
+    h.run_extra(&h.credential(), &["alarm-send"]);
+    assert_eq!(h.route.count(), 1);
+    // The first good answer ends it, once.
+    h.route.cardrails(true);
+    h.run(&["pi-health"]);
+    h.run_extra(&h.credential(), &["alarm-send"]);
+    assert_eq!(
+        h.route.sent()[1..],
+        [("cardrails.down".to_string(), "over".to_string())]
+    );
+    h.route.cardrails(false);
+    h.run(&["pi-health"]);
+    h.run(&["pi-health"]);
+    h.run_extra(&h.credential(), &["alarm-send"]);
+    assert_eq!(
+        h.route.count(),
+        2,
+        "two bad answers behind the end are a blip again"
+    );
+    assert_eq!(
+        said(&h, "shop.down"),
+        Vec::<String>::new(),
+        "the shop of the same run says nothing"
+    );
+    assert_eq!(h.pending(), []);
+    assert_said_nothing_of_the_fixture(&h);
+    assert_nothing_twice(&h);
+}
+
+/// Only the code decides: a 204, a 503, a 302 and a redirect all of them are not CardRails
+/// answering, and the address a redirect points to is never asked.
+#[test]
+fn only_an_answer_of_200_is_cardrails_answering() {
+    let target = Route::start();
+    let away = format!("{}/cardrails/healthz", target.base());
+    for answer in [
+        Answer::with(204),
+        Answer::with(503),
+        Answer::with(302),
+        Answer::to(&away),
+    ] {
+        let code = answer.status;
+        let h = Harness::start();
+        h.route.cardrails_answer(answer);
+        for _ in 0..3 {
+            h.run(&["pi-health"]);
+        }
+        h.run_extra(&h.credential(), &["alarm-send"]);
+        assert_eq!(
+            h.route.sent(),
+            [("cardrails.down".to_string(), "fault".to_string())],
+            "an answer of {code} is CardRails not answering"
+        );
+        // 200 is: the run after it ends the fault.
+        h.route.cardrails(true);
+        h.run(&["pi-health"]);
+        h.run_extra(&h.credential(), &["alarm-send"]);
+        assert_eq!(
+            h.route.sent()[1..],
+            [("cardrails.down".to_string(), "over".to_string())],
+            "an answer of 200 is CardRails answering"
+        );
+        assert_said_nothing_of_the_fixture(&h);
+    }
+    assert_eq!(
+        target.asks(),
+        Vec::<String>::new(),
+        "the address a redirect points to was never asked"
+    );
+}
+
+#[test]
+fn a_stopped_part_of_the_shop_is_said_once_and_ends_when_the_group_is_whole_again() {
+    let h = Harness::start();
+    // The overflow node of the shop is restarting; everything of CardRails runs.
+    h.docker_rows(&[
+        ("pokoin-marketplace-postgres-15t", "running"),
+        ("pokoin-k3s", "restarting"),
+        ("cardrails-postgres", "running"),
+        ("cardrails-api", "running"),
+    ]);
+    h.run(&["pi-health"]);
+    h.seen_since("containers.shop", 301);
+    h.run(&["pi-health"]);
+    h.run_extra(&h.credential(), &["alarm-send"]);
+    assert_eq!(
+        h.route.sent(),
+        [("containers.shop".to_string(), "fault".to_string())]
+    );
+    assert_eq!(
+        said(&h, "containers.cardrails"),
+        Vec::<String>::new(),
+        "the group that runs says nothing of its own"
+    );
+    assert_eq!(
+        said(&h, "checks.containers"),
+        Vec::<String>::new(),
+        "a list that came in is not a dead check"
+    );
+    // Gone from the list is the same fault, and it is not said twice.
+    h.docker_rows(&[
+        ("pokoin-marketplace-postgres-15t", "running"),
+        ("cardrails-postgres", "running"),
+        ("cardrails-api", "running"),
+    ]);
+    h.run(&["pi-health"]);
+    h.run_extra(&h.credential(), &["alarm-send"]);
+    assert_eq!(h.route.count(), 1);
+    // The whole group in the list again ends it, once.
+    h.containers_up();
+    h.run(&["pi-health"]);
+    h.run_extra(&h.credential(), &["alarm-send"]);
+    assert_eq!(
+        h.route.sent()[1..],
+        [("containers.shop".to_string(), "over".to_string())]
+    );
+    h.run(&["pi-health"]);
+    h.run_extra(&h.credential(), &["alarm-send"]);
+    assert_eq!(h.route.count(), 2, "an ended fault says nothing more");
+    assert_eq!(h.pending(), []);
+    assert_said_nothing_of_the_fixture(&h);
+    assert_nothing_twice(&h);
+}
+
+/// The list is the one ask both groups come out of: a CardRails-only outage is the other key, and
+/// never a second word about the shop.
+#[test]
+fn a_stopped_part_of_cardrails_is_a_fault_of_the_other_key() {
+    let h = Harness::start();
+    h.docker_rows(&[
+        ("pokoin-marketplace-postgres-15t", "running"),
+        ("pokoin-k3s", "running"),
+        ("cardrails-api", "paused"),
+    ]);
+    h.run(&["pi-health"]);
+    h.seen_since("containers.cardrails", 301);
+    h.run(&["pi-health"]);
+    h.run_extra(&h.credential(), &["alarm-send"]);
+    assert_eq!(
+        h.route.sent(),
+        [("containers.cardrails".to_string(), "fault".to_string())]
+    );
+    assert_eq!(
+        said(&h, "containers.shop"),
+        Vec::<String>::new(),
+        "the shop runs, so it says nothing"
+    );
+    h.containers_up();
+    h.run(&["pi-health"]);
+    h.run_extra(&h.credential(), &["alarm-send"]);
+    assert_eq!(
+        h.route.sent()[1..],
+        [("containers.cardrails".to_string(), "over".to_string())]
+    );
+    assert_said_nothing_of_the_fixture(&h);
+    assert_nothing_twice(&h);
+}
+
+/// A `docker` that never answers is killed at its own limit: the run still finishes, still writes
+/// its result, and says nothing about either group. The third such run is the dead check.
+#[test]
+fn a_container_list_that_never_answers_is_a_dead_check_and_still_a_result() {
+    let h = Harness::start();
+    stamp(&h.state, "sentinel.stamp", chrono::Utc::now().timestamp());
+    h.standin(
+        "docker",
+        "case \"$1 $2 $3\" in \"ps -a --format\") exec sleep 600;; esac\nexit 0",
+    );
+    for n in 1..=2 {
+        let started = Instant::now();
+        let out = h.run(&["pi-health"]);
+        let took = started.elapsed();
+        assert!(out.status.success(), "{}", h.text(&out));
+        assert!(
+            took <= Duration::from_secs(25),
+            "one run spent {took:?} on its alarms"
+        );
+        h.run_extra(&h.credential(), &["alarm-send"]);
+        assert_eq!(
+            said(&h, "checks.containers"),
+            Vec::<String>::new(),
+            "run {n} of three of a dead check is not a fault"
+        );
+    }
+    h.run(&["pi-health"]);
+    h.run_extra(&h.credential(), &["alarm-send"]);
+    assert_eq!(said(&h, "checks.containers"), ["fault".to_string()]);
+    assert!(
+        h.state.join("pi-health.stamp").exists(),
+        "a child that had to be killed still leaves the run its result"
+    );
+    for key in ["containers.shop", "containers.cardrails"] {
+        assert_eq!(
+            said(&h, key),
+            Vec::<String>::new(),
+            "a list that never came says nothing about {key}"
+        );
+    }
+    // The list coming back ends the fault of the check.
+    h.containers_up();
+    h.run(&["pi-health"]);
+    h.run_extra(&h.credential(), &["alarm-send"]);
+    assert_eq!(
+        said(&h, "checks.containers"),
+        ["fault".to_string(), "over".to_string()]
+    );
+    assert_said_nothing_of_the_fixture(&h);
+    assert_nothing_twice(&h);
+}
+
+/// A dry run of the probe says what the queue owes and changes nothing at all: no write, no start
+/// of the sender, no ask of the route.
+#[test]
+fn a_dry_run_of_the_probe_changes_nothing_at_all() {
+    let h = Harness::start();
+    let marks = h.state.join("asked");
+    recorder(&h, "systemctl", &marks, "exit 0");
+    h.route.cardrails(false);
+    for _ in 0..3 {
+        h.run(&["pi-health"]);
+    }
+    assert_eq!(h.route.count(), 0, "a check sends nothing itself");
+    let mut owed = h.pending();
+    owed.sort();
+    assert_eq!(
+        owed,
+        [("cardrails.down".to_string(), "fault".to_string())],
+        "the three runs opened it"
+    );
+    let queue = std::fs::read(h.state.join("alarms.json")).unwrap();
+    let started = asked(&marks).matches(SENDER_START).count();
+    let dry = vec![("POKOIN_OPS_DRY_RUN".to_string(), "1".to_string())];
+    let out = h.run_extra(&dry, &["pi-health"]);
+    let printed = h.text(&out);
+    assert!(out.status.success(), "{printed}");
+    assert!(
+        printed.contains("[dry-run alarm] fault cardrails.down:"),
+        "{printed}"
+    );
+    assert_eq!(
+        std::fs::read(h.state.join("alarms.json")).unwrap(),
+        queue,
+        "a dry run rewrote the queue"
+    );
+    assert_eq!(
+        asked(&marks).matches(SENDER_START).count(),
+        started,
+        "a dry run starts no sender: {printed}"
+    );
+    assert_eq!(h.route.count(), 0, "and asks the route nothing");
 }
 
 #[test]
@@ -1493,7 +1826,9 @@ fn no_alarm_address_means_no_probe_and_no_file_at_all() {
             &marks,
             "echo pokoin-ops-mounts\necho '/dev/sdb1 /mnt/standin ext4 ro 0 0'\necho pokoin-ops-klog\necho standin-kernel-9131 quiet",
         );
+        recorder(&h, "docker", &marks, DOCKER_RUNNING);
         h.route.shop(false);
+        h.route.cardrails(false);
         let gone = h.alarm_url("");
         let out = h.run_extra(&gone, &args);
         assert!(out.status.success(), "{}", h.text(&out));
@@ -1505,6 +1840,11 @@ fn no_alarm_address_means_no_probe_and_no_file_at_all() {
             "{args:?} probed the shop: {:?}",
             h.route.asks()
         );
+        assert!(
+            !h.route.asks().iter().any(|p| p.starts_with("/cardrails")),
+            "{args:?} probed CardRails: {:?}",
+            h.route.asks()
+        );
         let marks = asked(&marks);
         assert!(
             !marks.contains("--since=-15min"),
@@ -1513,6 +1853,10 @@ fn no_alarm_address_means_no_probe_and_no_file_at_all() {
         assert!(
             !marks.contains("pokoin-ops-mounts"),
             "{args:?} asked the web server: {marks}"
+        );
+        assert!(
+            !marks.contains("ps -a --format"),
+            "{args:?} listed the containers: {marks}"
         );
         assert!(
             !h.state.join("alarms.json").exists(),
