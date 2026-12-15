@@ -1278,13 +1278,8 @@ pub async fn handle_for_with(
     Ok(payload)
 }
 
-/// Handler helper: validate + read with the default options.
-pub async fn handle(
-    db: &DbPools,
-    game: &str,
-    raw_items: &str,
-    exclude_seller_uid: &str,
-) -> ApiResult<Value> {
+/// Handler helper: validate + read.
+pub async fn handle(db: &DbPools, game: &str, raw_items: &str, exclude_seller_uid: &str) -> ApiResult<Value> {
     handle_inner_with(
         db,
         game,
