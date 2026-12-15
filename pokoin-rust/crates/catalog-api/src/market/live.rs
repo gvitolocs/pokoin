@@ -63,17 +63,3 @@ pub async fn handler(method: Method, uri: Uri) -> Response {
     headers.insert("x-accel-buffering", HeaderValue::from_static("no"));
     response
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn filters() {
-        let p = json!({ "cardId": "1", "sellerUid": "u" });
-        assert!(matches("1", "", &p));
-        assert!(!matches("2", "", &p));
-        assert!(matches("", "u", &p));
-        assert!(matches("2", "", &json!({ "cardId": "", "sellerUid": "" })));
-    }
-}

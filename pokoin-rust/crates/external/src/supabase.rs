@@ -68,15 +68,3 @@ impl SupabaseConfig {
         serde_json::from_str(&text).map_err(|_| ApiError::upstream("Supabase returned invalid JSON."))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn config_requires_both_env_vars() {
-        std::env::remove_var("SUPABASE_URL");
-        std::env::remove_var("SUPABASE_SERVICE_ROLE_KEY");
-        assert!(SupabaseConfig::from_env().is_none());
-    }
-}

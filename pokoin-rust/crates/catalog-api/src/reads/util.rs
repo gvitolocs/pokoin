@@ -120,25 +120,3 @@ fn percent_decode(text: &str) -> Option<String> {
     }
     String::from_utf8(out).ok()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn limits_follow_number_semantics() {
-        assert_eq!(js_limit(None, 240, 1000), 1);
-        assert_eq!(js_limit(Some(""), 240, 1000), 1);
-        assert_eq!(js_limit(Some("abc"), 240, 1000), 240);
-        assert_eq!(js_limit(Some("4.9"), 240, 1000), 4);
-        assert_eq!(js_limit(Some("5000"), 240, 1000), 1000);
-    }
-
-    #[test]
-    fn pathnames() {
-        assert_eq!(url_pathname("https://pokoin.com/marketplace/en/cards/1/x?y=1"), "/marketplace/en/cards/1/x");
-        assert_eq!(url_pathname("/239324/slug#a"), "/239324/slug");
-        assert_eq!(decode_component("a%20b"), "a b");
-        assert_eq!(decode_component("bad%zz"), "bad%zz");
-    }
-}

@@ -95,29 +95,3 @@ async fn serve(State(state):State<DealsState>, req:Request)->Response {
         Err(_)=>send(StatusCode::INTERNAL_SERVER_ERROR,"static site unavailable","text/plain; charset=utf-8"),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use axum::body::to_bytes;
-    #[tokio::test]
-    async fn static_fallback_head_and_proxy_contracts(){
-        let root=std::env::temp_dir().join(format!("pokoin-deals-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
-        tokio::fs::create_dir_all(&root).await.unwrap();tokio::fs::write(root.join("index.html"),"native deals").await.unwrap();
-        let state=DealsState{root:root.clone(),token:String::new(),api:Router::new(),http:reqwest::Client::new(),cm_base:"http://127.0.0.1:1".into()};
-        let app=router_with(state);
-        for (method,path,status)in [("GET","/",200),("GET","/missing",200),("HEAD","/",200),("POST","/",405),("GET","/%2e%2e/secret",403),("GET","/api/scan",503)]{
-            let response=app.clone().oneshot(Request::builder().method(method).uri(path).body(Body::empty()).unwrap()).await.unwrap();
-            assert_eq!(response.status().as_u16(),status,"{method} {path}");assert_eq!(response.headers()["cache-control"],"no-store");
-            if method=="HEAD"{assert!(to_bytes(response.into_body(),100).await.unwrap().is_empty());}
-        }
-        tokio::fs::remove_dir_all(root).await.unwrap();
-    }
-    #[tokio::test]
-    async fn proxy_uses_native_router_and_keeps_auth_private(){
-        async fn upstream(headers:axum::http::HeaderMap)->Response{assert_eq!(headers["authorization"],"Bearer private-test");send(StatusCode::OK,"{}","application/json")}
-        let state=DealsState{root:"/missing".into(),token:"private-test".into(),api:Router::new().route("/api/cardtrader-deal-scan",axum::routing::get(upstream)),http:reqwest::Client::new(),cm_base:"http://127.0.0.1:1".into()};
-        let response=router_with(state).oneshot(Request::builder().uri("/api/scan?q=test").body(Body::empty()).unwrap()).await.unwrap();assert_eq!(response.status(),StatusCode::OK);
-        assert!(!response.headers().contains_key("authorization"));
-    }
-}

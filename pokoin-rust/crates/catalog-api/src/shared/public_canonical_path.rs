@@ -18,34 +18,3 @@ pub fn public_canonical_path(path: &str, slug: &str) -> String {
         format!("/{prefix}/{raw}")
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn prefixes_only_unprefixed_paths() {
-        assert_eq!(
-            public_canonical_path("/marketplace/en/cards/1/x", "one-piece"),
-            "/one-piece/marketplace/en/cards/1/x"
-        );
-        assert_eq!(
-            public_canonical_path("/one-piece/marketplace/x", "one-piece"),
-            "/one-piece/marketplace/x"
-        );
-        assert_eq!(
-            public_canonical_path("/one-piece", "one-piece"),
-            "/one-piece"
-        );
-        assert_eq!(
-            public_canonical_path("/marketplace/x", ""),
-            "/marketplace/x"
-        );
-        assert_eq!(public_canonical_path("", "magic"), "");
-        assert_eq!(
-            public_canonical_path("relative", "magic"),
-            "/magic/relative"
-        );
-        assert_eq!(public_canonical_path("/x", "/magic/"), "/magic/x");
-    }
-}

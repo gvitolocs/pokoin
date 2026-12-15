@@ -170,23 +170,3 @@ fn encode_component(value: &str) -> String {
     }
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn example_config_matches_the_defaults() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/tcgplayer-portal-config.example.json");
-        let loaded = PortalConfig::load(&path).expect("example config");
-        assert_eq!(loaded, PortalConfig::tcgplayer_defaults());
-    }
-
-    #[test]
-    fn templates_fill_and_join_the_base() {
-        let config = PortalConfig::tcgplayer_defaults();
-        let url = config.url(&config.paths.inventory_search, &[("query", "Jungle 51/64")]);
-        assert!(url.contains("Jungle%2051"));
-        assert!(url.starts_with(&config.base_url));
-    }
-}

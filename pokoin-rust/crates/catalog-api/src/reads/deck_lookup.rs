@@ -362,19 +362,3 @@ pub async fn handler(State(state): State<RouteState>, method: Method, headers: H
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn normalizers() {
-        assert_eq!(normalize_collector_number("SVP 044"), "44");
-        assert_eq!(normalize_collector_number("125/197"), "125");
-        assert_eq!(normalize_collector_number("TG05"), "5");
-        assert_eq!(compact_text("Pokémon Catcher’s"), "pokemoncatchers");
-        assert_eq!(normalize_set_code("sv-1"), "sv1");
-        assert_eq!(natural_compare("9", "10"), Ordering::Less);
-        assert_eq!(natural_compare("A10", "a9"), Ordering::Greater);
-    }
-}

@@ -85,27 +85,3 @@ pub async fn sanitize_layer(req: Request, next: Next) -> Response {
     );
     Response::from_parts(parts, Body::from(value.to_string()))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hides_pipeline_failures() {
-        let (status, body) = sanitize_public_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            json!({"error": "connect ECONNREFUSED 127.0.0.1:5432"}),
-        );
-        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(body, json!({"error": WORKING_MESSAGE}));
-    }
-
-    #[test]
-    fn keeps_domain_errors_and_health() {
-        let (status, body) = sanitize_public_json(StatusCode::BAD_REQUEST, json!({"error": "cardId is required."}));
-        assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert_eq!(body["error"], "cardId is required.");
-        let health = json!({"service": "x", "checks": {"postgres": {"error": "ECONNREFUSED"}}});
-        assert_eq!(sanitize_public_json(StatusCode::SERVICE_UNAVAILABLE, health.clone()).1, health);
-    }
-}

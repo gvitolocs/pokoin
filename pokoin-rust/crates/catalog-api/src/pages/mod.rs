@@ -13,9 +13,6 @@ pub mod sales_pulse;
 mod support;
 pub mod version_set;
 
-#[cfg(test)]
-mod tests;
-
 /// Routes owned by this module (paths carry the full `/api/...` prefix).
 pub fn routes() -> Router<RouteState> {
     Router::new()

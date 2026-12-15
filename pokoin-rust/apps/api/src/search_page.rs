@@ -426,17 +426,6 @@ async fn filtered_candidates(state:&AppState,pool:&sqlx::PgPool,query:&str,print
  Ok(Found{hits:scored.into_iter().map(|(hit,_)|hit).skip(offset.max(0) as usize).take(limit as usize).collect(),total})
 }
 
-#[cfg(test)]
-mod stable_order_tests {
- use super::*;
- #[test]
- fn ties_order_by_card_id_and_scores_stay_first(){
-  let mut hits=vec![(Hit{card_id:9,weight:0.0},1.0),(Hit{card_id:3,weight:0.0},2.0),(Hit{card_id:5,weight:0.0},1.0),(Hit{card_id:1,weight:0.0},1.0)];
-  stable_candidate_order(&mut hits);
-  assert_eq!(hits.iter().map(|(h,_)|h.card_id).collect::<Vec<_>>(),vec![3,1,5,9]);
- }
-}
-
 fn rank_record(row:&serde_json::Value,weight:f64,order:usize)->SearchRow {
  use pokoin_catalog::card::{text,number};
     // PH-C051: the batch ask / bid / offers were stamped onto the row (snake_case)

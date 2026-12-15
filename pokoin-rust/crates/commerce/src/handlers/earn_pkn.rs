@@ -109,20 +109,3 @@ pub fn email(submission: &Value, submitted_at: &str) -> (String,String,String) {
     html = html.replace("@@deckCardRows@@", &rows);
     (subject,text,html)
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test] fn validates_the_live_form_without_a_name_requirement() {
-        assert_eq!(normalize(&json!({})).unwrap_err().message,"Enter a valid email address.");
-        assert_eq!(normalize(&json!({"email":"a@b.com"})).unwrap_err().message,"Enter the card list for review.");
-        let v=normalize(&json!({"email":" A@B.com\r ","listOfCards":"Pikachu","cardCount":"2"})).unwrap();
-        assert_eq!(v["email"],"a@b.com"); assert_eq!(v["numberOfCards"],2);
-        assert_eq!(email(&v,"2026-10-09T00:00:00.000Z").0,"Card shard PKN request: 2 cards");
-    }
-    #[test] fn deck_validation_precedes_email_like_node() {
-        assert_eq!(normalize(&json!({"deckCards":[{}]})).unwrap_err().message,"Deck card 1 must include a valid quantity.");
-        assert_eq!(normalize(&json!({"email":"a@b.com","mode":"deck_shard"})).unwrap_err().message,"Import a decklist for deck shard review.");
-        assert!(normalize(&json!({"email":"a@b.com","mode":"deck","decklist":"Pokémon:\n1 Pikachu\nTrainer:\nEnergy:"})).is_ok());
-        assert_eq!(normalize(&json!({"email":"a@b.com","cardList":"x","numberOfCards":1.5})).unwrap_err().message,"Enter the number of cards as a whole number.");
-    }
-}

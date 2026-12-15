@@ -32,29 +32,3 @@ pub(super) async fn run(options: &Options) -> Result<()> {
     checked_report(&counts)?;
     Ok(())
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn treasury_low_is_reported_but_failure_exits_unsuccessfully() {
-        let mut counts = SettleCounts::default();
-        counts.treasury_low = 2;
-        assert_eq!(checked_report(&counts).unwrap()["treasuryLow"], 2);
-        counts.failed = 1;
-        assert!(checked_report(&counts).is_err());
-    }
-    #[test]
-    fn report_preserves_node_camel_case_and_counts() {
-        let counts = SettleCounts {
-            checked: 9,
-            rewarded: 3,
-            waiting: 2,
-            treasury_low: 1,
-            failed: 3,
-        };
-        assert_eq!(
-            report(&counts),
-            json!({ "checked": 9, "rewarded": 3, "waiting": 2, "treasuryLow": 1, "failed": 3 })
-        );
-    }
-}

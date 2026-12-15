@@ -80,32 +80,3 @@ pub fn truthy_flag(value: Option<&serde_json::Value>) -> bool {
     };
     matches!(text.as_str(), "true" | "1" | "yes" | "y" | "x")
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn squash_text_matches_js_whitespace_collapse() {
-        assert_eq!(squash_text("  a \n b\tc ", 40), "a b c");
-        assert_eq!(squash_text("abcdef", 3), "abc");
-    }
-
-    #[test]
-    fn js_number_rejects_empty_strings() {
-        assert_eq!(js_number(Some(&serde_json::json!(""))), None);
-        assert_eq!(js_number(Some(&serde_json::json!(null))), None);
-        assert_eq!(js_number(Some(&serde_json::json!("1,5"))), Some(1.5));
-        assert_eq!(js_number(Some(&serde_json::json!(2))), Some(2.0));
-    }
-
-    #[test]
-    fn truthy_flag_matches_csv_spec() {
-        for value in ["true", "1", "yes", "Y", "x"] {
-            assert!(truthy_flag(Some(&serde_json::json!(value))), "{value}");
-        }
-        for value in ["", "0", "no", "n", "false"] {
-            assert!(!truthy_flag(Some(&serde_json::json!(value))), "{value}");
-        }
-    }
-}

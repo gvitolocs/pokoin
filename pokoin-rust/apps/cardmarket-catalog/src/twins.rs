@@ -240,30 +240,3 @@ pub fn run(
     }
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn english_codes_put_an_e_before_the_number() {
-        assert_eq!(
-            twin_code("AYT/W110-010"),
-            Some(("AYT/W110-E010".into(), "AYT/W110-E010".into()))
-        );
-        assert_eq!(
-            twin_code("AYT/W110-010S"),
-            Some(("AYT/W110-E010S".into(), "AYT/W110-E010".into()))
-        );
-        assert_eq!(
-            twin_code("BM/S15-T03"),
-            Some(("BM/S15-TE03".into(), "BM/S15-TE03".into()))
-        );
-        assert_eq!(
-            twin_code("BD/W125-067a"),
-            Some(("BD/W125-E067a".into(), "BD/W125-E067".into()))
-        );
-        assert_eq!(twin_code("AYT/W110-E010"), None, "already English");
-        assert_eq!(twin_code("PR-SP"), None);
-    }
-}

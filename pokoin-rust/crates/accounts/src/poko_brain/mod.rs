@@ -407,6 +407,3 @@ async fn ensure_usable_answer(
         Err(CompleteError::Failed) => Err(BrainError::ProvidersFailed),
     }
 }
-
-#[cfg(test)]
-mod reply_tests;

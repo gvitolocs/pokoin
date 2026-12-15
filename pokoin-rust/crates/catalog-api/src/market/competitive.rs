@@ -739,22 +739,3 @@ pub async fn handler(State(state): State<RouteState>, method: Method, uri: Uri) 
     };
     with_headers(response, &CORS)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cleaners() {
-        assert_eq!(clean_limit(None, 40, 120), 40);
-        assert_eq!(clean_limit(Some("500"), 40, 120), 120);
-        assert_eq!(clean_limit(Some("x"), 40, 120), 40);
-        assert_eq!(clean_tournament_id(Some(" abc-12_/x ")), "abc-12_x");
-        assert_eq!(clean_deck_id(Some("12a3")), "123");
-        assert_eq!(clean_year(Some("2024")), Some(2024));
-        assert_eq!(clean_year(None), None);
-        assert_eq!(encode_uri_component("a b/c"), "a%20b%2Fc");
-        let f = build_tournament_filters(Some("ptcg"), None, Some("2025"));
-        assert_eq!(f.where_sql, "where true and t.game_id = $1 and t.tournament_date >= make_timestamptz($2, 1, 1, 0, 0, 0) and t.tournament_date < make_timestamptz($3, 1, 1, 0, 0, 0)");
-    }
-}

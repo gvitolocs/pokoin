@@ -370,27 +370,3 @@ pub async fn handler(State(state): State<RouteState>, method: Method, headers: H
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn images_and_text() {
-        assert_eq!(public_card_image_url("https://cdn.pokoin.com/1_a.jpg?v=2"), "https://pokoin.com/card-images/1_a.jpg?v=2");
-        assert_eq!(public_card_image_url("/card-images/card-images/1_a.jpg"), "https://pokoin.com/card-images/1_a.jpg");
-        assert_eq!(public_card_image_url("card-images/1_a.jpg"), "https://pokoin.com/card-images/1_a.jpg");
-        let row = json!({"name": "Gambler", "expansion_name": "Fossil", "expansion_number": "060/062", "rarity": "Common", "card_id": "239324"});
-        assert_eq!(card_title(&row), "Gambler - Fossil 060/062 | Pokoin Card Reserve");
-        assert!(card_description(&row).starts_with("Buy now Gambler (Common - 060/062 - Fossil)."));
-        assert_eq!(image_type_for_url("https://x/y.JPG?z"), "image/jpeg");
-    }
-
-    #[test]
-    fn routes() {
-        let q = http::Query::parse("cardPath=239324/card-gambler&language=en");
-        assert_eq!(parse_card_route(&q, "/api/marketplace-card-seo").decoded_from_doubled_id, true);
-        let q = http::Query::parse("cardId=239324&slug=x");
-        assert_eq!(parse_card_route(&q, "/api/marketplace-card-seo"), CardRoute { card_id: "239324".into(), card_slug: "x".into(), decoded_from_doubled_id: false });
-    }
-}

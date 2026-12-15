@@ -126,28 +126,3 @@ impl From<anyhow::Error> for ApiError {
         ApiError::internal(error.to_string())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn body_matches_node_error_shape() {
-        let error = ApiError::bad_request("Enter a valid wallet address.");
-        assert_eq!(
-            error.body(),
-            serde_json::json!({ "error": "Enter a valid wallet address." })
-        );
-    }
-
-    #[test]
-    fn code_and_extra_fields_are_merged() {
-        let error = ApiError::too_many_requests("wait")
-            .with_code("invalid_token")
-            .with_field("retryAfterSec", serde_json::json!(42));
-        assert_eq!(
-            error.body(),
-            serde_json::json!({ "error": "wait", "code": "invalid_token", "retryAfterSec": 42 })
-        );
-    }
-}

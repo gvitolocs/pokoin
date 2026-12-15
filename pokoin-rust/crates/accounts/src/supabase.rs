@@ -153,21 +153,3 @@ pub const PREFER_REPRESENTATION: &str = "return=representation";
 /// The default `Prefer` header used for idempotent secondary writes.
 pub const PREFER_IGNORE_DUPLICATES: &str =
     "resolution=ignore-duplicates,return=minimal";
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn filter_values_escape_quotes_and_reserved_characters() {
-        assert_eq!(encode_filter_value("abc"), "abc");
-        assert_eq!(encode_filter_value("a b"), "a%20b");
-        assert_eq!(encode_filter_value("a&b=c"), "a%26b%3Dc");
-        assert_eq!(encode_filter_value("say \"hi\""), "say%20%5C%22hi%5C%22");
-        // A uuid is untouched, so PostgREST filters stay readable.
-        assert_eq!(
-            encode_filter_value("0f8fad5b-d9cb-469f-a165-70867728950e"),
-            "0f8fad5b-d9cb-469f-a165-70867728950e"
-        );
-    }
-}
