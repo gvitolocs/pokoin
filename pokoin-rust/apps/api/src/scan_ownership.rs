@@ -44,10 +44,13 @@ fn ownership_failed(error: AccountsError) -> ApiError {
 /// The document and payload one scan row owns. `existing` only decides whether
 /// the write restamps `createdAt`: the quantity stays the row's absolute one, so
 /// a retry of a submitted batch cannot double-count a copy.
+///
+/// The error is boxed because an unboxed `AccountsError` makes this signature
+/// result large enough for clippy's `result_large_err`; every call site unboxes it.
 fn scan_write_plan(
     args: &ScanOwnershipArgs,
     existing: bool,
-) -> std::result::Result<ScanOwnershipPayload, AccountsError> {
+) -> std::result::Result<ScanOwnershipPayload, Box<AccountsError>> {
     let row = args
         .row
         .as_object()
@@ -59,6 +62,7 @@ fn scan_write_plan(
         args.listing_id.as_deref(),
         existing,
     )
+    .map_err(Box::new)
 }
 
 impl ScanOwnership for AccountsScanOwnership {
@@ -70,13 +74,14 @@ impl ScanOwnership for AccountsScanOwnership {
         Box::pin(async move {
             // The document id does not depend on `existing`, so the first plan
             // already names the document to read.
-            let planned = scan_write_plan(&args, false).map_err(ownership_failed)?;
+            let planned =
+                scan_write_plan(&args, false).map_err(|error| ownership_failed(*error))?;
             let reference = self
                 .firestore
                 .doc(format!("{COLLECTION}/{}", planned.doc_id));
             let existing = reference.get().await.map_err(ownership_failed)?.is_some();
             let payload = if existing {
-                scan_write_plan(&args, true).map_err(ownership_failed)?
+                scan_write_plan(&args, true).map_err(|error| ownership_failed(*error))?
             } else {
                 planned
             };
@@ -159,7 +164,7 @@ mod tests {
         let Err(cause) = scan_write_plan(&args, false) else {
             panic!("no item id must fail")
         };
-        let error = ownership_failed(cause);
+        let error = ownership_failed(*cause);
         assert_eq!(
             (error.status, error.code.as_deref()),
             (503, Some("ownership_write_failed"))
