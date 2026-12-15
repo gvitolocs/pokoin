@@ -1488,6 +1488,13 @@ pub async fn bulk_patch_items(
         let mut values: Vec<Value> = vec![json!(item_id.as_str()), json!(seq)];
         for (column, value) in &changes {
             values.push(value.clone());
+            if column == "defaults_snapshot_patch" {
+                sets.push(format!(
+                    "defaults_snapshot = coalesce(defaults_snapshot, '{{}}'::jsonb) || ${}::jsonb",
+                    values.len()
+                ));
+                continue;
+            }
             // A NULL from the desk has to be cast to the column's type: an untyped
             // jsonb null has no assignment cast to numeric/jsonb.
             let cast = match column.as_str() {
@@ -1573,6 +1580,13 @@ pub async fn patch_item(
     let mut values: Vec<Value> = vec![json!(item_id), json!(seq)];
     for (column, value) in &changes {
         values.push(value.clone());
+        if column == "defaults_snapshot_patch" {
+            sets.push(format!(
+                "defaults_snapshot = coalesce(defaults_snapshot, '{{}}'::jsonb) || ${}::jsonb",
+                values.len()
+            ));
+            continue;
+        }
         // A NULL from the desk has to be cast to the column's type: an untyped
         // jsonb null has no assignment cast to numeric/jsonb.
         let cast = match column.as_str() {
