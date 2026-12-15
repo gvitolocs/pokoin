@@ -1726,6 +1726,42 @@ fn pricing_group_unknown() -> ApiError {
         .with_code("pricing_group_unknown")
 }
 
+/// The listings one submit call wrote, still pending activation and still the
+/// scan row it names: everything else in the database is out of its reach. The
+/// `ct:%` guard is what the insert's unique index is partial on, so naming it
+/// here keeps the delete on that index instead of a sequential scan.
+const ROLLBACK_LISTINGS_SQL: &str = "
+  delete from public.marketplace_user_listings
+   where id::text = any($1::text[])
+     and status = 'inactive'
+     and source = 'pokoin_scan_batch'
+     and source_listing_id = any($2::text[])
+     and source_listing_id not like 'ct:%'";
+
+/// A submit that failed before the activating transaction must leave no
+/// listing behind: the seller retries the same batch, and a retry re-inserts
+/// them through the `scan:{itemId}` unique key. The rows and the batch stay
+/// `active`/`open`, and the ownership documents written before the failure stay
+/// too — they are keyed by document id, so the retry rewrites them.
+async fn rollback_created_listings(pool: &PgPool, ids: &[String], sources: &[String]) {
+    if ids.is_empty() {
+        return;
+    }
+    let result = async {
+        let mut tx = pool.begin().await?;
+        sqlx::query(ROLLBACK_LISTINGS_SQL)
+            .bind(ids.to_vec())
+            .bind(sources.to_vec())
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await
+    }
+    .await;
+    if let Err(error) = result {
+        tracing::error!(message = %error, "scan submit listing rollback failed");
+    }
+}
+
 /// `submitBatch` — validate, upsert non-purchasable listings, ownership, then
 /// activate + mark submitted in one transaction. When the batch defaults name
 /// a pricing group or strategy, a row without a price is listed paused at 0
@@ -1838,6 +1874,10 @@ pub async fn submit_batch(
         quantity: i64,
         row: Value,
     }
+    // The listing ids and scan source keys phase 1 wrote, so a failed ownership
+    // phase deletes exactly this call's rows again.
+    let mut inserted_ids: Vec<String> = Vec::new();
+    let mut inserted_sources: Vec<String> = Vec::new();
     let mut created: Vec<Created> = Vec::new();
     for row in &rows {
         let mut listing_id: Option<String> = None;
@@ -1929,6 +1969,10 @@ pub async fn submit_batch(
                     .with_code("listing_not_pending"))
                 }
             }
+            if let Some(id) = &listing_id {
+                inserted_ids.push(id.clone());
+                inserted_sources.push(source_listing_id.clone());
+            }
         }
         created.push(Created {
             item_id: row.get("id").and_then(Value::as_str).unwrap_or_default().to_string(),
@@ -1943,14 +1987,18 @@ pub async fn submit_batch(
     // Phase 2: ownership (Firestore) — accounts-owned writer via the seam.
     let mut ownership_count = 0usize;
     for entry in &created {
-        ownership
+        let written = ownership
             .upsert(ScanOwnershipArgs {
                 uid: seller_uid.to_string(),
                 row: entry.row.clone(),
                 batch_id: batch_id.to_string(),
                 listing_id: entry.listing_id.clone(),
             })
-            .await?;
+            .await;
+        if let Err(error) = written {
+            rollback_created_listings(&pool, &inserted_ids, &inserted_sources).await;
+            return Err(error);
+        }
         ownership_count += 1;
     }
 

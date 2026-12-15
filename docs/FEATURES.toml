@@ -265,7 +265,7 @@ id = "scan-batch-submit"
 name = "Scanned rows become listings; unpriced rows join the batch pricing group"
 money = true
 entry = ["solid/src/pages/ScanDesk.jsx", "solid/src/pages/scan-desk/bars.jsx", "solid/src/components/BoxNameAsk.jsx", "market/src/scan-api.js", "market/src/scan-model.js", "market/src/box-name.js"]
-proof = ["pokoin-rust/crates/external/tests/scan_batch_pricing_flow.rs::an_unpriced_row_is_listed_paused_and_joins_the_batch_group", "market/src/box-name.test.js"]
+proof = ["pokoin-rust/crates/external/tests/scan_batch_pricing_flow.rs::an_unpriced_row_is_listed_paused_and_joins_the_batch_group", "pokoin-rust/crates/external/tests/scan_batch_ownership_retry_flow.rs::a_failed_ownership_write_leaves_no_listing_and_the_batch_open", "market/src/box-name.test.js"]
 status = "proved"
 
 [[flow]]
