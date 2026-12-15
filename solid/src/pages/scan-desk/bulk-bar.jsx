@@ -43,20 +43,20 @@ const choiceOfRowPricing = (patch) => {
 const FLAG_FIELDS = ['firstEdition', 'signed', 'altered'];
 
 const TRISTATE = [
-  { label: 'Unchanged', value: UNCHANGED },
-  { label: 'On', value: true },
-  { label: 'Off', value: false },
+  { label: 'Unchanged', value: UNCHANGED, tone: 'is-unchanged' },
+  { label: 'On', value: true, tone: 'is-on' },
+  { label: 'Off', value: false, tone: 'is-off' },
 ];
 
 /** Unchanged / On / Off for one flag. */
 function TriStateFlag(props) {
   return (
-    <div class="sd-seg scan-bulk-tri" role="group" aria-label={props.label}>
+    <div class={`sd-seg scan-bulk-tri flag-${props.field || ''}`} role="group" aria-label={props.label}>
       <For each={TRISTATE}>
         {(state) => (
           <button
             type="button"
-            class={props.value === state.value ? 'on' : ''}
+            class={[state.tone, { on: props.value === state.value }]}
             aria-pressed={String(props.value === state.value)}
             disabled={props.disabled}
             onClick={() => props.onChange(state.value)}
@@ -72,7 +72,7 @@ function TriStateFlag(props) {
 /** A label, its "Mixed" mark, and the select under it. */
 function BulkChoice(props) {
   return (
-    <label class="sd-field scan-bulk-field">
+    <label class={['sd-field', 'scan-bulk-field', { 'is-staged': Boolean(props.value) }]}>
       <span>
         {props.label}
         <Show when={props.mixed}><em class="scan-bulk-mixed" title="The selected cards do not all hold the same value">Mixed</em></Show>
@@ -160,7 +160,10 @@ export function BulkEditBar(props) {
   });
 
   createEffect(noPick, (empty) => {
-    if (empty) setFlagsOpen(false);
+    if (empty) {
+      setFlagsOpen(false);
+      setForm(emptyForm());
+    }
     return undefined;
   });
 
@@ -193,7 +196,7 @@ export function BulkEditBar(props) {
         options={FINISHES}
         onChange={(next) => set('foilState', next ? next : UNCHANGED)}
       />
-      <div ref={(el) => { flagsMenu = el; }} class="scan-bulk-flags">
+      <div ref={(el) => { flagsMenu = el; }} class={['scan-bulk-flags', { 'is-staged': flagsHeld() > 0 }]}>
         <button
           type="button"
           class="btn ghost"
@@ -215,6 +218,7 @@ export function BulkEditBar(props) {
                 <div class="scan-bulk-flag-row">
                   <span>{FIELD_LABEL[field]}</span>
                   <TriStateFlag
+                    field={field}
                     label={FIELD_LABEL[field]}
                     value={form()[field]}
                     disabled={disabled()}
@@ -227,7 +231,7 @@ export function BulkEditBar(props) {
           </div>
         </Show>
       </div>
-      <label class="sd-field scan-bulk-field scan-bulk-location">
+      <label class={['sd-field', 'scan-bulk-field', 'scan-bulk-location', { 'is-staged': form().location !== UNCHANGED }]}>
         <span>Loc</span>
         <input
           value={fieldText('location')}
@@ -247,7 +251,7 @@ export function BulkEditBar(props) {
         />
       </label>
       <Show when={props.showPricing}>
-        <label class="sd-field scan-bulk-field scan-bulk-pricing">
+        <label class={['sd-field', 'scan-bulk-field', 'scan-bulk-pricing', { 'is-staged': form().pricing !== UNCHANGED }]}>
           <span>Pricing</span>
           <select
             value={choiceOfRowPricing(form().pricing)}
@@ -277,7 +281,7 @@ export function BulkEditBar(props) {
         title={applyTitle()}
         onClick={apply}
       >
-        {idle() ? 'Applying…' : `Apply (${changedCards()})`}
+        {idle() ? 'Applying…' : changedCards() > 0 ? `Apply (${changedCards()})` : 'Apply'}
       </button>
     </>
   );
