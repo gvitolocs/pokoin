@@ -25,6 +25,7 @@ import {
 } from '@market/inventory-price.js';
 import { conditionChipSrc, conditionShort, conditionTone, listingLanguageFlag } from '@market/listing-meta.js';
 import ScanImage from '../ScanImage.jsx';
+import { accountSilver } from '../../stores/account.js';
 import { authUser, getBearer } from '../../stores/auth.js';
 import { authSession } from '../../stores/session.js';
 import ListingEditDrawer from './ListingEditDrawer.jsx';
@@ -1001,10 +1002,12 @@ export default function InventoryBoard(props) {
                       </Show>
                       <ListingTile row={row} formatPrice={props.formatPrice} duplicates={duplicates()} />
                       <div class="inv-tile-bar">
-                        <span class="inv-tile-jumps">
-                          <button type="button" class="c-jump-pill is-cm" title="Open on Cardmarket" onClick={() => void openCardMarketSource(row, 'cardmarket', row?.marketplaceGame || row?.marketplace_game || game().id)}>CM ↗</button>
-                          <button type="button" class="c-jump-pill is-ct" title="Open on CardTrader" onClick={() => void openCardMarketSource(row, 'cardtrader', row?.marketplaceGame || row?.marketplace_game || game().id)}>CT ↗</button>
-                        </span>
+                        <Show when={accountSilver()}>
+                          <span class="inv-tile-jumps">
+                            <button type="button" class="c-jump-pill is-cm" title="Open on Cardmarket" onClick={() => void openCardMarketSource(row, 'cardmarket', row?.marketplaceGame || row?.marketplace_game || game().id)}>CM ↗</button>
+                            <button type="button" class="c-jump-pill is-ct" title="Open on CardTrader" onClick={() => void openCardMarketSource(row, 'cardtrader', row?.marketplaceGame || row?.marketplace_game || game().id)}>CT ↗</button>
+                          </span>
+                        </Show>
                         <RowActions row={row} class="inv-tile-actions" busy={busyId() === id} onEdit={openEditRow} onDelete={removeRow} />
                       </div>
                     </div>

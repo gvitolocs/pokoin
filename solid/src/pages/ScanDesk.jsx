@@ -66,7 +66,7 @@ import { marketUrl } from '@market/punchouts.js';
 import '@market/scan-desk.css';
 import InventoryTargets from '../components/desk/InventoryTargets.jsx';
 import GridZoomControl from '../components/GridZoomControl.jsx';
-import { accountProfile } from '../stores/account.js';
+import { accountProfile, accountSilver } from '../stores/account.js';
 import { authUser, getBearer, signedIn } from '../stores/auth.js';
 import { sellerCurrency } from '../stores/buyer.js';
 import { AutoFocusButton, DefaultsBar, HelpOverlay, PerfPanel, QrBlock } from './scan-desk/bars.jsx';
@@ -2044,6 +2044,7 @@ function ScanDeskDesk(props) {
    * when the card has no page there at all.
    */
   function openRowMarket(row) {
+    if (!accountSilver()) return;
     const ref = marketRefForRow(row, defaults(), pricingData());
     if (!ref) return;
     void openCardMarketSource(row, ref.source, defaults().game || gameIdFromHost()).then((found) => {
@@ -2052,7 +2053,7 @@ function ScanDeskDesk(props) {
   }
 
   function openRowMarketSource(row, source) {
-    if (!row?.cardId) return;
+    if (!accountSilver() || !row?.cardId) return;
     if (!source) {
       openRowMarket(row);
       return;
@@ -2526,7 +2527,7 @@ function ScanDeskDesk(props) {
             problemOf={(row) => problems()[row.id] || rowProblem(row, { intent: submitIntent(), priced: rowPriced })}
             priceOnLoadOf={(row) => rowPriced(row)}
             chipOf={(row) => rowPricingChip(row, defaults(), pricingData(), pricingCtx())}
-            marketOf={(row) => marketRefForRow(row, defaults(), pricingData())}
+            marketOf={(row) => (accountSilver() ? marketRefForRow(row, defaults(), pricingData()) : null)}
             reasonOf={(row) => pricingReasons()[row.id] || ''}
             api={(api) => { gridApi = api; }}
             setHost={setQueueEl}
@@ -2555,10 +2556,10 @@ function ScanDeskDesk(props) {
               const live = untrack(displayRows)[id];
               if (live) openRowMarket(live);
             }}
-            onOpenMarketSource={(id, source) => {
+            onOpenMarketSource={accountSilver() ? (id, source) => {
               const live = untrack(displayRows)[id];
               if (live) openRowMarketSource(live, source);
-            }}
+            } : undefined}
           />
         )}
       >
@@ -2613,11 +2614,11 @@ function ScanDeskDesk(props) {
                 picked={picked().has(row().id)}
                 onTogglePick={!closed() ? () => togglePicked(row().id) : undefined}
                 pricingChip={submitIntent() === 'list' ? rowPricingChip(row(), defaults(), pricingData(), pricingCtx()) : null}
-                marketRef={submitIntent() === 'list' ? marketRefForRow(row(), defaults(), pricingData()) : null}
+                marketRef={accountSilver() && submitIntent() === 'list' ? marketRefForRow(row(), defaults(), pricingData()) : null}
                 priceReason={pricingReasons()[row().id] || ''}
                 onPricingChip={() => setPricingFor([row().id])}
                 onOpenMarket={() => openRowMarket(row())}
-                onOpenMarketSource={(source) => openRowMarketSource(row(), source)}
+                onOpenMarketSource={accountSilver() ? (source) => openRowMarketSource(row(), source) : undefined}
                 image={images()[row().id]}
                 closed={closed()}
                 hidePrice={submitIntent() === 'collection'}
