@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
-import { CONDITIONS, FINISHES, LANGUAGES } from '@market/scan-model.js';
+import { CONDITIONS, FINISHES, indexToStackPos, LANGUAGES, STACK_SIZES, stackPosToIndex } from '@market/scan-model.js';
 import { bulkEdits, UNCHANGED } from '@market/scan-artwork-versions.js';
 import { FIELD_LABEL } from './version-sets.js';
 import { pricingChoicePatch, pricingOptions } from './pricing.js';
@@ -16,8 +16,26 @@ const emptyForm = () => ({
   signed: UNCHANGED,
   altered: UNCHANGED,
   location: UNCHANGED,
+  stackSize: UNCHANGED,
+  stack: UNCHANGED,
+  startPosition: UNCHANGED,
   pricing: UNCHANGED,
 });
+
+const BULK_STACK_CHIPS = [1, 10, 25, 50, 100].filter((n) => STACK_SIZES.includes(n));
+
+function clampBulkInt(raw, max = 9999) {
+  const n = Math.trunc(Number(String(raw ?? '').replace(/[^0-9]/g, '')));
+  if (!Number.isFinite(n) || n < 1) return 1;
+  return Math.min(max, n);
+}
+
+function bulkBoxMatches(boxes, query) {
+  const q = String(query || '').trim().toLowerCase();
+  const list = Array.isArray(boxes) ? boxes : [];
+  if (!q) return list.slice(0, 8);
+  return list.filter((name) => name.toLowerCase().includes(q)).slice(0, 8);
+}
 
 /**
  * A Pricing select's value as one row's pricing patch — the shape
@@ -104,13 +122,25 @@ function BulkChoice(props) {
 export function BulkEditBar(props) {
   const [form, setForm] = createSignal(emptyForm());
   const [flagsOpen, setFlagsOpen] = createSignal(false);
+  const [locOpen, setLocOpen] = createSignal(false);
+  const [locDraft, setLocDraft] = createSignal('');
+  const [locCursorBusy, setLocCursorBusy] = createSignal(false);
   let flagsMenu;
+  let locMenu;
+  let locResolveSeq = 0;
   const set = (key, value) => setForm((current) => ({ ...current, [key]: value }));
   const idle = () => props.busy === true;
   const noPick = () => props.picked.size === 0;
   const disabled = () => idle() || noPick();
   const plan = createMemo(() => bulkEdits(props.rows, props.picked, form()));
   const changedCards = () => plan().changedRows.reduce((sum, row) => sum + (Number(row.quantity) || 0), 0);
+  const pickedCards = createMemo(() => {
+    let total = 0;
+    for (const row of props.rows || []) {
+      if (props.picked.has(row.id) && row.status === 'active') total += Math.max(1, Number(row.quantity) || 1);
+    }
+    return total;
+  });
   const pricingList = createMemo(() => pricingOptions(props.pricing, {}, props.currencyCtx));
   /** Whether the picked cards hold more than one value of a field. */
   const mixed = (key) => {
@@ -123,6 +153,117 @@ export function BulkEditBar(props) {
   };
   const flagsHeld = () => FLAG_FIELDS.filter((field) => form()[field] !== UNCHANGED).length;
   const fieldText = (key) => (form()[key] === UNCHANGED ? '' : String(form()[key] ?? ''));
+  const locMode = () => {
+    const loc = form().location;
+    if (loc === UNCHANGED) return 'keep';
+    return loc === '' ? 'clear' : 'set';
+  };
+  const defaultStackSize = () => Math.max(1, Math.trunc(Number(props.defaults?.stackSize)) || 1);
+  const activeStackSize = () => (form().stackSize === UNCHANGED ? defaultStackSize() : form().stackSize);
+  const activeStack = () => (form().stack === UNCHANGED ? 1 : form().stack);
+  const activePos = () => (activeStackSize() === 1 ? 1 : Math.min(activeStackSize(), form().startPosition === UNCHANGED ? 1 : form().startPosition));
+  const locButtonLabel = () => {
+    if (locMode() === 'clear') return 'Clear loc';
+    if (locMode() === 'set') {
+      const box = String(form().location || '').trim();
+      const sz = activeStackSize();
+      const st = activeStack();
+      const pos = activePos();
+      const suffix = sz > 1 ? `·${st}·${pos}` : (st > 1 ? `·${st}` : '');
+      const full = `${box}${suffix}`;
+      return full.length > 16 ? `${full.slice(0, 15)}…` : full;
+    }
+    return 'Location';
+  };
+  const locPreview = () => {
+    if (locMode() !== 'set') return '';
+    const box = String(form().location || '').trim();
+    if (!box) return '';
+    const n = Math.max(1, pickedCards());
+    const sz = activeStackSize();
+    const startAbs = stackPosToIndex(activeStack(), activePos(), sz);
+    const endAbs = startAbs + n - 1;
+    const s = indexToStackPos(startAbs, sz);
+    const e = indexToStackPos(endAbs, sz);
+    const first = sz > 1 ? `${box}·${s.stack}·${s.position}` : `${box}·${s.stack}`;
+    if (n === 1) return `1 card → ${first}`;
+    const last = sz > 1
+      ? (e.stack === s.stack ? `${e.position}` : `${e.stack}·${e.position}`)
+      : `${e.stack}`;
+    return `${n} cards → ${first}–${last}`;
+  };
+  const setLocKeep = () => {
+    locResolveSeq += 1;
+    setLocCursorBusy(false);
+    setLocDraft('');
+    setForm((current) => ({
+      ...current,
+      location: UNCHANGED,
+      stackSize: UNCHANGED,
+      stack: UNCHANGED,
+      startPosition: UNCHANGED,
+    }));
+  };
+  const setLocClear = () => {
+    locResolveSeq += 1;
+    setLocCursorBusy(false);
+    setLocDraft('');
+    setForm((current) => ({
+      ...current,
+      location: '',
+      stackSize: UNCHANGED,
+      stack: UNCHANGED,
+      startPosition: UNCHANGED,
+    }));
+  };
+  const applyBoxSelection = (rawBox, { resolve = false } = {}) => {
+    const clean = String(rawBox || '').trim().slice(0, 64);
+    setLocDraft(rawBox);
+    if (!clean) {
+      setForm((current) => ({
+        ...current,
+        location: UNCHANGED,
+        stackSize: UNCHANGED,
+        stack: UNCHANGED,
+        startPosition: UNCHANGED,
+      }));
+      return;
+    }
+    const sz = activeStackSize();
+    setForm((current) => ({
+      ...current,
+      location: clean,
+      stackSize: current.stackSize === UNCHANGED ? sz : current.stackSize,
+      stack: current.stack === UNCHANGED ? 1 : current.stack,
+      startPosition: current.startPosition === UNCHANGED ? 1 : current.startPosition,
+    }));
+    if (resolve && typeof props.resolveBoxCursor === 'function') {
+      const seq = ++locResolveSeq;
+      setLocCursorBusy(true);
+      void props.resolveBoxCursor(clean, sz).then((cursor) => {
+        if (seq !== locResolveSeq) return;
+        setLocCursorBusy(false);
+        if (!cursor) return;
+        setForm((current) => (current.location === clean
+          ? {
+            ...current,
+            stackSize: cursor.stackSize,
+            stack: cursor.stack,
+            startPosition: cursor.startPosition,
+          }
+          : current));
+      });
+    }
+  };
+  const setLocStackSize = (nextSize) => {
+    const sz = clampBulkInt(nextSize, 9999);
+    setForm((current) => ({
+      ...current,
+      stackSize: sz,
+      startPosition: sz === 1 ? 1 : Math.min(sz, current.startPosition === UNCHANGED ? 1 : current.startPosition),
+    }));
+  };
+  const boxList = () => bulkBoxMatches(props.boxes, locDraft());
   const applyTitle = () => {
     if (idle()) return 'This change is still on its way';
     if (noPick()) return 'Select at least one card first';
@@ -131,6 +272,9 @@ export function BulkEditBar(props) {
       && form().language === UNCHANGED
       && form().foilState === UNCHANGED
       && form().location === UNCHANGED
+      && form().stackSize === UNCHANGED
+      && form().stack === UNCHANGED
+      && form().startPosition === UNCHANGED
       && form().pricing === UNCHANGED
       && !flagsHeld()
       ? 'Set at least one field first'
@@ -140,13 +284,26 @@ export function BulkEditBar(props) {
     const { edits, undo } = plan();
     if (!edits.length || idle()) return;
     // A write the server refused leaves the form as the seller set it.
-    if (await props.onApply({ edits, undo })) setForm(emptyForm());
+    if (await props.onApply({ edits, undo })) {
+      setForm(emptyForm());
+      setLocDraft('');
+      setLocOpen(false);
+      setFlagsOpen(false);
+    }
   };
 
   createEffect(flagsOpen, (open) => {
     if (!open) return undefined;
     const onDoc = (event) => {
       if (flagsMenu && !flagsMenu.contains(event.target)) setFlagsOpen(false);
+    };
+    document.addEventListener('mousedown', onDoc);
+    return () => document.removeEventListener('mousedown', onDoc);
+  });
+  createEffect(locOpen, (open) => {
+    if (!open) return undefined;
+    const onDoc = (event) => {
+      if (locMenu && !locMenu.contains(event.target)) setLocOpen(false);
     };
     document.addEventListener('mousedown', onDoc);
     return () => document.removeEventListener('mousedown', onDoc);
@@ -162,6 +319,8 @@ export function BulkEditBar(props) {
   createEffect(noPick, (empty) => {
     if (empty) {
       setFlagsOpen(false);
+      setLocOpen(false);
+      setLocDraft('');
       setForm(emptyForm());
     }
     return undefined;
@@ -231,25 +390,140 @@ export function BulkEditBar(props) {
           </div>
         </Show>
       </div>
-      <label class={['sd-field', 'scan-bulk-field', 'scan-bulk-location', { 'is-staged': form().location !== UNCHANGED }]}>
-        <span>Loc</span>
-        <input
-          value={fieldText('location')}
-          aria-label="Box for the selected cards"
-          title="One box for all of them — each card still gets its own slot inside it. Empty leaves it as it is."
-          maxlength={64}
-          autocomplete="off"
+      <div ref={(el) => { locMenu = el; }} class="scan-bulk-loc">
+        <button
+          type="button"
+          class={['btn ghost scan-bulk-loc-btn', { 'is-set': locMode() === 'set', 'is-clear': locMode() === 'clear', 'is-staged': locMode() !== 'keep' }]}
+          aria-haspopup="dialog"
+          aria-expanded={String(locOpen())}
           disabled={disabled()}
-          placeholder="Keep"
-          onInput={(event) => {
-            const next = event.currentTarget.value;
-            set('location', next.trim() ? next : UNCHANGED);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') event.currentTarget.blur();
-          }}
-        />
-      </label>
+          title={locMode() === 'set'
+            ? `Move selected cards to ${form().location}`
+            : (locMode() === 'clear' ? 'Clear location on selected cards' : 'Set box and stack/slot for selected cards')}
+          onClick={() => setLocOpen((open) => !open)}
+        >
+          <span>{locButtonLabel()}</span>
+          <em class="scan-bulk-caret" aria-hidden="true">▾</em>
+        </button>
+        <Show when={locOpen()}>
+          <div class="scan-bulk-menu scan-bulk-loc-menu" role="dialog" aria-label="Location for the selected cards">
+            <div class="sd-seg scan-bulk-loc-modes" role="group" aria-label="Location mode">
+              <button type="button" class={locMode() === 'keep' ? 'on' : ''} onClick={setLocKeep}>Keep</button>
+              <button
+                type="button"
+                class={locMode() === 'set' ? 'on' : ''}
+                onClick={() => {
+                  const seed = locDraft().trim() || props.defaults?.location || (props.boxes || [])[0] || '';
+                  if (seed) applyBoxSelection(seed, { resolve: true });
+                }}
+              >
+                Set box
+              </button>
+              <button type="button" class={locMode() === 'clear' ? 'on' : ''} onClick={setLocClear}>Clear</button>
+            </div>
+            <label class="scan-bulk-loc-input">
+              <span>Box</span>
+              <input
+                value={locDraft()}
+                maxlength={64}
+                autocomplete="off"
+                placeholder="Pick or type a box…"
+                onInput={(event) => applyBoxSelection(event.currentTarget.value)}
+                onBlur={() => {
+                  const clean = locDraft().trim();
+                  if (clean) applyBoxSelection(clean, { resolve: true });
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    const clean = locDraft().trim();
+                    if (clean) applyBoxSelection(clean, { resolve: true });
+                  } else if (event.key === 'Escape') {
+                    setLocOpen(false);
+                  }
+                }}
+              />
+            </label>
+            <Show when={boxList().length}>
+              <div class="scan-bulk-boxes" role="listbox" aria-label="Existing boxes">
+                <For each={boxList()}>
+                  {(box) => (
+                    <button
+                      type="button"
+                      role="option"
+                      class={['scan-bulk-box-chip', { on: locMode() === 'set' && String(form().location || '').toLowerCase() === box.toLowerCase() }]}
+                      onClick={() => applyBoxSelection(box, { resolve: true })}
+                    >
+                      {box}
+                    </button>
+                  )}
+                </For>
+              </div>
+            </Show>
+            <Show when={locMode() === 'set'}>
+              <div class="scan-bulk-stack">
+                <div class="scan-bulk-stack-head">
+                  <span>Cards / stack</span>
+                  <div class="scan-bulk-stack-chips" role="group" aria-label="Common stack sizes">
+                    <For each={BULK_STACK_CHIPS}>
+                      {(n) => (
+                        <button
+                          type="button"
+                          class={activeStackSize() === n ? 'on' : ''}
+                          onClick={() => setLocStackSize(n)}
+                        >
+                          {n === 1 ? '1' : n}
+                        </button>
+                      )}
+                    </For>
+                  </div>
+                </div>
+                <div class="scan-bulk-stack-nums">
+                  <label>
+                    <span>Size</span>
+                    <input
+                      inputmode="numeric"
+                      value={String(activeStackSize())}
+                      aria-label="Cards per stack"
+                      onInput={(e) => setLocStackSize(e.currentTarget.value)}
+                    />
+                  </label>
+                  <label>
+                    <span>Stack</span>
+                    <input
+                      inputmode="numeric"
+                      value={String(activeStack())}
+                      aria-label="Starting stack"
+                      onInput={(e) => set('stack', clampBulkInt(e.currentTarget.value, 9999))}
+                    />
+                  </label>
+                  <Show when={activeStackSize() > 1}>
+                    <label>
+                      <span>Pos</span>
+                      <input
+                        inputmode="numeric"
+                        value={String(activePos())}
+                        aria-label="Starting position in stack"
+                        onInput={(e) => set('startPosition', clampBulkInt(e.currentTarget.value, activeStackSize()))}
+                      />
+                    </label>
+                  </Show>
+                </div>
+                <p class="scan-bulk-loc-preview">
+                  {locCursorBusy() ? 'Checking next free slot…' : locPreview()}
+                </p>
+              </div>
+            </Show>
+            <Show when={locMode() === 'clear'}>
+              <p class="scan-bulk-menu-help">Clears the box and slot from the selected cards.</p>
+            </Show>
+            <Show when={locMode() === 'keep'}>
+              <p class="scan-bulk-menu-help">Leaves each selected card in its current box and slot.</p>
+            </Show>
+            <button type="button" class="btn ghost scan-bulk-loc-done" onClick={() => setLocOpen(false)}>Done</button>
+          </div>
+        </Show>
+      </div>
       <Show when={props.showPricing}>
         <label class={['sd-field', 'scan-bulk-field', 'scan-bulk-pricing', { 'is-staged': form().pricing !== UNCHANGED }]}>
           <span>Pricing</span>

@@ -1520,6 +1520,122 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   text-transform: uppercase;
 }
 .scan-bulk-flags { position: relative; display: inline-flex; flex-shrink: 0; }
+.scan-bulk-loc { position: relative; display: inline-flex; flex-shrink: 0; }
+.scan-bulk-loc-btn.is-set {
+  border-color: rgb(255 211 61 / 0.55);
+  color: var(--yellow);
+}
+.scan-bulk-loc-btn.is-clear {
+  border-color: rgb(239 68 68 / 0.5);
+  color: #fca5a5;
+}
+.scan-bulk-loc-menu { width: min(21rem, calc(100vw - 2rem)); }
+.scan-bulk-loc-modes { display: grid; grid-template-columns: repeat(3, 1fr); }
+.scan-bulk-loc-modes button { padding: 0.28rem 0.4rem; font-size: 0.76rem; }
+.scan-bulk-loc-input {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+.scan-bulk-loc-input input {
+  width: 100%;
+  height: 2rem;
+  padding: 0.25rem 0.55rem;
+  border: 1px solid var(--g5);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.82rem;
+}
+.scan-bulk-boxes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  max-height: 6.5rem;
+  overflow-y: auto;
+}
+.scan-bulk-box-chip {
+  padding: 0.2rem 0.52rem;
+  border: 1px solid var(--g5);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+.scan-bulk-box-chip:hover { border-color: rgb(255 211 61 / 0.45); color: var(--yellow); }
+.scan-bulk-box-chip.on {
+  border-color: rgb(255 211 61 / 0.65);
+  background: rgb(255 211 61 / 0.14);
+  color: var(--yellow);
+  font-weight: 700;
+}
+.scan-bulk-stack {
+  display: grid;
+  gap: 0.45rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--scan-line);
+}
+.scan-bulk-stack-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+.scan-bulk-stack-chips { display: inline-flex; gap: 0.22rem; }
+.scan-bulk-stack-chips button {
+  padding: 0.15rem 0.42rem;
+  border: 1px solid var(--g5);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+.scan-bulk-stack-chips button.on {
+  border-color: rgb(255 211 61 / 0.6);
+  background: rgb(255 211 61 / 0.14);
+  color: var(--yellow);
+  font-weight: 700;
+}
+.scan-bulk-stack-nums {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(4.2rem, 1fr));
+  gap: 0.4rem;
+}
+.scan-bulk-stack-nums label {
+  display: grid;
+  gap: 0.2rem;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+.scan-bulk-stack-nums input {
+  width: 100%;
+  height: 1.85rem;
+  padding: 0.15rem 0.45rem;
+  border: 1px solid var(--g5);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.8rem;
+}
+.scan-bulk-loc-preview {
+  margin: 0;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--yellow);
+}
+.scan-bulk-loc-done { justify-self: end; }
 .scan-bulk-caret { margin-left: 0.25rem; color: var(--muted); font-size: 0.65rem; font-style: normal; }
 .scan-bulk-held { color: var(--yellow); font-size: 0.72rem; font-weight: 800; }
 .scan-bulk-menu {
