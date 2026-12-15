@@ -1,0 +1,183 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import {
+  evaluateStrategyPrice,
+  isStrategyPricedRow,
+  marketRefForRow,
+  resolveRowStrategy,
+  rowStrategyKey,
+  rowStrategyZeroOnly,
+} from './strategy-price.js';
+
+const ANY = { condition: false, language: false, finish: false, firstEdition: false };
+
+const offers = { id: 'ct', name: 'Under the cheapest offer', source: 'cardtrader', basis: 'offers', action: 'undercut', amountPct: 10, match: ANY };
+const zeroOnly = { id: 'zero', name: 'Zero sellers', source: 'cardtrader', basis: 'offers', zeroOnly: true, action: 'match', match: ANY };
+const guide = { id: 'cm', name: 'Follow the guide', source: 'cardmarket', basis: 'trend', action: 'match', match: ANY };
+const player = { id: 'tcg', name: 'Market price', source: 'tcgplayer', basis: 'market', action: 'match', match: ANY };
+
+const PRICING = {
+  strategies: [offers, zeroOnly, guide, player],
+  groups: [{ id: 'g1', name: 'Graded slabs', strategyId: 'cm' }],
+};
+
+const row = (over = {}) => ({
+  id: 'r1',
+  status: 'active',
+  cardId: 'card-1',
+  cardName: 'Charizard',
+  collectorNumber: '4/102',
+  condition: 'NM',
+  language: 'EN',
+  pricePkn: null,
+  priceSuggested: false,
+  ...over,
+});
+
+/** A price-check answer with one copy of every number a rule can start from. */
+const comp = {
+  ctMatch: { '': { pkn: 30, grossPkn: 34 } },
+  ctMatchZero: { '': { pkn: 20 } },
+  soldMedianPkn: 25,
+  sources: { cardmarket: { trend: { '': { pkn: 12 } } }, tcgplayer: { market: { '': { pkn: 18 } } } },
+  sourceStatus: { cardmarket: 'available', tcgplayer: 'available' },
+};
+
+test('a row moves to the number of the strategy it was switched to', () => {
+  const batch = { pricingStrategyId: 'ct' };
+  const other = { pricingStrategyId: 'cm' };
+  // The batch's pick prices every row that named none of its own, and a per-row
+  // switch between two strategies is the same change seen from the row.
+  const open = row({ pricePkn: 27, priceSuggested: true });
+  const from = row({ pricing: { strategyId: 'ct' }, pricePkn: 27, priceSuggested: true });
+  const to = row({ pricing: { strategyId: 'cm' }, pricePkn: 27, priceSuggested: true });
+  assert.notEqual(rowStrategyKey(open, batch, PRICING), rowStrategyKey(open, other, PRICING));
+  assert.notEqual(rowStrategyKey(from, {}, PRICING), rowStrategyKey(to, {}, PRICING));
+  // A row that is untouched keeps its key: an unchanged rule asks the market for nothing.
+  assert.equal(rowStrategyKey(open, batch, PRICING), rowStrategyKey(open, batch, PRICING));
+  // The row's own pick outranks the batch's, so the batch cannot re-key it.
+  assert.equal(rowStrategyKey(from, batch, PRICING), rowStrategyKey(from, other, PRICING));
+
+  // The number the first rule wrote, and the one the second rule gives it instead.
+  assert.deepEqual(evaluateStrategyPrice(from, comp, offers), { ok: true, pricePkn: 27, reason: '' });
+  assert.deepEqual(evaluateStrategyPrice(to, comp, guide), { ok: true, pricePkn: 12, reason: '' });
+
+  // A rule edited away from the price on screen is a different key, so the row is
+  // priced again: a saved amount or a re-saved strategy changes it.
+  const edited = { ...PRICING, strategies: [{ ...offers, amountPct: 20 }, zeroOnly, guide, player] };
+  assert.notEqual(rowStrategyKey(from, batch, PRICING), rowStrategyKey(from, batch, edited));
+  const resaved = { ...PRICING, strategies: [offers, zeroOnly, { ...guide, updatedAt: 'later' }, player] };
+  const grouped = row({ pricing: { groupId: 'g1' }, pricePkn: 12, priceSuggested: true });
+  assert.equal(rowStrategyKey(grouped, batch, PRICING), rowStrategyKey(grouped, batch, PRICING));
+  assert.notEqual(rowStrategyKey(grouped, batch, PRICING), rowStrategyKey(grouped, batch, resaved));
+});
+
+test('a price the seller typed is left to the seller', () => {
+  const typed = row({ pricing: { strategyId: 'ct' }, pricePkn: 40, priceSuggested: false });
+  assert.equal(isStrategyPricedRow(typed), false);
+  // The desk's own number, an empty field and nothing at all are ours to write.
+  assert.equal(isStrategyPricedRow(row({ pricePkn: 27, priceSuggested: true })), true);
+  assert.equal(isStrategyPricedRow(row({ pricePkn: null })), true);
+  assert.equal(isStrategyPricedRow(row({ pricing: { strategyId: 'ct' }, pricePkn: null })), true);
+  // Whether the row names a rule that still exists is a different question, asked
+  // of the key; an open row stays open.
+  assert.equal(isStrategyPricedRow(row({ pricing: { strategyId: 'nope' } })), true);
+  assert.equal(isStrategyPricedRow(row({ cardId: '' })), false);
+  assert.equal(isStrategyPricedRow(row({ status: 'removed' })), false);
+});
+
+test('a rule that found no number says why, in the market’s words', () => {
+  const active = row({ pricing: { strategyId: 'cm' } });
+  assert.deepEqual(evaluateStrategyPrice(active, null, guide), {
+    ok: false,
+    pricePkn: null,
+    reason: 'Cardmarket has no price for this card',
+  });
+  assert.deepEqual(evaluateStrategyPrice(active, { ...comp, sources: {} }, guide), {
+    ok: false,
+    pricePkn: null,
+    reason: 'Cardmarket has no price for this card',
+  });
+  for (const [status, reason] of [
+    ['unavailable', 'Cardmarket data is not available right now'],
+    ['unconfigured', 'Cardmarket is not set up'],
+    ['empty', 'Cardmarket has no price for this card'],
+  ]) {
+    assert.equal(
+      evaluateStrategyPrice(active, { ...comp, sources: {}, sourceStatus: { cardmarket: status } }, guide).reason,
+      reason,
+    );
+  }
+  assert.equal(
+    evaluateStrategyPrice(row({ pricing: { strategyId: 'tcg' } }), null, player).reason,
+    'TCGplayer has no price for this card',
+  );
+  assert.equal(
+    evaluateStrategyPrice(row({ pricing: { strategyId: 'ct' } }), { ...comp, ctMatch: {} }, offers).reason,
+    'CardTrader has no price for this card',
+  );
+  // A Zero-only rule names what is missing, whatever the source says, and never
+  // falls back on the general offer.
+  const noZero = { ...comp, ctMatchZero: null, sourceStatus: { cardmarket: 'unavailable' } };
+  assert.equal(
+    evaluateStrategyPrice(row({ pricing: { strategyId: 'zero' } }), noZero, zeroOnly).reason,
+    'no Zero offer for this card',
+  );
+  assert.equal(evaluateStrategyPrice(row({ pricing: { strategyId: 'zero' } }), comp, zeroOnly).ok, true);
+  assert.equal(evaluateStrategyPrice(row({ pricing: { strategyId: 'zero' } }), comp, zeroOnly).pricePkn, 20);
+  // A row with no printing is nobody's card to price: it says nothing.
+  assert.deepEqual(evaluateStrategyPrice(row({ cardId: '' }), null, guide), { ok: false, pricePkn: null, reason: '' });
+});
+
+test('the rule behind a row is its own choice, else the batch’s', () => {
+  const batchStrategy = { pricingStrategyId: 'ct' };
+  const batchGroup = { pricingGroupId: 'g1' };
+  assert.equal(resolveRowStrategy(row({ pricing: { strategyId: 'ct' } }), {}, PRICING).id, 'ct');
+  assert.equal(resolveRowStrategy(row({ pricing: { groupId: 'g1' } }), {}, PRICING).id, 'cm');
+  // A row choice wins over the batch, whichever kind each one is.
+  assert.equal(resolveRowStrategy(row({ pricing: { strategyId: 'tcg' } }), batchStrategy, PRICING).id, 'tcg');
+  assert.equal(resolveRowStrategy(row({ pricing: { groupId: 'g1' } }), batchStrategy, PRICING).id, 'cm');
+  assert.equal(resolveRowStrategy(row({ pricing: { strategyId: 'zero' } }), batchGroup, PRICING).id, 'zero');
+  assert.equal(resolveRowStrategy(row({}), batchGroup, PRICING).id, 'cm');
+  assert.equal(resolveRowStrategy(row({}), batchStrategy, PRICING).id, 'ct');
+  // `None` and `Suggested` price from no rule.
+  assert.equal(resolveRowStrategy(row({ pricing: 'none' }), batchStrategy, PRICING), null);
+  assert.equal(resolveRowStrategy(row({ pricing: { none: true } }), batchStrategy, PRICING), null);
+  assert.equal(resolveRowStrategy(row({}), {}, PRICING), null);
+  // A rule the seller deleted is gone, and the key still shows the pick.
+  assert.equal(resolveRowStrategy(row({ pricing: { strategyId: 'gone' } }), {}, PRICING), null);
+  const missing = rowStrategyKey(row({ pricing: { strategyId: 'gone' } }), {}, PRICING);
+  assert.match(missing, /#gone$/);
+  assert.equal(rowStrategyKey(row({ pricing: 'none' }), batchStrategy, PRICING), '');
+  assert.equal(rowStrategyKey(row({}), {}, PRICING), '');
+  // Only a Zero rule asks for a Zero read.
+  assert.equal(rowStrategyZeroOnly(row({ pricing: { strategyId: 'zero' } }), {}, PRICING), true);
+  assert.equal(rowStrategyZeroOnly(row({ pricing: { strategyId: 'ct' } }), {}, PRICING), false);
+  assert.equal(rowStrategyZeroOnly(row({}), batchStrategy, PRICING), false);
+});
+
+test('the row’s link opens the market that priced it', () => {
+  const priced = row({ pricing: { strategyId: 'ct' } });
+  assert.deepEqual(marketRefForRow(priced, {}, PRICING), {
+    source: 'cardtrader',
+    label: 'CardTrader',
+    market: 'CardTrader',
+    title: 'Open on CardTrader to verify price',
+  });
+  assert.equal(marketRefForRow(row({ pricing: { strategyId: 'zero' } }), {}, PRICING).label, 'CardTrader Zero');
+  assert.equal(marketRefForRow(row({ pricing: { strategyId: 'zero' } }), {}, PRICING).source, 'cardtrader');
+  assert.equal(marketRefForRow(row({ pricing: { strategyId: 'tcg' } }), {}, PRICING).source, 'tcgplayer');
+  // Both Cardmarket settings are Cardmarket, and the compact label is the batch's.
+  assert.equal(marketRefForRow(row({ pricing: { groupId: 'g1' } }), {}, PRICING).label, 'Cardmarket');
+  // No rule: the row waits for the desk's own suggestion, priced off Cardmarket.
+  assert.deepEqual(marketRefForRow(row({}), {}, PRICING), {
+    source: 'cardmarket',
+    label: 'CM',
+    market: 'Cardmarket',
+    title: 'Open on Cardmarket to verify price',
+  });
+  // A deleted rule still shows the market its choice named… nothing: the fallback.
+  assert.equal(marketRefForRow(row({ pricing: { strategyId: 'gone' } }), {}, PRICING).label, 'CM');
+  assert.equal(marketRefForRow(row({ cardId: '' }), {}, PRICING), null);
+});

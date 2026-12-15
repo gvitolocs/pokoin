@@ -3575,7 +3575,7 @@ export function deletePricingStrategy(id, token) {
 
 /** PowerTools-style pricer: batch market comps for the MyPokoin listings board. */
 /** Market comps of up to 100 items of one game (`game`: card ids are per game). */
-export async function fetchPriceCheck(items, token, { game: gameId } = {}) {
+export async function fetchPriceCheck(items, token, { game: gameId, zeroOnly } = {}) {
   const params = new URLSearchParams({
     items: (items || []).slice(0, 100).map((item) => (
       item.condition || item.language || item.reverse || item.firstEdition
@@ -3584,6 +3584,11 @@ export async function fetchPriceCheck(items, token, { game: gameId } = {}) {
         : String(item.cardId || item)
     )).join(','),
   });
+  // A CardTrader Zero-only strategy prices from the comp's `ctMatchZero`, which
+  // only a Zero read returns; every other rule keeps the ordinary comps.
+  if (zeroOnly === true) {
+    params.set('zeroOnly', '1');
+  }
   return getJson(`/api/marketplace-price-check?${params}`, {
     ...(gameId ? { game: gameId } : {}),
     headers: token ? { Authorization: `Bearer ${token}` } : {},

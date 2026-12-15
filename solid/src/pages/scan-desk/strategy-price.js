@@ -1,0 +1,169 @@
+/**
+ * Live strategy pricing on the Scan desk: what a row's picked pricing rule is,
+ * whether the desk may write its price, and what that rule says about one
+ * market comp. The same rules run on the server (`pokoin_external::pricing`);
+ * this is the desk's copy of them so a row is priced while the seller picks the
+ * rule, before any submit (docs/PRICING.md, "Pricer").
+ *
+ * Nothing here touches the network or the DOM: the desk owns its rows, and a
+ * row's price is only ever written after the desk has re-read the live row.
+ */
+
+// Relative, not @market: node --test loads this module without Vite's alias.
+import {
+  matchKey,
+  normalizeStrategy,
+  priceMarketName,
+  strategyComp,
+  strategyTarget,
+  strategyZeroOnly,
+} from '../../../../market/src/pricer.js';
+import { effectiveRowPricing } from './pricing.js';
+
+/** The label of the Cardmarket link on a row priced by no rule. */
+const CARDMARKET_SHORT = 'CM';
+
+const strategyById = (strategies, id) => (strategies || []).find((entry) => String(entry?.id) === String(id)) || null;
+
+/**
+ * The rule that prices this row: the strategy it names, or the strategy of the
+ * pricing group it names — the batch's choice when the row has none of its own.
+ * Null for a row on `Suggested` (no choice) or `None`, and for a choice whose
+ * strategy or group is gone.
+ */
+export function resolveRowStrategy(row, defaults, pricingData) {
+  const choice = effectiveRowPricing(row, defaults);
+  if (!choice) return null;
+  const strategies = Array.isArray(pricingData?.strategies) ? pricingData.strategies : [];
+  if (choice.groupId) {
+    const groups = Array.isArray(pricingData?.groups) ? pricingData.groups : [];
+    const group = groups.find((entry) => String(entry?.id) === String(choice.groupId));
+    return group?.strategyId ? strategyById(strategies, group.strategyId) : null;
+  }
+  return choice.strategyId ? strategyById(strategies, choice.strategyId) : null;
+}
+
+/** The rule's own choice, as the desk's select states it: what prices the row at submit. */
+function rowChoiceKey(row, defaults) {
+  const choice = effectiveRowPricing(row, defaults);
+  if (!choice) return '';
+  return choice.groupId ? `group:${choice.groupId}` : `strategy:${choice.strategyId}`;
+}
+
+/**
+ * The row's pricing choice and every rule parameter that decides its price, as
+ * one stable string. A different strategy, an edited rule or a re-saved group is
+ * a different key, so the desk never keeps a price computed for another rule; an
+ * unchanged rule keeps its price and asks the market again for nothing.
+ */
+export function rowStrategyKey(row, defaults, pricingData) {
+  const key = rowChoiceKey(row, defaults);
+  if (!key) return '';
+  const strategy = resolveRowStrategy(row, defaults, pricingData);
+  // A choice whose strategy or group is gone has no rule to read: the key still
+  // says what the row picked, so switching away from it is seen as a change.
+  if (!strategy) return `${key}#gone`;
+  const rule = normalizeStrategy(strategy);
+  return [
+    key,
+    rule.id,
+    rule.source,
+    rule.basis,
+    rule.zeroOnly ? 'zero' : 'any',
+    matchKey(rule.match),
+    rule.feeExclusive ? 'net' : 'gross',
+    rule.action,
+    rule.amountPct,
+    rule.amountPkn,
+    rule.rounding,
+    rule.minPkn,
+    strategy.updatedAt ?? '',
+  ].join('~');
+}
+
+/**
+ * Whether the desk may price this row from its rule: an active row with a
+ * printing, whose price is empty or the desk's own. A price the seller typed is
+ * theirs and is never read, overwritten or cleared by a strategy run.
+ */
+export function isStrategyPricedRow(row) {
+  if (row?.status !== 'active' || !row.cardId) return false;
+  return row.pricePkn == null || row.priceSuggested === true;
+}
+
+/** Which of a comp's `sourceStatus` entries says how fresh the rule's start point is
+ * (server: `pricing::source_status_key`). A CardTrader offer rule has none. */
+function sourceStatusKey(rule) {
+  if (rule.source === 'cardtrader' || rule.source === 'pokoin') {
+    return rule.basis === 'sold' ? `${rule.source}Sold` : '';
+  }
+  return rule.source === 'cardmarket' || rule.source === 'cardmarketoffers' || rule.source === 'tcgplayer'
+    ? rule.source
+    : '';
+}
+
+/**
+ * Why the rule found no number for this row, in the seller's words (the same
+ * wording as the post-submit note, `noPriceReason`, and the server's
+ * `pricing::no_number_reason`): the market, not the setting behind it.
+ */
+export function strategyMissReason(comp, strategy) {
+  if (strategyZeroOnly(strategy)) return 'no Zero offer for this card';
+  const market = priceMarketName(normalizeStrategy(strategy).source);
+  if (!market) return '';
+  const status = comp?.sourceStatus?.[sourceStatusKey(normalizeStrategy(strategy))];
+  if (status === 'unavailable') return `${market} data is not available right now`;
+  if (status === 'unconfigured') return `${market} is not set up`;
+  return `${market} has no price for this card`;
+}
+
+/**
+ * What the rule says about one market comp: the price in PKN, or no price and
+ * the reason. A row that lost its printing while the comps were on their way
+ * gets no price and says nothing — the desk leaves it for the next run.
+ */
+export function evaluateStrategyPrice(row, comp, strategy) {
+  if (!row?.cardId) return { ok: false, pricePkn: null, reason: '' };
+  const target = strategyTarget(strategyComp(comp, strategy), strategy);
+  if (target != null && target > 0) return { ok: true, pricePkn: Math.round(target), reason: '' };
+  return { ok: false, pricePkn: null, reason: strategyMissReason(comp, strategy) };
+}
+
+/** The reference market a rule prices from: `{ market, source, label, zeroOnly }`. */
+export function strategyMarketRef(strategy) {
+  const rule = normalizeStrategy(strategy);
+  const market = priceMarketName(rule.source);
+  return {
+    market,
+    source: rule.source,
+    zeroOnly: rule.zeroOnly,
+    label: rule.zeroOnly ? `${market} Zero` : market,
+  };
+}
+
+/**
+ * The row's reference market: the market its rule priced it from, or Cardmarket
+ * while it waits for the desk's own suggestion. `{ source, label, market, title }`
+ * — what the row's link shows and opens (`scan-desk/market-link.js`), `label` the
+ * compact one for a tile and `market` the full name for a sentence. Null for a row
+ * with no printing yet: no market has a page for a card nobody picked.
+ */
+export function marketRefForRow(row, defaults, pricingData) {
+  if (!row?.cardId) return null;
+  const strategy = resolveRowStrategy(row, defaults, pricingData);
+  if (strategy) {
+    const ref = strategyMarketRef(strategy);
+    return { source: ref.source, label: ref.label, market: ref.market, title: `Open on ${ref.label} to verify price` };
+  }
+  return {
+    source: 'cardmarket',
+    label: CARDMARKET_SHORT,
+    market: priceMarketName('cardmarket'),
+    title: 'Open on Cardmarket to verify price',
+  };
+}
+
+/** Does this row's rule read CardTrader Zero sellers only? (its comps must come from a Zero read.) */
+export function rowStrategyZeroOnly(row, defaults, pricingData) {
+  return strategyZeroOnly(resolveRowStrategy(row, defaults, pricingData));
+}

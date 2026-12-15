@@ -34,11 +34,6 @@ export function pricingChoicePatch(value) {
   return { pricingGroupId: '', pricingStrategyId: '' };
 }
 
-/** Whether the batch defaults name a group or a strategy. */
-export function batchHasPricing(defaults) {
-  return pricingChoiceValue(defaults) !== '';
-}
-
 /**
  * Select options from `fetchPricingStrategies`: groups as "<name> · <strategy
  * name>", then strategies. A saved choice that is no longer in the list stays
