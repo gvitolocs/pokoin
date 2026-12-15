@@ -81,15 +81,16 @@ import { nextPriceRetry, priceKey, releaseUnsettled } from './scan-desk/price-re
 import { selectPriceRows, startPriceRun } from './scan-desk/price-run.js';
 import {
   batchHasPricing,
+  batchPricingWasAsked,
   pricingApplyBodies,
   pricingChoiceValue,
   pricingFailedLine,
-  pricingResultLine,
+  pricingRowReasons,
+  pricingSummaryLine,
   rowIsPriced,
   rowOwnPricing,
   rowPricingChip,
   rowPricingPatch,
-  sumPricingAnswers,
 } from './scan-desk/pricing.js';
 import PricerPopup from '../components/pricer/PricerPopup.jsx';
 import { TagIcon } from '../components/pricer/icons.jsx';
@@ -162,6 +163,8 @@ function ScanDeskDesk(props) {
   const pricingCtx = () => currencyContext(pricingData()?.pricerSettings, pricingData()?.currencyRate);
   /** One line after submit: what batch pricing did, or that it failed. */
   const [pricingNote, setPricingNote] = createSignal({ text: '', failed: false });
+  /** Per row: why the pricing the row named left it without a price (`{ [rowId]: text }`). */
+  const [pricingReasons, setPricingReasons] = createSignal({});
   const [now, setNow] = createSignal(Date.now());
   const [images, setImages] = createSignal({});
   // Bumped to re-run the price suggestion effect for a row whose price field was emptied.
@@ -1733,6 +1736,7 @@ function ScanDeskDesk(props) {
     setSubmitting(true);
     setError('');
     setPricingNote({ text: '', failed: false });
+    setPricingReasons({});
     try {
       const t = await token();
       const data = await scanApi.submit(t, b.id, submitKey, intent, nextTargets);
@@ -1744,8 +1748,10 @@ function ScanDeskDesk(props) {
       }
       // Pricing runs once per group and once per strategy the rows named
       // (`rowPricing`); the submit stands whatever happens here.
-      const pricingBodies = pricingApplyBodies(data.result);
-      if (pricingBodies.length) {
+      const rowsNow = list();
+      const result = data.result || {};
+      const pricingBodies = pricingApplyBodies(result, rowsNow);
+      if (pricingBodies.length || batchPricingWasAsked(result)) {
         setPricingNote({ text: 'Pricing the new listings…', failed: false });
         const answers = [];
         const failed = [];
@@ -1756,10 +1762,10 @@ function ScanDeskDesk(props) {
             failed.push(body);
           }
         }
-        const lines = [];
-        if (answers.length) lines.push(pricingResultLine(sumPricingAnswers(answers)));
+        const lines = [pricingSummaryLine(result, rowsNow, answers, pricingData(), pricingCtx())];
         if (failed.length) lines.push(pricingFailedLine(failed));
         setPricingNote({ text: lines.join('. '), failed: failed.length > 0 });
+        setPricingReasons(pricingRowReasons(result, rowsNow, answers));
       }
       rememberActiveSession('');
       const snapshot = await scanApi.batch(t, b.id);
@@ -1782,6 +1788,7 @@ function ScanDeskDesk(props) {
   async function newBatch() {
     submitKey = newSubmitKey();
     setPricingNote({ text: '', failed: false });
+    setPricingReasons({});
     loadPricing();
     pricesAsked = new Set();
     priceTouched = new Map();
@@ -2095,6 +2102,7 @@ function ScanDeskDesk(props) {
               picked={picked().has(row().id)}
               onTogglePick={!closed() && submitIntent() === 'list' ? () => togglePicked(row().id) : undefined}
               pricingChip={submitIntent() === 'list' ? rowPricingChip(row(), defaults(), pricingData(), pricingCtx()) : null}
+              priceReason={pricingReasons()[row().id] || ''}
               onPricingChip={() => setPricingFor([row().id])}
               image={images()[row().id]}
               closed={closed()}

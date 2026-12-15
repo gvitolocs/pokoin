@@ -217,10 +217,13 @@ const FLAG_SHORT = { firstEdition: '1st', signed: 'S', altered: 'A' };
  * `onTogglePick`: the row's checkbox (rows to price together);
  * `pricingChip` (`{ label, kind }`) / `onPricingChip`: the row's pricing
  * choice under the price, opening the pricer pop-up for this row.
+ * `priceReason`: why that choice left this row without a price, said under it.
  */
 export function QueueRow(props) {
   const row = () => props.row;
   const unpricedOnLoad = () => Boolean(props.priceOnLoad) && !(Number(row().pricePkn) > 0);
+  // Why the pricing this row named left it without one, when it did.
+  const chipNote = (base) => (props.priceReason ? `${base}. ${props.priceReason}` : base);
   const stateLabel = () => {
     const r = row();
     if (r.status === 'submitted') return props.hidePrice ? 'Collected' : 'Listed';
@@ -498,7 +501,7 @@ export function QueueRow(props) {
               <span
                 class={['c-pricing-chip', 'is-batch']}
                 style={{ cursor: 'default' }}
-                title="Batch default · tick the row and use Price selected to change it for this row"
+                title={chipNote('Batch default · tick the row and use Price selected to change it for this row')}
               >
                 {chip().label}
               </span>
@@ -508,7 +511,7 @@ export function QueueRow(props) {
                 class={['c-pricing-chip', `is-${chip().kind}`]}
                 tabindex={-1}
                 disabled={props.closed}
-                title={chip().kind === 'own' ? 'This row’s own pricing · change it' : 'No pricing for this row · change it'}
+                title={chipNote(chip().kind === 'own' ? 'This row’s own pricing · change it' : 'No pricing for this row · change it')}
                 aria-label={`Pricing: ${chip().label}. Change it for this row`}
                 onClick={(event) => {
                   event.stopPropagation();
@@ -518,6 +521,9 @@ export function QueueRow(props) {
                 {chip().label}
               </button>
             ))}
+            <Show when={props.priceReason}>
+              <small class="c-price-reason" title={props.priceReason}>{props.priceReason}</small>
+            </Show>
           </Show>
         </span>
       </Show>

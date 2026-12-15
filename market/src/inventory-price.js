@@ -147,6 +147,39 @@ export function inventoryMarketValue(prices, row, source) {
       : '';
     return { currency: 'PKN', value, title: `${facet}, as listed.${seen}${compare}${short}${asOf}` };
   }
+  if (source === 'cardmarket') {
+    // Cardmarket's daily price guide, and nothing else: the guide's own
+    // number is its trend for this copy's finish. No guide row for the card
+    // means no value, never Pokoin's ask or a sold median under a Cardmarket
+    // label.
+    const guide = entry.sources?.cardmarket;
+    const offer = guide?.trend?.[/[RH]/.test(finishFlags(row)) ? 'F' : ''];
+    const value = positive(offer?.pkn);
+    if (value == null) return null;
+    const asOf = /^\d{4}-\d{2}-\d{2}/.test(String(guide?.asOf || '')) ? ` Guide of ${String(guide.asOf).slice(0, 10)}.` : '';
+    return {
+      currency: 'PKN', value,
+      title: `Cardmarket price guide trend for this card${offer?.eur != null ? ` at €${Number(offer.eur).toFixed(2)}` : ''}.${asOf}`,
+    };
+  }
+  if (source === 'cardmarketoffers') {
+    // The cheapest offer we scanned, of either kind of seller; the guide
+    // cannot say who is selling. The same facet rule as the two seller chips.
+    const scanned = entry.sources?.cardmarketoffers;
+    const key = /[GSA]/.test(finishFlags(row)) ? '' : 'CLFE';
+    const offers = [scanned?.pro?.[key], scanned?.private?.[key]].filter((offer) => positive(offer?.pkn) != null);
+    if (!offers.length) return null;
+    const value = Math.min(...offers.map((offer) => Number(offer.pkn)));
+    const count = offers.reduce((sum, offer) => sum + (Number(offer.offers) || 0), 0);
+    const seen = count > 0 ? ` ${count} ${count === 1 ? 'offer' : 'offers'} seen.` : '';
+    const asOf = /^\d{4}-\d{2}-\d{2}/.test(String(scanned?.asOf || ''))
+      ? ` Scanned ${String(scanned.asOf).slice(0, 10)}; kept 7 days.`
+      : '';
+    return {
+      currency: 'PKN', value,
+      title: `Cheapest scanned Cardmarket offer with this card's condition, language, finish and 1st edition, as listed.${seen}${asOf}`,
+    };
+  }
   if (source === 'cardtrader') {
     // Only the cheapest professional seller with the same condition,
     // language and finishes counts: another condition, a private one-off

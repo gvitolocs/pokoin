@@ -1,13 +1,16 @@
 /**
  * Batch pricing on the Scan desk: the batch defaults name a pricing group
- * (`pricingGroupId`) or a strategy (`pricingStrategyId`), at most one. On
- * submit, unpriced rows are listed paused at 0 and the desk prices the
- * created listings once with `applyPricing` (docs/SCAN_CONNECT.md, "Batch
- * pricing").
+ * (`pricingGroupId`) or a strategy (`pricingStrategyId`), at most one, and a
+ * row can name its own. On submit, a row with no price is listed paused at 0;
+ * the desk then prices the created listings once per choice with
+ * `applyPricing` (docs/SCAN_CONNECT.md, "Batch pricing") — every row that
+ * named it, except the ones whose price the seller typed. One line after the
+ * calls says what was priced, what was kept and what got no price (docs/
+ * PRICING.md, "Pricer").
  */
 
 // Relative, not @market: node --test loads this module without Vite's alias.
-import { localizeStrategyName } from '../../../../market/src/pricer.js';
+import { localizeStrategyName, priceMarketName } from '../../../../market/src/pricer.js';
 
 /**
  * A strategy name as the desk shows it: money in the seller's currency, never
@@ -132,22 +135,43 @@ export function rowPricingPatch(choice) {
 }
 
 /**
- * The `applyPricing` calls after a submit: one per group with every created
- * listing that joined it, one per strategy with its rows that had no price
- * (`rowPricing`); an older answer without `rowPricing` prices the batch's
- * choice over every created listing.
+ * A row whose price the seller typed: it is theirs, and no strategy or group
+ * run may write over it. A row with no price (or one still at 0), or with the
+ * desk's own suggestion, is the pricing tool's business.
  */
-export function pricingApplyBodies(result) {
-  const rows = Array.isArray(result?.rowPricing) ? result.rowPricing : null;
-  if (rows) {
+export function keepsTypedRowPrice(row) {
+  const price = Number(row?.pricePkn);
+  return Number.isFinite(price) && price > 0 && row?.priceSuggested === false;
+}
+
+/** The desk rows by item id, so a submit answer can find the row it priced. */
+function rowsByItem(rows) {
+  const map = new Map();
+  for (const row of rows || []) if (row?.id) map.set(String(row.id), row);
+  return map;
+}
+
+/**
+ * The `applyPricing` calls after a submit: one per group with every created
+ * listing that joined it, one per strategy with the rows that named it. A row
+ * is sent while its price is empty or the desk's suggestion; a price the
+ * seller typed is kept (`keepsTypedRowPrice`) and never sent. `rows` are the
+ * desk's rows, matched by `itemId`; an older answer without `rowPricing`
+ * prices the batch's choice over every created listing.
+ */
+export function pricingApplyBodies(result, rows = []) {
+  const entries = Array.isArray(result?.rowPricing) ? result.rowPricing : null;
+  if (entries) {
+    const byItem = rowsByItem(rows);
     const groups = new Map();
     const strategies = new Map();
-    for (const entry of rows) {
+    for (const entry of entries) {
       const listingId = entry?.listingId;
       if (!listingId) continue;
+      if (keepsTypedRowPrice(byItem.get(String(entry?.itemId)))) continue;
       if (entry.groupId) {
         groups.set(entry.groupId, [...(groups.get(entry.groupId) || []), listingId]);
-      } else if (entry.strategyId && entry.priced === false) {
+      } else if (entry.strategyId) {
         strategies.set(entry.strategyId, [...(strategies.get(entry.strategyId) || []), listingId]);
       }
     }
@@ -165,6 +189,96 @@ export function pricingApplyBodies(result) {
   return [pricing.groupId ? { groupId: pricing.groupId, listingIds } : { strategyId: pricing.strategyId, listingIds }];
 }
 
+/** Whether the submit priced anything: the batch or a row named a choice. */
+export function batchPricingWasAsked(result) {
+  const entries = Array.isArray(result?.rowPricing) ? result.rowPricing : null;
+  if (entries) return entries.some((entry) => entry?.groupId || entry?.strategyId);
+  const pricing = result?.pricing;
+  return Boolean(pricing?.groupId || pricing?.strategyId);
+}
+
+/** The choices the submit's rows named, in the order the rows name them. */
+function pricingChoices(result) {
+  const seen = [];
+  const remember = (choice) => {
+    if (choice && !seen.some((one) => one.groupId === choice.groupId && one.strategyId === choice.strategyId)) seen.push(choice);
+  };
+  for (const entry of Array.isArray(result?.rowPricing) ? result.rowPricing : []) {
+    remember(entry?.groupId ? { groupId: String(entry.groupId) } : entry?.strategyId ? { strategyId: String(entry.strategyId) } : null);
+  }
+  const pricing = result?.pricing;
+  remember(pricing?.groupId ? { groupId: String(pricing.groupId) } : pricing?.strategyId ? { strategyId: String(pricing.strategyId) } : null);
+  return seen;
+}
+
+/** The names and price sources of those choices, as the strategies answer states them. */
+function pricingChoiceInfo(choices, data, ctx) {
+  const strategies = Array.isArray(data?.strategies) ? data.strategies : [];
+  const groups = Array.isArray(data?.groups) ? data.groups : [];
+  return choices.map((choice) => {
+    if (choice.groupId) {
+      const group = groups.find((entry) => String(entry.id) === choice.groupId);
+      const strategy = strategies.find((entry) => String(entry.id) === String(group?.strategyId));
+      return { name: group?.name || 'Group not found', source: strategy?.source };
+    }
+    const strategy = strategies.find((entry) => String(entry.id) === choice.strategyId);
+    return { name: strategyLabel(strategy?.name, ctx) || 'Strategy not found', source: strategy?.source };
+  });
+}
+
+/** The one line the desk shows after its post-submit `applyPricing` calls. */
+export function pricingSummaryLine(result, rows, answers, data, ctx = null) {
+  const byItem = rowsByItem(rows);
+  const kept = (Array.isArray(result?.rowPricing) ? result.rowPricing : [])
+    .filter((entry) => keepsTypedRowPrice(byItem.get(String(entry?.itemId)))).length;
+  const sum = sumPricingAnswers(answers);
+  const info = pricingChoiceInfo(pricingChoices(result), data, ctx);
+  const names = info.map((entry) => entry.name);
+  const sources = [...new Set(info.map((entry) => priceMarketName(entry.source)).filter(Boolean))];
+  const none = sum.noComp;
+  return `Priced ${plural(sum.applied, 'card', 'cards')} with ${names.join(' and ') || 'the batch pricing'}; `
+    + `${kept} kept your typed price; ${none} ${none === 1 ? 'has' : 'have'} no ${sources.join(' and ') || 'market'} price yet`;
+}
+
+/**
+ * Why a strategy or group left one card without a price, as the seller reads
+ * it: the apply answer's own reason, else what the comp says about the source.
+ * '' when the row got a price or nothing explains it.
+ */
+export function noPriceReason(explained) {
+  if (!explained) return '';
+  if (explained.finalPkn != null) return '';
+  if (explained.reason) return String(explained.reason);
+  const label = priceMarketName(explained.source);
+  if (!label) return '';
+  if (explained.sourceStatus === 'unavailable') return `${label} data is not available right now`;
+  if (explained.sourceStatus === 'unconfigured') return `${label} is not set up`;
+  if (explained.sourceStatus === 'empty' || explained.sourceStatus === 'available') return `${label} has no price for this card`;
+  return '';
+}
+
+/**
+ * Per-row notes after the post-submit apply calls: `{ [itemId]: why no price }`
+ * for every row the tool was asked about and did not price. `answers` are the
+ * `applyPricing` answers, whose `explain` is keyed by listing id.
+ */
+export function pricingRowReasons(result, rows, answers) {
+  const byItem = rowsByItem(rows);
+  const explained = new Map();
+  for (const out of answers || []) {
+    for (const [listingId, said] of Object.entries(out?.explain || {})) explained.set(String(listingId), said);
+  }
+  const notes = {};
+  for (const entry of Array.isArray(result?.rowPricing) ? result.rowPricing : []) {
+    const listingId = String(entry?.listingId || '');
+    if (!listingId || !explained.has(listingId)) continue;
+    const reason = noPriceReason(explained.get(listingId));
+    const itemId = String(entry?.itemId || '');
+    if (reason && itemId && byItem.has(itemId)) notes[itemId] = reason;
+  }
+  return notes;
+}
+
 /** The answers of several `applyPricing` calls as one. */
 export function sumPricingAnswers(answers) {
   const sum = { applied: 0, activated: 0, noComp: 0, failed: [] };
@@ -178,21 +292,6 @@ export function sumPricingAnswers(answers) {
 }
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-
-/** One line for the `applyPricing` answer. */
-export function pricingResultLine(out) {
-  const applied = Number(out?.applied) || 0;
-  const activated = Number(out?.activated) || 0;
-  const noComp = Number(out?.noComp) || 0;
-  const failed = Array.isArray(out?.failed) ? out.failed.length : Number(out?.failed) || 0;
-  const parts = [
-    `Priced ${plural(applied, 'card', 'cards')}`,
-    `${activated} put on sale`,
-    `${noComp} ${noComp === 1 ? 'has' : 'have'} no market price`,
-  ];
-  if (failed) parts.push(`${failed} failed`);
-  return parts.join(' · ');
-}
 
 /** The line when `applyPricing` failed for some calls: the submit stands. */
 export function pricingFailedLine(bodies) {
