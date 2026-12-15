@@ -25,6 +25,30 @@ import { accountProfile } from '../stores/account.js';
 import { authUser, getBearer, signedIn } from '../stores/auth.js';
 import { sellerCurrency } from '../stores/buyer.js';
 
+/** Add thousands separators to a formatted fiat string like "660253.88 DKK" -> "660,253.88 DKK". */
+function formatPreviewMoney(pkn, currency, { whole = false } = {}) {
+  const raw = formatAssetsValue(pkn, currency);
+  return raw.replace(/\d+(?:\.\d+)?/, (num) => {
+    const val = Number(num);
+    if (!Number.isFinite(val)) return num;
+    return val.toLocaleString('en-US', whole && val >= 100
+      ? { maximumFractionDigits: 0 }
+      : { minimumFractionDigits: num.includes('.') ? 2 : 0, maximumFractionDigits: 2 });
+  });
+}
+
+function formatPreviewDelta(change, currency) {
+  const raw = formatHistoryDelta(change, currency);
+  return raw.replace(/\d+(?:\.\d+)?/, (num) => {
+    const val = Number(num);
+    if (!Number.isFinite(val)) return num;
+    return val.toLocaleString('en-US', {
+      minimumFractionDigits: num.includes('.') ? 2 : 0,
+      maximumFractionDigits: 2,
+    });
+  });
+}
+
 /**
  * Header hover cards. One lazy
  * chunk: Chrome imports it on the first hover / focus of a nav icon and
@@ -132,17 +156,28 @@ export function DashboardPreview() {
   const [hoverIdx, setHoverIdx] = createSignal(-1);
   const recent = () => previewHistoryMonth(days());
   const geo = () => sparklineGeometry(recent());
-  const change = () => (recent().length >= 2 ? historyWindowChange(recent(), '1M') : null);
-  const deltaTone = () => {
-    const c = change();
-    if (!c || c.delta === 0) return 'flat';
-    return c.delta > 0 ? 'up' : 'down';
-  };
   const activePoint = () => {
     const g = geo();
     const idx = hoverIdx();
     if (!g || idx < 0 || idx >= g.coords.length) return null;
     return g.coords[idx];
+  };
+  const change = () => {
+    const list = recent();
+    if (list.length < 2) return null;
+    const pt = activePoint();
+    if (pt) {
+      const start = Number(list[0].totalPkn) || 0;
+      const delta = Math.round((pt.value - start) * 100) / 100;
+      const pct = start > 0 ? (delta / start) * 100 : null;
+      return { delta, pct, phrase: `since ${formatDayLabel(list[0].date)}` };
+    }
+    return historyWindowChange(list, '1M');
+  };
+  const deltaTone = () => {
+    const c = change();
+    if (!c || c.delta === 0) return 'flat';
+    return c.delta > 0 ? 'up' : 'down';
   };
   const last = () => (days().length ? days()[days().length - 1].totalPkn : 0);
   const shownValue = () => (activePoint() ? activePoint().value : last());
@@ -175,10 +210,10 @@ export function DashboardPreview() {
         </Show>
         <Show when={days().length}>
           <span class="nav-preview-metrics">
-            <span class="nav-preview-total">{formatAssetsValue(shownValue(), sellerCurrency())}</span>
-            <Show when={change() && !activePoint()}>
+            <span class="nav-preview-total">{formatPreviewMoney(shownValue(), sellerCurrency())}</span>
+            <Show when={change()}>
               <span class={`nav-preview-delta is-${deltaTone()}`}>
-                {formatHistoryDelta(change(), sellerCurrency())}
+                {formatPreviewDelta(change(), sellerCurrency())}
               </span>
             </Show>
           </span>
@@ -216,12 +251,13 @@ export function DashboardPreview() {
                   <circle cx={dot().x} cy={dot().y} r="6" fill="#ffd33d" fill-opacity="0.22" />
                   <circle cx={dot().x} cy={dot().y} r="3.2" fill="#ffd33d" stroke="#15121d" stroke-width="1.4" />
                 </svg>
-                <span class="nav-preview-range">
+                <span class="nav-preview-axis">
                   <span>{formatDayLabel(g().first.date)}</span>
-                  <span class="nav-preview-minmax">
-                    L {formatAssetsValue(g().min, sellerCurrency())} · H {formatAssetsValue(g().max, sellerCurrency())}
-                  </span>
                   <span>{formatDayLabel(g().last.date)}</span>
+                </span>
+                <span class="nav-preview-bounds">
+                  <span>Low {formatPreviewMoney(g().min, sellerCurrency(), { whole: true })}</span>
+                  <span>High {formatPreviewMoney(g().max, sellerCurrency(), { whole: true })}</span>
                 </span>
               </>
             );
