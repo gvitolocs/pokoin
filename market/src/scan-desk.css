@@ -1440,23 +1440,59 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   top: calc(var(--topbar-h) + 0.25rem);
   z-index: 4;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.4rem;
   margin: 0 0 0.5rem;
-  padding: 0.45rem 0.7rem;
+  padding: 0.35rem 0.6rem;
   border: 1px solid rgb(255 211 61 / 0.4);
-  border-radius: 12px;
+  border-radius: 11px;
   /* Opaque, or the queue shows through the bar it scrolls under. */
   background: color-mix(in srgb, var(--yellow) 7%, var(--bg));
+  transition: border-color 140ms ease, background-color 140ms ease;
 }
-.scan-pick-bar strong { color: var(--yellow); }
+.scan-pick-bar.is-empty {
+  border-color: var(--g5);
+  background: var(--surface);
+}
+.scan-pick-bar strong,
+.scan-pick-count {
+  color: var(--yellow);
+  font-size: 0.8rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.scan-pick-bar.is-empty .scan-pick-count {
+  color: var(--muted);
+  font-weight: 600;
+}
+.scan-pick-bar .btn {
+  padding: 0.28rem 0.62rem;
+  font-size: 0.78rem;
+  line-height: 1.2;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 
-/* Bulk edit toolbar: one field per card attribute, then the write itself. */
-.scan-bulk-field { flex: 0 0 auto; }
-.scan-bulk-field > span { white-space: nowrap; }
-.scan-bulk-field select { max-width: 10rem; }
-.scan-bulk-location input { width: 7rem; }
+/* Bulk edit toolbar: one compact line per card attribute, then the write itself. */
+.scan-bulk-field {
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: 0.28rem;
+}
+.scan-bulk-field > span {
+  white-space: nowrap;
+  font-size: 0.72rem;
+}
+.scan-bulk-field select,
+.scan-bulk-field input {
+  height: 1.85rem;
+  padding: 0.15rem 0.42rem;
+  font-size: 0.78rem;
+}
+.scan-bulk-field select { max-width: 5.5rem; }
+.scan-bulk-pricing select { max-width: 7.5rem; }
+.scan-bulk-location input { width: 5.2rem; }
 .scan-bulk-mixed {
   margin-left: 0.3rem;
   padding: 0.02rem 0.32rem;
@@ -1468,7 +1504,7 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   font-weight: 800;
   text-transform: uppercase;
 }
-.scan-bulk-flags { position: relative; display: inline-flex; }
+.scan-bulk-flags { position: relative; display: inline-flex; flex-shrink: 0; }
 .scan-bulk-caret { margin-left: 0.25rem; color: var(--muted); font-size: 0.65rem; font-style: normal; }
 .scan-bulk-held { color: var(--yellow); font-size: 0.72rem; font-weight: 800; }
 .scan-bulk-menu {
@@ -1498,7 +1534,8 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 .scan-bulk-tri button { padding: 0.25rem 0.45rem; font-size: 0.75rem; }
 .scan-bulk-menu-help { margin: 0; font-size: 0.72rem; color: var(--muted); }
 .scan-bulk-apply { margin-left: auto; }
-@media (max-width: 720px) {
+@media (max-width: 1080px) {
+  .scan-pick-bar { flex-wrap: wrap; }
   .scan-bulk-apply { margin-left: 0; }
 }
 @media (max-width: 1100px) {
