@@ -137,15 +137,17 @@ safe_word() { printf '%s' "$1" | tr -c 'A-Za-z0-9._@-' '_'; }
 SELF_CHECK_NO_OVERRIDE="This check has no override."
 repo_common=
 
-# abspath <path>: the same file written absolutely, or failure when its directory cannot be read. Parameter
-# expansion and a subshell only: the gate has to keep working with a bare PATH (test case 9h).
+# abspath <path>: the same file written absolutely and with every symlink component resolved, or failure when its
+# directory cannot be read. Parameter expansion and a subshell only: the gate has to keep working with a bare PATH
+# (test case 9h), and `realpath` is GNU coreutils, which that PATH does not carry — `cd -P` and the `pwd -P` builtin
+# do it with bash alone. Resolving here is what lets the work-tree comparison below compare like with like.
 abspath() {
   local p="$1" dir base
   case "$p" in
     */*) dir="${p%/*}" base="${p##*/}" ;;
     *) dir=. base="$p" ;;
   esac
-  dir="$(cd "$dir" 2> /dev/null && pwd)" || return 1
+  dir="$(cd -P "$dir" 2> /dev/null && pwd -P)" || return 1
   printf '%s/%s\n' "$dir" "$base"
 }
 
@@ -169,6 +171,11 @@ self_check_file() {
   abs="$(abspath "$file")" || self_check_refuse "$file" "its directory cannot be read"
   [ -f "$abs" ] || self_check_refuse "$file" "it is not a readable file"
   root="$(git -C "${abs%/*}" rev-parse --show-toplevel 2> /dev/null)" \
+    || self_check_refuse "$file" "it is not inside a git work tree"
+  # git answers the work tree with its symlinks resolved, so a checkout reached through a symlinked directory — the
+  # integration checkout on nezopt is one — used to compare the spelling the caller wrote with the real directory.
+  # Resolve the root the same way; `rel` stays the path relative to the work tree either way.
+  root="$(cd -P "$root" 2> /dev/null && pwd -P)" \
     || self_check_refuse "$file" "it is not inside a git work tree"
   case "$abs" in
     "$root"/*) rel="${abs#"$root"/}" ;;

@@ -516,6 +516,43 @@ hasnt "$NOT_ON_MAIN" "16k GIT_DIR exported, cwd inside scripts/"
 [ ! -e "$LOGF" ] || fail "16k: --self-check-only wrote a log line: $(cat "$LOGF")"
 ok "16k: called as a hook calls it (GIT_DIR exported, cwd inside scripts/), an untouched tree passes its self-check -> 0"
 
+# 16l. a release run started from a symlinked path. On nezopt the integration checkout
+#      /home/nez/Projects/Startup/Pokoin/pokoin-web is a symlink to the real directory: the gate spelled its own path
+#      the way the caller wrote it, `git rev-parse --show-toplevel` answered the real directory, and the two
+#      spellings of one work tree differed, so the self-check refused the run as "outside the work tree". Reached
+#      through a symlink that points at the throwaway work tree, an untouched tree must pass and ship.
+ln -s "$t/repo" "$t/link"
+rc=0
+: > "$calls"
+rm -f "$LOGF"
+env GH="$t/gh" FAKE_GH_FIXTURE="$t/fx-green.json" \
+  bash "$t/link/scripts/require-ci-green.sh" --repo-dir "$t/link" "$SHA_TWO" > "$t/out" 2>&1 || rc=$?
+want_rc 0 "16l through a symlink"
+has "green: rust-gate repo-gate" "16l"
+hasnt "outside the work tree" "16l"
+hasnt "$NOT_ON_MAIN" "16l"
+
+# 16m. a gate file that really lies outside the work tree is still refused, with the same wording and no gh call.
+#      `rev-parse --show-toplevel` is asked in the file's own directory, so its answer is always an ancestor of the
+#      file: the literal "it lies outside the work tree" wording came only from the spelling mismatch 16l covers, and
+#      an outside copy is refused as belonging to another repository.
+gitq init -q "$t/repo3"
+mkdir -p "$t/repo3/scripts"
+cp "$t/pristine-require-ci-green.sh" "$t/repo3/scripts/require-ci-green.sh"
+gitq -C "$t/repo3" add -A
+gitq -C "$t/repo3" commit -q -m outside-copy
+rc=0
+: > "$calls"
+rm -f "$LOGF"
+env GH="$t/gh" FAKE_GH_FIXTURE="$t/fx-green.json" \
+  bash "$t/repo3/scripts/require-ci-green.sh" --repo-dir "$t/repo" --self-check-only > "$t/out" 2>&1 || rc=$?
+want_rc 1 "16m a gate outside the work tree"
+has "$NOT_ON_MAIN" "16m"
+has "another repository" "16m"
+[ ! -s "$calls" ] || fail "16m: gh was called for a gate file outside the work tree"
+[ ! -e "$LOGF" ] || fail "16m: --self-check-only wrote a log line: $(cat "$LOGF")"
+ok "16l/m: a gate reached through a symlink passes its self-check -> 0; a gate copied outside the work tree -> 1, same wording, no gh call"
+
 # 17. the canonical checkout warning. The deploy entry points all run from the canonical integration checkout, so
 #     uncommitted work there — left by a generator or by another agent — blocks its next fast-forward. The gate lists
 #     it and nothing else changes: the result code is the CI answer, the log gains no line, and no file content is
