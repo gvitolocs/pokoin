@@ -103,7 +103,15 @@ export function QueueTile(props) {
                 onPriceEdited={props.onPriceEdited}
                 onPriceEmptied={props.onPriceEmptied}
               />
-              <PricingChip chip={props.pricingChip} closed={props.closed} onClick={props.onPricingChip} />
+              <PricingChip
+                chip={props.pricingChip}
+                reason={props.priceReason}
+                closed={props.closed}
+                onClick={props.onPricingChip}
+              />
+              <Show when={props.priceReason}>
+                <small class="c-price-reason" title={props.priceReason}>{props.priceReason}</small>
+              </Show>
             </span>
           </span>
         </Show>
@@ -175,6 +183,7 @@ export function QueueGrid(props) {
             problem={props.problemOf(row())}
             priceOnLoad={props.priceOnLoadOf(row())}
             pricingChip={props.collection() ? null : props.chipOf(row())}
+            priceReason={props.reasonOf(row())}
             image={props.images()[row().id]}
             closed={props.closed()}
             hidePrice={props.collection()}
