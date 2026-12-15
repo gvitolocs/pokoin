@@ -3,7 +3,9 @@ import test from 'node:test';
 
 import {
   evaluateStrategyPrice,
+  isSafeMarketUrl,
   isStrategyPricedRow,
+  marketCard,
   marketRefForRow,
   resolveRowStrategy,
   rowStrategyKey,
@@ -180,4 +182,45 @@ test('the row’s link opens the market that priced it', () => {
   // A deleted rule still shows the market its choice named… nothing: the fallback.
   assert.equal(marketRefForRow(row({ pricing: { strategyId: 'gone' } }), {}, PRICING).label, 'CM');
   assert.equal(marketRefForRow(row({ cardId: '' }), {}, PRICING), null);
+});
+
+test('marketCard sends the printing id, never the scan-item UUID', () => {
+  const scanRow = row({
+    id: '11111111-2222-3333-4444-555555555555',
+    cardId: '42100',
+    cardName: 'Dark Jolteon',
+    collectorNumber: '38/82',
+  });
+  const mapped = marketCard(scanRow);
+  assert.equal(mapped.id, '42100');
+  assert.equal(mapped.name, 'Dark Jolteon');
+  assert.equal(mapped.number, '38/82');
+  // An unmatched scan row has a UUID id and an empty cardId: never leak the UUID.
+  assert.equal(marketCard(row({ id: '11111111-2222-3333-4444-555555555555', cardId: '' })), null);
+  assert.equal(marketCard(row({ id: '11111111-2222-3333-4444-555555555555', cardId: null })), null);
+  // A catalog card without cardId still uses its own printing id.
+  assert.equal(marketCard({ id: '98765', name: 'Slugma' }).id, '98765');
+  assert.equal(marketCard({ card_id: '54321', name: 'Wartortle' }).id, '54321');
+  assert.equal(marketCard(null), null);
+});
+
+test('isSafeMarketUrl only allows https links and marketplace card routes', () => {
+  assert.equal(isSafeMarketUrl('https://www.cardmarket.com/en/Pokemon/Products/Singles/Team-Rocket/Dark-Jolteon'), true);
+  assert.equal(isSafeMarketUrl('https://www.cardtrader.com/en/cards/12345'), true);
+  assert.equal(isSafeMarketUrl('/marketplace/en/cards/42100'), true);
+  assert.equal(isSafeMarketUrl('javascript:alert(1)'), false);
+  assert.equal(isSafeMarketUrl('http://www.cardmarket.com/en/Pokemon'), false);
+  assert.equal(isSafeMarketUrl('//evil.example/phish'), false);
+  assert.equal(isSafeMarketUrl(''), false);
+  assert.equal(isSafeMarketUrl(null), false);
+});
+
+test('switching batch defaults changes a row strategy key so stale responses are rejected', () => {
+  const inherited = row({});
+  const keyA = rowStrategyKey(inherited, { pricingStrategyId: 'ct' }, PRICING);
+  const keyB = rowStrategyKey(inherited, { pricingStrategyId: 'cm' }, PRICING);
+  const keyNone = rowStrategyKey(inherited, {}, PRICING);
+  assert.notEqual(keyA, keyB);
+  assert.notEqual(keyA, keyNone);
+  assert.notEqual(keyB, keyNone);
 });

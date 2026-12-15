@@ -1979,7 +1979,7 @@ function ScanDeskDesk(props) {
           for (const one of chunk) strategyAsked.get(one.row.id)?.delete(one.ask);
           continue;
         }
-        for (const one of chunk) applyStrategyPrice(one, prices, picked, data);
+        for (const one of chunk) applyStrategyPrice(one, prices);
       }
     }
   }
@@ -1989,19 +1989,19 @@ function ScanDeskDesk(props) {
    * re-pick or a price typed while the comps were on their way is not overwritten
    * by what an older question found out.
    */
-  function applyStrategyPrice(one, prices, picked, data) {
+  function applyStrategyPrice(one, prices) {
     const current = untrack(displayRows)[one.row.id];
+    const liveDefaults = untrack(defaults);
+    const liveData = untrack(pricingData);
     if (!current || current.status !== 'active' || !current.cardId) {
       strategyWritten.delete(one.row.id);
       strategyAsked.delete(one.row.id);
       return;
     }
-    if (facetSignature(current) !== one.signature || rowStrategyKey(current, picked, data) !== one.key) {
-      // Another rule or printing now prices the row: its own run answers for it,
-      // and an argument about the older question is not shown under the price.
+    if (facetSignature(current) !== one.signature || rowStrategyKey(current, liveDefaults, liveData) !== one.key) {
+      // Another rule or printing now owns the row: drop only this stale ask so
+      // a newer run's price and note are never overwritten by a late response.
       strategyAsked.get(one.row.id)?.delete(one.ask);
-      strategyWritten.delete(one.row.id);
-      writeStrategyNote(one.row.id, '');
       return;
     }
     if (!isStrategyPricedRow(current)) {
