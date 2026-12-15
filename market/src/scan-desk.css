@@ -1185,6 +1185,57 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 
 .scan-modal-box h2 { margin: 0 0 0.4rem; }
 .scan-modal-actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1rem; }
+.scan-modal-actions.is-stacked {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 0.65rem;
+}
+.scan-modal-choice-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+.scan-modal-actions.is-stacked .scan-modal-choice {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+  border-radius: 10px;
+  padding: 0.65rem 0.95rem;
+  text-align: center;
+  white-space: normal;
+  line-height: 1.3;
+}
+.scan-modal-actions.is-stacked .scan-modal-choice.is-primary {
+  justify-content: space-between;
+}
+.scan-modal-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  padding: 0.16rem 0.5rem;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.16);
+  color: #161207;
+  flex-shrink: 0;
+}
+.scan-modal-actions.is-stacked .scan-modal-choice.is-overwrite {
+  border-color: rgba(247, 211, 84, 0.45);
+  color: var(--yellow);
+}
+.scan-modal-actions.is-stacked .scan-modal-choice.is-overwrite:hover:not(:disabled) {
+  background: rgba(247, 211, 84, 0.1);
+}
+.scan-modal-hint {
+  margin: 0;
+  padding: 0 0.25rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+  line-height: 1.35;
+}
 
 .scan-help { width: min(52rem, 94vw); max-height: 88vh; overflow: auto; }
 .scan-help-note { color: var(--muted); margin: 0 0 0.8rem; }
