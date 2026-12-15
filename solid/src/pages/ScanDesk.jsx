@@ -2503,17 +2503,13 @@ function ScanDeskDesk(props) {
         </Show>
       </div>
 
-      <Show when={picked().size && !closed()}>
-        <div class="scan-pick-bar" role="region" aria-label="Selected cards">
-          <strong>{picked().size} {picked().size === 1 ? 'card' : 'cards'} selected</strong>
-          <Show when={submitIntent() !== 'collection'}>
-            <span class="scan-pick-val" aria-label="Selected and batch value">
-              <span class="scan-val-pill is-selected">{formatSellerPrice(selectedValue().totalPkn, priceCurrency())}</span>
-              <Show when={value().totalPkn > 0}>
-                <span class="scan-pick-of">/ {formatSellerPrice(value().totalPkn, priceCurrency())} batch</span>
-              </Show>
-            </span>
-          </Show>
+      <Show when={!closed()}>
+        <div
+          class={['scan-pick-bar', { 'is-empty': picked().size === 0 }]}
+          role="region"
+          aria-label="Selected cards"
+        >
+          <strong class="scan-pick-count">{picked().size} {picked().size === 1 ? 'card' : 'cards'} selected</strong>
           <BulkEditBar
             rows={list()}
             picked={picked()}
@@ -2524,11 +2520,23 @@ function ScanDeskDesk(props) {
             onApply={applyBulkEdits}
           />
           <Show when={submitIntent() === 'list'}>
-            <button type="button" class="btn scan-pick-price" onClick={() => setPricingFor([...picked()])}>
-              <TagIcon size={17} /> Price selected
+            <button
+              type="button"
+              class="btn scan-pick-price"
+              disabled={picked().size === 0}
+              onClick={() => setPricingFor([...picked()])}
+            >
+              <TagIcon size={15} /> Price
             </button>
           </Show>
-          <button type="button" class="btn ghost" onClick={() => setPicked(new Set())}>Clear</button>
+          <button
+            type="button"
+            class="btn ghost scan-pick-clear"
+            disabled={picked().size === 0}
+            onClick={() => setPicked(new Set())}
+          >
+            Clear
+          </button>
         </div>
       </Show>
       <Show when={pricingFor()}>
