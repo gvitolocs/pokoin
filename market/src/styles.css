@@ -476,26 +476,30 @@ button, input, select { font: inherit; color: inherit; }
   display: grid;
   grid-template-columns: minmax(0, 1fr) 8.5rem;
   gap: 0.75rem;
-  width: 30rem;
+  width: 31rem;
 }
 
-.nav-preview .nav-preview-assets {
+.icon-nav .nav-preview .nav-preview-assets {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 0.3rem;
+  gap: 0.35rem;
+  width: 100%;
+  height: auto;
   min-width: 0;
-  padding: 0.6rem 0.7rem;
+  padding: 0.65rem 0.75rem;
   border-radius: 12px;
-  border: 1px solid rgb(255 255 255 / 0.08);
-  background: rgb(255 255 255 / 0.025);
-  color: inherit;
+  border: 1px solid rgb(255 255 255 / 0.09);
+  background: rgb(255 255 255 / 0.03);
+  color: var(--text);
   text-decoration: none;
+  box-sizing: border-box;
   transition: border-color 140ms ease, background 140ms ease;
 }
 
-.nav-preview .nav-preview-assets:hover,
-.nav-preview .nav-preview-assets:focus-visible {
+.icon-nav .nav-preview .nav-preview-assets:hover,
+.icon-nav .nav-preview .nav-preview-assets:focus-visible {
+  color: var(--text);
   border-color: rgb(255 211 61 / 0.5);
   background: rgb(255 211 61 / 0.05);
 }
@@ -510,6 +514,8 @@ button, input, select { font: inherit; color: inherit; }
 
 .nav-preview-assets-head strong {
   margin: 0;
+  font-size: 0.85rem;
+  color: var(--text);
 }
 
 .nav-preview-assets-cue {
@@ -519,23 +525,26 @@ button, input, select { font: inherit; color: inherit; }
   white-space: nowrap;
 }
 
-.nav-preview .nav-preview-assets:hover .nav-preview-assets-cue {
+.icon-nav .nav-preview .nav-preview-assets:hover .nav-preview-assets-cue {
   color: var(--yellow, #ffd33d);
 }
 
 .nav-preview-metrics {
   display: flex;
   flex-direction: column;
-  gap: 0.14rem;
+  gap: 0.2rem;
+  width: 100%;
 }
 
 .nav-preview-delta {
   display: inline-flex;
   align-self: flex-start;
-  padding: 0.08rem 0.42rem;
+  padding: 0.1rem 0.45rem;
   border-radius: 999px;
   font-size: 0.7rem;
   font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
@@ -554,39 +563,50 @@ button, input, select { font: inherit; color: inherit; }
   background: rgb(255 255 255 / 0.07);
 }
 
-.nav-preview-chart {
+.icon-nav .nav-preview .nav-preview-assets svg.nav-preview-chart {
   display: block;
   width: 100%;
-  height: auto;
+  height: 92px;
+  margin-top: 0.1rem;
   overflow: visible;
 }
 
 .nav-chart-grid {
-  stroke: rgb(255 255 255 / 0.08);
+  stroke: rgb(255 255 255 / 0.09);
   stroke-width: 1;
   stroke-dasharray: 2 3;
 }
 
 .nav-chart-cross {
-  stroke: rgb(255 211 61 / 0.55);
+  stroke: rgb(255 211 61 / 0.6);
   stroke-width: 1;
   stroke-dasharray: 2 2;
 }
 
-.nav-preview-range {
+.nav-preview-axis {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.35rem;
-  font-size: 0.66rem;
+  gap: 0.5rem;
+  width: 100%;
+  font-size: 0.68rem;
   color: var(--muted, #9f98b0);
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
-.nav-preview-minmax {
-  overflow: hidden;
-  text-overflow: ellipsis;
+.nav-preview-bounds {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  padding-top: 0.25rem;
+  border-top: 1px solid rgb(255 255 255 / 0.06);
+  font-size: 0.68rem;
+  color: var(--muted, #9f98b0);
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 @media (max-width: 720px) {
@@ -735,12 +755,17 @@ button, input, select { font: inherit; color: inherit; }
    in that nav sitting on a gold ground: the label keeps its ink colour, or
    #ffd33d on #ffe276 is barely readable. Same dark as the rest state above. */
 .nav-preview .nav-scan:hover,
-.nav-preview .nav-scan:focus-visible,
-.nav-preview .nav-cardgts:hover,
-.nav-preview .nav-cardgts:focus-visible {
+.nav-preview .nav-scan:focus-visible {
   color: #17120a;
   background: #ffe276;
   box-shadow: 0 0 0 2px rgb(255 211 61 / 0.28);
+}
+
+.nav-preview .nav-cardgts:hover,
+.nav-preview .nav-cardgts:focus-visible {
+  color: #0b1c26;
+  background: #74cbe4;
+  box-shadow: 0 0 0 2px rgb(91 186 213 / 0.35);
 }
 
 .nav-preview .nav-scan strong,

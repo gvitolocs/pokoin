@@ -6298,6 +6298,7 @@ button.sell-quote b {
   border-color: var(--ct-blue, #5bbad5);
   color: #0b1c26;
 }
+.mypokoin .inv-layout button.on,
 .inv-layout button.on {
   background: #2f3b56;
   border-color: #4f6490;
