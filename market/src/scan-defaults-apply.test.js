@@ -19,7 +19,7 @@ test('only the active rows and only the fields that differ are edited', () => {
   ]);
   assert.deepEqual(undo, [
     { itemId: 'a', patch: { condition: 'NM', language: 'EN' } },
-    { itemId: 'b', patch: { condition: 'EX', language: 'EN' } },
+    { itemId: 'b', patch: { language: 'EN' } },
   ]);
 });
 
