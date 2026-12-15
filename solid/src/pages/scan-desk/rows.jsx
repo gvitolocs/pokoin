@@ -532,8 +532,13 @@ export function PriceControl(props) {
   );
 }
 
-/** The pricing the row is priced with, opening the pricer pop-up for it. */
+/**
+ * The pricing the row is priced with, opening the pricer pop-up for it.
+ * `reason`: why that pricing left the row without a price, added to its title.
+ */
 export function PricingChip(props) {
+  // Why the pricing this row named left it without one, when it did.
+  const chipNote = (base) => (props.reason ? `${base}. ${props.reason}` : base);
   return (
     <Show when={props.chip}>
       {(chip) => (chip().kind === 'batch' ? (
@@ -543,7 +548,7 @@ export function PricingChip(props) {
         <span
           class={['c-pricing-chip', 'is-batch']}
           style={{ cursor: 'default' }}
-          title="Batch default · tick the row and use Price selected to change it for this row"
+          title={chipNote('Batch default · tick the row and use Price selected to change it for this row')}
         >
           {chip().label}
         </span>
@@ -553,7 +558,7 @@ export function PricingChip(props) {
           class={['c-pricing-chip', `is-${chip().kind}`]}
           tabindex={-1}
           disabled={props.closed}
-          title={chip().kind === 'own' ? 'This row’s own pricing · change it' : 'No pricing for this row · change it'}
+          title={chipNote(chip().kind === 'own' ? 'This row’s own pricing · change it' : 'No pricing for this row · change it')}
           aria-label={`Pricing: ${chip().label}. Change it for this row`}
           onClick={(event) => {
             event.stopPropagation();
@@ -594,6 +599,7 @@ export function RemoveButton(props) {
  * `onTogglePick`: the row's checkbox (rows to price together);
  * `pricingChip` (`{ label, kind }`) / `onPricingChip`: the row's pricing
  * choice under the price, opening the pricer pop-up for this row.
+ * `priceReason`: why that choice left this row without a price, said under it.
  */
 export function QueueRow(props) {
   const row = () => props.row;
@@ -654,7 +660,15 @@ export function QueueRow(props) {
             onPriceEdited={props.onPriceEdited}
             onPriceEmptied={props.onPriceEmptied}
           />
-          <PricingChip chip={props.pricingChip} closed={props.closed} onClick={props.onPricingChip} />
+          <PricingChip
+            chip={props.pricingChip}
+            reason={props.priceReason}
+            closed={props.closed}
+            onClick={props.onPricingChip}
+          />
+          <Show when={props.priceReason}>
+            <small class="c-price-reason" title={props.priceReason}>{props.priceReason}</small>
+          </Show>
         </span>
       </Show>
       <span class={`c-state tone-${state().tone}`}>{state().label}</span>
