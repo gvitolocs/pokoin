@@ -1090,25 +1090,51 @@ mod tests {
                 "sources": { "cardmarket": {} },
                 "sourceStatus": { "cardmarket": status },
             });
-            assert_eq!(plan_row(&row, Some(&comp), &rule), PlanOutcome::NoComp, "{status}");
+            assert_eq!(
+                plan_row(&row, Some(&comp), &rule),
+                PlanOutcome::NoComp,
+                "{status}"
+            );
             let said = plan_explain(Some(&comp), &rule);
             assert_eq!(said["sourceStatus"], json!(status));
             assert_eq!(said["finalPkn"], Value::Null);
-            assert_eq!(said["reason"], json!(format!("Cardmarket {words}")), "{status}");
+            assert_eq!(
+                said["reason"],
+                json!(format!("Cardmarket {words}")),
+                "{status}"
+            );
         }
         // The offers we scan are Cardmarket as well: the seller reads the
         // market, not the setting behind it.
         let scanned = json!({"source": "cardmarketoffers", "basis": "pro", "match": {"condition": true, "language": true, "finish": true, "firstEdition": true}});
         let comp = json!({ "sources": { "cardmarketoffers": {} }, "sourceStatus": { "cardmarketoffers": "unavailable" } });
-        assert_eq!(plan_explain(Some(&comp), &scanned)["reason"], json!("Cardmarket data is not available right now"));
+        assert_eq!(
+            plan_explain(Some(&comp), &scanned)["reason"],
+            json!("Cardmarket data is not available right now")
+        );
         // A number ends the argument: the reason is absent, and the plan prices.
         let priced = json!({
             "sources": { "cardmarket": { "trend": { "F": { "pkn": 100, "eur": 1.9 } } } },
             "sourceStatus": { "cardmarket": "available" },
         });
         let said = plan_explain(Some(&priced), &rule);
-        assert_eq!((said["referencePkn"].clone(), said["finalPkn"].clone(), said["reason"].clone()), (json!(100.0), json!(95.0), Value::Null));
-        assert_eq!(plan_row(&row, Some(&priced), &rule), PlanOutcome::Change { current: 90.0, comp_pkn: 100.0, target: 95.0, activate: false });
+        assert_eq!(
+            (
+                said["referencePkn"].clone(),
+                said["finalPkn"].clone(),
+                said["reason"].clone()
+            ),
+            (json!(100.0), json!(95.0), Value::Null)
+        );
+        assert_eq!(
+            plan_row(&row, Some(&priced), &rule),
+            PlanOutcome::Change {
+                current: 90.0,
+                comp_pkn: 100.0,
+                target: 95.0,
+                activate: false
+            }
+        );
         // An answer from before the statuses: no number, and no invented reason.
         let old = json!({ "pokoinCheapestPkn": 70, "sources": { "cardmarket": {} } });
         assert_eq!(plan_explain(Some(&old), &rule)["reason"], Value::Null);
