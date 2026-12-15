@@ -2738,22 +2738,25 @@ function ScanDeskDesk(props) {
                 <For each={heldChanges(patch)}>
                   {(line) => <p class="scan-sub">{line}</p>}
                 </For>
-                <div class="scan-modal-actions" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
-                  <AutoFocusButton class="btn" onClick={() => chooseDefaultsNewOnly()} disabled={submitting()}>
-                    Apply to newly added cards only <span class="scan-sub">Recommended</span>
+                <div class="scan-modal-actions is-stacked">
+                  <AutoFocusButton class="btn scan-modal-choice is-primary" onClick={() => chooseDefaultsNewOnly()} disabled={submitting()}>
+                    <span>Apply to newly added cards only</span>
+                    <span class="scan-modal-badge">Recommended</span>
                   </AutoFocusButton>
-                  <button type="button" class="btn" onClick={() => chooseDefaultsAll()} disabled={submitting()}>
-                    Apply to all cards in this batch
-                  </button>
-                  <span class="scan-sub">
-                    Overwrites {heldFieldNames(patch).join(', ')} on {cards} {cards === 1 ? 'card' : 'cards'}. You can undo this.
-                  </span>
+                  <div class="scan-modal-choice-group">
+                    <button type="button" class="btn ghost scan-modal-choice is-overwrite" onClick={() => chooseDefaultsAll()} disabled={submitting()}>
+                      Apply to all cards in this batch
+                    </button>
+                    <p class="scan-modal-hint">
+                      Overwrites {heldFieldNames(patch).join(', ')} on {cards} {cards === 1 ? 'card' : 'cards'}. You can undo this.
+                    </p>
+                  </div>
                   <Show when={!closed() && counts().ready}>
-                    <button type="button" class="btn ghost" onClick={() => chooseDefaultsSubmitAndNew()} disabled={submitting()}>
+                    <button type="button" class="btn ghost scan-modal-choice" onClick={() => chooseDefaultsSubmitAndNew()} disabled={submitting()}>
                       {submitting() ? 'Adding…' : 'Submit current batch & start new'}
                     </button>
                   </Show>
-                  <button type="button" class="btn ghost" onClick={cancelDefaults} disabled={submitting()}>Cancel (Esc)</button>
+                  <button type="button" class="btn ghost scan-modal-choice is-cancel" onClick={cancelDefaults} disabled={submitting()}>Cancel (Esc)</button>
                 </div>
               </div>
             </div>
