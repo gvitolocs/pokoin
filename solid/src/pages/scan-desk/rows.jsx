@@ -572,6 +572,34 @@ export function PricingChip(props) {
   );
 }
 
+/**
+ * One click to the market a row's price came from, so the number can be checked
+ * against the listing it was read from (`scan-desk/market-link.js`).
+ */
+export function MarketLink(props) {
+  return (
+    <Show when={props.marketRef}>
+      {(ref) => (
+        <button
+          type="button"
+          class="c-market-link"
+          tabindex={-1}
+          disabled={props.closed}
+          title={ref().title}
+          aria-label={ref().title}
+          onClick={(event) => {
+            event.stopPropagation();
+            props.onOpen?.();
+          }}
+        >
+          {ref().label}
+          <span class="c-market-link-out" aria-hidden="true">↗</span>
+        </button>
+      )}
+    </Show>
+  );
+}
+
 /** Take this card out of the batch (undoable). */
 export function RemoveButton(props) {
   return (
@@ -600,6 +628,8 @@ export function RemoveButton(props) {
  * `pricingChip` (`{ label, kind }`) / `onPricingChip`: the row's pricing
  * choice under the price, opening the pricer pop-up for this row.
  * `priceReason`: why that choice left this row without a price, said under it.
+ * `marketRef` (`{ label, title }`) / `onOpenMarket`: the row's reference market,
+ * one click away next to the pricing chip.
  */
 export function QueueRow(props) {
   const row = () => props.row;
@@ -660,12 +690,15 @@ export function QueueRow(props) {
             onPriceEdited={props.onPriceEdited}
             onPriceEmptied={props.onPriceEmptied}
           />
-          <PricingChip
-            chip={props.pricingChip}
-            reason={props.priceReason}
-            closed={props.closed}
-            onClick={props.onPricingChip}
-          />
+          <span class="c-price-tools">
+            <PricingChip
+              chip={props.pricingChip}
+              reason={props.priceReason}
+              closed={props.closed}
+              onClick={props.onPricingChip}
+            />
+            <MarketLink marketRef={props.marketRef} closed={props.closed} onOpen={props.onOpenMarket} />
+          </span>
           <Show when={props.priceReason}>
             <small class="c-price-reason" title={props.priceReason}>{props.priceReason}</small>
           </Show>

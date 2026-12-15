@@ -7,6 +7,7 @@ import {
   FinishControl,
   LanguageControl,
   LocationControl,
+  MarketLink,
   PickBox,
   PriceControl,
   PricingChip,
@@ -103,12 +104,15 @@ export function QueueTile(props) {
                 onPriceEdited={props.onPriceEdited}
                 onPriceEmptied={props.onPriceEmptied}
               />
-              <PricingChip
-                chip={props.pricingChip}
-                reason={props.priceReason}
-                closed={props.closed}
-                onClick={props.onPricingChip}
-              />
+              <span class="c-price-tools">
+                <PricingChip
+                  chip={props.pricingChip}
+                  reason={props.priceReason}
+                  closed={props.closed}
+                  onClick={props.onPricingChip}
+                />
+                <MarketLink marketRef={props.marketRef} closed={props.closed} onOpen={props.onOpenMarket} />
+              </span>
               <Show when={props.priceReason}>
                 <small class="c-price-reason" title={props.priceReason}>{props.priceReason}</small>
               </Show>
@@ -129,6 +133,8 @@ export function QueueTile(props) {
  * What belongs to a row arrives as an accessor (`props.rows()`), so a tile keeps
  * reading the live value, and what writes arrives as an id-taking handler, so
  * the whole grid needs one closure per handler instead of one per row.
+ * `marketOf(row)` is the row's reference market (`{ label, title }`), and
+ * `onOpenMarket(rowId)` opens it — the link beside the pricing chip.
  * `api` receives `{ columns, count }` — how the arrows move from tile to tile,
  * and how many tiles are actually drawn, which is the paging limit. `setHost`
  * receives the element, so the desk can scroll a focused row into view and take
@@ -183,6 +189,7 @@ export function QueueGrid(props) {
             problem={props.problemOf(row())}
             priceOnLoad={props.priceOnLoadOf(row())}
             pricingChip={props.collection() ? null : props.chipOf(row())}
+            marketRef={props.collection() ? null : props.marketOf?.(row())}
             priceReason={props.reasonOf(row())}
             image={props.images()[row().id]}
             closed={props.closed()}
@@ -201,6 +208,7 @@ export function QueueGrid(props) {
             onPriceEdited={props.onPriceEdited}
             onPriceEmptied={props.onPriceEmptied}
             onPricingChip={() => props.onPricingChip(row().id)}
+            onOpenMarket={() => props.onOpenMarket?.(row().id)}
           />
         )}
       </For>

@@ -337,7 +337,22 @@ pub async fn price_check(
     );
     // Comps net of this seller's own CardTrader commission when connected.
     let channel = crate::ct_fees::seller_channel_cached(state.firestore.as_ref(), &state.db, &identity.uid).await;
-    let payload = crate::price_check::handle_for(&state.db, Some(state.firestore.as_ref()), &game, &items, &identity.uid, channel).await?;
+    // A CardTrader Zero-only strategy reads the comp's `ctMatchZero`, which only
+    // a Zero read produces: the desk asks for it when the picked rule says so.
+    let opts = crate::price_check::ReadOpts {
+        zero_only: crate::price_check::parse_zero_only(query_first(&uri, "zeroOnly").as_deref()),
+    };
+    let payload = crate::price_check::handle_for_with(
+        &state.db,
+        Some(state.firestore.as_ref()),
+        &game,
+        &items,
+        &identity.uid,
+        channel,
+        opts,
+    )
+    .await
+    .map_err(|error| *error)?;
     let mut response = json_response(200, payload);
     response
         .headers_mut()
