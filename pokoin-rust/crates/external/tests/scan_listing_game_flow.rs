@@ -1,0 +1,153 @@
+//! A Scan desk batch of another game, submitted against a real Postgres: the
+//! listings it writes carry the batch's own game, not the column's Pokémon
+//! default, both when a listing is created and when a pending one is rewritten.
+//!
+//! ```text
+//! docker run -d --rm --name pokoin-scan-game-test-pg -e POSTGRES_PASSWORD=test \
+//!   -p 127.0.0.1:55484:5432 --tmpfs /var/lib/postgresql/data postgres:17-alpine
+//! POKOIN_TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:55484/postgres \
+//!   cargo test -p pokoin-external --test scan_listing_game_flow
+//! ```
+//!
+//! Without `POKOIN_TEST_DATABASE_URL` the test is skipped. It drops and
+//! recreates the scan and listing tables: a throwaway database only.
+
+use futures_util::future::BoxFuture;
+use pokoin_external::db::DbPools;
+use pokoin_external::scan_store::{self, ScanOwnership, ScanOwnershipArgs};
+use pokoin_external::ApiResult;
+use serde_json::{json, Value};
+use sqlx::postgres::PgPoolOptions;
+use sqlx::Row;
+
+const SCAN_SCHEMA: &str = include_str!("fixtures/scan_schema.sql");
+const SELLER: &str = "seller-1";
+const LISTINGS: &str = "
+create extension if not exists pgcrypto;
+create table public.marketplace_user_listings (
+  id uuid primary key default gen_random_uuid(),
+  card_id text not null, seller_uid text not null, seller_name text not null default '',
+  condition text not null default 'NM', language text not null default 'EN',
+  price_pkn numeric not null default 0 check (price_pkn >= 0), quantity_available integer not null default 1,
+  signed boolean not null default false, reverse boolean not null default false, first_edition boolean not null default false,
+  foil_state text not null default 'standard', graded boolean not null default false,
+  grading_company text, grade text, certification_id text, seller_comment text not null default '',
+  source text not null default 'pokoin_user_listing', source_listing_id text not null default '',
+  card_name text not null default '', card_image_url text not null default '', set_name text not null default '',
+  collector_number text not null default '', location text not null default '', altered boolean not null default false,
+  status text not null default 'active', marketplace_game text not null default 'pokemon',
+  updated_at timestamptz not null default now());
+create unique index marketplace_user_listings_scan_source_uidx on public.marketplace_user_listings (source_listing_id)
+  where source = 'pokoin_scan_batch' and source_listing_id not like 'ct:%';";
+
+struct Owned;
+
+impl ScanOwnership for Owned {
+    fn upsert<'a>(&'a self, _args: ScanOwnershipArgs) -> BoxFuture<'a, ApiResult<Value>> {
+        Box::pin(async { Ok(json!({})) })
+    }
+}
+
+const OWNED: Owned = Owned;
+
+/// An open batch with the given defaults and one priced, matched row per card
+/// id: the shape a seller submits without touching the pricing desk.
+async fn batch_with_priced_rows(pool: &sqlx::PgPool, defaults: Value, cards: &[&str]) -> (String, Vec<String>) {
+    let batch: String = sqlx::query("insert into public.scan_batches (seller_uid, defaults, item_seq) values ($1, $2, $3) returning id::text")
+        .bind(SELLER)
+        .bind(sqlx::types::Json(defaults))
+        .bind(cards.len() as i64)
+        .fetch_one(pool)
+        .await
+        .expect("batch")
+        .get(0);
+    let mut items = Vec::new();
+    for (index, card) in cards.iter().enumerate() {
+        let id: String = sqlx::query(
+            "insert into public.scan_items (batch_id, seller_uid, recognition_state, seq, position, card_id, card_name, price_pkn)
+             values ($1::uuid, $2, 'matched', $3::bigint, $4::double precision, $5, $5, 3.5) returning id::text",
+        )
+        .bind(&batch)
+        .bind(SELLER)
+        .bind(index as i64 + 1)
+        .bind(index as f64 + 1.0)
+        .bind(*card)
+        .fetch_one(pool)
+        .await
+        .expect("item")
+        .get(0);
+        items.push(id);
+    }
+    (batch, items)
+}
+
+/// What the batch's rows ended up listed as: `(card id, game, status)`.
+async fn listed_games(pool: &sqlx::PgPool, batch: &str) -> Vec<(String, String, String)> {
+    sqlx::query(
+        "select i.card_id, l.marketplace_game, l.status
+           from public.scan_items i
+           join public.marketplace_user_listings l on l.id = i.listing_id
+          where i.batch_id = $1::uuid order by i.card_id",
+    )
+    .bind(batch)
+    .fetch_all(pool)
+    .await
+    .expect("listings")
+    .iter()
+    .map(|row| (row.get(0), row.get(1), row.get(2)))
+    .collect()
+}
+
+#[tokio::test]
+async fn a_scan_batch_lists_its_own_game_and_never_the_column_default() {
+    let Ok(url) = std::env::var("POKOIN_TEST_DATABASE_URL") else {
+        eprintln!("skipped: POKOIN_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let pool = PgPoolOptions::new().max_connections(4).connect(&url).await.expect("connect");
+    sqlx::raw_sql(
+        "drop table if exists public.marketplace_user_listings, public.scan_items, public.scan_sessions, public.scan_batches cascade",
+    )
+    .execute(&pool)
+    .await
+    .expect("drop");
+    sqlx::raw_sql(SCAN_SCHEMA).execute(&pool).await.expect("scan schema");
+    sqlx::raw_sql(LISTINGS).execute(&pool).await.expect("listings");
+    let db = DbPools::lazy(pool.clone(), pool.clone());
+    let targets = json!({"pokoin": true, "cardtrader": false});
+
+    // The defaults name another game: both rows are listed in it.
+    let (magic, _) = batch_with_priced_rows(&pool, json!({"game": "magic"}), &["mg-1", "mg-2"]).await;
+    scan_store::submit_batch(&db, &OWNED, SELLER, &magic, "k0", "Seller", "list", &targets).await.expect("submit magic");
+    assert_eq!(
+        listed_games(&pool, &magic).await,
+        vec![("mg-1".to_string(), "magic".to_string(), "active".to_string()), ("mg-2".to_string(), "magic".to_string(), "active".to_string())],
+        "a Magic scan is not stored as Pokémon"
+    );
+
+    // An alias is normalised the same way every other listing writer does it.
+    let (alias, _) = batch_with_priced_rows(&pool, json!({"game": "MTG"}), &["mg-3"]).await;
+    scan_store::submit_batch(&db, &OWNED, SELLER, &alias, "k1", "Seller", "list", &targets).await.expect("submit alias");
+    assert_eq!(listed_games(&pool, &alias).await, vec![("mg-3".to_string(), "magic".to_string(), "active".to_string())]);
+
+    // No game in the defaults is Pokémon, as before.
+    let (quiet, _) = batch_with_priced_rows(&pool, json!({}), &["pk-1"]).await;
+    scan_store::submit_batch(&db, &OWNED, SELLER, &quiet, "k2", "Seller", "list", &targets).await.expect("submit pokemon");
+    assert_eq!(listed_games(&pool, &quiet).await, vec![("pk-1".to_string(), "pokemon".to_string(), "active".to_string())]);
+
+    // A pending listing of the same scan row is rewritten too: the conflict
+    // update carries the game as much as the insert does.
+    let (again, items) = batch_with_priced_rows(&pool, json!({"game": "magic"}), &["mg-4"]).await;
+    sqlx::query(
+        "insert into public.marketplace_user_listings (card_id, seller_uid, source, source_listing_id, status, marketplace_game, price_pkn)
+         values ($1, $2, 'pokoin_scan_batch', 'scan:' || $3, 'inactive', 'pokemon', 3.5)",
+    )
+    .bind("mg-4")
+    .bind(SELLER)
+    .bind(&items[0])
+    .execute(&pool)
+    .await
+    .expect("pending listing");
+    scan_store::submit_batch(&db, &OWNED, SELLER, &again, "k3", "Seller", "list", &targets).await.expect("submit again");
+    assert_eq!(listed_games(&pool, &again).await, vec![("mg-4".to_string(), "magic".to_string(), "active".to_string())]);
+}
