@@ -11,6 +11,7 @@ mod catalog_api;
 mod rails;
 mod read_cache;
 mod request_log;
+mod scan_ownership;
 mod search_page;
 mod stall_watchdog;
 mod suggest;
@@ -517,6 +518,10 @@ async fn build_full_router(state: AppState) -> Router {
         accounts_state = accounts_state.with_limiter(Arc::new(pokoin_api_common::limits::GlobalRateLimiter::new(api.clone())));
     }
     let accounts = pokoin_accounts::router(accounts_state.clone());
+    // Scan submit writes the same `user_card_collections` documents the accounts
+    // routes read, so it goes through this crate's Firestore client — the one
+    // instance, with the credentials and endpoint that client already has.
+    let accounts_firestore = accounts_state.firestore().ok();
     let commerce_redis = match state.config.valkey_url.as_deref() {
         Some(url) => tokio::time::timeout(Duration::from_secs(2), connect_redis(url)).await.ok().and_then(Result::ok),
         None => None,
@@ -561,7 +566,12 @@ async fn build_full_router(state: AppState) -> Router {
                     };
                     *state.commerce.write().await = Some(commerce_state.clone());
                     let commerce = pokoin_commerce::router(commerce_state);
-                    let external = match build_external_router(&read_db, &write_db, api_state.as_ref().ok().cloned()) {
+                    let external = match build_external_router(
+                        &read_db,
+                        &write_db,
+                        api_state.as_ref().ok().cloned(),
+                        accounts_firestore,
+                    ) {
                         Ok(router) => router,
                         Err(error) => {
                             tracing::error!(domain = "external", %error, "domain disabled");
@@ -672,6 +682,7 @@ fn build_external_router(
     read_db: &PgPool,
     write_db: &PgPool,
     api: Option<pokoin_api_common::ApiState>,
+    accounts_firestore: Option<pokoin_accounts::Firestore>,
 ) -> anyhow::Result<Router> {
     use pokoin_external::firebase::{
         FirebaseJwksVerifier, FirestoreRest, FirestoreStore, TokenVerifier,
@@ -689,6 +700,13 @@ fn build_external_router(
         db,
         None,
     );
+    // Without the accounts client there is no ownership writer to install, and
+    // submit keeps failing closed exactly as before.
+    if let Some(firestore) = accounts_firestore {
+        state.scan_ownership =
+            Arc::new(scan_ownership::AccountsScanOwnership::new(firestore))
+                as Arc<dyn pokoin_external::scan_store::ScanOwnership>;
+    }
     // Route limits (live CardTrader listings) count in the origin Redis.
     if let Some(api) = api {
         state = state.with_api_state(api);
