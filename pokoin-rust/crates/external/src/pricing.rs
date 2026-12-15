@@ -560,7 +560,7 @@ fn source_status_key(source: &str, basis: &str) -> Option<&'static str> {
 
 /// `available | empty | unavailable | unconfigured` for the rule's start point,
 /// or `None` when the comp carries no status for it.
-fn source_status(comp: Option<&Value>, source: &str, basis: &str) -> Option<&str> {
+fn source_status<'a>(comp: Option<&'a Value>, source: &str, basis: &str) -> Option<&'a str> {
     let key = source_status_key(source, basis)?;
     comp?.get("sourceStatus")?.get(key)?.as_str()
 }

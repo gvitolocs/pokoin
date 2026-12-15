@@ -26,7 +26,8 @@ drop table if exists public.marketplace_search_candidates, public.marketplace_us
   public.cardtrader_facet_price_runs, public.cardtrader_facet_prices,
   public.cardtrader_blueprint_daily_analytics, public.cardtrader_sold_daily,
   public.cardtrader_pokemon_blueprints, public.pokoin_product_links, public.latest_prices,
-  public.cardmarket_price_guide, public.cardmarket_price_guide_runs, public.fx_rates_daily cascade;
+  public.cardmarket_price_guide, public.cardmarket_price_guide_runs, public.fx_rates_daily,
+  public.cardtrader_seller_vacation, public.cardtrader_market_listing_snapshots cascade;
 create table public.marketplace_search_candidates (card_id bigint primary key, ct_id bigint);
 create table public.marketplace_user_listings (
   card_id text not null, seller_uid text not null, status text not null default 'active',
@@ -48,12 +49,19 @@ create table public.pokoin_product_links (card_id bigint, product_id bigint, gam
 create table public.latest_prices (
   product_id bigint primary key, category_id integer, subtype text,
   market_price numeric, low_price numeric, mid_price numeric, snapshot_timestamp timestamptz);
+create table public.cardtrader_seller_vacation (provider text, seller_account_id text, on_vacation boolean);
+create table public.cardtrader_market_listing_snapshots (
+  external_listing_id text, blueprint_id bigint, cardtrader_blueprint_id bigint,
+  seller_account_id text, quantity integer, condition text, language text, price numeric,
+  price_cents integer, currency text, seller_type text, properties jsonb, raw_metadata jsonb,
+  last_seen_at timestamptz);
 ";
 
 /// One Cardmarket product, one guide row: trend 1.23 EUR for the regular copy.
 const DATA: &str = "
 insert into public.marketplace_search_candidates values (200, 100);
 insert into public.marketplace_user_listings (card_id, seller_uid, price_pkn) values ('200', 'someone', 30);
+insert into public.cardtrader_facet_price_runs values ('pokemon', now());
 insert into public.cardtrader_pokemon_blueprints values (100, '[\"11\"]');
 insert into public.cardmarket_price_guide (game, id_product, day, trend, trend_foil) values
   ('pokemon', 11, current_date, 1.23, 5.0);
