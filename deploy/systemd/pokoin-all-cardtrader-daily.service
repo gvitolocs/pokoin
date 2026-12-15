@@ -10,6 +10,6 @@ WorkingDirectory=%h/pokoin-deploy/cardtrader-daily
 # docs/SECURITY_HARDENING.md "Least-privilege roles". Without it the price cache
 # logs in as the container superuser, as before.
 EnvironmentFile=-%h/.config/pokoin/price-cache-pg.env
-ExecStart=/usr/bin/flock -n /home/nez/data/pokoin-catalog-refresh/daily.lock /bin/bash scripts/run-all-cardtrader-daily.sh
+ExecStart=/usr/bin/flock -n %h/data/pokoin-catalog-refresh/daily.lock /bin/bash scripts/run-all-cardtrader-daily.sh
 TimeoutStartSec=12h
 Nice=10

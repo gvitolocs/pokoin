@@ -176,7 +176,9 @@ backups() {
   [[ -f "$cfg/backup.env" ]] || die "create $cfg/backup.env first (deploy/ops/nezopt-user/backup.env.example)"
   chmod 600 "$cfg/backup.env"
   set -a; . "$cfg/backup.env"; set +a
-  mountpoint -q "${POKOIN_BACKUP_REQUIRE_MOUNT:-/home/nez/mnt/mybook}" || die "mybook is not mounted"
+  if [[ "${POKOIN_BACKUP_REQUIRE_MOUNT-/home/nez/mnt/mybook}" != "" ]]; then
+    mountpoint -q "${POKOIN_BACKUP_REQUIRE_MOUNT-/home/nez/mnt/mybook}" || die "backup mount is not mounted"
+  fi
   [[ -f "$cfg/backup-age.key" ]] || "$HOME/.local/bin/pokoin-ops" backup keygen
   mkdir -p "$POKOIN_BACKUP_DIR/dumps"
   ssh -o BatchMode=yes pi-home true || die "nezopt cannot ssh to pi-home"

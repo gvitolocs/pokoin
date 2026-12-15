@@ -21,7 +21,7 @@ V() { env -u VERCEL_TOKEN vercel "$@"; }
 
 REPO="$(git rev-parse --show-toplevel)"
 COMMIT="$(git -C "$REPO" rev-parse "${1:-HEAD}^{commit}")"
-CANONICAL="${POKOIN_WEB_CANONICAL:-/home/nez/Projects/Startup/Pokoin/pokoin-web}"
+CANONICAL="${POKOIN_WEB_CANONICAL:-$HOME/Projects/Startup/Pokoin/pokoin-web}"
 # Gitignored files scripts/build-web.sh needs. Nothing else from any working tree is used.
 UNTRACKED_INPUTS=(download/extension.zip)
 
