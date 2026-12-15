@@ -18,7 +18,7 @@ const COUPLED = {
 /** Batch fields a defaults answer must never own. */
 const NOT_FROM_DEFAULTS = new Set(['defaults', 'defaultsVersion', 'status', 'submitResult']);
 
-const FIELD_NAME = {
+export const FIELD_NAME = {
   game: 'Game',
   language: 'Language',
   condition: 'Condition',
@@ -91,6 +91,24 @@ export function applyDefaultsResponse(prev, { patch = {}, view = null } = {}) {
     if (!NOT_FROM_DEFAULTS.has(key)) next[key] = value;
   }
   if (version != null && (applied == null || version >= applied)) next.defaultsVersion = version;
+  return next;
+}
+
+/**
+ * Merge one live `batch` frame into the batch. The frame is the whole server
+ * snapshot, so it may carry a defaults snapshot older than the one the desk
+ * just saved: an older version is dropped, and the frame still moves everything
+ * else it knows (status, the counters).
+ */
+export function applyBatchFrame(prev, view) {
+  if (!view) return prev;
+  const next = { ...(prev || {}), ...view };
+  const version = asVersion(view.defaultsVersion);
+  const applied = asVersion(prev?.defaultsVersion);
+  if (version != null && applied != null && version < applied) {
+    next.defaults = prev?.defaults || {};
+    next.defaultsVersion = applied;
+  }
   return next;
 }
 

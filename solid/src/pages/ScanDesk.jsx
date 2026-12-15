@@ -18,7 +18,8 @@ import {
 } from '@market/inventory-listings.js';
 import { fetchScanImage, rememberActiveSession, scanApi, streamUrl } from '@market/scan-api.js';
 import {
-  batchDefaultRowPatch,
+  applyToAllEdits,
+  BATCH_ROW_FIELDS,
   draftArtworkBucket,
   draftLanguageForPick,
   listingLanguageForPrint,
@@ -74,7 +75,7 @@ import {
   setBatchFlag,
   STACK_SETUP_OFF_ENABLED,
 } from './scan-desk/defaults-state.js';
-import { applyDefaultsResponse, defaultsFailureMessage, rollbackDefaults, stockAnswerIsForBox } from './scan-desk/defaults-write.js';
+import { applyBatchFrame, applyDefaultsResponse, defaultsFailureMessage, FIELD_NAME, rollbackDefaults, stockAnswerIsForBox } from './scan-desk/defaults-write.js';
 import { ManualAddBar, QueueRow } from './scan-desk/rows.jsx';
 import { nextPriceRetry, priceKey, releaseUnsettled } from './scan-desk/price-requests.js';
 import { selectPriceRows, startPriceRun } from './scan-desk/price-run.js';
@@ -148,6 +149,8 @@ function ScanDeskDesk(props) {
   let stackFullTimer = null;
   const [helpOpen, setHelpOpen] = createSignal(false);
   const [confirmOpen, setConfirmOpen] = createSignal(false);
+  /** A defaults change held for the seller's choice: `{ patch, stackOff }`. */
+  const [pendingDefaults, setPendingDefaults] = createSignal(null);
   const [replaceFor, setReplaceFor] = createSignal('');
   const [submitting, setSubmitting] = createSignal(false);
   const [problems, setProblems] = createSignal({});
@@ -323,8 +326,8 @@ function ScanDeskDesk(props) {
             if (event.type === 'added') {
               // A scan is the seller putting a card in a box: it accepts the
               // box the desk was suggesting, and a box still being typed is
-              // applied now, so the write that fans onto active rows reaches
-              // this row instead of leaving it on the box from before.
+              // applied now, so this card takes the box on screen instead of
+              // the one from before.
               void flushLocationDraft();
             }
             if (event.type === 'added' && item) {
@@ -388,7 +391,7 @@ function ScanDeskDesk(props) {
             }).catch(() => {});
           }
         } else if (name === 'batch') {
-          setBatch((current) => ({ ...current, ...data.batch }));
+          setBatch((current) => applyBatchFrame(current, data.batch));
         }
       },
     });
@@ -860,9 +863,29 @@ function ScanDeskDesk(props) {
    * Change a batch default. What the seller chose paints at once — a select
    * that only answers after the previous write looks like a default that
    * cannot be switched — and the write itself goes through one chain per batch,
-   * so two quick changes never answer out of order.
+   * so two quick changes never answer out of order. A field the cards already
+   * in the batch carry is the seller's call, so it is held and asked about.
    */
   async function setDefaults(patch, { stackOff: nextStackOff = null } = {}) {
+    const current = untrack(batch);
+    if (!current?.id) return;
+    if (defaultsHoldNeeded(patch)) {
+      setPendingDefaults({ patch, stackOff: nextStackOff });
+      return;
+    }
+    await applyDefaults(patch, nextStackOff);
+  }
+
+  /** Whether a patch has to be asked about first: a field in `DEFAULTS_HOLD_FIELDS`, and cards to ask about. */
+  function defaultsHoldNeeded(patch) {
+    if (!Object.keys(patch || {}).some((key) => DEFAULTS_HOLD_FIELDS.includes(key))) return false;
+    return activeRows().length > 0;
+  }
+
+  const activeRows = () => untrack(list).filter((row) => row.status === 'active');
+
+  /** Paint the choice and send it: no card already in the batch is touched by it. */
+  async function applyDefaults(patch, nextStackOff = null) {
     const current = untrack(batch);
     if (!current?.id) return;
     if (nextStackOff !== null) rememberStackOff(nextStackOff);
@@ -876,7 +899,6 @@ function ScanDeskDesk(props) {
     const current = untrack(batch);
     if (!current?.id) return;
     const d = untrack(defaults);
-    const rowsNow = untrack(list);
     const sellerUid = untrack(stockUid);
     let nextPatch = { ...patch };
     // Typing a box after cards were scanned empty: look at live stock in that
@@ -937,19 +959,6 @@ function ScanDeskDesk(props) {
       rememberStoppedPositions(store);
     }
     setBatch((prev) => ({ ...prev, defaults: { ...prev.defaults, ...nextPatch } }));
-    const rowPatch = batchDefaultRowPatch(nextPatch);
-    const rowIds = Object.keys(rowPatch).length
-      ? rowsNow.filter((row) => row.status === 'active').map((row) => row.id)
-      : [];
-    // Paint LANG flags immediately; server fans the same fields onto active rows.
-    const tokenId = rowIds.length ? `defaults-${Date.now()}` : '';
-    if (tokenId) {
-      setPending((prev) => {
-        const next = { ...prev };
-        for (const id of rowIds) next[id] = [...(next[id] || []), { token: tokenId, changes: rowPatch }];
-        return next;
-      });
-    }
     try {
       // The preview keeps its defaults on the page only.
       if (props.preview) return;
@@ -959,32 +968,136 @@ function ScanDeskDesk(props) {
       // newest default applied: the batch view is a whole snapshot of the
       // moment the server took it, not of what the desk has since chosen.
       setBatch((prev) => applyDefaultsResponse(prev, { patch: nextPatch, view: data?.batch }));
-      if (data?.items?.length) dispatch({ type: 'items', items: data.items });
     } catch (err) {
       // A default the server never took must not stay on screen: the next scan
       // takes the defaults in force on the server, not the ones shown here.
       setBatch((prev) => rollbackDefaults(prev, before, nextPatch));
       setError(`${err.message || 'Defaults not saved.'} ${defaultsFailureMessage(nextPatch)}`);
-    } finally {
-      if (tokenId) {
-        setPending((prev) => {
-          const next = { ...prev };
-          for (const id of rowIds) {
-            next[id] = (next[id] || []).filter((p) => p.token !== tokenId);
-            if (!next[id]?.length) delete next[id];
-          }
-          return next;
-        });
-      }
     }
+  }
+
+  /** "Apply to newly added cards only": the default, and no card in the batch moves. */
+  async function chooseDefaultsNewOnly() {
+    const held = untrack(pendingDefaults);
+    setPendingDefaults(null);
+    if (!held) return;
+    await applyDefaults(held.patch, held.stackOff);
+  }
+
+  /**
+   * "Apply to all cards in this batch": the new cards first, then one bulk
+   * write over the cards that do not already carry the value. The whole write
+   * is one undo entry, so the seller gets their 90 minutes back in one step.
+   */
+  async function chooseDefaultsAll() {
+    const held = untrack(pendingDefaults);
+    setPendingDefaults(null);
+    if (!held) return;
+    await applyDefaults(held.patch, held.stackOff);
+    const { edits, undo } = applyToAllEdits(activeRows(), held.patch);
+    if (!edits.length) return;
+    if (props.preview) {
+      undoStack.push({
+        label: 'Batch defaults',
+        undo: () => applyRowsOnPage(undo),
+        redo: () => applyRowsOnPage(edits),
+      });
+      applyRowsOnPage(edits);
+      return;
+    }
+    try {
+      await bulkEdit(edits);
+      undoStack.push({ label: 'Batch defaults', rows: { undo, redo: edits } });
+      redoStack = [];
+    } catch (err) {
+      setError(err.message || 'Cards not changed.');
+    }
+  }
+
+  /**
+   * "Submit current batch & start new": the batch goes out exactly as it is —
+   * no row and no default of it changes before the submit answer — and the
+   * defaults the seller asked for belong to the batch that follows.
+   */
+  async function chooseDefaultsSubmitAndNew() {
+    const held = untrack(pendingDefaults);
+    if (!held) return;
+    await submit(pendingTargets);
+    if (error() || !closed()) {
+      setPendingDefaults(null);
+      // The batch that follows never opened: the box stays the one it had.
+      defaultsBar?.restoreLocation();
+      return;
+    }
+    setPendingDefaults(null);
+    await newBatch();
+    await sendDefaultsToNewBatch(held.patch);
+  }
+
+  /** The batch that follows takes the defaults the seller asked for. */
+  async function sendDefaultsToNewBatch(patch) {
+    const fresh = untrack(batch);
+    if (!fresh?.id) return;
+    const before = { ...(fresh.defaults || {}) };
+    setBatch((prev) => ({ ...prev, defaults: { ...prev.defaults, ...patch } }));
+    try {
+      const t = await token();
+      const data = await scanApi.defaults(t, fresh.id, patch);
+      setBatch((prev) => applyDefaultsResponse(prev, { patch, view: data?.batch }));
+    } catch (err) {
+      setBatch((prev) => rollbackDefaults(prev, before, patch));
+      setError(`${err.message || 'Defaults not saved.'} ${defaultsFailureMessage(patch)}`);
+    }
+  }
+
+  /** Cancel: nothing is sent, and the bar shows the defaults the batch still has. */
+  function cancelDefaults() {
+    setPendingDefaults(null);
+    defaultsBar?.restoreLocation();
+  }
+
+  /** "You have N cards in your current batch": the cards, counted by quantity. */
+  const heldCardCount = () => list()
+    .filter((row) => row.status === 'active')
+    .reduce((sum, row) => sum + (Number(row.quantity) || 0), 0);
+
+  /** Every field the held patch changes, as "Language: EN → IT". */
+  const heldChanges = (patch = {}) => {
+    const before = batch()?.defaults || {};
+    return Object.keys(patch)
+      .filter((key) => FIELD_NAME[key] && before[key] !== patch[key])
+      .map((key) => `${FIELD_NAME[key]}: ${defaultsValueText(before[key])} → ${defaultsValueText(patch[key])}`);
+  };
+
+  /** The card fields the held patch names, by the name the bar gives them. */
+  const heldFieldNames = (patch = {}) => Object.keys(patch)
+    .filter((key) => BATCH_ROW_FIELDS.includes(key) && FIELD_NAME[key])
+    .map((key) => FIELD_NAME[key]);
+
+  function defaultsValueText(value) {
+    if (value == null || value === '') return '—';
+    if (typeof value === 'boolean') return value ? 'On' : 'Off';
+    return String(value);
+  }
+
+  /** The preview has no server: the rows on the page take the edits themselves. */
+  function applyRowsOnPage(edits) {
+    const live = untrack(rows);
+    const items = [];
+    for (const edit of edits) {
+      const base = live[edit.itemId];
+      if (!base) continue;
+      items.push({ ...base, ...edit.patch, seq: Number(base.seq || 0) + 1 });
+    }
+    if (items.length) dispatch({ type: 'items', items });
   }
 
   async function undo() {
     const entry = undoStack.pop();
     if (!entry) return;
     try {
-      await entry.undo();
-      if (entry.redo) redoStack.push(entry);
+      await runEntry(entry, 'undo');
+      if (entry.redo || entry.rows?.redo) redoStack.push(entry);
     } catch (err) {
       setError(err.message || 'Undo failed.');
     }
@@ -992,9 +1105,26 @@ function ScanDeskDesk(props) {
 
   async function redo() {
     const entry = redoStack.pop();
-    if (!entry?.redo) return;
-    await entry.redo();
+    if (!entry) return;
+    await runEntry(entry, 'redo');
     undoStack.push(entry);
+  }
+
+  /**
+   * One entry, one request. An entry that names several rows (`rows`) moves
+   * every one of them in a single bulk action; an entry recorded per row keeps
+   * the request it was recorded with.
+   */
+  async function runEntry(entry, direction) {
+    const edits = entry.rows?.[direction];
+    if (edits) return edits.length ? bulkEdit(edits) : undefined;
+    const run = entry[direction];
+    return run ? run() : undefined;
+  }
+
+  /** Every named row in one request: the server answers with the rows it wrote. */
+  async function bulkEdit(edits) {
+    return runApi((t) => scanApi.bulkPatch(t, untrack(batch)?.id, edits));
   }
 
   // ---------------------------------------------------------------- row commands
@@ -1305,7 +1435,8 @@ function ScanDeskDesk(props) {
     const current = draft();
     switch (cmd.command) {
       case 'cancel':
-        if (confirmOpen()) setConfirmOpen(false);
+        if (pendingDefaults()) cancelDefaults();
+        else if (confirmOpen()) setConfirmOpen(false);
         else if (replaceFor()) setReplaceFor('');
         else if (helpOpen()) setHelpOpen(false);
         else if (current) {
@@ -1420,7 +1551,7 @@ function ScanDeskDesk(props) {
       // The confirm dialog's button has focus, so Enter there is a native click.
       const cmd = shortcutFor(event, {
         helpOpen: helpOpen(),
-        modalOpen: confirmOpen() || Boolean(replaceFor()) || Boolean(pricingFor()),
+        modalOpen: confirmOpen() || Boolean(pendingDefaults()) || Boolean(replaceFor()) || Boolean(pricingFor()),
         draftActive: Boolean(draft()),
       });
       if (!cmd) return;
@@ -1609,7 +1740,7 @@ function ScanDeskDesk(props) {
       setConfirmOpen(false);
       setProblems({});
       if (data.cardtrader && data.cardtrader.ok === false) {
-        setError(data.cardtrader.error || 'Listed on Pokoin; CardTrader push had errors.');
+        setError(cardtraderRefusalLine(data.cardtrader.errors, list()));
       }
       // Pricing runs once per group and once per strategy the rows named
       // (`rowPricing`); the submit stands whatever happens here.
@@ -2039,12 +2170,75 @@ function ScanDeskDesk(props) {
         </div>
       </Show>
 
+      <Show when={pendingDefaults()}>
+        {(held) => {
+          const patch = held().patch;
+          const cards = heldCardCount();
+          return (
+            <div class="scan-modal" role="dialog" aria-modal="true" aria-label="Change batch defaults?">
+              <div class="scan-modal-box">
+                <h2>Change batch defaults?</h2>
+                <p>
+                  You have {cards} {cards === 1 ? 'card' : 'cards'} in your current batch.
+                  How would you like to apply the new defaults?
+                </p>
+                <For each={heldChanges(patch)}>
+                  {(line) => <p class="scan-sub">{line}</p>}
+                </For>
+                <div class="scan-modal-actions" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+                  <AutoFocusButton class="btn" onClick={() => chooseDefaultsNewOnly()} disabled={submitting()}>
+                    Apply to newly added cards only <span class="scan-sub">Recommended</span>
+                  </AutoFocusButton>
+                  <button type="button" class="btn" onClick={() => chooseDefaultsAll()} disabled={submitting()}>
+                    Apply to all cards in this batch
+                  </button>
+                  <span class="scan-sub">
+                    Overwrites {heldFieldNames(patch).join(', ')} on {cards} {cards === 1 ? 'card' : 'cards'}. You can undo this.
+                  </span>
+                  <Show when={!closed() && counts().ready}>
+                    <button type="button" class="btn ghost" onClick={() => chooseDefaultsSubmitAndNew()} disabled={submitting()}>
+                      {submitting() ? 'Adding…' : 'Submit current batch & start new'}
+                    </button>
+                  </Show>
+                  <button type="button" class="btn ghost" onClick={cancelDefaults} disabled={submitting()}>Cancel (Esc)</button>
+                </div>
+              </div>
+            </div>
+          );
+        }}
+      </Show>
+
       <Show when={helpOpen()}><HelpOverlay onClose={() => setHelpOpen(false)} /></Show>
 
       <Show when={perfOn()}><PerfPanel now={now()} /></Show>
     </div>
   );
 }
+
+/**
+ * A submit CardTrader only partly took: the cards Pokoin listed, and the ones
+ * CardTrader refused by name — five of them, then "…" for the rest.
+ */
+function cardtraderRefusalLine(errors, rows) {
+  const refused = Array.isArray(errors) ? errors : [];
+  if (!refused.length) return 'Listed on Pokoin; CardTrader push had errors.';
+  const names = refused.slice(0, 5).map((entry) => {
+    const row = rows.find((item) => item.id === entry?.itemId);
+    return row?.cardName || 'a card';
+  });
+  const tail = refused.length > 5 ? ', …' : '';
+  const count = refused.length === 1 ? 'card' : 'cards';
+  return `Listed on Pokoin; CardTrader refused ${refused.length} ${count}: ${names.join(', ')}${tail}`;
+}
+
+/**
+ * The card fields a defaults change is asked about. The box is not one of them:
+ * it is typed while the phone is scanning and a scan applies it, so a dialog
+ * there would stop the scanner. A patch that only carries the box goes straight
+ * to the new cards, and a patch that carries the box and one of these still
+ * offers the box to the cards already in the batch.
+ */
+const DEFAULTS_HOLD_FIELDS = ['language', 'condition', 'foilState', 'firstEdition', 'signed', 'altered'];
 
 /** /inventory/scan and /dashboard/scan; `?scanPreview` on dev / localhost is the fixture layout. */
 export default function ScanDesk() {

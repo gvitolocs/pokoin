@@ -42,8 +42,10 @@ export function remapListingLanguage(rowLanguage = '', batchLanguage = '') {
 }
 
 /**
- * Fields a Batch Defaults change writes onto every active row (desk + API
- * `setDefaults` fan-out). Intentionally excluded:
+ * Fields a Batch Defaults change can carry onto a card: the cards added after
+ * the change take them from the defaults, and the cards already in the batch
+ * only when the seller picks "apply to all cards in this batch".
+ * Intentionally excluded:
  * - quantity / stack / stackSize / startPosition — capture snapshot + next scan
  * - mergeRepeats — batch rule only
  * - game — host/TCG switch, not a row column
@@ -56,6 +58,33 @@ export function batchDefaultRowPatch(patch = {}) {
     if (Object.prototype.hasOwnProperty.call(patch, key)) out[key] = patch[key];
   }
   return out;
+}
+
+/**
+ * The edits "apply to all cards in this batch" stands for: one entry per active
+ * row, carrying only the fields that row does not already have, plus the
+ * previous values of exactly those fields so the same rows can be sent back.
+ * A field the patch does not name never leaves a row alone.
+ */
+export function applyToAllEdits(rows, patch = {}) {
+  const wanted = batchDefaultRowPatch(patch);
+  const edits = [];
+  const undo = [];
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const id = String(row?.id || '');
+    if (!id || row.status !== 'active') continue;
+    const change = {};
+    const before = {};
+    for (const [key, value] of Object.entries(wanted)) {
+      if (row[key] === value) continue;
+      change[key] = value;
+      before[key] = row[key];
+    }
+    if (!Object.keys(change).length) continue;
+    edits.push({ itemId: id, patch: change });
+    undo.push({ itemId: id, patch: before });
+  }
+  return { edits, undo };
 }
 
 /**
