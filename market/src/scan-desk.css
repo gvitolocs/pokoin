@@ -231,7 +231,8 @@
 }
 
 /* Location takes the slack so the row stays on one line. */
-.scan-defaults-row > .sd-field.grow { flex: 1 1 7rem; min-width: 6rem; }
+.scan-defaults-row > .sd-field.grow { flex: 1 1 12.5rem; min-width: 11.5rem; }
+.scan-defaults-row > .sd-location { flex: 1 1 13.5rem; min-width: 12.5rem; }
 .sd-field.grow input { width: 100%; min-width: 0; }
 .sd-field.pos input { width: 3.1rem; text-align: center; }
 
@@ -247,7 +248,7 @@
 .sd-location-input input {
   flex: 1 1 auto;
   width: 100%;
-  min-width: 0;
+  min-width: 6.5rem;
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;
 }
@@ -369,9 +370,9 @@
 }
 .sd-stack-chips button:hover { color: var(--text, #fff); }
 .sd-stack-chips button.on {
-  border-color: var(--yellow);
-  background: rgb(255 211 61 / 0.14);
-  color: var(--yellow);
+  border-color: #4f6490;
+  background: #2f3b56;
+  color: #f5f7fc;
 }
 .sd-stack-done { justify-self: end; }
 /* Switched-off defaults: greyed, never taken away. A greyed control keeps its
@@ -704,6 +705,17 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 
 .scan-toolbar .inventory-targets {
   margin-left: 0;
+  flex-wrap: nowrap;
+  align-items: center;
+}
+.scan-toolbar .scan-submit {
+  min-width: auto;
+  white-space: nowrap;
+  padding: 0.45rem 1rem;
+}
+@media (max-width: 1120px) {
+  .scan-toolbar { flex-wrap: wrap; }
+  .scan-toolbar .inventory-targets { flex-wrap: wrap; }
 }
 
 .scan-toolbar .inventory-targets-tile {
@@ -763,12 +775,12 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 }
 
 .scan-queue.intent-collection .scan-row {
-  grid-template-columns: 2.4rem minmax(12rem, 1fr) 2.8rem 3.2rem 6.4rem 6rem 8.2rem 2.6rem 7rem 2.2rem;
+  grid-template-columns: 2.4rem minmax(11.5rem, 1fr) 2.8rem 3.2rem 7.3rem 6rem 8.2rem 2.6rem 7rem 2.2rem;
 }
 
 .scan-row {
   display: grid;
-  grid-template-columns: 2.4rem minmax(12rem, 1fr) 2.8rem 3.2rem 6.4rem 6rem 8.2rem 2.6rem 5.4rem 7rem 2.2rem;
+  grid-template-columns: 2.4rem minmax(11.5rem, 1fr) 2.8rem 3.2rem 7.3rem 6rem 8.2rem 2.6rem 5.4rem 7rem 2.2rem;
   align-items: center;
   gap: 0.45rem;
   min-height: var(--scan-row-h);
@@ -1353,10 +1365,10 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 
 /* Per-row pricing: checkbox in the # cell, chip under the price, selection bar. */
 .scan-row {
-  grid-template-columns: 3.2rem minmax(12rem, 1fr) 2.8rem 3.2rem 6.4rem 6rem 8.2rem 2.6rem 7.6rem 7rem 2.2rem;
+  grid-template-columns: 3.2rem minmax(11.5rem, 1fr) 2.8rem 3.2rem 7.4rem 6rem 8.2rem 2.6rem 7.6rem 7rem 2.2rem;
 }
 .scan-queue.intent-collection .scan-row {
-  grid-template-columns: 3.2rem minmax(12rem, 1fr) 2.8rem 3.2rem 6.4rem 6rem 8.2rem 2.6rem 7rem 2.2rem;
+  grid-template-columns: 3.2rem minmax(11.5rem, 1fr) 2.8rem 3.2rem 7.4rem 6rem 8.2rem 2.6rem 7rem 2.2rem;
 }
 .c-pick {
   display: inline-flex;
@@ -1467,9 +1479,12 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   font-weight: 600;
 }
 .scan-pick-bar .btn {
-  padding: 0.28rem 0.62rem;
+  height: 1.95rem;
+  min-height: 0;
+  padding: 0 0.68rem;
+  gap: 0.3rem;
   font-size: 0.78rem;
-  line-height: 1.2;
+  line-height: 1;
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -1976,4 +1991,100 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 .scan-view-seg button.on {
   background: #2f3b56;
   color: #f5f7fc;
+}
+
+
+/* Canonical bulk selection bar & tri-state flag toggle colors */
+.scan-pick-bar:not(.is-empty) {
+  border-color: rgb(107 132 232 / 0.48);
+  background: color-mix(in srgb, #3b5bdb 10%, var(--bg));
+}
+.scan-pick-bar:not(.is-empty) .scan-pick-count {
+  color: #e6ecff;
+}
+.scan-pick-bar.is-empty {
+  border-color: var(--scan-line);
+  background: #121018;
+}
+.scan-pick-bar.is-empty .scan-bulk-field select,
+.scan-pick-bar.is-empty .scan-bulk-field input,
+.scan-pick-bar.is-empty .scan-bulk-flags > button {
+  opacity: 0.55;
+  border-color: var(--g4);
+}
+.scan-bulk-field.is-staged select,
+.scan-bulk-field.is-staged input,
+.scan-bulk-flags.is-staged > button {
+  border-color: #3ecf8e;
+  background: rgb(37 135 76 / 0.16);
+  color: #e8fff3;
+}
+.scan-bulk-held {
+  margin-left: 0.2rem;
+  color: #5ce6a0;
+}
+.scan-pick-bar .btn.scan-bulk-apply:not(:disabled) {
+  background: linear-gradient(#38b86d, #23864b);
+  border: 1px solid #3ecf8e;
+  color: #fff;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.3),
+    inset 0 -2px 0 rgb(0 0 0 / 0.18),
+    0 1px 2px rgb(0 0 0 / 0.45),
+    0 6px 18px -6px rgb(62 207 142 / 0.5);
+}
+.scan-pick-bar .btn.scan-bulk-apply:not(:disabled):active {
+  translate: 0 1px;
+  background: linear-gradient(#23864b, #38b86d);
+}
+.scan-pick-bar .btn.scan-bulk-apply:disabled {
+  background: #1e2130;
+  border: 1px solid var(--g4);
+  color: var(--muted);
+  opacity: 0.72;
+  box-shadow: none;
+}
+.scan-pick-bar .btn.scan-pick-price:not(:disabled) {
+  background: linear-gradient(#5273f5, #3451c7);
+  border: 1px solid #6b88ff;
+  color: #fff;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.3),
+    inset 0 -2px 0 rgb(0 0 0 / 0.2),
+    0 1px 2px rgb(0 0 0 / 0.45),
+    0 6px 18px -6px rgb(82 115 245 / 0.55);
+}
+.scan-pick-bar .btn.scan-pick-price:not(:disabled):active {
+  translate: 0 1px;
+  background: linear-gradient(#3451c7, #5273f5);
+}
+.scan-pick-bar .btn.scan-pick-price:disabled {
+  background: #1e2130;
+  border: 1px solid var(--g4);
+  color: var(--muted);
+  opacity: 0.72;
+  box-shadow: none;
+}
+.scan-pick-clear:disabled {
+  opacity: 0.5;
+}
+.scan-bulk-tri button.is-unchanged.on {
+  background: #2f3b56;
+  color: #f5f7fc;
+}
+.scan-bulk-tri button.is-off.on {
+  background: #9e2f3d;
+  color: #fff;
+}
+.scan-bulk-tri.flag-firstEdition button.is-on.on {
+  background: #6d4aff;
+  color: #fff;
+}
+.scan-bulk-tri.flag-signed button.is-on.on {
+  background: #149688;
+  color: #fff;
+}
+.scan-bulk-tri.flag-altered button.is-on.on {
+  background: #c83e6b;
+  color: #fff;
 }
