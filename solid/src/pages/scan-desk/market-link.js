@@ -16,23 +16,11 @@ import {
 } from '@market/api.js';
 import { cardmarketSearchUrl } from '@market/identity.js';
 
-// The row's reference market is pure logic and lives with the pricing rules so
-// `node --test` can load it without the API layer.
-import { marketRefForRow } from './strategy-price.js';
+// The row's reference market and URL checks are pure logic and live with the
+// pricing rules so `node --test` can load them without the API layer.
+import { isSafeMarketUrl, marketCard, marketRefForRow } from './strategy-price.js';
 
 export { marketRefForRow };
-
-/** A scan row as the market helpers read a card: their own field names. */
-function marketCard(card) {
-  const id = String(card?.id || card?.cardId || card?.card_id || '');
-  if (!id) return null;
-  return {
-    ...card,
-    id,
-    name: card.name || card.cardName || '',
-    number: card.number || card.collectorNumber || '',
-  };
-}
 
 /** The external page of one market for one card, in that market's own fallback order. */
 async function sourceUrl(card, source, gameId) {
@@ -64,7 +52,7 @@ export async function openCardMarketSource(card, source = 'cardmarket', gameId =
   } catch (_) {
     url = '';
   }
-  if (!url) return false;
+  if (!isSafeMarketUrl(url)) return false;
   window.open(url, '_blank', 'noopener,noreferrer');
   return true;
 }
