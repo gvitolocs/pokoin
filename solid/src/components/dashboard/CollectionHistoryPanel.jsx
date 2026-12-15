@@ -6,6 +6,7 @@ import {
   daySpan,
   formatDayLabel,
   formatHistoryAmount,
+  formatHistoryAxisLabel,
   formatHistoryDelta,
   formatHistoryTip,
   historyAxis,
@@ -97,9 +98,10 @@ function layoutChart(points, timeline, showBand) {
     const totalTop = coords.map((c) => ({ x: c.x, y: yOf(c.day.totalPkn) }));
     if (hasLine) {
       // The curve is the picture; the steps under it say which day the value
-      // actually moved, which the smoothing alone would hide.
+      // actually moved on daily windows. Multi-year keyframe spans skip the
+      // stepped underlay so the smooth monotone-X curve reads cleanly.
       out.curve = totalTop;
-      out.stepLine = stepHistoryPath(totalTop);
+      out.stepLine = (timeline?.span || 0) > 400 ? '' : stepHistoryPath(totalTop);
       out.totalLine = smoothHistoryPath(totalTop);
     }
     const last = coords[coords.length - 1];
@@ -260,8 +262,12 @@ export default function CollectionHistoryPanel(props) {
     const date = timelineDay(line, at.ratio);
     const day = historyDayAt(list, date);
     const tip = formatHistoryTip(day, currency());
-    if (tip) tip.dateLabel = formatDayLabel(date);
-    return { tip, dot: { x: c.xOf(date), y: c.yOf(day?.totalPkn) }, legendDay: day };
+    const multiYear = line.from.slice(0, 4) !== line.to.slice(0, 4);
+    if (tip) tip.dateLabel = formatHistoryAxisLabel(date, multiYear);
+    const x = c.xOf(date);
+    const smooth = line.span > 400 && c.curve.length >= 2 ? smoothHistoryPointAt(c.curve, x) : null;
+    const y = smooth ? smooth.y : c.yOf(day?.totalPkn);
+    return { tip, dot: { x, y }, legendDay: day };
   });
   const legendDay = () => hovered().legendDay;
   const legendCards = () => legendDay()?.assets?.cardsValuePkn;

@@ -2850,7 +2850,7 @@ async fn portfolio_history_serves_a_fresh_stored_series_without_the_market() {
                 &name,
                 serde_json::json!({
                     "priceBasis": { "stringValue": "ct-last-sold" },
-                    "seriesRevision": { "integerValue": "4" },
+                    "seriesRevision": { "integerValue": pokoin_accounts::domain::portfolio_history::SERIES_REVISION.to_string() },
                     "updatedAt": { "stringValue": updated },
                     "days": { "arrayValue": { "values": [
                         { "mapValue": { "fields": {
@@ -2926,7 +2926,7 @@ async fn portfolio_history_serves_the_last_good_series_when_the_market_is_down()
                 &name,
                 serde_json::json!({
                     "priceBasis": { "stringValue": "ct-last-sold" },
-                    "seriesRevision": { "integerValue": "4" },
+                    "seriesRevision": { "integerValue": pokoin_accounts::domain::portfolio_history::SERIES_REVISION.to_string() },
                     // Stale: yesterday, so the recompute path runs.
                     "updatedAt": { "stringValue": "2026-10-07T00:00:00.000Z" },
                     "days": { "arrayValue": { "values": [
