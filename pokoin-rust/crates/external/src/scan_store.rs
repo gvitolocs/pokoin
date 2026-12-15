@@ -1351,7 +1351,9 @@ fn require_open_batch(row: &Value) -> ApiResult<()> {
     Ok(())
 }
 
-/// `setDefaults` — bump defaults_version, fan editable fields onto active rows.
+/// `setDefaults` — bump defaults_version. A default speeds up the cards added
+/// after the change; the rows already in the batch keep what they were scanned
+/// with, so changing one never rewrites them.
 pub async fn set_defaults(db: &DbPools, seller_uid: &str, batch_id: &str, defaults: &Value) -> ApiResult<Value> {
     let pool = writer(db).await?;
     let mut tx = pool.begin().await?;
@@ -1380,52 +1382,125 @@ pub async fn set_defaults(db: &DbPools, seller_uid: &str, batch_id: &str, defaul
     .await?;
     touch_sessions(&mut tx, batch_id).await?;
 
-    let row_fields: [(&str, &str); 7] = [
-        ("language", "language"),
-        ("condition", "condition"),
-        ("foilState", "foil_state"),
-        ("firstEdition", "first_edition"),
-        ("signed", "signed"),
-        ("altered", "altered"),
-        ("location", "location"),
-    ];
-    let mut sets: Vec<String> = Vec::new();
-    let mut values: Vec<Value> = Vec::new();
-    for (key, column) in row_fields {
-        if prev.get(key) == next.get(key) {
-            continue;
-        }
-        values.push(next.get(key).cloned().unwrap_or(Value::Null));
-        sets.push(format!("{column} = ${}", values.len()));
-    }
-    let mut items: Vec<Value> = Vec::new();
-    if !sets.is_empty() {
-        // Every fanned row takes the batch's new item_seq: the desk cursor is
-        // that seq, so a row left behind it would never replay on the stream.
-        let (fan_seq, _) = bump_batch(&mut tx, batch_id, 0).await?;
-        values.push(json!(fan_seq));
-        sets.push(format!("seq = ${}", values.len()));
-        values.push(json!(batch_id));
-        let sql = format!(
-            "update public.scan_items
-                set {}, updated_at = now()
-              where batch_id = ${}::uuid and status = 'active'
-              returning {}",
-            sets.join(", "),
-            values.len(),
-            ITEM_COLUMNS
-        );
-        let rows = crate::db::bound_query(&sql, &values)
-            .fetch_all(&mut *tx)
-            .await?;
-        items = rows.iter().map(row_value).collect();
-    }
     tx.commit().await?;
     Ok(json!({
         "batch": rules::batch_view(&row_value(&updated)),
-        "items": items.iter().map(rules::item_view).collect::<Vec<_>>(),
+        "items": [],
         "serverTime": now_ms,
     }))
+}
+
+/// `bulkPatchItems` — several desk row edits in one request, written in one
+/// transaction. The desk sends it for "apply to all cards in this batch": every
+/// row is named, so the whole write can be sent back as one undo.
+pub async fn bulk_patch_items(
+    db: &DbPools,
+    seller_uid: &str,
+    batch_id: &str,
+    edits: &Value,
+) -> ApiResult<Value> {
+    let edits = edits.as_array().cloned().unwrap_or_default();
+    if edits.is_empty() {
+        return Err(ApiError::bad_request("Nothing to change.").with_code("bulk_invalid"));
+    }
+    if edits.len() as i64 > MAX_BATCH_ROWS {
+        return Err(ApiError::bad_request("Too many rows in one change.").with_code("bulk_invalid"));
+    }
+    let mut named = std::collections::HashSet::new();
+    for edit in &edits {
+        let item_id = edit.get("itemId").and_then(Value::as_str).unwrap_or_default();
+        if !named.insert(item_id.to_string()) {
+            return Err(ApiError::bad_request("A row is named twice.").with_code("bulk_invalid"));
+        }
+    }
+    let pool = writer(db).await?;
+    let mut tx = pool.begin().await?;
+    lock_batch(&mut tx, seller_uid, batch_id, true).await?;
+    let mut problems: Vec<Value> = Vec::new();
+    let mut wanted: Vec<(String, Vec<(String, Value)>)> = Vec::new();
+    for edit in &edits {
+        let item_id = edit.get("itemId").and_then(Value::as_str).unwrap_or_default().to_string();
+        // An id that is not a uuid must not reach the ::uuid cast: that fails the
+        // whole request with a database error instead of naming the row.
+        if !rules::is_uuid(&item_id) {
+            problems.push(json!({ "itemId": item_id, "reason": "not_in_batch" }));
+            continue;
+        }
+        let found = sqlx::query(
+            "select i.* from public.scan_items i
+              where i.id = $1::uuid and i.seller_uid = $2 and i.batch_id = $3::uuid
+              for update of i",
+        )
+        .bind(&item_id)
+        .bind(seller_uid)
+        .bind(batch_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(row) = found.as_ref().map(row_value) else {
+            problems.push(json!({ "itemId": item_id, "reason": "not_in_batch" }));
+            continue;
+        };
+        if row.get("status").and_then(Value::as_str) != Some("active") {
+            problems.push(json!({ "itemId": item_id, "reason": "not_active" }));
+            continue;
+        }
+        match rules::parse_item_patch(edit.get("patch").unwrap_or(&Value::Null)) {
+            Ok(changes) => {
+                // A bulk edit never changes which card a row is.
+                if changes.iter().any(|(column, _)| column == "card_id") {
+                    problems.push(json!({ "itemId": item_id, "reason": "card_change" }));
+                    continue;
+                }
+                wanted.push((item_id, changes));
+            }
+            Err(error) => problems.push(json!({ "itemId": item_id, "reason": error.message })),
+        }
+    }
+    if !problems.is_empty() {
+        return Err(bulk_refused(problems));
+    }
+    // One seq for the whole write: the desk cursor is that seq, so a row left
+    // behind it would never replay on the stream.
+    let (seq, _) = bump_batch(&mut tx, batch_id, 0).await?;
+    let mut items: Vec<Value> = Vec::new();
+    for (item_id, changes) in wanted {
+        if changes.is_empty() {
+            continue;
+        }
+        let mut sets: Vec<String> = vec!["seq = $2".into(), "updated_at = now()".into()];
+        let mut values: Vec<Value> = vec![json!(item_id.as_str()), json!(seq)];
+        for (column, value) in &changes {
+            values.push(value.clone());
+            // A NULL from the desk has to be cast to the column's type: an untyped
+            // jsonb null has no assignment cast to numeric/jsonb.
+            let cast = match column.as_str() {
+                "price_pkn" => "::numeric",
+                "pricing" => "::jsonb",
+                _ => "",
+            };
+            sets.push(format!("{column} = ${}{cast}", values.len()));
+        }
+        let sql = format!(
+            "update public.scan_items set {} where id = $1::uuid returning {}",
+            sets.join(", "),
+            ITEM_COLUMNS
+        );
+        let updated = crate::db::bound_query(&sql, &values)
+            .fetch_one(&mut *tx)
+            .await?;
+        items.push(rules::item_view(&row_value(&updated)));
+    }
+    touch_sessions(&mut tx, batch_id).await?;
+    tx.commit().await?;
+    Ok(json!({ "items": items }))
+}
+
+/// One refused bulk write: every row that could not take its patch, by id.
+fn bulk_refused(problems: Vec<Value>) -> ApiError {
+    let mut error = ApiError::conflict(format!("{} row(s) could not be changed.", problems.len()))
+        .with_code("bulk_invalid");
+    error.problems = Some(Value::Array(problems));
+    error
 }
 
 /// `patchItem` — one desk row edit.
@@ -2275,6 +2350,10 @@ pub async fn mutate_batch(
             let flag = |value: &Value| value.get("onlyIfEmptyPrice") == Some(&Value::Bool(true));
             let guard = flag(&patch) || flag(payload);
             patch_item(db, seller_uid, item_id, &patch, guard).await
+        }
+        "items" => {
+            let edits = payload.get("edits").cloned().unwrap_or_else(|| json!([]));
+            bulk_patch_items(db, seller_uid, batch_id, &edits).await
         }
         "add" => add_manual(db, seller_uid, batch_id, payload).await,
         "remove" => set_status(db, seller_uid, item_id, "active", "removed").await,

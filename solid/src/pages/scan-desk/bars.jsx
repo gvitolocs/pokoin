@@ -227,7 +227,16 @@ export function DefaultsBar(props) {
   };
   // The desk applies a typed box before it creates a row: a scan or a card
   // added from search must not land in the box from before the typing.
-  props.api?.({ commitLocation });
+  props.api?.({
+    commitLocation,
+    // A held defaults change the seller cancelled: the field goes back to the
+    // box the batch still defaults to, without sending anything.
+    restoreLocation: () => {
+      const location = String(d().location ?? '');
+      locationSent = location;
+      setLocationDraft(location);
+    },
+  });
   // Giuseppe 2026-10-04: the location applies while typing — a short pause is
   // enough, no Enter. Blur and Enter still commit immediately.
   createEffect(() => [locationDraft(), d().location], ([draft, location]) => {
@@ -294,7 +303,7 @@ export function DefaultsBar(props) {
 
   return (
     <section class={['scan-defaults', { 'is-stack-full': props.stackFull }]} aria-labelledby="scan-defaults-title">
-      <h2 id="scan-defaults-title" class="scan-defaults-label" title="Changing these updates every card in this batch, and the next scan. Shift + a row key changes them.">Batch defaults</h2>
+      <h2 id="scan-defaults-title" class="scan-defaults-label" title="Changing these applies to the next cards you add. You choose whether cards already in the batch change too. Shift + a row key changes them.">Batch defaults</h2>
       <div class="scan-defaults-row">
         {/* The TCG is the pokoin.com/{slug} prefix. Pokemon has no prefix. */}
         <label class="sd-field sd-game" title="Switch TCG — phone catalog follows this">
