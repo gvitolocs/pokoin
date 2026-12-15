@@ -53,7 +53,7 @@ import {
   typeQuantity,
 } from '@market/scan-model.js';
 import { formatSellerPrice } from '@market/seller-currency.js';
-import { shortcutFor } from '@market/scan-shortcuts.js';
+import { gridMove, parseScanView, readScanView, SCAN_VIEWS, shortcutFor, writeScanView } from '@market/scan-shortcuts.js';
 import { facetSignature } from '@market/scan-pricing.js';
 import { connectScanStream } from '@market/scan-stream.js';
 import { trackJourney } from '@market/ux-journey.js';
@@ -80,6 +80,7 @@ import {
 } from './scan-desk/defaults-state.js';
 import { applyBatchFrame, applyDefaultsResponse, defaultsFailureMessage, FIELD_NAME, rollbackDefaults, stockAnswerIsForBox } from './scan-desk/defaults-write.js';
 import { ManualAddBar, QueueRow } from './scan-desk/rows.jsx';
+import { QueueGrid } from './scan-desk/grid.jsx';
 import { nextPriceRetry, priceKey, releaseUnsettled } from './scan-desk/price-requests.js';
 import { selectPriceRows, startPriceRun } from './scan-desk/price-run.js';
 import {
@@ -147,6 +148,15 @@ function ScanDeskDesk(props) {
   const [picked, setPicked] = createSignal(new Set());
   /** The bulk edit bar's one write is on its way. */
   const [bulkBusy, setBulkBusy] = createSignal(false);
+  /** How the batch is shown: the table, or a grid of tiles. The seller's last
+   * choice lives in this browser; a store that refuses keeps it for this session. */
+  const viewStore = typeof localStorage === 'undefined' ? null : localStorage;
+  const [view, setView] = createSignal(readScanView(viewStore));
+  function chooseView(next) {
+    const chosen = parseScanView(next);
+    setView(chosen);
+    writeScanView(viewStore, chosen);
+  }
   /** Row ids the pricer pop-up sets a pricing choice for (null: closed). */
   const [pricingFor, setPricingFor] = createSignal(null);
   const [toasts, setToasts] = createSignal([]);
@@ -475,11 +485,62 @@ function ScanDeskDesk(props) {
     if (!id && rowsNow.length) setFocusId(rowsNow[0].id);
   });
 
-  watch(() => [focusId()], ([id]) => {
+  /** Bring the focused row or tile into view, in whichever queue is on screen. */
+  function scrollFocusedIntoView() {
+    const id = focusId();
     if (!id || !queueEl) return;
     const el = queueEl.querySelector(`[data-row="${id}"]`);
     el?.scrollIntoView?.({ block: 'nearest' });
-  });
+  }
+  watch(() => [focusId()], () => scrollFocusedIntoView());
+
+  /** The table's div or the grid's: the queue on screen owns scroll and keyboard. */
+  function setQueueEl(el) {
+    const switched = Boolean(queueEl) && queueEl !== el;
+    queueEl = el;
+    // Switching view has to bring the card that already has focus back in sight;
+    // the first queue of a fresh page must not move the page.
+    if (switched) untrack(scrollFocusedIntoView);
+  }
+
+  /** What the queue says while it holds nothing. */
+  function queueEmptyText() {
+    return session()?.status === 'connected'
+      ? 'Scan a card with your phone, or search above to add one.'
+      : 'Search above to add a card, or connect your phone to scan.';
+  }
+
+  /** Click or shift-click of a row or a tile: focus it, or widen to a range. */
+  function rowFocus(event, id) {
+    const rowsNow = list();
+    const at = rowsNow.findIndex((r) => r.id === id);
+    const anchor = focusId();
+    if (event.shiftKey && anchor) {
+      const a = rowsNow.findIndex((r) => r.id === anchor);
+      const [from, to] = a < at ? [a, at] : [at, a];
+      setSelection(new Set(rowsNow.slice(from, to + 1).map((r) => r.id)));
+    } else {
+      setSelection(new Set());
+      setFocusId(id);
+    }
+    followNewest = at === 0;
+  }
+
+  /** The grid's own measure: tiles per row, and how many tiles it draws. */
+  let gridApi = null;
+
+  /** Arrow keys in the grid view: a tile sideways, a whole row up or down. */
+  function moveGrid(direction) {
+    const rowsNow = list();
+    if (!rowsNow.length) return;
+    const at = gridMove({
+      index: focusIndex(),
+      count: gridApi ? gridApi.count() : rowsNow.length,
+      columns: gridApi ? gridApi.columns() : 1,
+      direction,
+    });
+    if (rowsNow[at]) setFocusId(rowsNow[at].id);
+  }
 
   // The queue is part of the page. Follow new scans only while the seller
   // is already at the top of that page, where the newest card lands.
@@ -1537,6 +1598,10 @@ function ScanDeskDesk(props) {
         if (current) return;
         move(cmd.delta);
         return;
+      case 'gridMove':
+        if (current) return;
+        moveGrid(cmd.direction);
+        return;
       case 'nextAttention': {
         const i = nextAttentionIndex(list(), focusIndex(), { intent: submitIntent(), priced: rowPriced });
         if (i >= 0) setFocusId(list()[i].id);
@@ -1634,6 +1699,7 @@ function ScanDeskDesk(props) {
         helpOpen: helpOpen(),
         modalOpen: confirmOpen() || Boolean(pendingDefaults()) || Boolean(replaceFor()) || Boolean(pricingFor()),
         draftActive: Boolean(draft()),
+        gridView: view() === 'grid',
       });
       if (!cmd) return;
       event.preventDefault();
@@ -2069,6 +2135,21 @@ function ScanDeskDesk(props) {
           <Show when={counts().noPrinting}><span class="chip bad">{counts().noPrinting} unidentified</span></Show>
           <Show when={counts().noPrice && submitIntent() === 'list'}><span class="chip warn">{counts().noPrice} need a price</span></Show>
         </span>
+        <div class="sd-seg scan-view-seg" role="group" aria-label="Queue view">
+          <For each={SCAN_VIEWS}>
+            {(name) => (
+              <button
+                type="button"
+                class={view() === name ? 'on' : ''}
+                aria-pressed={String(view() === name)}
+                title={name === 'grid' ? 'Show the batch as cards' : 'Show the batch as a table'}
+                onClick={() => chooseView(name)}
+              >
+                {name === 'table' ? 'Table' : 'Grid'}
+              </button>
+            )}
+          </For>
+        </div>
         <Show when={!closed()}>
           <Show
             when={submitIntent() === 'list'}
@@ -2136,100 +2217,131 @@ function ScanDeskDesk(props) {
           />
         )}
       </Show>
-      <div
-        class={['scan-queue', { 'intent-collection': submitIntent() === 'collection' }]}
-        role="grid"
-        aria-label="Scan queue"
-        tabindex={0}
-        ref={(el) => { queueEl = el; }}
+      <Show
+        when={view() === 'table'}
+        fallback={(
+          <QueueGrid
+            rows={list}
+            numbers={rowNumbers}
+            slots={rowSlots}
+            images={images}
+            defaults={defaults}
+            picked={picked}
+            focusedId={focusId}
+            selected={selection}
+            closed={closed}
+            collection={() => submitIntent() === 'collection'}
+            priceCurrency={priceCurrency}
+            replacing={replaceFor}
+            remapTried={remapTried}
+            batchKey={() => batch()?.id || ''}
+            emptyText={queueEmptyText}
+            problemOf={(row) => problems()[row.id] || rowProblem(row, { intent: submitIntent(), priced: rowPriced })}
+            priceOnLoadOf={(row) => rowPriced(row)}
+            chipOf={(row) => rowPricingChip(row, defaults(), pricingData(), pricingCtx())}
+            api={(api) => { gridApi = api; }}
+            setHost={setQueueEl}
+            onTogglePick={(id) => togglePicked(id)}
+            onFocusRow={rowFocus}
+            onPatch={(id, changes) => patchRows([id], changes)}
+            onPick={(id, cardId) => {
+              const live = list().find((r) => r.id === id);
+              if (!live) return;
+              markPick(live, cardId);
+              patchRows([id], { cardId }, { label: 'Printing' });
+            }}
+            onRemove={(id) => removeRows([id])}
+            onReplaceDone={() => {
+              setReplaceFor('');
+              queueEl?.focus();
+            }}
+            onPriceEdited={(rowId) => {
+              const live = untrack(displayRows)[rowId];
+              if (live) priceTouched.set(rowId, facetSignature(live));
+            }}
+            onPriceEmptied={restoreDefaultPrice}
+            onPricingChip={(id) => setPricingFor([id])}
+          />
+        )}
       >
-        <div class="scan-row scan-row-head" role="row">
-          <span role="columnheader" class="c-num">
-            <Show when={!closed() && list().length} fallback="#">
-              <label class="c-pick">
-                <input
-                  type="checkbox"
-                  tabindex={-1}
-                  aria-label="Select every row"
-                  checked={list().length > 0 && list().every((row) => picked().has(row.id))}
-                  prop:indeterminate={picked().size > 0 && !list().every((row) => picked().has(row.id))}
-                  onChange={(event) => setPicked(event.currentTarget.checked ? new Set(list().map((row) => row.id)) : new Set())}
-                />
-                <span>#</span>
-              </label>
+        <div
+          class={['scan-queue', { 'intent-collection': submitIntent() === 'collection' }]}
+          role="grid"
+          aria-label="Scan queue"
+          tabindex={0}
+          ref={setQueueEl}
+        >
+          <div class="scan-row scan-row-head" role="row">
+            <span role="columnheader" class="c-num">
+              <Show when={!closed() && list().length} fallback="#">
+                <label class="c-pick">
+                  <input
+                    type="checkbox"
+                    tabindex={-1}
+                    aria-label="Select every row"
+                    checked={list().length > 0 && list().every((row) => picked().has(row.id))}
+                    prop:indeterminate={picked().size > 0 && !list().every((row) => picked().has(row.id))}
+                    onChange={(event) => setPicked(event.currentTarget.checked ? new Set(list().map((row) => row.id)) : new Set())}
+                  />
+                  <span>#</span>
+                </label>
+              </Show>
+            </span>
+            <span role="columnheader" class="c-card-head">Card</span>
+            <span role="columnheader">Lang</span>
+            <span role="columnheader">Cond</span>
+            <span role="columnheader">Finish</span>
+            <span role="columnheader">Flags</span>
+            <span role="columnheader">Location</span>
+            <span role="columnheader">Qty</span>
+            <Show when={submitIntent() === 'list'}>
+              <span role="columnheader">Price · {priceCurrency()}</span>
             </Show>
-          </span>
-          <span role="columnheader" class="c-card-head">Card</span>
-          <span role="columnheader">Lang</span>
-          <span role="columnheader">Cond</span>
-          <span role="columnheader">Finish</span>
-          <span role="columnheader">Flags</span>
-          <span role="columnheader">Location</span>
-          <span role="columnheader">Qty</span>
-          <Show when={submitIntent() === 'list'}>
-            <span role="columnheader">Price · {priceCurrency()}</span>
+            <span role="columnheader">State</span>
+            <span role="columnheader" class="c-remove" aria-label="Remove" />
+          </div>
+          <Show when={list().length === 0}>
+            <p class="scan-empty">{queueEmptyText()}</p>
           </Show>
-          <span role="columnheader">State</span>
-          <span role="columnheader" class="c-remove" aria-label="Remove" />
+          <For each={list()} keyed={(row) => row.id}>
+            {(row) => (
+              <QueueRow
+                row={row()}
+                index={rowNumbers().get(row().id)}
+                focused={row().id === focusId()}
+                selected={selection().has(row().id)}
+                problem={problems()[row().id] || rowProblem(row(), { intent: submitIntent(), priced: rowPriced })}
+                priceOnLoad={rowPriced(row())}
+                picked={picked().has(row().id)}
+                onTogglePick={!closed() ? () => togglePicked(row().id) : undefined}
+                pricingChip={submitIntent() === 'list' ? rowPricingChip(row(), defaults(), pricingData(), pricingCtx()) : null}
+                onPricingChip={() => setPricingFor([row().id])}
+                image={images()[row().id]}
+                closed={closed()}
+                hidePrice={submitIntent() === 'collection'}
+                priceCurrency={priceCurrency()}
+                slot={rowSlots().get(row().id)}
+                replacing={replaceFor() === row().id}
+                preferredLanguage={defaults().language}
+                remapTried={remapTried}
+                onPriceEdited={(rowId) => {
+                  const live = untrack(displayRows)[rowId];
+                  if (live) priceTouched.set(rowId, facetSignature(live));
+                }}
+                onPriceEmptied={restoreDefaultPrice}
+                onFocus={(event) => rowFocus(event, row().id)}
+                onPatch={(changes) => patchRows([row().id], changes)}
+                onPick={(cardId) => { markPick(row(), cardId); patchRows([row().id], { cardId }, { label: 'Printing' }); }}
+                onRemove={() => removeRows([row().id])}
+                onReplaceDone={() => {
+                  setReplaceFor('');
+                  queueEl?.focus();
+                }}
+              />
+            )}
+          </For>
         </div>
-        <Show when={list().length === 0}>
-          <p class="scan-empty">
-            {session()?.status === 'connected'
-              ? 'Scan a card with your phone, or search above to add one.'
-              : 'Search above to add a card, or connect your phone to scan.'}
-          </p>
-        </Show>
-        <For each={list()} keyed={(row) => row.id}>
-          {(row) => (
-            <QueueRow
-              row={row()}
-              index={rowNumbers().get(row().id)}
-              focused={row().id === focusId()}
-              selected={selection().has(row().id)}
-              problem={problems()[row().id] || rowProblem(row(), { intent: submitIntent(), priced: rowPriced })}
-              priceOnLoad={rowPriced(row())}
-              picked={picked().has(row().id)}
-              onTogglePick={!closed() ? () => togglePicked(row().id) : undefined}
-              pricingChip={submitIntent() === 'list' ? rowPricingChip(row(), defaults(), pricingData(), pricingCtx()) : null}
-              onPricingChip={() => setPricingFor([row().id])}
-              image={images()[row().id]}
-              closed={closed()}
-              hidePrice={submitIntent() === 'collection'}
-              priceCurrency={priceCurrency()}
-              slot={rowSlots().get(row().id)}
-              replacing={replaceFor() === row().id}
-              preferredLanguage={defaults().language}
-              remapTried={remapTried}
-              onPriceEdited={(rowId) => {
-                const live = untrack(displayRows)[rowId];
-                if (live) priceTouched.set(rowId, facetSignature(live));
-              }}
-              onPriceEmptied={restoreDefaultPrice}
-              onFocus={(event) => {
-                const rowsNow = list();
-                const at = rowsNow.findIndex((r) => r.id === row().id);
-                const anchor = focusId();
-                if (event.shiftKey && anchor) {
-                  const a = rowsNow.findIndex((r) => r.id === anchor);
-                  const [from, to] = a < at ? [a, at] : [at, a];
-                  setSelection(new Set(rowsNow.slice(from, to + 1).map((r) => r.id)));
-                } else {
-                  setSelection(new Set());
-                  setFocusId(row().id);
-                }
-                followNewest = at === 0;
-              }}
-              onPatch={(changes) => patchRows([row().id], changes)}
-              onPick={(cardId) => { markPick(row(), cardId); patchRows([row().id], { cardId }, { label: 'Printing' }); }}
-              onRemove={() => removeRows([row().id])}
-              onReplaceDone={() => {
-                setReplaceFor('');
-                queueEl?.focus();
-              }}
-            />
-          )}
-        </For>
-      </div>
+      </Show>
 
       <div class="scan-toasts" aria-live="polite">
         <For each={toasts()}>

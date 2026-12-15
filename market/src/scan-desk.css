@@ -981,7 +981,9 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 .c-cands i { font-style: normal; color: var(--muted); }
 
 .scan-row select,
-.scan-row input {
+.scan-row input,
+.scan-tile select,
+.scan-tile input {
   width: 100%;
   background: transparent;
   color: #fff;
@@ -995,7 +997,11 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 .scan-row select:hover,
 .scan-row input:hover,
 .scan-row select:focus,
-.scan-row input:focus { border-color: var(--g5); background: #000; outline: none; }
+.scan-row input:focus,
+.scan-tile select:hover,
+.scan-tile input:hover,
+.scan-tile select:focus,
+.scan-tile input:focus { border-color: var(--g5); background: #000; outline: none; }
 
 .c-lang.warn .scan-icon-select { border-color: var(--scan-warn); }
 
@@ -1406,4 +1412,104 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   color: var(--yellow);
   font-size: 0.85rem;
   font-weight: 650;
+}
+
+/* Grid view of the batch: the same rows, one tile per card. */
+
+/* The Table | Grid switch, tight against the counts it belongs to. */
+.scan-view-seg { flex: 0 0 auto; margin-right: auto; }
+.scan-view-seg button { padding: 0.25rem 0.6rem; }
+
+.scan-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  /* 10px: the number grid.jsx works out a row count from when it cannot read the tracks. */
+  gap: 0.625rem;
+  align-items: start;
+}
+.scan-grid > .scan-empty { grid-column: 1 / -1; }
+
+.scan-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+  padding: 0.5rem;
+  border: 1px solid var(--scan-line);
+  border-radius: 10px;
+  background: var(--surface, #16141a);
+  font-size: 0.82rem;
+}
+/* Same yellow as a focused, ranged and ticked table row, in the same order. */
+.scan-tile.focused {
+  background: #1d1a10;
+  border-color: var(--yellow);
+  box-shadow: inset 3px 0 0 var(--yellow);
+}
+.scan-tile.selected { background: #17161f; }
+.scan-tile.picked { background: rgb(255 211 61 / 0.05); }
+.scan-tile.done { opacity: 0.75; }
+
+.scan-tile-head {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.scan-tile-head .c-state { margin-left: auto; }
+.scan-tile-head .c-num { text-align: left; }
+.scan-tile-head .c-pick { justify-content: flex-start; min-height: 1.4rem; }
+.scan-tile-head .c-remove { justify-content: flex-end; }
+
+/* The card picture, at the card's own ratio, above everything else. */
+.scan-tile .c-art { justify-content: center; }
+.scan-tile .c-art .thumb-zoom-host { justify-content: center; width: 100%; }
+.scan-tile .c-art img,
+.scan-tile .art-empty {
+  width: 100%;
+  max-width: 9.5rem;
+  height: auto;
+  aspect-ratio: 63 / 88;
+  align-self: auto;
+}
+.scan-tile .c-card { flex: none; }
+.scan-tile .c-card strong { white-space: normal; overflow-wrap: anywhere; }
+.scan-tile .c-card .c-version-wrap { flex-wrap: wrap; }
+
+.scan-tile-attrs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+}
+.scan-tile-attrs .c-finish,
+.scan-tile-attrs .c-cond,
+.scan-tile-attrs .c-lang { flex: 0 1 auto; min-width: 0; }
+.scan-tile-attrs .c-finish { flex-basis: 100%; }
+
+.scan-tile-foot {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.4rem;
+}
+.scan-tile-field { display: flex; flex-direction: column; gap: 0.15rem; flex: 1 1 0; min-width: 0; }
+.scan-tile-cap {
+  color: var(--muted);
+  font-size: 0.64rem;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.scan-tile .c-price { display: flex; flex-direction: column; gap: 0.2rem; align-items: stretch; }
+.scan-tile .c-pricing-chip { align-self: flex-start; }
+
+.scan-grid-more { grid-column: 1 / -1; justify-self: center; }
+
+@media (max-width: 640px) {
+  .scan-toolbar { flex-wrap: wrap; }
+  .scan-view-seg { margin-right: 0; }
+  .scan-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
