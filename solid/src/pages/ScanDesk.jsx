@@ -5,11 +5,13 @@ import {
   fetchCardSales,
   fetchCheapestPricePknMap,
   fetchExactNameCards,
+  fetchPriceCheck,
   fetchPricingStrategies,
   fetchSellerBoxSlots,
   savePricingGroup,
   imageSrc,
 } from '@market/api.js';
+import { priceCheckItem, priceCheckKey } from '@market/inventory-price.js';
 import {
   listingBox,
   occupancyForScanBoxes,
@@ -58,7 +60,7 @@ import { facetSignature } from '@market/scan-pricing.js';
 import { connectScanStream } from '@market/scan-stream.js';
 import { trackJourney } from '@market/ux-journey.js';
 import { gameIdFromHost } from '@market/game.js';
-import { currencyContext } from '@market/pricer.js';
+import { currencyContext, strategyZeroOnly } from '@market/pricer.js';
 import { marketUrl } from '@market/punchouts.js';
 import '@market/scan-desk.css';
 import InventoryTargets from '../components/desk/InventoryTargets.jsx';
@@ -84,8 +86,8 @@ import { QueueGrid } from './scan-desk/grid.jsx';
 import { nextPriceRetry, priceKey, releaseUnsettled } from './scan-desk/price-requests.js';
 import { selectPriceRows, startPriceRun } from './scan-desk/price-run.js';
 import {
-  batchHasPricing,
   batchPricingWasAsked,
+  effectiveRowPricing,
   pricingApplyBodies,
   pricingChoiceValue,
   pricingFailedLine,
@@ -96,6 +98,14 @@ import {
   rowPricingChip,
   rowPricingPatch,
 } from './scan-desk/pricing.js';
+import {
+  evaluateStrategyPrice,
+  isStrategyPricedRow,
+  marketRefForRow,
+  resolveRowStrategy,
+  rowStrategyKey,
+} from './scan-desk/strategy-price.js';
+import { openCardMarketSource } from './scan-desk/market-link.js';
 import PricerPopup from '../components/pricer/PricerPopup.jsx';
 import { TagIcon } from '../components/pricer/icons.jsx';
 import { allowScanPreview, previewScanDesk, SCAN_PREVIEW_BANNER, SCAN_PREVIEW_ERROR } from './scan-desk/preview-fixture.js';
@@ -110,6 +120,9 @@ import {
 import { watch } from './scan-desk/watch.js';
 import { RequireSignIn } from './tools/auth-gate.jsx';
 import { usePageTitle } from './tools/board.jsx';
+
+/** Cards one market read takes: the server's own cap (`price_check::MAX_ITEMS`). */
+const PRICE_CHECK_LIMIT = 100;
 
 /**
  * Scan Connect desk: the phone pairs with a
@@ -214,6 +227,12 @@ function ScanDeskDesk(props) {
   // rowId → { signature, pkn }: the last default price, restored when the
   // price field is left empty.
   let lastSuggested = new Map();
+  // rowId → { signature, key, pkn }: what the live strategy runs last priced the
+  // row with. A row that loses its rule gives its price back to the suggestion
+  // pipeline instead of keeping another strategy's number.
+  let strategyWritten = new Map();
+  // rowId → the `${shape}~${rule}` keys its strategy runs are working on or done with.
+  let strategyAsked = new Map();
   /** Everything the claim helpers in `scan-desk/price-requests.js` read. */
   const priceBooks = () => ({
     pricesAsked,
@@ -1783,11 +1802,15 @@ function ScanDeskDesk(props) {
   watch(() => [priceIntent(), closed(), submitIntent(), priceRetry(), batch()?.id], ([, isClosed, intent]) => {
     // The preview's unpriced rows stay unpriced: they show "on load".
     if (props.preview || isClosed || intent === 'collection') return undefined;
-    // A batch that names a pricing group or strategy prices its unpriced rows
-    // itself when it loads; the desk must not race that with a suggestion.
-    if (batchHasPricing(defaults())) return undefined;
+    const picked = untrack(defaults);
     const books = priceBooks();
-    const want = selectPriceRows(untrack(list), { books, touched: priceTouched });
+    // Only the rows no rule owns. A row whose batch or own choice names a group
+    // or a strategy is priced from that rule (see the live strategy run below),
+    // and a row set to `None` is priced by nothing.
+    const open = untrack(list).filter((row) => (
+      effectiveRowPricing(row, picked) == null && !rowOwnPricing(row)?.none
+    ));
+    const want = selectPriceRows(open, { books, touched: priceTouched });
     if (!want.length) return undefined;
     // One row at a time, and nothing here cancels a run that is under way: each
     // run re-reads its own rows before it writes (scan-desk/price-run.js).
@@ -1802,6 +1825,213 @@ function ScanDeskDesk(props) {
     });
     return undefined;
   });
+
+  /**
+   * Row pricing as the strategy runs see it: the rows that exist, their printing,
+   * the rule each one is priced by and whether that rule's number is in the field.
+   * Location, stack, qty and a note are not in here, so they cannot restart a run.
+   */
+  const strategyIntent = createMemo(() => list()
+    .filter((row) => row.status === 'active' && row.cardId)
+    .map((row) => [
+      row.id,
+      facetSignature(row),
+      rowStrategyKey(row, defaults(), pricingData()),
+      row.pricePkn == null ? 'none' : row.priceSuggested ? 'suggested' : 'manual',
+    ].join(' '))
+    .join(';'));
+
+  /**
+   * Live strategy pricing: a row whose batch or own choice names a pricing group or
+   * a strategy is priced from that rule while the seller picks it, so the queue and
+   * the batch total read the rule on screen instead of waiting for submit. Picking
+   * another strategy re-prices, and going back to `Suggested` hands the row to the
+   * suggestion run above (scan-desk/price-run.js). A price the seller typed is
+   * never written, overwritten or cleared here.
+   */
+  watch(
+    () => [strategyIntent(), pricingChoiceValue(defaults()), pricingData(), closed(), submitIntent(), batch()?.id],
+    ([, , , isClosed, intent]) => {
+      if (props.preview || isClosed || intent === 'collection') return undefined;
+      void priceStrategyRows();
+      return undefined;
+    },
+  );
+
+  /** One row's note under its price: why a rule left it without one, or none. */
+  function writeStrategyNote(rowId, reason) {
+    setPricingReasons((current) => {
+      if (!reason) {
+        if (!current[rowId]) return current;
+        const next = { ...current };
+        delete next[rowId];
+        return next;
+      }
+      if (current[rowId] === reason) return current;
+      return { ...current, [rowId]: reason };
+    });
+  }
+
+  /**
+   * The row is priced by no rule any more: forget what its runs wrote, clear the
+   * note, and — while the suggestion pipeline owns the row — release its claim so
+   * the price on screen is a suggestion again, not another strategy's number.
+   */
+  function forgetStrategyRow(row) {
+    strategyWritten.delete(row.id);
+    strategyAsked.delete(row.id);
+    writeStrategyNote(row.id, '');
+    const picked = untrack(defaults);
+    if (effectiveRowPricing(row, picked) == null && !rowOwnPricing(row)?.none) {
+      releaseUnsettled([row], new Set(), priceBooks());
+      setPriceRetry((n) => n + 1);
+    }
+  }
+
+  /** The comps of one read, for a row: its exact printing, or the card as a whole. */
+  function compForPrice(prices, row) {
+    return prices[priceCheckKey(row)] || prices[String(row.cardId)] || null;
+  }
+
+  /** Does the row still hold the number a strategy run wrote it, or its emptiness? */
+  function rowHoldsStrategyPrice(row, pkn) {
+    if (pkn == null) return row.pricePkn == null;
+    return Number(row.pricePkn) === Number(pkn) && row.priceSuggested === true;
+  }
+
+  /**
+   * True when a finished run's number is gone from the row: a suggestion that
+   * raced the write, an undo, or a save that never landed. An ask with nothing
+   * written under it is still on its way, and is not asked twice.
+   */
+  function strategyWriteIsStale(row, key, signature) {
+    const wrote = strategyWritten.get(row.id);
+    if (!wrote || wrote.key !== key || wrote.signature !== signature) return false;
+    return !rowHoldsStrategyPrice(row, wrote.pkn);
+  }
+
+  async function priceStrategyRows() {
+    const picked = untrack(defaults);
+    const data = untrack(pricingData);
+    const rowsNow = untrack(list);
+    const todo = [];
+    const live = new Set();
+    for (const row of rowsNow) {
+      if (row.status !== 'active' || !row.cardId) continue;
+      live.add(row.id);
+      const key = rowStrategyKey(row, picked, data);
+      const strategy = resolveRowStrategy(row, picked, data);
+      if (!strategy) {
+        // `Suggested`, `None`, or a rule the seller deleted in the Pricer.
+        if (strategyWritten.has(row.id) || strategyAsked.has(row.id)) forgetStrategyRow(row);
+        continue;
+      }
+      if (!isStrategyPricedRow(row)) {
+        // A price the seller typed owns this row: its claims are dropped, so
+        // emptying the field asks its rule again, and no note of ours is left
+        // under a number we did not write.
+        strategyAsked.delete(row.id);
+        strategyWritten.delete(row.id);
+        writeStrategyNote(row.id, '');
+        continue;
+      }
+      const signature = facetSignature(row);
+      const ask = `${signature}~${key}`;
+      const asked = strategyAsked.get(row.id) || new Set();
+      if (asked.has(ask) && !strategyWriteIsStale(row, key, signature)) continue;
+      if (!asked.has(ask)) {
+        asked.add(ask);
+        strategyAsked.set(row.id, asked);
+      }
+      todo.push({ row, signature, key, ask, strategy });
+    }
+    // Rows that left the queue take their bookkeeping with them.
+    for (const id of [...strategyAsked.keys()]) {
+      if (!live.has(id)) {
+        strategyAsked.delete(id);
+        strategyWritten.delete(id);
+      }
+    }
+    if (!todo.length) return;
+    // A Zero-only rule reads a comp an ordinary price check does not return, so the
+    // two kinds cannot share a request. Up to 100 cards each, either way.
+    const groups = new Map();
+    for (const one of todo) {
+      const zero = strategyZeroOnly(one.strategy);
+      groups.set(zero, [...(groups.get(zero) || []), one]);
+    }
+    for (const [zeroOnly, items] of groups) {
+      for (let at = 0; at < items.length; at += PRICE_CHECK_LIMIT) {
+        const chunk = items.slice(at, at + PRICE_CHECK_LIMIT);
+        let prices = null;
+        try {
+          const answer = await fetchPriceCheck(chunk.map((one) => priceCheckItem(one.row)), await token(), {
+            game: picked.game || gameIdFromHost(),
+            zeroOnly,
+          });
+          prices = answer?.prices || null;
+        } catch (_) {
+          prices = null;
+        }
+        if (!prices) {
+          // A read that failed says nothing about these cards: un-claim the chunk,
+          // so the next change of the queue asks for it again.
+          for (const one of chunk) strategyAsked.get(one.row.id)?.delete(one.ask);
+          continue;
+        }
+        for (const one of chunk) applyStrategyPrice(one, prices, picked, data);
+      }
+    }
+  }
+
+  /**
+   * One row's outcome of a strategy read. The live row is re-read first: a scan, a
+   * re-pick or a price typed while the comps were on their way is not overwritten
+   * by what an older question found out.
+   */
+  function applyStrategyPrice(one, prices, picked, data) {
+    const current = untrack(displayRows)[one.row.id];
+    if (!current || current.status !== 'active' || !current.cardId) {
+      strategyWritten.delete(one.row.id);
+      strategyAsked.delete(one.row.id);
+      return;
+    }
+    if (facetSignature(current) !== one.signature || rowStrategyKey(current, picked, data) !== one.key) {
+      // Another rule or printing now prices the row: its own run answers for it,
+      // and an argument about the older question is not shown under the price.
+      strategyAsked.get(one.row.id)?.delete(one.ask);
+      strategyWritten.delete(one.row.id);
+      writeStrategyNote(one.row.id, '');
+      return;
+    }
+    if (!isStrategyPricedRow(current)) {
+      // A price the seller typed owns the row: their number, and no note of ours.
+      strategyAsked.get(one.row.id)?.delete(one.ask);
+      strategyWritten.delete(one.row.id);
+      writeStrategyNote(one.row.id, '');
+      return;
+    }
+    const res = evaluateStrategyPrice(current, compForPrice(prices, current), one.strategy);
+    writeStrategyNote(current.id, res.ok ? '' : res.reason);
+    const next = res.ok ? res.pricePkn : null;
+    strategyWritten.set(current.id, { signature: one.signature, key: one.key, pkn: next });
+    const unchanged = rowHoldsStrategyPrice(current, next);
+    if (unchanged) return;
+    void patchRows([current.id], { pricePkn: next, priceSuggested: res.ok }, { record: false });
+  }
+
+  /**
+   * One click to the market a row was priced from: the stored match opens
+   * directly, otherwise the redirect, otherwise a search of that market. Says so
+   * when the card has no page there at all.
+   */
+  function openRowMarket(row) {
+    const ref = marketRefForRow(row, defaults(), pricingData());
+    if (!ref) return;
+    void openCardMarketSource(row, ref.source, defaults().game || gameIdFromHost()).then((found) => {
+      if (!found) pushToast({ id: `market-${row.id}`, text: `No ${ref.market} page for this card.` });
+    });
+  }
 
   watch(() => [list(), images()], ([rowsNow, shots]) => {
     if (props.preview) return undefined;
@@ -1943,6 +2173,8 @@ function ScanDeskDesk(props) {
     priceFailures = new Map();
     priceRetryAt = new Map();
     lastSuggested = new Map();
+    strategyWritten = new Map();
+    strategyAsked = new Map();
     dispatch({ type: 'reset', items: [] });
     setBatch(null);
     await startSession();
@@ -2246,6 +2478,7 @@ function ScanDeskDesk(props) {
             problemOf={(row) => problems()[row.id] || rowProblem(row, { intent: submitIntent(), priced: rowPriced })}
             priceOnLoadOf={(row) => rowPriced(row)}
             chipOf={(row) => rowPricingChip(row, defaults(), pricingData(), pricingCtx())}
+            marketOf={(row) => marketRefForRow(row, defaults(), pricingData())}
             reasonOf={(row) => pricingReasons()[row.id] || ''}
             api={(api) => { gridApi = api; }}
             setHost={setQueueEl}
@@ -2269,6 +2502,10 @@ function ScanDeskDesk(props) {
             }}
             onPriceEmptied={restoreDefaultPrice}
             onPricingChip={(id) => setPricingFor([id])}
+            onOpenMarket={(id) => {
+              const live = untrack(displayRows)[id];
+              if (live) openRowMarket(live);
+            }}
           />
         )}
       >
@@ -2323,8 +2560,10 @@ function ScanDeskDesk(props) {
                 picked={picked().has(row().id)}
                 onTogglePick={!closed() ? () => togglePicked(row().id) : undefined}
                 pricingChip={submitIntent() === 'list' ? rowPricingChip(row(), defaults(), pricingData(), pricingCtx()) : null}
+                marketRef={submitIntent() === 'list' ? marketRefForRow(row(), defaults(), pricingData()) : null}
                 priceReason={pricingReasons()[row().id] || ''}
                 onPricingChip={() => setPricingFor([row().id])}
+                onOpenMarket={() => openRowMarket(row())}
                 image={images()[row().id]}
                 closed={closed()}
                 hidePrice={submitIntent() === 'collection'}
