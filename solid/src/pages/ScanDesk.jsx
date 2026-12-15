@@ -450,11 +450,26 @@ function ScanDeskDesk(props) {
 
   // ---------------------------------------------------------------- derived
 
+  function mergeRowPatch(base, patch) {
+    if (!patch || typeof patch !== 'object') return base;
+    const next = { ...base, ...patch };
+    if ('stackSize' in patch || 'stack' in patch || 'startPosition' in patch) {
+      const snap = { ...(base.defaultsSnapshot || {}) };
+      if (patch.stackSize != null) snap.stackSize = patch.stackSize;
+      if (patch.stack != null) snap.stack = patch.stack;
+      if (patch.startPosition != null) snap.startPosition = patch.startPosition;
+      next.defaultsSnapshot = snap;
+    }
+    return next;
+  }
+
   const displayRows = createMemo(() => {
     const merged = {};
     const waiting = pending();
     for (const [id, row] of Object.entries(rows())) {
-      merged[id] = waiting[id]?.length ? Object.assign({}, row, ...waiting[id].map((p) => p.changes)) : row;
+      merged[id] = waiting[id]?.length
+        ? waiting[id].reduce((acc, p) => mergeRowPatch(acc, p.changes), row)
+        : row;
     }
     return merged;
   });
@@ -816,6 +831,34 @@ function ScanDeskDesk(props) {
     const wanted = Math.max(1, Math.min(9999, Math.trunc(Number(stack)) || 1));
     if (!loc || size === 1) return { stack: wanted, startPosition: 1 };
     return cursorForBox(listingBox(loc), size, wanted);
+  }
+
+  async function resolveBulkBoxCursor(boxName, askedSize) {
+    const box = listingBox(String(boxName || '').trim());
+    const size = Math.max(1, Math.min(9999, Math.trunc(Number(askedSize)) || 1));
+    if (!box) return { stackSize: size, stack: 1, startPosition: 1 };
+    const local = cursorForBox(box, size, 1);
+    const sellerUid = stockUid();
+    if (props.preview || !sellerUid) {
+      return { stackSize: size, stack: local.stack, startPosition: size === 1 ? 1 : local.startPosition };
+    }
+    try {
+      const data = await fetchSellerBoxSlots(sellerUid, await getBearer(), { box, stackSize: size });
+      const stock = Array.isArray(data?.rows) ? data.rows : [];
+      const next = data?.next;
+      if (!next) {
+        return { stackSize: size, stack: local.stack, startPosition: size === 1 ? 1 : local.startPosition };
+      }
+      const wantedSize = Math.max(1, Math.trunc(Number(next.stackSize)) || size);
+      const cursor = cursorForBox(box, wantedSize, next.stack, stock);
+      return {
+        stackSize: wantedSize,
+        stack: Math.min(9999, cursor.stack),
+        startPosition: wantedSize === 1 ? 1 : cursor.startPosition,
+      };
+    } catch (_) {
+      return { stackSize: size, stack: local.stack, startPosition: size === 1 ? 1 : local.startPosition };
+    }
   }
 
   // ---------------------------------------------------------------- toasts / undo
@@ -1223,7 +1266,7 @@ function ScanDeskDesk(props) {
     for (const edit of edits) {
       const base = live[edit.itemId];
       if (!base) continue;
-      items.push({ ...base, ...edit.patch, seq: Number(base.seq || 0) + 1 });
+      items.push({ ...mergeRowPatch(base, edit.patch), seq: Number(base.seq || 0) + 1 });
     }
     if (items.length) dispatch({ type: 'items', items });
   }
@@ -2517,6 +2560,9 @@ function ScanDeskDesk(props) {
             showPricing={submitIntent() === 'list'}
             pricing={pricingData()}
             currencyCtx={pricingCtx()}
+            boxes={recentBoxNames()}
+            defaults={defaults()}
+            resolveBoxCursor={resolveBulkBoxCursor}
             onApply={applyBulkEdits}
           />
           <Show when={submitIntent() === 'list'}>

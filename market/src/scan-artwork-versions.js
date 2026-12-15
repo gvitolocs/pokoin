@@ -147,6 +147,14 @@ export function bulkEdits(rows, selectedIds, form = {}) {
     if (form[key] !== undefined && form[key] !== UNCHANGED) wanted[key] = form[key];
   }
   const wantsPricing = form.pricing !== undefined && form.pricing !== UNCHANGED;
+  const snapKeys = ['stackSize', 'stack', 'startPosition'];
+  const wantedSnap = {};
+  for (const key of snapKeys) {
+    if (form[key] !== undefined && form[key] !== UNCHANGED) {
+      const n = Math.max(1, Math.min(9999, Math.trunc(Number(form[key])) || 1));
+      wantedSnap[key] = n;
+    }
+  }
   const edits = [];
   const undo = [];
   const changedRows = [];
@@ -157,6 +165,13 @@ export function bulkEdits(rows, selectedIds, form = {}) {
     const before = {};
     for (const [key, value] of Object.entries(wanted)) {
       const current = BULK_FLAG_FIELDS.includes(key) ? Boolean(row[key]) : row[key];
+      if (current === value) continue;
+      change[key] = value;
+      before[key] = current;
+    }
+    const snap = row.defaultsSnapshot || {};
+    for (const [key, value] of Object.entries(wantedSnap)) {
+      const current = Math.max(1, Math.trunc(Number(snap[key])) || 1);
       if (current === value) continue;
       change[key] = value;
       before[key] = current;

@@ -982,6 +982,50 @@ pub fn parse_item_patch(patch: &Value) -> ApiResult<Vec<(String, Value)>> {
             json!(clean_scan_text(src.get("location").and_then(Value::as_str).unwrap_or_default(), 64)),
         ));
     }
+    if has("stackSize") || has("stack") || has("startPosition") {
+        let mut snap = Map::new();
+        let stack_size = if has("stackSize") {
+            let n = src.get("stackSize").and_then(Value::as_i64).unwrap_or(0);
+            if !(1..=9999).contains(&n) {
+                return Err(ApiError::bad_request(
+                    "stackSize must be between 1 and 9999.",
+                ));
+            }
+            snap.insert("stackSize".into(), json!(n));
+            Some(n)
+        } else {
+            None
+        };
+        if has("stack") {
+            let n = src.get("stack").and_then(Value::as_i64).unwrap_or(0);
+            if !(1..=9999).contains(&n) {
+                return Err(ApiError::bad_request("stack must be between 1 and 9999."));
+            }
+            snap.insert("stack".into(), json!(n));
+        }
+        if has("startPosition") {
+            let n = src
+                .get("startPosition")
+                .and_then(Value::as_i64)
+                .unwrap_or(0);
+            if !(1..=9999).contains(&n) {
+                return Err(ApiError::bad_request(
+                    "startPosition must be between 1 and 9999.",
+                ));
+            }
+            let clamped = match stack_size {
+                Some(1) => 1,
+                Some(sz) => n.min(sz),
+                None => n,
+            };
+            snap.insert("startPosition".into(), json!(clamped));
+        } else if stack_size == Some(1) {
+            snap.insert("startPosition".into(), json!(1));
+        }
+        if !snap.is_empty() {
+            out.push(("defaults_snapshot_patch".into(), Value::Object(snap)));
+        }
+    }
     if has("quantity") {
         let quantity = src.get("quantity").and_then(Value::as_i64).unwrap_or(0);
         if !(1..=99).contains(&quantity) {
