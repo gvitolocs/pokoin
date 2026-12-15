@@ -88,6 +88,8 @@ function attributeCommand(key, target) {
  * `context.helpOpen` / `context.modalOpen` / `context.draftActive` narrow what is live.
  * When `draftActive` and focus is the PT Quantity field, attribute keys target `draft`
  * (Enter creates, c creates & copies, Esc/Delete cancel) — candyext single-card KB.
+ * `context.gridView` moves the focus over tiles in two dimensions instead of
+ * stepping printings; every other key keeps the table's meaning.
  */
 export function shortcutFor(event, context = {}) {
   if (!event || event.defaultPrevented || event.isComposing) return null;
@@ -158,6 +160,11 @@ export function shortcutFor(event, context = {}) {
     return null;
   }
 
+  if (context.gridView) {
+    const direction = GRID_MOVE_KEYS[key];
+    if (direction) return { command: 'gridMove', direction };
+  }
+
   switch (key) {
     case 'Enter':
     case ' ':
@@ -194,6 +201,69 @@ export function shortcutFor(event, context = {}) {
   const attr = attributeCommand(k, 'row');
   if (attr) return event.repeat ? null : attr;
   return null;
+}
+
+/** Grid view: the arrow keys walk the tiles instead of stepping printings. */
+const GRID_MOVE_KEYS = {
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+};
+
+/**
+ * Which tile the arrows land on in a grid of `columns` tiles per row and
+ * `count` tiles. Left / right step one tile (a row's last tile steps onto the
+ * next row's first), up / down jump a whole row; a move past the first or the
+ * last tile, or down where a short last row has none, keeps the focused one.
+ * -1 only when there is nothing to focus.
+ */
+export function gridMove({ index, count, columns, direction } = {}) {
+  const total = Math.trunc(Number(count)) || 0;
+  if (total <= 0) return -1;
+  const cols = Math.max(1, Math.trunc(Number(columns)) || 1);
+  const at = Math.min(Math.max(0, Math.trunc(Number(index)) || 0), total - 1);
+  let step = 0;
+  if (direction === 'left') step = -1;
+  else if (direction === 'right') step = 1;
+  else if (direction === 'up') step = -cols;
+  else if (direction === 'down') step = cols;
+  const next = at + step;
+  return next < 0 || next >= total ? at : next;
+}
+
+/** localStorage key of the queue view the seller last picked. */
+export const SCAN_VIEW_KEY = 'scan:view';
+/** The views the desk offers, in the order the switch shows them. */
+export const SCAN_VIEWS = Object.freeze(['table', 'grid']);
+const DEFAULT_SCAN_VIEW = 'table';
+
+/** One of `SCAN_VIEWS`; anything else (junk, an old value, nothing) is the table. */
+export function parseScanView(raw) {
+  const value = String(raw ?? '').trim().toLowerCase();
+  return SCAN_VIEWS.includes(value) ? value : DEFAULT_SCAN_VIEW;
+}
+
+/** The view stored in `store` (localStorage-shaped). A blocked read is the table. */
+export function readScanView(store) {
+  try {
+    return parseScanView(store?.getItem?.(SCAN_VIEW_KEY));
+  } catch (_) {
+    return DEFAULT_SCAN_VIEW;
+  }
+}
+
+/**
+ * Store the view. A store that refuses (private mode, quota) is not an error:
+ * the choice simply lives for this session.
+ */
+export function writeScanView(store, view) {
+  try {
+    store?.setItem?.(SCAN_VIEW_KEY, parseScanView(view));
+    return true;
+  } catch (_) {
+    return false;
+  }
 }
 
 /** On-screen legend while Qty is focused (PT `data-testid="hotkey-legend"`). */
@@ -279,6 +349,7 @@ export const HELP_SECTIONS = [
       ['Delete', 'Remove scan (undo with ⌘Z)'],
       ['v / b · ↑ / ↓', 'Previous / next row'],
       ['← / →', 'Previous / next candidate printing'],
+      ['In grid view', 'All four arrows move tile to tile; up / down jump a row'],
       ['Alt 1–9', 'Pick candidate'],
       ['.', 'Cycle finish'],
       ['/', 'Replace printing (search)'],
