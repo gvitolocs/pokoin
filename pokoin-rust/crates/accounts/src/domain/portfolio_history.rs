@@ -13,13 +13,25 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use chrono::Datelike;
 use serde_json::{json, Map, Value as Json};
 
 use crate::domain::portfolio_segments::SEGMENTS_REVISION;
 
 pub const PRICE_BASIS: &str = "ct-last-sold";
-pub const SERIES_REVISION: i64 = 4;
+pub const SERIES_REVISION: i64 = 5;
 pub const HISTORY_DAYS: i64 = 400;
+/// Multi-year horizon (~20 years) for users who backdate historical holdings.
+/// Days older than [`HISTORY_DAYS`] use Wealthfolio-style sparse keyframes
+/// (weekly 1–3y, monthly 3y+, plus exact acquisition dates) so 15+ years stays
+/// fast to compute and well inside Firestore's document size limit.
+pub const MAX_HISTORY_DAYS: i64 = 7305;
+/// Threshold (days before today) where sparse history steps from weekly to monthly.
+pub const WEEKLY_WINDOW_DAYS: i64 = 1095;
+/// Consecutive sales strictly further apart than this (e.g. yearly historical
+/// benchmarks) interpolate log-linearly between the bracketing quotes; frequent
+/// daily sales (`<= 14` days) carry forward the exact last sold median.
+pub const SPARSE_INTERPOLATE_GAP_DAYS: i64 = 14;
 /// A stored series is reused for this long. Past days are frozen anyway, so a
 /// recompute only re-prices today.
 pub const FRESH_MS: i64 = 15 * 60 * 1000;
@@ -46,6 +58,7 @@ pub const SOLD_BY_BLUEPRINT_SQL: &str = "\
 pub const HOLDINGS_SQL: &str = "\
   select a.card_id::text as card_id, a.blueprint_id, a.condition, a.language, a.reverse, a.first_edition, a.graded, \
          a.quantity, a.created_at::text as since, \
+         a.created_at::text as edited_at, \
          'pokemon' as game, \
          coalesce(e.official_id, '') as set_code, \
          coalesce(v.product_type, 'card') as product_type, \
@@ -59,6 +72,7 @@ pub const HOLDINGS_SQL: &str = "\
   select l.card_id::text as card_id, coalesce(v.blueprint_id::text, '') as blueprint_id, l.condition, l.language, \
          l.reverse, l.first_edition, l.graded, \
          l.quantity_available as quantity, l.created_at::text as since, \
+         greatest(l.updated_at, l.created_at)::text as edited_at, \
          coalesce(nullif(l.marketplace_game, ''), 'pokemon') as game, \
          coalesce(e.official_id, '') as set_code, \
          coalesce(v.product_type, 'card') as product_type, \
@@ -524,6 +538,54 @@ pub fn price_as_of(entries: Option<&Vec<PricePoint>>, day: &str) -> Option<Price
     hit
 }
 
+/// Valuation quote on `day` for the portfolio curve: exact last-sold median for
+/// frequent daily prints (`<= 14` days apart) and after the latest sale, with
+/// log-linear interpolation across sparse historical gaps (`> 14` days) so
+/// multi-year benchmarks draw a smooth curve instead of annual staircases.
+pub fn smooth_price_as_of(entries: Option<&Vec<PricePoint>>, day: &str) -> Option<PricePoint> {
+    let entries = entries?;
+    if entries.is_empty() || day.is_empty() {
+        return None;
+    }
+    let mut lo = 0usize;
+    let mut hi = entries.len() as i64 - 1;
+    let mut hit_idx: Option<usize> = None;
+    while lo as i64 <= hi {
+        let mid = ((lo as i64 + hi) >> 1) as usize;
+        if entries[mid].day.as_str() <= day {
+            hit_idx = Some(mid);
+            lo = mid + 1;
+        } else {
+            hi = mid as i64 - 1;
+        }
+    }
+    let idx = hit_idx?;
+    let prev = &entries[idx];
+    if prev.day.as_str() == day || idx + 1 >= entries.len() {
+        return Some(prev.clone());
+    }
+    let next = &entries[idx + 1];
+    if prev.pkn > 0.0 && next.pkn > 0.0 {
+        if let (Some(prev_d), Some(cur_d), Some(next_d)) = (
+            parse_day_key(&prev.day),
+            parse_day_key(day),
+            parse_day_key(&next.day),
+        ) {
+            let span = (next_d - prev_d).num_days();
+            let elapsed = (cur_d - prev_d).num_days();
+            if span > SPARSE_INTERPOLATE_GAP_DAYS && elapsed > 0 && elapsed < span {
+                let t = elapsed as f64 / span as f64;
+                let pkn = round2(prev.pkn * (next.pkn / prev.pkn).powf(t));
+                return Some(PricePoint {
+                    day: day.to_string(),
+                    pkn,
+                });
+            }
+        }
+    }
+    Some(prev.clone())
+}
+
 /// `lastSoldFor(row, book, day)` — `{pkn, day}` or nothing.
 pub fn last_sold_for(
     row: &Json,
@@ -600,7 +662,7 @@ pub fn value_holdings_on(
             continue;
         }
         held += holding.qty;
-        let Some(hit) = price_as_of(book.get(&holding.key), day) else {
+        let Some(hit) = smooth_price_as_of(book.get(&holding.key), day) else {
             continue;
         };
         priced += holding.qty;
@@ -632,11 +694,11 @@ pub fn basket_move(
             continue;
         }
         let entries = book.get(&holding.key);
-        let Some(was) = price_as_of(entries, prev_day) else {
+        let Some(was) = smooth_price_as_of(entries, prev_day) else {
             continue;
         };
         before += holding.qty as f64 * was.pkn;
-        let now = price_as_of(entries, day)
+        let now = smooth_price_as_of(entries, day)
             .map(|point| point.pkn)
             .unwrap_or(was.pkn);
         after += holding.qty as f64 * now;
@@ -1028,6 +1090,174 @@ pub fn frozen_card_days(doc: Option<&Json>, today_key: &str) -> BTreeMap<String,
     frozen
 }
 
+/// Earliest past holding `since` day that requires unfreezing stored days:
+/// either a backdated holding was created or edited after `stored.updatedAt`,
+/// or a holding starts earlier than the stored series' first card day.
+/// Days strictly before this cutoff stay frozen so previously sold stock is
+/// never erased.
+pub fn backdate_unfreeze_day(
+    rows: &[Json],
+    stored: Option<&Json>,
+    today_key: &str,
+) -> Option<String> {
+    let stored = stored?;
+    if today_key.is_empty() {
+        return None;
+    }
+    let stored_updated_ms = coerce_date_millis(stored.get("updatedAt"));
+    let earliest_stored_card_day = stored
+        .get("days")
+        .and_then(Json::as_array)
+        .and_then(|days| {
+            days.iter()
+                .filter_map(compact_day)
+                .filter(|day| !day.get("cardsValuePkn").map(Json::is_null).unwrap_or(true))
+                .filter_map(|day| day.get("date").and_then(Json::as_str).map(String::from))
+                .min()
+        });
+
+    let mut cutoff: Option<String> = None;
+    for row in rows {
+        if field_i64(row, "quantity") <= 0 {
+            continue;
+        }
+        let since = day_of(
+            row.get("since")
+                .or_else(|| row.get("created_at"))
+                .or_else(|| row.get("createdAt")),
+        );
+        if since.is_empty() || since.as_str() >= today_key {
+            continue;
+        }
+        let edited_after_store = match (
+            coerce_date_millis(row.get("edited_at").or_else(|| row.get("updated_at"))),
+            stored_updated_ms,
+        ) {
+            (Some(edited), Some(updated)) => edited > updated,
+            _ => false,
+        };
+        let earlier_than_stored = earliest_stored_card_day
+            .as_deref()
+            .map(|first| since.as_str() < first)
+            .unwrap_or(false);
+        if edited_after_store || earlier_than_stored {
+            cutoff = Some(match cutoff {
+                Some(existing) if existing.as_str() <= since.as_str() => existing,
+                _ => since,
+            });
+        }
+    }
+    cutoff
+}
+
+/// Drop frozen days on or after `cutoff` so a backdated addition or edit
+/// recomputes from its acquisition date forward while earlier history stays frozen.
+pub fn unfreeze_from(frozen: &mut BTreeMap<String, Json>, cutoff: Option<&str>) {
+    if let Some(cutoff) = cutoff {
+        if !cutoff.is_empty() {
+            frozen.retain(|date, _| date.as_str() < cutoff);
+        }
+    }
+}
+
+/// Wealthfolio-style multi-resolution keyframe timeline from `start` through
+/// `today_key`:
+/// - Within the most recent [`HISTORY_DAYS`] days: every calendar day (daily).
+/// - Between [`HISTORY_DAYS`] and [`WEEKLY_WINDOW_DAYS`] days ago: Mondays plus
+///   every holding `since` date, wallet event date, and frozen date.
+/// - Earlier than [`WEEKLY_WINDOW_DAYS`] days ago (up to [`MAX_HISTORY_DAYS`]):
+///   1st of each month plus every holding `since` date, wallet event date, and
+///   frozen date.
+fn series_keyframe_dates(
+    start: &str,
+    today_key: &str,
+    holdings: &[Holding],
+    wallet_days: &[(String, f64)],
+    frozen: &BTreeMap<String, Json>,
+) -> Vec<String> {
+    let (Some(start_d), Some(today_d)) = (parse_day_key(start), parse_day_key(today_key)) else {
+        return Vec::new();
+    };
+    if start_d > today_d {
+        return Vec::new();
+    }
+    let daily_floor = today_d - chrono::Duration::days(HISTORY_DAYS - 1);
+    let weekly_floor = today_d - chrono::Duration::days(WEEKLY_WINDOW_DAYS - 1);
+
+    let mut dates: BTreeSet<chrono::NaiveDate> = BTreeSet::new();
+    dates.insert(start_d);
+    dates.insert(today_d);
+
+    for holding in holdings {
+        if let Some(d) = parse_day_key(&holding.since) {
+            if d >= start_d && d <= today_d {
+                dates.insert(d);
+            }
+        }
+    }
+    for (day, _) in wallet_days {
+        if let Some(d) = parse_day_key(day) {
+            if d >= start_d && d <= today_d {
+                dates.insert(d);
+            }
+        }
+    }
+    for day in frozen.keys() {
+        if let Some(d) = parse_day_key(day) {
+            if d >= start_d && d <= today_d {
+                dates.insert(d);
+            }
+        }
+    }
+
+    // Monthly keyframes strictly before weekly_floor
+    let monthly_end = weekly_floor.min(today_d);
+    if start_d < monthly_end {
+        let mut y = start_d.year();
+        let mut m = start_d.month();
+        while let Some(first) = chrono::NaiveDate::from_ymd_opt(y, m, 1) {
+            if first >= monthly_end {
+                break;
+            }
+            if first >= start_d {
+                dates.insert(first);
+            }
+            if m == 12 {
+                y += 1;
+                m = 1;
+            } else {
+                m += 1;
+            }
+        }
+    }
+
+    // Weekly (Monday) keyframes between weekly_floor and daily_floor
+    let weekly_start = start_d.max(weekly_floor);
+    let weekly_end = daily_floor.min(today_d);
+    if weekly_start < weekly_end {
+        let mut d = weekly_start;
+        while d < weekly_end && d.weekday() != chrono::Weekday::Mon {
+            d += chrono::Duration::days(1);
+        }
+        while d < weekly_end {
+            dates.insert(d);
+            d += chrono::Duration::days(7);
+        }
+    }
+
+    // Daily points from daily_floor through today_d
+    let mut d = start_d.max(daily_floor);
+    while d <= today_d {
+        dates.insert(d);
+        d += chrono::Duration::days(1);
+    }
+
+    dates
+        .into_iter()
+        .map(|d| d.format("%Y-%m-%d").to_string())
+        .collect()
+}
+
 /// `buildDailySeries({wallet, holdings, book, frozen, today})`.
 pub fn build_daily_series(
     wallet: &[Json],
@@ -1069,20 +1299,20 @@ pub fn build_daily_series(
         return Vec::new();
     };
 
-    let floor = add_utc_days(today_key, -(HISTORY_DAYS - 1));
+    let floor = add_utc_days(today_key, -(MAX_HISTORY_DAYS - 1));
     let start = if !floor.is_empty() && start.as_str() < floor.as_str() {
         floor
     } else {
         start
     };
 
-    let mut points: Vec<Json> = Vec::new();
+    let keyframes = series_keyframe_dates(&start, today_key, holdings, &wallet_days, frozen);
+    let mut points: Vec<Json> = Vec::with_capacity(keyframes.len());
     let mut currency = 0.0;
     let mut next = 0usize;
-    let mut date = start.clone();
-    let mut guard = 0i64;
-    while !date.is_empty() && date.as_str() <= today_key && guard <= HISTORY_DAYS {
-        guard += 1;
+    let mut prev_date: Option<String> = None;
+
+    for date in keyframes {
         while next < wallet_days.len() && wallet_days[next].0.as_str() <= date.as_str() {
             currency = wallet_days[next].1;
             next += 1;
@@ -1100,12 +1330,14 @@ pub fn build_daily_series(
         };
         let mut cards = cards;
         if let Some(cards) = cards.as_mut() {
-            if !frozen.contains_key(&date) && date.as_str() > start.as_str() {
-                if let Some(object) = cards.as_object_mut() {
-                    let moved = basket_move(holdings, book, &date, &add_utc_days(&date, -1))
-                        .map(num)
-                        .unwrap_or(Json::Null);
-                    object.insert("cardsMove".into(), moved);
+            if !frozen.contains_key(&date) {
+                if let Some(prev) = prev_date.as_deref() {
+                    if let Some(object) = cards.as_object_mut() {
+                        let moved = basket_move(holdings, book, &date, prev)
+                            .map(num)
+                            .unwrap_or(Json::Null);
+                        object.insert("cardsMove".into(), moved);
+                    }
                 }
             }
         }
@@ -1120,11 +1352,7 @@ pub fn build_daily_series(
         if let Some(day) = compact_day(&Json::Object(row)) {
             points.push(day);
         }
-        let next_date = add_utc_days(&date, 1);
-        if next_date == date {
-            break;
-        }
-        date = next_date;
+        prev_date = Some(date);
     }
     points
 }
@@ -2397,5 +2625,119 @@ mod tests {
                 "pokemon:era:vintage": [20, 2, 2]
             })
         );
+    }
+
+    #[test]
+    fn smooth_price_as_of_interpolates_sparse_historical_gaps() {
+        let entries = vec![
+            PricePoint {
+                day: "2020-01-01".into(),
+                pkn: 100.0,
+            },
+            PricePoint {
+                day: "2021-01-01".into(),
+                pkn: 400.0,
+            },
+        ];
+        // Midpoint of a 366-day gap: geometric mean sqrt(100 * 400) = 200.
+        let mid = smooth_price_as_of(Some(&entries), "2020-07-02").unwrap();
+        assert!(
+            (mid.pkn - 200.0).abs() < 1.0,
+            "expected ~200, got {}",
+            mid.pkn
+        );
+        // Exact endpoints and post-last-sale stay exact.
+        assert_eq!(
+            smooth_price_as_of(Some(&entries), "2020-01-01")
+                .unwrap()
+                .pkn,
+            100.0
+        );
+        assert_eq!(
+            smooth_price_as_of(Some(&entries), "2021-01-01")
+                .unwrap()
+                .pkn,
+            400.0
+        );
+        assert_eq!(
+            smooth_price_as_of(Some(&entries), "2022-01-01")
+                .unwrap()
+                .pkn,
+            400.0
+        );
+    }
+
+    #[test]
+    fn multi_year_series_uses_sparse_keyframes_and_daily_recent_tail() {
+        let holdings = vec![
+            Holding {
+                key: "1|NM|EN|0|0|0".into(),
+                qty: 1,
+                since: "2013-02-06".into(),
+            },
+            Holding {
+                key: "2|NM|EN|0|0|0".into(),
+                qty: 1,
+                since: "2026-11-06".into(),
+            },
+        ];
+        let book = book(&[
+            (
+                "1|NM|EN|0|0|0",
+                &[("2013-02-06", 100.0), ("2026-12-01", 1000.0)],
+            ),
+            ("2|NM|EN|0|0|0", &[("2026-11-06", 50.0)]),
+        ]);
+        let days = build_daily_series(&[], &holdings, &book, &BTreeMap::new(), "2026-12-15");
+        assert_eq!(days.first().unwrap()["date"], json!("2013-02-06"));
+        assert_eq!(days.last().unwrap()["date"], json!("2026-12-15"));
+        // 14 years fits in ~600 keyframes instead of 5,000+ dense daily rows.
+        assert!(
+            days.len() < 750,
+            "expected compact keyframes, got {}",
+            days.len()
+        );
+        assert!(
+            days.len() > 450,
+            "expected full daily recent tail + keyframes, got {}",
+            days.len()
+        );
+        // Acquisition date keyframe is preserved and smooth interpolation grows steadily.
+        assert!(days.iter().any(|d| d["date"] == json!("2026-11-06")));
+        let mid_2019 = days
+            .iter()
+            .find(|d| d["date"] == json!("2019-07-01"))
+            .unwrap();
+        let val = mid_2019["cardsValuePkn"].as_f64().unwrap();
+        assert!(
+            val > 200.0 && val < 500.0,
+            "expected smooth growth by 2019, got {val}"
+        );
+    }
+
+    #[test]
+    fn backdate_unfreeze_day_recomputes_only_from_newly_backdated_holding() {
+        let stored = json!({
+            "priceBasis": PRICE_BASIS,
+            "seriesRevision": SERIES_REVISION,
+            "updatedAt": "2026-12-15T09:00:00.000Z",
+            "days": [
+                { "date": "2026-10-01", "cardsValuePkn": 100, "cardsPriced": 1, "cardsHeld": 1 },
+                { "date": "2026-11-01", "cardsValuePkn": 100, "cardsPriced": 1, "cardsHeld": 1 }
+            ]
+        });
+        let rows = vec![
+            // Older listing untouched before stored.updatedAt -> stays frozen.
+            json!({ "quantity": 1, "since": "2026-10-01", "edited_at": "2026-10-01T10:00:00Z" }),
+            // Newly added item backdated to 2026-10-15 -> unfreezes from 2026-10-15 onward.
+            json!({ "quantity": 1, "since": "2026-10-15", "edited_at": "2026-12-15T10:00:00Z" }),
+        ];
+        let cutoff = backdate_unfreeze_day(&rows, Some(&stored), "2026-12-15");
+        assert_eq!(cutoff.as_deref(), Some("2026-10-15"));
+
+        let mut frozen = frozen_card_days(Some(&stored), "2026-12-15");
+        unfreeze_from(&mut frozen, cutoff.as_deref());
+        assert!(frozen.contains_key("2026-10-01"));
+        assert!(!frozen.contains_key("2026-11-01"));
     }
 }

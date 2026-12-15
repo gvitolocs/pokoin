@@ -804,11 +804,60 @@ fn ct_listing(row: &Value) -> Value {
     }
     v
 }
+/// Earliest allowed acquisition date (`1995-01-01T00:00:00Z`, before Pokémon TCG's 1996 debut).
+const MIN_ACQUIRED_AT_MS: i64 = 788_918_400_000;
+/// One-day forward tolerance so sellers east of UTC can pick their local "today".
+const ACQUIRED_AT_FUTURE_GRACE_MS: i64 = 86_400_000;
+
+/// Parse an optional user-supplied `acquiredAt` (`YYYY-MM-DD` or RFC3339) into
+/// a UTC RFC3339 timestamp for `marketplace_user_listings.created_at`.
+/// Returns `Ok(None)` when absent or blank, `Err(400)` when malformed, before
+/// 1995-01-01, or in the future.
+#[allow(clippy::result_large_err)]
+fn parse_acquired_at(body: &Value, now_ms: i64) -> Result<Option<String>, ApiError> {
+    let Some(raw_value) = body.get("acquiredAt") else {
+        return Ok(None);
+    };
+    if raw_value.is_null() {
+        return Ok(None);
+    }
+    let Some(raw) = raw_value.as_str() else {
+        return Err(ApiError::bad_request(
+            "Enter a valid acquisition date between 1995-01-01 and today.",
+        ));
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let dt = if trimmed.len() == 10 {
+        chrono::NaiveDate::parse_from_str(trimmed, "%Y-%m-%d")
+            .ok()
+            .and_then(|d| d.and_hms_opt(12, 0, 0))
+            .map(|naive| naive.and_utc())
+    } else {
+        chrono::DateTime::parse_from_rfc3339(trimmed)
+            .ok()
+            .map(|parsed| parsed.with_timezone(&chrono::Utc))
+    }
+    .ok_or_else(|| {
+        ApiError::bad_request("Enter a valid acquisition date between 1995-01-01 and today.")
+    })?;
+    let ms = dt.timestamp_millis();
+    if ms < MIN_ACQUIRED_AT_MS || ms > now_ms + ACQUIRED_AT_FUTURE_GRACE_MS {
+        return Err(ApiError::bad_request(
+            "Enter a valid acquisition date between 1995-01-01 and today.",
+        ));
+    }
+    Ok(Some(dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)))
+}
+
 fn create_values(
     body: &Value,
     uid: &str,
     game: &str,
     meta: &Value,
+    now_ms: i64,
 ) -> Result<Vec<Value>, ApiError> {
     let card = live::field(body, "cardId", 80);
     let country = live::first(body, &["sellerCountry", "shipFromCountry"], 40).to_uppercase();
@@ -885,10 +934,13 @@ fn create_values(
         txt("location", 64, ""),
         json!(body["altered"] == true),
         json!(game),
-        txt("status",20,"active"),
+        txt("status", 20, "active"),
+        parse_acquired_at(body, now_ms)?
+            .map(Value::String)
+            .unwrap_or(Value::Null),
     ])
 }
-const CREATE_SQL:&str="insert into public.marketplace_user_listings (card_id, seller_uid, seller_name, seller_country, seller_reputation_label, condition, language, price_pkn, quantity_available, signed, reverse, first_edition, foil_state, variant_state, sealed, graded, grading_company, grade, certification_id, shipping_available, reserve_available, nft_available, seller_comment, source, source_listing_id, card_name, card_image_url, set_name, collector_number, location, altered, marketplace_game, status) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33) returning *";
+const CREATE_SQL: &str = "insert into public.marketplace_user_listings (card_id, seller_uid, seller_name, seller_country, seller_reputation_label, condition, language, price_pkn, quantity_available, signed, reverse, first_edition, foil_state, variant_state, sealed, graded, grading_company, grade, certification_id, shipping_available, reserve_available, nft_available, seller_comment, source, source_listing_id, card_name, card_image_url, set_name, collector_number, location, altered, marketplace_game, status, created_at) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,coalesce(nullif($34,'')::timestamptz,now())) returning *";
 fn valid_inventory_price(price:f64,status:&str)->bool { price.is_finite() && price >= 0.0 && (price > 0.0 || status == "paused") }
 
 pub(crate) async fn create_listing(
@@ -1002,7 +1054,7 @@ pub(crate) async fn prepare_listing(
     let game =
         pokoin_api_common::game::normalize_game(if g.is_empty() { requested_game } else { &g });
     let game = listing_game(state, &card, &game, &live::field(body, "cardName", 240)).await?;
-    let values = create_values(body, &claims.uid, &game, &meta)?;
+    let values = create_values(body, &claims.uid, &game, &meta, state.now_ms())?;
     Ok(Prepared::Insert(ListingDraft {
         values,
         game,
@@ -1223,7 +1275,13 @@ pub(crate) async fn set_location(
     Ok((row, queued))
 }
 
-fn update_values(id: &str, uid: &str, body: &Value) -> Result<(Vec<String>, Vec<Value>), ApiError> {
+#[allow(clippy::result_large_err)]
+fn update_values(
+    id: &str,
+    uid: &str,
+    body: &Value,
+    now_ms: i64,
+) -> Result<(Vec<String>, Vec<Value>), ApiError> {
     let mut sets = vec!["updated_at = now()".into()];
     let mut values = vec![json!(id)];
     let mut push = |column: &str, v: Value| {
@@ -1243,7 +1301,7 @@ fn update_values(id: &str, uid: &str, body: &Value) -> Result<(Vec<String>, Vec<
     }
     if body.get("pricePkn").is_some() {
         let p = live::number(&body["pricePkn"]);
-        if !p.is_finite() || p <= 0.0 {
+        if !valid_inventory_price(p, &status) {
             return Err(ApiError::bad_request("Enter a valid PKN price."));
         }
         push("price_pkn", json!(p));
@@ -1307,6 +1365,11 @@ fn update_values(id: &str, uid: &str, body: &Value) -> Result<(Vec<String>, Vec<
                 push(col, json!(s));
             }
         }
+    }
+    drop(push);
+    if let Some(acquired_iso) = parse_acquired_at(body, now_ms)? {
+        values.push(Value::String(acquired_iso));
+        sets.push(format!("created_at = ${}::timestamptz", values.len()));
     }
     if status.is_empty()
         && body.get("quantityAvailable").is_some()
@@ -1385,7 +1448,7 @@ pub(crate) async fn update_listing_guarded(
     if existing["seller_uid"] != claims.uid {
         return Err(ApiError::not_found("Listing not found for this seller."));
     }
-    let (sets, values) = update_values(id, &claims.uid, body)?;
+    let (sets, values) = update_values(id, &claims.uid, body, state.now_ms())?;
     if live::reserve_row(&existing) || live::reserve_body(body) {
         require_reserve(state, claims).await?;
     }
@@ -2378,38 +2441,60 @@ mod parity_tests {
     }
     #[test]
     fn update_plan_has_node_defaults_and_zero_quantity_pause() {
-        let(sets,values)=update_values("id","u1",&json!({"quantityAvailable":"0","condition":"","language":null,"shippingAvailable":"false","cardName":"","source":"","signed":1})).unwrap();
+        let now_ms = 1_800_000_000_000;
+        let (sets, values) = update_values(
+            "id",
+            "u1",
+            &json!({"quantityAvailable":"0","condition":"","language":null,"shippingAvailable":"false","cardName":"","source":"","signed":1}),
+            now_ms,
+        )
+        .unwrap();
         assert!(sets.contains(&"status = 'paused'".into()));
         assert!(!sets.iter().any(|s| s.starts_with("card_name")));
         assert!(values.contains(&json!("NM")));
         assert!(values.contains(&json!("EN")));
         assert!(values.contains(&json!("pokoin_user_listing")));
-        assert!(update_values("id", "u1", &json!({"quantityAvailable":100})).is_err());
-        assert!(update_values("id", "u1", &json!({"pricePkn":"oops"})).is_err());
+        assert!(update_values("id", "u1", &json!({"quantityAvailable":100}), now_ms).is_err());
+        assert!(update_values("id", "u1", &json!({"pricePkn":"oops"}), now_ms).is_err());
         assert_eq!(
-            update_values("id", "u1", &json!({})).unwrap().0,
+            update_values("id", "u1", &json!({}), now_ms).unwrap().0,
             vec!["updated_at = now()"]
         );
     }
     #[test]
     fn create_plan_retains_optional_grading_metadata_and_catalog_fallback() {
-        let v=create_values(&json!({"cardId":"22","sellerCountry":"de","pricePkn":"200","quantityAvailable":"1","gradingCompany":"PSA","grade":"10","certificationId":"abc"}),"u1","pokemon",&json!({"name":"Espurr","image_url":"image","expansion_name":"Set","expansion_number":"1/99"})).unwrap();
-        assert_eq!(v.len(), 33);
-        assert_eq!(v[32],"active");
+        let now_ms = 1_800_000_000_000;
+        let v = create_values(
+            &json!({"cardId":"22","sellerCountry":"de","pricePkn":"200","quantityAvailable":"1","gradingCompany":"PSA","grade":"10","certificationId":"abc"}),
+            "u1",
+            "pokemon",
+            &json!({"name":"Espurr","image_url":"image","expansion_name":"Set","expansion_number":"1/99"}),
+            now_ms,
+        )
+        .unwrap();
+        assert_eq!(v.len(), 34);
+        assert_eq!(v[32], "active");
+        assert!(v[33].is_null());
         assert_eq!(v[3], "DE");
         assert_eq!(v[16], "PSA");
         assert_eq!(v[17], "10");
         assert_eq!(v[18], "abc");
         assert_eq!(v[25], "Espurr");
         assert_eq!(v[28], "1/99");
-        assert!(
-            create_values(&json!({"sellerCountry":"EU"}), "u1", "pokemon", &json!({})).is_err()
-        );
+        assert!(create_values(
+            &json!({"sellerCountry":"EU"}),
+            "u1",
+            "pokemon",
+            &json!({}),
+            now_ms
+        )
+        .is_err());
         assert!(create_values(
             &json!({"sellerCountry":"Germany"}),
             "u1",
             "pokemon",
-            &json!({})
+            &json!({}),
+            now_ms
         )
         .is_err());
     }
@@ -2508,5 +2593,63 @@ mod listing_game_tests {
         }
         // No catalog knows the id: a lagging catalog must not block the listing.
         assert_eq!(pick_listing_game("pokemon", Some(false), &[], "999999", "New card").unwrap(), "pokemon");
+    }
+
+    #[test]
+    fn parse_acquired_at_accepts_past_dates_and_rejects_invalid_or_future() {
+        let now_ms = chrono::DateTime::parse_from_rfc3339("2026-12-15T10:00:00Z")
+            .unwrap()
+            .timestamp_millis();
+        assert_eq!(parse_acquired_at(&json!({}), now_ms).unwrap(), None);
+        assert_eq!(
+            parse_acquired_at(&json!({"acquiredAt": ""}), now_ms).unwrap(),
+            None
+        );
+        assert_eq!(
+            parse_acquired_at(&json!({"acquiredAt": "2013-02-06"}), now_ms).unwrap(),
+            Some("2013-02-06T12:00:00Z".to_string())
+        );
+        assert_eq!(
+            parse_acquired_at(&json!({"acquiredAt": "2026-12-15T09:00:00Z"}), now_ms).unwrap(),
+            Some("2026-12-15T09:00:00Z".to_string())
+        );
+        // Reject pre-1995, future, malformed, and non-string values.
+        for bad in [
+            json!({"acquiredAt": "1990-01-01"}),
+            json!({"acquiredAt": "2027-02-01"}),
+            json!({"acquiredAt": "not-a-date"}),
+            json!({"acquiredAt": 20200101}),
+        ] {
+            assert_eq!(
+                parse_acquired_at(&bad, now_ms).unwrap_err().status.as_u16(),
+                400
+            );
+        }
+    }
+
+    #[test]
+    fn update_values_supports_backdated_acquired_at_and_paused_zero_price() {
+        let now_ms = chrono::DateTime::parse_from_rfc3339("2026-12-15T10:00:00Z")
+            .unwrap()
+            .timestamp_millis();
+        let (sets, values) = update_values(
+            "00000000-0000-0000-0000-000000000001",
+            "seller-1",
+            &json!({"status": "paused", "pricePkn": 0, "acquiredAt": "2018-05-04"}),
+            now_ms,
+        )
+        .unwrap();
+        assert!(sets
+            .iter()
+            .any(|s| s.starts_with("created_at = $") && s.ends_with("::timestamptz")));
+        assert!(values.contains(&json!("2018-05-04T12:00:00Z")));
+        // Active listing still refuses price 0.
+        assert!(update_values(
+            "00000000-0000-0000-0000-000000000001",
+            "seller-1",
+            &json!({"status": "active", "pricePkn": 0}),
+            now_ms,
+        )
+        .is_err());
     }
 }

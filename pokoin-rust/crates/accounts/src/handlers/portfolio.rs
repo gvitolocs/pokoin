@@ -18,10 +18,11 @@ use crate::domain::portfolio_catalog::{
     catalog_select_sql, is_undefined_table, listing_join_sql, react_image_urls, urls_join_sql,
 };
 use crate::domain::portfolio_history::{
-    add_utc_days, build_daily_series_with_segments, clean_days, field_i64, frozen_card_days,
-    frozen_segment_days, holding_slices, sold_price_book, stored_is_current, stored_is_fresh,
-    top_movers, utc_day_key_ms, wallet_series, Holding, Mover, PricePoint, CARDS_BY_BLUEPRINT_SQL,
-    HISTORY_DAYS, HOLDINGS_SQL, PRICE_BASIS, SERIES_REVISION, SOLD_BY_BLUEPRINT_SQL,
+    add_utc_days, backdate_unfreeze_day, build_daily_series_with_segments, clean_days, field_i64,
+    frozen_card_days, frozen_segment_days, holding_slices, sold_price_book, stored_is_current,
+    stored_is_fresh, top_movers, unfreeze_from, utc_day_key_ms, wallet_series, Holding, Mover,
+    PricePoint, CARDS_BY_BLUEPRINT_SQL, HISTORY_DAYS, HOLDINGS_SQL, PRICE_BASIS, SERIES_REVISION,
+    SOLD_BY_BLUEPRINT_SQL,
 };
 use crate::domain::portfolio_segments::{
     apply_catalog_rows, fit_segments_budget, game_of, merge_segment_labels, segment_defs,
@@ -40,13 +41,14 @@ const BALANCES: &str = "balances";
 const LEDGER_PAGE: i64 = 200;
 
 /// What the market read model answers with: the held slices, their sold price
-/// book, the same rows grouped per dashboard segment, and the set names those
-/// segments are labelled by.
+/// book, the same rows grouped per dashboard segment, the set names those
+/// segments are labelled by, and the raw held rows for backdate unfreeze detection.
 type CardBook = (
     Vec<Holding>,
     HashMap<String, Vec<PricePoint>>,
     BTreeMap<String, Vec<Holding>>,
     BTreeMap<String, String>,
+    Vec<Json>,
 );
 
 /// The most games one seller's collection prices out of their own databases.
@@ -740,12 +742,8 @@ async fn read_card_book(
     sold.append(&mut other_sold);
     let segments = segment_holdings(&held);
     let labels = set_labels(&held);
-    Some((
-        holding_slices(&held),
-        sold_price_book(&sold),
-        segments,
-        labels,
-    ))
+    let slices = holding_slices(&held);
+    Some((slices, sold_price_book(&sold), segments, labels, held))
 }
 
 /// The stored series read, or `None` when there is nothing saved yet.
@@ -802,9 +800,13 @@ async fn read_balance(firestore: &Firestore, uid: &str) -> f64 {
 }
 
 /// `GET /api/marketplace-portfolio-history`.
+///
+/// `?refresh=1` bypasses the 15-minute freshness window and recomputes right
+/// away (used after a seller adds or backdates a collection item).
 pub async fn marketplace_portfolio_history(
     State(state): State<DomainState>,
     method: axum::http::Method,
+    Query(query): Query<HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Response {
     if method != axum::http::Method::GET {
@@ -815,13 +817,19 @@ pub async fn marketplace_portfolio_history(
         );
         return response;
     }
-    match portfolio_history_inner(&state, &headers).await {
+    let force_refresh = matches!(query.get("refresh").map(String::as_str), Some("1" | "true"));
+    match portfolio_history_inner(&state, &headers, force_refresh).await {
         Ok(response) => response,
         Err(error) => history_error(error),
     }
 }
 
-async fn portfolio_history_inner(state: &DomainState, headers: &HeaderMap) -> Result<Response> {
+#[allow(clippy::result_large_err)]
+async fn portfolio_history_inner(
+    state: &DomainState,
+    headers: &HeaderMap,
+    force_refresh: bool,
+) -> Result<Response> {
     let claims = require_claims(state, headers).await?;
     let uid = claims.uid.clone();
     let firestore = state.firestore()?;
@@ -830,7 +838,12 @@ async fn portfolio_history_inner(state: &DomainState, headers: &HeaderMap) -> Re
     let stored = read_stored(&firestore, &uid)
         .await
         .map_err(|error| *error)?;
-    match history_plan(stored.as_ref(), now_ms) {
+    let plan = if force_refresh {
+        Plan::ComputeNow
+    } else {
+        history_plan(stored.as_ref(), now_ms)
+    };
+    match plan {
         Plan::ServeFresh => Ok(history_body(
             stored_days(stored.as_ref()),
             stored_labels(stored.as_ref()).as_ref(),
@@ -923,15 +936,18 @@ async fn recompute_series(
             None
         }
     };
-    let Some((holdings, book, held_segments, own_labels)) = card_book else {
+    let Some((holdings, book, held_segments, own_labels, held_rows)) = card_book else {
         return Ok(None);
     };
 
     let movements = read_ledger(&firestore, uid).await;
     let balance = read_balance(&firestore, uid).await;
     let wallet = wallet_series(&movements, balance, &today_key);
-    let frozen = frozen_card_days(stored, &today_key);
-    let frozen_segments = frozen_segment_days(stored, &today_key);
+    let mut frozen = frozen_card_days(stored, &today_key);
+    let mut frozen_segments = frozen_segment_days(stored, &today_key);
+    let unfreeze_cutoff = backdate_unfreeze_day(&held_rows, stored, &today_key);
+    unfreeze_from(&mut frozen, unfreeze_cutoff.as_deref());
+    unfreeze_from(&mut frozen_segments, unfreeze_cutoff.as_deref());
     let days = build_daily_series_with_segments(
         &wallet,
         &holdings,
@@ -1218,7 +1234,7 @@ async fn portfolio_movers_inner(
     // The movers rank Pokémon printings, which no segment grouping changes. They
     // are a Pokémon leaderboard: another game's database is never asked here, so
     // a slow or broken Riftbound server cannot hold up this endpoint.
-    let Some((holdings, book, _, _)) =
+    let Some((holdings, book, _, _, _)) =
         read_card_book(state, &db, &claims.uid, GameScope::PokemonOnly).await
     else {
         return no_movers();

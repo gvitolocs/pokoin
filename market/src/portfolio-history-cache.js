@@ -16,6 +16,8 @@ const chains = new Map();
 // Bumped by a sign-out so an in-flight reply does not re-persist a copy the
 // user asked to forget.
 const epochs = new Map();
+// Users whose holdings were just backdated/edited so the next fetch asks the API to recompute now.
+const dirtyRefresh = new Set();
 
 const STORAGE_PREFIX = 'pokoin.portfolioHistory.v1';
 /** A copy older than this is not worth painting. */
@@ -219,10 +221,28 @@ export function clearPortfolioHistory(uid) {
   }
 }
 
+/** Mark one user's cached history dirty after a backdated add/edit so the next read forces a server recompute. */
+export function markPortfolioHistoryDirty(uid) {
+  const key = keyFor(uid);
+  if (!key) return;
+  dirtyRefresh.add(key);
+  clearPortfolioHistory(key);
+}
+
+/** True once if any user in this session just requested a forced portfolio refresh. */
+export function consumePortfolioHistoryRefresh(uid = '') {
+  const key = keyFor(uid);
+  if (key) return dirtyRefresh.delete(key);
+  if (!dirtyRefresh.size) return false;
+  dirtyRefresh.clear();
+  return true;
+}
+
 export function resetPortfolioHistoryCacheForTests() {
   for (const id of [...chains.keys()]) cancelFollowUp(id);
   entries.clear();
   inflight.clear();
   listeners.clear();
   epochs.clear();
+  dirtyRefresh.clear();
 }

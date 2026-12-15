@@ -436,3 +436,16 @@ test('preview history keeps only actual observations in the last 30 UTC days', (
   assert.deepEqual(previewHistoryMonth(rows.slice(0, 1), TODAY), []);
   assert.deepEqual(previewHistoryMonth(rows.slice(1, 2), TODAY), rows.slice(1, 2));
 });
+
+test('multi-year history unlocks 5Y preset and renders clean year-only x-axis ticks', () => {
+  const longSeries = [
+    { date: '2013-02-06', currencyPkn: 0, cardsKnown: true, cardsValuePkn: 7350, cardsPriced: 1, cardsHeld: 1 },
+    { date: '2026-12-15', currencyPkn: 0, cardsKnown: true, cardsValuePkn: 17498405, cardsPriced: 70, cardsHeld: 70 },
+  ];
+  const presets = availableHistoryPresets(longSeries, new Date('2026-12-15T12:00:00Z')).map((p) => p.id);
+  assert.deepEqual(presets, ['1M', '3M', '6M', '1Y', '2Y', '5Y', 'MAX']);
+  const timeline = historyTimeline(longSeries, new Date('2026-12-15T12:00:00Z'));
+  const ticks = historyDateTicks(timeline, 7);
+  assert.ok(ticks.length >= 3 && ticks.length <= 7, `expected 3..7 multi-year ticks, got ${ticks.length}`);
+  assert.ok(ticks.every((t) => /^\d{4}$/.test(t.label)), `expected bare year labels, got ${ticks.map((t) => t.label).join(',')}`);
+});

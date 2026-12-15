@@ -20,6 +20,8 @@ import {
   shouldAskBoxName,
 } from '@market/box-name.js';
 import { groupPriceNote, leftGroupLine, listingPricingGroup } from '@market/pricing-group-note.js';
+import { utcDayKey } from '@market/portfolio-history.js';
+import { markPortfolioHistoryDirty } from '@market/portfolio-history-cache.js';
 import {
   CUSTOM_PRICING,
   drawerChipSplit,
@@ -170,6 +172,9 @@ export default function ListingForm(props) {
   const [foil, setFoil] = createSignal(blank.foil);
   const [chips, setChips] = createSignal(blank.chips);
   const [comment, setComment] = createSignal(blank.comment);
+  const [acquiredAt, setAcquiredAt] = createSignal('');
+  const [collectionOnly, setCollectionOnly] = createSignal(false);
+  const todayIso = () => utcDayKey();
   const [box, setBox] = createSignal('');
   /** The "New box …?" question about a location name that ends in a number. */
   const [boxAsk, setBoxAsk] = createSignal(null);
@@ -503,6 +508,13 @@ export default function ListingForm(props) {
       editing?.id ? listingFormFromOffer(editing, row) : blankListingForm(row),
       fresh.photos,
     ));
+    const rawCreated = String(editing?.createdAt || editing?.created_at || '');
+    setAcquiredAt(editing?.id && /^\d{4}-\d{2}-\d{2}/.test(rawCreated) ? rawCreated.slice(0, 10) : '');
+    setCollectionOnly(Boolean(
+      editing?.id
+      && String(editing?.status || '').toLowerCase() === 'paused'
+      && !(Number(editing?.pricePkn ?? editing?.price_pkn) > 0),
+    ));
     priceManual = Boolean(editing?.id);
     if (editing?.id) formEl?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   });
@@ -723,7 +735,7 @@ export default function ListingForm(props) {
   function editDraft() {
     const amount = amountPkn();
     const quantity = Number.parseInt(qty(), 10);
-    const problem = listingAskProblem(amount, quantity);
+    const problem = listingAskProblem(amount, quantity, { collectionOnly: collectionOnly() });
     if (problem) {
       setError(problem);
       return null;
@@ -745,6 +757,8 @@ export default function ListingForm(props) {
       grade: grade(),
       cert: cert(),
       location: locationValue(),
+      acquiredAt: acquiredAt(),
+      collectionOnly: collectionOnly(),
       // An edit only moves the box slot when the server said where it is.
       sendLocation: stockReady() && ownLocation() !== null,
       // A chosen rule prices the listing itself, so no price goes with its PATCH.
@@ -822,7 +836,7 @@ export default function ListingForm(props) {
     if (editing && !edit) return;
     const amount = amountPkn();
     const quantity = Number.parseInt(qty(), 10);
-    const problem = listingAskProblem(amount, quantity);
+    const problem = listingAskProblem(amount, quantity, { collectionOnly: collectionOnly() });
     if (problem) {
       setError(problem);
       return;
@@ -852,11 +866,11 @@ export default function ListingForm(props) {
           sellerUid: uid(),
           sellerName: sellerName(),
           sellerCountry: shipFromCountry(),
-          pricePkn: amount,
+          pricePkn: collectionOnly() ? 0 : amount,
           quantityAvailable: quantity,
           condition: condition(),
           language: language(),
-          status: 'active',
+          status: collectionOnly() ? 'paused' : 'active',
           reverse: foil() === 'reverse',
           firstEdition: flags.firstEd,
           graded: flags.graded,
@@ -880,6 +894,8 @@ export default function ListingForm(props) {
           grade: grade(),
           cert: cert(),
           location: locationValue(),
+          acquiredAt: acquiredAt(),
+          collectionOnly: collectionOnly(),
           cardName: row.name,
           cardImageUrl: row.heroImageUrl || row.imageUrl || '',
           setName: props.identity.set,
@@ -928,9 +944,15 @@ export default function ListingForm(props) {
         setDone(`Listing updated. ${leftGroupLine(saved)}`);
         setPriceGroup(null);
       } else {
-        setDone(editing ? 'Listing updated.' : 'Listing created.');
+        setDone(editing ? 'Listing updated.' : (collectionOnly() ? 'Added to your collection (not for sale).' : 'Listing created.'));
       }
-      if (!editing) setQty('1');
+      if (acquiredAt() || collectionOnly()) {
+        markPortfolioHistoryDirty(uid());
+      }
+      if (!editing) {
+        setQty('1');
+        setAcquiredAt('');
+      }
       setStockVersion((n) => n + 1);
       let listingRow = outcome.row;
       if (listingRow?.id && photos().length) {
@@ -1361,6 +1383,26 @@ export default function ListingForm(props) {
               <span class="sell-slot">{locationValue().slice(box().length)}</span>
             </Show>
           </div>
+          <div class="sell-drawer-block sell-acquired">
+            <label class="sell-field acquired-pick">
+              <span class="sell-drawer-label">Owned since · graph history</span>
+              <input
+                type="date"
+                min="1995-01-01"
+                max={todayIso()}
+                value={acquiredAt()}
+                onInput={(event) => setAcquiredAt(event.currentTarget.value)}
+              />
+            </label>
+            <label class="sell-field collection-only-toggle">
+              <input
+                type="checkbox"
+                checked={collectionOnly()}
+                onChange={(event) => setCollectionOnly(event.currentTarget.checked)}
+              />
+              <span>Collection only (not for sale)</span>
+            </label>
+          </div>
           <div class="sell-drawer-block sell-photos-block">
             <span class="sell-drawer-label">Photos</span>
             {photosRow()}
@@ -1597,6 +1639,24 @@ export default function ListingForm(props) {
         <label class="sell-field comment comment-inline">
           Seller comment
           <input value={comment()} onInput={(event) => setComment(event.currentTarget.value)} />
+        </label>
+        <label class="sell-field acquired-pick">
+          Owned since
+          <input
+            type="date"
+            min="1995-01-01"
+            max={todayIso()}
+            value={acquiredAt()}
+            onInput={(event) => setAcquiredAt(event.currentTarget.value)}
+          />
+        </label>
+        <label class="sell-field collection-only-toggle">
+          <input
+            type="checkbox"
+            checked={collectionOnly()}
+            onChange={(event) => setCollectionOnly(event.currentTarget.checked)}
+          />
+          <span>Collection only (not for sale)</span>
         </label>
       </div>
       {gradedRow()}

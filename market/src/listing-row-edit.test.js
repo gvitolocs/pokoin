@@ -615,4 +615,40 @@ test('the ask check is the sentence both sell forms show', () => {
   assert.equal(listingAskProblem(10, 0), 'Enter a valid price and quantity.');
   assert.equal(listingAskProblem(10, LISTING_MAX_COPIES + 1), 'Enter a valid price and quantity.');
   assert.equal(listingAskProblem(10, ''), 'Enter a valid price and quantity.');
+  assert.equal(listingAskProblem(0, 1, { collectionOnly: true }), '', 'collection-only items allow price 0');
+});
+
+test('collection-only and backdated acquiredAt flow cleanly through create and edit bodies', () => {
+  const created = listingCreateBody({
+    cardId: '211072',
+    sellerCountry: 'DK',
+    condition: 'NM',
+    language: 'EN',
+    amount: 0,
+    quantity: '1',
+    flags: { sealed: true, shipping: true },
+    targets: { pokoin: true, cardtrader: true },
+    collectionOnly: true,
+    acquiredAt: '2013-02-06',
+  });
+  assert.equal(created.status, 'paused');
+  assert.equal(created.pricePkn, 0);
+  assert.equal(created.shippingAvailable, false);
+  assert.equal(created.targets.cardtrader, false);
+  assert.equal(created.acquiredAt, '2013-02-06');
+
+  const edited = editListingBody({
+    condition: 'NM',
+    language: 'EN',
+    quantity: 1,
+    foil: 'standard',
+    flags: { sealed: true, shipping: true },
+    amount: 0,
+    collectionOnly: true,
+    acquiredAt: '2018-05-04',
+  }, { status: 'active', pricePkn: 500 });
+  assert.equal(edited.status, 'paused');
+  assert.equal(edited.pricePkn, 0);
+  assert.equal(edited.shippingAvailable, false);
+  assert.equal(edited.acquiredAt, '2018-05-04');
 });
