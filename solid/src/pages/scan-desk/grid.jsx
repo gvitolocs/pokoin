@@ -212,7 +212,7 @@ export function QueueGrid(props) {
             onPriceEmptied={props.onPriceEmptied}
             onPricingChip={() => props.onPricingChip(row().id)}
             onOpenMarket={() => props.onOpenMarket?.(row().id)}
-            onOpenMarketSource={(source) => props.onOpenMarketSource?.(row().id, source)}
+            onOpenMarketSource={props.onOpenMarketSource ? (source) => props.onOpenMarketSource(row().id, source) : undefined}
           />
         )}
       </For>

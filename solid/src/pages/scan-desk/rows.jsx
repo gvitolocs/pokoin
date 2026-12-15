@@ -235,10 +235,18 @@ export function recognitionState(row, { problem = '', hidePrice = false } = {}) 
  * The queue row's art: the catalog thumbnail with the hover zoom, plus the photo
  * the phone took while the printing is still in question. Draggable into chat.
  */
+function scanCardHref(row) {
+  const id = String(row?.cardId || '').trim();
+  if (!id) return '';
+  const path = `/marketplace/en/cards/${encodeURIComponent(id)}`;
+  return publicGamePath(path, game().id) || path;
+}
+
 export function CardThumb(props) {
   const row = () => props.row;
   const thumbArt = createMemo(() => thumbFor(row().cardId, row().cardName, row().imageUrl));
   const zoomSrc = () => thumbArt().hero || thumbArt().thumb;
+  const cardHref = () => scanCardHref(row());
   const showShot = () => !props.closed
     && (row().recognitionState === 'ambiguous' || row().recognitionState === 'unmatched');
   return (
@@ -252,7 +260,7 @@ export function CardThumb(props) {
           id: r.cardId,
           name: r.cardName,
           imageUrl: r.imageUrl || zoomSrc() || thumbArt().thumb,
-          canonicalPath: r.cardId ? (publicGamePath(`/marketplace/en/cards/${r.cardId}`, game().id) || `/marketplace/en/cards/${r.cardId}`) : '',
+          canonicalPath: scanCardHref(r),
         }));
       }}
     >
@@ -260,9 +268,30 @@ export function CardThumb(props) {
         <img class="scan-shot" src={props.image} alt="Scanned card" />
       </Show>
       <Show when={thumbArt().thumb} fallback={<span class="art-empty" />}>
-        <ThumbZoom src={zoomSrc()} full={Boolean(thumbArt().hero)} alt={row().cardName || ''}>
-          <img src={thumbArt().thumb} alt="" loading="lazy" />
-        </ThumbZoom>
+        <Show
+          when={cardHref()}
+          fallback={(
+            <ThumbZoom src={zoomSrc()} full={Boolean(thumbArt().hero)} alt={row().cardName || ''}>
+              <img src={thumbArt().thumb} alt="" loading="lazy" />
+            </ThumbZoom>
+          )}
+        >
+          {(href) => (
+            <a
+              class="c-art-link"
+              href={href()}
+              target="_blank"
+              rel="noopener noreferrer"
+              tabindex={-1}
+              title={`Open ${row().cardName || 'card'} page`}
+              onClick={(event) => event.stopPropagation()}
+            >
+              <ThumbZoom src={zoomSrc()} full={Boolean(thumbArt().hero)} alt={row().cardName || ''}>
+                <img src={thumbArt().thumb} alt={row().cardName || ''} loading="lazy" />
+              </ThumbZoom>
+            </a>
+          )}
+        </Show>
       </Show>
     </span>
   );
@@ -296,21 +325,22 @@ export function CardIdentity(props) {
         fallback={(
           <span class="c-card-head">
             <Show
-              when={row().cardId && props.onOpenMarketSource}
+              when={scanCardHref(row())}
               fallback={<strong>{cardTitle()}</strong>}
             >
-              <button
-                type="button"
-                class="c-card-jump"
-                tabindex={-1}
-                title="Open card market page in a new tab"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  props.onOpenMarketSource?.();
-                }}
-              >
-                {cardTitle()}
-              </button>
+              {(href) => (
+                <a
+                  class="c-card-jump"
+                  href={href()}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  tabindex={-1}
+                  title={`Open ${cardTitle()} page`}
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  {cardTitle()}
+                </a>
+              )}
             </Show>
             <Show when={row().cardId && props.onOpenMarketSource}>
               <span class="c-card-jumps" aria-label="Open on marketplace">
