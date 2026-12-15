@@ -101,7 +101,7 @@ export function createStrategyEditor(options = {}) {
   const basisHint = () => {
     const { source, basis } = draft();
     if (source === 'cardmarket') return 'From Cardmarket’s public price guide, refreshed daily. Prices are what buyers pay on Cardmarket, before its fees.';
-    if (source === 'cardmarketoffers') return 'Asking prices we scanned on Cardmarket ourselves, kept for 7 days. A professional offer is a shop or powerseller, a private one an individual seller. Only the cards the scan has walked have a number.';
+    if (source === 'cardmarketoffers') return 'Asking prices we scanned on Cardmarket ourselves, kept for 7 days. A professional offer is a shop or powerseller, a private one an individual seller. Scanned offers can be several days old. Cards without a recent scan get no price.';
     if (source === 'tcgplayer') return 'TCGplayer prices are in US dollars. Pokoin converts them at the European Central Bank’s rate of the day.';
     if (source === 'pokoin' && basis === 'sold') return 'Sales on Pokoin in the last 90 days.';
     return '';
@@ -311,6 +311,7 @@ export default function StrategyEditor(props) {
             {(group) => (
               <div class="pricer-basis-group">
                 <Show when={group.label}><p class="pricer-basis-group-label">{group.label}</p></Show>
+                <Show when={group.note}><p class="pricer-basis-group-note">{group.note}</p></Show>
                 <div class="pricer-bases">
                   <For each={group.entries}>
                     {(entry) => (

@@ -535,16 +535,66 @@ pub fn plan_row(row: &Value, comp: Option<&Value>, strategy: &Value) -> PlanOutc
     PlanOutcome::Change { current, comp_pkn, target, activate }
 }
 
+/// Which of the comp's `sourceStatus` keys carries the freshness of a rule's
+/// start point (`price_sources.rs` `attach`). A CardTrader offer rule and a
+/// Pokoin ask rule read the comp's own columns, so they have no key.
+fn source_status_key(source: &str, basis: &str) -> Option<&'static str> {
+    match (source, basis) {
+        ("cardmarket", _) => Some("cardmarket"),
+        ("cardmarketoffers", _) => Some("cardmarketoffers"),
+        ("tcgplayer", _) => Some("tcgplayer"),
+        ("cardtrader", "sold") => Some("cardtraderSold"),
+        ("pokoin", "sold") => Some("pokoinSold"),
+        _ => None,
+    }
+}
+
+/// `available | empty | unavailable | unconfigured` for the rule's start point,
+/// or `None` when the comp carries no status for it.
+fn source_status(comp: Option<&Value>, source: &str, basis: &str) -> Option<&str> {
+    let key = source_status_key(source, basis)?;
+    comp?.get("sourceStatus")?.get(key)?.as_str()
+}
+
+/// The market a source reads, in the words a seller reads it: both Cardmarket
+/// sources are Cardmarket, so a note about a card that got no price names the
+/// market, not the setting behind it (web: `pricer.js` `priceMarketName`).
+fn source_market(source: &str) -> &'static str {
+    match source {
+        "pokoin" => "Pokoin",
+        "cardmarket" | "cardmarketoffers" => "Cardmarket",
+        "tcgplayer" => "TCGplayer",
+        _ => "CardTrader",
+    }
+}
+
+/// Why a rule found no number, in the seller's words: `reason` is what the
+/// desk shows under the row's price, so it names the market, not the field.
+fn no_number_reason(source: &str, zero_only: bool, status: Option<&str>) -> Option<String> {
+    if zero_only {
+        return Some("no Zero offer for this card".into());
+    }
+    let status = status?;
+    let market = source_market(source);
+    Some(match status {
+        "unavailable" => format!("{market} data is not available right now"),
+        "unconfigured" => format!("{market} is not set up"),
+        _ => format!("{market} has no price for this card"),
+    })
+}
+
 /// Why the plan did what it did with one row, for the apply answer: the rule
 /// (`source`, `basis`, `zeroOnly`, `matchKey`), the market number it started
 /// from with the count of offers behind it (`referencePkn`, `offers`), what it
-/// turned that into (`finalPkn`), and `reason` when it found no number. Every
-/// number is PKN — the storage unit, never the money a seller reads or types.
+/// turned that into (`finalPkn`), how current the source was for this card
+/// (`sourceStatus`), and `reason` when it found no number. Every number is
+/// PKN — the storage unit, never the money a seller reads or types.
 pub fn plan_explain(comp: Option<&Value>, strategy: &Value) -> Value {
     let (source, basis) = source_and_basis(strategy);
     let zero_only = zero_only(strategy);
     let key = effective_match(strategy).key();
     let reference = strategy_comp(comp.unwrap_or(&Value::Null), strategy);
+    let status = source_status(comp, source, basis);
     let offers = (source == "cardtrader" && basis == "offers")
         .then(|| {
             comp.and_then(|comp| comp.get(if zero_only { "ctMatchZero" } else { "ctMatch" }))
@@ -566,7 +616,8 @@ pub fn plan_explain(comp: Option<&Value>, strategy: &Value) -> Value {
         "rounding": strategy.get("rounding").and_then(Value::as_str).unwrap_or("none"),
         "minPkn": f64_field(strategy, &["minPkn"]).unwrap_or(0.0),
         "finalPkn": evaluate_strategy_target(reference, strategy),
-        "reason": (reference.is_none() && zero_only).then(|| "no Zero offer for this card"),
+        "sourceStatus": status,
+        "reason": reference.is_none().then(|| no_number_reason(source, zero_only, status)).flatten(),
     })
 }
 
@@ -934,6 +985,53 @@ mod tests {
         );
         let none = plan_explain(Some(&json!({"ctMatch": comp["ctMatch"].clone()})), &strategy(true));
         assert_eq!((none["referencePkn"].clone(), none["reason"].clone()), (Value::Null, json!("no Zero offer for this card")));
+    }
+
+    #[test]
+    fn a_cardmarket_rule_says_why_the_card_got_no_price() {
+        let row = json!({ "status": "active", "pricePkn": 90 });
+        let rule = json!({
+            "source": "cardmarket", "basis": "trend", "action": "undercut", "amountPct": 5,
+            "rounding": "integer", "minPkn": 1,
+            "match": {"condition": true, "language": true, "finish": true, "firstEdition": true},
+        });
+        // The same card, three answers from the guide, none of them a number:
+        // no price, and a reason that says which of the three it was
+        // (`price_sources.rs` `attach` states the status; the web mirrors the
+        // words in `pricing.js` `noPriceReason`).
+        for (status, words) in [
+            ("unavailable", "data is not available right now"),
+            ("unconfigured", "is not set up"),
+            ("empty", "has no price for this card"),
+        ] {
+            let comp = json!({
+                "pokoinCheapestPkn": 70, "soldMedianPkn": 60,
+                "sources": { "cardmarket": {} },
+                "sourceStatus": { "cardmarket": status },
+            });
+            assert_eq!(plan_row(&row, Some(&comp), &rule), PlanOutcome::NoComp, "{status}");
+            let said = plan_explain(Some(&comp), &rule);
+            assert_eq!(said["sourceStatus"], json!(status));
+            assert_eq!(said["finalPkn"], Value::Null);
+            assert_eq!(said["reason"], json!(format!("Cardmarket {words}")), "{status}");
+        }
+        // The offers we scan are Cardmarket as well: the seller reads the
+        // market, not the setting behind it.
+        let scanned = json!({"source": "cardmarketoffers", "basis": "pro", "match": {"condition": true, "language": true, "finish": true, "firstEdition": true}});
+        let comp = json!({ "sources": { "cardmarketoffers": {} }, "sourceStatus": { "cardmarketoffers": "unavailable" } });
+        assert_eq!(plan_explain(Some(&comp), &scanned)["reason"], json!("Cardmarket data is not available right now"));
+        // A number ends the argument: the reason is absent, and the plan prices.
+        let priced = json!({
+            "sources": { "cardmarket": { "trend": { "F": { "pkn": 100, "eur": 1.9 } } } },
+            "sourceStatus": { "cardmarket": "available" },
+        });
+        let said = plan_explain(Some(&priced), &rule);
+        assert_eq!((said["referencePkn"].clone(), said["finalPkn"].clone(), said["reason"].clone()), (json!(100.0), json!(95.0), Value::Null));
+        assert_eq!(plan_row(&row, Some(&priced), &rule), PlanOutcome::Change { current: 90.0, comp_pkn: 100.0, target: 95.0, activate: false });
+        // An answer from before the statuses: no number, and no invented reason.
+        let old = json!({ "pokoinCheapestPkn": 70, "sources": { "cardmarket": {} } });
+        assert_eq!(plan_explain(Some(&old), &rule)["reason"], Value::Null);
+        assert_eq!(plan_row(&row, Some(&old), &rule), PlanOutcome::NoComp);
     }
 
     #[test]

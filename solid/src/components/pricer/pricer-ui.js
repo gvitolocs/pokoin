@@ -447,11 +447,21 @@ export function editorSource(source) {
   return source === 'cardmarketoffers' ? 'cardmarket' : source;
 }
 
+/**
+ * The editor's "Start from" bases, grouped by the data they come from:
+ * Cardmarket's two feeds stay separate groups, every other source is one
+ * unlabelled group. `note` says how current that group's numbers are.
+ */
 export function editorBasisGroups(source) {
-  const sources = editorSource(source) === 'cardmarket'
-    ? [['Price guide', 'cardmarket'], ['Seller offers we scan', 'cardmarketoffers']]
-    : [['', source]];
-  return sources.map(([label, id]) => ({ label, entries: pricerBases(id).map((entry) => ({ ...entry, source: id })) }));
+  if (editorSource(source) !== 'cardmarket') return [{ label: '', note: '', entries: pricerBases(source).map((entry) => ({ ...entry, source })) }];
+  return [
+    { label: 'Price guide', note: '', entries: pricerBases('cardmarket').map((entry) => ({ ...entry, source: 'cardmarket' })) },
+    {
+      label: 'Seller offers we scan',
+      note: 'Scanned offers can be several days old. Cards without a recent scan get no price.',
+      entries: pricerBases('cardmarketoffers').map((entry) => ({ ...entry, source: 'cardmarketoffers' })),
+    },
+  ];
 }
 
 export function withEditorBasis(draft, entry) {

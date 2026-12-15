@@ -4768,6 +4768,13 @@ html.is-pointer-dragging body {
   font-weight: 700;
 }
 
+/* How current a basis group's numbers are; sits under the group's heading. */
+.pricer-basis-group-note {
+  margin: 0 0 7px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .pricer-bases {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
