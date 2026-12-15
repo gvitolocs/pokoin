@@ -48,10 +48,11 @@ test('the movers window follows the chart preset', () => {
   assert.equal(moverDaysForPreset('1M'), 30);
   assert.equal(moverDaysForPreset('3M'), 91);
   assert.equal(moverDaysForPreset('6M'), 182);
+  assert.equal(moverDaysForPreset('5Y'), 1826);
   assert.equal(moverDaysForPreset('MAX'), 'max');
   assert.equal(moverDaysForPreset('max'), 'max');
   // An unknown or missing preset falls back to the month the chart opens on.
-  assert.equal(moverDaysForPreset('5Y'), 30);
+  assert.equal(moverDaysForPreset('99Y'), 30);
   assert.equal(moverDaysForPreset(), 30);
 });
 
