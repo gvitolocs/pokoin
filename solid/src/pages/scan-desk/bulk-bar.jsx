@@ -107,6 +107,8 @@ export function BulkEditBar(props) {
   let flagsMenu;
   const set = (key, value) => setForm((current) => ({ ...current, [key]: value }));
   const idle = () => props.busy === true;
+  const noPick = () => props.picked.size === 0;
+  const disabled = () => idle() || noPick();
   const plan = createMemo(() => bulkEdits(props.rows, props.picked, form()));
   const changedCards = () => plan().changedRows.reduce((sum, row) => sum + (Number(row.quantity) || 0), 0);
   const pricingList = createMemo(() => pricingOptions(props.pricing, {}, props.currencyCtx));
@@ -123,6 +125,7 @@ export function BulkEditBar(props) {
   const fieldText = (key) => (form()[key] === UNCHANGED ? '' : String(form()[key] ?? ''));
   const applyTitle = () => {
     if (idle()) return 'This change is still on its way';
+    if (noPick()) return 'Select at least one card first';
     if (changedCards()) return 'Change the selected cards in one step — one undo brings the old values back';
     return form().condition === UNCHANGED
       && form().language === UNCHANGED
@@ -156,31 +159,36 @@ export function BulkEditBar(props) {
     return undefined;
   });
 
+  createEffect(noPick, (empty) => {
+    if (empty) setFlagsOpen(false);
+    return undefined;
+  });
+
   return (
     <>
       <BulkChoice
-        label="Condition"
-        firstLabel="Unchanged"
+        label="Cond"
+        firstLabel="Keep"
         mixed={mixed('condition')}
-        disabled={idle()}
+        disabled={disabled()}
         value={fieldText('condition')}
         options={CONDITIONS.map((code) => ({ value: code, label: code }))}
         onChange={(next) => set('condition', next ? next : UNCHANGED)}
       />
       <BulkChoice
-        label="Language"
-        firstLabel="Unchanged"
+        label="Lang"
+        firstLabel="Keep"
         mixed={mixed('language')}
-        disabled={idle()}
+        disabled={disabled()}
         value={fieldText('language')}
         options={LANGUAGES.map((code) => ({ value: code, label: code }))}
         onChange={(next) => set('language', next ? next : UNCHANGED)}
       />
       <BulkChoice
         label="Finish"
-        firstLabel="Unchanged"
+        firstLabel="Keep"
         mixed={mixed('foilState')}
-        disabled={idle()}
+        disabled={disabled()}
         value={fieldText('foilState')}
         options={FINISHES}
         onChange={(next) => set('foilState', next ? next : UNCHANGED)}
@@ -191,7 +199,7 @@ export function BulkEditBar(props) {
           class="btn ghost"
           aria-haspopup="dialog"
           aria-expanded={String(flagsOpen())}
-          disabled={idle()}
+          disabled={disabled()}
           title={flagsHeld() ? `${flagsHeld()} flag${flagsHeld() === 1 ? '' : 's'} set` : 'Set a flag on the selected cards'}
           onClick={() => setFlagsOpen((open) => !open)}
         >
@@ -209,7 +217,7 @@ export function BulkEditBar(props) {
                   <TriStateFlag
                     label={FIELD_LABEL[field]}
                     value={form()[field]}
-                    disabled={idle()}
+                    disabled={disabled()}
                     onChange={(next) => set(field, next)}
                   />
                 </div>
@@ -220,15 +228,15 @@ export function BulkEditBar(props) {
         </Show>
       </div>
       <label class="sd-field scan-bulk-field scan-bulk-location">
-        <span>Location</span>
+        <span>Loc</span>
         <input
           value={fieldText('location')}
           aria-label="Box for the selected cards"
           title="One box for all of them — each card still gets its own slot inside it. Empty leaves it as it is."
           maxlength={64}
           autocomplete="off"
-          disabled={idle()}
-          placeholder="Unchanged"
+          disabled={disabled()}
+          placeholder="Keep"
           onInput={(event) => {
             const next = event.currentTarget.value;
             set('location', next.trim() ? next : UNCHANGED);
@@ -239,15 +247,15 @@ export function BulkEditBar(props) {
         />
       </label>
       <Show when={props.showPricing}>
-        <label class="sd-field scan-bulk-field">
+        <label class="sd-field scan-bulk-field scan-bulk-pricing">
           <span>Pricing</span>
           <select
             value={choiceOfRowPricing(form().pricing)}
             aria-label="Pricing for the selected cards"
-            disabled={idle()}
+            disabled={disabled()}
             onChange={(event) => set('pricing', rowPricingOfChoice(event.currentTarget.value))}
           >
-            <option value={PRICING_UNCHANGED}>Unchanged</option>
+            <option value={PRICING_UNCHANGED}>Keep</option>
             <Show when={pricingList().groups.length}>
               <optgroup label="Add to a group">
                 <For each={pricingList().groups}>{(option) => <option value={option.value}>{option.label}</option>}</For>
@@ -265,11 +273,11 @@ export function BulkEditBar(props) {
       <button
         type="button"
         class="btn scan-bulk-apply"
-        disabled={!changedCards() || idle()}
+        disabled={!changedCards() || disabled()}
         title={applyTitle()}
         onClick={apply}
       >
-        {idle() ? 'Applying…' : `Apply to ${changedCards()} ${changedCards() === 1 ? 'card' : 'cards'}`}
+        {idle() ? 'Applying…' : `Apply (${changedCards()})`}
       </button>
     </>
   );
