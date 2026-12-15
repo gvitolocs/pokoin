@@ -3,7 +3,8 @@
 //! same rules for the web; keep the two in step (docs/PRICING.md, "Pricer").
 //!
 //! - A **strategy** (`users/{uid}.pricingStrategies`) is a named rule for how
-//!   to price: a market number (`source`, `basis`, `feeExclusive`), an
+//!   to price: a market number (`source`, `basis`, `feeExclusive`, and on
+//!   CardTrader offers the `zeroOnly` CardTrader Zero restriction), an
 //!   `action` (match, undercut, premium by `amountPct` % and `amountPkn`),
 //!   `rounding`, a floor (`minPkn`) and `activatePaused`. Names are unique per
 //!   seller, ignoring case. Strategies have no scope any more: the seller
@@ -194,6 +195,9 @@ pub fn sanitize_strategy(input: &Value, existing: Option<&Value>, others: &[Valu
     out.insert("name".into(), json!(name));
     out.insert("source".into(), json!(source));
     out.insert("basis".into(), json!(basis));
+    // CardTrader Zero sellers only: the setting exists on a CardTrader
+    // "current offers" strategy, and reads as false anywhere else.
+    out.insert("zeroOnly".into(), json!(source == "cardtrader" && basis == "offers" && input.get("zeroOnly") == Some(&Value::Bool(true))));
     out.insert("match".into(), match_json(toggles));
     // Fee-exclusive unless the seller asks for the CardTrader ask itself.
     out.insert("feeExclusive".into(), json!(input.get("feeExclusive") != Some(&Value::Bool(false))));
@@ -264,6 +268,15 @@ fn source_and_basis(strategy: &Value) -> (&'static str, &'static str) {
     let raw = word(strategy, "source", 20);
     let source = SOURCES.iter().copied().find(|known| *known == raw).unwrap_or("cardtrader");
     (source, basis_for(source, &word(strategy, "basis", 20)))
+}
+
+/// Does this strategy price only from CardTrader Zero sellers? Only a
+/// CardTrader "current offers" strategy has the setting: on any other rule a
+/// stored `true` reads as off, so nothing else ever asks for the `ctMatchZero`
+/// map (`strategy_comp`).
+pub fn zero_only(strategy: &Value) -> bool {
+    let (source, basis) = source_and_basis(strategy);
+    source == "cardtrader" && basis == "offers" && strategy.get("zeroOnly") == Some(&Value::Bool(true))
 }
 
 /// A strategy as stored before groups, read back: the rule is kept, its
@@ -398,7 +411,9 @@ pub fn match_summary(m: Match) -> String {
 /// price-check comp's fee-exclusive number, or the CardTrader ask when the
 /// strategy is not fee-exclusive (an answer without the ask: the net either
 /// way). CardTrader offers come from the comp's `ctMatch` entry of the
-/// strategy's toggles (no entry: no such offer); an answer from before
+/// strategy's toggles (no entry: no such offer), or — on a `zeroOnly` strategy
+/// — from the same key of `ctMatchZero`, the offers that ship through CardTrader
+/// Zero (no entry: no price, never the general offer). An answer from before
 /// `ctMatch` only knows the exact copy and the cheapest one. Pokoin offers:
 /// the cheapest Pokoin ask, else CardTrader's sold median. Every other
 /// number comes from the comp's `sources[source][basis]` entry under the key
@@ -434,6 +449,15 @@ pub fn strategy_comp(comp: &Value, strategy: &Value) -> Option<f64> {
         _ => return from_sources().flatten(),
     }
     let m = strategy_match(strategy);
+    if zero_only(strategy) {
+        // A zero-only strategy reads the `ctMatchZero` map and nothing else: no
+        // entry (or no map at all) means no Zero offer, so no price.
+        return comp
+            .get("ctMatchZero")
+            .and_then(Value::as_object)
+            .and_then(|map| map.get(&m.key()))
+            .and_then(|entry| choose(entry.get("pkn"), entry.get("grossPkn")));
+    }
     if let Some(map) = comp.get("ctMatch").and_then(Value::as_object) {
         return map.get(&m.key()).and_then(|entry| choose(entry.get("pkn"), entry.get("grossPkn")));
     }
@@ -509,6 +533,41 @@ pub fn plan_row(row: &Value, comp: Option<&Value>, strategy: &Value) -> PlanOutc
         return PlanOutcome::Unchanged;
     }
     PlanOutcome::Change { current, comp_pkn, target, activate }
+}
+
+/// Why the plan did what it did with one row, for the apply answer: the rule
+/// (`source`, `basis`, `zeroOnly`, `matchKey`), the market number it started
+/// from with the count of offers behind it (`referencePkn`, `offers`), what it
+/// turned that into (`finalPkn`), and `reason` when it found no number. Every
+/// number is PKN — the storage unit, never the money a seller reads or types.
+pub fn plan_explain(comp: Option<&Value>, strategy: &Value) -> Value {
+    let (source, basis) = source_and_basis(strategy);
+    let zero_only = zero_only(strategy);
+    let key = effective_match(strategy).key();
+    let reference = strategy_comp(comp.unwrap_or(&Value::Null), strategy);
+    let offers = (source == "cardtrader" && basis == "offers")
+        .then(|| {
+            comp.and_then(|comp| comp.get(if zero_only { "ctMatchZero" } else { "ctMatch" }))
+                .and_then(Value::as_object)
+                .and_then(|map| map.get(&key))
+                .and_then(|entry| entry.get("offers").and_then(Value::as_i64))
+        })
+        .flatten();
+    json!({
+        "source": source,
+        "basis": basis,
+        "zeroOnly": zero_only,
+        "matchKey": key,
+        "offers": offers,
+        "referencePkn": reference,
+        "action": strategy.get("action").and_then(Value::as_str).unwrap_or("match"),
+        "pct": f64_field(strategy, &["amountPct"]).unwrap_or(0.0),
+        "flat": f64_field(strategy, &["amountPkn"]).unwrap_or(0.0),
+        "rounding": strategy.get("rounding").and_then(Value::as_str).unwrap_or("none"),
+        "minPkn": f64_field(strategy, &["minPkn"]).unwrap_or(0.0),
+        "finalPkn": evaluate_strategy_target(reference, strategy),
+        "reason": (reference.is_none() && zero_only).then(|| "no Zero offer for this card"),
+    })
 }
 
 /// The listing update one change sends.
@@ -796,6 +855,28 @@ mod tests {
     }
 
     #[test]
+    fn only_a_cardtrader_offers_rule_keeps_the_zero_setting() {
+        let kept = sanitize_strategy(&json!({"name": "Zero", "source": "cardtrader", "basis": "offers", "zeroOnly": true}), None, &[], now()).unwrap();
+        assert_eq!(kept["zeroOnly"], json!(true));
+        for (source, basis) in [("cardtrader", "sold"), ("pokoin", "offers"), ("cardmarket", "low"), ("tcgplayer", "market")] {
+            let out = sanitize_strategy(&json!({"name": "Zero", "source": source, "basis": basis, "zeroOnly": true}), None, &[], now()).unwrap();
+            assert_eq!(out["zeroOnly"], json!(false), "{source} {basis} has no Zero setting");
+        }
+        // Absent, or not a bool: false.
+        for raw in [json!({}), json!("yes"), json!(1)] {
+            let input = json!({"name": "Zero", "source": "cardtrader", "basis": "offers", "zeroOnly": raw});
+            assert_eq!(sanitize_strategy(&input, None, &[], now()).unwrap()["zeroOnly"], json!(false));
+        }
+        // A strategy stored before the field exists reads it as false, and a
+        // stored setting survives the read of its own rule.
+        let old = upgrade_stored_strategy(&json!({"id": "st_z", "name": "Z", "source": "cardtrader", "basis": "offers", "action": "match"}), &[], now());
+        assert_eq!(old["zeroOnly"], json!(false));
+        let back = upgrade_stored_strategy(&json!({"id": "st_z2", "name": "Z2", "source": "cardtrader", "basis": "offers", "action": "match", "zeroOnly": true}), &[], now());
+        assert_eq!(back["zeroOnly"], json!(true));
+        assert!(!zero_only(&json!({"source": "cardtrader", "basis": "sold", "zeroOnly": true})));
+    }
+
+    #[test]
     fn the_toggles_pick_their_offer_from_the_comp() {
         // Asks 28 (exact), 20 (same condition and language), 15 (any copy).
         let comp = json!({
@@ -824,6 +905,35 @@ mod tests {
         assert_eq!(match_summary(Match { condition: true, language: true, first_edition: true, finish: false }), "same condition, language and 1st edition");
         assert_eq!(Match::from_key(&Match { language: true, finish: true, ..Match::ANY }.key()), Match { language: true, finish: true, ..Match::ANY });
         assert_eq!(Match::all().count(), 16);
+    }
+
+    #[test]
+    fn a_zero_only_strategy_prices_from_the_zero_offers_only() {
+        // The same card: 240 PKN from any pro seller, 360 from a Zero one.
+        let comp = json!({
+            "ctMatch": { "CLFE": {"grossPkn": 240, "pkn": 220, "offers": 4}, "": {"grossPkn": 180, "pkn": 165, "offers": 6} },
+            "ctMatchZero": { "CLFE": {"grossPkn": 360, "pkn": 340, "offers": 2} },
+        });
+        let strategy = |zero: bool| json!({
+            "source": "cardtrader", "basis": "offers", "zeroOnly": zero,
+            "action": "undercut", "amountPct": 10, "rounding": "integer", "minPkn": 1,
+            "match": {"condition": true, "language": true, "finish": true, "firstEdition": true},
+        });
+        assert_eq!(strategy_comp(&comp, &strategy(true)), Some(340.0));
+        assert_eq!(strategy_comp(&comp, &strategy(false)), Some(220.0));
+        // A comp with no Zero map (or no entry for the toggles) has no price:
+        // the general offer is never read in its place.
+        assert_eq!(strategy_comp(&json!({"ctMatch": comp["ctMatch"].clone()}), &strategy(true)), None);
+        assert_eq!(strategy_comp(&json!({"ctMatchZero": {"": {"grossPkn": 180, "pkn": 165}}}), &strategy(true)), None);
+        // The target comes out of the Zero reference alone.
+        assert_eq!(evaluate_strategy_target(strategy_comp(&comp, &strategy(true)), &strategy(true)), Some(306.0));
+        let said = plan_explain(Some(&comp), &strategy(true));
+        assert_eq!(
+            (said["zeroOnly"].clone(), said["matchKey"].clone(), said["offers"].clone(), said["referencePkn"].clone(), said["finalPkn"].clone()),
+            (json!(true), json!("CLFE"), json!(2), json!(340.0), json!(306.0)),
+        );
+        let none = plan_explain(Some(&json!({"ctMatch": comp["ctMatch"].clone()})), &strategy(true));
+        assert_eq!((none["referencePkn"].clone(), none["reason"].clone()), (Value::Null, json!("no Zero offer for this card")));
     }
 
     #[test]

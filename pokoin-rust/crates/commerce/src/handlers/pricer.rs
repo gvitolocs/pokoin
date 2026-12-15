@@ -104,8 +104,9 @@ async fn pokoin_sales(state: &DomainState) -> SoldFeed {
 
 /// The comp of every row, by listing id: the price check of each game, the
 /// row's own facet key first, else the bare card id (as the web's
-/// `compFor`). A row with no numeric card id has none.
-pub async fn comps_for(state: &DomainState, uid: &str, rows: &[Value]) -> Result<HashMap<String, Value>, ApiError> {
+/// `compFor`). A row with no numeric card id has none. `zero_only` prices from
+/// the CardTrader Zero offers only (`pricing::zero_only`).
+pub async fn comps_for(state: &DomainState, uid: &str, rows: &[Value], zero_only: bool) -> Result<HashMap<String, Value>, ApiError> {
     let pools = external_pools(state);
     let channel = seller_channel(state, uid).await;
     let sales = pokoin_sales(state).await;
@@ -122,7 +123,16 @@ pub async fn comps_for(state: &DomainState, uid: &str, rows: &[Value]) -> Result
     for (game, entries) in by_game {
         for chunk in entries.chunks(CHUNK) {
             let items: Vec<price_check::PriceItem> = chunk.iter().map(|(_, item)| item.clone()).collect();
-            let mut prices = price_check::read_prices(&pools, &game, &items, uid, sales.as_slice()).await.map_err(from_external)?;
+            let mut prices = price_check::read_prices_with(
+                &pools,
+                &game,
+                &items,
+                uid,
+                sales.as_slice(),
+                price_check::ReadOpts { zero_only },
+            )
+            .await
+            .map_err(from_external)?;
             if let (Some(channel), Some(map)) = (channel, prices.as_object_mut()) {
                 for comp in map.values_mut() {
                     price_check::renet(comp, channel);
@@ -143,18 +153,26 @@ pub async fn comps_for(state: &DomainState, uid: &str, rows: &[Value]) -> Result
 }
 
 /// The plan for `rows` under `strategy`, and with `apply` its changes
-/// written. Returns `{ plan, scoped, noComp, unchanged, applied, failed }`.
+/// written. Returns `{ plan, scoped, noComp, unchanged, applied, failed,
+/// explain }`: `explain` carries the rule and the number it found, by listing
+/// id, for every scoped row.
 /// `group`: the group being applied. Each write then holds only while the
 /// listing is still in it (a manual price that took it out meanwhile wins:
 /// PO2 ManualPriceKept); such a listing is counted in `left`.
 pub async fn run_plan(state: &DomainState, uid: &str, rows: &[Value], strategy: &Value, apply: bool, group: Option<&str>) -> Result<Value, ApiError> {
-    let comps = comps_for(state, uid, rows).await?;
+    let comps = comps_for(state, uid, rows, pricing::zero_only(strategy)).await?;
     let mut plan = Vec::new();
+    let mut explain = json!({});
     let (mut no_comp, mut unchanged, mut scoped) = (0, 0, 0);
     for row in rows.iter().take(MAX_APPLY) {
         let id = row["id"].as_str().unwrap_or("");
         let comp = comps.get(id);
-        match pricing::plan_row(row, comp, strategy) {
+        let outcome = pricing::plan_row(row, comp, strategy);
+        if outcome == PlanOutcome::Skipped {
+            continue;
+        }
+        explain[id] = pricing::plan_explain(comp, strategy);
+        match outcome {
             PlanOutcome::Skipped => continue,
             PlanOutcome::NoComp => no_comp += 1,
             PlanOutcome::Unchanged => unchanged += 1,
@@ -186,7 +204,8 @@ pub async fn run_plan(state: &DomainState, uid: &str, rows: &[Value], strategy: 
     let activated = plan.iter().filter(|entry| entry["activate"] == true).count();
     Ok(json!({
         "plan": plan, "scoped": scoped, "noComp": no_comp, "unchanged": unchanged,
-        "activated": activated, "applied": applied, "left": left, "failed": failed, "dryRun": !apply,
+        "activated": activated, "applied": applied, "left": left, "failed": failed,
+        "dryRun": !apply, "explain": explain,
     }))
 }
 

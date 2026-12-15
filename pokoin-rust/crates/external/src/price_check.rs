@@ -215,7 +215,13 @@ fn pro_floor_select(filter: &str) -> String {
            coalesce(properties->>'pokemon_reverse', '') = 'true' as reverse,
            (coalesce(properties->>'first_edition', '') = 'true' or coalesce(properties->>'pokemon_first_edition', '') = 'true') as first_edition,
            min(public.marketplace_price_pkn_from_cardtrader(price, price_cents, currency))::float8 as min_pkn,
-           count(*)::int as offers
+           count(*)::int as offers,
+           -- The same floor over the sellers that ship through CardTrader Zero
+           -- (`user.can_sell_via_hub`, as in `ct_fees`): null and 0 when none.
+           min(case when raw_metadata->'user'->>'can_sell_via_hub' = 'true'
+                    then public.marketplace_price_pkn_from_cardtrader(price, price_cents, currency)
+               end)::float8 as zero_min_pkn,
+           count(*) filter (where raw_metadata->'user'->>'can_sell_via_hub' = 'true')::int as zero_offers
          from public.cardtrader_market_listing_snapshots as offer
          where {filter}
            and quantity > 0
@@ -240,7 +246,9 @@ fn pro_floor_select(filter: &str) -> String {
 pub const PRO_FLOOR_CHUNK: usize = 60;
 
 /// Pro-floor groups per CardTrader blueprint id: `{condition, language,
-/// reverse, firstEdition, minPkn, offers}`.
+/// reverse, firstEdition, minPkn, offers, zeroMinPkn, zeroOffers}`. The
+/// `zero*` pair is the same floor over the offers that ship through CardTrader
+/// Zero only: `null` and 0 when the group has none, never the general floor.
 pub async fn pro_floors(db: &DbPools, ct_ids: &[i64], exclude_ct_sellers: &[String]) -> ApiResult<Map<String, Value>> {
     let mut groups: Map<String, Value> = Map::new();
     let mut rows = Vec::new();
@@ -259,6 +267,8 @@ pub async fn pro_floors(db: &DbPools, ct_ids: &[i64], exclude_ct_sellers: &[Stri
             "firstEdition": row.get("first_edition") == Some(&Value::Bool(true)),
             "minPkn": number(row.get("min_pkn")).unwrap_or(0.0),
             "offers": row.get("offers").and_then(Value::as_i64).unwrap_or(0),
+            "zeroMinPkn": number(row.get("zero_min_pkn")).filter(|pkn| *pkn > 0.0),
+            "zeroOffers": row.get("zero_offers").and_then(Value::as_i64).unwrap_or(0),
         });
         if let Some(list) = groups.entry(ct_id).or_insert_with(|| json!([])).as_array_mut() {
             list.push(group);
@@ -267,20 +277,35 @@ pub async fn pro_floors(db: &DbPools, ct_ids: &[i64], exclude_ct_sellers: &[Stri
     Ok(groups)
 }
 
-/// `pickMatchedCt` — cheapest group overall + cheapest group of the same
-/// condition, language and finishes (reverse, first edition).
-pub fn pick_matched_ct(
+/// One group's CardTrader floor: `(pkn, offers)` — the general `minPkn` and
+/// `offers`, or with `zero` the `zeroMinPkn` of the offers that ship through
+/// CardTrader Zero and their `zeroOffers` count (a group without one has no
+/// Zero floor at all). A missing or non-positive price is no floor either.
+fn group_floor(group: &Value, zero: bool) -> Option<(f64, i64)> {
+    let offers = group.get(if zero { "zeroOffers" } else { "offers" }).and_then(Value::as_i64).unwrap_or(0);
+    if zero && offers <= 0 {
+        return None;
+    }
+    let pkn = number(group.get(if zero { "zeroMinPkn" } else { "minPkn" })).filter(|pkn| *pkn > 0.0)?;
+    Some((pkn, offers))
+}
+
+/// The floors a price check works to, rounded as the JS port did.
+fn round_floor(floor: (f64, i64)) -> (f64, i64) {
+    ((floor.0 * 1_000_000.0).round() / 1_000_000.0, floor.1)
+}
+
+fn matched_ct(
     groups: &[Value],
     condition: &str,
     language: &str,
     reverse: bool,
     first_edition: bool,
-) -> (Option<f64>, Option<f64>) {
+    zero: bool,
+) -> (Option<(f64, i64)>, Option<(f64, i64)>) {
     if groups.is_empty() {
         return (None, None);
     }
-    let mut cheapest = f64::INFINITY;
-    let mut matched = f64::INFINITY;
     let want_condition = CT_CONDITION_SETS
         .iter()
         .find(|(key, _)| *key == condition)
@@ -296,15 +321,14 @@ pub fn pick_matched_ct(
                 Some(vec![language.to_lowercase()])
             }
         });
+    let mut cheapest: Option<(f64, i64)> = None;
+    let mut matched: Option<(f64, i64)> = None;
     for group in groups {
-        let Some(min_pkn) = number(group.get("minPkn")) else {
+        let Some(floor) = group_floor(group, zero) else {
             continue;
         };
-        if !(min_pkn > 0.0) {
-            continue;
-        }
-        if min_pkn < cheapest {
-            cheapest = min_pkn;
+        if cheapest.is_none_or(|(best, _)| floor.0 < best) {
+            cheapest = Some(floor);
         }
         if want_condition.is_none() && want_language.is_none() {
             continue;
@@ -320,14 +344,24 @@ pub fn pick_matched_ct(
             .unwrap_or(true);
         let finish_ok = (group.get("reverse") == Some(&Value::Bool(true))) == reverse
             && (group.get("firstEdition") == Some(&Value::Bool(true))) == first_edition;
-        if cond_ok && lang_ok && finish_ok && min_pkn < matched {
-            matched = min_pkn;
+        if cond_ok && lang_ok && finish_ok && matched.is_none_or(|(best, _)| floor.0 < best) {
+            matched = Some(floor);
         }
     }
-    (
-        if cheapest.is_finite() { Some((cheapest * 1_000_000.0).round() / 1_000_000.0) } else { None },
-        if matched.is_finite() { Some((matched * 1_000_000.0).round() / 1_000_000.0) } else { None },
-    )
+    (cheapest.map(round_floor), matched.map(round_floor))
+}
+
+/// `pickMatchedCt` — cheapest group overall + cheapest group of the same
+/// condition, language and finishes (reverse, first edition).
+pub fn pick_matched_ct(
+    groups: &[Value],
+    condition: &str,
+    language: &str,
+    reverse: bool,
+    first_edition: bool,
+) -> (Option<f64>, Option<f64>) {
+    let (cheapest, matched) = matched_ct(groups, condition, language, reverse, first_edition, false);
+    (cheapest.map(|(pkn, _)| pkn), matched.map(|(pkn, _)| pkn))
 }
 
 /// Which of a listing's attributes a CardTrader offer must share to price it
@@ -383,11 +417,34 @@ impl Match {
 /// which is its `EXACT` case and is used for it). An attribute the listing
 /// does not state (no condition, no language) matches any offer.
 pub fn pick_ct_by(groups: &[Value], condition: &str, language: &str, reverse: bool, first_edition: bool, m: Match) -> Option<f64> {
+    ct_floor_by(groups, condition, language, reverse, first_edition, m, false).map(|(pkn, _)| pkn)
+}
+
+/// [`pick_ct_by`] with the number of offers behind the floor it chose.
+pub fn pick_ct_floor_by(groups: &[Value], condition: &str, language: &str, reverse: bool, first_edition: bool, m: Match) -> Option<(f64, i64)> {
+    ct_floor_by(groups, condition, language, reverse, first_edition, m, false)
+}
+
+/// [`pick_ct_by`] over the offers that ship through CardTrader Zero: the floor
+/// and the count of Zero offers behind it, `None` when no group has one.
+pub fn pick_ct_zero_by(groups: &[Value], condition: &str, language: &str, reverse: bool, first_edition: bool, m: Match) -> Option<(f64, i64)> {
+    ct_floor_by(groups, condition, language, reverse, first_edition, m, true)
+}
+
+fn ct_floor_by(
+    groups: &[Value],
+    condition: &str,
+    language: &str,
+    reverse: bool,
+    first_edition: bool,
+    m: Match,
+    zero: bool,
+) -> Option<(f64, i64)> {
     if m == Match::EXACT {
-        return pick_matched_ct(groups, condition, language, reverse, first_edition).1;
+        return matched_ct(groups, condition, language, reverse, first_edition, zero).1;
     }
     if m == Match::ANY {
-        return pick_matched_ct(groups, condition, language, reverse, first_edition).0;
+        return matched_ct(groups, condition, language, reverse, first_edition, zero).0;
     }
     let want_condition = CT_CONDITION_SETS.iter().find(|(key, _)| *key == condition).map(|(_, values)| *values);
     let want_language: Option<Vec<String>> = CT_LANGUAGE_NAMES
@@ -395,9 +452,9 @@ pub fn pick_ct_by(groups: &[Value], condition: &str, language: &str, reverse: bo
         .find(|(key, _)| *key == language)
         .map(|(_, values)| values.iter().map(|v| v.to_string()).collect())
         .or_else(|| (!language.is_empty()).then(|| vec![language.to_lowercase()]));
-    let mut best = f64::INFINITY;
+    let mut best: Option<(f64, i64)> = None;
     for group in groups {
-        let Some(min_pkn) = number(group.get("minPkn")).filter(|pkn| *pkn > 0.0) else { continue };
+        let Some(floor) = group_floor(group, zero) else { continue };
         let group_condition = group.get("condition").and_then(Value::as_str).unwrap_or("").to_lowercase();
         let group_language = group.get("language").and_then(Value::as_str).unwrap_or("").to_lowercase();
         let cond_ok = !m.condition || want_condition.is_none_or(|set| set.iter().any(|entry| *entry == group_condition));
@@ -407,28 +464,51 @@ pub fn pick_ct_by(groups: &[Value], condition: &str, language: &str, reverse: bo
                 .is_none_or(|set| set.iter().any(|entry| *entry == group_language) || group_language == language.to_lowercase());
         let finish_ok = !m.finish || (group.get("reverse") == Some(&Value::Bool(true))) == reverse;
         let first_ok = !m.first_edition || (group.get("firstEdition") == Some(&Value::Bool(true))) == first_edition;
-        if cond_ok && lang_ok && finish_ok && first_ok && min_pkn < best {
-            best = min_pkn;
+        if cond_ok && lang_ok && finish_ok && first_ok && best.is_none_or(|(known, _)| floor.0 < known) {
+            best = Some(floor);
         }
     }
-    best.is_finite().then(|| (best * 1_000_000.0).round() / 1_000_000.0)
+    best.map(round_floor)
 }
 
-/// A comp's `ctMatch` map: for every combination of toggles (`Match::key`),
-/// the CardTrader ask that prices it (`grossPkn`) and what the seller nets
-/// at it (`pkn`, after `channel`'s commission). `ask(m)` is the ask for one
-/// combination; a one-of-a-kind copy (graded, signed, altered) has none but
-/// the cheapest copy, as `ctMatchedPkn`.
-pub fn set_ct_matches(comp: &mut Value, item: &PriceItem, channel: crate::ct_fees::Channel, ask: impl Fn(Match) -> Option<f64>) {
+/// The 16 toggle keys of one CardTrader map: for every combination of toggles
+/// (`Match::key`), the CardTrader ask that prices it (`grossPkn`) and what the
+/// seller nets at it (`pkn`, after `channel`'s commission) — plus `offers`, the
+/// count behind that ask, when `ask` knows it. `ask(m)` is the ask for one
+/// combination; a one-of-a-kind copy (graded, signed, altered) has none but the
+/// cheapest copy, as `ctMatchedPkn`.
+fn ct_match_map(item: &PriceItem, channel: crate::ct_fees::Channel, ask: impl Fn(Match) -> Option<(f64, Option<i64>)>) -> Value {
     let rule = crate::ct_fees::rule();
     let mut map = Map::new();
     for m in Match::all() {
-        let gross = if m != Match::ANY && item.one_of_a_kind() { None } else { ask(m) };
-        if let Some(gross) = gross {
-            map.insert(m.key(), json!({ "grossPkn": gross, "pkn": rule.net_pkn(gross, channel) }));
+        let got = if m != Match::ANY && item.one_of_a_kind() { None } else { ask(m) };
+        if let Some((gross, offers)) = got {
+            let mut entry = json!({ "grossPkn": gross, "pkn": rule.net_pkn(gross, channel) });
+            if let Some(offers) = offers {
+                entry["offers"] = json!(offers);
+            }
+            map.insert(m.key(), entry);
         }
     }
-    comp["ctMatch"] = Value::Object(map);
+    Value::Object(map)
+}
+
+pub fn set_ct_matches(comp: &mut Value, item: &PriceItem, channel: crate::ct_fees::Channel, ask: impl Fn(Match) -> Option<f64>) {
+    comp["ctMatch"] = ct_match_map(item, channel, |m| ask(m).map(|gross| (gross, None)));
+}
+
+/// [`set_ct_matches`] with the number of offers behind each ask: the live book
+/// knows it, a price-store row does not.
+pub fn set_ct_matches_counted(comp: &mut Value, item: &PriceItem, channel: crate::ct_fees::Channel, ask: impl Fn(Match) -> Option<(f64, i64)>) {
+    comp["ctMatch"] = ct_match_map(item, channel, |m| ask(m).map(|(gross, offers)| (gross, Some(offers))));
+}
+
+/// A comp's `ctMatchZero` map: [`set_ct_matches`]'s 16 toggle keys over only
+/// the offers that ship through CardTrader Zero (each group's `zeroMinPkn`),
+/// net at the Zero channel. A group with no Zero offer has no entry, so a
+/// Zero-only strategy reads no price where there is no Zero offer.
+pub fn set_ct_matches_zero(comp: &mut Value, item: &PriceItem, ask: impl Fn(Match) -> Option<(f64, i64)>) {
+    comp["ctMatchZero"] = ct_match_map(item, crate::ct_fees::Channel::Zero, |m| ask(m).map(|(gross, offers)| (gross, Some(offers))));
 }
 
 fn day(value: &Value) -> String {
@@ -521,6 +601,15 @@ fn pokoin_cheapest(rows: &[Value], card_id: &str) -> Option<f64> {
         .and_then(|row| number(row.get("min_pkn")))
 }
 
+/// How a price check reads a page's CardTrader offers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ReadOpts {
+    /// Price only from the offers that ship through CardTrader Zero (a
+    /// strategy's `zeroOnly`). Pokémon then ignores the price store, which
+    /// holds no per-offer Zero data, and answers from the live book.
+    pub zero_only: bool,
+}
+
 /// `readPrices` — per-item comps keyed by public card id, for one game. The
 /// comp's `sources` block (CardTrader sold, Pokoin sold, Cardmarket,
 /// TCGplayer) is attached from the page's feeds; `pokoin_sales` is Pokoin's
@@ -531,6 +620,18 @@ pub async fn read_prices(
     items: &[PriceItem],
     exclude_seller_uid: &str,
     pokoin_sales: Option<&[PokoinSale]>,
+) -> ApiResult<Value> {
+    read_prices_with(db, game, items, exclude_seller_uid, pokoin_sales, ReadOpts::default()).await
+}
+
+/// [`read_prices`] with the reading options.
+pub async fn read_prices_with(
+    db: &DbPools,
+    game: &str,
+    items: &[PriceItem],
+    exclude_seller_uid: &str,
+    pokoin_sales: Option<&[PokoinSale]>,
+    opts: ReadOpts,
 ) -> ApiResult<Value> {
     let game = crate::db::normalize_game(game);
     if game != "pokemon" {
@@ -553,7 +654,7 @@ pub async fn read_prices(
             &mapping_params,
         ),
         db.query("pokemon", POKOIN_CHEAPEST_SQL, &pokoin_params),
-        store_lookup(db, "pokemon", &numeric_ids),
+        store_lookup(db, "pokemon", &numeric_ids, opts.zero_only),
         price_sources::fetch_cm_run(db, "pokemon"),
     );
     let (mapping, pokoin_rows) = (mapping?, pokoin_rows?);
@@ -697,12 +798,23 @@ pub async fn read_prices(
                 "ctAsOf": store.as_ref().map(|hit| hit.refreshed_at.clone()),
                 "cardtraderListed": cardtrader_source(&listed_days, None),
             });
-        // The professional floor sells direct and through Zero alike.
         ct_fields(&mut comp, ct_cheapest, ct_matched, crate::ct_fees::Channel::Direct);
-        set_ct_matches(&mut comp, item, crate::ct_fees::Channel::Direct, |m| match &store {
-            Some(hit) => hit.comp_by(item, m),
-            None => pick_ct_by(&groups, &item.condition, &item.language, item.reverse, item.first_edition, m),
-        });
+        match &store {
+            // A stored facet holds no per-offer Zero data, so it has no Zero
+            // map: a zero-only strategy never reads a stored comp (`store_lookup`).
+            Some(hit) => set_ct_matches(&mut comp, item, crate::ct_fees::Channel::Direct, |m| hit.comp_by(item, m)),
+            None => {
+                set_ct_matches_counted(&mut comp, item, crate::ct_fees::Channel::Direct, |m| {
+                    pick_ct_floor_by(&groups, &item.condition, &item.language, item.reverse, item.first_edition, m)
+                });
+                set_ct_matches_zero(&mut comp, item, |m| {
+                    pick_ct_zero_by(&groups, &item.condition, &item.language, item.reverse, item.first_edition, m)
+                });
+                if opts.zero_only {
+                    comp["ctZeroSource"] = json!("live");
+                }
+            }
+        }
         // CardTrader sales: what their sellers netted.
         comp["soldMedianGrossPkn"] = json!(sold_median);
         comp["soldMedianPkn"] = json!(sold_median.and_then(|pkn| crate::ct_fees::rule().net_pkn(pkn, crate::ct_fees::Channel::Direct)));
@@ -764,6 +876,9 @@ pub fn game_comp(
             .map(crate::price_book::pkn_from_cents),
         _ => None,
     });
+    // The file already prices the Zero copies, so its map answers a Zero-only
+    // strategy unchanged.
+    comp["ctMatchZero"] = comp["ctMatch"].clone();
     // CardTrader sales of this game's blueprint, net of the Zero fee.
     let sold_median = sources.ct_sold.as_ref().and_then(|rows| {
         sources
@@ -796,7 +911,7 @@ async fn read_game_prices(
     let mapping_params = [json!(numeric_ids)];
     let (pokoin_rows, store, mapping, cm_run) = tokio::join!(
         db.query("pokemon", POKOIN_CHEAPEST_SQL, &pokoin_params),
-        store_lookup(db, game, &numeric_ids),
+        store_lookup(db, game, &numeric_ids, false),
         db.query(
             game,
             "select card_id, ct_id from public.marketplace_search_candidates where card_id = any($1::bigint[])",
@@ -895,8 +1010,13 @@ async fn read_game_prices(
 }
 
 /// The price store's rows of a page, or `None` (the live path) when the store
-/// cannot answer. A store error never fails the price check.
-async fn store_lookup(db: &DbPools, game: &str, card_ids: &[i64]) -> Option<crate::facet_store::StoreHit> {
+/// cannot answer. A store error never fails the price check. A zero-only
+/// strategy is answered `None` outright: a stored facet has no per-offer Zero
+/// data, so only the live book can say which sellers ship through Zero.
+async fn store_lookup(db: &DbPools, game: &str, card_ids: &[i64], zero_only: bool) -> Option<crate::facet_store::StoreHit> {
+    if zero_only {
+        return None;
+    }
     match crate::facet_store::lookup(db, game, card_ids).await {
         Ok(hit) => hit,
         Err(error) => {
@@ -924,6 +1044,9 @@ pub fn store_game_comp(
     });
     ct_fields(&mut comp, cheapest, matched, crate::ct_fees::Channel::Zero);
     set_ct_matches(&mut comp, item, crate::ct_fees::Channel::Zero, |m| hit.comp_by(item, m));
+    // The store's rows for a game other than Pokémon are the Zero ones, so its
+    // map answers a Zero-only strategy unchanged.
+    comp["ctMatchZero"] = comp["ctMatch"].clone();
     // CardTrader sales of this game's blueprint, net of the Zero fee.
     let sold_median = sources.ct_sold.as_ref().and_then(|rows| {
         sources
@@ -942,6 +1065,8 @@ pub fn store_game_comp(
 /// this seller would net at those asks): the column and the pricer price a
 /// seller's listing by their own commission, not the market basis's. The
 /// `sources.cardtrader.sold` entries are renetted from their `grossPkn` too.
+/// `ctMatchZero` is left alone: what a Zero offer nets is the Zero rate, whoever
+/// the seller is.
 pub fn renet(comp: &mut Value, channel: crate::ct_fees::Channel) {
     let gross = |key: &str| comp.get(key).and_then(Value::as_f64);
     let (cheapest, matched, sold) = (gross("ctCheapestGrossPkn"), gross("ctMatchedGrossPkn"), gross("soldMedianGrossPkn"));

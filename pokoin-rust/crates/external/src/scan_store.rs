@@ -1954,6 +1954,11 @@ pub async fn submit_batch(
     let mut inserted_ids: Vec<String> = Vec::new();
     let mut inserted_sources: Vec<String> = Vec::new();
     let mut created: Vec<Created> = Vec::new();
+    // The batch's own game, as every other listing writer normalises it: left
+    // out, the column's default would store a non-Pokémon scan as Pokémon.
+    let game = crate::db::normalize_game(
+        batch.get("defaults").and_then(|defaults| defaults.get("game")).and_then(Value::as_str).unwrap_or("")
+    );
     for row in &rows {
         let mut listing_id: Option<String> = None;
         if write_pokoin {
@@ -1964,8 +1969,9 @@ pub async fn submit_batch(
                 "insert into public.marketplace_user_listings (
                    card_id, seller_uid, seller_name, condition, language, price_pkn, quantity_available, signed, reverse,
                    first_edition, foil_state, graded, grading_company, grade, certification_id, seller_comment, source,
-                   source_listing_id, card_name, card_image_url, set_name, collector_number, location, altered, status
-                 ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'pokoin_scan_batch',$17,$18,$19,$20,$21,$22,$23,'inactive')
+                   source_listing_id, card_name, card_image_url, set_name, collector_number, location, altered,
+                   marketplace_game, status
+                 ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'pokoin_scan_batch',$17,$18,$19,$20,$21,$22,$23,$24,'inactive')
                  on conflict (source_listing_id) where source = 'pokoin_scan_batch' and source_listing_id not like 'ct:%'
                  do update set
                    card_id = excluded.card_id, seller_name = excluded.seller_name, condition = excluded.condition,
@@ -1975,6 +1981,7 @@ pub async fn submit_batch(
                    grade = excluded.grade, certification_id = excluded.certification_id, seller_comment = excluded.seller_comment,
                    card_name = excluded.card_name, card_image_url = excluded.card_image_url, set_name = excluded.set_name,
                    collector_number = excluded.collector_number, location = excluded.location, altered = excluded.altered,
+                   marketplace_game = excluded.marketplace_game,
                    status = 'inactive', updated_at = now()
                  where public.marketplace_user_listings.status = 'inactive'
                  returning id::text as id, status",
@@ -2002,6 +2009,7 @@ pub async fn submit_batch(
             .bind(if row.get("collector_number").and_then(Value::as_str).unwrap_or("").is_empty() { row.get("card_id").and_then(Value::as_str).unwrap_or("") } else { row.get("collector_number").and_then(Value::as_str).unwrap_or("") })
             .bind(&location)
             .bind(row.get("altered") == Some(&Value::Bool(true)))
+            .bind(&game)
             .fetch_optional(&mut *tx)
             .await?;
             let (id, status) = match inserted {
