@@ -22,36 +22,50 @@ const DRAG_THRESHOLD = 5;
 let origin = null;
 let armed = false;
 let pointer = { x: 0, y: 0 };
+/** Document-space snapshot taken once when marquee arms (avoids reflows per pointermove). */
+let cachedCardDocs = null;
+let cachedListingDocs = null;
+let disabledDragRows = [];
 
-function cardRects() {
+function snapshotRectsInDoc() {
+  const sx = window.scrollX || 0;
+  const sy = window.scrollY || 0;
   const scope = document.querySelector('main');
-  if (!scope) return [];
-  return [...scope.querySelectorAll('[data-card-id]')].flatMap((node) => {
-    const id = node.getAttribute('data-card-id');
-    if (!id) return [];
-    const rect = node.getBoundingClientRect();
-    return [{ id, left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }];
-  });
-}
-
-function listingRows() {
-  return [...document.querySelectorAll('main .shop-row[data-listing-id]')];
-}
-
-function listingRects() {
-  return listingRows().map((row) => {
-    const box = row.getBoundingClientRect();
-    return { id: row.dataset.listingId, left: box.left, right: box.right, top: box.top, bottom: box.bottom };
-  }).filter((row) => row.id);
+  const cards = [];
+  if (scope) {
+    for (const node of scope.querySelectorAll('[data-card-id]')) {
+      const id = node.getAttribute('data-card-id');
+      if (!id) continue;
+      const rect = node.getBoundingClientRect();
+      cards.push({ id, left: rect.left + sx, right: rect.right + sx, top: rect.top + sy, bottom: rect.bottom + sy });
+    }
+  }
+  const listings = [];
+  disabledDragRows = [];
+  for (const row of document.querySelectorAll('main .shop-row[data-listing-id]')) {
+    const id = row.dataset.listingId;
+    if (id) {
+      const box = row.getBoundingClientRect();
+      listings.push({ id, left: box.left + sx, right: box.right + sx, top: box.top + sy, bottom: box.bottom + sy });
+    }
+    if (row.draggable) {
+      row.dataset.wasDraggable = '1';
+      row.draggable = false;
+      disabledDragRows.push(row);
+    }
+  }
+  cachedCardDocs = cards;
+  cachedListingDocs = listings;
 }
 
 function restoreListingDrag() {
-  for (const row of listingRows()) {
+  for (const row of disabledDragRows) {
     if (row.dataset.wasDraggable) {
       row.draggable = true;
       delete row.dataset.wasDraggable;
     }
   }
+  disabledDragRows = [];
 }
 
 function clearAll() {
@@ -62,11 +76,19 @@ function clearAll() {
 }
 
 function paint(rect) {
-  const hits = bandHits(cardRects(), { x0: rect.left, y0: rect.top, x1: rect.right, y1: rect.bottom });
+  const sx = window.scrollX || 0;
+  const sy = window.scrollY || 0;
+  const docRect = {
+    left: rect.left + sx,
+    right: rect.right + sx,
+    top: rect.top + sy,
+    bottom: rect.bottom + sy,
+  };
+  const hits = bandHits(cachedCardDocs || [], { x0: docRect.left, y0: docRect.top, x1: docRect.right, y1: docRect.bottom });
   setCards(selectionFromBand(origin?.additive ? origin.cardBase : new Set(), hits, { ctrl: Boolean(origin?.additive) }));
   const next = new Set(origin?.additive ? origin.listingBase : []);
-  for (const row of listingRects()) {
-    if (rectsIntersect(rect, row)) next.add(row.id);
+  for (const row of cachedListingDocs || []) {
+    if (rectsIntersect(docRect, row)) next.add(row.id);
     else if (!origin?.additive) next.delete(row.id);
   }
   setListings(next);
@@ -85,14 +107,9 @@ function onMove(event) {
   if (!armed && Math.hypot(rect.width, rect.height) < DRAG_THRESHOLD) return;
   if (!armed) {
     armed = true;
-    for (const row of listingRows()) {
-      if (row.draggable) {
-        row.dataset.wasDraggable = '1';
-        row.draggable = false;
-      }
-    }
+    snapshotRectsInDoc();
+    document.documentElement.classList.add('is-card-banding', 'is-shop-marquee');
   }
-  document.documentElement.classList.add('is-card-banding', 'is-shop-marquee');
   setBand(rect);
   paint(rect);
 }
@@ -114,6 +131,9 @@ function onUp() {
       window.removeEventListener('click', stopClick, true);
     };
     window.addEventListener('click', stopClick, true);
+    // If pointerup happened on a different node than pointerdown, no synthetic
+    // click fires — drop the capture guard on the next turn so the next real click works.
+    window.setTimeout(() => window.removeEventListener('click', stopClick, true), 0);
   } else if (origin && !origin.additive) {
     clearAll();
   }
@@ -124,6 +144,8 @@ function onUp() {
 export function endGesture() {
   origin = null;
   armed = false;
+  cachedCardDocs = null;
+  cachedListingDocs = null;
   setBand(null);
   restoreListingDrag();
   document.documentElement.classList.remove('is-card-banding', 'is-shop-marquee');
@@ -243,12 +265,21 @@ export function startGestures() {
   );
 }
 
-/** Ctrl/Cmd/Shift click on a tile, ranged over its grid's ids. */
+/** Ctrl/Cmd/Shift click on a tile, ranged over its grid's ids (or DOM order fallback). */
 export function clickCard(id, event, ids = []) {
   if (!selectBandAllowed(event)) return;
+  let order = ids;
+  if (!order?.length && typeof document !== 'undefined') {
+    const host = event?.currentTarget?.closest?.('.card-select-host') || document.querySelector('main');
+    if (host) {
+      order = [...host.querySelectorAll('[data-card-id]')]
+        .map((node) => node.getAttribute('data-card-id'))
+        .filter(Boolean);
+    }
+  }
   const next = applyCardSelect(
     { selected: bandState.cards, anchor: bandState.cardAnchor },
-    ids,
+    order,
     id,
     { ctrl: event.ctrlKey || event.metaKey, shift: event.shiftKey },
   );

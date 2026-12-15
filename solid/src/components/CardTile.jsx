@@ -18,6 +18,7 @@ import { addCartItem } from '../stores/cart.js';
 import ArtworkZoom from './ArtworkZoom.jsx';
 import CardArt from './CardArt.jsx';
 import { useCardSelect } from './CardSelectGrid.jsx';
+import { registerTileCard, unregisterTileCard } from '../lib/select-band.js';
 import PriceStack from './PriceStack.jsx';
 import { gameHref } from '@market/game.js';
 
@@ -73,6 +74,15 @@ export default function CardTile(props) {
   const eagerLimit = () => props.eagerLimit ?? 8;
   const eager = () => eagerLimit() > 0 && props.rank != null && props.rank < eagerLimit();
   const select = useCardSelect();
+  createEffect(
+    () => (select ? card() : null),
+    (row) => {
+      if (!row?.id) return undefined;
+      const id = String(row.id);
+      registerTileCard(id, row);
+      return () => unregisterTileCard(id);
+    },
+  );
   const picked = () => Boolean(select?.isSelected(card()?.id));
 
   // PH-C051 quote rendering applies to plain grid/rail tiles of single cards.
