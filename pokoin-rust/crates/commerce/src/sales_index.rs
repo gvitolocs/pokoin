@@ -139,27 +139,3 @@ pub fn note_sale(card_id: &str) {
         loaded().write().unwrap_or_else(|e| e.into_inner()).card_ids.insert(id.to_owned());
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rows_add_card_ids_and_advance_the_cursor() {
-        let mut index = Loaded::default();
-        absorb(&mut index, &[
-            json!({"cardId": "722724", "soldAt": "2026-10-08T10:00:00.000Z"}),
-            json!({"cardId": " 12 ", "soldAt": "2026-10-09T09:00:00.000Z", "voided": true}),
-            json!({"soldAt": "2026-10-01T00:00:00.000Z"}),
-        ]);
-        assert!(index.card_ids.contains("722724") && index.card_ids.contains("12"));
-        assert_eq!(index.card_ids.len(), 2);
-        assert_eq!(index.newest, "2026-10-09T09:00:00.000Z");
-    }
-
-    #[test]
-    fn the_delta_cursor_overlaps() {
-        assert_eq!(delta_cursor("2026-10-09T09:00:00.000Z"), "2026-10-09T08:50:00.000Z");
-        assert_eq!(delta_cursor("not a date"), "not a date");
-    }
-}

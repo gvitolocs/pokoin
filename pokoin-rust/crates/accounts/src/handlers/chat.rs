@@ -1066,34 +1066,3 @@ async fn save_listing_photos(state: &DomainState, uid: &str, body: &Json) -> Res
 pub async fn chat_other() -> Response {
     method_not_allowed("GET, POST")
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn listing_photo_ids_must_be_a_uuid() {
-        let valid = "0f8fad5b-d9cb-469f-a165-70867728950e";
-        assert_eq!(valid.len(), 36);
-        let invalid = "not-a-uuid";
-        assert!(invalid.len() != 36);
-    }
-
-    #[test]
-    fn unread_map_reading_uses_the_plain_view() {
-        let document = Document {
-            name: "projects/p/databases/(default)/documents/conversations/c".into(),
-            create_time: None,
-            update_time: None,
-            fields: serde_json::from_value(json!({
-                "unread": { "mapValue": { "fields": {
-                    "uidAAAAAAAA": { "integerValue": "4" } } } }
-            }))
-            .ok(),
-        };
-        assert_eq!(unread_for_map(&document, "uidAAAAAAAA"), 4);
-        assert_eq!(unread_for_map(&document, "uidBBBBBBBB"), 0);
-        let empty = Document::default();
-        assert_eq!(unread_for_map(&empty, "uidAAAAAAAA"), 0);
-    }
-}

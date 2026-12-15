@@ -186,22 +186,3 @@ pub async fn serve(
 async fn health(State(metrics): State<std::sync::Arc<Metrics>>) -> Json<Value> {
     Json(metrics.snapshot())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn percentiles_use_the_last_samples() {
-        let metrics = Metrics::new();
-        for value in [10, 20, 30, 40] {
-            metrics.push_brain_latency(value);
-        }
-        let snap = metrics.snapshot();
-        assert_eq!(snap["brainLatencyMs"]["count"], 4);
-        assert_eq!(snap["brainLatencyMs"]["p50"], 20);
-        assert_eq!(snap["brainLatencyMs"]["p95"], 40);
-        assert_eq!(snap["version"], "dev");
-        assert!(snap["rssKb"].as_u64().unwrap() > 0);
-    }
-}

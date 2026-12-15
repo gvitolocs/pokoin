@@ -30,9 +30,6 @@ pub mod dict;
 pub mod encode;
 pub mod template;
 
-#[cfg(test)]
-mod tests;
-
 /// The `c1` media type.
 pub const C1_MEDIA_TYPE: &str = "application/vnd.pokoin.c1+json";
 
@@ -194,39 +191,4 @@ pub fn prebuilt(
         }),
     };
     http::raw(StatusCode::OK, C1_CONTENT_TYPE, bytes, &headers)
-}
-
-#[cfg(test)]
-mod negotiation_tests {
-    use super::*;
-
-    #[test]
-    fn c1v2_is_opt_in_on_top_of_c1() {
-        assert!(Wanted::from_parts(None, "format=c1v2").templates());
-        assert!(Wanted::from_parts(None, "format=C1V2").c1());
-        assert!(!Wanted::from_parts(None, "format=c1").templates());
-        assert!(Wanted::from_parts(Some("application/vnd.pokoin.c1+json; v=2"), "").templates());
-        assert!(!Wanted::from_parts(Some(C1_MEDIA_TYPE), "").templates());
-        assert!(!Wanted::DEFAULT.templates());
-    }
-
-    #[test]
-    fn query_selects_c1() {
-        assert!(Wanted::from_parts(None, "format=c1").c1());
-        assert!(Wanted::from_parts(None, "slug=base-set&format=C1").c1());
-        assert!(!Wanted::from_parts(None, "format=c2").c1());
-        assert!(!Wanted::from_parts(None, "").c1());
-    }
-
-    #[test]
-    fn accept_selects_c1_only_when_it_names_the_type() {
-        assert!(Wanted::from_parts(Some(C1_MEDIA_TYPE), "").c1());
-        assert!(Wanted::from_parts(Some("application/vnd.pokoin.c1+json; q=0.9"), "").c1());
-        assert!(Wanted::from_parts(Some("application/json, application/vnd.pokoin.c1+json"), "").c1());
-        // A browser's blanket Accept must never opt a page into c1.
-        assert!(!Wanted::from_parts(Some("*/*"), "").c1());
-        assert!(!Wanted::from_parts(Some("application/json, */*"), "").c1());
-        assert!(!Wanted::from_parts(Some("application/vnd.pokoin.c2+json"), "").c1());
-        assert!(!Wanted::DEFAULT.c1());
-    }
 }

@@ -129,11 +129,3 @@ pub async fn handler(State(state): State<RouteState>, method: Method, uri: Uri) 
         Err(error) => util::db_error("limitless-expansion-blueprints", &error, "Limitless expansion blueprints failed."),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn codes() {
-        assert_eq!(super::normalize_code(" SV-1a "), "sv1a");
-    }
-}

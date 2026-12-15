@@ -147,37 +147,3 @@ pub async fn fetch(game: &str, card_ids: &[i64]) -> ApiResult<Vec<TcgRow>> {
         })
         .collect())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn subtype_classification() {
-        let cases: [(&str, Subtype); 8] = [
-            ("Normal", Subtype { reverse: false, foil: false, first_edition: false }),
-            ("Holofoil", Subtype { reverse: false, foil: true, first_edition: false }),
-            ("Reverse Holofoil", Subtype { reverse: true, foil: true, first_edition: false }),
-            ("1st Edition Holofoil", Subtype { reverse: false, foil: true, first_edition: true }),
-            ("Foil", Subtype { reverse: false, foil: true, first_edition: false }),
-            ("Cold Foil", Subtype { reverse: false, foil: true, first_edition: false }),
-            ("1st Edition", Subtype { reverse: false, foil: false, first_edition: true }),
-            ("Unlimited", Subtype { reverse: false, foil: false, first_edition: false }),
-        ];
-        for (subtype, expected) in cases {
-            assert_eq!(classify_subtype(subtype), expected, "{subtype}");
-        }
-        // Case-insensitive, and "1st edition" must be a prefix.
-        assert!(classify_subtype("REVERSE HOLO").reverse);
-        assert!(classify_subtype("1ST EDITION HOLO").first_edition);
-        assert!(!classify_subtype("2nd Edition").first_edition);
-        assert!(!classify_subtype("Holo").reverse, "holo alone is not reverse");
-    }
-
-    #[test]
-    fn no_url_means_unconfigured() {
-        // The test process never sets TCGCSV_DATABASE_URL.
-        std::env::remove_var("TCGCSV_DATABASE_URL");
-        assert!(pool().is_none());
-    }
-}

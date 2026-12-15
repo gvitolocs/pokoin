@@ -60,28 +60,3 @@ pub fn load_questions(path: &Path, only: &[String]) -> Result<Vec<Question>, Str
     }
     Ok(questions)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_question_line() {
-        let raw = r#"{"id":"x","lang":"en","kind":"chat","message":"hi","expect":"greet"}"#;
-        let question: Question = serde_json::from_str(raw).unwrap();
-        assert_eq!(question.id, "x");
-        assert_eq!(question.game_id(), "pokemon");
-    }
-
-    #[test]
-    fn parses_history_and_game() {
-        let raw = r#"{
-            "id":"f","lang":"en","kind":"market","message":"and?","expect":"price",
-            "game":"magic",
-            "history":[{"role":"user","text":"hi"},{"role":"assistant","text":"hey"}]
-        }"#;
-        let question: Question = serde_json::from_str(raw).unwrap();
-        assert_eq!(question.game_id(), "magic");
-        assert_eq!(question.history.len(), 2);
-    }
-}

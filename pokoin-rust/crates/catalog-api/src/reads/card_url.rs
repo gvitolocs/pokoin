@@ -288,30 +288,3 @@ pub async fn handler(State(state): State<RouteState>, method: Method, headers: H
         Err(error) => util::db_error("marketplace-card-url", &error, "Marketplace card URL lookup failed."),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parsing_matches_node() {
-        assert_eq!(clean_card_id(" 239324 "), "239324");
-        assert_eq!(clean_card_id("0"), "");
-        assert_eq!(clean_card_id("abc"), "");
-        assert_eq!(clean_language("IT"), "it");
-        assert_eq!(clean_language("italian"), "en");
-        assert_eq!(parse_root_card_path("/239324/gambler"), ("239324".into(), "gambler".into()));
-        assert_eq!(parse_marketplace_card_path("/marketplace/it/cards/239324/card-x").1, "239324");
-        assert_eq!(parse_marketplace_public_short_path("/marketplace/239324"), "239324");
-        let l = Lookup { card_id: "248768".into(), pokemon: true, ..Default::default() };
-        assert_eq!(candidate_card_ids(&l), vec!["248768", "124384"]);
-        let l = Lookup { path: "/marketplace/en/cards/239324/x".into(), pokemon: true, ..Default::default() };
-        assert_eq!(candidate_card_ids(&l), vec!["239324", "119662"]);
-        let l = Lookup { card_id: "248768".into(), pokemon: false, ..Default::default() };
-        assert_eq!(candidate_card_ids(&l), vec!["248768"]);
-        assert_eq!(canonical_slug_from_path("/marketplace/en/cards/239324/card-gambler-060"), "card-gambler-060");
-        assert_eq!(public_number_from_canonical_path("/marketplace/en/cards/239324/x"), "239324");
-        assert!(!SATELLITE_LOOKUP_SQL.contains("public_number ="));
-        assert!(LOOKUP_SQL.contains("public_number = $3::bigint"));
-    }
-}

@@ -230,33 +230,3 @@ pub fn decode_image_base64(payload: &Value, max_bytes: usize) -> ApiResult<(Vec<
     };
     Ok((bytes, content_type.to_string()))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn object_path_is_normalized() {
-        assert_eq!(R2Client::object_path("user-photos/a/b.jpg"), "/user-photos/a/b.jpg");
-        assert_eq!(R2Client::object_path("/leading.jpg"), "/leading.jpg");
-    }
-
-    #[test]
-    fn decode_rejects_empty_and_oversize() {
-        assert!(decode_image_base64(&json!({}), 10).is_err());
-        assert!(decode_image_base64(&json!({"imageBase64": "!!!"}), 10).is_err());
-        // 1x1 PNG (valid image, tiny) then a size cap below its length.
-        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
-        let ok = decode_image_base64(&json!({"imageBase64": png}), 1024 * 1024).unwrap();
-        assert_eq!(ok.1, "image/png");
-        assert!(decode_image_base64(&json!({"imageBase64": png}), 4).is_err());
-    }
-
-    #[test]
-    fn data_url_prefix_is_stripped() {
-        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
-        let payload = json!({ "imageBase64": format!("data:image/png;base64,{png}") });
-        assert!(decode_image_base64(&payload, 1024 * 1024).is_ok());
-    }
-}

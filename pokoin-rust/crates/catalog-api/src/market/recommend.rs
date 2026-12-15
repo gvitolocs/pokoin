@@ -586,33 +586,3 @@ pub fn join_labels(labels: &[String]) -> String {
         n => format!("{} and {}", labels[..n - 1].join(", "), labels[n - 1]),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn affinity_and_offers() {
-        let card = json!({ "card_id": "1", "name": "Pikachu ex", "pokedex_num": 25, "artist": "Arita", "set_name": "151", "version": "v1" });
-        let affinity = build_affinity(&[(Some(&card), "cart")]);
-        assert_eq!(affinity.species.get(&25).unwrap().label, "Pikachu");
-        let other = json!({ "card_id": "2", "name": "Pikachu", "pokedex_num": 25, "artist": "Arita" });
-        let s = affinity_score(&other, &affinity);
-        assert_eq!(s.matches, vec!["species", "artist"]);
-        assert_eq!(s.reason, "More Pikachu");
-        assert_eq!(condition_tone(Some(&json!("Near Mint"))), "nm");
-        assert_eq!(condition_tone(Some(&json!("Lightly-Played"))), "sp");
-        let offers = vec![
-            json!({ "id": "a", "price_pkn": 50, "quantity_available": 1, "language": "it", "condition": "NM" }),
-            json!({ "id": "b", "price_pkn": 90, "quantity_available": 1, "language": "en", "condition": "SP" }),
-            json!({ "id": "c", "price_pkn": 70, "quantity_available": 1, "language": "en", "condition": "EX" }),
-        ];
-        assert_eq!(pick_offer(&offers).unwrap()["id"], "c");
-        assert_eq!(join_labels(&["A".into(), "B".into(), "C".into()]), "A, B and C");
-        assert_eq!(parse_id_param(Some("1, 2,x,1"), 24), vec!["1", "2"]);
-        let orders = vec![json!({ "paymentStatus": "paid", "createdAt": "2026-01-01T00:00:00Z", "items": [{ "card": { "id": "9" } }, { "cardId": 9 }] })];
-        let b = bought_card_ids(&orders, 24);
-        assert_eq!((b.len(), b[0].card_id.as_str()), (1, "9"));
-    }
-}

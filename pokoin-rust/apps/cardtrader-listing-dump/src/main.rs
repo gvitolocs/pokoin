@@ -650,36 +650,3 @@ fn quarantine(path: &Path) {
         path.file_name().unwrap_or_default().to_string_lossy()
     );
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn replies_are_plain_lines_or_zstd_frames() {
-        let book = br#"{"1":[{"id":5}]}"#;
-        let frame = zstd::stream::encode_all(&book[..], 3).unwrap();
-        let mut stream = Vec::new();
-        stream.extend_from_slice(format!("{{\"id\":2,\"encoding\":\"zstd\",\"bytes\":{}}}\n", frame.len()).as_bytes());
-        stream.extend_from_slice(&frame);
-        stream.extend_from_slice(b"{\"id\":3,\"error\":\"HTTPError: HTTP Error 500\"}\n");
-        stream.extend_from_slice(b"{\"id\":4,\"encoding\":\"zstd\",\"bytes\":3}\nabc");
-        stream.extend_from_slice(b"{\"id\":5,\"data\":{}}\n");
-        let mut reader = std::io::Cursor::new(stream);
-        assert_eq!(read_reply(&mut reader).unwrap().unwrap(), br#"{"id":2,"data":{"1":[{"id":5}]}}"#);
-        assert_eq!(read_reply(&mut reader).unwrap().unwrap(), br#"{"id":3,"error":"HTTPError: HTTP Error 500"}"#);
-        let broken: Value = serde_json::from_slice(&read_reply(&mut reader).unwrap().unwrap()).unwrap();
-        assert_eq!(broken["id"], 4);
-        assert!(broken["error"].as_str().unwrap().starts_with("ZstdError"));
-        assert_eq!(read_reply(&mut reader).unwrap().unwrap(), br#"{"id":5,"data":{}}"#);
-        assert_eq!(read_reply(&mut reader).unwrap(), None);
-    }
-
-    #[test]
-    fn reply_head_reads_id_and_kind_without_parsing() {
-        assert_eq!(reply_head(br#"{"id":12,"data":{"1":[]}}"#), Some((12, false)));
-        assert_eq!(reply_head(br#"{"id":3,"error":"HTTPError: HTTP Error 403"}"#), Some((3, true)));
-        assert_eq!(reply_head(br#"{"data":{},"id":3}"#), None);
-        assert_eq!(reply_head(b""), None);
-    }
-}

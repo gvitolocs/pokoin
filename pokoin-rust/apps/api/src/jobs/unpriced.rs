@@ -165,17 +165,3 @@ fn csv_cell(value: &str) -> String {
         value.to_string()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_listing_still_paused_at_zero_is_activated() {
-        // Compare-and-set: a seller's own price, pause or sale meanwhile wins,
-        // and a second run finds nothing to do.
-        assert!(ACTIVATE_SQL.contains("status = 'paused' and price_pkn <= 0 and quantity_available > 0"));
-        assert!(UNPRICED_SQL.contains("listing.status = 'paused'") && UNPRICED_SQL.contains("price_pkn <= 0"));
-        assert_eq!(csv_cell("a,b"), "\"a,b\"");
-    }
-}

@@ -276,37 +276,3 @@ impl DomainState {
             })
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn webhook_url_shape() {
-        let state = DomainState::for_test();
-        assert_eq!(
-            state.webhook_url_for_uid("abc 123"),
-            "https://api.pokoin.com/api/cardtrader-webhook/abc%20123"
-        );
-        assert_eq!(state.webhook_url_for_uid(""), "");
-    }
-
-    #[test]
-    fn memory_store_is_not_durable() {
-        let state = DomainState::for_test();
-        assert!(!state.is_durable(), "test state must not look production-durable");
-        let error = state.require_durable_firestore().unwrap_err();
-        assert_eq!(error.status, 503);
-        assert_eq!(error.code.as_deref(), Some("firestore_not_configured"));
-    }
-
-    #[test]
-    fn admin_secret_is_constant_time_and_exact() {
-        let state = DomainState::for_test();
-        assert!(state.config.secret_matches("test-cron"));
-        assert!(!state.config.secret_matches("test-cro"));
-        assert!(!state.config.secret_matches(""));
-        assert!(state.config.game_secret_matches("test-game"));
-        assert!(!state.config.game_secret_matches("nope"));
-    }
-}

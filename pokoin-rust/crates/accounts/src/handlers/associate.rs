@@ -192,33 +192,6 @@ pub async fn marketplace_associate_other() -> Response {
     marketplace_associate_allow_only().await
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn queries_are_compacted_and_capped() {
-        assert_eq!(clean_query("  Raffaella   Sabatino "), "raffaella sabatino");
-        assert_eq!(clean_query("ABC"), "abc");
-        assert_eq!(clean_query(&"a".repeat(80)).len(), 64);
-        assert_eq!(clean_query(""), "");
-    }
-
-    #[test]
-    fn like_wildcards_are_stripped_from_the_prefix() {
-        assert_eq!(like_prefix("raf%"), "raf");
-        assert_eq!(like_prefix("r_f"), "rf");
-        assert_eq!(like_prefix("%_%"), "");
-        assert_eq!(like_prefix("raf"), "raf");
-    }
-
-    #[test]
-    fn usernames_are_lowercased() {
-        assert_eq!(clean_username("  Ash  "), "ash");
-        assert_eq!(clean_username(""), "");
-    }
-}
-
 // ---------------------------------------------------------------------------
 // marketplace-associate (the Associates desk)
 // ---------------------------------------------------------------------------

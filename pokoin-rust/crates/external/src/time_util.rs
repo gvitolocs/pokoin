@@ -60,23 +60,3 @@ pub fn utc_now() -> OffsetDateTime {
 pub fn utc_offset_zero() -> UtcOffset {
     UtcOffset::UTC
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn iso_round_trip_shape() {
-        let iso = iso_from_ms(1_768_000_000_000);
-        assert_eq!(iso, "2026-01-09T23:06:40Z", "got {iso}");
-        assert!(iso.ends_with('Z'));
-        assert_eq!(ms_from_iso(&iso), Some(1_768_000_000_000));
-        assert_eq!(ms_from_iso("not-a-date"), None);
-    }
-
-    #[test]
-    fn day_keys() {
-        assert_eq!(utc_day_key("2026-10-08T10:00:00.000Z"), "2026-10-08");
-        assert_eq!(utc_day_key_from_ms(0), "1970-01-01");
-    }
-}

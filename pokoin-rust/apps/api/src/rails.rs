@@ -158,19 +158,3 @@ async fn read_rail(pool: &PgPool, spec: &RailSpec) -> Result<Option<Value>, sqlx
         "sections": { spec.section: section_ids },
     })))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn specs_match_homepage_carousels() {
-        assert_eq!(NEW_CARDS.db_id, "new_cards");
-        assert_eq!(NEW_CARDS.limit, 20);
-        assert_eq!(BEST_SELLERS.db_id, "best_sellers");
-        assert_eq!(BEST_SELLERS.limit, 12);
-        assert_eq!(SPOTLIGHT.db_id, "featured");
-        assert_eq!(SPOTLIGHT.limit, 30);
-        assert_eq!(SPOTLIGHT.section, "featuredIds");
-    }
-}

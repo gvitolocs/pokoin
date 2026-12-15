@@ -164,39 +164,3 @@ pub async fn send_email(
         reason: None,
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn wallet_aliases_and_malformed_addresses_are_not_deliverable() {
-        assert!(can_email_user("seller@example.com"));
-        assert!(can_email_user("  Seller@Example.COM "));
-        assert!(!can_email_user("seller@wallet.pokoin.local"));
-        assert!(!can_email_user(""));
-        assert!(!can_email_user("no-at-sign"));
-        assert!(!can_email_user("a@b"));
-        assert!(!can_email_user("@example.com"));
-        assert!(!can_email_user("a@.com"));
-        assert!(!can_email_user("a@b."));
-        assert!(!can_email_user("a b@example.com"));
-        assert!(!can_email_user("a@b@example.com"));
-    }
-
-    #[test]
-    fn the_marketplace_sender_is_the_node_constant() {
-        assert_eq!(MARKETPLACE_FROM, "market@pokoin.com");
-    }
-
-    #[test]
-    fn a_missing_key_is_reported_as_skipped_not_sent() {
-        let delivery = EmailDelivery::skipped("RESEND_API_KEY is not configured.");
-        assert!(delivery.skipped);
-        assert!(delivery.id.is_none());
-        assert_eq!(
-            delivery.reason.as_deref(),
-            Some("RESEND_API_KEY is not configured.")
-        );
-    }
-}

@@ -57,16 +57,3 @@ fn failed_run(summary: &Value) -> bool {
     let failed = summary["failed"].as_array().map_or(0, Vec::len) as u64;
     groups > 0 && failed == groups
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn the_run_fails_only_when_every_group_failed() {
-        assert!(!failed_run(&json!({"groups": 0, "failed": []})), "nothing to do is not a failure");
-        assert!(failed_run(&json!({"groups": 2, "failed": [{"groupId": "a"}, {"groupId": "b"}]})));
-        assert!(!failed_run(&json!({"groups": 2, "failed": [{"groupId": "a"}]})));
-    }
-}

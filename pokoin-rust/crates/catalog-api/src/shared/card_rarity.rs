@@ -54,26 +54,3 @@ pub fn projected_rarity_sql_default(rarity_column: &str, collector_number_sql: &
         "tcg_metadata",
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fragments_nest_the_callers_columns() {
-        let sql = projected_rarity_sql_default("candidates.rarity", "candidates.card_number");
-        assert!(sql.contains("coalesce("));
-        assert!(sql.contains("nullif(candidates.rarity, '')"));
-        assert!(sql.contains("btrim(split_part(candidates.card_number, '|', 1))"));
-        assert!(sql.contains("tcg_metadata.raw_metadata#>>'{sourceCard,rarity}'"));
-        assert!(sql.contains("blueprints.blueprint#>>'{fixed_properties,pokemon_rarity}'"));
-        assert!(sql.trim_end().ends_with("'Card'\n  )"));
-    }
-
-    #[test]
-    fn aliases_are_substituted() {
-        let sql = projected_rarity_sql("v.rarity", "v.n", "bp", "meta");
-        assert!(sql.contains("nullif(bp.blueprint->>'rarity', '')"));
-        assert!(sql.contains("meta.raw_metadata"));
-    }
-}

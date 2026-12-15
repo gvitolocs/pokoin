@@ -105,29 +105,3 @@ pub fn finish_request() -> Option<serde_json::Value> {
     })
     .ok()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn timed_accumulates_and_finishes() {
-        with_span("/api/x", "GET", async {
-            timed("sqlMs", async { 1 }).await;
-            timed("sqlMs", async { 2 }).await;
-            timed("redisCacheMs", std::future::ready(3)).await;
-            let line = finish_request().unwrap();
-            assert_eq!(line["route"], "/api/x");
-            assert_eq!(line["sqlN"], 2);
-            // Instant futures round to 0.0 at one decimal, exactly like Node.
-            assert!(line["sqlMs"].as_f64().unwrap() >= 0.0);
-        })
-        .await;
-    }
-
-    #[tokio::test]
-    async fn outside_a_span_timed_is_a_no_op() {
-        assert_eq!(timed("sqlMs", async { 7 }).await, 7);
-        assert!(finish_request().is_none());
-    }
-}

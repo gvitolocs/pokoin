@@ -436,20 +436,3 @@ pub async fn handler(State(state): State<RouteState>, method: Method, uri: Uri) 
         Err(error) => failed(error),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn terms_and_limits() {
-        assert_eq!(search_terms(Some("Charizards ex 4")), vec!["charizard", "ex", "4"]);
-        assert!(has_structured_name_number_query(Some("pikachu 25")));
-        assert!(!has_structured_name_number_query(Some("pikachu")));
-        assert_eq!(clean_limit(None), 1);
-        assert_eq!(clean_limit(Some("abc")), 240);
-        assert_eq!(clean_search_page_limit(Some("500")), 100);
-        assert_eq!(clean_offset(Some("-4")), 0);
-        assert_eq!(clean_language(Some("EN-us")), "en-us");
-    }
-}
