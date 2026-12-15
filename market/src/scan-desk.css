@@ -1465,9 +1465,9 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 
 .scan-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(var(--grid-tile-min, 218px), 1fr));
   /* 10px: the number grid.jsx works out a row count from when it cannot read the tracks. */
-  gap: 0.625rem;
+  gap: 0.7rem;
   align-items: start;
 }
 .scan-grid > .scan-empty { grid-column: 1 / -1; }
@@ -1509,9 +1509,10 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 .scan-tile .c-art img,
 .scan-tile .art-empty {
   width: 100%;
-  max-width: 9.5rem;
+  max-width: 100%;
   height: auto;
   aspect-ratio: 63 / 88;
+  border-radius: 7px;
   align-self: auto;
 }
 .scan-tile .c-card { flex: none; }
@@ -1556,4 +1557,104 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   .scan-toolbar { flex-wrap: wrap; }
   .scan-view-seg { margin-right: 0; }
   .scan-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* Value pills (batch + selected side-by-side), view+zoom bar, and card CM/CT jump links */
+.scan-value-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-left: 0.25rem;
+  flex-wrap: wrap;
+}
+.scan-val-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  background: rgb(255 255 255 / 0.05);
+  color: var(--ink, #f5f2ea);
+  font-size: 0.8rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.scan-val-pill.is-selected {
+  border-color: rgb(255 211 61 / 0.55);
+  background: rgb(255 211 61 / 0.14);
+  color: var(--yellow, #ffd33d);
+}
+.scan-pick-val {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-variant-numeric: tabular-nums;
+}
+.scan-pick-of {
+  font-size: 0.8rem;
+  color: var(--muted, #a9a4b8);
+}
+.scan-view-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-right: auto;
+  flex-wrap: wrap;
+}
+.scan-view-tools .scan-view-seg {
+  margin-right: 0;
+}
+.c-card-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.c-card-jump {
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+.c-card-jump:hover {
+  color: var(--yellow, #ffd33d);
+  text-decoration: underline;
+}
+.c-card-jumps {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+  flex-shrink: 0;
+}
+.c-jump-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.06rem 0.34rem;
+  border-radius: 5px;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  background: rgb(255 255 255 / 0.05);
+  color: var(--muted, #c9c3d8);
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1.3;
+  cursor: pointer;
+  letter-spacing: 0.01em;
+}
+.c-jump-pill:hover {
+  border-color: var(--yellow, #ffd33d);
+  color: var(--yellow, #ffd33d);
+  background: rgb(255 211 61 / 0.1);
+}
+.scan-tile {
+  font-size: calc(0.82rem * var(--grid-font-scale, 1));
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+.scan-tile:hover {
+  border-color: rgb(255 211 61 / 0.45);
 }

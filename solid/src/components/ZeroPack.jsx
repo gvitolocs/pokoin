@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, flush, For, lazy, Loading, onSettled, Show, untrack } from 'solid-js';
+import { gridZoomStyle } from '@market/grid-zoom.js';
 import { saveCardTraderZeroPick } from '@market/api.js';
 import {
   confirmPickEntry,
@@ -119,7 +120,7 @@ function DropRow(props) {
           when={props.groups.length}
           fallback={<p class="zero-drop-empty">{props.picked ? 'Nothing picked yet. Drag a card down, or click Pick.' : 'Nothing left to pick.'}</p>}
         >
-          <div class={['zero-grid', { 'is-horizontal': props.horizontal }]}>
+          <div class={['zero-grid', { 'is-horizontal': props.horizontal, 'has-zoom': Boolean(props.zoom) }]} style={props.zoom ? gridZoomStyle(props.zoom) : undefined}>
             <For each={props.groups}>
               {(group) => (
                 <>
@@ -189,7 +190,7 @@ export function PendingList(props) {
     <Show
       when={props.view === 'list'}
       fallback={(
-        <div class={['zero-grid', { 'is-horizontal': props.view === 'images-horizontal' }]}>
+        <div class={['zero-grid', { 'is-horizontal': props.view === 'images-horizontal', 'has-zoom': Boolean(props.zoom) }]} style={props.zoom ? gridZoomStyle(props.zoom) : undefined}>
           <For each={lines()}>{(item) => <ZeroLine item={item} horizontal={props.view === 'images-horizontal'} />}</For>
         </div>
       )}
@@ -484,6 +485,7 @@ export function ShipmentPanel(props) {
           hint={`${openLines().length} still to pick`}
           groups={openGroups()}
           horizontal={horizontal}
+          zoom={props.zoom}
           picked={false}
           zone="pick"
           over={hot('pick')}
@@ -499,6 +501,7 @@ export function ShipmentPanel(props) {
           hint={`${doneLines().length} picked`}
           groups={doneGroups()}
           horizontal={horizontal}
+          zoom={props.zoom}
           picked
           zone="picked"
           over={hot('picked')}

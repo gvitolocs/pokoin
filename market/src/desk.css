@@ -6079,3 +6079,203 @@ button.sell-quote b {
     min-height: 44px;
   }
 }
+
+/* Shared PowerTools-style 1..9 card grid zoom slider */
+.grid-zoom-ctrl {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.16rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid var(--line, rgb(255 255 255 / 0.14));
+  background: rgb(255 255 255 / 0.04);
+  font-size: 0.78rem;
+  color: var(--muted, #a9a4b8);
+}
+.grid-zoom-label {
+  font-weight: 600;
+  margin-right: 0.05rem;
+}
+.grid-zoom-step {
+  width: 1.35rem;
+  height: 1.35rem;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  background: rgb(255 255 255 / 0.06);
+  color: var(--ink, #f5f2ea);
+  font-size: 0.9rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.grid-zoom-step:hover:not(:disabled) {
+  border-color: var(--yellow, #ffd33d);
+  color: var(--yellow, #ffd33d);
+}
+.grid-zoom-step:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.grid-zoom-range {
+  width: 5.5rem;
+  accent-color: var(--yellow, #ffd33d);
+  cursor: pointer;
+}
+.grid-zoom-num {
+  min-width: 1rem;
+  text-align: center;
+  font-weight: 700;
+  color: var(--yellow, #ffd33d);
+  font-variant-numeric: tabular-nums;
+}
+
+/* MyPokoin dedicated Location filter, side-by-side selected value, and zoomable visual grids */
+.inv-loc-filter {
+  flex: 0 1 13.5rem;
+  min-width: 10.5rem;
+}
+.inv-selbar-val {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-variant-numeric: tabular-nums;
+}
+.inv-val-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid rgb(255 211 61 / 0.55);
+  background: rgb(255 211 61 / 0.14);
+  color: var(--yellow, #ffd33d);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+.inv-val-of {
+  font-size: 0.78rem;
+  color: var(--muted, #a9a4b8);
+}
+.mypokoin .collection-tile-grid,
+.mypokoin .inv-grid,
+.loc-grid {
+  grid-template-columns: repeat(auto-fill, minmax(var(--grid-tile-min, 218px), 1fr));
+}
+.mypokoin .collection-tile-grid.is-list {
+  grid-template-columns: 1fr;
+  gap: 0.4rem;
+}
+.mypokoin .collection-tile-grid.is-list .collection-tile {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.45rem 0.65rem;
+}
+.mypokoin .collection-tile-grid.is-list .collection-tile-art {
+  width: 2.75rem;
+  height: auto;
+  flex-shrink: 0;
+}
+.collection-view-bar,
+.loc-view-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.6rem;
+}
+.loc-view-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.inv-tile {
+  position: relative;
+}
+.inv-tile.is-picked .collection-tile {
+  border-color: var(--yellow, #ffd33d);
+  box-shadow: 0 0 0 1px rgb(255 211 61 / 0.4);
+}
+.inv-tile-pick {
+  position: absolute;
+  top: 0.45rem;
+  left: 0.45rem;
+  z-index: 3;
+  display: inline-grid;
+  place-items: center;
+  width: 1.55rem;
+  height: 1.55rem;
+  border-radius: 6px;
+  background: rgb(14 13 18 / 0.82);
+  border: 1px solid rgb(255 255 255 / 0.22);
+  cursor: pointer;
+}
+.inv-tile-pick input {
+  width: 0.95rem;
+  height: 0.95rem;
+  accent-color: var(--yellow, #ffd33d);
+  cursor: pointer;
+}
+.inv-tile-facets {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex-wrap: wrap;
+  margin-top: 0.15rem;
+}
+.inv-tile-qty {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ink, #f5f2ea);
+}
+.inv-tile-loc {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0.05rem 0.35rem;
+  border-radius: 5px;
+  background: rgb(255 255 255 / 0.08);
+  color: var(--muted, #cfc9dc);
+  font-size: 0.72rem;
+}
+.inv-tile-price-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  margin-top: 0.15rem;
+}
+.inv-tile-jumps {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-top: 0.15rem;
+}
+.inv-tile .c-jump-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.06rem 0.34rem;
+  border-radius: 5px;
+  border: 1px solid rgb(255 255 255 / 0.16);
+  background: rgb(255 255 255 / 0.06);
+  color: var(--muted, #c9c3d8);
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1.3;
+  cursor: pointer;
+}
+.inv-tile .c-jump-pill:hover {
+  border-color: var(--yellow, #ffd33d);
+  color: var(--yellow, #ffd33d);
+}
+.inv-tile-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  padding: 0.25rem 0.5rem 0.35rem;
+}

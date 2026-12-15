@@ -12,6 +12,8 @@ import {
 } from '@market/api.js';
 import { formatOrderMoney } from '@market/order-status.js';
 import { normalizeView, VIEW_KEY, ZERO_VIEWS } from '@market/zero-pick.js';
+import { readGridZoom, writeGridZoom } from '@market/grid-zoom.js';
+import GridZoomControl from '../components/GridZoomControl.jsx';
 import { DEFAULT_SORT_FIELDS, sortSequence, sortZeroLines, validateSortFields } from '@market/zero-sort.js';
 import { Alert, DeskPanel, EmptyDesk } from '../components/Desk.jsx';
 import SignedIn from '../components/SignedIn.jsx';
@@ -236,6 +238,8 @@ function ZeroDesk(props) {
   const [loading, setLoading] = createSignal(false);
   const [listMode, setListMode] = createSignal('weekly');
   const [view, setViewSignal] = createSignal(readView());
+  const [gridZoom, setGridZoom] = createSignal(readGridZoom());
+  const chooseGridZoom = (next) => setGridZoom(writeGridZoom(next));
   const setView = (next) => { setViewSignal(next); writeView(next); };
   const initialSorting = untrack(() => data()?.sorting);
   const [sortFields, setSortFields] = createSignal(initialSorting?.fields || [...DEFAULT_SORT_FIELDS]);
@@ -623,6 +627,9 @@ function ZeroDesk(props) {
                 </button>
               )}
             </For>
+            <Show when={view() === 'images-vertical' || view() === 'images-horizontal'}>
+              <GridZoomControl value={gridZoom()} onChange={chooseGridZoom} />
+            </Show>
           </div>
           <ZeroSortBar
             fields={sortFields()}
@@ -665,6 +672,7 @@ function ZeroDesk(props) {
               powerTools={data()?.powerTools}
               preview={props.preview}
               view={view()}
+              zoom={gridZoom()}
               sortFields={sortFields()}
               onChanged={refreshLines}
             />
@@ -675,7 +683,7 @@ function ZeroDesk(props) {
       <Show when={showingPending()}>
         <DeskPanel flush class="zero-pending-panel" title="Waiting for the next merge">
           <Show when={pendingItems().length} fallback={<p class="zero-drop-empty">No Zero sale is waiting for the next merge.</p>}>
-            <PendingList items={pendingItems()} view={view()} sortFields={sortFields()} />
+            <PendingList items={pendingItems()} view={view()} zoom={gridZoom()} sortFields={sortFields()} />
           </Show>
         </DeskPanel>
       </Show>

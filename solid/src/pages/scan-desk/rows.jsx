@@ -288,11 +288,60 @@ export function CardIdentity(props) {
     scanOwnerBook(authUser()?.uid || accountProfile()?.uid || '', gameIdFromHost()),
     row(),
   ));
+  const cardTitle = () => row().cardName || (row().cardId ? `#${row().cardId}` : 'Not identified');
   return (
     <span class="c-card">
       <Show
         when={unidentified()}
-        fallback={<strong>{row().cardName || (row().cardId ? `#${row().cardId}` : 'Not identified')}</strong>}
+        fallback={(
+          <span class="c-card-head">
+            <Show
+              when={row().cardId && props.onOpenMarketSource}
+              fallback={<strong>{cardTitle()}</strong>}
+            >
+              <button
+                type="button"
+                class="c-card-jump"
+                tabindex={-1}
+                title="Open card market page in a new tab"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  props.onOpenMarketSource?.();
+                }}
+              >
+                {cardTitle()}
+              </button>
+            </Show>
+            <Show when={row().cardId && props.onOpenMarketSource}>
+              <span class="c-card-jumps" aria-label="Open on marketplace">
+                <button
+                  type="button"
+                  class="c-jump-pill is-cm"
+                  tabindex={-1}
+                  title="Open on Cardmarket"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    props.onOpenMarketSource('cardmarket');
+                  }}
+                >
+                  CM ↗
+                </button>
+                <button
+                  type="button"
+                  class="c-jump-pill is-ct"
+                  tabindex={-1}
+                  title="Open on CardTrader"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    props.onOpenMarketSource('cardtrader');
+                  }}
+                >
+                  CT ↗
+                </button>
+              </span>
+            </Show>
+          </span>
+        )}
       >
         <ReplacePrinting inline onPick={pick} onClose={() => props.onReplaceDone()} seed="" />
       </Show>
@@ -659,6 +708,7 @@ export function QueueRow(props) {
           remapTried={props.remapTried}
           onPick={(id) => props.onPick(id)}
           onReplaceDone={() => props.onReplaceDone()}
+          onOpenMarketSource={props.onOpenMarketSource}
         />
       </span>
       <span class="c-lang">
