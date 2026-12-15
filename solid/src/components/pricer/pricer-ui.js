@@ -211,13 +211,15 @@ export function pickExampleComp(comps, input) {
 
 /**
  * The CardTrader ask beside a strategy's comp: the offer of its toggles
- * (`ctMatch`). Null for every other source and basis — only CardTrader
+ * (`ctMatch`), or for a `zeroOnly` strategy only what its Zero offers say
+ * (`ctMatchZero`). Null for every other source and basis — only CardTrader
  * offers have an ask beside the net.
  */
 export function askFor(comp, input) {
   const strategy = normalizeStrategy(input);
   if (strategy.source !== 'cardtrader' || strategy.basis !== 'offers') return null;
   const key = matchKey(strategy.match);
+  if (strategy.zeroOnly) return positive(comp?.ctMatchZero?.[key]?.grossPkn);
   if (comp?.ctMatch && typeof comp.ctMatch === 'object') return positive(comp.ctMatch[key]?.grossPkn);
   return key === 'CLFE' ? positive(comp?.ctMatchedGrossPkn) : key === '' ? positive(comp?.ctCheapestGrossPkn) : null;
 }

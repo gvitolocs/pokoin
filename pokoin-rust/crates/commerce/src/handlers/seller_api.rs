@@ -1342,7 +1342,9 @@ async fn cm_undercut(state: &DomainState, grant: &Grant, body: &Value) -> Result
         .filter_map(|row| row.as_ref())
         .cloned()
         .collect();
-    let comps = super::pricer::comps_for(state, &grant.seller_uid, &listing_rows).await?;
+    let comps = super::pricer::comps_for(state, &grant.seller_uid, &listing_rows, false)
+        .await
+        .map_err(|error| *error)?;
     let out: Vec<Value> = inputs
         .iter()
         .zip(&rows)
@@ -1426,8 +1428,26 @@ async fn price_quote(state: &DomainState, grant: &Grant, body: &Value) -> Result
         }
         quotes.push(quote);
     }
-    let listing_rows: Vec<Value> = rows.iter().map(|(_, row, _)| row.clone()).collect();
-    let comps = super::pricer::comps_for(state, uid, &listing_rows).await?;
+    // Each row is quoted by its own strategy, and a zero-only one must be read
+    // from the live book: a stored facet holds no per-offer Zero data.
+    let mut plain: Vec<Value> = Vec::new();
+    let mut zero_only: Vec<Value> = Vec::new();
+    for (_, row, strategy) in &rows {
+        if pokoin_external::pricing::zero_only(strategy) {
+            zero_only.push(row.clone());
+        } else {
+            plain.push(row.clone());
+        }
+    }
+    let mut comps = super::pricer::comps_for(state, uid, &plain, false)
+        .await
+        .map_err(|error| *error)?;
+    if !zero_only.is_empty() {
+        let zero_comps = super::pricer::comps_for(state, uid, &zero_only, true)
+            .await
+            .map_err(|error| *error)?;
+        comps.extend(zero_comps);
+    }
     for (index, row, strategy) in &rows {
         let comp = comps.get(row["id"].as_str().unwrap_or(""));
         let quote = &mut quotes[*index];

@@ -75,6 +75,7 @@ export const scanApi = {
   openBatches: (token) => get('/api/scan-batch?list=open', token),
   defaults: (token, batchId, defaults) => post('/api/scan-batch?action=defaults', { batchId, defaults }, token),
   patch: (token, itemId, patch, batchId) => post('/api/scan-batch?action=item', withBatch({ itemId, patch }, batchId), token),
+  bulkPatch: (token, batchId, edits) => post('/api/scan-batch?action=items', { batchId, edits }, token),
   add: (token, batchId, body) => post('/api/scan-batch?action=add', { batchId, ...body }, token),
   remove: (token, itemId, batchId) => post('/api/scan-batch?action=remove', withBatch({ itemId }, batchId), token),
   restore: (token, itemId, batchId) => post('/api/scan-batch?action=restore', withBatch({ itemId }, batchId), token),

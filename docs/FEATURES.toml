@@ -265,7 +265,7 @@ id = "scan-batch-submit"
 name = "Scanned rows become listings; unpriced rows join the batch pricing group"
 money = true
 entry = ["solid/src/pages/ScanDesk.jsx", "solid/src/pages/scan-desk/bars.jsx", "solid/src/components/BoxNameAsk.jsx", "market/src/scan-api.js", "market/src/scan-model.js", "market/src/box-name.js"]
-proof = ["pokoin-rust/crates/external/tests/scan_batch_pricing_flow.rs::an_unpriced_row_is_listed_paused_and_joins_the_batch_group", "market/src/box-name.test.js"]
+proof = ["pokoin-rust/crates/external/tests/scan_batch_pricing_flow.rs::an_unpriced_row_is_listed_paused_and_joins_the_batch_group", "pokoin-rust/crates/external/tests/scan_batch_ownership_retry_flow.rs::a_failed_ownership_write_leaves_no_listing_and_the_batch_open", "pokoin-rust/crates/external/tests/scan_listing_game_flow.rs::a_scan_batch_lists_its_own_game_and_never_the_column_default", "market/src/box-name.test.js"]
 status = "proved"
 
 [[flow]]
@@ -289,7 +289,7 @@ id = "pricer"
 name = "Seller bulk-reprices listings by pricing group and strategy"
 money = true
 entry = ["solid/src/pages/Inventory.jsx", "solid/src/components/pricer/PricerTab.jsx"]
-proof = ["pokoin-rust/crates/commerce/tests/price_ownership_flow.rs::po2_manual_price_kept_a_run_never_writes_a_listing_that_left", "pokoin-rust/crates/external/tests/pricer_sources_flow.rs::read_prices_attaches_every_source_from_the_real_tables", "pokoin-rust/crates/external/tests/pricing_store_flow.rs::groups_hold_one_sellers_listings_one_group_each"]
+proof = ["pokoin-rust/crates/commerce/tests/price_ownership_flow.rs::po2_manual_price_kept_a_run_never_writes_a_listing_that_left", "pokoin-rust/crates/external/tests/pricer_sources_flow.rs::read_prices_attaches_every_source_from_the_real_tables", "pokoin-rust/crates/external/tests/pricing_store_flow.rs::groups_hold_one_sellers_listings_one_group_each", "pokoin-rust/crates/external/tests/zero_only_floor_flow.rs::a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero", "pokoin-rust/crates/external/src/pricing.rs::only_a_cardtrader_offers_rule_keeps_the_zero_setting", "pokoin-rust/crates/external/src/pricing.rs::a_zero_only_strategy_prices_from_the_zero_offers_only", "market/src/pricer-zero-only.test.js"]
 status = "proved"
 
 [[flow]]
