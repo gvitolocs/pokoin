@@ -1528,7 +1528,7 @@ function CardDesk(props) {
       <Match when={!page()?.card && !stubCard()}>{skeleton()}</Match>
       <Match when>
         <article class="card-page flutter-page">
-          <CardSelectGrid class="card-desk-select" contents>
+          <CardSelectGrid class="card-desk-select" contents cards={card()?.id ? [card(), ...related()] : related()}>
             <SeoHead
               title={cardDocumentTitle(card())}
               description={cardSeoDescription(card())}
