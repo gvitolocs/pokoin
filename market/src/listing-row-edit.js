@@ -187,6 +187,15 @@ export function listingPresets(prices, row) {
 export function editListingBody(form = {}, editing = null) {
   const flags = form.flags || {};
   const graded = flags.graded === true;
+  const collectionOnly = form.collectionOnly === true;
+  const status = collectionOnly
+    ? 'paused'
+    : (form.collectionOnly === false
+      ? 'active'
+      : (text(field(editing, 'status')).toLowerCase() === 'paused' ? 'paused' : 'active'));
+  const priceFields = collectionOnly
+    ? { pricePkn: 0 }
+    : editPriceFields(form.amount, field(editing, 'pricePkn', 'price_pkn'), form.priceTyped === true);
   const body = {
     condition: form.condition,
     language: form.language,
@@ -199,15 +208,17 @@ export function editListingBody(form = {}, editing = null) {
     gradingCompany: graded ? text(form.company) : null,
     grade: graded ? text(form.grade) : null,
     certificationId: graded ? text(form.cert) : null,
-    shippingAvailable: flags.shipping !== false,
+    shippingAvailable: collectionOnly ? false : flags.shipping !== false,
     sellerComment: text(form.comment),
-    status: text(field(editing, 'status')).toLowerCase() === 'paused' ? 'paused' : 'active',
-    ...editPriceFields(form.amount, field(editing, 'pricePkn', 'price_pkn'), form.priceTyped === true),
+    status,
+    ...priceFields,
   };
   if (form.sendLocation) body.location = form.location || '';
   if (form.showSigned) body.signed = flags.signed === true;
   if (form.showAltered) body.altered = flags.altered === true;
   if (form.sellerUid) body.sellerUid = form.sellerUid;
+  const acquiredAt = text(form.acquiredAt);
+  if (acquiredAt) body.acquiredAt = acquiredAt;
   return body;
 }
 
@@ -217,10 +228,14 @@ export const LISTING_MAX_COPIES = 99;
 /**
  * '' when this price and copy count can be listed, else the sentence every sell
  * surface shows. `amount` is PKN already, from the caller's own conversion.
+ * Collection-only (`paused`, not for sale) items allow price 0.
  */
-export function listingAskProblem(amount, quantity) {
+export function listingAskProblem(amount, quantity, options = {}) {
   const copies = Number.parseInt(quantity, 10);
-  if (!Number.isFinite(amount) || amount <= 0) return 'Enter a valid price and quantity.';
+  const collectionOnly = options?.collectionOnly === true;
+  if (!collectionOnly && (!Number.isFinite(amount) || amount <= 0)) {
+    return 'Enter a valid price and quantity.';
+  }
   if (!Number.isSafeInteger(copies) || copies < 1 || copies > LISTING_MAX_COPIES) return 'Enter a valid price and quantity.';
   return '';
 }
@@ -239,7 +254,8 @@ export function listingAskProblem(amount, quantity) {
 export function listingCreateBody(form = {}) {
   const flags = form.flags || {};
   const graded = flags.graded === true;
-  return {
+  const collectionOnly = form.collectionOnly === true;
+  const body = {
     cardId: text(form.cardId),
     sellerName: text(form.sellerName),
     sellerCountry: text(form.sellerCountry),
@@ -247,11 +263,11 @@ export function listingCreateBody(form = {}) {
     sellerReputationLabel: 'New',
     targets: {
       pokoin: form.targets?.pokoin !== false,
-      cardtrader: form.targets?.cardtrader === true,
+      cardtrader: collectionOnly ? false : form.targets?.cardtrader === true,
     },
     condition: text(form.condition),
     language: text(form.language),
-    pricePkn: form.amount,
+    pricePkn: collectionOnly ? 0 : form.amount,
     quantityAvailable: Number.parseInt(form.quantity, 10),
     signed: false,
     reverse: form.foil === 'reverse',
@@ -262,7 +278,7 @@ export function listingCreateBody(form = {}) {
     gradingCompany: graded ? text(form.company) : null,
     grade: graded ? text(form.grade) : null,
     certificationId: graded ? text(form.cert) : null,
-    shippingAvailable: flags.shipping !== false,
+    shippingAvailable: collectionOnly ? false : flags.shipping !== false,
     reserveAvailable: false,
     nftAvailable: false,
     sellerComment: text(form.comment),
@@ -273,6 +289,10 @@ export function listingCreateBody(form = {}) {
     setName: text(form.setName),
     collectorNumber: text(form.collectorNumber),
   };
+  if (collectionOnly) body.status = 'paused';
+  const acquiredAt = text(form.acquiredAt);
+  if (acquiredAt) body.acquiredAt = acquiredAt;
+  return body;
 }
 
 /** The group id of one listing; `memberships` is the store's Map or the server's pairs. */

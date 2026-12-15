@@ -132,6 +132,7 @@ export const HISTORY_PRESETS = [
   { id: '6M', label: '6M', days: 182, phrase: 'in the last 6 months' },
   { id: '1Y', label: '1Y', days: 365, phrase: 'in the last year' },
   { id: '2Y', label: '2Y', days: 730, phrase: 'in the last 2 years' },
+  { id: '5Y', label: '5Y', days: 1826, phrase: 'in the last 5 years' },
   { id: 'MAX', label: 'MAX', days: null, phrase: 'all time' },
 ];
 
@@ -269,13 +270,26 @@ export function historyDayAt(points, dayKey) {
 }
 
 const TICK_DAY_STEPS = [1, 2, 7, 14];
-const TICK_MONTH_STEPS = [1, 2, 3, 6, 12];
+const TICK_MONTH_STEPS = [1, 2, 3, 6, 12, 24, 36, 48, 60];
 
 function monthTicks(from, end, months) {
   const ticks = [];
   const [y, m] = from.split('-').map(Number);
   let year = y;
   let month = m - 1;
+  if (months >= 12) {
+    // Align multi-year ticks to January 1 so long horizons read cleanly as years.
+    const stepYears = Math.max(1, Math.round(months / 12));
+    let yr = m === 1 ? y : y + 1;
+    while (yr % stepYears !== 0) yr += 1;
+    for (let guard = 0; guard < 100; guard += 1) {
+      const day = `${yr}-01-01`;
+      if (day > end) break;
+      if (day >= from) ticks.push(day);
+      yr += stepYears;
+    }
+    return ticks;
+  }
   for (let guard = 0; guard < 400; guard += 1) {
     if (month % months === 0) {
       const day = `${year}-${String(month + 1).padStart(2, '0')}-01`;
@@ -292,7 +306,7 @@ function monthTicks(from, end, months) {
 }
 
 /**
- * Round-date ticks across the day scale: days, Mondays, then month starts.
+ * Round-date ticks across the day scale: days, Mondays, months, then years.
  * Ticks crowding an edge are dropped, so the first day and the Today (or end
  * day) label keep their room.
  */
@@ -300,6 +314,7 @@ export function historyDateTicks(timeline, maxTicks = 7) {
   if (!timeline?.span) return [];
   const { from, to, span } = timeline;
   let dates = [];
+  let yearlyOnly = false;
   const dayStep = TICK_DAY_STEPS.find((step) => span / step <= maxTicks);
   if (dayStep) {
     const epoch = '1970-01-05'; // a Monday
@@ -308,7 +323,8 @@ export function historyDateTicks(timeline, maxTicks = 7) {
       if (((offset % dayStep) + dayStep) % dayStep === 0) dates.push(day);
     }
   } else {
-    const months = TICK_MONTH_STEPS.find((step) => span / (step * 30.44) <= maxTicks) || 12;
+    const months = TICK_MONTH_STEPS.find((step) => span / (step * 30.44) <= maxTicks) || 60;
+    yearlyOnly = months >= 12;
     dates = monthTicks(from, to, months);
   }
   const withYear = from.slice(0, 4) !== to.slice(0, 4);
@@ -317,7 +333,9 @@ export function historyDateTicks(timeline, maxTicks = 7) {
     .filter((tick) => tick.ratio > 0.04 && tick.ratio < (timeline.live ? 0.92 : 0.96))
     .map((tick, index) => ({
       ...tick,
-      label: formatHistoryAxisLabel(tick.date, withYear && tick.date.slice(5, 7) === '01'),
+      label: yearlyOnly
+        ? tick.date.slice(0, 4)
+        : formatHistoryAxisLabel(tick.date, withYear && tick.date.slice(5, 7) === '01'),
       // Every other tick steps aside on a phone.
       minor: index % 2 === 1,
     }));

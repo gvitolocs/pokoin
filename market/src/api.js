@@ -1,4 +1,5 @@
 import { inventoryBooks } from './inventory-book.js';
+import { consumePortfolioHistoryRefresh } from './portfolio-history-cache.js';
 import { priceCheckKey } from './inventory-price.js';
 import { exactNameQuery, filterExactNameRows } from './exact-name.js';
 import { C1_DICTIONARY, C1Error, decodeC1, isC1 } from './compact.js';
@@ -1076,8 +1077,12 @@ export function fetchCardTraderAssets(token) {
 }
 
 /** Stored collection-value days. The server prices the pile once per UTC day. */
-export function fetchPortfolioHistory(token) {
-  return getJson('/api/marketplace-portfolio-history', {
+export function fetchPortfolioHistory(token, options = {}) {
+  const refresh = options?.refresh === true || consumePortfolioHistoryRefresh();
+  const path = refresh
+    ? '/api/marketplace-portfolio-history?refresh=1'
+    : '/api/marketplace-portfolio-history';
+  return getJson(path, {
     headers: {
       Authorization: `Bearer ${token}`,
     },
