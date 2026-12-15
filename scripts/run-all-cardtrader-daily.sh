@@ -4,7 +4,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=scripts/cardtrader-daily-paths.sh
 source scripts/cardtrader-daily-paths.sh
-export POKOIN_CATALOG_RUN_ROOT="${POKOIN_CATALOG_RUN_ROOT:-/home/nez/data/pokoin-catalog-refresh/daily/$(date -u +%F)}"
+export POKOIN_CATALOG_RUN_ROOT="${POKOIN_CATALOG_RUN_ROOT:-$HOME/data/pokoin-catalog-refresh/daily/$(date -u +%F)}"
 mkdir -p "$POKOIN_CATALOG_RUN_ROOT"
 run_started_at=$(date -u +%FT%TZ)
 result=0
@@ -59,7 +59,7 @@ POKOIN_CT_SOLD_GAMES_FIRST="${POKOIN_CT_SOLD_GAMES_FIRST:-palworld,union_arena,c
 if [[ -n "${POKOIN_CT_DUMP_HOME:-}" ]]; then
   POKOIN_NEWSET_BIN="${POKOIN_NEWSET_BIN:-$POKOIN_CT_DUMP_HOME/current/pokoin-newset}"
 else
-  POKOIN_NEWSET_BIN="${POKOIN_NEWSET_BIN:-/home/nez/services/pokoin-cardtrader/current/pokoin-newset}"
+  POKOIN_NEWSET_BIN="${POKOIN_NEWSET_BIN:-$HOME/services/pokoin-cardtrader/current/pokoin-newset}"
 fi
 run_stamp=$(date -u +%Y%m%dT%H%M%SZ)
 # Per-run marker directory: the first action inside a scoped stage writes that stage's marker

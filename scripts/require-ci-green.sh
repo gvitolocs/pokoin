@@ -211,7 +211,7 @@ fi
 # Every deploy runs from the canonical integration checkout, so uncommitted work there — left by a generator or by
 # another agent — blocks its next fast-forward to origin/main. The gate only says so: it is not a refusal, it is not
 # logged, it does not change the result, and it never shows the contents of the files listed.
-CANONICAL_DEFAULT=/home/nez/Projects/Startup/Pokoin/pokoin-web
+CANONICAL_DEFAULT="$HOME/Projects/Startup/Pokoin/pokoin-web"
 CANONICAL_KNOWN='?? server/node_modules/'
 CANONICAL_MAX=15
 

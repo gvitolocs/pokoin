@@ -29,26 +29,26 @@ for tool in node docker python3 ssh rsync scp timeout; do
   esac
   executable "$stages" "$tool"
 done
-cardvault=/home/nez/Projects/Startup/Pokoin/cardvault/pokemon_card_vault
+cardvault=$HOME/Projects/Startup/Pokoin/cardvault/pokemon_card_vault
 readable catalog "$cardvault/scripts/cardtrader-multigame-import.js"
 readable catalog "$cardvault/node_modules/pg/package.json"
-cluster=/home/nez/Projects/Startup/Pokoin/pokemon-card-extension/scripts/cluster-name-version-sets.py
+cluster=$HOME/Projects/Startup/Pokoin/pokemon-card-extension/scripts/cluster-name-version-sets.py
 readable artwork "$cluster"
 cache_dir="${CLUSTER_SETS_OUT_DIR:-$(dirname "$cluster")/out}"
 readable artwork "$cache_dir/artbox-clip.npz"
 readable artwork "$cache_dir/artbox-pixel.npz"
-for objects in "${POKOIN_NVME_LEFTOVERS:-/home/nez/data/pokoin-leftovers}/objects" /home/nez/data/pokoin-leftovers/objects; do
+for objects in "${POKOIN_NVME_LEFTOVERS:-$HOME/data/pokoin-leftovers}/objects" $HOME/data/pokoin-leftovers/objects; do
   [[ -d "$objects" && -r "$objects" && -w "$objects" && -x "$objects" ]] \
     || problem 'pictures,picture-sync,artwork' "$objects" 'missing or inaccessible objects directory'
 done
 # Check the nearest existing output ancestor without creating anything.
-run_root="${POKOIN_CATALOG_RUN_ROOT:-/home/nez/data/pokoin-catalog-refresh/daily/$(date -u +%F)}"
+run_root="${POKOIN_CATALOG_RUN_ROOT:-$HOME/data/pokoin-catalog-refresh/daily/$(date -u +%F)}"
 ancestor="$run_root"
 while [[ ! -e "$ancestor" && "$ancestor" != / ]]; do ancestor=$(dirname "$ancestor"); done
 [[ -d "$ancestor" && -w "$ancestor" && -x "$ancestor" ]] \
   || problem 'catalog,pictures,artwork,dump,notification' "$run_root" "inaccessible output ancestor $ancestor"
 # Delivery is best effort, just like the optional installed stages.
-notifier="${POKOIN_PRICE_NOTIFIER:-/home/nez/Projects/Startup/Pokoin/tcgprices/notify_flareon.py}"
+notifier="${POKOIN_PRICE_NOTIFIER:-$HOME/Projects/Startup/Pokoin/tcgprices/notify_flareon.py}"
 [[ -f "$notifier" && -r "$notifier" ]] || warning notification "$notifier" 'missing notifier; delivery will be pending'
 optional dump "$DUMP_BIN"
 optional prices "$PRICE_BIN"
