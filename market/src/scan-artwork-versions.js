@@ -88,6 +88,92 @@ export function applyToAllEdits(rows, patch = {}) {
 }
 
 /**
+ * A field the seller left alone in the bulk edit bar. Distinct from every value
+ * a row can hold, so "set it to nothing" and "do not touch it" never read alike.
+ */
+export const UNCHANGED = '__unchanged__';
+
+/** The card fields the bulk bar can set at once; `pricing` is handled apart. */
+const BULK_CARD_FIELDS = ['condition', 'language', 'foilState', 'firstEdition', 'signed', 'altered', 'location'];
+
+/** Of those, the ones the row holds as true/false. */
+const BULK_FLAG_FIELDS = ['firstEdition', 'signed', 'altered'];
+
+/**
+ * A row's own pricing choice in the shape a write sends for one row — the value
+ * `rowPricingPatch` returns (`solid/src/pages/scan-desk/pricing.js`): `{ groupId }`,
+ * `{ strategyId }`, `{ none: true }` or null (the row follows the batch).
+ */
+function rowPricingChoice(row) {
+  const raw = row?.pricing;
+  if (raw === 'none') return { none: true };
+  if (!raw || typeof raw !== 'object') return null;
+  if (raw.none === true) return { none: true };
+  const group = String(raw.groupId || '').trim();
+  if (group) return { groupId: group };
+  const strategy = String(raw.strategyId || '').trim();
+  return strategy ? { strategyId: strategy } : null;
+}
+
+/** One pricing choice as a string, so equal choices written differently compare equal. */
+function pricingChoiceKey(choice) {
+  const value = rowPricingChoice({ pricing: choice });
+  if (!value) return 'batch';
+  if (value.none) return 'none';
+  return value.groupId ? `group:${value.groupId}` : `strategy:${value.strategyId}`;
+}
+
+/**
+ * What "apply to these cards" stands for: one patch per selected active row,
+ * carrying only the fields the seller set and that row does not already have,
+ * plus that row's previous values of exactly those fields so the same rows can
+ * be sent back in one undo. A row with nothing to change is left out, so it is
+ * neither written nor named in the undo, and a row the seller did not pick never
+ * appears at all. `changedRows` are the rows the edits touch, so the bar counts
+ * cards (their quantities) before the seller commits.
+ *
+ * `form` maps each field to `UNCHANGED` or to the value to set; booleans are
+ * true or false, and `pricing` holds the per-row patch shape described above.
+ * Every picked row takes the same `location` text, which is safe: the slot a
+ * card sits at is not part of that string — `boxSlots`
+ * (`market/src/scan-model.js`) walks the storage order and hands each row of a
+ * box the position after the last one, so one box name never puts two cards in
+ * one place.
+ */
+export function bulkEdits(rows, selectedIds, form = {}) {
+  const selected = selectedIds instanceof Set ? selectedIds : new Set(selectedIds || []);
+  const wanted = {};
+  for (const key of BULK_CARD_FIELDS) {
+    if (form[key] !== undefined && form[key] !== UNCHANGED) wanted[key] = form[key];
+  }
+  const wantsPricing = form.pricing !== undefined && form.pricing !== UNCHANGED;
+  const edits = [];
+  const undo = [];
+  const changedRows = [];
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const id = String(row?.id || '');
+    if (!id || row.status !== 'active' || !selected.has(id)) continue;
+    const change = {};
+    const before = {};
+    for (const [key, value] of Object.entries(wanted)) {
+      const current = BULK_FLAG_FIELDS.includes(key) ? Boolean(row[key]) : row[key];
+      if (current === value) continue;
+      change[key] = value;
+      before[key] = current;
+    }
+    if (wantsPricing && pricingChoiceKey(row.pricing) !== pricingChoiceKey(form.pricing)) {
+      change.pricing = form.pricing;
+      before.pricing = rowPricingChoice(row);
+    }
+    if (!Object.keys(change).length) continue;
+    edits.push({ itemId: id, patch: change });
+    undo.push({ itemId: id, patch: before });
+    changedRows.push(row);
+  }
+  return { edits, undo, changedRows };
+}
+
+/**
  * Hits the batch language can list. Drop the other print universe when at
  * least one hit is in-family (EN batch hides Abyss Eye beside Pitch Black).
  * A foreign card with no in-family hit keeps every candidate.

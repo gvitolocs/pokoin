@@ -66,6 +66,7 @@ import { accountProfile } from '../stores/account.js';
 import { authUser, getBearer, signedIn } from '../stores/auth.js';
 import { sellerCurrency } from '../stores/buyer.js';
 import { AutoFocusButton, DefaultsBar, HelpOverlay, PerfPanel, QrBlock } from './scan-desk/bars.jsx';
+import { BulkEditBar } from './scan-desk/bulk-bar.jsx';
 import {
   acceptSuggestion,
   BATCH_FLAGS_KEY,
@@ -144,6 +145,8 @@ function ScanDeskDesk(props) {
   const [selection, setSelection] = createSignal(new Set());
   /** Rows ticked to price together ("Price selected"); separate from the shift-range selection. */
   const [picked, setPicked] = createSignal(new Set());
+  /** The bulk edit bar's one write is on its way. */
+  const [bulkBusy, setBulkBusy] = createSignal(false);
   /** Row ids the pricer pop-up sets a pricing choice for (null: closed). */
   const [pricingFor, setPricingFor] = createSignal(null);
   const [toasts, setToasts] = createSignal([]);
@@ -1151,6 +1154,60 @@ function ScanDeskDesk(props) {
     return runApi((t) => scanApi.bulkPatch(t, untrack(batch)?.id, edits));
   }
 
+  /**
+   * The bulk edit bar's one write: the edits go out in a single request, the
+   * rows the answer names go through the desk's normal `items` dispatch, and the
+   * whole change is one undo entry. The selection stays: the seller picks the
+   * next value from the same cards.
+   *
+   * The new values are held on the rows while the request is up — the same
+   * `pending` a typed edit uses — so the price run re-reads a row with the facets
+   * it is about to land on and drops its in-flight suggestion instead of writing
+   * an old shape's price onto a card the seller just reconditioned
+   * (`scan-desk/price-run.js`, `staleSuggestion`). A refused write takes the hold
+   * back, so nothing but the answer ever reaches the screen.
+   */
+  async function applyBulkEdits({ edits, undo } = {}) {
+    if (!untrack(batch)?.id || !edits?.length) return false;
+    if (props.preview) {
+      undoStack.push({
+        label: 'Bulk edit',
+        undo: () => applyRowsOnPage(undo),
+        redo: () => applyRowsOnPage(edits),
+      });
+      redoStack = [];
+      applyRowsOnPage(edits);
+      return true;
+    }
+    const holdToken = `${Date.now()}-${Math.random()}`;
+    const ids = edits.map((edit) => edit.itemId);
+    setBulkBusy(true);
+    setPending((state) => {
+      const next = { ...state };
+      for (const edit of edits) next[edit.itemId] = [...(next[edit.itemId] || []), { token: holdToken, changes: edit.patch }];
+      return next;
+    });
+    try {
+      await bulkEdit(edits);
+      undoStack.push({ label: 'Bulk edit', rows: { undo, redo: edits } });
+      redoStack = [];
+      return true;
+    } catch (err) {
+      setError(err.message || 'Cards not changed.');
+      return false;
+    } finally {
+      setPending((state) => {
+        const next = { ...state };
+        for (const id of ids) {
+          next[id] = (next[id] || []).filter((held) => held.token !== holdToken);
+          if (!next[id].length) delete next[id];
+        }
+        return next;
+      });
+      setBulkBusy(false);
+    }
+  }
+
   // ---------------------------------------------------------------- row commands
 
   const targetIds = () => {
@@ -2043,12 +2100,23 @@ function ScanDeskDesk(props) {
         </Show>
       </div>
 
-      <Show when={picked().size && !closed() && submitIntent() === 'list'}>
-        <div class="scan-pick-bar" role="region" aria-label="Rows selected for pricing">
-          <strong>{picked().size} selected</strong>
-          <button type="button" class="btn scan-pick-price" onClick={() => setPricingFor([...picked()])}>
-            <TagIcon size={17} /> Price selected
-          </button>
+      <Show when={picked().size && !closed()}>
+        <div class="scan-pick-bar" role="region" aria-label="Selected cards">
+          <strong>{picked().size} {picked().size === 1 ? 'card' : 'cards'} selected</strong>
+          <BulkEditBar
+            rows={list()}
+            picked={picked()}
+            busy={bulkBusy()}
+            showPricing={submitIntent() === 'list'}
+            pricing={pricingData()}
+            currencyCtx={pricingCtx()}
+            onApply={applyBulkEdits}
+          />
+          <Show when={submitIntent() === 'list'}>
+            <button type="button" class="btn scan-pick-price" onClick={() => setPricingFor([...picked()])}>
+              <TagIcon size={17} /> Price selected
+            </button>
+          </Show>
           <button type="button" class="btn ghost" onClick={() => setPicked(new Set())}>Clear</button>
         </div>
       </Show>
@@ -2077,12 +2145,12 @@ function ScanDeskDesk(props) {
       >
         <div class="scan-row scan-row-head" role="row">
           <span role="columnheader" class="c-num">
-            <Show when={!closed() && submitIntent() === 'list' && list().length} fallback="#">
+            <Show when={!closed() && list().length} fallback="#">
               <label class="c-pick">
                 <input
                   type="checkbox"
                   tabindex={-1}
-                  aria-label="Select every row for pricing"
+                  aria-label="Select every row"
                   checked={list().length > 0 && list().every((row) => picked().has(row.id))}
                   prop:indeterminate={picked().size > 0 && !list().every((row) => picked().has(row.id))}
                   onChange={(event) => setPicked(event.currentTarget.checked ? new Set(list().map((row) => row.id)) : new Set())}
@@ -2121,7 +2189,7 @@ function ScanDeskDesk(props) {
               problem={problems()[row().id] || rowProblem(row(), { intent: submitIntent(), priced: rowPriced })}
               priceOnLoad={rowPriced(row())}
               picked={picked().has(row().id)}
-              onTogglePick={!closed() && submitIntent() === 'list' ? () => togglePicked(row().id) : undefined}
+              onTogglePick={!closed() ? () => togglePicked(row().id) : undefined}
               pricingChip={submitIntent() === 'list' ? rowPricingChip(row(), defaults(), pricingData(), pricingCtx()) : null}
               onPricingChip={() => setPricingFor([row().id])}
               image={images()[row().id]}

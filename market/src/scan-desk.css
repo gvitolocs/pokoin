@@ -1319,6 +1319,10 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 .c-pricing-chip:hover:not(:disabled) { border-color: var(--yellow); color: var(--text); }
 .c-pricing-chip:disabled { cursor: default; }
 .scan-pick-bar {
+  /* Stays in reach while the seller works down a long batch. */
+  position: sticky;
+  top: calc(var(--topbar-h) + 0.25rem);
+  z-index: 4;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1327,9 +1331,60 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   padding: 0.45rem 0.7rem;
   border: 1px solid rgb(255 211 61 / 0.4);
   border-radius: 12px;
-  background: rgb(255 211 61 / 0.06);
+  /* Opaque, or the queue shows through the bar it scrolls under. */
+  background: color-mix(in srgb, var(--yellow) 7%, var(--bg));
 }
 .scan-pick-bar strong { color: var(--yellow); }
+
+/* Bulk edit toolbar: one field per card attribute, then the write itself. */
+.scan-bulk-field { flex: 0 0 auto; }
+.scan-bulk-field > span { white-space: nowrap; }
+.scan-bulk-field select { max-width: 10rem; }
+.scan-bulk-location input { width: 7rem; }
+.scan-bulk-mixed {
+  margin-left: 0.3rem;
+  padding: 0.02rem 0.32rem;
+  border: 1px dashed rgb(255 211 61 / 0.55);
+  border-radius: 999px;
+  color: var(--yellow);
+  font-size: 0.6rem;
+  font-style: normal;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+.scan-bulk-flags { position: relative; display: inline-flex; }
+.scan-bulk-caret { margin-left: 0.25rem; color: var(--muted); font-size: 0.65rem; font-style: normal; }
+.scan-bulk-held { color: var(--yellow); font-size: 0.72rem; font-weight: 800; }
+.scan-bulk-menu {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 0.35rem);
+  left: 0;
+  width: min(20rem, calc(100vw - 2rem));
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.7rem;
+  border: 1px solid var(--g5);
+  border-radius: 0.75rem;
+  background: var(--surface, #16141a);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  color: var(--text, #fff);
+}
+.scan-bulk-flag-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+.scan-bulk-tri button { padding: 0.25rem 0.45rem; font-size: 0.75rem; }
+.scan-bulk-menu-help { margin: 0; font-size: 0.72rem; color: var(--muted); }
+.scan-bulk-apply { margin-left: auto; }
+@media (max-width: 720px) {
+  .scan-bulk-apply { margin-left: 0; }
+}
 @media (max-width: 1100px) {
   .scan-row { grid-template-columns: 2.8rem minmax(9rem, 1fr) 2.6rem 3rem 5.6rem 5.4rem 5.6rem 2.2rem 6.4rem 5rem 2rem; }
   .scan-queue.intent-collection .scan-row { grid-template-columns: 2.8rem minmax(9rem, 1fr) 2.6rem 3rem 5.6rem 5.4rem 5.6rem 2.2rem 5rem 2rem; }
