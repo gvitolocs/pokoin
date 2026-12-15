@@ -162,6 +162,14 @@ again (`follow` in `nezopt-k3s.sh`). The timers stay as an hourly backstop
 2. **Sitemaps and extension zips**, as before.
 3. **Release**, as before: the Pi's commit, an x86_64 build from a detached worktree, a rollout.
 
+**`release <sha>`** (`nezopt-k3s.sh release <sha>`) is step 3 alone, for the commit you name. It takes the release from
+`$POKOIN_REPO` instead of the Pi: it refuses anything but a full 40-character commit that exists there, builds the
+x86_64 binary when `releases/<sha12>/pokoin-api` is missing, moves the `current` link and prunes the old releases the way
+`sync` does, then rolls `pokoin-api` and `pokoin-listing-sync`. It never reads the Pi, never rebuilds a secret, never
+touches sitemaps or extension zips, and never applies a manifest. That is what the nightly auto-deploy runs with
+`POKOIN_DEPLOY_TARGET=overflow` (docs/AUTO_DEPLOY.md), because the `sync` unit is blocked on purpose while the Pi is out
+of service. If the link already points at that release, it says so and restarts nothing.
+
 **Videos.** `nezopt-k3s.sh video`: `rsync -a` from the Pi into the CDN root, **never `--delete`**. On a
 miss the k3s CDN falls back to the Pi's own CDN: `POKOIN_CDN_FALLBACK_ORIGIN=http://172.31.250.15:18181`
 → `pokoin-pi-cdn-bridge` → `pokoin-pi-cdn-tunnel.service` (`ssh -L 18181:127.0.0.1:18081 pi-home`). It is never
@@ -216,7 +224,9 @@ an SSD moved to another USB port, 13:44 → 15:33 UTC.
 
 ```bash
 scripts/nezopt-k3s.sh status        # pods, HPA, CronJobs, release vs Pi commit, a pod's /readyz
-scripts/nezopt-k3s.sh sync          # force a secret/sitemap/release sync now
+scripts/nezopt-k3s.sh sync          # force a secret/sitemap/release sync now (follows the Pi)
+scripts/nezopt-k3s.sh release <sha> # one full commit onto the overflow: build if missing, switch `current`,
+                                    # restart the pods. No Pi, no env secret, no kubectl apply (docs/AUTO_DEPLOY.md)
 scripts/nezopt-k3s.sh secret        # only rebuild the env secrets (POKOIN_ENV_SOURCE; applied when the hash changes)
 scripts/nezopt-k3s.sh video         # poko-video mirror now (additive)
 scripts/nezopt-k3s.sh env-diff      # key names that differ between the Pi process env and its env file
