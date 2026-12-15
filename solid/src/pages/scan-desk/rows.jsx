@@ -211,36 +211,271 @@ function CandidateAlts(props) {
 const FLAG_FIELDS = ['firstEdition', 'signed', 'altered'];
 const FLAG_SHORT = { firstEdition: '1st', signed: 'S', altered: 'A' };
 
+/** The tooltip of a location cell: where inside the box this card sits. */
+export function slotTitle(slot) {
+  if (!slot) return undefined;
+  return `Position ${slot.start}${slot.end > slot.start ? `–${slot.end}` : ''} inside the box`;
+}
+
+/** What a row still needs, and how loudly it says so. */
+export function recognitionState(row, { problem = '', hidePrice = false } = {}) {
+  let label = 'Matched';
+  if (row.status === 'submitted') label = hidePrice ? 'Collected' : 'Listed';
+  else if (problem) label = PROBLEM_LABEL[problem];
+  else if (row.recognitionState === 'manual') label = 'Manual';
+  else if (row.reviewed && row.recognitionState !== 'matched') label = 'Checked';
+  let tone = 'ok';
+  if (row.status === 'submitted') tone = 'ok';
+  else if (problem === 'no_printing') tone = 'bad';
+  else if (problem) tone = 'warn';
+  return { label, tone };
+}
+
 /**
- * One queue row. `row` is the live row; `priceOnLoad`: the row is priced when
- * the batch loads (its own pricing choice, else the batch's). `picked` /
- * `onTogglePick`: the row's checkbox (rows to price together);
- * `pricingChip` (`{ label, kind }`) / `onPricingChip`: the row's pricing
- * choice under the price, opening the pricer pop-up for this row.
+ * The queue row's art: the catalog thumbnail with the hover zoom, plus the photo
+ * the phone took while the printing is still in question. Draggable into chat.
  */
-export function QueueRow(props) {
+export function CardThumb(props) {
   const row = () => props.row;
-  const unpricedOnLoad = () => Boolean(props.priceOnLoad) && !(Number(row().pricePkn) > 0);
-  const stateLabel = () => {
-    const r = row();
-    if (r.status === 'submitted') return props.hidePrice ? 'Collected' : 'Listed';
-    if (props.problem) return PROBLEM_LABEL[props.problem];
-    if (r.recognitionState === 'manual') return 'Manual';
-    return r.reviewed && r.recognitionState !== 'matched' ? 'Checked' : 'Matched';
-  };
-  const tone = () => {
-    if (row().status === 'submitted') return 'ok';
-    if (props.problem === 'no_printing') return 'bad';
-    return props.problem ? 'warn' : 'ok';
-  };
-  const showCandidates = () => !props.closed && (row().recognitionState === 'ambiguous' || row().recognitionState === 'unmatched');
-  const unidentified = () => !props.closed && !row().cardId;
-  // Full LANG list — expansion remaps when the language implies another print.
-  // Card desk still restricts via languagesForNationality.
-  const langValue = () => (LANGUAGES.includes(row().language) ? row().language : (row().language || 'EN'));
   const thumbArt = createMemo(() => thumbFor(row().cardId, row().cardName, row().imageUrl));
   const zoomSrc = () => thumbArt().hero || thumbArt().thumb;
+  const showShot = () => !props.closed
+    && (row().recognitionState === 'ambiguous' || row().recognitionState === 'unmatched');
+  return (
+    <span
+      class="c-art"
+      draggable={String(Boolean(row().cardId || row().cardName))}
+      onDragStart={(event) => {
+        const r = row();
+        if (!r.cardId && !r.cardName) return;
+        writeListingDrag(event, cardReference({
+          id: r.cardId,
+          name: r.cardName,
+          imageUrl: r.imageUrl || zoomSrc() || thumbArt().thumb,
+          canonicalPath: r.cardId ? (publicGamePath(`/marketplace/en/cards/${r.cardId}`, game().id) || `/marketplace/en/cards/${r.cardId}`) : '',
+        }));
+      }}
+    >
+      <Show when={showShot() && props.image && props.image !== 'none'}>
+        <img class="scan-shot" src={props.image} alt="Scanned card" />
+      </Show>
+      <Show when={thumbArt().thumb} fallback={<span class="art-empty" />}>
+        <ThumbZoom src={zoomSrc()} full={Boolean(thumbArt().hero)} alt={row().cardName || ''}>
+          <img src={thumbArt().thumb} alt="" loading="lazy" />
+        </ThumbZoom>
+      </Show>
+    </span>
+  );
+}
+
+/**
+ * What the card is: its name (or the search that picks a printing for a row the
+ * scanner could not read), the same-artwork version select, the candidate
+ * printings and the "already listed elsewhere" note.
+ */
+export function CardIdentity(props) {
+  const row = () => props.row;
+  const unidentified = () => !props.closed && !row().cardId;
+  const showCandidates = () => !props.closed && (row().recognitionState === 'ambiguous' || row().recognitionState === 'unmatched');
   const remapLang = () => remapListingLanguage(row().language, props.preferredLanguage);
+  const pick = (id) => {
+    props.onPick(id);
+    props.onReplaceDone();
+  };
+  // The same copy already listed from Card Rails / CardTrader / Cardmarket:
+  // a warning only, the submit is unchanged (docs/INVENTORY_ORIGIN.md).
+  const duplicateNote = createMemo(() => scanDuplicateNote(
+    scanOwnerBook(authUser()?.uid || accountProfile()?.uid || '', gameIdFromHost()),
+    row(),
+  ));
+  return (
+    <span class="c-card">
+      <Show
+        when={unidentified()}
+        fallback={<strong>{row().cardName || (row().cardId ? `#${row().cardId}` : 'Not identified')}</strong>}
+      >
+        <ReplacePrinting inline onPick={pick} onClose={() => props.onReplaceDone()} seed="" />
+      </Show>
+      <ArtworkVersionSelect
+        row={row()}
+        closed={props.closed}
+        preferredLanguage={remapLang()}
+        remapTried={props.remapTried}
+        onPick={(id) => props.onPick(id)}
+      />
+      <Show when={showCandidates()}>
+        <CandidateAlts row={row()} preferredLanguage={remapLang()} onPick={(id) => props.onPick(id)} />
+      </Show>
+      <Show when={props.replacing && !unidentified()}>
+        <ReplacePrinting onPick={pick} onClose={() => props.onReplaceDone()} seed={untrack(() => row().cardName)} />
+      </Show>
+      <Show when={duplicateNote()}>
+        <small class="scan-dup-note" role="note" title={duplicateNote()}>{duplicateNote()}</small>
+      </Show>
+    </span>
+  );
+}
+
+/** The tick box of a row the seller picked to price together, with its number. */
+export function PickBox(props) {
+  return (
+    <Show when={props.onTogglePick} fallback={props.index + 1}>
+      <label class="c-pick">
+        <input
+          type="checkbox"
+          tabindex={-1}
+          checked={Boolean(props.picked)}
+          aria-label={`Select ${props.row.cardName || 'row'} for pricing`}
+          onChange={() => props.onTogglePick()}
+        />
+        <span>{props.index + 1}</span>
+      </label>
+    </Show>
+  );
+}
+
+/** Listing language. The full list: an expansion remap follows the print. */
+export function LanguageControl(props) {
+  const langValue = () => (LANGUAGES.includes(props.row.language) ? props.row.language : (props.row.language || 'EN'));
+  return (
+    <Show
+      when={!props.closed}
+      fallback={<img class="scan-lang-flag" src={flagSrc(langValue())} alt="" title={langValue()} width="18" height="18" />}
+    >
+      <label class="scan-icon-select" title={langValue()}>
+        <img class="scan-lang-flag" src={flagSrc(langValue())} alt="" width="18" height="18" />
+        <select
+          value={langValue()}
+          aria-label={`Language ${langValue()}`}
+          onChange={(e) => props.onPatch({ language: e.currentTarget.value })}
+          tabindex={-1}
+        >
+          <For each={LANGUAGES.includes(langValue()) ? LANGUAGES : [langValue(), ...LANGUAGES]}>
+            {(code) => <option value={code}>{code}</option>}
+          </For>
+        </select>
+      </label>
+    </Show>
+  );
+}
+
+/** Condition, on the grade chip the listing shows. */
+export function ConditionControl(props) {
+  return (
+    <Show
+      when={!props.closed}
+      fallback={<img class="scan-cond-chip" src={conditionChipSrc(props.row.condition)} alt="" title={props.row.condition} width="28" height="20" />}
+    >
+      <label class="scan-icon-select" title={props.row.condition}>
+        <img class="scan-cond-chip" src={conditionChipSrc(props.row.condition)} alt="" width="28" height="20" />
+        <select
+          value={props.row.condition}
+          aria-label={`Condition ${props.row.condition}`}
+          onChange={(e) => props.onPatch({ condition: e.currentTarget.value })}
+          tabindex={-1}
+        >
+          <For each={CONDITIONS}>{(c) => <option value={c}>{c}</option>}</For>
+        </select>
+      </label>
+    </Show>
+  );
+}
+
+/** Finish: standard, holo, reverse… */
+export function FinishControl(props) {
+  return (
+    <Show when={!props.closed} fallback={props.row.foilState}>
+      <select value={props.row.foilState} onChange={(e) => props.onPatch({ foilState: e.currentTarget.value })} tabindex={-1}>
+        <For each={FINISHES}>{(f) => <option value={f.value}>{f.label}</option>}</For>
+      </select>
+    </Show>
+  );
+}
+
+/** The three flags a card can carry, as the row's short buttons. */
+export function FlagControls(props) {
+  return (
+    <For each={FLAG_FIELDS}>
+      {(field) => (
+        <button
+          type="button"
+          tabindex={-1}
+          disabled={props.closed}
+          class={props.row[field] ? 'on' : ''}
+          aria-pressed={String(Boolean(props.row[field]))}
+          onClick={() => props.onPatch({ [field]: !props.row[field] })}
+        >
+          {FLAG_SHORT[field]}
+        </button>
+      )}
+    </For>
+  );
+}
+
+/** The box the card sits in and the slot this batch gave it inside that box. */
+export function LocationControl(props) {
+  return (
+    <Show
+      when={!props.closed}
+      fallback={(
+        <>
+          {props.row.location}
+          <b class="loc-slot">{slotText(props.slot)}</b>
+        </>
+      )}
+    >
+      <input
+        value={props.row.location ?? ''}
+        tabindex={-1}
+        maxlength={64}
+        onBlur={(e) => {
+          if (e.currentTarget.value !== props.row.location) props.onPatch({ location: e.currentTarget.value });
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur();
+        }}
+      />
+      <Show when={props.row.location}><b class="loc-slot">{slotText(props.slot)}</b></Show>
+    </Show>
+  );
+}
+
+/** How many cards this row stands for. */
+export function QuantityControl(props) {
+  return (
+    <Show when={!props.closed} fallback={props.row.quantity}>
+      <input
+        inputmode="numeric"
+        aria-label={`Quantity for ${props.row.cardName || `row ${props.index + 1}`}`}
+        title="Cards in this row (1–99)"
+        tabindex={-1}
+        maxlength={2}
+        value={String(props.row.quantity ?? '')}
+        onFocus={(e) => e.currentTarget.select()}
+        onBlur={(e) => {
+          const commit = quantityFieldCommit(props.row, e.currentTarget.value);
+          if (commit.action === 'set') props.onPatch({ quantity: commit.quantity });
+          else e.currentTarget.value = String(props.row.quantity);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur();
+        }}
+      />
+    </Show>
+  );
+}
+
+/** The price box of a row priced when the batch loads. The thin space keeps the
+ * italic "d" inside the right-aligned field. */
+const ON_LOAD_PLACEHOLDER = 'on load\u2009';
+
+/**
+ * The price, in the seller's currency. `priceOnLoad`: the row is priced when the
+ * batch loads, so an empty field shows it as a ghost until the suggestion lands.
+ */
+export function PriceControl(props) {
+  const row = () => props.row;
+  const unpricedOnLoad = () => Boolean(props.priceOnLoad) && !(Number(row().pricePkn) > 0);
   const currency = () => props.priceCurrency || sellerListCurrency();
   // What the seller typed in the price box and has not committed (null: nothing
   // typed). It keeps a patch of the row from repainting the field under them,
@@ -256,16 +491,119 @@ export function QueueRow(props) {
       priceField.value = text;
     },
   );
-  const pick = (id) => {
-    props.onPick(id);
-    props.onReplaceDone();
-  };
-  // The same copy already listed from Card Rails / CardTrader / Cardmarket:
-  // a warning only, the submit is unchanged (docs/INVENTORY_ORIGIN.md).
-  const duplicateNote = createMemo(() => scanDuplicateNote(
-    scanOwnerBook(authUser()?.uid || accountProfile()?.uid || '', gameIdFromHost()),
-    row(),
-  ));
+  return (
+    <Show when={!props.closed} fallback={formatSellerPrice(row().pricePkn, currency())}>
+      <input
+        ref={(el) => { priceField = el; }}
+        inputmode="decimal"
+        tabindex={-1}
+        // The price stays in the box while it is being edited: a suggestion
+        // is a value, not a button, and it never disappears on focus.
+        // With batch pricing an unpriced row is priced when the batch loads,
+        // and while its suggestion is in flight the box shows it as a ghost.
+        class={{ 'price-on-load': unpricedOnLoad() }}
+        placeholder={unpricedOnLoad()
+          ? ON_LOAD_PLACEHOLDER
+          : row().pricePkn != null ? priceInputFromPkn(row().pricePkn, currency()) : currency()}
+        onFocus={(e) => e.currentTarget.select()}
+        onInput={(e) => {
+          // The first keystroke is the seller taking over this shape's price;
+          // clicking into the box is not.
+          if (priceTyped() === null) props.onPriceEdited?.(row().id);
+          setPriceTyped(e.currentTarget.value);
+        }}
+        onBlur={(e) => {
+          const r = row();
+          const commit = priceFieldBlur(r, e.currentTarget.value, currency(), priceTyped() !== null);
+          setPriceTyped(null);
+          if (commit.action === 'set') {
+            props.onPatch({ pricePkn: commit.pricePkn, ...(r.priceSuggested ? { priceSuggested: false } : {}) });
+            return;
+          }
+          // Invalid text left in the price field of an unpriced or suggested row gives the
+          // price back to the default; `priceTyped` re-paints the field either way.
+          if (commit.action === 'default' || (commit.action === 'restore' && (r.pricePkn == null || r.priceSuggested))) props.onPriceEmptied?.(r);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur();
+        }}
+      />
+    </Show>
+  );
+}
+
+/**
+ * The pricing the row is priced with, opening the pricer pop-up for it.
+ * `reason`: why that pricing left the row without a price, added to its title.
+ */
+export function PricingChip(props) {
+  // Why the pricing this row named left it without one, when it did.
+  const chipNote = (base) => (props.reason ? `${base}. ${props.reason}` : base);
+  return (
+    <Show when={props.chip}>
+      {(chip) => (chip().kind === 'batch' ? (
+        // The batch default is not this row's choice, so it is the price
+        // shown and nothing to click: tick the row and use "Price
+        // selected" to price this row differently.
+        <span
+          class={['c-pricing-chip', 'is-batch']}
+          style={{ cursor: 'default' }}
+          title={chipNote('Batch default · tick the row and use Price selected to change it for this row')}
+        >
+          {chip().label}
+        </span>
+      ) : (
+        <button
+          type="button"
+          class={['c-pricing-chip', `is-${chip().kind}`]}
+          tabindex={-1}
+          disabled={props.closed}
+          title={chipNote(chip().kind === 'own' ? 'This row’s own pricing · change it' : 'No pricing for this row · change it')}
+          aria-label={`Pricing: ${chip().label}. Change it for this row`}
+          onClick={(event) => {
+            event.stopPropagation();
+            props.onClick?.();
+          }}
+        >
+          {chip().label}
+        </button>
+      ))}
+    </Show>
+  );
+}
+
+/** Take this card out of the batch (undoable). */
+export function RemoveButton(props) {
+  return (
+    <Show when={!props.closed}>
+      <button
+        type="button"
+        class="scan-remove"
+        tabindex={-1}
+        title="Remove (Backspace)"
+        aria-label={`Remove ${props.row.cardName || 'card'}`}
+        onClick={(event) => {
+          event.stopPropagation();
+          props.onRemove?.();
+        }}
+      >
+        ×
+      </button>
+    </Show>
+  );
+}
+
+/**
+ * One queue row. `row` is the live row; `priceOnLoad`: the row is priced when
+ * the batch loads (its own pricing choice, else the batch's). `picked` /
+ * `onTogglePick`: the row's checkbox (rows to price together);
+ * `pricingChip` (`{ label, kind }`) / `onPricingChip`: the row's pricing
+ * choice under the price, opening the pricer pop-up for this row.
+ * `priceReason`: why that choice left this row without a price, said under it.
+ */
+export function QueueRow(props) {
+  const row = () => props.row;
+  const state = () => recognitionState(row(), { problem: props.problem, hidePrice: props.hidePrice });
 
   return (
     <div
@@ -279,265 +617,63 @@ export function QueueRow(props) {
       }}
     >
       <span class="c-num">
-        <Show when={props.onTogglePick} fallback={props.index + 1}>
-          <label class="c-pick">
-            <input
-              type="checkbox"
-              tabindex={-1}
-              checked={Boolean(props.picked)}
-              aria-label={`Select ${row().cardName || 'row'} for pricing`}
-              onChange={() => props.onTogglePick()}
-            />
-            <span>{props.index + 1}</span>
-          </label>
-        </Show>
+        <PickBox row={row()} index={props.index} picked={props.picked} onTogglePick={props.onTogglePick} />
       </span>
       <span class="c-identity">
-        <span
-          class="c-art"
-          draggable={String(Boolean(row().cardId || row().cardName))}
-          onDragStart={(event) => {
-            const r = row();
-            if (!r.cardId && !r.cardName) return;
-            writeListingDrag(event, cardReference({
-              id: r.cardId,
-              name: r.cardName,
-              imageUrl: r.imageUrl || zoomSrc() || thumbArt().thumb,
-              canonicalPath: r.cardId ? (publicGamePath(`/marketplace/en/cards/${r.cardId}`, game().id) || `/marketplace/en/cards/${r.cardId}`) : '',
-            }));
-          }}
-        >
-          <Show when={showCandidates() && props.image && props.image !== 'none'}>
-            <img class="scan-shot" src={props.image} alt="Scanned card" />
-          </Show>
-          <Show when={thumbArt().thumb} fallback={<span class="art-empty" />}>
-            <ThumbZoom src={zoomSrc()} full={Boolean(thumbArt().hero)} alt={row().cardName || ''}>
-              <img src={thumbArt().thumb} alt="" loading="lazy" />
-            </ThumbZoom>
-          </Show>
-        </span>
-        <span class="c-card">
-          <Show
-            when={unidentified()}
-            fallback={<strong>{row().cardName || (row().cardId ? `#${row().cardId}` : 'Not identified')}</strong>}
-          >
-            <ReplacePrinting inline onPick={pick} onClose={() => props.onReplaceDone()} seed="" />
-          </Show>
-          <ArtworkVersionSelect
-            row={row()}
-            closed={props.closed}
-            preferredLanguage={remapLang()}
-            remapTried={props.remapTried}
-            onPick={(id) => props.onPick(id)}
-          />
-          <Show when={showCandidates()}>
-            <CandidateAlts row={row()} preferredLanguage={remapLang()} onPick={(id) => props.onPick(id)} />
-          </Show>
-          <Show when={props.replacing && !unidentified()}>
-            <ReplacePrinting onPick={pick} onClose={() => props.onReplaceDone()} seed={untrack(() => row().cardName)} />
-          </Show>
-          <Show when={duplicateNote()}>
-            <small class="scan-dup-note" role="note" title={duplicateNote()}>{duplicateNote()}</small>
-          </Show>
-        </span>
+        <CardThumb row={row()} image={props.image} closed={props.closed} />
+        <CardIdentity
+          row={row()}
+          closed={props.closed}
+          replacing={props.replacing}
+          preferredLanguage={props.preferredLanguage}
+          remapTried={props.remapTried}
+          onPick={(id) => props.onPick(id)}
+          onReplaceDone={() => props.onReplaceDone()}
+        />
       </span>
       <span class="c-lang">
-        <Show
-          when={!props.closed}
-          fallback={<img class="scan-lang-flag" src={flagSrc(langValue())} alt="" title={langValue()} width="18" height="18" />}
-        >
-          <label class="scan-icon-select" title={langValue()}>
-            <img class="scan-lang-flag" src={flagSrc(langValue())} alt="" width="18" height="18" />
-            <select
-              value={langValue()}
-              aria-label={`Language ${langValue()}`}
-              onChange={(e) => props.onPatch({ language: e.currentTarget.value })}
-              tabindex={-1}
-            >
-              <For each={LANGUAGES.includes(langValue()) ? LANGUAGES : [langValue(), ...LANGUAGES]}>
-                {(code) => <option value={code}>{code}</option>}
-              </For>
-            </select>
-          </label>
-        </Show>
+        <LanguageControl row={row()} closed={props.closed} onPatch={props.onPatch} />
       </span>
       <span class="c-cond">
-        <Show
-          when={!props.closed}
-          fallback={<img class="scan-cond-chip" src={conditionChipSrc(row().condition)} alt="" title={row().condition} width="28" height="20" />}
-        >
-          <label class="scan-icon-select" title={row().condition}>
-            <img class="scan-cond-chip" src={conditionChipSrc(row().condition)} alt="" width="28" height="20" />
-            <select
-              value={row().condition}
-              aria-label={`Condition ${row().condition}`}
-              onChange={(e) => props.onPatch({ condition: e.currentTarget.value })}
-              tabindex={-1}
-            >
-              <For each={CONDITIONS}>{(c) => <option value={c}>{c}</option>}</For>
-            </select>
-          </label>
-        </Show>
+        <ConditionControl row={row()} closed={props.closed} onPatch={props.onPatch} />
       </span>
       <span class="c-finish">
-        <Show when={!props.closed} fallback={row().foilState}>
-          <select value={row().foilState} onChange={(e) => props.onPatch({ foilState: e.currentTarget.value })} tabindex={-1}>
-            <For each={FINISHES}>{(f) => <option value={f.value}>{f.label}</option>}</For>
-          </select>
-        </Show>
+        <FinishControl row={row()} closed={props.closed} onPatch={props.onPatch} />
       </span>
       <span class="c-flags">
-        <For each={FLAG_FIELDS}>
-          {(field) => (
-            <button
-              type="button"
-              tabindex={-1}
-              disabled={props.closed}
-              class={row()[field] ? 'on' : ''}
-              aria-pressed={String(Boolean(row()[field]))}
-              onClick={() => props.onPatch({ [field]: !row()[field] })}
-            >
-              {FLAG_SHORT[field]}
-            </button>
-          )}
-        </For>
+        <FlagControls row={row()} closed={props.closed} onPatch={props.onPatch} />
       </span>
-      <span
-        class="c-loc"
-        title={props.slot ? `Position ${props.slot.start}${props.slot.end > props.slot.start ? `–${props.slot.end}` : ''} inside the box` : undefined}
-      >
-        <Show
-          when={!props.closed}
-          fallback={(
-            <>
-              {row().location}
-              <b class="loc-slot">{slotText(props.slot)}</b>
-            </>
-          )}
-        >
-          <input
-            value={row().location ?? ''}
-            tabindex={-1}
-            maxlength={64}
-            onBlur={(e) => {
-              if (e.currentTarget.value !== row().location) props.onPatch({ location: e.currentTarget.value });
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') e.currentTarget.blur();
-            }}
-          />
-          <Show when={row().location}><b class="loc-slot">{slotText(props.slot)}</b></Show>
-        </Show>
+      <span class="c-loc" title={slotTitle(props.slot)}>
+        <LocationControl row={row()} slot={props.slot} closed={props.closed} onPatch={props.onPatch} />
       </span>
       <span class="c-qty">
-        <Show when={!props.closed} fallback={row().quantity}>
-          <input
-            inputmode="numeric"
-            aria-label={`Quantity for ${row().cardName || `row ${props.index + 1}`}`}
-            title="Cards in this row (1–99)"
-            tabindex={-1}
-            maxlength={2}
-            value={String(row().quantity ?? '')}
-            onFocus={(e) => e.currentTarget.select()}
-            onBlur={(e) => {
-              const commit = quantityFieldCommit(row(), e.currentTarget.value);
-              if (commit.action === 'set') props.onPatch({ quantity: commit.quantity });
-              else e.currentTarget.value = String(row().quantity);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') e.currentTarget.blur();
-            }}
-          />
-        </Show>
+        <QuantityControl row={row()} index={props.index} closed={props.closed} onPatch={props.onPatch} />
       </span>
       <Show when={!props.hidePrice}>
         <span class={['c-price', { suggested: row().priceSuggested }]}>
-          <Show when={!props.closed} fallback={formatSellerPrice(row().pricePkn, currency())}>
-            <input
-              ref={(el) => { priceField = el; }}
-              inputmode="decimal"
-              tabindex={-1}
-              // The price stays in the box while it is being edited: a suggestion
-              // is a value, not a button, and it never disappears on focus.
-              // With batch pricing an unpriced row is priced when the batch loads,
-              // and while its suggestion is in flight the box shows it as a ghost.
-              class={{ 'price-on-load': unpricedOnLoad() }}
-              placeholder={unpricedOnLoad()
-                ? 'on load\u2009'
-                : row().pricePkn != null ? priceInputFromPkn(row().pricePkn, currency()) : currency()}
-              // The thin space keeps the italic "d" inside the right-aligned field.
-              onFocus={(e) => e.currentTarget.select()}
-              onInput={(e) => {
-                // The first keystroke is the seller taking over this shape's price;
-                // clicking into the box is not.
-                if (priceTyped() === null) props.onPriceEdited?.(row().id);
-                setPriceTyped(e.currentTarget.value);
-              }}
-              onBlur={(e) => {
-                const r = row();
-                const commit = priceFieldBlur(r, e.currentTarget.value, currency(), priceTyped() !== null);
-                setPriceTyped(null);
-                if (commit.action === 'set') {
-                  props.onPatch({ pricePkn: commit.pricePkn, ...(r.priceSuggested ? { priceSuggested: false } : {}) });
-                  return;
-                }
-                // Invalid text left in the price field of an unpriced or suggested row gives the
-                // price back to the default; `priceTyped` re-paints the field either way.
-                if (commit.action === 'default' || (commit.action === 'restore' && (r.pricePkn == null || r.priceSuggested))) props.onPriceEmptied?.(r);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') e.currentTarget.blur();
-              }}
-            />
-          </Show>
-          <Show when={props.pricingChip}>
-            {(chip) => (chip().kind === 'batch' ? (
-              // The batch default is not this row's choice, so it is the price
-              // shown and nothing to click: tick the row and use "Price
-              // selected" to price this row differently.
-              <span
-                class={['c-pricing-chip', 'is-batch']}
-                style={{ cursor: 'default' }}
-                title="Batch default · tick the row and use Price selected to change it for this row"
-              >
-                {chip().label}
-              </span>
-            ) : (
-              <button
-                type="button"
-                class={['c-pricing-chip', `is-${chip().kind}`]}
-                tabindex={-1}
-                disabled={props.closed}
-                title={chip().kind === 'own' ? 'This row’s own pricing · change it' : 'No pricing for this row · change it'}
-                aria-label={`Pricing: ${chip().label}. Change it for this row`}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  props.onPricingChip?.();
-                }}
-              >
-                {chip().label}
-              </button>
-            ))}
+          <PriceControl
+            row={row()}
+            closed={props.closed}
+            priceCurrency={props.priceCurrency}
+            priceOnLoad={props.priceOnLoad}
+            onPatch={props.onPatch}
+            onPriceEdited={props.onPriceEdited}
+            onPriceEmptied={props.onPriceEmptied}
+          />
+          <PricingChip
+            chip={props.pricingChip}
+            reason={props.priceReason}
+            closed={props.closed}
+            onClick={props.onPricingChip}
+          />
+          <Show when={props.priceReason}>
+            <small class="c-price-reason" title={props.priceReason}>{props.priceReason}</small>
           </Show>
         </span>
       </Show>
-      <span class={`c-state tone-${tone()}`}>{stateLabel()}</span>
+      <span class={`c-state tone-${state().tone}`}>{state().label}</span>
       <span class="c-remove">
-        <Show when={!props.closed}>
-          <button
-            type="button"
-            class="scan-remove"
-            tabindex={-1}
-            title="Remove (Backspace)"
-            aria-label={`Remove ${row().cardName || 'card'}`}
-            onClick={(event) => {
-              event.stopPropagation();
-              props.onRemove?.();
-            }}
-          >
-            ×
-          </button>
-        </Show>
+        <RemoveButton row={row()} closed={props.closed} onRemove={props.onRemove} />
       </span>
     </div>
   );

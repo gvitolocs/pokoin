@@ -572,7 +572,7 @@ export function DefaultsBar(props) {
                   <For each={pricingList().strategies}>{(o) => <option value={o.value}>{o.label}</option>}</For>
                 </optgroup>
               </Show>
-              <option value="">Suggested prices</option>
+              <option value="">Suggested prices (recent sales, then cheapest offer)</option>
             </select>
           </label>
           <a class="sd-pricing-manage" href={props.pricingHref || '/mypokoin/pricer'}>Manage pricing</a>
