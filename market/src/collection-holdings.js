@@ -101,13 +101,17 @@ export function splitOwnedDesk(holdings = [], listings = []) {
 }
 
 /** Name, set, and collector text plus optional condition and language. */
-export function collectionRowMatches(row, { query = '', condition = '', language = '' } = {}) {
-  const hay = [row?.cardName, row?.name, row?.setName, row?.collectorNumber, row?.cardId]
+export function collectionRowMatches(row, { query = '', location = '', condition = '', language = '' } = {}) {
+  const loc = String(row?.location || row?.storageLocation || row?.storage_location || '').trim();
+  const hay = [row?.cardName, row?.name, row?.setName, row?.collectorNumber, row?.cardId, loc]
     .filter(Boolean)
     .join(' ')
     .toLowerCase();
+  const fold = (value) => String(value || '').toLowerCase().replace(/[\s·•.,_/\\-]+/g, '');
   const q = String(query || '').trim().toLowerCase();
-  if (q && !hay.includes(q)) return false;
+  if (q && !hay.includes(q) && !(loc && fold(loc).includes(fold(q)))) return false;
+  const locQ = String(location || '').trim();
+  if (locQ && !loc.toLowerCase().includes(locQ.toLowerCase()) && !fold(loc).includes(fold(locQ))) return false;
   if (condition && String(row?.condition || '').toUpperCase() !== String(condition).toUpperCase()) return false;
   if (language && String(row?.language || '').toUpperCase() !== String(language).toUpperCase()) return false;
   return true;

@@ -61,9 +61,11 @@ import { connectScanStream } from '@market/scan-stream.js';
 import { trackJourney } from '@market/ux-journey.js';
 import { gameIdFromHost } from '@market/game.js';
 import { currencyContext, strategyZeroOnly } from '@market/pricer.js';
+import { readGridZoom, writeGridZoom } from '@market/grid-zoom.js';
 import { marketUrl } from '@market/punchouts.js';
 import '@market/scan-desk.css';
 import InventoryTargets from '../components/desk/InventoryTargets.jsx';
+import GridZoomControl from '../components/GridZoomControl.jsx';
 import { accountProfile } from '../stores/account.js';
 import { authUser, getBearer, signedIn } from '../stores/auth.js';
 import { sellerCurrency } from '../stores/buyer.js';
@@ -166,6 +168,8 @@ function ScanDeskDesk(props) {
    * choice lives in this browser; a store that refuses keeps it for this session. */
   const viewStore = typeof localStorage === 'undefined' ? null : localStorage;
   const [view, setView] = createSignal(readScanView(viewStore));
+  const [gridZoom, setGridZoom] = createSignal(readGridZoom());
+  const chooseGridZoom = (next) => setGridZoom(writeGridZoom(next));
   function chooseView(next) {
     const chosen = parseScanView(next);
     setView(chosen);
@@ -484,9 +488,23 @@ function ScanDeskDesk(props) {
   /** The batch's worth, over the rows with pending patches: a typed price or
    * quantity shows at once. Never PKN — the seller reads their local currency. */
   const value = createMemo(() => batchValue(displayRows()));
+  const selectedValue = createMemo(() => {
+    const ids = picked();
+    if (!ids.size) return { totalPkn: 0, pricedRows: 0, pricedCards: 0, unpricedRows: 0, unpricedCards: 0 };
+    const rowsMap = displayRows();
+    const subset = {};
+    for (const id of ids) {
+      if (rowsMap[id]) subset[id] = rowsMap[id];
+    }
+    return batchValue(subset);
+  });
   const valueLabel = createMemo(() => {
     if (submitIntent() === 'collection' || !(value().totalPkn > 0)) return '';
-    return ` · ${formatSellerPrice(value().totalPkn, priceCurrency())} total value`;
+    return `Batch ${formatSellerPrice(value().totalPkn, priceCurrency())}`;
+  });
+  const selectedValueLabel = createMemo(() => {
+    if (submitIntent() === 'collection' || !picked().size) return '';
+    return `Selected (${picked().size}) ${formatSellerPrice(selectedValue().totalPkn, priceCurrency())}`;
   });
   const phaseInfo = createMemo(() => phaseText(sessionPhase(session(), now(), serverOffset()), session()));
   const closed = () => Boolean(batch() && batch().status !== 'open');
@@ -2033,6 +2051,18 @@ function ScanDeskDesk(props) {
     });
   }
 
+  function openRowMarketSource(row, source) {
+    if (!row?.cardId) return;
+    if (!source) {
+      openRowMarket(row);
+      return;
+    }
+    const label = source === 'cardtrader' ? 'CardTrader' : source === 'tcgplayer' ? 'TCGplayer' : 'Cardmarket';
+    void openCardMarketSource(row, source, defaults().game || gameIdFromHost()).then((found) => {
+      if (!found) pushToast({ id: `market-${row.id}-${source}`, text: `No ${label} page for this card.` });
+    });
+  }
+
   watch(() => [list(), images()], ([rowsNow, shots]) => {
     if (props.preview) return undefined;
     const wanted = rowsNow.filter((row) => row.hasImage && (row.recognitionState !== 'matched' || !row.cardId) && !shots[row.id]);
@@ -2364,7 +2394,12 @@ function ScanDeskDesk(props) {
         <span class="scan-counts">
           <strong>{counts().cards}</strong> cards · {counts().rows} rows
           {counts().merged ? ` · ${counts().merged} repeat${counts().merged === 1 ? '' : 's'} merged` : ''}
-          <Show when={valueLabel()}><span>{valueLabel()}</span></Show>
+          <Show when={valueLabel() || selectedValueLabel()}>
+            <span class="scan-value-pair">
+              <Show when={valueLabel()}><span class="scan-val-pill">{valueLabel()}</span></Show>
+              <Show when={selectedValueLabel()}><span class="scan-val-pill is-selected">{selectedValueLabel()}</span></Show>
+            </span>
+          </Show>
           <Show when={submitIntent() !== 'collection' && value().unpricedRows > 0}>
             <span class="chip warn">· {value().unpricedCards} not priced yet</span>
           </Show>
@@ -2374,20 +2409,25 @@ function ScanDeskDesk(props) {
           <Show when={counts().noPrinting}><span class="chip bad">{counts().noPrinting} unidentified</span></Show>
           <Show when={counts().noPrice && submitIntent() === 'list'}><span class="chip warn">{counts().noPrice} need a price</span></Show>
         </span>
-        <div class="sd-seg scan-view-seg" role="group" aria-label="Queue view">
-          <For each={SCAN_VIEWS}>
-            {(name) => (
-              <button
-                type="button"
-                class={view() === name ? 'on' : ''}
-                aria-pressed={String(view() === name)}
-                title={name === 'grid' ? 'Show the batch as cards' : 'Show the batch as a table'}
-                onClick={() => chooseView(name)}
-              >
-                {name === 'table' ? 'Table' : 'Grid'}
-              </button>
-            )}
-          </For>
+        <div class="scan-view-tools">
+          <div class="sd-seg scan-view-seg" role="group" aria-label="Queue view">
+            <For each={SCAN_VIEWS}>
+              {(name) => (
+                <button
+                  type="button"
+                  class={view() === name ? 'on' : ''}
+                  aria-pressed={String(view() === name)}
+                  title={name === 'grid' ? 'Show the batch as cards' : 'Show the batch as a table'}
+                  onClick={() => chooseView(name)}
+                >
+                  {name === 'table' ? 'Table' : 'Grid'}
+                </button>
+              )}
+            </For>
+          </div>
+          <Show when={view() === 'grid'}>
+            <GridZoomControl value={gridZoom()} onChange={chooseGridZoom} />
+          </Show>
         </div>
         <Show when={!closed()}>
           <Show
@@ -2423,6 +2463,14 @@ function ScanDeskDesk(props) {
       <Show when={picked().size && !closed()}>
         <div class="scan-pick-bar" role="region" aria-label="Selected cards">
           <strong>{picked().size} {picked().size === 1 ? 'card' : 'cards'} selected</strong>
+          <Show when={submitIntent() !== 'collection'}>
+            <span class="scan-pick-val" aria-label="Selected and batch value">
+              <span class="scan-val-pill is-selected">{formatSellerPrice(selectedValue().totalPkn, priceCurrency())}</span>
+              <Show when={value().totalPkn > 0}>
+                <span class="scan-pick-of">/ {formatSellerPrice(value().totalPkn, priceCurrency())} batch</span>
+              </Show>
+            </span>
+          </Show>
           <BulkEditBar
             rows={list()}
             picked={picked()}
@@ -2502,9 +2550,14 @@ function ScanDeskDesk(props) {
             }}
             onPriceEmptied={restoreDefaultPrice}
             onPricingChip={(id) => setPricingFor([id])}
+            zoom={gridZoom}
             onOpenMarket={(id) => {
               const live = untrack(displayRows)[id];
               if (live) openRowMarket(live);
+            }}
+            onOpenMarketSource={(id, source) => {
+              const live = untrack(displayRows)[id];
+              if (live) openRowMarketSource(live, source);
             }}
           />
         )}
@@ -2564,6 +2617,7 @@ function ScanDeskDesk(props) {
                 priceReason={pricingReasons()[row().id] || ''}
                 onPricingChip={() => setPricingFor([row().id])}
                 onOpenMarket={() => openRowMarket(row())}
+                onOpenMarketSource={(source) => openRowMarketSource(row(), source)}
                 image={images()[row().id]}
                 closed={closed()}
                 hidePrice={submitIntent() === 'collection'}
