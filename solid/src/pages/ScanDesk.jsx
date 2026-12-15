@@ -170,6 +170,14 @@ function ScanDeskDesk(props) {
   const [view, setView] = createSignal(readScanView(viewStore));
   const [gridZoom, setGridZoom] = createSignal(readGridZoom());
   const chooseGridZoom = (next) => setGridZoom(writeGridZoom(next));
+  const [connectMinimized, setConnectMinimized] = createSignal((() => {
+    try { return localStorage.getItem('pokoin.scanConnectMinimized') === '1'; } catch (_) { return false; }
+  })());
+  const chooseConnectMinimized = (next) => {
+    const val = Boolean(next);
+    setConnectMinimized(val);
+    try { localStorage.setItem('pokoin.scanConnectMinimized', val ? '1' : '0'); } catch (_) { /* private mode */ }
+  };
   function chooseView(next) {
     const chosen = parseScanView(next);
     setView(chosen);
@@ -2251,6 +2259,16 @@ function ScanDeskDesk(props) {
           <Show when={session() && session().status === 'ended' && !closed()}>
             <button type="button" class="btn" onClick={() => startSession(batch()?.id)}>Start new session</button>
           </Show>
+          <Show when={connectMinimized() && !closed() && session()?.status !== 'connected'}>
+            <button
+              type="button"
+              class="btn ghost scan-connect-open"
+              aria-expanded="false"
+              onClick={() => chooseConnectMinimized(false)}
+            >
+              Connect the phone
+            </button>
+          </Show>
           <button type="button" class="btn ghost icon-btn" onClick={() => setHelpOpen(true)} title="Keyboard shortcuts (?)">?</button>
           <a class="btn ghost" href="/mypokoin">MyPokoin</a>
         </div>
@@ -2260,43 +2278,67 @@ function ScanDeskDesk(props) {
         <p class="scan-alert" role="alert">{error()} <button type="button" onClick={() => setError('')}>Dismiss</button></p>
       </Show>
 
-      <Show
-        when={waiting() && !closed()}
-        fallback={(
-          <Show when={!closed() && !session()}>
-            <section class="scan-connect is-loading" aria-label="Connect your phone" aria-busy="true">
-              <div class="scan-connect-main">
-                <h2>Connect your phone</h2>
-                <p class="scan-connect-step">Preparing pairing code…</p>
-                <p class="scan-pin scan-pin-skeleton" aria-hidden="true">
-                  <span /><span /><span /><span />
-                </p>
-              </div>
-              <div class="scan-qr scan-qr-skeleton" aria-hidden="true" />
-            </section>
-          </Show>
-        )}
-      >
-        <section class="scan-connect" aria-label="Connect your phone">
-          <div class="scan-connect-main">
-            <h2>{idleDisconnectNote() ? 'Reconnect phone' : 'Connect your phone'}</h2>
-            <Show
-              when={idleDisconnectNote()}
-              fallback={<p class="scan-connect-step">Type the code on <strong>scan.pokoin.com/connect</strong>, or scan the QR code</p>}
-            >
-              <p class="scan-connect-step">Phone disconnected after 10 minutes without a scan. Pair again to continue this batch.</p>
+      <Show when={!connectMinimized()}>
+        <Show
+          when={waiting() && !closed()}
+          fallback={(
+            <Show when={!closed() && !session()}>
+              <section class="scan-connect is-loading" aria-label="Connect your phone" aria-busy="true">
+                <div class="scan-connect-main">
+                  <div class="scan-connect-head">
+                    <h2>Connect your phone</h2>
+                    <button
+                      type="button"
+                      class="btn ghost scan-connect-min"
+                      aria-expanded="true"
+                      title="Minimize phone pairing card"
+                      onClick={() => chooseConnectMinimized(true)}
+                    >
+                      Minimize
+                    </button>
+                  </div>
+                  <p class="scan-connect-step">Preparing pairing code…</p>
+                  <p class="scan-pin scan-pin-skeleton" aria-hidden="true">
+                    <span /><span /><span /><span />
+                  </p>
+                </div>
+                <div class="scan-qr scan-qr-skeleton" aria-hidden="true" />
+              </section>
             </Show>
-            <p class="scan-pin" aria-label={`Pairing code ${pairing().pin.split('').join(' ')}`}>
-              <For each={pairing().pin.split('')}>{(digit) => <span>{digit}</span>}</For>
-            </p>
-            <p class="scan-connect-meta">
-              {expiresIn() > 0 ? `Code expires in ${Math.floor(expiresIn() / 60)}:${String(expiresIn() % 60).padStart(2, '0')}` : 'Code expired'}
-              {' · '}
-              <button type="button" class="linkish" onClick={regenerate}>New code</button>
-            </p>
-          </div>
-          <QrBlock secret={pairing().qrSecret} pin={pairing().pin} />
-        </section>
+          )}
+        >
+          <section class="scan-connect" aria-label="Connect your phone">
+            <div class="scan-connect-main">
+              <div class="scan-connect-head">
+                <h2>{idleDisconnectNote() ? 'Reconnect phone' : 'Connect your phone'}</h2>
+                <button
+                  type="button"
+                  class="btn ghost scan-connect-min"
+                  aria-expanded="true"
+                  title="Minimize phone pairing card"
+                  onClick={() => chooseConnectMinimized(true)}
+                >
+                  Minimize
+                </button>
+              </div>
+              <Show
+                when={idleDisconnectNote()}
+                fallback={<p class="scan-connect-step">Type the code on <strong>scan.pokoin.com/connect</strong>, or scan the QR code</p>}
+              >
+                <p class="scan-connect-step">Phone disconnected after 10 minutes without a scan. Pair again to continue this batch.</p>
+              </Show>
+              <p class="scan-pin" aria-label={`Pairing code ${pairing().pin.split('').join(' ')}`}>
+                <For each={pairing().pin.split('')}>{(digit) => <span>{digit}</span>}</For>
+              </p>
+              <p class="scan-connect-meta">
+                {expiresIn() > 0 ? `Code expires in ${Math.floor(expiresIn() / 60)}:${String(expiresIn() % 60).padStart(2, '0')}` : 'Code expired'}
+                {' · '}
+                <button type="button" class="linkish" onClick={regenerate}>New code</button>
+              </p>
+            </div>
+            <QrBlock secret={pairing().qrSecret} pin={pairing().pin} />
+          </section>
+        </Show>
       </Show>
 
       <Show
