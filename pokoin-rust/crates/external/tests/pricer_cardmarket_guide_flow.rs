@@ -82,9 +82,16 @@ async fn a_guide_strategy_prices_until_the_guide_run_is_too_old() {
         eprintln!("skipped: POKOIN_TEST_DATABASE_URL is not set");
         return;
     };
-    let pool = PgPoolOptions::new().max_connections(4).connect(&url).await.expect("connect");
+    let pool = PgPoolOptions::new()
+        .max_connections(4)
+        .connect(&url)
+        .await
+        .expect("connect");
     sqlx::raw_sql(SCHEMA).execute(&pool).await.expect("schema");
-    sqlx::raw_sql(MIGRATION).execute(&pool).await.expect("migration 139");
+    sqlx::raw_sql(MIGRATION)
+        .execute(&pool)
+        .await
+        .expect("migration 139");
     sqlx::raw_sql(DATA).execute(&pool).await.expect("data");
 
     let db = DbPools::lazy(pool.clone(), pool.clone());
@@ -92,21 +99,38 @@ async fn a_guide_strategy_prices_until_the_guide_run_is_too_old() {
     let strategy = strategy();
     let row = json!({ "status": "active", "pricePkn": 300 });
 
-    let prices = price_check::read_prices(&db, "pokemon", &items, "", None).await.expect("read_prices");
+    let prices = price_check::read_prices(&db, "pokemon", &items, "", None)
+        .await
+        .expect("read_prices");
     let comp: &Value = &prices["200:NM:EN:"];
     assert_eq!(comp["sourceStatus"]["cardmarket"], json!("available"));
     assert_eq!(comp["sources"]["cardmarket"]["asOf"], json!(today()));
-    assert_eq!(comp["sources"]["cardmarket"]["trend"]["F"]["eur"], json!(1.23));
+    assert_eq!(
+        comp["sources"]["cardmarket"]["trend"]["F"]["eur"],
+        json!(1.23)
+    );
 
     // 1.23 EUR is 246 PKN; 5 % under it, to whole PKN, is 234.
     assert_eq!(strategy_comp(comp, &strategy), Some(246.0));
     assert_eq!(
         plan_row(&row, Some(comp), &strategy),
-        PlanOutcome::Change { current: 300.0, comp_pkn: 246.0, target: 234.0, activate: false }
+        PlanOutcome::Change {
+            current: 300.0,
+            comp_pkn: 246.0,
+            target: 234.0,
+            activate: false
+        }
     );
     let said = plan_explain(Some(comp), &strategy);
-    assert_eq!((said["referencePkn"].clone(), said["finalPkn"].clone()), (json!(246.0), json!(234.0)));
-    assert_eq!(said["reason"], Value::Null, "a priced card has nothing to explain");
+    assert_eq!(
+        (said["referencePkn"].clone(), said["finalPkn"].clone()),
+        (json!(246.0), json!(234.0))
+    );
+    assert_eq!(
+        said["reason"],
+        Value::Null,
+        "a priced card has nothing to explain"
+    );
 
     // A run older than the days the pricer trusts: the guide is not the
     // seller's price any more, so the row keeps no price and the desk is told
@@ -115,14 +139,29 @@ async fn a_guide_strategy_prices_until_the_guide_run_is_too_old() {
         .execute(&pool)
         .await
         .expect("stale run");
-    let prices = price_check::read_prices(&db, "pokemon", &items, "", None).await.expect("read_prices");
+    let prices = price_check::read_prices(&db, "pokemon", &items, "", None)
+        .await
+        .expect("read_prices");
     let comp: &Value = &prices["200:NM:EN:"];
     assert_eq!(comp["sourceStatus"]["cardmarket"], json!("unavailable"));
-    assert!(comp["sources"].get("cardmarket").is_none(), "a stale guide attaches no numbers");
-    assert_eq!(comp["pokoinCheapestPkn"], json!(30.0), "the other sources of the comp are untouched");
+    assert!(
+        comp["sources"].get("cardmarket").is_none(),
+        "a stale guide attaches no numbers"
+    );
+    assert_eq!(
+        comp["pokoinCheapestPkn"],
+        json!(30.0),
+        "the other sources of the comp are untouched"
+    );
     assert_eq!(strategy_comp(comp, &strategy), None);
     assert_eq!(plan_row(&row, Some(comp), &strategy), PlanOutcome::NoComp);
     let said = plan_explain(Some(comp), &strategy);
-    assert_eq!((said["sourceStatus"].clone(), said["finalPkn"].clone()), (json!("unavailable"), Value::Null));
-    assert_eq!(said["reason"], json!("Cardmarket data is not available right now"));
+    assert_eq!(
+        (said["sourceStatus"].clone(), said["finalPkn"].clone()),
+        (json!("unavailable"), Value::Null)
+    );
+    assert_eq!(
+        said["reason"],
+        json!("Cardmarket data is not available right now")
+    );
 }
