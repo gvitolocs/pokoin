@@ -16,7 +16,7 @@ REPO="$(cd "$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)/
 DEPLOY="${POKOIN_DEPLOY_DIR:-$HOME/pokoin-deploy}"
 SRC="$DEPLOY/cardtrader-daily"
 UNITS="${POKOIN_SYSTEMD_USER_DIR:-$HOME/.config/systemd/user}"
-LOCK="${POKOIN_CT_DAILY_LOCK:-/home/nez/data/pokoin-catalog-refresh/daily.lock}"
+LOCK="${POKOIN_CT_DAILY_LOCK:-$HOME/data/pokoin-catalog-refresh/daily.lock}"
 UNIT=pokoin-all-cardtrader-daily
 
 git -C "$REPO" fetch -q origin

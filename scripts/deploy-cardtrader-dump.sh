@@ -14,7 +14,7 @@ die() { echo "deploy-cardtrader-dump: $*" >&2; exit 1; }
 REPO="$(git rev-parse --show-toplevel)"
 COMMIT="$(git -C "$REPO" rev-parse HEAD)"
 ORACLE="${ORACLE_HOST:-pokoin-marketplace}"
-BASE="${POKOIN_CT_DUMP_HOME:-/home/nez/services/pokoin-cardtrader}"
+BASE="${POKOIN_CT_DUMP_HOME:-$HOME/services/pokoin-cardtrader}"
 git -C "$REPO" fetch -q origin
 [[ "$COMMIT" == "$(git -C "$REPO" rev-parse origin/main)" ]] || die "deploy only the exact origin/main commit"
 git -C "$REPO" diff --quiet HEAD -- || die "tracked changes must be committed before deployment"
