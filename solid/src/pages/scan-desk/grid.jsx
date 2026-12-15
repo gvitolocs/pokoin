@@ -151,7 +151,7 @@ export function QueueGrid(props) {
   const remaining = () => Math.max(0, props.rows().length - visible().length);
 
   // A different batch is a different set of cards: start the tiles from the front.
-  watch(() => props.batchKey(), () => setLimit(GRID_PAGE));
+  watch(() => props.batchKey(), () => { setLimit(GRID_PAGE); });
 
   const measure = () => {
     const next = gridColumnCount(host);
