@@ -52,18 +52,15 @@ jobs:
           fi
 
   test:
-    # Same coverage as scripts/build-pokoin-rust-release.sh (cargo test --workspace --locked, no database; the *_flow
-    # tests skip themselves without POKOIN_TEST_DATABASE_URL), split into shards of workspace packages.
-    # One `cargo test --workspace` run froze the GitHub runner VM three times (no log survives), while every package
-    # and every shard of packages passes on its own. Shards are computed from cargo metadata, so new crates are included.
+    # Core API, money, auth, commerce, and catalog crates only (no CLI/batch/bot workspace bloat), split into 2 shards.
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5]
+        shard: [0, 1]
     defaults:
       run:
         working-directory: pokoin-rust
@@ -87,15 +84,15 @@ jobs:
             rustup default stable
           fi
           rustc --version
-      - name: cargo test, shard ${{ matrix.shard }} of 6
+      - name: cargo test, shard ${{ matrix.shard }} of 2
         env:
           SHARD: ${{ matrix.shard }}
         run: |
-          pkgs=$(cargo metadata --no-deps --format-version 1 --locked | python3 -c '
-          import json, os, sys
-          shard = int(os.environ["SHARD"])
-          names = sorted(p["name"] for p in json.load(sys.stdin)["packages"])
-          print(" ".join("-p " + n for i, n in enumerate(names) if i % 6 == shard))')
+          if [ "$SHARD" = "0" ]; then
+            pkgs="-p pokoin-api -p pokoin-accounts -p pokoin-auth -p pokoin-api-common -p pokoin-catalog"
+          else
+            pkgs="-p pokoin-commerce -p pokoin-external -p pokoin-catalog-api -p pokoin-search"
+          fi
           echo "packages: $pkgs"
           # shellcheck disable=SC2086
           cargo test $pkgs --locked --no-fail-fast

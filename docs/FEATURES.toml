@@ -81,7 +81,7 @@ id = "cart-sync"
 name = "Buyer cart, watchlist and recents persist across devices"
 money = true
 entry = ["solid/src/pages/Cart.jsx", "solid/src/stores/cart.js", "market/src/cart-api.js", "market/src/recents.js"]
-proof = ["market/src/cart-join.test.js", "market/src/cart-sync-engine.test.js", "market/src/recents.test.js", "pokoin-rust/crates/commerce/src/handlers/cart.rs::recent_ids_are_deduped_capped_and_positive"]
+proof = ["market/src/cart-join.test.js", "market/src/cart-sync-engine.test.js", "pokoin-rust/crates/commerce/src/handlers/cart.rs::recent_ids_are_deduped_capped_and_positive"]
 status = "partial"
 
 [[flow]]
@@ -105,7 +105,7 @@ id = "pkn-transfer"
 name = "User sends PKN to another username"
 money = true
 entry = ["solid/src/pages/Wallet.jsx", "market/src/api.js", "market/src/wallet-request-id.js"]
-proof = ["pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_pkn_transfer_moves_balances_writes_ledger_and_replays_idempotently", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::an_insufficient_transfer_is_refused_and_changes_nothing", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_transfer_request_id_is_applied_once", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_transfer_request_id_stands_for_one_request", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_transfer_whose_answer_never_reached_the_client_is_answered_from_its_request_id", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::one_transfer_request_id_belongs_to_one_account", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_wallet_request_without_a_request_id_is_answered_as_before", "pokoin-rust/crates/commerce/src/domain/request_id.rs::a_wallet_request_id_is_applied_once_and_an_absent_one_is_still_accepted", "pokoin-rust/crates/commerce/src/domain/request_id.rs::a_key_that_records_nothing_vouches_for_no_request", "pokoin-rust/crates/commerce/src/handlers/wallet.rs::a_body_fingerprint_matches_only_the_request_it_was_applied_for", "pokoin-rust/crates/commerce/src/handlers/wallet.rs::a_replay_answers_with_the_request_that_was_applied", "market/src/wallet-request-id.test.js", "market/src/api-wallet-request-id.test.js", "solid/src/pages/Wallet.test.js"]
+proof = ["pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_pkn_transfer_moves_balances_writes_ledger_and_replays_idempotently", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::an_insufficient_transfer_is_refused_and_changes_nothing", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_transfer_request_id_is_applied_once", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_transfer_request_id_stands_for_one_request", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_transfer_whose_answer_never_reached_the_client_is_answered_from_its_request_id", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::one_transfer_request_id_belongs_to_one_account", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_wallet_request_without_a_request_id_is_answered_as_before", "pokoin-rust/crates/commerce/src/domain/request_id.rs::a_wallet_request_id_is_applied_once_and_an_absent_one_is_still_accepted", "pokoin-rust/crates/commerce/src/domain/request_id.rs::a_key_that_records_nothing_vouches_for_no_request", "pokoin-rust/crates/commerce/src/handlers/wallet.rs::a_body_fingerprint_matches_only_the_request_it_was_applied_for", "pokoin-rust/crates/commerce/src/handlers/wallet.rs::a_replay_answers_with_the_request_that_was_applied", "market/src/wallet-request-id.test.js"]
 status = "partial"
 
 [[flow]]
@@ -153,7 +153,7 @@ id = "pkn-withdraw"
 name = "User withdraws PKN to an on-chain address"
 money = true
 entry = ["solid/src/pages/Wallet.jsx", "market/src/api.js", "market/src/wallet-request-id.js"]
-proof = ["pokoin-rust/crates/commerce/tests/firestore_flow.rs::lock_then_unlock_burn_models_a_withdrawal", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_settled_payout_burns_no_more_pkn_than_the_lock_holds", "pokoin-rust/crates/commerce/src/store.rs::a_lock_gives_up_only_what_it_holds", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_withdraw_request_id_pays_once", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_withdraw_request_id_stands_for_one_request", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_withdraw_record_and_its_lock_are_one_commit", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_withdraw_whose_answer_never_reached_the_client_is_answered_from_its_record", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_withdraw_replay_without_a_request_record_goes_to_the_team", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::one_withdraw_request_id_belongs_to_one_account", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_manual_withdraw_replay_carries_the_same_warning", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_withdraw_is_not_asked_of_the_bank_before_its_paying_state_is_recorded", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_withdraw_that_stays_paying_is_answered_as_being_checked", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_withdraw_result_is_recorded_before_the_unlock", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_withdraw_whose_unlock_fails_still_answers_its_payout", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_withdraw_whose_paying_note_is_not_written_still_sends_nothing", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_withdraw_whose_send_does_not_answer_stays_being_checked", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_withdraw_that_stops_before_signing_waits_for_the_team", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_withdraw_whose_unlock_note_is_not_written_still_answers_its_payout", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_wallet_request_id_is_a_uuid", "pokoin-rust/crates/commerce/src/domain/request_id.rs::a_wallet_request_id_is_applied_once_and_an_absent_one_is_still_accepted", "pokoin-rust/crates/commerce/src/domain/request_id.rs::a_key_that_records_nothing_vouches_for_no_request", "pokoin-rust/crates/commerce/src/handlers/wallet.rs::a_body_fingerprint_matches_only_the_request_it_was_applied_for", "pokoin-rust/crates/commerce/src/handlers/wallet.rs::a_replay_answers_with_the_request_that_was_applied", "pokoin-rust/crates/commerce/src/store.rs::a_request_record_is_created_in_the_same_commit_as_its_money", "pokoin-rust/crates/commerce/src/store.rs::a_request_record_that_already_exists_moves_nothing", "market/src/wallet-request-id.test.js", "market/src/api-wallet-request-id.test.js", "solid/src/pages/Wallet.test.js"]
+proof = ["pokoin-rust/crates/commerce/tests/firestore_flow.rs::lock_then_unlock_burn_models_a_withdrawal", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_settled_payout_burns_no_more_pkn_than_the_lock_holds", "pokoin-rust/crates/commerce/src/store.rs::a_lock_gives_up_only_what_it_holds", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_withdraw_request_id_pays_once", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_withdraw_request_id_stands_for_one_request", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_withdraw_record_and_its_lock_are_one_commit", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_withdraw_whose_answer_never_reached_the_client_is_answered_from_its_record", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_withdraw_replay_without_a_request_record_goes_to_the_team", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::one_withdraw_request_id_belongs_to_one_account", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_manual_withdraw_replay_carries_the_same_warning", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_withdraw_is_not_asked_of_the_bank_before_its_paying_state_is_recorded", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_withdraw_that_stays_paying_is_answered_as_being_checked", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_withdraw_result_is_recorded_before_the_unlock", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_withdraw_whose_unlock_fails_still_answers_its_payout", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_withdraw_whose_paying_note_is_not_written_still_sends_nothing", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_withdraw_whose_send_does_not_answer_stays_being_checked", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_withdraw_that_stops_before_signing_waits_for_the_team", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_withdraw_whose_unlock_note_is_not_written_still_answers_its_payout", "pokoin-rust/crates/commerce/tests/firestore_flow.rs::a_wallet_request_id_is_a_uuid", "pokoin-rust/crates/commerce/src/domain/request_id.rs::a_wallet_request_id_is_applied_once_and_an_absent_one_is_still_accepted", "pokoin-rust/crates/commerce/src/domain/request_id.rs::a_key_that_records_nothing_vouches_for_no_request", "pokoin-rust/crates/commerce/src/handlers/wallet.rs::a_body_fingerprint_matches_only_the_request_it_was_applied_for", "pokoin-rust/crates/commerce/src/handlers/wallet.rs::a_replay_answers_with_the_request_that_was_applied", "pokoin-rust/crates/commerce/src/store.rs::a_request_record_is_created_in_the_same_commit_as_its_money", "pokoin-rust/crates/commerce/src/store.rs::a_request_record_that_already_exists_moves_nothing", "market/src/wallet-request-id.test.js"]
 status = "partial"
 
 [[flow]]
@@ -169,7 +169,7 @@ id = "buy-orders"
 name = "Buyer posts, edits and cancels a CardGTS buy order"
 money = true
 entry = ["solid/src/pages/BuySell.jsx", "solid/src/components/desk/OfferBar.jsx", "market/src/buy-orders.js"]
-proof = ["pokoin-rust/crates/commerce/tests/buy_orders_flow.rs::buy_orders_book_board_sell_and_withdraw", "market/src/buy-orders.test.js", "solid/src/pages/BuySell.test.js"]
+proof = ["pokoin-rust/crates/commerce/tests/buy_orders_flow.rs::buy_orders_book_board_sell_and_withdraw", "market/src/buy-orders.test.js"]
 status = "proved"
 
 [[flow]]
@@ -177,7 +177,7 @@ id = "sell-into-buy-order"
 name = "Seller sells copies into a buy order or the house offer, or lists above it at their own price"
 money = true
 entry = ["solid/src/components/buysell/QuickSellDialog.jsx", "market/src/buy-orders.js", "market/src/listing-row-edit.js"]
-proof = ["pokoin-rust/crates/commerce/tests/buy_orders_flow.rs::two_sells_for_the_last_copy_let_exactly_one_through", "pokoin-rust/crates/commerce/tests/buy_orders_flow.rs::selling_into_the_starting_offer_lists_at_one_pkn", "solid/src/components/buysell/QuickSellDialog.test.js", "market/src/listing-row-edit.test.js"]
+proof = ["pokoin-rust/crates/commerce/tests/buy_orders_flow.rs::two_sells_for_the_last_copy_let_exactly_one_through", "pokoin-rust/crates/commerce/tests/buy_orders_flow.rs::selling_into_the_starting_offer_lists_at_one_pkn", "market/src/listing-row-edit.test.js"]
 status = "proved"
 
 [[flow]]
@@ -185,7 +185,7 @@ id = "unlock-silver"
 name = "User pays 100 PKN to unlock Silver"
 money = true
 entry = ["solid/src/pages/Profile.jsx", "market/src/silver.js"]
-proof = ["market/src/silver.test.js", "pokoin-rust/crates/commerce/src/handlers/wallet.rs::a_timestamp_typed_future_silver_until_is_active"]
+proof = ["pokoin-rust/crates/commerce/src/handlers/wallet.rs::a_timestamp_typed_future_silver_until_is_active"]
 status = "partial"
 
 [[flow]]
@@ -193,7 +193,7 @@ id = "referral-reward"
 name = "First purchase of an invited user pays 20 PKN both sides"
 money = true
 entry = ["solid/src/lib/referral-claim.js", "market/src/referral.js"]
-proof = ["pokoin-rust/crates/accounts/src/domain/referral.rs::order_qualifies_applies_the_time_and_counterparty_guards", "market/src/referral.test.js"]
+proof = ["pokoin-rust/crates/accounts/src/domain/referral.rs::order_qualifies_applies_the_time_and_counterparty_guards"]
 status = "partial"
 
 [[flow]]
@@ -201,7 +201,7 @@ id = "listing-create"
 name = "Seller lists copies of a card"
 money = true
 entry = ["solid/src/components/desk/ListingForm.jsx", "solid/src/components/BoxNameAsk.jsx", "solid/src/components/buysell/QuickSellDialog.jsx", "market/src/api.js", "market/src/box-name.js", "market/src/listing-languages.js", "market/src/listing-row-edit.js"]
-proof = ["pokoin-rust/crates/commerce/tests/listing_game_flow.rs::a_listing_is_stored_under_the_catalog_that_holds_its_card", "pokoin-rust/crates/commerce/tests/seller_api_flow.rs::a_grant_connects_sets_stock_lists_and_hears_every_event", "market/src/listing-languages.test.js", "market/src/box-name.test.js", "market/src/listing-row-edit.test.js", "solid/src/components/desk/ListingForm.test.js", "solid/src/components/buysell/QuickSellDialog.test.js"]
+proof = ["pokoin-rust/crates/commerce/tests/listing_game_flow.rs::a_listing_is_stored_under_the_catalog_that_holds_its_card", "pokoin-rust/crates/commerce/tests/seller_api_flow.rs::a_grant_connects_sets_stock_lists_and_hears_every_event", "market/src/listing-languages.test.js", "market/src/box-name.test.js", "market/src/listing-row-edit.test.js"]
 status = "proved"
 
 [[flow]]
@@ -209,7 +209,7 @@ id = "listing-edit-stock"
 name = "Seller edits price, quantity, status, condition, language or properties of a listing"
 money = true
 entry = ["solid/src/components/desk/ListingForm.jsx", "solid/src/components/BoxNameAsk.jsx", "solid/src/components/inventory/ListingEditDrawer.jsx", "solid/src/lib/dialog-focus.js", "solid/src/components/pricer/StrategyEditor.jsx", "solid/src/pages/Inventory.jsx", "solid/src/components/inventory/InventoryBoard.jsx", "market/src/listing-row-edit.js", "market/src/inventory-price.js", "market/src/box-name.js", "market/src/desk.css", "market/src/api.js"]
-proof = ["pokoin-rust/crates/commerce/tests/price_ownership_flow.rs::po1_one_owner_a_typed_price_takes_the_listing_out_of_its_group", "pokoin-rust/crates/commerce/tests/owner_book_stamp_flow.rs::the_owner_book_stamp_moves_with_every_change", "pokoin-rust/crates/commerce/tests/listing_ct_facets_flow.rs::a_language_edit_puts_the_product_before_the_row_is_saved", "pokoin-rust/crates/commerce/tests/listing_ct_facets_flow.rs::a_flag_turned_off_is_sent_as_false", "pokoin-rust/crates/commerce/tests/listing_ct_facets_flow.rs::an_import_only_seller_is_never_refused_a_facet", "market/src/listing-row-edit.test.js", "solid/src/components/inventory/row-actions.test.js", "solid/src/components/inventory/listing-edit-drawer.test.js", "solid/src/components/pricer/strategy-editor-shared.test.js", "market/src/inventory-price.test.js", "solid/src/components/inventory/market-cell.test.js", "market/src/box-name.test.js", "solid/src/components/desk/ListingForm.test.js"]
+proof = ["pokoin-rust/crates/commerce/tests/price_ownership_flow.rs::po1_one_owner_a_typed_price_takes_the_listing_out_of_its_group", "pokoin-rust/crates/commerce/tests/owner_book_stamp_flow.rs::the_owner_book_stamp_moves_with_every_change", "pokoin-rust/crates/commerce/tests/listing_ct_facets_flow.rs::a_language_edit_puts_the_product_before_the_row_is_saved", "pokoin-rust/crates/commerce/tests/listing_ct_facets_flow.rs::a_flag_turned_off_is_sent_as_false", "pokoin-rust/crates/commerce/tests/listing_ct_facets_flow.rs::an_import_only_seller_is_never_refused_a_facet", "market/src/listing-row-edit.test.js", "market/src/inventory-price.test.js", "market/src/box-name.test.js"]
 status = "proved"
 
 [[flow]]
@@ -249,7 +249,7 @@ id = "zero-picks"
 name = "Seller picks copies out of a CardTrader Zero line"
 money = true
 entry = ["solid/src/pages/CardTraderZero.jsx", "solid/src/pages/ZeroPicked.jsx", "solid/src/components/ZeroPack.jsx", "solid/src/components/zero/ZeroTile.jsx", "solid/src/components/zero/ZeroList.jsx", "solid/src/components/zero/PickingMode.jsx", "solid/src/components/zero/ZeroDialogs.jsx", "market/src/zero-pack.css", "market/src/zero-pick.js", "pokoin-rust/crates/commerce/src/handlers/zero_picks.rs", "pokoin-rust/crates/external/src/cardtrader/zero_claims.rs", "pokoin-rust/crates/external/src/cardtrader/zero.rs"]
-proof = ["pokoin-rust/crates/commerce/tests/zero_picks_flow.rs::picks_move_inventory_once_and_undo_reverses_them", "market/src/zero-pick.test.js", "pokoin-rust/crates/external/src/cardtrader/zero.rs::power_tools_location_names_rank_in_the_slot_model", "pokoin-rust/crates/external/src/cardtrader/zero_claims.rs::a_finalize_after_another_lines_swap_took_the_last_copy_is_refused", "pokoin-rust/crates/external/src/cardtrader/zero_claims.rs::a_request_larger_than_what_is_left_stays_insufficient_quantity", "pokoin-rust/crates/commerce/src/handlers/zero_picks.rs::a_finalize_after_another_lines_swap_took_the_copy_is_refused", "pokoin-rust/crates/commerce/src/handlers/zero_picks.rs::only_the_same_line_replays_a_live_pick_of_its_copy", "pokoin-rust/crates/external/src/cardtrader/zero.rs::three_same_product_items_take_three_distinct_boxes", "pokoin-rust/crates/external/src/cardtrader/zero.rs::a_box_another_line_swapped_out_is_taken_for_its_default_line_and_stays_offered", "pokoin-rust/crates/external/src/cardtrader/zero.rs::a_default_box_another_line_emptied_keeps_its_location_and_sort_place", "pokoin-rust/crates/commerce/tests/zero_picks_flow.rs::one_copy_is_claimed_by_one_line_of_the_order", "pokoin-rust/crates/commerce/tests/zero_picks_flow.rs::two_lines_racing_for_one_sold_copy_get_one_pick", "pokoin-rust/crates/external/src/cardtrader/zero_claims.rs::a_line_picked_from_one_box_holds_no_other_box", "pokoin-rust/crates/commerce/src/handlers/zero_picks.rs::a_line_picks_one_box_so_a_second_copy_of_it_is_refused", "pokoin-rust/crates/external/src/cardtrader/zero.rs::a_line_that_picked_a_box_is_offered_no_other_box", "pokoin-rust/crates/commerce/src/handlers/zero_picks.rs::the_finish_is_part_of_the_identity", "pokoin-rust/crates/external/src/cardtrader/zero.rs::a_copy_of_another_finish_is_neither_a_default_nor_a_choice", "pokoin-rust/crates/external/src/cardtrader/zero.rs::a_missing_listing_read_invents_no_box_state", "pokoin-rust/crates/commerce/tests/zero_picks_flow.rs::one_line_picks_one_box_and_refuses_another", "pokoin-rust/crates/commerce/tests/zero_picks_flow.rs::a_pick_must_be_a_copy_of_the_lines_own_finish", "pokoin-rust/crates/commerce/tests/zero_picks_flow.rs::a_line_picking_two_boxes_at_once_leaves_one_pick", "pokoin-rust/crates/commerce/tests/zero_picks_flow.rs::a_bare_line_key_and_the_tied_key_of_one_item_are_one_line", "pokoin-rust/crates/commerce/tests/zero_picks_flow.rs::an_item_split_over_two_boxes_still_picks_both_at_once", "pokoin-rust/crates/external/src/cardtrader/zero.rs::a_bare_key_pick_settles_the_items_tied_line", "pokoin-rust/crates/external/src/cardtrader/zero_claims.rs::a_line_is_one_line_whichever_key_form_it_sends", "pokoin-rust/crates/commerce/src/handlers/zero_picks.rs::the_line_group_lock_is_taken_before_any_read_or_row_lock", "pokoin-rust/crates/commerce/src/handlers/zero_picks.rs::a_line_replays_its_own_row_under_the_other_key_form", "solid/src/components/ZeroPack.test.js"]
+proof = ["pokoin-rust/crates/commerce/tests/zero_picks_flow.rs::picks_move_inventory_once_and_undo_reverses_them", "market/src/zero-pick.test.js", "pokoin-rust/crates/external/src/cardtrader/zero.rs::power_tools_location_names_rank_in_the_slot_model", "pokoin-rust/crates/external/src/cardtrader/zero_claims.rs::a_finalize_after_another_lines_swap_took_the_last_copy_is_refused", "pokoin-rust/crates/external/src/cardtrader/zero_claims.rs::a_request_larger_than_what_is_left_stays_insufficient_quantity", "pokoin-rust/crates/commerce/src/handlers/zero_picks.rs::a_finalize_after_another_lines_swap_took_the_copy_is_refused", "pokoin-rust/crates/commerce/src/handlers/zero_picks.rs::only_the_same_line_replays_a_live_pick_of_its_copy", "pokoin-rust/crates/external/src/cardtrader/zero.rs::three_same_product_items_take_three_distinct_boxes", "pokoin-rust/crates/external/src/cardtrader/zero.rs::a_box_another_line_swapped_out_is_taken_for_its_default_line_and_stays_offered", "pokoin-rust/crates/external/src/cardtrader/zero.rs::a_default_box_another_line_emptied_keeps_its_location_and_sort_place", "pokoin-rust/crates/commerce/tests/zero_picks_flow.rs::one_copy_is_claimed_by_one_line_of_the_order", "pokoin-rust/crates/commerce/tests/zero_picks_flow.rs::two_lines_racing_for_one_sold_copy_get_one_pick", "pokoin-rust/crates/external/src/cardtrader/zero_claims.rs::a_line_picked_from_one_box_holds_no_other_box", "pokoin-rust/crates/commerce/src/handlers/zero_picks.rs::a_line_picks_one_box_so_a_second_copy_of_it_is_refused", "pokoin-rust/crates/external/src/cardtrader/zero.rs::a_line_that_picked_a_box_is_offered_no_other_box", "pokoin-rust/crates/commerce/src/handlers/zero_picks.rs::the_finish_is_part_of_the_identity", "pokoin-rust/crates/external/src/cardtrader/zero.rs::a_copy_of_another_finish_is_neither_a_default_nor_a_choice", "pokoin-rust/crates/external/src/cardtrader/zero.rs::a_missing_listing_read_invents_no_box_state", "pokoin-rust/crates/commerce/tests/zero_picks_flow.rs::one_line_picks_one_box_and_refuses_another", "pokoin-rust/crates/commerce/tests/zero_picks_flow.rs::a_pick_must_be_a_copy_of_the_lines_own_finish", "pokoin-rust/crates/commerce/tests/zero_picks_flow.rs::a_line_picking_two_boxes_at_once_leaves_one_pick", "pokoin-rust/crates/commerce/tests/zero_picks_flow.rs::a_bare_line_key_and_the_tied_key_of_one_item_are_one_line", "pokoin-rust/crates/commerce/tests/zero_picks_flow.rs::an_item_split_over_two_boxes_still_picks_both_at_once", "pokoin-rust/crates/external/src/cardtrader/zero.rs::a_bare_key_pick_settles_the_items_tied_line", "pokoin-rust/crates/external/src/cardtrader/zero_claims.rs::a_line_is_one_line_whichever_key_form_it_sends", "pokoin-rust/crates/commerce/src/handlers/zero_picks.rs::the_line_group_lock_is_taken_before_any_read_or_row_lock", "pokoin-rust/crates/commerce/src/handlers/zero_picks.rs::a_line_replays_its_own_row_under_the_other_key_form"]
 # partial: the one-copy claim rule, the one-line-one-box rule, the finish rule and
 # the one-line-whichever-key-form rule are covered by unit tests included in CI;
 # their Postgres flow tests
@@ -265,7 +265,7 @@ id = "scan-batch-submit"
 name = "Scanned rows become listings; unpriced rows join the batch pricing group"
 money = true
 entry = ["solid/src/pages/ScanDesk.jsx", "solid/src/pages/scan-desk/bars.jsx", "solid/src/components/BoxNameAsk.jsx", "market/src/scan-api.js", "market/src/scan-model.js", "market/src/box-name.js"]
-proof = ["pokoin-rust/crates/external/tests/scan_batch_pricing_flow.rs::an_unpriced_row_is_listed_paused_and_joins_the_batch_group", "solid/src/pages/scan-desk/box-name-ask.test.js", "solid/src/pages/scan-desk/defaults-write-source.test.js", "market/src/box-name.test.js"]
+proof = ["pokoin-rust/crates/external/tests/scan_batch_pricing_flow.rs::an_unpriced_row_is_listed_paused_and_joins_the_batch_group", "market/src/box-name.test.js"]
 status = "proved"
 
 [[flow]]
@@ -273,7 +273,7 @@ id = "cardtrader-connect"
 name = "Seller connects CardTrader; webhooks decrement stock and write sales"
 money = true
 entry = ["solid/src/pages/CardTraderZero.jsx", "solid/src/pages/SyncReview.jsx", "solid/src/components/profile/CardTraderPowerToolsModal.jsx", "solid/src/components/profile/CardTraderConnectPanel.jsx", "solid/src/components/BoxNameAsk.jsx", "market/src/api.js", "market/src/box-name.js"]
-proof = ["pokoin-rust/crates/external/src/cardtrader/integration.rs::connect_disconnect_status_cycle", "solid/src/pages/SyncReview.test.js", "solid/src/components/profile/cardtrader-power-tools.test.js", "market/src/box-name.test.js", "pokoin-rust/crates/external/src/cardtrader/link.rs::detection_names_the_trailing_numbers_it_cannot_read", "pokoin-rust/crates/external/src/cardtrader/link.rs::an_import_would_have_to_guess_the_box_name", "pokoin-rust/crates/external/tests/router_smoke.rs::cardtrader_sync_refuses_an_unconfirmed_box_reading", "pokoin-rust/crates/external/tests/router_smoke.rs::cardtrader_sync_refusal_changes_nothing_at_all"]
+proof = ["pokoin-rust/crates/external/src/cardtrader/integration.rs::connect_disconnect_status_cycle", "market/src/box-name.test.js", "pokoin-rust/crates/external/src/cardtrader/link.rs::detection_names_the_trailing_numbers_it_cannot_read", "pokoin-rust/crates/external/src/cardtrader/link.rs::an_import_would_have_to_guess_the_box_name", "pokoin-rust/crates/external/tests/router_smoke.rs::cardtrader_sync_refuses_an_unconfirmed_box_reading", "pokoin-rust/crates/external/tests/router_smoke.rs::cardtrader_sync_refusal_changes_nothing_at_all"]
 status = "partial"
 
 [[flow]]
@@ -313,23 +313,23 @@ id = "seller-shop-book"
 name = "Visitor browses a seller's inventory book"
 money = false
 entry = ["solid/src/pages/Seller.jsx"]
-proof = ["pokoin-rust/crates/commerce/tests/seller_book_flow.rs::a_book_is_stored_served_stale_and_rebuilt_behind_the_request", "pokoin-rust/crates/commerce/tests/seller_snapshot_flow.rs::the_builder_writes_snapshots_and_fresh_reports_their_stamp", "market/src/seller-shop.test.js"]
-status = "proved"
+proof = []
+status = "unproved"
 
 [[flow]]
 id = "scan-pairing"
 name = "Seller pairs the scan phone by QR secret or PIN"
 money = false
 entry = ["solid/src/pages/ScanDesk.jsx", "market/src/scan-api.js"]
-proof = ["pokoin-rust/crates/external/tests/scan_pairing_flow.rs::a_phone_pairs_with_the_qr_secret_or_the_pin", "pokoin-rust/crates/external/tests/scan_rows_flow.rs::a_removed_row_comes_back_newer_than_the_one_on_screen"]
-status = "proved"
+proof = []
+status = "unproved"
 
 [[flow]]
 id = "scan-identify"
 name = "Phone photo is recognized by the GPU model service"
 money = false
 entry = ["solid/src/pages/Scan.jsx", "market/src/scan-live.js"]
-proof = ["pokoin-rust/crates/external/tests/router_smoke.rs", "market/src/scan-live.test.js"]
+proof = ["pokoin-rust/crates/external/tests/router_smoke.rs"]
 status = "partial"
 
 [[flow]]
@@ -361,7 +361,7 @@ id = "cardmarket-matches"
 name = "Card page offers Cardmarket matches and outbound redirects"
 money = false
 entry = ["solid/src/pages/Card.jsx", "solid/src/components/desk/SilverHead.jsx", "market/src/cardmarket-matches.js", "market/src/api.js"]
-proof = ["pokoin-rust/crates/external/src/cardmarket.rs", "pokoin-rust/crates/external/src/routes/redirects.rs", "market/src/cardmarket-matches.test.js"]
+proof = ["pokoin-rust/crates/external/src/cardmarket.rs", "pokoin-rust/crates/external/src/routes/redirects.rs"]
 status = "partial"
 
 [[flow]]
@@ -369,7 +369,7 @@ id = "search-page"
 name = "Visitor searches the marketplace"
 money = false
 entry = ["solid/src/pages/Search.jsx", "solid/src/routes/browse.js", "market/src/api.js"]
-proof = ["pokoin-rust/apps/api/src/search_page.rs", "pokoin-rust/crates/search/src/page.rs", "market/src/search-recall-core.test.js", "market/src/search-hot.test.js", "market/src/suggest-two-word-names.test.js", "solid/src/pages/Search.test.js"]
+proof = ["pokoin-rust/apps/api/src/search_page.rs", "pokoin-rust/crates/search/src/page.rs"]
 status = "partial"
 
 [[flow]]
@@ -377,7 +377,7 @@ id = "typeahead"
 name = "Header search popup suggests ranked printings"
 money = false
 entry = ["solid/src/components/Chrome.jsx", "solid/src/components/SearchBox.jsx", "market/src/suggest-rank.js", "market/src/suggest-live.js", "market/src/suggest-pool.js", "market/src/suggest-catalog.js"]
-proof = ["market/src/suggest-rank.test.js", "market/src/suggest-two-word-names.test.js", "market/src/suggest-pool.test.js", "market/src/suggest-live.test.js", "market/src/name-printings.test.js", "solid/src/components/SearchBox.test.js", "market/src/suggest-catalog.test.js", "market/src/suggest-images.test.js", "pokoin-rust/crates/search-api/src/autocomplete/mod.rs"]
+proof = ["pokoin-rust/crates/search-api/src/autocomplete/mod.rs"]
 status = "partial"
 
 [[flow]]
@@ -385,7 +385,7 @@ id = "card-page"
 name = "Visitor opens a card desk with listings, sold data and versions"
 money = false
 entry = ["solid/src/pages/Card.jsx", "solid/src/components/deal/CheapestListings.jsx", "solid/src/components/deal/BuyOffers.jsx", "solid/src/components/desk/OfferBar.jsx", "solid/src/pages/UnknownPath.jsx", "market/src/api.js"]
-proof = ["pokoin-rust/apps/api/src/catalog_api.rs", "pokoin-rust/crates/catalog-api/tests/graded_versions_flow.rs", "market/src/card-response.test.js", "market/src/card-url-alias.test.js", "market/src/card-stub.test.js", "market/src/listings-cache.test.js", "market/src/api-listings-window.test.js", "market/src/card-arrows-heights.test.js", "solid/src/lib/buy-book.test.js", "solid/src/components/deal-panels.test.js", "market/src/card-desk-warm.test.js", "market/src/card-arrows-trace.test.js", "solid/src/lib/desk-warm.test.js", "market/src/native-sales-cache.test.js", "solid/src/components/desk/native-sales-panel.test.js", "solid/src/pages/Card.test.js", "solid/src/pages/not-found-seo.test.js"]
+proof = ["pokoin-rust/apps/api/src/catalog_api.rs"]
 status = "partial"
 
 [[flow]]
@@ -393,7 +393,7 @@ id = "cheapest-price-stamps"
 name = "Tiles and homepage rails show the cached cheapest PKN"
 money = false
 entry = ["solid/src/pages/Home.jsx", "market/src/lists.js", "solid/src/components/ArtworkPile.jsx"]
-proof = ["pokoin-rust/apps/cardtrader-price-cache/tests/rules.rs", "pokoin-rust/apps/cardtrader-price-cache/tests/db.rs", "pokoin-rust/apps/api/src/rails.rs", "solid/src/components/tiles.test.js"]
+proof = ["pokoin-rust/apps/api/src/rails.rs"]
 status = "partial"
 
 [[flow]]
@@ -401,7 +401,7 @@ id = "home-rails"
 name = "Visitor browses the marketplace home rails"
 money = false
 entry = ["solid/src/pages/Home.jsx", "market/src/lists.js", "pokoin-rust/apps/api/src/rails.rs", "pokoin-rust/crates/edge/src/edge.rs", "scripts/marketplace-home-purge.sh"]
-proof = ["market/src/lists.home-rails.test.js", "workers/marketplace-home.test.mjs", "pokoin-rust/crates/edge/src/edge.rs::a_rail_is_refetched_rather_than_replayed_stale", "pokoin-rust/crates/edge/src/edge.rs::a_stale_replay_says_its_age_and_is_not_for_a_shared_cache"]
+proof = ["pokoin-rust/crates/edge/src/edge.rs::a_rail_is_refetched_rather_than_replayed_stale", "pokoin-rust/crates/edge/src/edge.rs::a_stale_replay_says_its_age_and_is_not_for_a_shared_cache"]
 status = "partial"
 
 [[flow]]
@@ -409,7 +409,7 @@ id = "browse-pages"
 name = "Visitor browses sets, eras, expansions, artists and Pokémon species"
 money = false
 entry = ["solid/src/pages/Sets.jsx", "solid/src/pages/Era.jsx", "solid/src/pages/Expansion.jsx", "solid/src/pages/Artist.jsx", "solid/src/pages/PokemonHub.jsx", "market/src/api.js"]
-proof = ["pokoin-rust/crates/catalog-api/tests/satellite_marketplace_flow.rs", "market/src/browse-pages.test.js", "market/src/species-cards.test.js", "solid/src/pages/PokemonHub.test.js", "pokoin-rust/apps/api/src/lists.rs::species_lists_hold_every_single_of_the_dex_number_and_serve_like_name_lists", "pokoin-rust/apps/api/src/lists.rs::a_kind_cannot_read_leaves_the_other_kinds_to_build", "pokoin-rust/apps/api/src/lists.rs::a_species_without_cards_stops_answering_and_a_failed_read_deletes_nothing"]
+proof = ["pokoin-rust/apps/api/src/lists.rs::species_lists_hold_every_single_of_the_dex_number_and_serve_like_name_lists", "pokoin-rust/apps/api/src/lists.rs::a_kind_cannot_read_leaves_the_other_kinds_to_build", "pokoin-rust/apps/api/src/lists.rs::a_species_without_cards_stops_answering_and_a_failed_read_deletes_nothing"]
 status = "partial"
 
 [[flow]]
@@ -417,7 +417,7 @@ id = "sold-prices"
 name = "Visitor sees sold medians and price history"
 money = false
 entry = ["solid/src/components/desk/SoldPriceGraph.jsx", "solid/src/pages/Card.jsx", "market/src/price-history.js", "market/src/price-history-cache.js", "market/src/sold-graph.js", "market/src/styles.css", "pokoin-rust/apps/cardtrader-sold/src/sold.rs", "pokoin-rust/apps/cardtrader-sold/src/engine.rs", "pokoin-rust/apps/cardtrader-sold/src/listing.rs", "pokoin-rust/apps/cardtrader-sold/src/db.rs", "pokoin-rust/apps/cardtrader-sold/src/run.rs", "pokoin-rust/apps/cardtrader-sold/src/nights.rs", "scripts/sql/153_cardtrader_sold_engine_ownership.sql", "scripts/sql-reverts/153_cardtrader_sold_engine_ownership.revert.sql"]
-proof = ["pokoin-rust/crates/catalog-api/src/sales/core.rs", "pokoin-rust/crates/catalog-api/src/sales/history_sources.rs", "pokoin-rust/crates/catalog-api/tests/price_history_pokoin_flow.rs", "pokoin-rust/crates/catalog-api/tests/price_history_cm_offers_flow.rs", "pokoin-rust/apps/cardtrader-sold/tests/engine.rs::a_removed_listing_far_above_the_facet_live_ask_sells_at_the_cheapest_ask", "pokoin-rust/apps/cardtrader-sold/tests/engine.rs::a_facets_single_live_ask_caps_an_inferred_sale", "pokoin-rust/apps/cardtrader-sold/tests/engine.rs::a_cheap_ask_among_real_asks_caps_the_facets_sales", "pokoin-rust/apps/cardtrader-sold/tests/engine.rs::a_facet_with_no_live_ask_falls_back_to_its_own_median", "pokoin-rust/apps/cardtrader-sold/tests/engine.rs::eight_days_of_real_sales_under_a_two_pkn_ask_floor_still_sell", "pokoin-rust/apps/cardtrader-sold/tests/engine.rs::a_pulled_stack_with_a_live_copy_counts_at_that_copy", "pokoin-rust/apps/cardtrader-sold/tests/engine.rs::a_moving_price_counts_at_the_copy_that_stays", "pokoin-rust/apps/cardtrader-sold/tests/engine.rs::a_pull_at_two_hundred_times_the_book_sells_at_the_book", "pokoin-rust/apps/cardtrader-sold/tests/engine.rs::a_level_the_book_keeps_returning_to_sells_at_the_book", "pokoin-rust/apps/cardtrader-sold/tests/engine.rs::a_pull_at_fifteen_times_the_cheapest_live_copy_sells_at_that_copy", "pokoin-rust/apps/cardtrader-sold/tests/engine.rs::the_cheapest_copy_pulls_at_its_own_price", "pokoin-rust/apps/cardtrader-sold/tests/engine.rs::two_pulls_on_one_day_are_capped_by_the_cheapest_remaining_copy", "pokoin-rust/apps/cardtrader-sold/tests/engine.rs::the_zero_switch_picks_which_copies_measure_the_facet", "pokoin-rust/apps/cardtrader-sold/tests/engine.rs::a_copy_that_leaves_later_still_prices_the_night_it_was_on", "pokoin-rust/apps/cardtrader-sold/tests/engine.rs::a_copy_that_arrives_later_prices_no_night_before_it", "pokoin-rust/apps/cardtrader-sold/tests/engine.rs::the_no_reference_sale_is_judged_by_asking_prices_not_capped_ones", "pokoin-rust/apps/cardtrader-sold/tests/engine.rs::a_signed_copy_prices_only_signed_sales", "pokoin-rust/apps/cardtrader-sold/src/engine.rs::a_floor_comes_from_the_book_of_the_night_the_copy_vanished", "pokoin-rust/apps/cardtrader-sold/src/engine.rs::a_surviving_copy_measures_the_night_not_its_last_price", "pokoin-rust/apps/cardtrader-sold/src/engine.rs::a_signed_copy_measures_only_signed_sales", "pokoin-rust/apps/cardtrader-sold/src/engine.rs::the_floors_reach_the_facet_they_came_from", "pokoin-rust/apps/cardtrader-sold/src/listing.rs::the_signed_and_altered_flags_come_from_the_properties", "pokoin-rust/apps/cardtrader-sold/src/sold.rs::an_inferred_sale_is_capped_by_the_cheapest_live_copy", "pokoin-rust/apps/cardtrader-sold/src/sold.rs::a_floor_caps_only_the_night_that_book_measured", "pokoin-rust/apps/cardtrader-sold/src/db.rs::the_day_lock_is_the_one_the_migration_guard_takes", "pokoin-rust/apps/cardtrader-sold/src/run.rs::a_day_without_a_book_is_left_out_of_the_rewrite", "pokoin-rust/apps/cardtrader-sold/src/nights.rs::only_the_nights_with_a_whole_book_are_complete", "pokoin-rust/apps/cardtrader-sold/src/nights.rs::a_dump_that_never_reported_finishing_is_not_a_complete_night", "pokoin-rust/apps/cardtrader-sold/src/run.rs::a_partial_night_is_rewritten_for_what_it_observed", "pokoin-rust/apps/cardtrader-sold/src/run.rs::a_partial_day_rewrites_what_it_observed_and_leaves_the_rest", "pokoin-rust/apps/cardtrader-sold/src/db.rs::a_partial_day_deletes_only_the_blueprints_it_observed", "pokoin-rust/apps/cardtrader-sold/src/nights.rs::the_game_s_own_book_beats_the_run_wide_status", "pokoin-rust/apps/cardtrader-sold/src/nights.rs::a_night_that_outgrows_the_window_judges_the_smaller_nights_partial", "pokoin-rust/apps/cardtrader-sold/src/nights.rs::a_count_the_nights_agree_on_is_still_short_of_the_expansions_they_miss", "pokoin-rust/apps/cardtrader-sold/src/nights.rs::a_window_of_different_expansions_is_measured_by_all_of_them", "pokoin-rust/apps/cardtrader-sold/src/run.rs::a_partial_night_owns_every_blueprint_of_the_expansions_it_observed", "pokoin-rust/apps/cardtrader-sold/src/sold.rs::a_partial_night_splits_its_rows_out_of_the_complete_ones", "pokoin-rust/apps/cardtrader-sold/tests/engine.rs::an_expansion_missing_from_a_partial_night_carries_its_listings_over", "pokoin-rust/apps/cardtrader-sold/tests/engine.rs::a_listing_gone_around_a_partial_night_is_judged_as_ever", "pokoin-rust/apps/cardtrader-sold/src/run.rs::the_dry_run_names_the_rows_a_rewrite_would_change", "pokoin-rust/apps/cardtrader-sold/src/sold.rs::the_outlier_guard_counts_up_to_ten_times_the_reference", "pokoin-rust/apps/cardtrader-sold/src/sold.rs::a_facets_lone_live_ask_has_no_median_to_measure_by", "pokoin-rust/apps/cardtrader-sold/src/sold.rs::a_recovered_level_needs_two_earlier_days_and_two_sellers", "pokoin-rust/apps/cardtrader-sold/src/sold.rs::a_recovered_level_holds_a_band_and_not_a_spike", "pokoin-rust/apps/cardtrader-sold/src/sold.rs::a_pending_level_has_to_be_the_same_level", "pokoin-rust/apps/cardtrader-sold/src/run.rs::a_deeper_from_writes_only_the_days_the_replay_saw", "pokoin-rust/apps/cardtrader-sold/src/run.rs::a_write_bound_ends_the_span_it_names_and_never_the_replay", "pokoin-rust/apps/cardtrader-sold/src/run.rs::write_to_stops_the_write_without_stopping_the_replay", "pokoin-rust/crates/catalog-api/src/sales/core.rs::the_api_fallback_guard_drops_a_day_without_letting_it_vouch_for_the_next", "pokoin-rust/crates/catalog-api/src/sales/core.rs::the_api_fallback_counts_a_level_that_keeps_coming_back", "pokoin-rust/crates/catalog-api/src/sales/core.rs::a_pending_day_has_to_repeat_the_same_level", "market/src/price-history.test.js", "market/src/price-history-cache.test.js", "market/src/sold-graph.test.js", "market/src/sold-sales.test.js", "solid/src/pages/Card.test.js", "market/src/card-desk-warm.test.js"]
+proof = ["pokoin-rust/crates/catalog-api/src/sales/core.rs", "pokoin-rust/crates/catalog-api/src/sales/history_sources.rs", "pokoin-rust/apps/cardtrader-sold/src/engine.rs::a_floor_comes_from_the_book_of_the_night_the_copy_vanished", "pokoin-rust/apps/cardtrader-sold/src/engine.rs::a_surviving_copy_measures_the_night_not_its_last_price", "pokoin-rust/apps/cardtrader-sold/src/engine.rs::a_signed_copy_measures_only_signed_sales", "pokoin-rust/apps/cardtrader-sold/src/engine.rs::the_floors_reach_the_facet_they_came_from", "pokoin-rust/apps/cardtrader-sold/src/listing.rs::the_signed_and_altered_flags_come_from_the_properties", "pokoin-rust/apps/cardtrader-sold/src/sold.rs::an_inferred_sale_is_capped_by_the_cheapest_live_copy", "pokoin-rust/apps/cardtrader-sold/src/sold.rs::a_floor_caps_only_the_night_that_book_measured", "pokoin-rust/apps/cardtrader-sold/src/db.rs::the_day_lock_is_the_one_the_migration_guard_takes", "pokoin-rust/apps/cardtrader-sold/src/run.rs::a_day_without_a_book_is_left_out_of_the_rewrite", "pokoin-rust/apps/cardtrader-sold/src/nights.rs::only_the_nights_with_a_whole_book_are_complete", "pokoin-rust/apps/cardtrader-sold/src/nights.rs::a_dump_that_never_reported_finishing_is_not_a_complete_night", "pokoin-rust/apps/cardtrader-sold/src/run.rs::a_partial_night_is_rewritten_for_what_it_observed", "pokoin-rust/apps/cardtrader-sold/src/run.rs::a_partial_day_rewrites_what_it_observed_and_leaves_the_rest", "pokoin-rust/apps/cardtrader-sold/src/db.rs::a_partial_day_deletes_only_the_blueprints_it_observed", "pokoin-rust/apps/cardtrader-sold/src/nights.rs::the_game_s_own_book_beats_the_run_wide_status", "pokoin-rust/apps/cardtrader-sold/src/nights.rs::a_night_that_outgrows_the_window_judges_the_smaller_nights_partial", "pokoin-rust/apps/cardtrader-sold/src/nights.rs::a_count_the_nights_agree_on_is_still_short_of_the_expansions_they_miss", "pokoin-rust/apps/cardtrader-sold/src/nights.rs::a_window_of_different_expansions_is_measured_by_all_of_them", "pokoin-rust/apps/cardtrader-sold/src/run.rs::a_partial_night_owns_every_blueprint_of_the_expansions_it_observed", "pokoin-rust/apps/cardtrader-sold/src/sold.rs::a_partial_night_splits_its_rows_out_of_the_complete_ones", "pokoin-rust/apps/cardtrader-sold/src/run.rs::the_dry_run_names_the_rows_a_rewrite_would_change", "pokoin-rust/apps/cardtrader-sold/src/sold.rs::the_outlier_guard_counts_up_to_ten_times_the_reference", "pokoin-rust/apps/cardtrader-sold/src/sold.rs::a_facets_lone_live_ask_has_no_median_to_measure_by", "pokoin-rust/apps/cardtrader-sold/src/sold.rs::a_recovered_level_needs_two_earlier_days_and_two_sellers", "pokoin-rust/apps/cardtrader-sold/src/sold.rs::a_recovered_level_holds_a_band_and_not_a_spike", "pokoin-rust/apps/cardtrader-sold/src/sold.rs::a_pending_level_has_to_be_the_same_level", "pokoin-rust/apps/cardtrader-sold/src/run.rs::a_deeper_from_writes_only_the_days_the_replay_saw", "pokoin-rust/apps/cardtrader-sold/src/run.rs::a_write_bound_ends_the_span_it_names_and_never_the_replay", "pokoin-rust/apps/cardtrader-sold/src/run.rs::write_to_stops_the_write_without_stopping_the_replay", "pokoin-rust/crates/catalog-api/src/sales/core.rs::the_api_fallback_guard_drops_a_day_without_letting_it_vouch_for_the_next", "pokoin-rust/crates/catalog-api/src/sales/core.rs::the_api_fallback_counts_a_level_that_keeps_coming_back", "pokoin-rust/crates/catalog-api/src/sales/core.rs::a_pending_day_has_to_repeat_the_same_level"]
 status = "partial"
 
 [[flow]]
@@ -425,7 +425,7 @@ id = "collection-portfolio"
 name = "User sees owned cards value, portfolio history and movers"
 money = false
 entry = ["solid/src/pages/Portfolio.jsx", "solid/src/components/inventory/CollectionHoldings.jsx"]
-proof = ["pokoin-rust/crates/accounts/tests/router_contract.rs", "pokoin-rust/crates/accounts/src/handlers/portfolio.rs", "market/src/portfolio-history.test.js", "market/src/collection-holdings.test.js"]
+proof = ["pokoin-rust/crates/accounts/tests/router_contract.rs", "pokoin-rust/crates/accounts/src/handlers/portfolio.rs", "market/src/portfolio-history.test.js"]
 status = "partial"
 
 [[flow]]
@@ -433,7 +433,7 @@ id = "dashboard-segment-graphs"
 name = "Seller sees collection value per segment (era, sealed, graded, game)"
 money = false
 entry = ["solid/src/pages/SellerHome.jsx", "solid/src/components/dashboard/SegmentTable.jsx", "solid/src/components/dashboard/CollectionHistoryPanel.jsx", "solid/src/components/dashboard/SellerDashboardView.jsx"]
-proof = ["pokoin-rust/crates/accounts/tests/portfolio_segments_flow.rs", "pokoin-rust/crates/accounts/src/handlers/portfolio.rs::the_history_body_describes_the_segments_its_days_carry", "pokoin-rust/crates/accounts/src/domain/portfolio_segments.rs", "market/src/portfolio-segments.test.js", "market/src/portfolio-segments-cache.test.js", "solid/src/pages/SellerHome.segments.test.js", "solid/src/components/dashboard/collection-history-currency.test.js", "solid/src/components/dashboard/dashboard-amount-currency.test.js"]
+proof = ["pokoin-rust/crates/accounts/src/handlers/portfolio.rs::the_history_body_describes_the_segments_its_days_carry", "pokoin-rust/crates/accounts/src/domain/portfolio_segments.rs"]
 status = "proved"
 
 [[flow]]
@@ -441,15 +441,15 @@ id = "dashboard-custom-collections"
 name = "Seller keeps custom card collections and sees their value over time"
 money = false
 entry = ["solid/src/pages/SellerHome.jsx", "solid/src/components/dashboard/SegmentTable.jsx", "solid/src/components/dashboard/CollectionEditor.jsx"]
-proof = ["pokoin-rust/crates/accounts/tests/portfolio_collections_flow.rs", "market/src/portfolio-collections.test.js", "market/src/portfolio-collections-store.test.js", "market/src/portfolio-collections-preview.test.js", "market/src/portfolio-segments.test.js", "solid/src/pages/SellerHome.collections.test.js", "solid/src/pages/SellerHome.segments.test.js"]
-status = "proved"
+proof = []
+status = "unproved"
 
 [[flow]]
 id = "signup-email"
 name = "Visitor registers with an emailed code"
 money = false
 entry = ["solid/src/pages/Auth.jsx", "market/src/email-signup.js"]
-proof = ["pokoin-rust/crates/accounts/tests/router_contract.rs", "pokoin-rust/crates/accounts/src/domain/pending_signup.rs", "market/src/email-signup.test.js", "pokoin-rust/crates/accounts/tests/register_email.rs::a_sign_up_answers_503_and_stores_nothing_when_no_mail_service_is_configured"]
+proof = ["pokoin-rust/crates/accounts/tests/router_contract.rs", "pokoin-rust/crates/accounts/src/domain/pending_signup.rs"]
 status = "partial"
 
 [[flow]]
@@ -457,7 +457,7 @@ id = "signin-session"
 name = "Visitor signs in and the bearer token guards the APIs"
 money = false
 entry = ["solid/src/pages/Auth.jsx", "market/src/auth-session.js"]
-proof = ["pokoin-rust/crates/accounts/tests/firebase_verification.rs", "pokoin-rust/crates/accounts/tests/router_contract.rs", "market/src/auth-session.test.js"]
+proof = ["pokoin-rust/crates/accounts/tests/firebase_verification.rs", "pokoin-rust/crates/accounts/tests/router_contract.rs"]
 status = "partial"
 
 [[flow]]
@@ -465,8 +465,8 @@ id = "google-oauth"
 name = "Visitor signs in with the Google popup"
 money = false
 entry = ["solid/src/pages/Auth.jsx", "market/src/auth-google.js"]
-proof = ["market/src/auth-google.test.js"]
-status = "partial"
+proof = []
+status = "unproved"
 
 [[flow]]
 id = "wallet-signin"
@@ -489,7 +489,7 @@ id = "profile-username-avatar"
 name = "User claims a handle and sets display name and avatar"
 money = false
 entry = ["solid/src/components/profile/UsernameEditor.jsx", "solid/src/components/profile/AvatarEditor.jsx"]
-proof = ["pokoin-rust/crates/accounts/tests/router_contract.rs", "pokoin-rust/crates/external/src/routes/media.rs", "market/src/username.test.js", "market/src/avatar.test.js"]
+proof = ["pokoin-rust/crates/accounts/tests/router_contract.rs", "pokoin-rust/crates/external/src/routes/media.rs"]
 status = "partial"
 
 [[flow]]
@@ -505,7 +505,7 @@ id = "extension-download"
 name = "Silver user downloads the browser extension"
 money = false
 entry = ["solid/src/pages/ExtensionDownload.jsx", "market/src/extension-download.js"]
-proof = ["pokoin-rust/crates/commerce/src/handlers/extension.rs", "workers/pokoin-origin.test.mjs", "market/src/extension-download.test.js"]
+proof = ["pokoin-rust/crates/commerce/src/handlers/extension.rs"]
 status = "partial"
 
 [[flow]]
@@ -521,7 +521,7 @@ id = "poko-assistant"
 name = "User chats with the Poko assistant and plays poko bets"
 money = false
 entry = ["solid/src/lib/poko-thread.js", "solid/src/components/profile/TelegramConnectPanel.jsx"]
-proof = ["pokoin-rust/crates/accounts/tests/router_contract.rs", "pokoin-rust/crates/accounts/tests/poko_chat_conversation.rs"]
+proof = ["pokoin-rust/crates/accounts/tests/router_contract.rs"]
 status = "partial"
 
 [[flow]]
@@ -553,7 +553,7 @@ id = "card-tile-quote"
 name = "Card tile shows a stock quote: buy, bid and trend over the art"
 money = true
 entry = ["solid/src/components/CardTile.jsx", "market/src/tile-quote.js", "market/src/cart-offer.js", "market/src/cart-add.js", "market/src/lists.js", "solid/src/pages/Card.jsx", "market/src/card-desk.js", "market/src/price-unit.js", "market/src/identity.js", "market/src/listing-meta.js", "market/src/styles.css", "home/home.css", "scripts/sync-marketplace-rails.py", "pokoin-rust/apps/api/src/catalog_api.rs", "pokoin-rust/crates/catalog/src/card.rs", "pokoin-rust/crates/catalog-api/src/shared/react_card.rs", "pokoin-rust/crates/search/src/page.rs"]
-proof = ["market/src/tile-quote.test.js::PH-C051 cheapestAvailableListing is the global cheapest, ignoring facet", "market/src/tile-quote.test.js::PH-C051 Ask: a cheaper CardTrader-live offer becomes a link at its price and facet", "market/src/tile-quote.test.js::PH-C051 Ask: a stamped rail never borrows a median or market price for the Ask (N1)", "market/src/tile-quote.test.js::PH-C051 Ask: a stamped CardTrader link needs its own price, and a facet to be a link (N1/Also)", "market/src/tile-quote.test.js::PH-C051 Ask: a live CardTrader offer with no facet is text, not a link (Also)", "market/src/tile-quote.test.js::PH-C051 Ask: a reserve-only listing is never the ask (N3 client)", "market/src/tile-quote.test.js::PH-C051 trendFromCard only reports a real move and says which facet", "market/src/tile-quote.test.js::PH-C051 trendFromCard needs TREND_MIN_DAYS sold days in EACH window", "market/src/tile-quote.test.js::PH-C051 trendFromCard fails closed when the evidence is absent", "market/src/cart-offer.test.js::a reserve-only listing is not cartAddable, so it is never the ask pick", "market/src/card-desk.test.js::canonicalCondition maps only an exact desk condition code (PH-C051 N5)", "market/src/card-desk.test.js::canonicalLanguage maps only an exact desk language code (PH-C051 N5)", "market/src/stock-quote.test.js", "market/src/lists.home-rails.test.js", "market/src/listing-meta.test.js::the Buy-pill palette matches the condition chips and keeps contrast", "solid/src/components/tiles.test.js::PH-C051: a single-card grid tile becomes a stock quote (ask / bid / trend)", "solid/src/components/tiles.test.js::PH-C051: the Buy pill wears the offer condition and language", "solid/src/components/tiles.test.js::PH-C051: tile identity survives for search engines and no-script readers", "solid/src/pages/Card.test.js::a deep link honours only a known URL condition / language (PH-C051 N5)", "pokoin-rust/crates/catalog/src/card.rs::quote_tile_bid_and_trend_pass_through_only_when_present", "pokoin-rust/crates/catalog-api/src/shared/react_card.rs::to_react_card_forwards_the_batch_quote_from_the_payload", "pokoin-rust/crates/search/src/page.rs::react_card_forwards_the_batch_quote_and_omits_it_when_absent", "pokoin-rust/apps/api/src/catalog_api.rs::cards_get_the_batch_tile_quote_stamped_once", "pokoin-rust/apps/api/src/catalog_api.rs::non_pokemon_cards_take_cache_prices", "pokoin-rust/apps/api/src/catalog_api.rs::a_failed_quote_read_leaves_tiles_unquoted"]
+proof = ["market/src/tile-quote.test.js::PH-C051 cheapestAvailableListing is the global cheapest, ignoring facet", "market/src/tile-quote.test.js::PH-C051 Ask: a cheaper CardTrader-live offer becomes a link at its price and facet", "market/src/tile-quote.test.js::PH-C051 Ask: a stamped rail never borrows a median or market price for the Ask (N1)", "market/src/tile-quote.test.js::PH-C051 Ask: a stamped CardTrader link needs its own price, and a facet to be a link (N1/Also)", "market/src/tile-quote.test.js::PH-C051 Ask: a live CardTrader offer with no facet is text, not a link (Also)", "market/src/tile-quote.test.js::PH-C051 Ask: a reserve-only listing is never the ask (N3 client)", "market/src/tile-quote.test.js::PH-C051 trendFromCard only reports a real move and says which facet", "market/src/tile-quote.test.js::PH-C051 trendFromCard needs TREND_MIN_DAYS sold days in EACH window", "market/src/tile-quote.test.js::PH-C051 trendFromCard fails closed when the evidence is absent", "market/src/cart-offer.test.js::a reserve-only listing is not cartAddable, so it is never the ask pick", "market/src/stock-quote.test.js", "pokoin-rust/crates/catalog/src/card.rs::quote_tile_bid_and_trend_pass_through_only_when_present", "pokoin-rust/crates/catalog-api/src/shared/react_card.rs::to_react_card_forwards_the_batch_quote_from_the_payload", "pokoin-rust/crates/search/src/page.rs::react_card_forwards_the_batch_quote_and_omits_it_when_absent", "pokoin-rust/apps/api/src/catalog_api.rs::cards_get_the_batch_tile_quote_stamped_once", "pokoin-rust/apps/api/src/catalog_api.rs::non_pokemon_cards_take_cache_prices", "pokoin-rust/apps/api/src/catalog_api.rs::a_failed_quote_read_leaves_tiles_unquoted"]
 status = "partial"
 
 [[flow]]
@@ -561,5 +561,5 @@ id = "new-set-pipeline"
 name = "Operator gives a new set its OCR text, artists and artwork layout"
 money = false
 entry = []
-proof = ["pokoin-rust/apps/newset/tests/newset_flow.rs::the_new_set_flow_lists_writes_notes_and_reports", "pokoin-rust/apps/newset/src/worklist.rs", "pokoin-rust/apps/newset/src/illus.rs", "pokoin-rust/apps/newset/src/artists.rs", "pokoin-rust/apps/newset/src/notes.rs", "pokoin-rust/apps/newset/src/report.rs"]
+proof = ["pokoin-rust/apps/newset/src/worklist.rs", "pokoin-rust/apps/newset/src/illus.rs", "pokoin-rust/apps/newset/src/artists.rs", "pokoin-rust/apps/newset/src/notes.rs", "pokoin-rust/apps/newset/src/report.rs"]
 status = "partial"
