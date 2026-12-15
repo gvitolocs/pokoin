@@ -88,7 +88,7 @@ export default function InventoryTargets(props) {
           <div class="inventory-targets-chips">
             <button
               type="button"
-              class={targets().pokoin ? 'on' : ''}
+              class={['is-pokoin', { on: targets().pokoin }]}
               aria-pressed={targets().pokoin ? 'true' : 'false'}
               disabled={props.disabled || props.busy}
               onClick={() => toggle('pokoin')}
@@ -97,7 +97,7 @@ export default function InventoryTargets(props) {
             </button>
             <button
               type="button"
-              class={targets().cardtrader ? 'on' : ''}
+              class={['is-cardtrader', { on: targets().cardtrader }]}
               aria-pressed={targets().cardtrader ? 'true' : 'false'}
               disabled={props.disabled || props.busy || !connected()}
               title={connected()

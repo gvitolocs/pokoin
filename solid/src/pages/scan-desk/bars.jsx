@@ -336,7 +336,7 @@ export function DefaultsBar(props) {
             {(c) => (
               <button
                 type="button"
-                class={d().condition === c ? 'on' : ''}
+                class={[`cond-${c.toLowerCase()}`, { on: d().condition === c }]}
                 aria-pressed={String(d().condition === c)}
                 onClick={() => props.onChange({ condition: c })}
               >
@@ -356,7 +356,7 @@ export function DefaultsBar(props) {
             {(field) => (
               <button
                 type="button"
-                class={d()[field] ? 'on' : ''}
+                class={[`flag-${field}`, { on: Boolean(d()[field]) }]}
                 aria-pressed={String(Boolean(d()[field]))}
                 onClick={() => props.onChange({ [field]: !d()[field] })}
               >

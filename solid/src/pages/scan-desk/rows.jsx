@@ -480,7 +480,7 @@ export function FlagControls(props) {
           type="button"
           tabindex={-1}
           disabled={props.closed}
-          class={props.row[field] ? 'on' : ''}
+          class={[`flag-${field}`, { on: Boolean(props.row[field]) }]}
           aria-pressed={String(Boolean(props.row[field]))}
           onClick={() => props.onPatch({ [field]: !props.row[field] })}
         >
@@ -661,7 +661,7 @@ export function MarketLink(props) {
       {(ref) => (
         <button
           type="button"
-          class="c-market-link"
+          class={`c-market-link is-${ref().source}`}
           tabindex={-1}
           disabled={props.closed}
           title={ref().title}
