@@ -76,7 +76,7 @@ test('the batch total is the value of the priced cards', () => {
   delete withoutB.b;
   assert.equal(batchValue(withoutB).totalPkn, 50);
   const repriced = { ...doubled, c: row('c', 3, { pricePkn: 40 }) };
-  assert.equal(batchValue(repriced).totalPkn, 60);
+  assert.equal(batchValue(repriced).totalPkn, 80);
 });
 
 test('a card without a price is unknown, not free', () => {

@@ -10,7 +10,9 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use pokoin_accounts::domain::collection::{physical_payload_from_scan_row, ScanOwnershipPayload, COLLECTION};
+use pokoin_accounts::domain::collection::{
+    physical_payload_from_scan_row, ScanOwnershipPayload, COLLECTION,
+};
 use pokoin_accounts::error::ApiError as AccountsError;
 use pokoin_accounts::Firestore;
 use pokoin_external::scan_store::{ScanOwnership, ScanOwnershipArgs};
@@ -69,14 +71,20 @@ impl ScanOwnership for AccountsScanOwnership {
             // The document id does not depend on `existing`, so the first plan
             // already names the document to read.
             let planned = scan_write_plan(&args, false).map_err(ownership_failed)?;
-            let reference = self.firestore.doc(format!("{COLLECTION}/{}", planned.doc_id));
+            let reference = self
+                .firestore
+                .doc(format!("{COLLECTION}/{}", planned.doc_id));
             let existing = reference.get().await.map_err(ownership_failed)?.is_some();
             let payload = if existing {
                 scan_write_plan(&args, true).map_err(ownership_failed)?
             } else {
                 planned
             };
-            let ScanOwnershipPayload { doc_id, data, quantity } = payload;
+            let ScanOwnershipPayload {
+                doc_id,
+                data,
+                quantity,
+            } = payload;
             reference.set(data, true).await.map_err(ownership_failed)?;
             Ok(json!({ "docId": doc_id, "quantity": quantity }))
         })
@@ -118,7 +126,9 @@ mod tests {
         );
         assert_eq!(
             plan.data.fields.get("sourceListingId"),
-            Some(&FieldValue::Value(FirestoreValue::String("scan:item-9".into())))
+            Some(&FieldValue::Value(FirestoreValue::String(
+                "scan:item-9".into()
+            )))
         );
         assert!(plan.data.fields.contains_key("createdAt"));
     }
@@ -126,7 +136,10 @@ mod tests {
     #[test]
     fn a_repeat_write_for_the_same_row_keeps_the_existing_document_rule() {
         let plan = scan_write_plan(&row_args(), true).expect("plan");
-        assert_eq!(plan.doc_id, "scan:item-9", "the same row names the same document");
+        assert_eq!(
+            plan.doc_id, "scan:item-9",
+            "the same row names the same document"
+        );
         assert_eq!(plan.quantity, 3);
         assert_eq!(
             plan.data.fields.get("quantity"),
@@ -143,7 +156,13 @@ mod tests {
     fn a_row_without_an_id_answers_the_seam_error_shape() {
         let mut args = row_args();
         args.row = json!({ "card_id": "12345", "quantity": 1 });
-        let error = ownership_failed(scan_write_plan(&args, false).expect_err("no item id"));
-        assert_eq!((error.status, error.code.as_deref()), (503, Some("ownership_write_failed")));
+        let Err(cause) = scan_write_plan(&args, false) else {
+            panic!("no item id must fail")
+        };
+        let error = ownership_failed(cause);
+        assert_eq!(
+            (error.status, error.code.as_deref()),
+            (503, Some("ownership_write_failed"))
+        );
     }
 }
