@@ -703,9 +703,8 @@ fn build_external_router(
     // Without the accounts client there is no ownership writer to install, and
     // submit keeps failing closed exactly as before.
     if let Some(firestore) = accounts_firestore {
-        state.scan_ownership =
-            Arc::new(scan_ownership::AccountsScanOwnership::new(firestore))
-                as Arc<dyn pokoin_external::scan_store::ScanOwnership>;
+        state.scan_ownership = Arc::new(scan_ownership::AccountsScanOwnership::new(firestore))
+            as Arc<dyn pokoin_external::scan_store::ScanOwnership>;
     }
     // Route limits (live CardTrader listings) count in the origin Redis.
     if let Some(api) = api {

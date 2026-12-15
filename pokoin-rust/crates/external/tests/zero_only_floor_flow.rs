@@ -21,7 +21,7 @@ use sqlx::postgres::PgPoolOptions;
 /// The book and the floor's own tables, plus the CardTrader ask → PKN function
 /// production ships in the Oracle schema (this repository has no migration for
 /// it, so the test states it: 1 PKN = €0.005).
-const SCHEMA: &str = "
+const SCHEMA: &str = r#"
 drop table if exists public.marketplace_search_candidates, public.marketplace_user_listings,
   public.cardtrader_facet_price_runs, public.cardtrader_facet_prices,
   public.cardtrader_seller_vacation, public.cardtrader_market_listing_snapshots cascade;
@@ -46,12 +46,12 @@ create table public.cardtrader_market_listing_snapshots (
   external_listing_id text, blueprint_id bigint, seller_account_id text, quantity integer,
   condition text, language text, price numeric, price_cents integer, currency text,
   seller_type text, properties jsonb, raw_metadata jsonb, last_seen_at timestamptz);
-";
+"#;
 
 /// One blueprint (CardTrader 100 = public card 200): four Near Mint English
 /// professional offers — 240 and 300 PKN direct, 360 and 420 through Zero — and
 /// a cheaper Slightly Played Zero one that must never price the NM copy.
-const BOOK: &str = "
+const BOOK: &str = r#"
 insert into public.marketplace_search_candidates values (200, 100);
 insert into public.cardtrader_market_listing_snapshots
   (external_listing_id, blueprint_id, seller_account_id, quantity, condition, language,
@@ -62,14 +62,14 @@ values
   ('l3', 100, 's3', 1, 'Near Mint', 'en', 1.80, 180, 'EUR', 'pro', '{}'::jsonb, '{"user": {"can_sell_via_hub": true}}'::jsonb, now()),
   ('l4', 100, 's4', 1, 'Near Mint', 'en', 2.10, 210, 'EUR', 'pro', '{}'::jsonb, '{"user": {"can_sell_via_hub": true}}'::jsonb, now()),
   ('l5', 100, 's5', 1, 'Slightly Played', 'en', 0.90, 90, 'EUR', 'pro', '{}'::jsonb, '{"user": {"can_sell_via_hub": true}}'::jsonb, now());
-";
+"#;
 
 /// Offers the Zero floor must leave out for the reasons the general floor
 /// already has, and never for a new one: an offer no dump saw for 3 days, a
 /// private seller and a graded copy — all three flagged as shipping through
 /// Zero. `n1` says nothing about the route: out of the Zero floor, into the
 /// general one, where it is the cheapest ask on the card.
-const OTHERS: &str = "
+const OTHERS: &str = r#"
 insert into public.cardtrader_market_listing_snapshots
   (external_listing_id, blueprint_id, seller_account_id, quantity, condition, language,
    price, price_cents, currency, seller_type, properties, raw_metadata, last_seen_at)
@@ -78,7 +78,7 @@ values
   ('n2', 100, 's7', 1, 'Near Mint', 'en', 0.60, 60, 'EUR', 'pro', '{}'::jsonb, '{"user": {"can_sell_via_hub": true}}'::jsonb, now() - interval '10 days'),
   ('n3', 100, 's8', 1, 'Near Mint', 'en', 0.70, 70, 'EUR', 'private', '{}'::jsonb, '{"user": {"can_sell_via_hub": true}}'::jsonb, now()),
   ('n4', 100, 's9', 1, 'Near Mint', 'en', 0.80, 80, 'EUR', 'pro', '{}'::jsonb, '{"user": {"can_sell_via_hub": true}, "graded": true}'::jsonb, now());
-";
+"#;
 
 #[tokio::test]
 async fn a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero() {

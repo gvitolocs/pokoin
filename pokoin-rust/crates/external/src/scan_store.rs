@@ -1408,7 +1408,10 @@ pub async fn bulk_patch_items(
     }
     let mut named = std::collections::HashSet::new();
     for edit in &edits {
-        let item_id = edit.get("itemId").and_then(Value::as_str).unwrap_or_default();
+        let item_id = edit
+            .get("itemId")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         if !named.insert(item_id.to_string()) {
             return Err(ApiError::bad_request("A row is named twice.").with_code("bulk_invalid"));
         }
@@ -1419,7 +1422,11 @@ pub async fn bulk_patch_items(
     let mut problems: Vec<Value> = Vec::new();
     let mut wanted: Vec<(String, Vec<(String, Value)>)> = Vec::new();
     for edit in &edits {
-        let item_id = edit.get("itemId").and_then(Value::as_str).unwrap_or_default().to_string();
+        let item_id = edit
+            .get("itemId")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
         // An id that is not a uuid must not reach the ::uuid cast: that fails the
         // whole request with a database error instead of naming the row.
         if !rules::is_uuid(&item_id) {
@@ -1957,7 +1964,11 @@ pub async fn submit_batch(
     // The batch's own game, as every other listing writer normalises it: left
     // out, the column's default would store a non-Pokémon scan as Pokémon.
     let game = crate::db::normalize_game(
-        batch.get("defaults").and_then(|defaults| defaults.get("game")).and_then(Value::as_str).unwrap_or("")
+        batch
+            .get("defaults")
+            .and_then(|defaults| defaults.get("game"))
+            .and_then(Value::as_str)
+            .unwrap_or(""),
     );
     for row in &rows {
         let mut listing_id: Option<String> = None;

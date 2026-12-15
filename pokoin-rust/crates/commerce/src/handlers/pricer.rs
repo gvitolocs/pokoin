@@ -106,7 +106,12 @@ async fn pokoin_sales(state: &DomainState) -> SoldFeed {
 /// row's own facet key first, else the bare card id (as the web's
 /// `compFor`). A row with no numeric card id has none. `zero_only` prices from
 /// the CardTrader Zero offers only (`pricing::zero_only`).
-pub async fn comps_for(state: &DomainState, uid: &str, rows: &[Value], zero_only: bool) -> Result<HashMap<String, Value>, ApiError> {
+pub async fn comps_for(
+    state: &DomainState,
+    uid: &str,
+    rows: &[Value],
+    zero_only: bool,
+) -> Result<HashMap<String, Value>, ApiError> {
     let pools = external_pools(state);
     let channel = seller_channel(state, uid).await;
     let sales = pokoin_sales(state).await;
