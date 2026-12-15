@@ -79,34 +79,87 @@ export function inventoryRowDate(row) {
   return `${match[3]}/${match[2]}`;
 }
 
+/** Storage location string of a listing or holding row. */
+export function rowLocationText(row) {
+  return String(row?.location || row?.storageLocation || row?.storage_location || row?.slot || '').trim();
+}
+
+/** Fold case and slot separators (`·`, `-`, `_`, `/`, spaces) so `BOX-28` matches `BOX · 28`. */
+export function normalizeLocationToken(value) {
+  return String(value || '').toLowerCase().replace(/[\s·•.,_/\\-]+/g, '');
+}
+
+/**
+ * PowerTools-style location filter: plain substring or separator-folded match
+ * (`FUOCOBOME-28` matches `FUOCOBOME · 28`), `;` for OR clauses, `!` prefix for
+ * exclusion, and `""` to find listings with no location set.
+ */
+export function matchesLocationFilter(row, expr) {
+  const raw = String(expr || '').trim();
+  if (!raw) return true;
+  const loc = rowLocationText(row);
+  const locLow = loc.toLowerCase();
+  const locFold = normalizeLocationToken(loc);
+  const clauses = raw.split(';').map((part) => part.trim()).filter(Boolean);
+  if (!clauses.length) return true;
+  return clauses.some((clause) => {
+    if (clause === '""' || clause === "''") return !loc;
+    const neg = clause.startsWith('!');
+    const term = (neg ? clause.slice(1) : clause).trim();
+    if (!term) return true;
+    const termLow = term.toLowerCase();
+    const termFold = normalizeLocationToken(term);
+    const hit = locLow.includes(termLow) || (termFold.length > 0 && locFold.includes(termFold));
+    return neg ? !hit : hit;
+  });
+}
+
+/** Total asking value in PKN (`pricePkn * quantityAvailable`) across a set of listings. */
+export function sumInventoryValuePkn(rows) {
+  let total = 0;
+  for (const row of (Array.isArray(rows) ? rows : [])) {
+    const qty = Math.max(0, Number(row?.quantityAvailable ?? row?.quantity_available ?? row?.quantity ?? 0) || 0);
+    const price = Number(row?.pricePkn ?? row?.price_pkn ?? 0) || 0;
+    if (qty > 0 && price > 0) total += qty * price;
+  }
+  return total;
+}
+
 /** Row name searched case-insensitively across name, set, collector and location. */
 function inventoryRowHaystack(row) {
   return [
     row?.cardName || row?.name,
     row?.setName || row?.set_name,
     row?.collectorNumber || row?.collector_number,
-    row?.location,
+    rowLocationText(row),
   ]
     .map((part) => String(part || '').toLowerCase())
     .join(' ');
 }
 
 /**
- * PowerTools-style client filters: text query, status, condition, language,
- * origin (inventory-origin.js ids), and `duplicatesOnly` with `duplicates`
- * (the findCrossSourceDuplicates map, or a Set of listing ids).
+ * PowerTools-style client filters: text query, dedicated location filter,
+ * status, condition, language, origin (inventory-origin.js ids), and
+ * `duplicatesOnly` with `duplicates` (the findCrossSourceDuplicates map, or a
+ * Set of listing ids).
  */
 export function filterInventoryRows(rows, {
-  query = '', status = '', condition = '', language = '', origin = '', duplicatesOnly = false, duplicates = null,
+  query = '', location = '', status = '', condition = '', language = '', origin = '', duplicatesOnly = false, duplicates = null,
 } = {}) {
   const list = Array.isArray(rows) ? rows : [];
   const wantOrigin = String(origin || '').toLowerCase();
   const needle = String(query || '').trim().toLowerCase();
+  const needleFold = normalizeLocationToken(needle);
   const wantStatus = String(status || '').toLowerCase();
   const wantCondition = String(condition || '').toUpperCase();
   const wantLanguage = String(language || '').toUpperCase();
   return list.filter((row) => {
-    if (needle && !inventoryRowHaystack(row).includes(needle)) return false;
+    if (needle) {
+      const hayHit = inventoryRowHaystack(row).includes(needle);
+      const locHit = needleFold.length > 0 && normalizeLocationToken(rowLocationText(row)).includes(needleFold);
+      if (!hayHit && !locHit) return false;
+    }
+    if (location && !matchesLocationFilter(row, location)) return false;
     if (wantStatus) {
       const rowStatus = String(row?.status || 'active').toLowerCase();
       if (rowStatus !== wantStatus) return false;
@@ -190,15 +243,21 @@ export function inventoryFacets(rows) {
   const list = Array.isArray(rows) ? rows : [];
   const conditions = new Set();
   const languages = new Set();
+  const locations = new Set();
   for (const row of list) {
     const condition = String(row?.condition || 'NM').trim().toUpperCase();
     if (condition) conditions.add(condition);
     const language = String(row?.language || '').trim().toUpperCase();
     if (language) languages.add(language);
+    const loc = rowLocationText(row);
+    const box = listingBox(loc);
+    if (box) locations.add(box);
+    if (loc && loc !== box) locations.add(loc);
   }
   return {
     conditions: [...conditions].sort(),
     languages: [...languages].sort(),
+    locations: [...locations].sort((a, b) => a.localeCompare(b)),
   };
 }
 
