@@ -167,3 +167,26 @@ export function marketRefForRow(row, defaults, pricingData) {
 export function rowStrategyZeroOnly(row, defaults, pricingData) {
   return strategyZeroOnly(resolveRowStrategy(row, defaults, pricingData));
 }
+
+/**
+ * A scan row shaped for the market redirect and search helpers. On a Scan desk
+ * row `id` is the scan-item UUID while `cardId` is the public printing id;
+ * never leak a scan-item UUID into market redirect calls or card routes.
+ */
+export function marketCard(card) {
+  if (!card || typeof card !== 'object') return null;
+  const raw = 'cardId' in card ? card.cardId : (card.card_id || card.id);
+  const id = String(raw || '').trim();
+  if (!id) return null;
+  return {
+    ...card,
+    id,
+    name: card.name || card.cardName || '',
+    number: card.number || card.collectorNumber || '',
+  };
+}
+
+/** Only open HTTPS external pages or same-origin marketplace card routes. */
+export function isSafeMarketUrl(url) {
+  return typeof url === 'string' && /^(https:\/\/|\/marketplace\/)/.test(url);
+}
