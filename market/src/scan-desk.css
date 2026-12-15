@@ -1324,6 +1324,38 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 .c-pricing-chip.is-none { border-style: dashed; }
 .c-pricing-chip:hover:not(:disabled) { border-color: var(--yellow); color: var(--text); }
 .c-pricing-chip:disabled { cursor: default; }
+/* The pricing the row uses and the market behind it, on one line under the field. */
+.c-price-tools {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.25rem;
+  min-width: 0;
+}
+.c-price-tools .c-pricing-chip { align-self: center; }
+/* One click to the reference market. Deliberately smaller than the chip: the
+   chip names the pricing, this only opens the page it was read from. */
+.c-market-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 0.05rem 0.32rem;
+  border: 1px solid var(--g5);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.6rem;
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.c-market-link:hover:not(:disabled) { border-color: var(--yellow); color: var(--yellow); }
+.c-market-link:disabled { cursor: default; opacity: 0.55; }
+.c-market-link-out { font-size: 0.72em; }
 /* Why the row's pricing left it without a price; the cell is a narrow column. */
 .c-price-reason {
   align-self: flex-end;
@@ -1516,6 +1548,7 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 }
 .scan-tile .c-price { display: flex; flex-direction: column; gap: 0.2rem; align-items: stretch; }
 .scan-tile .c-pricing-chip { align-self: flex-start; }
+.scan-tile .c-price-tools { justify-content: flex-start; }
 
 .scan-grid-more { grid-column: 1 / -1; justify-self: center; }
 

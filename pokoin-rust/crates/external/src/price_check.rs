@@ -1230,11 +1230,46 @@ pub async fn handle_for(
     exclude_seller_uid: &str,
     channel: Option<crate::ct_fees::Channel>,
 ) -> ApiResult<Value> {
+    handle_for_with(
+        db,
+        firestore,
+        game,
+        raw_items,
+        exclude_seller_uid,
+        channel,
+        ReadOpts::default(),
+    )
+    .await
+    .map_err(|error| *error)
+}
+
+/// [`handle_for`] with the reading options: a CardTrader Zero-only strategy
+/// needs the comp's `ctMatchZero`, which only a `zero_only` read answers.
+///
+/// The error is boxed because an unboxed `ApiError` makes this signature result
+/// large enough for clippy's `result_large_err`; every caller unboxes it.
+pub async fn handle_for_with(
+    db: &DbPools,
+    firestore: Option<&dyn crate::firebase::FirestoreStore>,
+    game: &str,
+    raw_items: &str,
+    exclude_seller_uid: &str,
+    channel: Option<crate::ct_fees::Channel>,
+    opts: ReadOpts,
+) -> Result<Value, Box<ApiError>> {
     let sales = match firestore {
         Some(store) => crate::pokoin_sold::recent(store).await,
         None => crate::pokoin_sold::SoldFeed::Unavailable,
     };
-    let mut payload = handle_inner(db, game, raw_items, exclude_seller_uid, sales.as_slice()).await?;
+    let mut payload = handle_inner_with(
+        db,
+        game,
+        raw_items,
+        exclude_seller_uid,
+        sales.as_slice(),
+        opts,
+    )
+    .await?;
     if let (Some(channel), Some(prices)) = (channel, payload["prices"].as_object_mut()) {
         for comp in prices.values_mut() {
             renet(comp, channel);
@@ -1245,24 +1280,42 @@ pub async fn handle_for(
 
 /// Handler helper: validate + read.
 pub async fn handle(db: &DbPools, game: &str, raw_items: &str, exclude_seller_uid: &str) -> ApiResult<Value> {
-    handle_inner(db, game, raw_items, exclude_seller_uid, None).await
+    handle_inner_with(
+        db,
+        game,
+        raw_items,
+        exclude_seller_uid,
+        None,
+        ReadOpts::default(),
+    )
+    .await
+    .map_err(|error| *error)
 }
 
-#[allow(clippy::result_large_err)]
-async fn handle_inner(
+/// A request's `zeroOnly` flag: `1` or `true`, either case. Anything else —
+/// absent, empty, `0`, `false` — is an ordinary read.
+pub fn parse_zero_only(raw: Option<&str>) -> bool {
+    let value = raw.unwrap_or("").trim().to_ascii_lowercase();
+    value == "1" || value == "true"
+}
+
+/// Handler helper: validate + read, with the reading options.
+async fn handle_inner_with(
     db: &DbPools,
     game: &str,
     raw_items: &str,
     exclude_seller_uid: &str,
     pokoin_sales: Option<&[PokoinSale]>,
-) -> ApiResult<Value> {
+    opts: ReadOpts,
+) -> Result<Value, Box<ApiError>> {
     let items = parse_items(raw_items);
     if items.is_empty() {
-        return Err(ApiError::bad_request(
-            clean_text(Some("items query param required (cardId[:COND:LANG], max 100)."), 200),
-        ));
+        return Err(Box::new(ApiError::bad_request(clean_text(
+            Some("items query param required (cardId[:COND:LANG], max 100)."),
+            200,
+        ))));
     }
-    let prices = read_prices(db, game, &items, exclude_seller_uid, pokoin_sales).await?;
+    let prices = read_prices_with(db, game, &items, exclude_seller_uid, pokoin_sales, opts).await?;
     let count = prices.as_object().map(|map| map.len()).unwrap_or(0);
     Ok(json!({ "prices": prices, "source": "pokoin+cardtrader", "count": count }))
 }
@@ -1292,6 +1345,21 @@ mod tests {
         let keys: Vec<&str> = pokoin.iter().map(|item| item.condition.as_str()).collect();
         assert_eq!(keys, ["SP", "PL", "Poor", "Poor", "NM"]);
         assert_eq!(price_check_key(&items[1]), "713648:::");
+    }
+
+    #[test]
+    fn zero_only_query_param_reads_one_and_true() {
+        assert!(parse_zero_only(Some("1")));
+        assert!(parse_zero_only(Some("true")));
+        assert!(parse_zero_only(Some("TRUE")));
+        assert!(parse_zero_only(Some(" True ")));
+        assert!(!parse_zero_only(Some("0")));
+        assert!(!parse_zero_only(Some("")));
+        assert!(!parse_zero_only(Some("false")));
+        assert!(!parse_zero_only(None));
+        // An absent or ordinary flag reads the comps like every other price check.
+        assert!(!ReadOpts::default().zero_only);
+        assert!(ReadOpts { zero_only: true }.zero_only);
     }
 
     #[test]
