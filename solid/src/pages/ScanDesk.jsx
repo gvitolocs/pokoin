@@ -30,6 +30,7 @@ import {
 import {
   applyItems,
   batchCounts,
+  batchValue,
   boxSlots,
   candidateList,
   createPatchChain,
@@ -51,6 +52,7 @@ import {
   submitLabel,
   typeQuantity,
 } from '@market/scan-model.js';
+import { formatSellerPrice } from '@market/seller-currency.js';
 import { shortcutFor } from '@market/scan-shortcuts.js';
 import { facetSignature } from '@market/scan-pricing.js';
 import { connectScanStream } from '@market/scan-stream.js';
@@ -216,7 +218,8 @@ function ScanDeskDesk(props) {
   let addSearchInput = null;
   let submitKey = newSubmitKey();
   let pendingTargets = { pokoin: true, cardtrader: false };
-  let followTail = true;
+  // Newest first: follow new scans while the seller is at the top of the queue.
+  let followNewest = true;
   let intentionalDisconnect = false;
   let wasPhoneConnected = false;
   let firstScanSeen = false;
@@ -367,7 +370,7 @@ function ScanDeskDesk(props) {
                 });
               });
             }
-            if (event.type === 'added' && followTail) {
+            if (event.type === 'added' && followNewest) {
               setFocusId(event.id);
             }
           }
@@ -408,17 +411,22 @@ function ScanDeskDesk(props) {
     }
     return merged;
   });
-  const list = createMemo(() => queueRows(displayRows()));
-  const occupiedAbs = createMemo(() => occupiedAbsForScanBoxes(list(), boxStockRows()));
-  const slots = createMemo(() => boxSlots(list(), { occupiedAbs: occupiedAbs() }));
+  /** Storage order: the queue as the server wrote it. Box slots and the next
+   * free position are allocated in this order, so a display flip cannot move a
+   * card to another slot in the box. */
+  const storageList = createMemo(() => queueRows(displayRows()));
+  /** Display order: newest added first, for rendering and navigation. */
+  const list = createMemo(() => [...storageList()].reverse());
+  const occupiedAbs = createMemo(() => occupiedAbsForScanBoxes(storageList(), boxStockRows()));
+  const slots = createMemo(() => boxSlots(storageList(), { occupiedAbs: occupiedAbs() }));
   /** The Loc column suffix: with the stack setup Off every row keeps the plain box name. */
   const rowSlots = createMemo(() => displaySlots(slots(), { off: stackOff() }));
-  const occupancy = createMemo(() => occupancyForScanBoxes(list(), boxStockRows()));
+  const occupancy = createMemo(() => occupancyForScanBoxes(storageList(), boxStockRows()));
   /** stack → highest position this batch takes, per box the batch rows name. */
   const batchOccupancy = createMemo(() => {
     const slotsPerBox = new Map();
     const slotMap = slots();
-    for (const row of list()) {
+    for (const row of storageList()) {
       const key = listingBox(String(row.location || '').trim()).toLowerCase();
       const slot = slotMap.get(row.id);
       if (!key || !slot) continue;
@@ -427,10 +435,24 @@ function ScanDeskDesk(props) {
     }
     return new Map([...slotsPerBox].map(([key, inBox]) => [key, stackOccupancyFromSlots(inBox)]));
   });
+  /** The `#` column: each row's number in the storage order, so a row keeps its
+   * number when newer cards arrive above it. */
+  const rowNumbers = createMemo(() => {
+    const numbers = new Map();
+    storageList().forEach((row, index) => numbers.set(row.id, index));
+    return numbers;
+  });
   const defaults = () => batch()?.defaults || DEFAULTS;
   /** Listing, and the row's own pricing choice or the batch's names a group or strategy: an unpriced row is priced on load. */
   const rowPriced = (row) => submitIntent() === 'list' && rowIsPriced(row, defaults());
   const counts = createMemo(() => batchCounts(displayRows(), { intent: submitIntent(), priced: rowPriced }));
+  /** The batch's worth, over the rows with pending patches: a typed price or
+   * quantity shows at once. Never PKN — the seller reads their local currency. */
+  const value = createMemo(() => batchValue(displayRows()));
+  const valueLabel = createMemo(() => {
+    if (submitIntent() === 'collection' || !(value().totalPkn > 0)) return '';
+    return ` · ${formatSellerPrice(value().totalPkn, priceCurrency())} total value`;
+  });
   const phaseInfo = createMemo(() => phaseText(sessionPhase(session(), now(), serverOffset()), session()));
   const closed = () => Boolean(batch() && batch().status !== 'open');
   const stockUid = uid;
@@ -446,7 +468,8 @@ function ScanDeskDesk(props) {
   const focused = () => (focusIndex() >= 0 ? list()[focusIndex()] : null);
 
   watch(() => [focusId(), list()], ([id, rowsNow]) => {
-    if (!id && rowsNow.length) setFocusId(rowsNow[rowsNow.length - 1].id);
+    // Nothing focused yet: the newest card is at the top of the queue.
+    if (!id && rowsNow.length) setFocusId(rowsNow[0].id);
   });
 
   watch(() => [focusId()], ([id]) => {
@@ -456,12 +479,12 @@ function ScanDeskDesk(props) {
   });
 
   // The queue is part of the page. Follow new scans only while the seller
-  // is already at the bottom of that page.
+  // is already at the top of that page, where the newest card lands.
   onSettled(() => {
     const onScroll = () => {
       if (!queueEl) return;
       const rect = queueEl.getBoundingClientRect();
-      followTail = rect.bottom - window.innerHeight < 80;
+      followNewest = rect.top < 80;
     };
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
@@ -473,7 +496,7 @@ function ScanDeskDesk(props) {
   // effect below could read it. Explicit Stack/Position edits are remembered
   // in setDefaults.
   watch(
-    () => [list(), occupiedAbs(), occupancy(), defaults().location, defaults().startPosition, defaults().stack, defaults().stackSize],
+    () => [storageList(), occupiedAbs(), occupancy(), defaults().location, defaults().startPosition, defaults().stack, defaults().stackSize],
     ([rowsNow, occupied, boxesOccupancy, , , , stackSize]) => {
       const size = Math.max(1, Math.trunc(Number(stackSize)) || 1);
       if (!rowsNow.length) return;
@@ -496,8 +519,9 @@ function ScanDeskDesk(props) {
   );
 
   // Advance Stack / Position as cards land, and flash when a divider fills.
+  // Storage order: the last card in the queue is the one that filled a stack.
   let prevListLen = 0;
-  watch(() => [list(), occupiedAbs(), occupancy()], ([rowsNow, occupied, boxesOccupancy]) => {
+  watch(() => [storageList(), occupiedAbs(), occupancy()], ([rowsNow, occupied, boxesOccupancy]) => {
     const d = defaults();
     const loc = String(d.location || '').trim();
     const len = rowsNow.length;
@@ -1191,8 +1215,8 @@ function ScanDeskDesk(props) {
     const rowsNow = list();
     if (!rowsNow.length) return;
     const index = focusIndex();
-    const next = Math.max(0, Math.min(rowsNow.length - 1, (index < 0 ? rowsNow.length - 1 : index) + delta));
-    followTail = next === rowsNow.length - 1;
+    const next = Math.max(0, Math.min(rowsNow.length - 1, (index < 0 ? 0 : index) + delta));
+    followNewest = next === 0;
     setFocusId(rowsNow[next].id);
     setSelection(new Set());
   }
@@ -1330,7 +1354,7 @@ function ScanDeskDesk(props) {
       if (item) markPick({ ...item, language: current.language }, current.cardId);
       if (data?.items) dispatch({ type: 'items', items: data.items });
       if (item) {
-        followTail = true;
+        followNewest = true;
         setFocusId(item.id);
         undoStack.push({ label: 'Add', undo: () => runApi((t) => scanApi.remove(t, item.id, batch()?.id)) });
         redoStack = [];
@@ -1978,6 +2002,10 @@ function ScanDeskDesk(props) {
         <span class="scan-counts">
           <strong>{counts().cards}</strong> cards · {counts().rows} rows
           {counts().merged ? ` · ${counts().merged} repeat${counts().merged === 1 ? '' : 's'} merged` : ''}
+          <Show when={valueLabel()}><span>{valueLabel()}</span></Show>
+          <Show when={submitIntent() !== 'collection' && value().unpricedRows > 0}>
+            <span class="chip warn">· {value().unpricedCards} not priced yet</span>
+          </Show>
           <Show when={counts().needsReview}>
             <button type="button" class="chip warn" onClick={() => handleCommand({ command: 'nextAttention' })}>{counts().needsReview} to check</button>
           </Show>
@@ -2084,10 +2112,10 @@ function ScanDeskDesk(props) {
           </p>
         </Show>
         <For each={list()} keyed={(row) => row.id}>
-          {(row, index) => (
+          {(row) => (
             <QueueRow
               row={row()}
-              index={index()}
+              index={rowNumbers().get(row().id)}
               focused={row().id === focusId()}
               selected={selection().has(row().id)}
               problem={problems()[row().id] || rowProblem(row(), { intent: submitIntent(), priced: rowPriced })}
@@ -2111,7 +2139,7 @@ function ScanDeskDesk(props) {
               onPriceEmptied={restoreDefaultPrice}
               onFocus={(event) => {
                 const rowsNow = list();
-                const at = index();
+                const at = rowsNow.findIndex((r) => r.id === row().id);
                 const anchor = focusId();
                 if (event.shiftKey && anchor) {
                   const a = rowsNow.findIndex((r) => r.id === anchor);
@@ -2121,7 +2149,7 @@ function ScanDeskDesk(props) {
                   setSelection(new Set());
                   setFocusId(row().id);
                 }
-                followTail = at === rowsNow.length - 1;
+                followNewest = at === 0;
               }}
               onPatch={(changes) => patchRows([row().id], changes)}
               onPick={(cardId) => { markPick(row(), cardId); patchRows([row().id], { cardId }, { label: 'Printing' }); }}
