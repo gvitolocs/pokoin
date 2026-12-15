@@ -86,7 +86,11 @@ async fn a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero() 
         eprintln!("skipped: POKOIN_TEST_DATABASE_URL is not set");
         return;
     };
-    let pool = PgPoolOptions::new().max_connections(4).connect(&url).await.expect("connect");
+    let pool = PgPoolOptions::new()
+        .max_connections(4)
+        .connect(&url)
+        .await
+        .expect("connect");
     sqlx::raw_sql(SCHEMA).execute(&pool).await.expect("schema");
     sqlx::raw_sql(BOOK).execute(&pool).await.expect("book");
     let db = DbPools::lazy(pool.clone(), pool.clone());
@@ -103,20 +107,39 @@ async fn a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero() 
     .execute(&pool)
     .await
     .expect("store rows");
-    let stored = price_check::read_prices(&db, "pokemon", &items, "", None).await.expect("read_prices");
+    let stored = price_check::read_prices(&db, "pokemon", &items, "", None)
+        .await
+        .expect("read_prices");
     let comp: &Value = &stored[key];
-    assert_eq!(comp["ctMatchedGrossPkn"], json!(100.0), "the stored floor, not the book's");
-    assert!(comp.get("ctMatchZero").is_none(), "a stored comp has no Zero data to report");
+    assert_eq!(
+        comp["ctMatchedGrossPkn"],
+        json!(100.0),
+        "the stored floor, not the book's"
+    );
+    assert!(
+        comp.get("ctMatchZero").is_none(),
+        "a stored comp has no Zero data to report"
+    );
 
     // The same page read for a zero-only strategy ignores the store and comes
     // back from the live book: the cheapest Zero ask of the exact copy, with
     // the count of Zero offers behind it. The general map is the whole book.
-    let live = price_check::read_prices_with(&db, "pokemon", &items, "", None, zero).await.expect("zero read");
+    let live = price_check::read_prices_with(&db, "pokemon", &items, "", None, zero)
+        .await
+        .expect("zero read");
     let comp: &Value = &live[key];
     assert_eq!(comp["ctZeroSource"], json!("live"));
-    assert_eq!(comp["ctMatchZero"]["CLFE"]["grossPkn"], json!(360.0), "not the cheaper Slightly Played Zero ask");
+    assert_eq!(
+        comp["ctMatchZero"]["CLFE"]["grossPkn"],
+        json!(360.0),
+        "not the cheaper Slightly Played Zero ask"
+    );
     assert_eq!(comp["ctMatchZero"]["CLFE"]["offers"], json!(2));
-    assert_eq!(comp["ctMatch"]["CLFE"]["grossPkn"], json!(240.0), "every offer, Zero or not");
+    assert_eq!(
+        comp["ctMatch"]["CLFE"]["grossPkn"],
+        json!(240.0),
+        "every offer, Zero or not"
+    );
     assert_eq!(comp["ctMatch"]["CLFE"]["offers"], json!(4));
 
     // With no store run at all both reads are live, and the two maps stay apart.
@@ -124,14 +147,26 @@ async fn a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero() 
         .execute(&pool)
         .await
         .expect("clear store");
-    let plain = price_check::read_prices(&db, "pokemon", &items, "", None).await.expect("plain read");
+    let plain = price_check::read_prices(&db, "pokemon", &items, "", None)
+        .await
+        .expect("plain read");
     let comp: &Value = &plain[key];
     assert_eq!(comp["ctMatchedGrossPkn"], json!(240.0));
-    assert_eq!(comp["ctCheapestGrossPkn"], json!(180.0), "any copy: the cheapest offer of the blueprint");
-    let zero_live = price_check::read_prices_with(&db, "pokemon", &items, "", None, zero).await.expect("zero read");
+    assert_eq!(
+        comp["ctCheapestGrossPkn"],
+        json!(180.0),
+        "any copy: the cheapest offer of the blueprint"
+    );
+    let zero_live = price_check::read_prices_with(&db, "pokemon", &items, "", None, zero)
+        .await
+        .expect("zero read");
     let comp: &Value = &zero_live[key];
     assert_eq!(comp["ctMatchZero"]["CLFE"]["grossPkn"], json!(360.0));
-    assert_eq!(comp["ctMatchZero"][""]["grossPkn"], json!(180.0), "any copy, among the Zero sellers");
+    assert_eq!(
+        comp["ctMatchZero"][""]["grossPkn"],
+        json!(180.0),
+        "any copy, among the Zero sellers"
+    );
 
     // Inverting every flag: the two asks that were direct are now the Zero ones.
     sqlx::raw_sql(
@@ -141,7 +176,9 @@ async fn a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero() 
     .execute(&pool)
     .await
     .expect("invert");
-    let flipped = price_check::read_prices_with(&db, "pokemon", &items, "", None, zero).await.expect("inverted read");
+    let flipped = price_check::read_prices_with(&db, "pokemon", &items, "", None, zero)
+        .await
+        .expect("inverted read");
     let comp: &Value = &flipped[key];
     assert_eq!(comp["ctMatchZero"]["CLFE"]["grossPkn"], json!(240.0));
     assert_eq!(comp["ctMatchZero"]["CLFE"]["offers"], json!(2));
@@ -154,9 +191,15 @@ async fn a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero() 
     .execute(&pool)
     .await
     .expect("no zero");
-    let bare = price_check::read_prices_with(&db, "pokemon", &items, "", None, zero).await.expect("empty read");
+    let bare = price_check::read_prices_with(&db, "pokemon", &items, "", None, zero)
+        .await
+        .expect("empty read");
     let comp: &Value = &bare[key];
-    assert_eq!(comp["ctMatchZero"].as_object().expect("a map").len(), 0, "no Zero offer: no entry");
+    assert_eq!(
+        comp["ctMatchZero"].as_object().expect("a map").len(),
+        0,
+        "no Zero offer: no entry"
+    );
     assert_eq!(comp["ctMatch"]["CLFE"]["grossPkn"], json!(240.0));
     assert_eq!(comp["ctMatchedGrossPkn"], json!(240.0));
 
@@ -168,11 +211,24 @@ async fn a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero() 
     .execute(&pool)
     .await
     .expect("restore flags");
-    sqlx::raw_sql(OTHERS).execute(&pool).await.expect("other offers");
-    let with_rules = price_check::read_prices_with(&db, "pokemon", &items, "", None, zero).await.expect("flagged read");
+    sqlx::raw_sql(OTHERS)
+        .execute(&pool)
+        .await
+        .expect("other offers");
+    let with_rules = price_check::read_prices_with(&db, "pokemon", &items, "", None, zero)
+        .await
+        .expect("flagged read");
     let comp: &Value = &with_rules[key];
-    assert_eq!(comp["ctMatchZero"]["CLFE"]["grossPkn"], json!(360.0), "stale, private and graded offers are not an offer");
+    assert_eq!(
+        comp["ctMatchZero"]["CLFE"]["grossPkn"],
+        json!(360.0),
+        "stale, private and graded offers are not an offer"
+    );
     assert_eq!(comp["ctMatchZero"]["CLFE"]["offers"], json!(2));
-    assert_eq!(comp["ctMatch"]["CLFE"]["grossPkn"], json!(100.0), "the cheapest ask counts whatever its seller wrote");
+    assert_eq!(
+        comp["ctMatch"]["CLFE"]["grossPkn"],
+        json!(100.0),
+        "the cheapest ask counts whatever its seller wrote"
+    );
     assert_eq!(comp["ctMatch"]["CLFE"]["offers"], json!(5));
 }
