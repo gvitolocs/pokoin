@@ -236,7 +236,7 @@ ok "script runs from outside any git repo when the planning repo is given"
 
 # 14. POKOIN_DEPLOY_TARGET=overflow: neither the Pi nor the sync is called, the overflow's release is the baseline
 # (the fakes below keep every path of the run inside $t: no $HOME, no network — curl is faked on PATH)
-mkdir -p "$t/bin" "$t/deploy"
+mkdir -p "$t/bin" "$t/ov-deploy"
 cat > "$t/bin/curl" << 'FAKE'
 #!/usr/bin/env bash
 # fake curl: answers with "$T/web_answer" ("<http code> <content type>") and records the url it was asked
@@ -306,8 +306,8 @@ run_ov() {
   printf 'PKN_PURCHASES=paused\nPKN_PAYOUTS=paused\n' > "$t/env_settings"
   : > "$t/envcalls"
   rc=0
-  out=$(T="$t" PATH="$t/bin:$PATH" POKOIN_AUTODEPLOY_DIR="$sd" POKOIN_AUTODEPLOY_REPO="$t/work" \
-    POKOIN_DEPLOY_TARGET=overflow POKOIN_DEPLOY_DIR="$t/deploy" POKOIN_WEB_VERSIONS_LOG="$t/deploy/web-versions.tsv" \
+  out=$(env T="$t" PATH="$t/bin:$PATH" POKOIN_AUTODEPLOY_DIR="$sd" POKOIN_AUTODEPLOY_REPO="$t/work" \
+    POKOIN_DEPLOY_TARGET=overflow POKOIN_DEPLOY_DIR="$t/ov-deploy" POKOIN_WEB_VERSIONS_LOG="$t/ov-deploy/web-versions.tsv" \
     POKOIN_CT_DAILY_LOCK="$t/job.lock" \
     BUILD_CMD="$t/build" DEPLOY_CMD="$t/deploy-pi" DEPLOY_CWD="$t" SYNC_CMD="$t/sync" RELEASE_CMD="$t/release" \
     STATUS_CMD="$t/status" ENV_CMD="$t/env" WEB_CMD="$t/web" JOB_CMD="$t/job" JOB_DIR="$t/jobdir" \
@@ -349,7 +349,7 @@ ok "overflow target with an unreadable release: failed no-baseline, nothing run"
 echo "$sha" > "$t/overflow"
 
 # 16. a PKN_ value the release step changed: failed settings, and the website step never runs
-web_log "$t/deploy/web-versions.tsv" "$new"
+web_log "$t/ov-deploy/web-versions.tsv" "$new"
 printf 'PKN_PURCHASES=paused\nPKN_PAYOUTS=paused\n' > "$t/env_settings"
 : > "$t/curls"
 reset_calls
@@ -367,7 +367,7 @@ echo "$sha" > "$t/overflow"
 reset_calls
 
 # 17. website inputs changed and the preview fails: the version gets no traffic
-web_log "$t/deploy/web-versions.tsv" "$sha"
+web_log "$t/ov-deploy/web-versions.tsv" "$sha"
 echo "404 text/plain" > "$t/web_answer"
 : > "$t/curls"
 reset_calls
@@ -385,7 +385,7 @@ echo "$sha" > "$t/overflow"
 reset_calls
 
 # 18. website inputs unchanged since the promoted sha: no website call at all
-web_log "$t/deploy/web-versions.tsv" "$sha"
+web_log "$t/ov-deploy/web-versions.tsv" "$sha"
 : > "$t/curls"
 reset_calls
 sha=$(commit pokoin-rust/lib.rs docs/z.md)
@@ -402,7 +402,7 @@ reset_calls
 # 19. the whole tail: the preview answers, the version is promoted, the live site answers, the job moves
 gitq clone -q "$t/origin.git" "$t/jobdir" 2> /dev/null
 gitq -C "$t/jobdir" checkout -q --detach "$sha"
-web_log "$t/deploy/web-versions.tsv" "$sha"
+web_log "$t/ov-deploy/web-versions.tsv" "$sha"
 echo "200 text/html; charset=utf-8" > "$t/web_answer"
 : > "$t/curls"
 reset_calls
@@ -424,7 +424,7 @@ ok "website and nightly job: upload, preview, promote, live check, job checkout"
 # 20. a nightly job that fails: failed job, and the website is not published, because only the job changed
 gitq -C "$t/jobdir" fetch -q origin 2> /dev/null
 gitq -C "$t/jobdir" checkout -q --detach "$sha"
-web_log "$t/deploy/web-versions.tsv" "$sha"
+web_log "$t/ov-deploy/web-versions.tsv" "$sha"
 touch "$t/fail-job"
 reset_calls
 sha=$(commit scripts/run-all-cardtrader-daily.sh)
