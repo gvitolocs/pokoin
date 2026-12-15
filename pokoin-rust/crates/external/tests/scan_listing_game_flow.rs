@@ -52,7 +52,11 @@ const OWNED: Owned = Owned;
 
 /// An open batch with the given defaults and one priced, matched row per card
 /// id: the shape a seller submits without touching the pricing desk.
-async fn batch_with_priced_rows(pool: &sqlx::PgPool, defaults: Value, cards: &[&str]) -> (String, Vec<String>) {
+async fn batch_with_priced_rows(
+    pool: &sqlx::PgPool,
+    defaults: Value,
+    cards: &[&str],
+) -> (String, Vec<String>) {
     let batch: String = sqlx::query("insert into public.scan_batches (seller_uid, defaults, item_seq) values ($1, $2, $3) returning id::text")
         .bind(SELLER)
         .bind(sqlx::types::Json(defaults))
@@ -104,50 +108,109 @@ async fn a_scan_batch_lists_its_own_game_and_never_the_column_default() {
         eprintln!("skipped: POKOIN_TEST_DATABASE_URL is not set");
         return;
     };
-    let pool = PgPoolOptions::new().max_connections(4).connect(&url).await.expect("connect");
+    let pool = PgPoolOptions::new()
+        .max_connections(4)
+        .connect(&url)
+        .await
+        .expect("connect");
     sqlx::raw_sql(
         "drop table if exists public.marketplace_user_listings, public.scan_items, public.scan_sessions, public.scan_batches cascade",
     )
     .execute(&pool)
     .await
     .expect("drop");
-    sqlx::raw_sql(SCAN_SCHEMA).execute(&pool).await.expect("scan schema");
-    sqlx::raw_sql(LISTINGS).execute(&pool).await.expect("listings");
+    sqlx::raw_sql(SCAN_SCHEMA)
+        .execute(&pool)
+        .await
+        .expect("scan schema");
+    sqlx::raw_sql(LISTINGS)
+        .execute(&pool)
+        .await
+        .expect("listings");
     let db = DbPools::lazy(pool.clone(), pool.clone());
     let targets = json!({"pokoin": true, "cardtrader": false});
 
     // The defaults name another game: both rows are listed in it.
-    let (magic, _) = batch_with_priced_rows(&pool, json!({"game": "magic"}), &["mg-1", "mg-2"]).await;
-    scan_store::submit_batch(&db, &OWNED, SELLER, &magic, "k0", "Seller", "list", &targets).await.expect("submit magic");
+    let (magic, _) =
+        batch_with_priced_rows(&pool, json!({"game": "magic"}), &["220961", "220962"]).await;
+    scan_store::submit_batch(
+        &db, &OWNED, SELLER, &magic, "k0", "Seller", "list", &targets,
+    )
+    .await
+    .expect("submit magic");
     assert_eq!(
         listed_games(&pool, &magic).await,
-        vec![("mg-1".to_string(), "magic".to_string(), "active".to_string()), ("mg-2".to_string(), "magic".to_string(), "active".to_string())],
+        vec![
+            (
+                "220961".to_string(),
+                "magic".to_string(),
+                "active".to_string()
+            ),
+            (
+                "220962".to_string(),
+                "magic".to_string(),
+                "active".to_string()
+            )
+        ],
         "a Magic scan is not stored as Pokémon"
     );
 
     // An alias is normalised the same way every other listing writer does it.
-    let (alias, _) = batch_with_priced_rows(&pool, json!({"game": "MTG"}), &["mg-3"]).await;
-    scan_store::submit_batch(&db, &OWNED, SELLER, &alias, "k1", "Seller", "list", &targets).await.expect("submit alias");
-    assert_eq!(listed_games(&pool, &alias).await, vec![("mg-3".to_string(), "magic".to_string(), "active".to_string())]);
+    let (alias, _) = batch_with_priced_rows(&pool, json!({"game": "MTG"}), &["220963"]).await;
+    scan_store::submit_batch(
+        &db, &OWNED, SELLER, &alias, "k1", "Seller", "list", &targets,
+    )
+    .await
+    .expect("submit alias");
+    assert_eq!(
+        listed_games(&pool, &alias).await,
+        vec![(
+            "220963".to_string(),
+            "magic".to_string(),
+            "active".to_string()
+        )]
+    );
 
     // No game in the defaults is Pokémon, as before.
-    let (quiet, _) = batch_with_priced_rows(&pool, json!({}), &["pk-1"]).await;
-    scan_store::submit_batch(&db, &OWNED, SELLER, &quiet, "k2", "Seller", "list", &targets).await.expect("submit pokemon");
-    assert_eq!(listed_games(&pool, &quiet).await, vec![("pk-1".to_string(), "pokemon".to_string(), "active".to_string())]);
+    let (quiet, _) = batch_with_priced_rows(&pool, json!({}), &["220964"]).await;
+    scan_store::submit_batch(
+        &db, &OWNED, SELLER, &quiet, "k2", "Seller", "list", &targets,
+    )
+    .await
+    .expect("submit pokemon");
+    assert_eq!(
+        listed_games(&pool, &quiet).await,
+        vec![(
+            "220964".to_string(),
+            "pokemon".to_string(),
+            "active".to_string()
+        )]
+    );
 
     // A pending listing of the same scan row is rewritten too: the conflict
     // update carries the game as much as the insert does.
-    let (again, items) = batch_with_priced_rows(&pool, json!({"game": "magic"}), &["mg-4"]).await;
+    let (again, items) = batch_with_priced_rows(&pool, json!({"game": "magic"}), &["220965"]).await;
     sqlx::query(
         "insert into public.marketplace_user_listings (card_id, seller_uid, source, source_listing_id, status, marketplace_game, price_pkn)
          values ($1, $2, 'pokoin_scan_batch', 'scan:' || $3, 'inactive', 'pokemon', 3.5)",
     )
-    .bind("mg-4")
+    .bind("220965")
     .bind(SELLER)
     .bind(&items[0])
     .execute(&pool)
     .await
     .expect("pending listing");
-    scan_store::submit_batch(&db, &OWNED, SELLER, &again, "k3", "Seller", "list", &targets).await.expect("submit again");
-    assert_eq!(listed_games(&pool, &again).await, vec![("mg-4".to_string(), "magic".to_string(), "active".to_string())]);
+    scan_store::submit_batch(
+        &db, &OWNED, SELLER, &again, "k3", "Seller", "list", &targets,
+    )
+    .await
+    .expect("submit again");
+    assert_eq!(
+        listed_games(&pool, &again).await,
+        vec![(
+            "220965".to_string(),
+            "magic".to_string(),
+            "active".to_string()
+        )]
+    );
 }

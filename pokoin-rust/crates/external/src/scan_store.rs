@@ -1393,33 +1393,49 @@ pub async fn set_defaults(db: &DbPools, seller_uid: &str, batch_id: &str, defaul
 /// `bulkPatchItems` — several desk row edits in one request, written in one
 /// transaction. The desk sends it for "apply to all cards in this batch": every
 /// row is named, so the whole write can be sent back as one undo.
+///
+/// The error is boxed because an unboxed `ApiError` makes this signature result
+/// large enough for clippy's `result_large_err`; every call site unboxes it.
 pub async fn bulk_patch_items(
     db: &DbPools,
     seller_uid: &str,
     batch_id: &str,
     edits: &Value,
-) -> ApiResult<Value> {
+) -> Result<Value, Box<ApiError>> {
     let edits = edits.as_array().cloned().unwrap_or_default();
     if edits.is_empty() {
-        return Err(ApiError::bad_request("Nothing to change.").with_code("bulk_invalid"));
+        return Err(ApiError::bad_request("Nothing to change.")
+            .with_code("bulk_invalid")
+            .into());
     }
     if edits.len() as i64 > MAX_BATCH_ROWS {
-        return Err(ApiError::bad_request("Too many rows in one change.").with_code("bulk_invalid"));
+        return Err(ApiError::bad_request("Too many rows in one change.")
+            .with_code("bulk_invalid")
+            .into());
     }
     let mut named = std::collections::HashSet::new();
     for edit in &edits {
-        let item_id = edit.get("itemId").and_then(Value::as_str).unwrap_or_default();
+        let item_id = edit
+            .get("itemId")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         if !named.insert(item_id.to_string()) {
-            return Err(ApiError::bad_request("A row is named twice.").with_code("bulk_invalid"));
+            return Err(ApiError::bad_request("A row is named twice.")
+                .with_code("bulk_invalid")
+                .into());
         }
     }
     let pool = writer(db).await?;
-    let mut tx = pool.begin().await?;
+    let mut tx = pool.begin().await.map_err(ApiError::from)?;
     lock_batch(&mut tx, seller_uid, batch_id, true).await?;
     let mut problems: Vec<Value> = Vec::new();
     let mut wanted: Vec<(String, Vec<(String, Value)>)> = Vec::new();
     for edit in &edits {
-        let item_id = edit.get("itemId").and_then(Value::as_str).unwrap_or_default().to_string();
+        let item_id = edit
+            .get("itemId")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
         // An id that is not a uuid must not reach the ::uuid cast: that fails the
         // whole request with a database error instead of naming the row.
         if !rules::is_uuid(&item_id) {
@@ -1435,7 +1451,8 @@ pub async fn bulk_patch_items(
         .bind(seller_uid)
         .bind(batch_id)
         .fetch_optional(&mut *tx)
-        .await?;
+        .await
+        .map_err(ApiError::from)?;
         let Some(row) = found.as_ref().map(row_value) else {
             problems.push(json!({ "itemId": item_id, "reason": "not_in_batch" }));
             continue;
@@ -1457,7 +1474,7 @@ pub async fn bulk_patch_items(
         }
     }
     if !problems.is_empty() {
-        return Err(bulk_refused(problems));
+        return Err(bulk_refused(problems).into());
     }
     // One seq for the whole write: the desk cursor is that seq, so a row left
     // behind it would never replay on the stream.
@@ -1487,11 +1504,12 @@ pub async fn bulk_patch_items(
         );
         let updated = crate::db::bound_query(&sql, &values)
             .fetch_one(&mut *tx)
-            .await?;
+            .await
+            .map_err(ApiError::from)?;
         items.push(rules::item_view(&row_value(&updated)));
     }
     touch_sessions(&mut tx, batch_id).await?;
-    tx.commit().await?;
+    tx.commit().await.map_err(ApiError::from)?;
     Ok(json!({ "items": items }))
 }
 
@@ -1957,7 +1975,11 @@ pub async fn submit_batch(
     // The batch's own game, as every other listing writer normalises it: left
     // out, the column's default would store a non-Pokémon scan as Pokémon.
     let game = crate::db::normalize_game(
-        batch.get("defaults").and_then(|defaults| defaults.get("game")).and_then(Value::as_str).unwrap_or("")
+        batch
+            .get("defaults")
+            .and_then(|defaults| defaults.get("game"))
+            .and_then(Value::as_str)
+            .unwrap_or(""),
     );
     for row in &rows {
         let mut listing_id: Option<String> = None;
@@ -2361,7 +2383,9 @@ pub async fn mutate_batch(
         }
         "items" => {
             let edits = payload.get("edits").cloned().unwrap_or_else(|| json!([]));
-            bulk_patch_items(db, seller_uid, batch_id, &edits).await
+            bulk_patch_items(db, seller_uid, batch_id, &edits)
+                .await
+                .map_err(|error| *error)
         }
         "add" => add_manual(db, seller_uid, batch_id, payload).await,
         "remove" => set_status(db, seller_uid, item_id, "active", "removed").await,
