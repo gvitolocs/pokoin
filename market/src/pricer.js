@@ -45,9 +45,19 @@ export const PRICER_SOURCES = [
   { id: 'cardtrader', label: 'CardTrader', hint: 'Offers and sales on CardTrader' },
   { id: 'pokoin', label: 'Pokoin', hint: 'Listings and sales on Pokoin' },
   { id: 'cardmarket', label: 'Cardmarket', hint: "Cardmarket's daily price guide" },
-  { id: 'cardmarketoffers', label: 'Cardmarket sellers', hint: 'Professional and private offers we scanned on Cardmarket' },
+  { id: 'cardmarketoffers', label: 'Cardmarket sellers', hint: 'Professional and private offers we scanned on Cardmarket. Scanned offers can be several days old. Cards without a recent scan get no price.' },
   { id: 'tcgplayer', label: 'TCGplayer', hint: 'US prices, converted at the ECB rate' },
 ];
+
+/**
+ * A source's market in the words a seller reads: both Cardmarket sources are
+ * Cardmarket, so a note about a card that got no price names the market
+ * rather than the setting behind it (server: `pricing::source_market`).
+ */
+export function priceMarketName(source) {
+  if (source === 'cardmarketoffers') return 'Cardmarket';
+  return PRICER_SOURCES.find((entry) => entry.id === source)?.label || '';
+}
 
 /**
  * Each source's bases, its default first (server: `pricing::source_bases`).

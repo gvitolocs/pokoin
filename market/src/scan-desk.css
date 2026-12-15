@@ -981,7 +981,9 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 .c-cands i { font-style: normal; color: var(--muted); }
 
 .scan-row select,
-.scan-row input {
+.scan-row input,
+.scan-tile select,
+.scan-tile input {
   width: 100%;
   background: transparent;
   color: #fff;
@@ -995,7 +997,11 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 .scan-row select:hover,
 .scan-row input:hover,
 .scan-row select:focus,
-.scan-row input:focus { border-color: var(--g5); background: #000; outline: none; }
+.scan-row input:focus,
+.scan-tile select:hover,
+.scan-tile input:hover,
+.scan-tile select:focus,
+.scan-tile input:focus { border-color: var(--g5); background: #000; outline: none; }
 
 .c-lang.warn .scan-icon-select { border-color: var(--scan-warn); }
 
@@ -1318,7 +1324,22 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 .c-pricing-chip.is-none { border-style: dashed; }
 .c-pricing-chip:hover:not(:disabled) { border-color: var(--yellow); color: var(--text); }
 .c-pricing-chip:disabled { cursor: default; }
+/* Why the row's pricing left it without a price; the cell is a narrow column. */
+.c-price-reason {
+  align-self: flex-end;
+  max-width: 100%;
+  color: var(--muted);
+  font-size: 0.62rem;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .scan-pick-bar {
+  /* Stays in reach while the seller works down a long batch. */
+  position: sticky;
+  top: calc(var(--topbar-h) + 0.25rem);
+  z-index: 4;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1327,9 +1348,60 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   padding: 0.45rem 0.7rem;
   border: 1px solid rgb(255 211 61 / 0.4);
   border-radius: 12px;
-  background: rgb(255 211 61 / 0.06);
+  /* Opaque, or the queue shows through the bar it scrolls under. */
+  background: color-mix(in srgb, var(--yellow) 7%, var(--bg));
 }
 .scan-pick-bar strong { color: var(--yellow); }
+
+/* Bulk edit toolbar: one field per card attribute, then the write itself. */
+.scan-bulk-field { flex: 0 0 auto; }
+.scan-bulk-field > span { white-space: nowrap; }
+.scan-bulk-field select { max-width: 10rem; }
+.scan-bulk-location input { width: 7rem; }
+.scan-bulk-mixed {
+  margin-left: 0.3rem;
+  padding: 0.02rem 0.32rem;
+  border: 1px dashed rgb(255 211 61 / 0.55);
+  border-radius: 999px;
+  color: var(--yellow);
+  font-size: 0.6rem;
+  font-style: normal;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+.scan-bulk-flags { position: relative; display: inline-flex; }
+.scan-bulk-caret { margin-left: 0.25rem; color: var(--muted); font-size: 0.65rem; font-style: normal; }
+.scan-bulk-held { color: var(--yellow); font-size: 0.72rem; font-weight: 800; }
+.scan-bulk-menu {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 0.35rem);
+  left: 0;
+  width: min(20rem, calc(100vw - 2rem));
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.7rem;
+  border: 1px solid var(--g5);
+  border-radius: 0.75rem;
+  background: var(--surface, #16141a);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  color: var(--text, #fff);
+}
+.scan-bulk-flag-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+.scan-bulk-tri button { padding: 0.25rem 0.45rem; font-size: 0.75rem; }
+.scan-bulk-menu-help { margin: 0; font-size: 0.72rem; color: var(--muted); }
+.scan-bulk-apply { margin-left: auto; }
+@media (max-width: 720px) {
+  .scan-bulk-apply { margin-left: 0; }
+}
 @media (max-width: 1100px) {
   .scan-row { grid-template-columns: 2.8rem minmax(9rem, 1fr) 2.6rem 3rem 5.6rem 5.4rem 5.6rem 2.2rem 6.4rem 5rem 2rem; }
   .scan-queue.intent-collection .scan-row { grid-template-columns: 2.8rem minmax(9rem, 1fr) 2.6rem 3rem 5.6rem 5.4rem 5.6rem 2.2rem 5rem 2rem; }
@@ -1351,4 +1423,104 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   color: var(--yellow);
   font-size: 0.85rem;
   font-weight: 650;
+}
+
+/* Grid view of the batch: the same rows, one tile per card. */
+
+/* The Table | Grid switch, tight against the counts it belongs to. */
+.scan-view-seg { flex: 0 0 auto; margin-right: auto; }
+.scan-view-seg button { padding: 0.25rem 0.6rem; }
+
+.scan-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  /* 10px: the number grid.jsx works out a row count from when it cannot read the tracks. */
+  gap: 0.625rem;
+  align-items: start;
+}
+.scan-grid > .scan-empty { grid-column: 1 / -1; }
+
+.scan-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+  padding: 0.5rem;
+  border: 1px solid var(--scan-line);
+  border-radius: 10px;
+  background: var(--surface, #16141a);
+  font-size: 0.82rem;
+}
+/* Same yellow as a focused, ranged and ticked table row, in the same order. */
+.scan-tile.focused {
+  background: #1d1a10;
+  border-color: var(--yellow);
+  box-shadow: inset 3px 0 0 var(--yellow);
+}
+.scan-tile.selected { background: #17161f; }
+.scan-tile.picked { background: rgb(255 211 61 / 0.05); }
+.scan-tile.done { opacity: 0.75; }
+
+.scan-tile-head {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.scan-tile-head .c-state { margin-left: auto; }
+.scan-tile-head .c-num { text-align: left; }
+.scan-tile-head .c-pick { justify-content: flex-start; min-height: 1.4rem; }
+.scan-tile-head .c-remove { justify-content: flex-end; }
+
+/* The card picture, at the card's own ratio, above everything else. */
+.scan-tile .c-art { justify-content: center; }
+.scan-tile .c-art .thumb-zoom-host { justify-content: center; width: 100%; }
+.scan-tile .c-art img,
+.scan-tile .art-empty {
+  width: 100%;
+  max-width: 9.5rem;
+  height: auto;
+  aspect-ratio: 63 / 88;
+  align-self: auto;
+}
+.scan-tile .c-card { flex: none; }
+.scan-tile .c-card strong { white-space: normal; overflow-wrap: anywhere; }
+.scan-tile .c-card .c-version-wrap { flex-wrap: wrap; }
+
+.scan-tile-attrs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+}
+.scan-tile-attrs .c-finish,
+.scan-tile-attrs .c-cond,
+.scan-tile-attrs .c-lang { flex: 0 1 auto; min-width: 0; }
+.scan-tile-attrs .c-finish { flex-basis: 100%; }
+
+.scan-tile-foot {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.4rem;
+}
+.scan-tile-field { display: flex; flex-direction: column; gap: 0.15rem; flex: 1 1 0; min-width: 0; }
+.scan-tile-cap {
+  color: var(--muted);
+  font-size: 0.64rem;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.scan-tile .c-price { display: flex; flex-direction: column; gap: 0.2rem; align-items: stretch; }
+.scan-tile .c-pricing-chip { align-self: flex-start; }
+
+.scan-grid-more { grid-column: 1 / -1; justify-self: center; }
+
+@media (max-width: 640px) {
+  .scan-toolbar { flex-wrap: wrap; }
+  .scan-view-seg { margin-right: 0; }
+  .scan-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

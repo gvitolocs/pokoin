@@ -209,7 +209,7 @@ id = "listing-edit-stock"
 name = "Seller edits price, quantity, status, condition, language or properties of a listing"
 money = true
 entry = ["solid/src/components/desk/ListingForm.jsx", "solid/src/components/BoxNameAsk.jsx", "solid/src/components/inventory/ListingEditDrawer.jsx", "solid/src/lib/dialog-focus.js", "solid/src/components/pricer/StrategyEditor.jsx", "solid/src/pages/Inventory.jsx", "solid/src/components/inventory/InventoryBoard.jsx", "market/src/listing-row-edit.js", "market/src/inventory-price.js", "market/src/box-name.js", "market/src/desk.css", "market/src/api.js"]
-proof = ["pokoin-rust/crates/commerce/tests/price_ownership_flow.rs::po1_one_owner_a_typed_price_takes_the_listing_out_of_its_group", "pokoin-rust/crates/commerce/tests/owner_book_stamp_flow.rs::the_owner_book_stamp_moves_with_every_change", "pokoin-rust/crates/commerce/tests/listing_ct_facets_flow.rs::a_language_edit_puts_the_product_before_the_row_is_saved", "pokoin-rust/crates/commerce/tests/listing_ct_facets_flow.rs::a_flag_turned_off_is_sent_as_false", "pokoin-rust/crates/commerce/tests/listing_ct_facets_flow.rs::an_import_only_seller_is_never_refused_a_facet", "market/src/listing-row-edit.test.js", "market/src/inventory-price.test.js", "market/src/box-name.test.js"]
+proof = ["pokoin-rust/crates/commerce/tests/price_ownership_flow.rs::po1_one_owner_a_typed_price_takes_the_listing_out_of_its_group", "pokoin-rust/crates/commerce/tests/owner_book_stamp_flow.rs::the_owner_book_stamp_moves_with_every_change", "pokoin-rust/crates/commerce/tests/listing_ct_facets_flow.rs::a_language_edit_puts_the_product_before_the_row_is_saved", "pokoin-rust/crates/commerce/tests/listing_ct_facets_flow.rs::a_flag_turned_off_is_sent_as_false", "pokoin-rust/crates/commerce/tests/listing_ct_facets_flow.rs::an_import_only_seller_is_never_refused_a_facet", "market/src/listing-row-edit.test.js", "market/src/inventory-price.test.js", "market/src/inventory-price-cardmarket.test.js", "market/src/box-name.test.js"]
 status = "proved"
 
 [[flow]]
@@ -264,8 +264,8 @@ status = "partial"
 id = "scan-batch-submit"
 name = "Scanned rows become listings; unpriced rows join the batch pricing group"
 money = true
-entry = ["solid/src/pages/ScanDesk.jsx", "solid/src/pages/scan-desk/bars.jsx", "solid/src/components/BoxNameAsk.jsx", "market/src/scan-api.js", "market/src/scan-model.js", "market/src/box-name.js"]
-proof = ["pokoin-rust/crates/external/tests/scan_batch_pricing_flow.rs::an_unpriced_row_is_listed_paused_and_joins_the_batch_group", "pokoin-rust/crates/external/tests/scan_batch_ownership_retry_flow.rs::a_failed_ownership_write_leaves_no_listing_and_the_batch_open", "pokoin-rust/crates/external/tests/scan_listing_game_flow.rs::a_scan_batch_lists_its_own_game_and_never_the_column_default", "market/src/box-name.test.js"]
+entry = ["solid/src/pages/ScanDesk.jsx", "solid/src/pages/scan-desk/bars.jsx", "solid/src/pages/scan-desk/pricing.js", "solid/src/components/BoxNameAsk.jsx", "market/src/scan-api.js", "market/src/scan-model.js", "market/src/box-name.js"]
+proof = ["pokoin-rust/crates/external/tests/scan_batch_pricing_flow.rs::an_unpriced_row_is_listed_paused_and_joins_the_batch_group", "pokoin-rust/crates/external/tests/scan_batch_ownership_retry_flow.rs::a_failed_ownership_write_leaves_no_listing_and_the_batch_open", "pokoin-rust/crates/external/tests/scan_listing_game_flow.rs::a_scan_batch_lists_its_own_game_and_never_the_column_default", "solid/src/pages/scan-desk/pricing-apply.test.js", "market/src/box-name.test.js"]
 status = "proved"
 
 [[flow]]
@@ -289,7 +289,7 @@ id = "pricer"
 name = "Seller bulk-reprices listings by pricing group and strategy"
 money = true
 entry = ["solid/src/pages/Inventory.jsx", "solid/src/components/pricer/PricerTab.jsx"]
-proof = ["pokoin-rust/crates/commerce/tests/price_ownership_flow.rs::po2_manual_price_kept_a_run_never_writes_a_listing_that_left", "pokoin-rust/crates/external/tests/pricer_sources_flow.rs::read_prices_attaches_every_source_from_the_real_tables", "pokoin-rust/crates/external/tests/pricing_store_flow.rs::groups_hold_one_sellers_listings_one_group_each", "pokoin-rust/crates/external/tests/zero_only_floor_flow.rs::a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero", "pokoin-rust/crates/external/src/pricing.rs::only_a_cardtrader_offers_rule_keeps_the_zero_setting", "pokoin-rust/crates/external/src/pricing.rs::a_zero_only_strategy_prices_from_the_zero_offers_only", "market/src/pricer-zero-only.test.js"]
+proof = ["pokoin-rust/crates/commerce/tests/price_ownership_flow.rs::po2_manual_price_kept_a_run_never_writes_a_listing_that_left", "pokoin-rust/crates/external/tests/pricer_sources_flow.rs::read_prices_attaches_every_source_from_the_real_tables", "pokoin-rust/crates/external/tests/pricer_cardmarket_guide_flow.rs::a_guide_strategy_prices_until_the_guide_run_is_too_old", "pokoin-rust/crates/external/tests/pricing_store_flow.rs::groups_hold_one_sellers_listings_one_group_each", "pokoin-rust/crates/external/tests/zero_only_floor_flow.rs::a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero", "pokoin-rust/crates/external/src/pricing.rs::only_a_cardtrader_offers_rule_keeps_the_zero_setting", "pokoin-rust/crates/external/src/pricing.rs::a_zero_only_strategy_prices_from_the_zero_offers_only", "pokoin-rust/crates/external/src/pricing.rs::a_cardmarket_rule_says_why_the_card_got_no_price", "market/src/pricer-zero-only.test.js", "solid/src/pages/scan-desk/pricing-apply.test.js"]
 status = "proved"
 
 [[flow]]
