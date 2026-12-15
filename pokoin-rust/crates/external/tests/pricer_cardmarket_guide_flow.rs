@@ -61,6 +61,7 @@ create table public.cardtrader_market_listing_snapshots (
 const DATA: &str = "
 insert into public.marketplace_search_candidates values (200, 100);
 insert into public.marketplace_user_listings (card_id, seller_uid, price_pkn) values ('200', 'someone', 30);
+insert into public.cardtrader_facet_price_runs values ('pokemon', now());
 insert into public.cardtrader_pokemon_blueprints values (100, '[\"11\"]');
 insert into public.cardmarket_price_guide (game, id_product, day, trend, trend_foil) values
   ('pokemon', 11, current_date, 1.23, 5.0);
