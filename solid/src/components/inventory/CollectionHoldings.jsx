@@ -24,6 +24,8 @@ import { previewCollection } from '../../pages/mypokoin-preview.js';
 import { createTabCache } from '../../lib/tab-cache.js';
 import { memoizeByRows, memoizePair } from '../../lib/derived-cache.js';
 import { COLLECTION_BATCH_SIZE, nextCollectionBatch } from './collection-batch.js';
+import { gridZoomStyle, readGridZoom, writeGridZoom } from '@market/grid-zoom.js';
+import GridZoomControl from '../GridZoomControl.jsx';
 
 const ADDRESS_FIELDS = ['name', 'line1', 'city', 'postalCode', 'country'];
 
@@ -179,7 +181,7 @@ function ListedRow(props) {
 function ColumnTools(props) {
   return (
     <div class="collection-tools">
-      <input type="search" value={props.query} placeholder="Search" aria-label="Search cards" onInput={(event) => props.onQuery(event.target.value)} />
+      <input type="search" value={props.query} placeholder="Search name, set, location…" aria-label="Search cards" onInput={(event) => props.onQuery(event.target.value)} />
       <select value={props.condition} aria-label="Condition" onChange={(event) => props.onCondition(event.target.value)}>
         <option value="">Condition</option>
         <For each={props.conditions}>{(code) => <option value={code}>{code}</option>}</For>
@@ -216,6 +218,15 @@ export default function CollectionHoldings(props) {
   const uid = () => authUid() || accountProfile()?.uid || '';
   const firstUid = untrack(uid);
   const [rows, setRows] = createSignal(holdingsCache.get(firstUid) ?? null);
+  const [viewMode, setViewMode] = createSignal((() => {
+    try { return localStorage.getItem('pokoin.collectionView') === 'list' ? 'list' : 'grid'; } catch (_) { return 'grid'; }
+  })());
+  const chooseViewMode = (next) => {
+    setViewMode(next);
+    try { localStorage.setItem('pokoin.collectionView', next); } catch (_) { /* private mode */ }
+  };
+  const [gridZoom, setGridZoom] = createSignal(readGridZoom());
+  const chooseGridZoom = (next) => setGridZoom(writeGridZoom(next));
   // Listed copies come from the seller's MyPokoin book (stored, stamp-checked).
   const [listings, setListings] = createSignal(inventoryBooks.peek(firstUid, game().id)?.rows || []);
   const [error, setError] = createSignal('');
@@ -610,6 +621,15 @@ export default function CollectionHoldings(props) {
           <p class="page-lede">
             {ownedCards()} card{ownedCards() === 1 ? '' : 's'} owned. Drag a card across, or use List and Hold.
           </p>
+          <div class="collection-view-bar">
+            <div class="inv-layout" role="group" aria-label="Collection view">
+              <button type="button" class={{ on: viewMode() === 'grid' }} aria-pressed={viewMode() === 'grid'} onClick={() => chooseViewMode('grid')}>Grid</button>
+              <button type="button" class={{ on: viewMode() === 'list' }} aria-pressed={viewMode() === 'list'} onClick={() => chooseViewMode('list')}>List</button>
+            </div>
+            <Show when={viewMode() === 'grid'}>
+              <GridZoomControl value={gridZoom()} onChange={chooseGridZoom} />
+            </Show>
+          </div>
           <div class="collection-split">
             <Column side="held">
               <DeskPanel flush title="In your collection" extra={<span class="thread-badge">{heldPhysical().length}</span>}>
@@ -652,7 +672,7 @@ export default function CollectionHoldings(props) {
                   <Show when={visibleHeld().length > heldLimit()}><button type="button" class="btn ghost" onClick={() => setHeldLimit(nextCollectionBatch(heldLimit(), visibleHeld().length))}>Show more</button></Show>
                 </Show>
                 <Show when={heldNft().length}>
-                  <div class="collection-tile-grid" data-testid="collection-nft">
+                  <div class={['collection-tile-grid', { 'is-list': viewMode() === 'list' }]} style={viewMode() === 'grid' ? gridZoomStyle(gridZoom()) : undefined} data-testid="collection-nft">
                     <p class="page-lede">NFT · {heldNft().length} holding{heldNft().length === 1 ? '' : 's'}</p>
                     <For each={heldNft().slice(0, nftLimit())}>{(entry) => <HoldingRow row={entry.holding} />}</For>
                     <Show when={heldNft().length > nftLimit()}><button type="button" class="btn ghost" onClick={() => setNftLimit(nextCollectionBatch(nftLimit(), heldNft().length))}>Show more</button></Show>
@@ -678,7 +698,7 @@ export default function CollectionHoldings(props) {
                   when={visibleListed().length}
                   fallback={<p class="page-lede">{desk().listed.length ? 'No cards match this search.' : 'No cards listed. Drop one here to sell it.'}</p>}
                 >
-                  <div class="collection-tile-grid">
+                  <div class={['collection-tile-grid', { 'is-list': viewMode() === 'list' }]} style={viewMode() === 'grid' ? gridZoomStyle(gridZoom()) : undefined}>
                     <For each={visibleListed().slice(0, listedLimit())} keyed={(entry) => String(entry.listing.id)}>
                       {(entry) => (
                         <ListedRow

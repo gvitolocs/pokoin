@@ -1,4 +1,5 @@
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js';
+import { gridZoomStyle } from '@market/grid-zoom.js';
 import {
   CardIdentity,
   CardThumb,
@@ -76,6 +77,7 @@ export function QueueTile(props) {
         remapTried={props.remapTried}
         onPick={(cardId) => props.onPick(cardId)}
         onReplaceDone={() => props.onReplaceDone()}
+        onOpenMarketSource={props.onOpenMarketSource}
       />
       <div class="scan-tile-attrs">
         <span class="c-lang"><LanguageControl row={row()} closed={props.closed} onPatch={props.onPatch} /></span>
@@ -157,7 +159,7 @@ export function QueueGrid(props) {
   };
   // The tiles per row follow the grid's width; a longer batch can also bring or
   // take away the page's scrollbar, which changes it.
-  watch(() => [props.rows().length, props.collection()], measure);
+  watch(() => [props.rows().length, props.collection(), props.zoom?.()], measure);
   onSettled(() => {
     measure();
     const onResize = () => measure();
@@ -170,6 +172,7 @@ export function QueueGrid(props) {
   return (
     <div
       class={['scan-queue', 'scan-grid', { 'intent-collection': props.collection() }]}
+      style={gridZoomStyle(props.zoom?.())}
       role="grid"
       aria-label="Scan queue"
       tabindex={0}
@@ -209,6 +212,7 @@ export function QueueGrid(props) {
             onPriceEmptied={props.onPriceEmptied}
             onPricingChip={() => props.onPricingChip(row().id)}
             onOpenMarket={() => props.onOpenMarket?.(row().id)}
+            onOpenMarketSource={(source) => props.onOpenMarketSource?.(row().id, source)}
           />
         )}
       </For>

@@ -9,9 +9,12 @@ import {
   inventoryListingHref,
   inventoryRowDate,
   listingBox,
+  rowLocationText,
   sortInventoryRows,
   summarizeLiveInventory,
+  sumInventoryValuePkn,
 } from '@market/inventory-listings.js';
+import { gridZoomStyle, readGridZoom, writeGridZoom } from '@market/grid-zoom.js';
 import { game } from '@market/game.js';
 import { leftGroupLine } from '@market/pricing-group-note.js';
 import { cardtraderLinked, dropsUnsavedEdits, listingRowNode } from '@market/listing-row-edit.js';
@@ -43,6 +46,8 @@ import {
 import { memoPrices, rememberPrices } from './price-memo.js';
 import { memoizeByRows } from '../../lib/derived-cache.js';
 import RowThumb from './RowThumb.jsx';
+import GridZoomControl from '../GridZoomControl.jsx';
+import { openCardMarketSource } from '../../pages/scan-desk/market-link.js';
 
 // A tab switch rebuilds the board over the same book; these four walks of all
 // 1,500 rows are pure functions of it, so the second visit reuses the first.
@@ -251,6 +256,8 @@ function ListingTile(props) {
   const row = () => props.row;
   const setName = () => String(row()?.setName || row()?.set_name || '').trim();
   const collector = () => String(row()?.collectorNumber || row()?.collector_number || '').trim();
+  const loc = () => rowLocationText(row());
+  const flag = () => listingLanguageFlag(row()?.language);
   const src = () => imageSrc({
     id: row()?.cardId || row()?.card_id,
     imageUrl: row()?.cardImageUrl || row()?.card_image_url || '',
@@ -262,8 +269,18 @@ function ListingTile(props) {
       <span class="collection-tile-body">
         <strong class="thread-title">{row()?.cardName || row()?.name || 'Listing'}</strong>
         <span class="thread-meta">{[setName(), collector() ? `#${collector()}` : ''].filter(Boolean).join(' · ')}</span>
-        <span class="collection-tile-price">{props.formatPrice(row()?.pricePkn ?? row()?.price_pkn)}</span>
-        <RowStatus status={row()?.status} />
+        <span class="inv-tile-facets">
+          <CondChip condition={row()?.condition} width="32" height="22" />
+          <Show when={flag()}>
+            {(f) => <img class="inv-flag" src={f().src} alt={f().code} title={f().code.toUpperCase()} width="16" height="16" loading="lazy" />}
+          </Show>
+          <span class="inv-tile-qty num">×{qty(row())}</span>
+          <Show when={loc()}><span class="inv-tile-loc" title={loc()}>{loc()}</span></Show>
+        </span>
+        <span class="inv-tile-price-row">
+          <span class="collection-tile-price">{props.formatPrice(row()?.pricePkn ?? row()?.price_pkn)}</span>
+          <RowStatus status={row()?.status} />
+        </span>
         <OriginTags row={row()} duplicates={props.duplicates} />
       </span>
     </a>
@@ -333,6 +350,14 @@ function SelectionBar(props) {
   return (
     <div class="pricer-selbar" role="region" aria-label="Selected listings">
       <strong class="pricer-selbar-count">{count()} selected</strong>
+      <Show when={props.formatPrice}>
+        <span class="inv-selbar-val" aria-label="Selected and filtered value">
+          <span class="inv-val-pill is-selected">{props.formatPrice(props.selectedPkn)}</span>
+          <Show when={props.filteredPkn > 0}>
+            <span class="inv-val-of">/ {props.formatPrice(props.filteredPkn)} shown</span>
+          </Show>
+        </span>
+      </Show>
       <Show when={!allSelected(props.selected, props.filtered)}>
         <button type="button" class="btn ghost" onClick={() => props.onSelectAll()}>
           Select all {props.filtered.length} filtered
@@ -438,6 +463,9 @@ export default function InventoryBoard(props) {
   }
   const pricerOn = () => Boolean(pricerSource()) || Boolean(props.autoMarketColumn);
   // Pricing groups: the Group filter, the row chips and the selection bar.
+  const [locationFilter, setLocationFilter] = createSignal('');
+  const [gridZoom, setGridZoom] = createSignal(readGridZoom());
+  const chooseGridZoom = (next) => setGridZoom(writeGridZoom(next));
   const [groupPick, setGroupPick] = createSignal('');
   const [selected, setSelected] = createSignal(new Set());
   const [actionLine, setActionLine] = createSignal('');
@@ -458,6 +486,7 @@ export default function InventoryBoard(props) {
   const view = createMemo(() => sortInventoryRows(
     filterInventoryRows(props.rows, {
       query: query(),
+      location: locationFilter(),
       status: status(),
       condition: condition(),
       language: language(),
@@ -467,9 +496,15 @@ export default function InventoryBoard(props) {
     }).filter(groupFilter(groupPick(), memberships())),
     sort(),
   ));
+  const filteredValuePkn = createMemo(() => sumInventoryValuePkn(view()));
+  const selectedValuePkn = createMemo(() => {
+    const ids = selected();
+    if (!ids.size) return 0;
+    return sumInventoryValuePkn(props.rows.filter((row) => ids.has(String(row?.id ?? ''))));
+  });
   // Filter the full book, but mount only one page, as the seller shop does.
   const [page, setPage] = createSignal(() => {
-    query(); status(); condition(); language(); origin(); groupPick(); duplicatesOnly(); sort(); mode();
+    query(); locationFilter(); status(); condition(); language(); origin(); groupPick(); duplicatesOnly(); sort(); mode();
     return 1;
   });
   let board;
@@ -683,12 +718,27 @@ export default function InventoryBoard(props) {
         <input
           class="inv-search"
           type="search"
-          placeholder="Search name, set, collector…"
+          placeholder="Search name, set, collector, location…"
           value={query()}
           onInput={(event) => setQuery(event.target.value)}
           aria-label="Search listings"
           ref={(node) => { search = node; }}
         />
+        <input
+          class="inv-search inv-loc-filter"
+          type="search"
+          list="inv-location-options"
+          placeholder="Location (e.g. BOX-28, !BULK, &quot;&quot;)"
+          title='Filter by location box or slot. Use ; for OR, ! to exclude, or "" for empty location.'
+          value={locationFilter()}
+          onInput={(event) => setLocationFilter(event.target.value)}
+          aria-label="Filter by location"
+        />
+        <Show when={facets().locations.length}>
+          <datalist id="inv-location-options">
+            <For each={facets().locations}>{(loc) => <option value={loc} />}</For>
+          </datalist>
+        </Show>
         <div class="inv-layout" role="group" aria-label="Listing view">
           <For each={BOARD_MODES}>
             {([id, label]) => (
@@ -698,6 +748,9 @@ export default function InventoryBoard(props) {
             )}
           </For>
         </div>
+        <Show when={mode() === 'grid'}>
+          <GridZoomControl value={gridZoom()} onChange={chooseGridZoom} />
+        </Show>
         <div class="inv-chips" role="group" aria-label="Status filter">
           <For each={STATUS_CHIPS}>
             {(chip) => (
@@ -768,6 +821,9 @@ export default function InventoryBoard(props) {
           pricing={props.pricing}
           selected={selected()}
           filtered={view()}
+          selectedPkn={selectedValuePkn()}
+          filteredPkn={filteredValuePkn()}
+          formatPrice={props.formatPrice}
           pricerHref={props.preview ? '/mypokoin/pricer?mypokoinPreview&view=strategies' : '/mypokoin/pricer?view=strategies'}
           onSelectAll={() => setSelected(selectRows(selected(), view(), true))}
           onClear={() => setSelected(new Set())}
@@ -927,14 +983,33 @@ export default function InventoryBoard(props) {
         </Match>
         <Match when={mode() === 'grid'}>
           <Show when={view().length} fallback={<p class="inv-empty">No listings match the current filters.</p>}>
-            <div class="collection-tile-grid inv-grid">
+            <div class="collection-tile-grid inv-grid" style={gridZoomStyle(gridZoom())}>
               <For each={pageEntries()}>
-                {(row) => (
-                  <div class="inv-tile" data-listing-id={rowId(row)}>
-                    <ListingTile row={row} formatPrice={props.formatPrice} duplicates={duplicates()} />
-                    <RowActions row={row} class="inv-tile-actions" busy={busyId() === rowId(row)} onEdit={openEditRow} onDelete={removeRow} />
-                  </div>
-                )}
+                {(row) => {
+                  const id = rowId(row);
+                  return (
+                    <div class={['inv-tile', { 'is-picked': selected().has(id) }]} data-listing-id={id}>
+                      <Show when={props.pricing}>
+                        <label class="inv-tile-pick" onClick={(event) => event.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${row?.cardName || row?.name || 'listing'}`}
+                            checked={selected().has(id)}
+                            onChange={() => setSelected(toggleSelected(selected(), id))}
+                          />
+                        </label>
+                      </Show>
+                      <ListingTile row={row} formatPrice={props.formatPrice} duplicates={duplicates()} />
+                      <div class="inv-tile-bar">
+                        <span class="inv-tile-jumps">
+                          <button type="button" class="c-jump-pill is-cm" title="Open on Cardmarket" onClick={() => void openCardMarketSource(row, 'cardmarket', row?.marketplaceGame || row?.marketplace_game || game().id)}>CM ↗</button>
+                          <button type="button" class="c-jump-pill is-ct" title="Open on CardTrader" onClick={() => void openCardMarketSource(row, 'cardtrader', row?.marketplaceGame || row?.marketplace_game || game().id)}>CT ↗</button>
+                        </span>
+                        <RowActions row={row} class="inv-tile-actions" busy={busyId() === id} onEdit={openEditRow} onDelete={removeRow} />
+                      </div>
+                    </div>
+                  );
+                }}
               </For>
             </div>
           </Show>

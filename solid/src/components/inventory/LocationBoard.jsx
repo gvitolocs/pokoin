@@ -3,7 +3,11 @@ import { groupBoxStacks, inventoryListingHref, listingBox } from '@market/invent
 import { conditionChipSrc, conditionShort, conditionTone, listingLanguageFlag } from '@market/listing-meta.js';
 import { memoizePair } from '../../lib/derived-cache.js';
 import { COLLECTION_BATCH_SIZE, nextCollectionBatch } from './collection-batch.js';
+import { imageSrc } from '@market/api.js';
+import { gridZoomStyle, readGridZoom, writeGridZoom } from '@market/grid-zoom.js';
 import RowThumb from './RowThumb.jsx';
+import ScanImage from '../ScanImage.jsx';
+import GridZoomControl from '../GridZoomControl.jsx';
 
 function stackLabel(stack) {
   return stack === 0 ? 'Cards in the box' : `Stack ${stack}`;
@@ -24,6 +28,15 @@ export default function LocationBoard(props) {
   // Six places below read the grouping; without the memo that is six walks of
   // the box, and a tab switch repeats them over an unchanged book.
   const stacks = createMemo(() => stacksOf(props.rows, box()));
+  const [viewMode, setViewMode] = createSignal((() => {
+    try { return localStorage.getItem('pokoin.locView') === 'grid' ? 'grid' : 'list'; } catch (_) { return 'list'; }
+  })());
+  const chooseViewMode = (next) => {
+    setViewMode(next);
+    try { localStorage.setItem('pokoin.locView', next); } catch (_) { /* private mode */ }
+  };
+  const [gridZoom, setGridZoom] = createSignal(readGridZoom());
+  const chooseGridZoom = (next) => setGridZoom(writeGridZoom(next));
   // A box can hold thousands of slots, so each stack paints 40 postings at a
   // time; the limit is per stack because a tall stack has nothing to do with
   // the neighbour below it.
@@ -50,10 +63,21 @@ export default function LocationBoard(props) {
         <div class="inv-stat is-gold"><strong>{copies()}</strong><span>Copies</span></div>
       </div>
 
-      <p class="loc-box-line">
-        Box <strong>{box()}</strong>
-        <Show when={box() !== props.location}><span class="loc-box-alt"> (opened as {props.location})</span></Show>
-      </p>
+      <div class="loc-view-bar">
+        <p class="loc-box-line">
+          Box <strong>{box()}</strong>
+          <Show when={box() !== props.location}><span class="loc-box-alt"> (opened as {props.location})</span></Show>
+        </p>
+        <div class="loc-view-tools">
+          <div class="inv-layout" role="group" aria-label="Box view">
+            <button type="button" class={{ on: viewMode() === 'list' }} aria-pressed={viewMode() === 'list'} onClick={() => chooseViewMode('list')}>List</button>
+            <button type="button" class={{ on: viewMode() === 'grid' }} aria-pressed={viewMode() === 'grid'} onClick={() => chooseViewMode('grid')}>Grid</button>
+          </div>
+          <Show when={viewMode() === 'grid'}>
+            <GridZoomControl value={gridZoom()} onChange={chooseGridZoom} />
+          </Show>
+        </div>
+      </div>
 
       <Show when={stacks().length} fallback={<div class="mypokoin-empty"><p class="inv-empty">Nothing stored in this box.</p><a class="btn" href="/inventory/scan">Scan cards</a></div>}>
         <div class="loc-list">
@@ -70,8 +94,11 @@ export default function LocationBoard(props) {
                     {stack.copies} {stack.copies === 1 ? 'copy' : 'copies'}
                   </span>
                 </div>
-                <div class="loc-postings">
-                  <For each={shownPostings(stack)}>
+                <Show
+                  when={viewMode() === 'grid'}
+                  fallback={(
+                    <div class="loc-postings">
+                      <For each={shownPostings(stack)}>
                     {(row) => {
                       const language = row?.language ? listingLanguageFlag(row.language) : null;
                       const slotPosition = row.slotPosition ? ` · pos ${row.slotPositionText || row.slotPosition}` : '';
@@ -103,8 +130,42 @@ export default function LocationBoard(props) {
                         </a>
                       );
                     }}
-                  </For>
-                </div>
+                      </For>
+                    </div>
+                  )}
+                >
+                  <div class="collection-tile-grid inv-grid loc-grid" style={gridZoomStyle(gridZoom())}>
+                    <For each={shownPostings(stack)}>
+                      {(row) => {
+                        const language = row?.language ? listingLanguageFlag(row.language) : null;
+                        const slotPosition = row.slotPosition ? `pos ${row.slotPositionText || row.slotPosition}` : '';
+                        const src = imageSrc({
+                          id: row?.cardId || row?.card_id,
+                          imageUrl: row?.cardImageUrl || row?.card_image_url || '',
+                          heroImageUrl: row?.cardImageUrl || row?.card_image_url || '',
+                        }, 'hero');
+                        return (
+                          <a class="collection-tile" href={inventoryListingHref(row)} draggable="false">
+                            <ScanImage class="collection-tile-art" letterClass="collection-tile-art scan-letter" src={src} label={row?.cardName || row?.name || 'Listing'} alt={row?.cardName || 'Listing'} />
+                            <span class="collection-tile-body">
+                              <strong class="thread-title">{row?.cardName || row?.name || 'Listing'}</strong>
+                              <span class="thread-meta">{[row?.setName, row?.collectorNumber ? `#${row.collectorNumber}` : '', slotPosition].filter(Boolean).join(' · ')}</span>
+                              <span class="inv-tile-facets">
+                                <img class={`shop-cond is-${conditionTone(row.condition)}`} src={conditionChipSrc(row.condition)} alt={conditionShort(row.condition) || 'NM'} width="32" height="22" loading="lazy" />
+                                <Show when={language}><img class="inv-flag" src={language.src} alt={language.code} width="16" height="16" loading="lazy" /></Show>
+                                <span class="inv-tile-qty num">×{Math.max(0, Number(row?.quantityAvailable ?? row?.quantity_available ?? 0) || 0)}</span>
+                              </span>
+                              <span class="inv-tile-price-row">
+                                <span class="collection-tile-price">{props.formatPrice(row?.pricePkn ?? row?.price_pkn)}</span>
+                                <span class={['inv-status', paused(row) ? 'is-paused' : 'is-live']}>{paused(row) ? 'Paused' : 'Live'}</span>
+                              </span>
+                            </span>
+                          </a>
+                        );
+                      }}
+                    </For>
+                  </div>
+                </Show>
                 <Show when={stack.postings.length > limitOf(stack)}>
                   <button type="button" class="btn ghost" onClick={() => setLimit(stack, nextCollectionBatch(limitOf(stack), stack.postings.length))}>Show more</button>
                 </Show>

@@ -770,3 +770,8 @@ html.is-pointer-dragging .zero-card:hover { transform: none; }
 @media print {
   .zero-card, .zero-row { content-visibility: visible; }
 }
+
+/* User-chosen zoom level overrides the fixed 5/6-column breakpoints on Picking List grids */
+.zero-grid.has-zoom {
+  grid-template-columns: repeat(auto-fill, minmax(var(--grid-tile-min, 218px), 1fr)) !important;
+}
