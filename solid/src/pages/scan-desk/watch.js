@@ -20,6 +20,9 @@ export function watch(deps, apply) {
   // Explicitly untracked: reads inside `apply` are snapshots by design.
   createEffect(key, (value, prev) => {
     // Returning forwards `apply`'s cleanup, which must survive `untrack`.
-    return untrack(() => apply(value, prev));
+    // Guard against non-function returns (e.g. concise arrow setters) which Solid 2
+    // would otherwise invoke as a cleanup function on the next flush.
+    const cleanup = untrack(() => apply(value, prev));
+    return typeof cleanup === 'function' ? cleanup : undefined;
   });
 }
