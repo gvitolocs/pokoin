@@ -4,11 +4,14 @@
 #
 #   scripts/nezopt-k3s.sh up             # start / create the k3s container
 #   scripts/nezopt-k3s.sh sync           # Pi Rust release (x86 build) + env + sitemaps → nezopt, restart pods if changed
+#   scripts/nezopt-k3s.sh release <sha>  # one full commit onto the overflow: build if missing, switch `current`,
+#                                        # restart the pods. Never the Pi, never the env secret, never a kubectl apply
 #   scripts/nezopt-k3s.sh apply          # kubectl apply infra/k3s/pokoin-overflow.yaml + pokoin-security.yaml
 #   scripts/nezopt-k3s.sh network        # Docker network, DB attachments, scan + Hermes bridges (idempotent)
 #   scripts/nezopt-k3s.sh secret         # only rebuild the env secrets (pods, CronJobs) from $POKOIN_ENV_SOURCE
 #   scripts/nezopt-k3s.sh video          # additive poko-video mirror from the Pi into the k3s CDN root (never deletes)
 #   scripts/nezopt-k3s.sh env-diff       # key names that differ between the Pi process env and the Pi env file
+#   scripts/nezopt-k3s.sh env           # read-only: the pokoin-api deployment's PKN_* settings as NAME=value lines
 #   scripts/nezopt-k3s.sh reindex        # one-off full Redis Search rebuild (first run / repair)
 #   scripts/nezopt-k3s.sh status         # nodes, pods, HPA, overflow health
 #   scripts/nezopt-k3s.sh install        # user timer: `sync` backstop (the Pi's release hook triggers it; docs/NEZOPT_OVERFLOW.md)
@@ -445,6 +448,24 @@ print("different values:   ", sorted(k for k in set(a) & set(b) if a[k] != b[k])
 PY
 }
 
+# The pokoin-api deployment's PKN_* settings, as NAME=value lines, sorted. Read-only, and the only
+# names it can print: every other one of them (a database URL, a token) stays out of the output.
+api_env() {
+  local out
+  out="$(kc -n "$NS" get deploy pokoin-api -o json 2> /dev/null)" \
+    || die "cannot read deploy pokoin-api in $NS (is the $CONTAINER container up?)"
+  printf '%s' "$out" | python3 -c '
+import json, sys
+
+d = json.load(sys.stdin)
+for container in d["spec"]["template"]["spec"].get("containers", []):
+    for entry in container.get("env", []):
+        name = entry.get("name", "")
+        if name.startswith("PKN_"):
+            print("%s=%s" % (name, entry.get("value", "")))
+' | sort
+}
+
 # The Pi runs the aarch64 build of one commit; pods run the x86_64 build of the
 # same commit, compiled here from a detached worktree of $REPO.
 pi_commit() {
@@ -474,12 +495,20 @@ build_release() {
   mv -f "$out/pokoin-api.new" "$out/pokoin-api"
 }
 
-sync_code() {
-  local commit name current
-  commit="$(pi_commit)" || die "cannot read the Pi Rust release"
+# 0 when the overflow's `current` link already points at this commit's release and its binary is there.
+release_active() { # commit
+  local name
+  name="${1:0:12}"
+  [[ "$(readlink "$BASE/data/rust/current" 2> /dev/null || true)" == "releases/$name" ]] \
+    && [[ -x "$BASE/data/rust/releases/$name/pokoin-api" ]]
+}
+
+# The shared half of a release switch: build when the binary is missing, move `current`, prune the old
+# releases. Returns 1 (and changes nothing) when the commit is already current, 0 when it just became current.
+activate_release() { # commit
+  local commit="$1" name
   name="${commit:0:12}"
-  current="$(readlink "$BASE/data/rust/current" 2>/dev/null || true)"
-  if [[ "$current" == "releases/$name" && -x "$BASE/data/rust/releases/$name/pokoin-api" ]]; then
+  if release_active "$commit"; then
     say "rust release $name already current"
     return 1
   fi
@@ -487,12 +516,19 @@ sync_code() {
   ln -sfn "releases/$name" "$BASE/data/rust/current.new"
   mv -Tf "$BASE/data/rust/current.new" "$BASE/data/rust/current"
   touch "$BASE/data/rust/releases/$name"
-  # Keep the three newest releases, never the one just activated.
-  ls -1t "$BASE/data/rust/releases" | grep -vxF "$name" | tail -n +3 | while read -r old; do
+  # Keep the three newest releases, never the one just activated. The || true is the ordinary case of
+  # there being nothing to prune: grep prints no line, which must not read as a failure.
+  ls -1t "$BASE/data/rust/releases" | { grep -vxF "$name" || true; } | tail -n +3 | while read -r old; do
     rm -rf "${BASE:?}/data/rust/releases/$old"
   done
   say "rust release $name active"
   return 0
+}
+
+sync_code() {
+  local commit
+  commit="$(pi_commit)" || die "cannot read the Pi Rust release"
+  activate_release "$commit"
 }
 
 # Sitemaps the edge serves on api.pokoin.com (POKOIN_SEO_DIR on the Pi).
@@ -555,6 +591,44 @@ follow() {
 }
 
 sync() { follow release sync_once; }
+
+# One full commit, onto the overflow, with no Pi anywhere in the way. `sync` follows the Pi's release and rebuilds the
+# env secret from the Pi's settings file, and its unit is blocked on purpose (docs/NEZOPT_OVERFLOW.md), so calling it
+# from elsewhere would go around that block. This does the release half only: check the sha, build if the binary is
+# missing, move `current`, prune, restart the two Deployments. Never ssh, never sync_secret/sync_seo/sync_extension,
+# never apply/create/patch/set env, never the network function: the pods and their secret stay exactly as they are.
+#   scripts/nezopt-k3s.sh release <sha>   # exit 2 when <sha> is not a full commit of $REPO; nothing is touched then
+release() {
+  local sha="${1:-}" name
+  if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "nezopt-k3s: release needs the full 40-character commit sha, got '${sha:-nothing}'" >&2
+    exit 2
+  fi
+  if ! git -C "$REPO" cat-file -e "$sha^{commit}" 2> /dev/null; then
+    git -C "$REPO" fetch -q origin 2> /dev/null || true
+    if ! git -C "$REPO" cat-file -e "$sha^{commit}" 2> /dev/null; then
+      echo "nezopt-k3s: $sha is not a commit in $REPO: nothing was built and the overflow keeps its release" >&2
+      exit 2
+    fi
+  fi
+  name="${sha:0:12}"
+  if release_active "$sha"; then
+    say "rust release $name is already current: nothing was built and nothing was restarted"
+    return 0
+  fi
+  activate_release "$sha"
+  kc -n "$NS" get deploy pokoin-api > /dev/null 2>&1 \
+    || die "no deploy/pokoin-api in $NS (is the $CONTAINER container up? if not: scripts/nezopt-k3s.sh up)"
+  say "rolling pokoin-api (release $name)"
+  kc -n "$NS" rollout restart deploy/pokoin-api > /dev/null
+  kc -n "$NS" rollout status deploy/pokoin-api --timeout=180s
+  if kc -n "$NS" get deploy pokoin-listing-sync > /dev/null 2>&1; then
+    say "rolling pokoin-listing-sync (release $name)"
+    kc -n "$NS" rollout restart deploy/pokoin-listing-sync > /dev/null
+    kc -n "$NS" rollout status deploy/pokoin-listing-sync --timeout=180s
+  fi
+  say "release $name active on the overflow"
+}
 
 # Additive: a file deleted on the Pi stays here (never --delete), like the old poko-video-mirror unit.
 video_once() {
@@ -634,10 +708,12 @@ case "${1:-status}" in
   up) up ;;
   network) network ;;
   sync) sync ;;
+  release) release "${2:-}" ;;
   secret) network; sync_secret ;;
   _secret) apply_secret ;;
   video) video ;;
   env-diff) env_diff ;;
+  env) api_env ;;
   apply) apply ;;
   reindex) reindex ;;
   status) status ;;
@@ -646,5 +722,5 @@ case "${1:-status}" in
   # Container flags (mounts, kubelet args) only apply at creation; cluster
   # state lives in $BASE/k3s and survives.
   recreate) docker rm -f "$CONTAINER" >/dev/null 2>&1 || true; up ;;
-  *) die "usage: $0 up|network|sync|secret|video|env-diff|apply|reindex|install|status|down|recreate" ;;
+  *) die "usage: $0 up|network|sync|release|secret|video|env-diff|env|apply|reindex|install|status|down|recreate" ;;
 esac
