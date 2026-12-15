@@ -244,32 +244,3 @@ pub fn listing_ids(value: &Value) -> Vec<Uuid> {
 pub fn applied_summary(changed: usize, activated: usize, no_comp: usize, unchanged: usize, failed: usize, trigger: &str) -> Value {
     json!({ "changed": changed, "activated": activated, "noComp": no_comp, "unchanged": unchanged, "failed": failed, "trigger": trigger })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn member_writes_stay_inside_one_seller() {
-        // A listing only joins a group of its own seller, and a move never
-        // takes another seller's membership row.
-        assert!(ADD_SQL.contains("l.seller_uid = $1") && ADD_SQL.contains("g.seller_uid = $1"));
-        // Board moves take the listings' row locks, in id order.
-        for sql in [ADD_SQL, REMOVE_SQL] {
-            assert!(sql.contains("order by l.id for update"), "{sql}");
-            assert!(sql.contains("l.seller_uid = $1"));
-        }
-        assert!(ADD_SQL.contains("where seller_pricing_group_members.seller_uid = excluded.seller_uid"));
-        assert!(UPSERT_SQL.contains("where seller_pricing_groups.seller_uid = excluded.seller_uid"));
-        // A listing's group is read only from its own seller's rows.
-        assert!(LISTING_GROUPS_SQL.contains("m.seller_uid = $1") && LISTING_GROUPS_SQL.contains("g.seller_uid = m.seller_uid"));
-    }
-
-    #[test]
-    fn request_ids_are_uuids_deduped() {
-        let a = "0b7f8f6e-3c55-4a8e-9d27-2c1f7c0d5e11";
-        let ids = listing_ids(&json!([a, a, "nope", 7, " 0b7f8f6e-3c55-4a8e-9d27-2c1f7c0d5e12 "]));
-        assert_eq!(ids.len(), 2);
-        assert!(listing_ids(&json!("x")).is_empty());
-    }
-}

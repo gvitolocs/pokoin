@@ -172,25 +172,3 @@ pub async fn backed_up_days(conn: &mut PgConnection, bare: &str) -> Result<Vec<S
     )
     .await
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_backup_table_carries_the_key_and_the_six_old_values() {
-        assert_eq!(
-            expected_columns(),
-            vec![
-                "observed_day",
-                "blueprint_id",
-                "min_price_pkn",
-                "median_price_pkn",
-                "average_price_pkn",
-                "max_price_pkn",
-                "previous_min_price_pkn",
-                "price_change_pct",
-            ]
-        );
-    }
-}

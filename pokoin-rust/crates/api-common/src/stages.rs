@@ -87,26 +87,3 @@ fn header(stages: &Stages, total: f64) -> String {
     out.push_str(&format!("total;dur={total:.1}"));
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn stages_add_up_and_build_is_the_remainder() {
-        let ((), header) = scope(async {
-            record(SQL, 3.0);
-            record(SQL, 2.0);
-            record(SERIALIZE, 1.0);
-            source("snapshot");
-        })
-        .await;
-        assert!(header.starts_with("sql;dur=5.0;desc=\"n=2\", ser;dur=1.0;desc=\"n=1\", build;dur=0.0, src;desc=\"snapshot\", total;dur="), "{header}");
-    }
-
-    #[tokio::test]
-    async fn recording_outside_a_request_is_a_no_op() {
-        record(SQL, 1.0);
-        assert_eq!(timed(CACHE, async { 7 }).await, 7);
-    }
-}

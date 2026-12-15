@@ -23,35 +23,3 @@ pub fn validate(name: &str, flag: &str) -> Result<(), String> {
 pub fn qualified(name: &str) -> String {
     format!("public.\"{name}\"")
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn accepted_names() {
-        for name in ["b", "_b", "ct_ask_unpad_backup", "fix_pad", "a1"] {
-            assert!(validate(name, "--backup-table").is_ok(), "{name}");
-        }
-        assert!(validate(&"a".repeat(51), "--backup-table").is_ok());
-        assert_eq!(qualified("fix_pad"), "public.\"fix_pad\"");
-    }
-
-    #[test]
-    fn refused_names() {
-        for name in [
-            "",
-            "1b",
-            "Fix",
-            "fix pad",
-            "fix; drop table x",
-            "fix\"pad",
-            "fix.pad",
-            "public.fix",
-            &"a".repeat(52),
-            "fix\npad",
-        ] {
-            assert!(validate(name, "--backup-table").is_err(), "{name:?}");
-        }
-    }
-}

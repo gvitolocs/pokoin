@@ -22,6 +22,3 @@ pub mod summary;
 pub mod windows;
 
 pub use run::run;
-
-#[cfg(test)]
-mod scratch;

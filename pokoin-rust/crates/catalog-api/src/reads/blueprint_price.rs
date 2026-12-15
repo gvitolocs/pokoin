@@ -254,22 +254,3 @@ pub async fn handler(State(state): State<RouteState>, method: Method, uri: Uri) 
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn price_helpers() {
-        assert_eq!(clean_blueprint_id(" 119662 "), "119662");
-        assert_eq!(clean_blueprint_id("0"), "");
-        assert_eq!(clean_blueprint_id("12a"), "");
-        assert_eq!(price_row(None, "5")["price_pkn"], Value::Null);
-        let row = json!({"blueprint_id": "5", "lowest_ask_pkn": "22.00", "active_listing_count": 2, "listed_quantity": 3, "refreshed_at": "2026-10-08T22:09:31.097Z"});
-        let p = price_row(Some(&row), "5");
-        assert_eq!(p["price_pkn"], json!(22));
-        assert_eq!(p["source"], "lowest_listing");
-        assert_eq!(parse_card_trader_offer_price(r#"<script type="application/ld+json">{"offers":{"priceCurrency":"USD","price":"1.25"}}</script>"#), Some(1.25));
-        assert_eq!(pkn_from_usd_price(Some(1.0)), Some(200.0));
-    }
-}

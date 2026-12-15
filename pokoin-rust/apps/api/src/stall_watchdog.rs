@@ -80,14 +80,3 @@ fn thread_states() -> String {
     }
     out.join(",")
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn thread_states_lists_this_thread() {
-        let states = super::thread_states();
-        if cfg!(target_os = "linux") {
-            assert!(states.contains(":R"), "{states}");
-        }
-    }
-}

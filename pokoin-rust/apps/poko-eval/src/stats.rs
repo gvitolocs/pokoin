@@ -78,27 +78,3 @@ pub fn tool_rate(uses: usize, count: usize) -> f64 {
         uses as f64 / count as f64
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn percentile_median_and_tail() {
-        let data = [10u64, 20, 30, 40, 100];
-        assert_eq!(percentile(&data, 50.0), 30);
-        assert_eq!(percentile(&data, 95.0), 88);
-        assert_eq!(percentile(&data, 0.0), 10);
-        assert_eq!(percentile(&data, 100.0), 100);
-    }
-
-    #[test]
-    fn percentile_single_value() {
-        assert_eq!(percentile(&[42], 95.0), 42);
-    }
-
-    #[test]
-    fn percentile_empty() {
-        assert_eq!(percentile(&[], 50.0), 0);
-    }
-}

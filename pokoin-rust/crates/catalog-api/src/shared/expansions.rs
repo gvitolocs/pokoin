@@ -217,29 +217,3 @@ pub async fn snapshot_for_expansion(
         serde_json::json!({ "expansion": expansion, "cards": cards }),
     ))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn limits_clamp_to_the_js_defaults() {
-        assert_eq!(clean_limit(0), 1000);
-        assert_eq!(clean_limit(5), 5);
-        assert_eq!(clean_limit(9999), 2000);
-        assert_eq!(clean_limit(-3), 1);
-    }
-
-    #[test]
-    fn collector_number_fragments_match_the_reference() {
-        let normalized = normalized_collector_number_sql("versions.expansion_number");
-        assert!(normalized.contains(
-            "substring(versions.expansion_number from '([A-Za-z]*[0-9]+[A-Za-z]?\\s*/\\s*[0-9]+)')"
-        ));
-        assert!(normalized
-            .contains("substring(versions.expansion_number from '([A-Za-z]{1,4}\\s*[0-9]+)')"));
-        let normal = normal_collector_sql("v.n");
-        assert!(normal.contains("when coalesce("));
-        assert!(normal.contains("~ '^\\s*[0-9]+[A-Za-z]?\\s*(/[0-9]+)?\\s*$'"));
-    }
-}

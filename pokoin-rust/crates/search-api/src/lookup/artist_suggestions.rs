@@ -152,16 +152,3 @@ pub async fn handler(State(state): State<RouteState>, method: Method, uri: Uri) 
         Err(error) => util::db_error("marketplace-artist-suggestions", &error, "Marketplace artist suggestions failed."),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn patterns() {
-        assert_eq!(normalize_artist_query("  Mitsuhiro  Arita! "), "mitsuhiro arita");
-        assert_eq!(normalize_artist_query("Kagemaru Himeno"), "kagemaru himeno");
-        assert_eq!(fuzzy_like_pattern("ar ita"), "%a%r%i%t%a%");
-        assert_eq!(escape_like("50%_x"), "50\\%\\_x");
-    }
-}

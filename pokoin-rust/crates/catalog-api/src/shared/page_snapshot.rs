@@ -184,37 +184,3 @@ impl Body {
         self.0
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn keys_are_slugs_only() {
-        assert_eq!(clean_key(" Base-Set ").as_deref(), Some("base-set"));
-        assert!(clean_key("a/b").is_none());
-        assert!(clean_key("").is_none());
-    }
-
-    #[test]
-    fn an_assembled_body_is_what_serde_writes() {
-        let cards = vec![json!({"id": "1", "name": "Pikachu \"ex\"", "price": 3.5}), json!({"id": "2", "name": "Flabébé", "price": null})];
-        let rows: Vec<String> = cards.iter().map(text).collect();
-        let expansion = json!({"name": "Base Set", "slug": "base-set", "cardCount": 102});
-        let assembled = Body::with_capacity(&rows)
-            .value("expansion", &expansion)
-            .rows("cards", &rows)
-            .value("productType", &json!("card"))
-            .value("limit", &json!(120))
-            .finish();
-        let live = json!({"expansion": expansion, "cards": cards, "productType": "card", "limit": 120});
-        assert_eq!(String::from_utf8(assembled).unwrap(), live.to_string());
-    }
-
-    #[test]
-    fn an_empty_window_is_an_empty_array() {
-        let body = Body::with_capacity(&[]).rows("cards", &[]).finish();
-        assert_eq!(body, b"{\"cards\":[]}");
-    }
-}

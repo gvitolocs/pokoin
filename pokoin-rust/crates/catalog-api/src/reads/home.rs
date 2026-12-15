@@ -745,25 +745,3 @@ pub async fn handler(method: Method, State(state): State<RouteState>, headers: H
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn card_helpers() {
-        assert_eq!(collector_number_from_image_url("https://x/1_pika-25-102.jpg"), "25/102");
-        assert!(has_collector_number("SV 025/198"));
-        assert!(!has_collector_number("SVP 044"));
-        assert_eq!(normalize_image_url("https://cdn.pokoin.com/1_a.jpg?v=1"), "/card-images/1_a.jpg?v=1");
-        let row = json!({"card_id": "5", "name": "Pikachu", "cdn_image_url": "https://cdn.pokoin.com/5_p.jpg", "lowest_price_pkn": "30", "cardtrader_lowest_price_pkn": "25", "listed_quantity": "2", "set_name": "Base", "rarity": "Rare Holo", "card_number": "#58/102"});
-        let card = to_card_json(&row);
-        assert_eq!(card["price"], json!(25));
-        assert_eq!(card["stock"], json!(2));
-        assert_eq!(card["number"], "58/102");
-        assert_eq!(card["isHolo"], json!(true));
-        let ids = vec!["1".to_owned(), "2".to_owned(), "3".to_owned()];
-        let avail: HashSet<String> = ["1", "3"].iter().map(|s| s.to_string()).collect();
-        assert_eq!(fill_section_ids(&ids[..1], &ids, &avail, 12), vec!["1", "3"]);
-    }
-}

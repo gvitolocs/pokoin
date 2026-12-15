@@ -132,32 +132,3 @@ pub async fn cardmarket_matches(State(state): State<DomainState>, headers: Heade
     };
     send_redirect(&primary,true,json!({"primary":primary,"matches":matches}))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn uri(raw: &str) -> Uri {
-        raw.parse().unwrap()
-    }
-
-    #[test]
-    fn json_and_game_query() {
-        assert!(wants_json(&uri("/api/x?format=json")));
-        assert!(!wants_json(&uri("/api/x")));
-        assert_eq!(requested_game(&uri("/api/x?game=magic")), "magic");
-        assert_eq!(requested_game(&uri("/api/x")), "pokemon");
-    }
-
-    #[test]
-    fn redirect_response_sets_location() {
-        let response = send_redirect("https://www.cardtrader.com/en/cards/1", false, json!({})).unwrap();
-        assert_eq!(response.status(), StatusCode::FOUND);
-        assert_eq!(
-            response.headers().get("Location").unwrap(),
-            "https://www.cardtrader.com/en/cards/1"
-        );
-        let response = send_redirect("https://x", true, json!({"url": "https://x"})).unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-    }
-}

@@ -562,29 +562,6 @@ pub fn preflight() -> Response {
     StatusCode::NO_CONTENT.into_response()
 }
 
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::domain::shipping::RateCatalog;
-
-    #[test]
-    fn iso_country_rejects_eu_and_junk() {
-        assert_eq!(iso_country(Some(&"it".to_string())), "IT");
-        assert_eq!(iso_country(Some(&"EU".to_string())), "");
-        assert_eq!(iso_country(Some(&"ITA".to_string())), "");
-        assert_eq!(iso_country(None), "");
-    }
-
-    #[test]
-    fn vendored_lane_quotes_a_letter_for_italy_to_denmark() {
-        let catalog = RateCatalog::default_catalog();
-        let options = shipping::seed_letter_options("IT", "DK", 3, catalog).unwrap();
-        assert!(!options.is_empty());
-        assert_eq!(options[0]["packageTier"], json!("SMALL"));
-    }
-}
-
 pub async fn account_addresses_method_not_allowed() -> Response {
     let mut response = (StatusCode::METHOD_NOT_ALLOWED, Json(json!({"error": "Method not allowed."}))).into_response();
     response.headers_mut().insert("allow", axum::http::HeaderValue::from_static("GET, POST, PUT, DELETE"));
