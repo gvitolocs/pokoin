@@ -50,7 +50,7 @@ function PageHead(props) {
 
 function TileGrid(props) {
   return (
-    <CardSelectGrid class="grid versions-grid">
+    <CardSelectGrid class="grid versions-grid" cards={props.rows}>
       <For each={props.rows}>
         {(row, index) => (
           <div class={String(row.id) === String(props.cardId) ? 'version-tile on' : 'version-tile'}>

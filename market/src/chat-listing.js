@@ -489,6 +489,11 @@ function dragSourceImage(event) {
     ].join(', '),
   );
   if (nested && !isShopFlagImage(nested)) return nested;
+  // Stock-quote tiles put <a class="tile-link"> as a sibling of <CardArt> inside .tile-art.
+  if (node.matches?.('.tile-link')) {
+    const sibling = node.closest?.('.tile-art, .tile')?.querySelector?.('img:not(.art-figure-layer)');
+    if (sibling && !isShopFlagImage(sibling)) return sibling;
+  }
   // The desk hero is the frame itself, so `.art-frame img` does not match a descendant.
   if (node.matches?.('.art-frame')) return node.querySelector?.('img') || null;
   return null;
@@ -755,6 +760,7 @@ let dragStack;
 let dragStackFrame = 0;
 let dragStackTarget = { x: 0, y: 0 };
 let dragStackPos = [];
+let disarmRelease = null;
 
 const STACK_LAG = [0.62, 0.36, 0.28, 0.22, 0.18, 0.16, 0.14, 0.12];
 const STACK_NUDGE = [
@@ -799,15 +805,20 @@ function stopDragStack() {
  * pile is removed in that turn instead of waiting for the animation. */
 function armInstantDragRelease() {
   if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+  disarmRelease?.();
   const allow = (event) => {
     if (!dragStack && !dragGhost) return;
     event.preventDefault();
   };
-  const release = (event) => {
-    if (event?.type === 'drop') event.preventDefault();
+  const cleanup = () => {
     window.removeEventListener('dragover', allow, true);
     window.removeEventListener('drop', release, true);
     window.removeEventListener('dragend', release, true);
+    disarmRelease = null;
+  };
+  const release = (event) => {
+    if (event?.type === 'drop') event.preventDefault();
+    cleanup();
     stopDragStack();
     document.documentElement?.classList?.remove('is-card-dragging');
     try {
@@ -816,27 +827,48 @@ function armInstantDragRelease() {
       /* jsdom */
     }
   };
+  disarmRelease = cleanup;
   window.addEventListener('dragover', allow, true);
   window.addEventListener('drop', release, true);
   window.addEventListener('dragend', release, true);
 }
 
+function positionStackNode(node, pos, nudge) {
+  node.style.transform = `translate3d(${pos.x - CARD_DRAG_WIDTH / 2}px, ${pos.y - CARD_DRAG_HEIGHT / 2}px, 0) rotate(${nudge.rot}deg)`;
+}
+
 function trackDragStack(event) {
+  if (!event.clientX && !event.clientY) return;
   dragStackTarget = { x: event.clientX, y: event.clientY };
+  if (dragStack && !dragStackFrame) {
+    dragStackFrame = requestAnimationFrame(tickDragStack);
+  }
 }
 
 function tickDragStack() {
+  dragStackFrame = 0;
   if (!dragStack) return;
   const nodes = dragStack.children;
+  let moving = false;
   for (let i = 0; i < nodes.length; i += 1) {
     const lag = STACK_LAG[i] || 0.2;
     const nudge = STACK_NUDGE[i] || STACK_NUDGE[0];
     const pos = dragStackPos[i];
-    pos.x += (dragStackTarget.x + nudge.x - pos.x) * lag;
-    pos.y += (dragStackTarget.y + nudge.y - pos.y) * lag;
-    nodes[i].style.transform = `translate(${pos.x - CARD_DRAG_WIDTH / 2}px, ${pos.y - CARD_DRAG_HEIGHT / 2}px) rotate(${nudge.rot}deg)`;
+    const tx = dragStackTarget.x + nudge.x;
+    const ty = dragStackTarget.y + nudge.y;
+    const dx = tx - pos.x;
+    const dy = ty - pos.y;
+    if (Math.abs(dx) > 0.25 || Math.abs(dy) > 0.25) {
+      pos.x += dx * lag;
+      pos.y += dy * lag;
+      moving = true;
+    } else {
+      pos.x = tx;
+      pos.y = ty;
+    }
+    positionStackNode(nodes[i], pos, nudge);
   }
-  dragStackFrame = requestAnimationFrame(tickDragStack);
+  if (moving) dragStackFrame = requestAnimationFrame(tickDragStack);
 }
 
 /** The scans follow the cursor as a pile. One card is still a pile of one. */
@@ -868,10 +900,15 @@ function mountDragStack(cards, event) {
     const warm = held || findWarmRowImage(row, held);
     root.appendChild(stackLayerFromWarm(warm, 30 - index, fit));
   });
+  dragStackTarget = { x: event.clientX, y: event.clientY };
+  dragStackPos = rows.map((_, i) => {
+    const nudge = STACK_NUDGE[i] || STACK_NUDGE[0];
+    const pos = { x: event.clientX, y: event.clientY };
+    if (root.children[i]) positionStackNode(root.children[i], pos, nudge);
+    return pos;
+  });
   document.body.appendChild(root);
   dragStack = root;
-  dragStackTarget = { x: event.clientX, y: event.clientY };
-  dragStackPos = rows.map(() => ({ x: event.clientX, y: event.clientY }));
   document.addEventListener('dragover', trackDragStack, true);
   dragStackFrame = requestAnimationFrame(tickDragStack);
   armInstantDragRelease();

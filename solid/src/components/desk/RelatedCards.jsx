@@ -61,7 +61,7 @@ export default function RelatedCards(props) {
         </header>
         <Show
           when={props.embedded}
-          fallback={<CardSelectGrid class="grid related-grid">{grid()}</CardSelectGrid>}
+          fallback={<CardSelectGrid class="grid related-grid" cards={tiles.list}>{grid()}</CardSelectGrid>}
         >
           <div class="grid related-grid">{grid()}</div>
         </Show>

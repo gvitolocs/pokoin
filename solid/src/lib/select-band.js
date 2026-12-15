@@ -29,13 +29,26 @@ export const bandState = {
   shop: { offers: [], deskCard: null },
 };
 const gridCards = new Map();
+/** Ref-counted self-registered tiles so any CardTile inside CardSelectGrid is always in the catalog. */
+const tileCards = new Map();
+
+function sameSet(a, b) {
+  if (a === b) return true;
+  if (!a || !b || a.size !== b.size) return false;
+  for (const item of a) {
+    if (!b.has(item)) return false;
+  }
+  return true;
+}
 
 export function setCards(next) {
+  if (sameSet(bandState.cards, next)) return;
   bandState.cards = next;
   setCardSelectedSignal(() => next);
 }
 
 export function setListings(next) {
+  if (sameSet(bandState.listings, next)) return;
   bandState.listings = next;
   setListingSelectedSignal(() => next);
 }
@@ -48,9 +61,51 @@ function rebuildCatalog() {
       if (id) next.set(id, card);
     }
   }
+  for (const [id, entry] of tileCards.entries()) {
+    if (entry?.card) next.set(id, entry.card);
+  }
   const desk = bandState.shop.deskCard;
   if (desk?.id) next.set(String(desk.id), desk);
   bandState.catalog = next;
+}
+
+/** O(1) tile registration: keeps catalog live even if a grid omits `cards` or overlays prices. */
+export function registerTileCard(id, card) {
+  const key = String(id || card?.id || card?.cardId || '');
+  if (!key || !card) return;
+  const entry = tileCards.get(key);
+  if (entry) {
+    entry.count += 1;
+    entry.card = card;
+  } else {
+    tileCards.set(key, { card, count: 1 });
+  }
+  bandState.catalog.set(key, card);
+}
+
+export function unregisterTileCard(id) {
+  const key = String(id || '');
+  if (!key) return;
+  const entry = tileCards.get(key);
+  if (!entry) return;
+  entry.count -= 1;
+  if (entry.count > 0) return;
+  tileCards.delete(key);
+  // Restore from gridCards / deskCard if still present, else remove.
+  for (const list of gridCards.values()) {
+    for (const card of list || []) {
+      if (String(card?.id || card?.cardId || '') === key) {
+        bandState.catalog.set(key, card);
+        return;
+      }
+    }
+  }
+  const desk = bandState.shop.deskCard;
+  if (desk?.id && String(desk.id) === key) {
+    bandState.catalog.set(key, desk);
+    return;
+  }
+  bandState.catalog.delete(key);
 }
 
 export function registerGridCards(key, list) {
@@ -68,7 +123,8 @@ export function unregisterGridCards(key) {
 /** Card desk: its listings and desk card join a mixed drag pile. */
 export function registerShop({ offers = [], deskCard = null } = {}) {
   bandState.shop = { offers: offers || [], deskCard: deskCard || null };
-  rebuildCatalog();
+  if (deskCard?.id) bandState.catalog.set(String(deskCard.id), deskCard);
+  else rebuildCatalog();
 }
 
 export function unregisterShop() {
