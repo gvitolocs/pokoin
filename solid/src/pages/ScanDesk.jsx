@@ -2435,7 +2435,7 @@ function ScanDeskDesk(props) {
 
       <div class="scan-toolbar">
         <span class="scan-counts">
-          <strong>{counts().cards}</strong> cards · {counts().rows} rows
+          <strong>{counts().cards}</strong> {counts().cards === 1 ? 'card' : 'cards'} · {counts().rows} {counts().rows === 1 ? 'row' : 'rows'}
           {counts().merged ? ` · ${counts().merged} repeat${counts().merged === 1 ? '' : 's'} merged` : ''}
           <Show when={valueLabel() || selectedValueLabel()}>
             <span class="scan-value-pair">

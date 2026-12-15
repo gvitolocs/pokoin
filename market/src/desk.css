@@ -2211,9 +2211,9 @@
 }
 
 .set-view button.on {
-  background: var(--yellow);
-  border-color: var(--yellow);
-  color: #111;
+  background: #2f3b56;
+  border-color: #4f6490;
+  color: #f5f7fc;
 }
 
 .set-view svg {
@@ -4464,9 +4464,13 @@ html.is-pointer-dragging body {
 }
 
 .mypokoin .pricer-tab .btn,
-.mypokoin .pricer-selbar .btn,
 .mypokoin .pricer-chips .inv-chip {
   min-height: 44px;
+}
+.mypokoin .pricer-selbar .btn {
+  min-height: 34px;
+  padding: 6px 12px;
+  font-size: 13px;
 }
 
 .pricer-cols {
@@ -4844,14 +4848,56 @@ html.is-pointer-dragging body {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 8px 12px;
-  border: 1px solid rgb(255 211 61 / 0.4);
-  border-radius: 14px;
-  background: rgb(255 211 61 / 0.06);
+  padding: 7px 12px;
+  border: 1px solid rgb(107 132 232 / 0.45);
+  border-radius: 12px;
+  background: color-mix(in srgb, #3b5bdb 10%, var(--bg));
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.pricer-selbar.is-empty {
+  border-color: var(--g4);
+  background: #121018;
 }
 
 .pricer-selbar-count {
-  color: var(--yellow);
+  color: #e6ecff;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pricer-selbar.is-empty .pricer-selbar-count {
+  color: var(--muted);
+  font-weight: 650;
+}
+
+.mypokoin .pricer-selbar .btn.pricer-price-btn:not(:disabled),
+.pricer-selbar .btn.pricer-price-btn:not(:disabled) {
+  margin-left: auto;
+  background: linear-gradient(#5273f5, #3451c7);
+  border: 1px solid #6b88ff;
+  color: #fff;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.3),
+    inset 0 -2px 0 rgb(0 0 0 / 0.2),
+    0 1px 2px rgb(0 0 0 / 0.45),
+    0 6px 18px -6px rgb(82 115 245 / 0.55);
+}
+
+.mypokoin .pricer-selbar .btn.pricer-price-btn:not(:disabled):active,
+.pricer-selbar .btn.pricer-price-btn:not(:disabled):active {
+  translate: 0 1px;
+  background: linear-gradient(#3451c7, #5273f5);
+}
+
+.mypokoin .pricer-selbar .btn.pricer-price-btn:disabled,
+.pricer-selbar .btn.pricer-price-btn:disabled {
+  margin-left: auto;
+  background: #1e2130;
+  border: 1px solid var(--g4);
+  color: var(--muted);
+  opacity: 0.72;
+  box-shadow: none;
 }
 
 .pricer-result-line {
