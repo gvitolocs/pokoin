@@ -755,7 +755,7 @@ export default function InventoryBoard(props) {
         <div class="inv-chips" role="group" aria-label="Status filter">
           <For each={STATUS_CHIPS}>
             {(chip) => (
-              <button type="button" class={['inv-chip', { on: status() === chip.id }]} onClick={() => setStatus(chip.id)}>
+              <button type="button" class={['inv-chip', `is-status-${chip.id || 'all'}`, { on: status() === chip.id }]} onClick={() => setStatus(chip.id)}>
                 {chip.label}
               </button>
             )}
@@ -806,7 +806,7 @@ export default function InventoryBoard(props) {
             {(source) => (
               <button
                 type="button"
-                class={['inv-chip', 'inv-src', { on: pricerSource() === source.id }]}
+                class={['inv-chip', 'inv-src', `is-src-${source.id}`, { on: pricerSource() === source.id }]}
                 disabled={!source.enabled}
                 title={source.enabled ? `Market ${source.label} prices` : `${source.label} prices are not connected yet`}
                 onClick={() => choosePricer(source.id)}
