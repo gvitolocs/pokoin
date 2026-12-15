@@ -1611,15 +1611,27 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   flex-wrap: wrap;
   min-width: 0;
 }
+.c-art-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  cursor: pointer;
+  text-decoration: none;
+}
+.scan-tile .c-art-link {
+  width: 100%;
+}
+.c-art-link:hover img {
+  outline: 2px solid rgb(255 211 61 / 0.7);
+  outline-offset: 1px;
+}
 .c-card-jump {
-  background: none;
-  border: 0;
-  padding: 0;
-  margin: 0;
   color: inherit;
   font: inherit;
   font-weight: 700;
   text-align: left;
+  text-decoration: none;
   cursor: pointer;
 }
 .c-card-jump:hover {
