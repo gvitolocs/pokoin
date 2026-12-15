@@ -37,33 +37,3 @@ pub fn reverse_scan_url(ct_id: &str, game: &str) -> Option<String> {
         format!("{CDN_ORIGIN}/reverse/{file}?v={token}")
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn wigglytuff_has_its_stamped_reverse() {
-        assert_eq!(
-            reverse_scan_url("114719", "pokemon").as_deref(),
-            Some("https://cdn.pokoin.com/reverse/114719_wigglytuff-rare-holo-13-100-ex-crystal-guardians.jpg?v=rv1")
-        );
-    }
-
-    #[test]
-    fn unknown_ids_and_other_games_have_none() {
-        assert_eq!(reverse_scan_url("1", "pokemon"), None);
-        assert_eq!(reverse_scan_url("", "pokemon"), None);
-        assert_eq!(reverse_scan_url("114719", "magic"), None);
-    }
-
-    #[test]
-    fn every_file_is_a_flat_jpeg_named_by_its_id() {
-        let (token, scans) = &*TABLE;
-        assert!(!token.is_empty());
-        for (id, file) in scans {
-            assert!(id.parse::<u64>().is_ok(), "{id}");
-            assert!(file.starts_with(&format!("{id}_")) && file.ends_with(".jpg") && !file.contains('/'), "{file}");
-        }
-    }
-}

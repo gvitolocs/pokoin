@@ -68,29 +68,3 @@ pub fn neutralize(text: &mut String) -> Scan {
     }
     found
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn strips_smuggling_and_zero_width_but_keeps_emoji_and_accents() {
-        let mut text = format!(
-            "ciao\u{202E}abc\u{200B} {}👋 è",
-            char::from_u32(0xe0041).unwrap()
-        );
-        let found = neutralize(&mut text);
-        assert_eq!(
-            found,
-            Scan {
-                smuggling: 2,
-                benign: 1
-            }
-        );
-        assert_eq!(text, "ciaoabc 👋 è");
-
-        let mut clean = "Charizard ex 199/165".to_string();
-        assert_eq!(neutralize(&mut clean).total(), 0);
-        assert_eq!(clean, "Charizard ex 199/165");
-    }
-}

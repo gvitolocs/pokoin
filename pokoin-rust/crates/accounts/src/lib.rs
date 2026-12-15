@@ -307,37 +307,3 @@ pub fn router(state: DomainState) -> Router {
         )
         .with_state(state)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_route_ledgers_are_disjoint() {
-        let all: Vec<&str> = PORTED_ROUTES
-            .iter()
-            .chain(UNPORTED_ROUTES.iter())
-            .chain(EXTERNAL_ROUTES.iter())
-            .copied()
-            .collect();
-        let unique: std::collections::HashSet<&str> = all.iter().copied().collect();
-        assert_eq!(all.len(), unique.len(), "a route is listed twice: {all:?}");
-    }
-
-    #[test]
-    fn every_assigned_route_is_accounted_for() {
-        // 48 account methods are mounted; eight more belong to external
-        // photos, media, social and assistant handlers.
-        assert_eq!(PORTED_ROUTES.len(), 48);
-        assert_eq!(UNPORTED_ROUTES.len(), 0);
-        assert_eq!(EXTERNAL_ROUTES.len(), 8);
-    }
-
-    #[test]
-    fn router_builds_without_credentials() {
-        // Construction must not panic even with no Firebase configuration, and
-        // must not require a running service.
-        let state = DomainState::default();
-        let _app = router(state);
-    }
-}

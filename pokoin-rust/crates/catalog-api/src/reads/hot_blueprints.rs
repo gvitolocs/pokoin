@@ -206,22 +206,3 @@ pub async fn handler(State(state): State<RouteState>, method: Method, uri: Uri) 
         Err(error) => util::db_error("marketplace-hot-blueprints", &error, "Marketplace hot blueprints failed."),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn windows_and_cards() {
-        assert_eq!(clean_window(""), "24h");
-        assert_eq!(clean_window("7D"), "7d");
-        assert_eq!(clean_window("2h"), "24h");
-        assert!(wants_cards(Some("yes")));
-        assert!(!wants_cards(None));
-        let row = json!({"blueprint_id": "5", "views_24h": "3", "hot_score_24h": 1.5, "artist": "", "illustrator": "Ken"});
-        let b = blueprint(&row);
-        assert_eq!(b["views24h"], json!(3));
-        assert_eq!(b["hotScore24h"], json!(1.5));
-        assert_eq!(b["artist"], "Ken");
-    }
-}

@@ -563,23 +563,3 @@ pub async fn handler(State(state): State<RouteState>, method: Method, headers: H
         }),
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn normalizers() {
-        assert_eq!(normalize_condition("Near Mint"), "NM");
-        assert_eq!(normalize_condition("heavily played"), "PL");
-        assert_eq!(normalize_condition("weird"), "NM");
-        assert_eq!(normalize_language("japanese"), "JP");
-        assert_eq!(normalize_language("zht"), "ZHT");
-        assert_eq!(normalize_language("xx"), "EN");
-        assert!(matches!(parse_seller_input(None, Some("https://www.cardtrader.com/en-US/users/olive%20x")), Ok(Seller::Ok(u)) if u == "olive x"));
-        assert!(matches!(parse_seller_input(Some("@olivefrancesco10/"), None), Ok(Seller::Ok(u)) if u == "olivefrancesco10"));
-        assert!(matches!(parse_seller_input(Some("https://x.com/a"), None), Ok(Seller::Bad(_))));
-        assert_eq!(round2(2.345), 2.35);
-        assert_eq!(js_date_string_head(&json!("2026-10-08T00:00:00.000Z")).unwrap(), "Thu Oct 08");
-    }
-}

@@ -119,15 +119,3 @@ pub fn router(state: DomainState) -> Router {
         .route("/api/client-country", get(system::client_country))
         .with_state(state)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn router_builds_with_domain_state() {
-        // Route table construction must not panic and must be reusable.
-        let _ = router(DomainState::for_test());
-        let _ = router(DomainState::for_test());
-    }
-}

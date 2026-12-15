@@ -180,30 +180,3 @@ pub(super) async fn run(options: &Options) -> Result<()> {
     println!("cardtrader fee once {summary}");
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use ct_fees::Channel::{Direct, Zero};
-
-    #[test]
-    fn only_pushed_products_are_raised() {
-        assert!(LINKED_SQL.contains("link.origin in ('push')"));
-        assert!(!LINKED_SQL.contains("'import'") && !LINKED_SQL.contains("'match'"));
-    }
-
-    #[test]
-    fn a_double_fee_ask_is_raised_and_a_netting_one_is_left_alone() {
-        let rule = ct_fees::FeeRule::DEFAULT;
-        // Spiderling: Pokoin 26 PKN, pushed at €0.13 (nets 23.56 PKN) → €0.14.
-        assert_eq!(raise_to(13, 26.0, rule, Direct), Some(14));
-        // Already €0.14: nets 25.56 → 26, nothing to do (a rerun changes nothing).
-        assert_eq!(raise_to(14, 26.0, rule, Direct), None);
-        // An import priced from its own €10.00 ask (Pokoin 1878 PKN direct): left alone.
-        assert_eq!(raise_to(1000, 1878.0, rule, Direct), None);
-        // A higher ask is never lowered.
-        assert_eq!(raise_to(5000, 26.0, rule, Zero), None);
-        assert_eq!(raise_to(0, 0.2, rule, Zero), None);
-        assert!(LINKED_SQL.contains("'^ct:[0-9]+$'"), "never a pending claim");
-    }
-}

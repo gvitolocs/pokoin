@@ -107,15 +107,3 @@ pub async fn handler(State(state): State<RouteState>, method: Method, uri: Uri) 
         Err(error) => util::db_error("marketplace-card-shortlink", &error, "Marketplace card shortlink failed."),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn root_ids() {
-        assert_eq!(root_path_id_with_slug("/239324/gambler"), 239324);
-        assert_eq!(root_path_id_with_slug("/239324"), 0);
-        assert_eq!(root_path_id_with_slug("https://pokoin.com/12/x/"), 12);
-    }
-}

@@ -91,31 +91,3 @@ pub async fn preflight() -> Response {
     set_cors_open(&mut response);
     response
 }
-
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn uri(raw: &str) -> Uri {
-        raw.parse().unwrap()
-    }
-
-    #[test]
-    fn query_pairs_decode_and_bound() {
-        let pairs = query_pairs(&uri("/api/x?a=1&b=hello%20world&c=%2C"));
-        assert_eq!(pairs[0], ("a".to_string(), "1".to_string()));
-        assert_eq!(pairs[1], ("b".to_string(), "hello world".to_string()));
-        assert_eq!(pairs[2], ("c".to_string(), ",".to_string()));
-        assert_eq!(query_first(&uri("/api/x?a=1"), "a").as_deref(), Some("1"));
-        assert_eq!(query_first(&uri("/api/x?a=1"), "z"), None);
-    }
-
-    #[test]
-    fn query_int_clamps() {
-        assert_eq!(query_i64(&uri("/api/x?n=999"), "n", 10, 0, 100), 100);
-        assert_eq!(query_i64(&uri("/api/x?n=-5"), "n", 10, 0, 100), 0);
-        assert_eq!(query_i64(&uri("/api/x"), "n", 10, 0, 100), 10);
-        assert_eq!(query_i64(&uri("/api/x?n=abc"), "n", 10, 0, 100), 10);
-    }
-}

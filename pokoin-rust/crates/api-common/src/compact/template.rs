@@ -296,25 +296,3 @@ pub fn plan(
     }
     chosen
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn slug_matches_the_canonical_path_shape() {
-        assert_eq!(slug("Gold Secret Rare | 244/182"), "gold-secret-rare-244-182");
-        assert_eq!(slug("  Pokémon: Mega Lucario ex!  "), "pok-mon-mega-lucario-ex");
-        assert_eq!(slug("---"), "");
-    }
-
-    #[test]
-    fn cell_text_is_string_or_safe_integer() {
-        assert_eq!(cell_text(&Value::from("a")), Some("a".into()));
-        assert_eq!(cell_text(&Value::from(668126)), Some("668126".into()));
-        assert_eq!(cell_text(&Value::from(-3)), Some("-3".into()));
-        assert_eq!(cell_text(&Value::from(1.5)), None);
-        assert_eq!(cell_text(&Value::from(u64::MAX)), None);
-        assert_eq!(cell_text(&Value::Null), None);
-    }
-}

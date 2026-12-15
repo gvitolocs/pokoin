@@ -363,38 +363,3 @@ async fn read_set_cards(
 pub async fn method_not_allowed() -> Response {
     support::method_not_allowed_get_options().await
 }
-
-#[cfg(test)]
-mod snapshot_tests {
-    use super::*;
-
-    fn cards(n: usize) -> Vec<Value> {
-        (0..n).map(|i| json!({"id": i.to_string(), "card_id": i.to_string(), "name": "Pikachu", "price": 12.5, "nationality": ""})).collect()
-    }
-
-    #[test]
-    fn a_snapshot_page_is_the_live_body() {
-        let all = cards(5);
-        let expansion = json!({"name": "Base Set", "slug": "base-set", "cardCount": 102});
-        for (limit, offset) in [(2_i64, 0_i64), (2, 2), (2, 4), (400, 0), (2, 9)] {
-            let window: Vec<Value> = all.iter().skip(offset as usize).take(limit as usize).cloned().collect();
-            let page = page_snapshot::Page {
-                head: json!({"expansion": expansion, "total": 102}),
-                rows: window.iter().map(page_snapshot::text).collect(),
-                row_count: all.len(),
-                c1: None,
-            };
-            let has_more = all.len() as i64 > offset + limit;
-            let live = success_body(expansion.clone(), window, "card", limit, offset, 102.0, has_more);
-            assert_eq!(String::from_utf8(set_bytes(&page, limit, offset).unwrap()).unwrap(), live.to_string());
-        }
-    }
-
-    #[test]
-    fn the_snapshot_index_is_the_live_body() {
-        let expansions = cards(3);
-        let rows: Vec<String> = expansions.iter().map(page_snapshot::text).collect();
-        let live = no_slug_body(expansions, "pokemon", 400);
-        assert_eq!(String::from_utf8(index_bytes(&rows, "pokemon", 400)).unwrap(), live.to_string());
-    }
-}

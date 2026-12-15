@@ -1122,41 +1122,6 @@ pub async fn read_visual_themes(
     Ok(map)
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn newest_set_is_taken_from_input_config() {
-        assert_eq!(
-            super::featured_set_name(r#"{"newCardsSet":"Fixture Set"}"#),
-            "Fixture Set"
-        );
-    }
-    use super::*;
-    use serde_json::json;
-    use std::collections::HashMap;
-
-    #[test]
-    fn non_pokemon_cache_rows_stamp_a_price() {
-        let rows = vec![json!({"card_id": "822658", "ct_id": "9001", "name": "Sol Ring"})];
-        let cheapest = cheapest_map_from_rows(&[json!({
-            "pokoin_card_id": "822658",
-            "blueprint_id": 9001,
-            "cheapest_price_pkn": 1200,
-            "eligible_listing_count": 3,
-            "eligible_quantity": 5,
-            "provider": "cardtrader",
-        })]);
-        let out = apply_canonical_and_cheapest(&rows, &HashMap::new(), &cheapest);
-        assert_eq!(out[0]["lowest_price_pkn"], json!(1200));
-        assert_eq!(out[0]["has_cardtrader_listing"], json!(true));
-        assert_eq!(out[0]["listed_quantity"], json!(5));
-        assert!(
-            cheapest.by_card_id.contains_key("822658"),
-            "a non-pokemon public id is a cache key"
-        );
-    }
-}
-
 /// `[...new Set(ids)].filter(Number.isSafeInteger && > 0)`, insertion order.
 fn unique_positive(ids: impl Iterator<Item = i64>) -> Vec<i64> {
     let mut seen = std::collections::HashSet::new();

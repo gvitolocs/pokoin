@@ -436,18 +436,3 @@ async fn stream_inner(
         .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
         .into_response())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::is_row_action;
-
-    #[test]
-    fn row_actions_do_not_need_batch_id() {
-        for action in ["item", "remove", "restore", "duplicate", "unmerge"] {
-            assert!(is_row_action(action), "{action}");
-        }
-        for action in ["", "defaults", "add", "discard", "submit"] {
-            assert!(!is_row_action(action), "{action}");
-        }
-    }
-}

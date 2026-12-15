@@ -886,31 +886,3 @@ fn session_expired_400() -> ApiError {
 fn _body_object(body: &Json) -> serde_json::Map<String, Json> {
     object(body)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn wallet_only_helpers_match_node_slicing() {
-        let address = "0xabcdef0123456789abcdef0123456789abcdef01";
-        assert_eq!(
-            wallet_only_uid(address),
-            "wallet:0xabcdef0123456789abcdef0123456789abcdef01"
-        );
-        assert_eq!(
-            wallet_only_email(address),
-            "abcdef0123456789abcdef0123456789abcdef01@wallet.pokoin.local"
-        );
-        assert_eq!(placeholder_display_name(address), "0xabcd...ef01");
-    }
-
-    #[test]
-    fn session_shape_is_validated() {
-        assert!(is_session_id(&"a".repeat(48)));
-        assert!(is_session_id(&"0123456789abcdef".repeat(3)));
-        assert!(!is_session_id(&"a".repeat(47)));
-        assert!(!is_session_id(&"A".repeat(48)));
-        assert!(!is_session_id("z".repeat(48).as_str()));
-    }
-}

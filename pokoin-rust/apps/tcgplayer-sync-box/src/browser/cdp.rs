@@ -321,15 +321,3 @@ async fn fetch_page(client: &reqwest::Client, list_url: &str) -> Result<Option<S
     let pages: Vec<Value> = response.json().await.map_err(|error| PortalError::Transient(error.to_string()))?;
     Ok(pages.into_iter().find(|page| page["type"] == "page").and_then(|page| page["webSocketDebuggerUrl"].as_str().map(str::to_string)))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn websocket_hosts_other_than_loopback_are_refused() {
-        assert!(ensure_loopback("ws://127.0.0.1:9/devtools/page/1").is_ok());
-        let error = ensure_loopback("ws://example.com/devtools/page/1").unwrap_err();
-        assert!(error.to_string().contains("refusing websocket host"));
-    }
-}

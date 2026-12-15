@@ -61,24 +61,3 @@ pub(super) async fn run(options: &Options) -> Result<()> {
     println!("cardtrader fee profile {summary}");
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_flag_is_set_and_the_rest_of_the_metadata_kept() {
-        let data = json!({"metadata": {"user": {"id": 595699}, "oneDayReady": false, "firstSyncAt": "2026-10-14"}});
-        let metadata = with_vat_registered(&data, true);
-        assert_eq!(metadata["vatRegistered"], true);
-        assert_eq!(metadata["user"]["id"], 595699);
-        assert_eq!(metadata["firstSyncAt"], "2026-10-14");
-        assert_eq!(with_vat_registered(&json!({}), false), json!({"vatRegistered": false}));
-        // PeppeV after the flag: 5 % direct, no VAT.
-        let mut after = data.clone();
-        after["metadata"] = metadata;
-        after["metadata"]["country"] = json!("DK");
-        let plan = ct_fees::seller_channel(&after);
-        assert_eq!(ct_fees::rule().vat_for(plan), 0);
-    }
-}

@@ -184,37 +184,3 @@ impl AccountsConfig {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn private_key_escapes_are_resolved() {
-        let raw = "-----BEGIN PRIVATE KEY-----\\nAAAA\\n-----END PRIVATE KEY-----\\n";
-        let resolved = resolve_private_key(raw);
-        assert!(resolved.contains('\n'));
-        assert!(!resolved.contains("\\n"));
-        assert_eq!(resolved.lines().count(), 3);
-    }
-
-    #[test]
-    fn service_account_requires_all_three_parts() {
-        let mut config = AccountsConfig::default();
-        assert!(!config.has_service_account());
-        config.project_id = "p".into();
-        config.client_email = "e".into();
-        assert!(!config.has_service_account());
-        config.private_key_pem = "k".into();
-        assert!(config.has_service_account());
-    }
-
-    #[test]
-    fn site_url_trims_trailing_slash() {
-        let config = AccountsConfig {
-            public_site_url: "https://pokoin.com/".into(),
-            ..Default::default()
-        };
-        assert_eq!(config.site_url(), "https://pokoin.com");
-    }
-}

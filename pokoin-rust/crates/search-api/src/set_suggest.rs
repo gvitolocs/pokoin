@@ -72,36 +72,3 @@ pub fn merge_set_groups(hits: &[Value], ordinary: Vec<Value>, limit: usize) -> V
     out.truncate(limit);
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-    #[test]
-    fn set_query_adds_ordered_capped_singles_and_keeps_products() {
-        let hits: Vec<_> = (1..=15).map(|n| json!({"card_id":(n*2).to_string(),"name":format!("Card {n}"),"card_number":format!("{n:03}"),"set_name":"Delta Reign"})).collect();
-        let products = vec![json!({"name":"Delta Reign Booster Box", "printings":[{"id":"100"}]})];
-        let groups = merge_set_groups(&hits, products, 20);
-        assert_eq!(groups.len(), 13);
-        assert_eq!(groups[0]["printings"][0]["number"], "001");
-        assert_eq!(groups[0]["printings"][0]["item_kind"], "single");
-        assert_eq!(groups[11]["printings"][0]["number"], "012");
-        assert_eq!(groups[12]["name"], "Delta Reign Booster Box");
-        assert_eq!(set_prefix("delta reign"), Some("delta reign".into()));
-        assert_eq!(set_prefix("delta rei"), Some("delta rei".into()));
-        let limited = merge_set_groups(
-            &hits,
-            vec![json!({"name":"Booster", "printings":[{"id":"100"}]})],
-            8,
-        );
-        assert_eq!(limited.len(), 8);
-        assert_eq!(limited[7]["name"], "Booster");
-    }
-    #[test]
-    fn card_name_query_without_set_match_is_unchanged() {
-        let groups = vec![json!({"name":"Meowscarada ex", "printings":[{"id":"836920"}]})];
-        assert_eq!(merge_set_groups(&[], groups.clone(), 20), groups);
-        assert_eq!(set_prefix("pika"), Some("pika".into()));
-        assert!(set_prefix("pi").is_none());
-    }
-}

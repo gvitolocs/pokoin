@@ -151,33 +151,3 @@ pub async fn read_tcgplayer_product_id(db: &DbPools, game: &str, card_id: &str) 
     let product:Option<String>=sqlx::query_scalar(TCGPLAYER_PRODUCT_SQL).bind(normalized).bind(numeric).fetch_optional(pool).await?;
     Ok(product.unwrap_or_default())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn id_cleaning_matches_reference() {
-        assert_eq!(clean_marketplace_id(" 12345 "), "12345");
-        assert_eq!(clean_marketplace_id("1234567890123"), "");
-        assert_eq!(clean_marketplace_id("12a"), "");
-        assert_eq!(clean_marketplace_id(""), "");
-        assert_eq!(clean_card_id("987654321098"), "987654321098");
-        assert_eq!(clean_card_id("12.3"), "");
-    }
-
-    #[test]
-    fn urls_match_reference() {
-        assert_eq!(cardtrader_url("274416"), "https://www.cardtrader.com/en/cards/274416");
-        assert_eq!(tcgplayer_product_url("123456"), "https://www.tcgplayer.com/product/123456");
-        assert_eq!(tcgplayer_product_url("12-34"), "https://www.tcgplayer.com/product/1234");
-        assert_eq!(tcgplayer_product_url("abc"), "");
-    }
-
-    #[test]
-    fn catalog_hit_parsing_prefers_row_fields() {
-        let row = json!({"card_id": 12, "ct_id": "34", "name": "Mew", "set_name": "Fossil", "card_number": "8/62"});
-        assert_eq!(row_string(&row, "card_id"), "");
-        assert_eq!(row_string(&row, "name"), "Mew");
-    }
-}

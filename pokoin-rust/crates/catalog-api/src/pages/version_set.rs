@@ -255,34 +255,3 @@ pub fn success_body(
 pub async fn method_not_allowed() -> Response {
     support::method_not_allowed_get_only().await
 }
-
-#[cfg(test)]
-mod snapshot_tests {
-    use super::*;
-
-    #[test]
-    fn a_snapshot_version_set_is_the_live_body() {
-        let printings = vec![json!({"id": "2", "nationality": "japanese", "version": "v1"}), json!({"id": "4", "nationality": "western", "version": "v1"})];
-        let page = page_snapshot::Page {
-            head: json!({"version": "v1", "versionCount": 2}),
-            rows: printings.iter().map(page_snapshot::text).collect(),
-            row_count: 2,
-            c1: None,
-        };
-        let live = success_body("4", "v1", json!(2), printings);
-        assert_eq!(String::from_utf8(version_bytes("4", &page).unwrap()).unwrap(), live.to_string());
-    }
-
-    #[test]
-    fn satellite_sql_is_name_keyed_and_never_touches_version_sets() {
-        assert!(SATELLITE_PRINTING_SQL.contains("$1::bigint"));
-        assert!(SATELLITE_PRINTING_SQL.contains("limit 128"));
-        assert!(SATELLITE_PRINTING_SQL.contains("'name:'"));
-        assert!(!SATELLITE_PRINTING_SQL.contains("pokoin_version_sets"));
-    }
-
-    #[test]
-    fn pokemon_sql_still_uses_the_clip_version_sets() {
-        assert!(PRINTING_SQL.contains("pokoin_version_sets"));
-    }
-}

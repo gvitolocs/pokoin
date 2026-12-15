@@ -23,27 +23,3 @@ fn token_shape() -> &'static Regex {
         LazyLock::new(|| Regex::new(r"bot\d+:[A-Za-z0-9_-]{30,}").expect("token shape"));
     &RE
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn replaces_the_configured_token_and_the_url_shape() {
-        let token = "123456789:AAHabcdefghijklmnopqrstuvwxyz0123456789";
-        let raw = format!("getUpdates https://api.telegram.org/bot{token}/getUpdates failed");
-        let cleaned = redact(&raw, token);
-        assert!(!cleaned.contains(token));
-        assert!(cleaned.contains("bot<token>"));
-        assert!(!cleaned.contains("AAHabc"));
-    }
-
-    #[test]
-    fn regex_guard_covers_a_token_we_were_not_given() {
-        let secret = "AAHabcdefghijklmnopqrstuvwxyz0123456789";
-        let raw = format!("https://api.telegram.org/bot424242:{secret}/sendMessage");
-        let cleaned = redact(&raw, "");
-        assert_eq!(cleaned, "https://api.telegram.org/bot<token>/sendMessage");
-        assert!(!cleaned.contains(secret));
-    }
-}

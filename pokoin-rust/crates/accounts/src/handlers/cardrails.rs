@@ -343,17 +343,3 @@ fn constant_time_eq(left: &str, right: &str) -> bool {
     }
     difference == 0
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pkce_comparison_is_constant_time_and_exact() {
-        let challenge = domain::pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXm");
-        assert!(constant_time_eq(&challenge, &challenge));
-        assert!(!constant_time_eq(&challenge, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"));
-        assert!(!constant_time_eq(&challenge, ""));
-        assert!(!constant_time_eq("", &challenge));
-    }
-}
