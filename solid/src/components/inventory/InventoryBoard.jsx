@@ -348,10 +348,11 @@ function SelectionBar(props) {
     return removeResultLine(answer.removed ?? count());
   });
 
+  const none = () => count() === 0;
   return (
-    <div class="pricer-selbar" role="region" aria-label="Selected listings">
+    <div class={['pricer-selbar', { 'is-empty': none() }]} role="region" aria-label="Selected listings">
       <strong class="pricer-selbar-count">{count()} selected</strong>
-      <Show when={props.formatPrice}>
+      <Show when={props.formatPrice && !none()}>
         <span class="inv-selbar-val" aria-label="Selected and filtered value">
           <span class="inv-val-pill is-selected">{props.formatPrice(props.selectedPkn)}</span>
           <Show when={props.filteredPkn > 0}>
@@ -359,13 +360,13 @@ function SelectionBar(props) {
           </Show>
         </span>
       </Show>
-      <Show when={!allSelected(props.selected, props.filtered)}>
+      <Show when={props.filtered.length > 0 && !allSelected(props.selected, props.filtered)}>
         <button type="button" class="btn ghost" onClick={() => props.onSelectAll()}>
-          Select all {props.filtered.length} filtered
+          Select all {props.filtered.length}
         </button>
       </Show>
-      <button type="button" class="btn ghost" onClick={() => props.onClear()}>Clear</button>
-      <button type="button" class="btn ghost" disabled={busy() || !inGroup()} onClick={removeAll}>Remove from group</button>
+      <button type="button" class="btn ghost" disabled={none()} onClick={() => props.onClear()}>Clear</button>
+      <button type="button" class="btn ghost" disabled={none() || busy() || !inGroup()} onClick={removeAll}>Remove from group</button>
       <div
         class="pricer-menu-wrap"
         ref={(node) => { wrap = node; }}
@@ -378,7 +379,7 @@ function SelectionBar(props) {
           class="btn ghost"
           aria-haspopup="true"
           aria-expanded={String(menuOpen())}
-          disabled={busy()}
+          disabled={none() || busy()}
           onClick={() => setMenuOpen(!menuOpen())}
         >
           Add to group ▾
@@ -418,8 +419,8 @@ function SelectionBar(props) {
           </div>
         </Show>
       </div>
-      <button type="button" class="btn pricer-price-btn" disabled={busy()} onClick={() => props.onPrice()}>
-        <TagIcon size={18} /> Price selected
+      <button type="button" class="btn pricer-price-btn" disabled={none() || busy()} onClick={() => props.onPrice()}>
+        <TagIcon size={16} /> Price selected
       </button>
     </div>
   );
@@ -817,7 +818,7 @@ export default function InventoryBoard(props) {
           </For>
         </span>
       </div>
-      <Show when={props.pricing && selected().size}>
+      <Show when={props.pricing && view().length}>
         <SelectionBar
           pricing={props.pricing}
           selected={selected()}
