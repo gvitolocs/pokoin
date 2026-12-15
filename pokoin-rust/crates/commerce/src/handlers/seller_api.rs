@@ -1342,7 +1342,9 @@ async fn cm_undercut(state: &DomainState, grant: &Grant, body: &Value) -> Result
         .filter_map(|row| row.as_ref())
         .cloned()
         .collect();
-    let comps = super::pricer::comps_for(state, &grant.seller_uid, &listing_rows, false).await?;
+    let comps = super::pricer::comps_for(state, &grant.seller_uid, &listing_rows, false)
+        .await
+        .map_err(|error| *error)?;
     let out: Vec<Value> = inputs
         .iter()
         .zip(&rows)
@@ -1437,9 +1439,14 @@ async fn price_quote(state: &DomainState, grant: &Grant, body: &Value) -> Result
             plain.push(row.clone());
         }
     }
-    let mut comps = super::pricer::comps_for(state, uid, &plain, false).await?;
+    let mut comps = super::pricer::comps_for(state, uid, &plain, false)
+        .await
+        .map_err(|error| *error)?;
     if !zero_only.is_empty() {
-        comps.extend(super::pricer::comps_for(state, uid, &zero_only, true).await?);
+        let zero_comps = super::pricer::comps_for(state, uid, &zero_only, true)
+            .await
+            .map_err(|error| *error)?;
+        comps.extend(zero_comps);
     }
     for (index, row, strategy) in &rows {
         let comp = comps.get(row["id"].as_str().unwrap_or(""));

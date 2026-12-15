@@ -132,7 +132,7 @@ async fn a_scan_batch_lists_its_own_game_and_never_the_column_default() {
 
     // The defaults name another game: both rows are listed in it.
     let (magic, _) =
-        batch_with_priced_rows(&pool, json!({"game": "magic"}), &["mg-1", "mg-2"]).await;
+        batch_with_priced_rows(&pool, json!({"game": "magic"}), &["220961", "220962"]).await;
     scan_store::submit_batch(
         &db, &OWNED, SELLER, &magic, "k0", "Seller", "list", &targets,
     )
@@ -142,12 +142,12 @@ async fn a_scan_batch_lists_its_own_game_and_never_the_column_default() {
         listed_games(&pool, &magic).await,
         vec![
             (
-                "mg-1".to_string(),
+                "220961".to_string(),
                 "magic".to_string(),
                 "active".to_string()
             ),
             (
-                "mg-2".to_string(),
+                "220962".to_string(),
                 "magic".to_string(),
                 "active".to_string()
             )
@@ -156,7 +156,7 @@ async fn a_scan_batch_lists_its_own_game_and_never_the_column_default() {
     );
 
     // An alias is normalised the same way every other listing writer does it.
-    let (alias, _) = batch_with_priced_rows(&pool, json!({"game": "MTG"}), &["mg-3"]).await;
+    let (alias, _) = batch_with_priced_rows(&pool, json!({"game": "MTG"}), &["220963"]).await;
     scan_store::submit_batch(
         &db, &OWNED, SELLER, &alias, "k1", "Seller", "list", &targets,
     )
@@ -165,14 +165,14 @@ async fn a_scan_batch_lists_its_own_game_and_never_the_column_default() {
     assert_eq!(
         listed_games(&pool, &alias).await,
         vec![(
-            "mg-3".to_string(),
+            "220963".to_string(),
             "magic".to_string(),
             "active".to_string()
         )]
     );
 
     // No game in the defaults is Pokémon, as before.
-    let (quiet, _) = batch_with_priced_rows(&pool, json!({}), &["pk-1"]).await;
+    let (quiet, _) = batch_with_priced_rows(&pool, json!({}), &["220964"]).await;
     scan_store::submit_batch(
         &db, &OWNED, SELLER, &quiet, "k2", "Seller", "list", &targets,
     )
@@ -181,7 +181,7 @@ async fn a_scan_batch_lists_its_own_game_and_never_the_column_default() {
     assert_eq!(
         listed_games(&pool, &quiet).await,
         vec![(
-            "pk-1".to_string(),
+            "220964".to_string(),
             "pokemon".to_string(),
             "active".to_string()
         )]
@@ -189,12 +189,12 @@ async fn a_scan_batch_lists_its_own_game_and_never_the_column_default() {
 
     // A pending listing of the same scan row is rewritten too: the conflict
     // update carries the game as much as the insert does.
-    let (again, items) = batch_with_priced_rows(&pool, json!({"game": "magic"}), &["mg-4"]).await;
+    let (again, items) = batch_with_priced_rows(&pool, json!({"game": "magic"}), &["220965"]).await;
     sqlx::query(
         "insert into public.marketplace_user_listings (card_id, seller_uid, source, source_listing_id, status, marketplace_game, price_pkn)
          values ($1, $2, 'pokoin_scan_batch', 'scan:' || $3, 'inactive', 'pokemon', 3.5)",
     )
-    .bind("mg-4")
+    .bind("220965")
     .bind(SELLER)
     .bind(&items[0])
     .execute(&pool)
@@ -208,7 +208,7 @@ async fn a_scan_batch_lists_its_own_game_and_never_the_column_default() {
     assert_eq!(
         listed_games(&pool, &again).await,
         vec![(
-            "mg-4".to_string(),
+            "220965".to_string(),
             "magic".to_string(),
             "active".to_string()
         )]

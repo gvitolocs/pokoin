@@ -129,7 +129,7 @@ async fn changing_defaults_leaves_existing_rows_alone() {
         &db,
         SELLER,
         &batch,
-        &json!({ "language": "EN", "condition": "EX" }),
+        &json!({ "language": "EN", "condition": "SP" }),
     )
     .await
     .expect("defaults");
@@ -151,7 +151,7 @@ async fn changing_defaults_leaves_existing_rows_alone() {
     );
     assert_eq!(
         item["condition"],
-        json!("EX"),
+        json!("SP"),
         "the next card takes the new default"
     );
 }
@@ -171,7 +171,7 @@ async fn bulk_patch_changes_only_named_rows_and_keys() {
     let named: Vec<String> = ids.iter().take(4).cloned().collect();
     let edits: Vec<Value> = named
         .iter()
-        .map(|id| json!({ "itemId": id, "patch": { "condition": "EX", "language": "IT" } }))
+        .map(|id| json!({ "itemId": id, "patch": { "condition": "SP", "language": "IT" } }))
         .collect();
 
     let out = scan_store::bulk_patch_items(&db, SELLER, &batch, &json!(edits))
@@ -216,7 +216,7 @@ async fn bulk_patch_changes_only_named_rows_and_keys() {
     let states = row_states(&pool, &batch).await;
     assert_eq!(
         states[..4],
-        vec![("EX".to_string(), "IT".to_string()); 4],
+        vec![("SP".to_string(), "IT".to_string()); 4],
         "the named rows took both keys"
     );
     assert_eq!(
@@ -248,9 +248,9 @@ async fn bulk_patch_refuses_all_when_one_row_is_invalid() {
     let before = row_seqs(&pool, &batch).await;
 
     let edits = json!([
-        { "itemId": ids[0], "patch": { "condition": "EX" } },
+        { "itemId": ids[0], "patch": { "condition": "SP" } },
         { "itemId": ids[1], "patch": { "condition": "XX" } },
-        { "itemId": ids[2], "patch": { "condition": "EX" } },
+        { "itemId": ids[2], "patch": { "condition": "SP" } },
     ]);
     let refused = scan_store::bulk_patch_items(&db, SELLER, &batch, &edits)
         .await
@@ -275,7 +275,7 @@ async fn bulk_patch_refuses_all_when_one_row_is_invalid() {
 
     // A bulk edit never changes which card a row is.
     let card = json!([
-        { "itemId": ids[0], "patch": { "condition": "EX" } },
+        { "itemId": ids[0], "patch": { "condition": "SP" } },
         { "itemId": ids[1], "patch": { "cardId": "220962" } },
     ]);
     let refused = scan_store::bulk_patch_items(&db, SELLER, &batch, &card)
@@ -290,8 +290,8 @@ async fn bulk_patch_refuses_all_when_one_row_is_invalid() {
     // An id that is not a uuid names the row it belongs to, instead of failing
     // the whole request on the ::uuid cast.
     let malformed = json!([
-        { "itemId": ids[0], "patch": { "condition": "EX" } },
-        { "itemId": "not-a-uuid", "patch": { "condition": "EX" } },
+        { "itemId": ids[0], "patch": { "condition": "SP" } },
+        { "itemId": "not-a-uuid", "patch": { "condition": "SP" } },
     ]);
     let refused = scan_store::bulk_patch_items(&db, SELLER, &batch, &malformed)
         .await
@@ -322,8 +322,8 @@ async fn bulk_patch_refuses_all_when_one_row_is_invalid() {
         (400, Some("bulk_invalid"))
     );
     let twice = json!([
-        { "itemId": ids[0], "patch": { "condition": "EX" } },
-        { "itemId": ids[0], "patch": { "condition": "EX" } },
+        { "itemId": ids[0], "patch": { "condition": "SP" } },
+        { "itemId": ids[0], "patch": { "condition": "SP" } },
     ]);
     let refused = scan_store::bulk_patch_items(&db, SELLER, &batch, &twice)
         .await
@@ -353,8 +353,8 @@ async fn bulk_patch_refuses_rows_of_another_batch_or_closed_batch() {
     let foreign = row_ids(&pool, &other).await.remove(0);
 
     let edits = json!([
-        { "itemId": ids[0], "patch": { "condition": "EX" } },
-        { "itemId": foreign, "patch": { "condition": "EX" } },
+        { "itemId": ids[0], "patch": { "condition": "SP" } },
+        { "itemId": foreign, "patch": { "condition": "SP" } },
     ]);
     let refused = scan_store::bulk_patch_items(&db, SELLER, &batch, &edits)
         .await
@@ -384,7 +384,7 @@ async fn bulk_patch_refuses_rows_of_another_batch_or_closed_batch() {
         .execute(&pool)
         .await
         .expect("close");
-    let closed = json!([{ "itemId": ids[0], "patch": { "condition": "EX" } }]);
+    let closed = json!([{ "itemId": ids[0], "patch": { "condition": "SP" } }]);
     let refused = scan_store::bulk_patch_items(&db, SELLER, &batch, &closed)
         .await
         .unwrap_err();

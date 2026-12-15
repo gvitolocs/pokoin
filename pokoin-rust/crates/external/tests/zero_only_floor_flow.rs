@@ -43,9 +43,10 @@ create table public.cardtrader_facet_prices (
   offers integer not null default 0, basis text not null);
 create table public.cardtrader_seller_vacation (provider text, seller_account_id text, on_vacation boolean);
 create table public.cardtrader_market_listing_snapshots (
-  external_listing_id text, blueprint_id bigint, seller_account_id text, quantity integer,
-  condition text, language text, price numeric, price_cents integer, currency text,
-  seller_type text, properties jsonb, raw_metadata jsonb, last_seen_at timestamptz);
+  external_listing_id text, blueprint_id bigint, cardtrader_blueprint_id bigint,
+  seller_account_id text, quantity integer, condition text, language text, price numeric,
+  price_cents integer, currency text, seller_type text, properties jsonb, raw_metadata jsonb,
+  last_seen_at timestamptz);
 "#;
 
 /// One blueprint (CardTrader 100 = public card 200): four Near Mint English

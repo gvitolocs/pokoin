@@ -866,7 +866,7 @@ mod tests {
     #[test]
     fn only_a_cardtrader_offers_rule_keeps_the_zero_setting() {
         let kept = sanitize_strategy(
-            &json!({"name": "Zero", "source": "cardtrader", "basis": "offers", "zeroOnly": true}),
+            &json!({"name": "Zero", "source": "cardtrader", "basis": "offers", "action": "match", "zeroOnly": true}),
             None,
             &[],
             now(),
@@ -880,7 +880,7 @@ mod tests {
             ("tcgplayer", "market"),
         ] {
             let out = sanitize_strategy(
-                &json!({"name": "Zero", "source": source, "basis": basis, "zeroOnly": true}),
+                &json!({"name": "Zero", "source": source, "basis": basis, "action": "match", "zeroOnly": true}),
                 None,
                 &[],
                 now(),
@@ -894,8 +894,7 @@ mod tests {
         }
         // Absent, or not a bool: false.
         for raw in [json!({}), json!("yes"), json!(1)] {
-            let input =
-                json!({"name": "Zero", "source": "cardtrader", "basis": "offers", "zeroOnly": raw});
+            let input = json!({"name": "Zero", "source": "cardtrader", "basis": "offers", "action": "match", "zeroOnly": raw});
             assert_eq!(
                 sanitize_strategy(&input, None, &[], now()).unwrap()["zeroOnly"],
                 json!(false)

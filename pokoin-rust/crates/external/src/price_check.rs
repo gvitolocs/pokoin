@@ -719,9 +719,13 @@ pub async fn read_prices(
         ReadOpts::default(),
     )
     .await
+    .map_err(|error| *error)
 }
 
 /// [`read_prices`] with the reading options.
+///
+/// The error is boxed because an unboxed `ApiError` makes this signature result
+/// large enough for clippy's `result_large_err`; every call site unboxes it.
 pub async fn read_prices_with(
     db: &DbPools,
     game: &str,
@@ -729,10 +733,12 @@ pub async fn read_prices_with(
     exclude_seller_uid: &str,
     pokoin_sales: Option<&[PokoinSale]>,
     opts: ReadOpts,
-) -> ApiResult<Value> {
+) -> Result<Value, Box<ApiError>> {
     let game = crate::db::normalize_game(game);
     if game != "pokemon" {
-        return read_game_prices(db, &game, items, exclude_seller_uid, pokoin_sales).await;
+        return read_game_prices(db, &game, items, exclude_seller_uid, pokoin_sales)
+            .await
+            .map_err(Box::new);
     }
     let ids = unique_card_ids(items);
     if ids.is_empty() {
