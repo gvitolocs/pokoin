@@ -25,17 +25,32 @@ const SELLER: &str = "seller-1";
 static SCHEMA_LOCK: Mutex<()> = Mutex::const_new(());
 
 async fn fresh_pool(url: &str) -> sqlx::PgPool {
-    let pool = PgPoolOptions::new().max_connections(4).connect(url).await.expect("connect");
-    sqlx::raw_sql("drop table if exists public.scan_items, public.scan_sessions, public.scan_batches cascade")
+    let pool = PgPoolOptions::new()
+        .max_connections(4)
+        .connect(url)
+        .await
+        .expect("connect");
+    sqlx::raw_sql(
+        "drop table if exists public.scan_items, public.scan_sessions, public.scan_batches cascade",
+    )
+    .execute(&pool)
+    .await
+    .expect("drop");
+    sqlx::raw_sql(SCAN_SCHEMA)
         .execute(&pool)
         .await
-        .expect("drop");
-    sqlx::raw_sql(SCAN_SCHEMA).execute(&pool).await.expect("scan schema");
+        .expect("scan schema");
     pool
 }
 
 /// A batch of `count` active rows, every one carrying `condition` / `language`.
-async fn batch_with_rows(pool: &sqlx::PgPool, defaults: Value, count: i64, condition: &str, language: &str) -> String {
+async fn batch_with_rows(
+    pool: &sqlx::PgPool,
+    defaults: Value,
+    count: i64,
+    condition: &str,
+    language: &str,
+) -> String {
     let batch: String = sqlx::query(
         "insert into public.scan_batches (seller_uid, defaults, item_seq) values ($1, $2, $3) returning id::text",
     )
@@ -65,11 +80,13 @@ async fn batch_with_rows(pool: &sqlx::PgPool, defaults: Value, count: i64, condi
 }
 
 async fn row_ids(pool: &sqlx::PgPool, batch: &str) -> Vec<String> {
-    sqlx::query_scalar("select id::text from public.scan_items where batch_id = $1::uuid order by position")
-        .bind(batch)
-        .fetch_all(pool)
-        .await
-        .expect("ids")
+    sqlx::query_scalar(
+        "select id::text from public.scan_items where batch_id = $1::uuid order by position",
+    )
+    .bind(batch)
+    .fetch_all(pool)
+    .await
+    .expect("ids")
 }
 
 async fn row_states(pool: &sqlx::PgPool, batch: &str) -> Vec<(String, String)> {
@@ -81,11 +98,13 @@ async fn row_states(pool: &sqlx::PgPool, batch: &str) -> Vec<(String, String)> {
 }
 
 async fn row_seqs(pool: &sqlx::PgPool, batch: &str) -> Vec<(String, i64)> {
-    sqlx::query_as("select id::text, seq from public.scan_items where batch_id = $1::uuid order by position")
-        .bind(batch)
-        .fetch_all(pool)
-        .await
-        .expect("seqs")
+    sqlx::query_as(
+        "select id::text, seq from public.scan_items where batch_id = $1::uuid order by position",
+    )
+    .bind(batch)
+    .fetch_all(pool)
+    .await
+    .expect("seqs")
 }
 
 #[tokio::test]
@@ -97,11 +116,23 @@ async fn changing_defaults_leaves_existing_rows_alone() {
     let _lock = SCHEMA_LOCK.lock().await;
     let pool = fresh_pool(&url).await;
     let db = DbPools::lazy(pool.clone(), pool.clone());
-    let batch = batch_with_rows(&pool, json!({ "language": "IT", "condition": "MP" }), 3, "MP", "IT").await;
+    let batch = batch_with_rows(
+        &pool,
+        json!({ "language": "IT", "condition": "MP" }),
+        3,
+        "MP",
+        "IT",
+    )
+    .await;
 
-    let out = scan_store::set_defaults(&db, SELLER, &batch, &json!({ "language": "EN", "condition": "EX" }))
-        .await
-        .expect("defaults");
+    let out = scan_store::set_defaults(
+        &db,
+        SELLER,
+        &batch,
+        &json!({ "language": "EN", "condition": "SP" }),
+    )
+    .await
+    .expect("defaults");
     assert_eq!(out["items"], json!([]), "a defaults change answers no rows");
     assert_eq!(
         row_states(&pool, &batch).await,
@@ -113,8 +144,16 @@ async fn changing_defaults_leaves_existing_rows_alone() {
         .await
         .expect("add");
     let item = &added["items"][0];
-    assert_eq!(item["language"], json!("EN"), "the next card takes the new default");
-    assert_eq!(item["condition"], json!("EX"), "the next card takes the new default");
+    assert_eq!(
+        item["language"],
+        json!("EN"),
+        "the next card takes the new default"
+    );
+    assert_eq!(
+        item["condition"],
+        json!("SP"),
+        "the next card takes the new default"
+    );
 }
 
 #[tokio::test]
@@ -132,11 +171,17 @@ async fn bulk_patch_changes_only_named_rows_and_keys() {
     let named: Vec<String> = ids.iter().take(4).cloned().collect();
     let edits: Vec<Value> = named
         .iter()
-        .map(|id| json!({ "itemId": id, "patch": { "condition": "EX", "language": "IT" } }))
+        .map(|id| json!({ "itemId": id, "patch": { "condition": "SP", "language": "IT" } }))
         .collect();
 
-    let out = scan_store::bulk_patch_items(&db, SELLER, &batch, &json!(edits)).await.expect("bulk");
-    assert_eq!(out["items"].as_array().map(Vec::len), Some(4), "only the named rows are answered");
+    let out = scan_store::bulk_patch_items(&db, SELLER, &batch, &json!(edits))
+        .await
+        .expect("bulk");
+    assert_eq!(
+        out["items"].as_array().map(Vec::len),
+        Some(4),
+        "only the named rows are answered"
+    );
 
     let after = row_seqs(&pool, &batch).await;
     let moved: Vec<i64> = after
@@ -145,19 +190,40 @@ async fn bulk_patch_changes_only_named_rows_and_keys() {
         .map(|(_, seq)| *seq)
         .collect();
     assert_eq!(moved.len(), 4);
-    assert!(moved.iter().all(|seq| *seq == moved[0]), "one seq for the whole write");
-    assert!(moved[0] > *before.iter().map(|(_, seq)| *seq).max().unwrap(), "the write is newer than every row before it");
+    assert!(
+        moved.iter().all(|seq| *seq == moved[0]),
+        "one seq for the whole write"
+    );
+    assert!(
+        moved[0] > before.iter().map(|(_, seq)| *seq).max().unwrap(),
+        "the write is newer than every row before it"
+    );
     for (id, seq) in &after {
         if named.contains(id) {
             continue;
         }
-        let previous = before.iter().find(|(other, _)| other == id).map(|(_, seq)| *seq);
-        assert_eq!(*seq, previous.unwrap(), "a row the bulk did not name keeps its seq");
+        let previous = before
+            .iter()
+            .find(|(other, _)| other == id)
+            .map(|(_, seq)| *seq);
+        assert_eq!(
+            *seq,
+            previous.unwrap(),
+            "a row the bulk did not name keeps its seq"
+        );
     }
 
     let states = row_states(&pool, &batch).await;
-    assert_eq!(states[..4], vec![("EX".to_string(), "IT".to_string()); 4], "the named rows took both keys");
-    assert_eq!(states[4..], vec![("NM".to_string(), "EN".to_string()); 6], "the other rows are untouched");
+    assert_eq!(
+        states[..4],
+        vec![("SP".to_string(), "IT".to_string()); 4],
+        "the named rows took both keys"
+    );
+    assert_eq!(
+        states[4..],
+        vec![("NM".to_string(), "EN".to_string()); 6],
+        "the other rows are untouched"
+    );
     let untouched: i64 = sqlx::query_scalar(
         "select count(*) from public.scan_items where batch_id = $1::uuid and foil_state = 'standard' and location = ''",
     )
@@ -182,51 +248,94 @@ async fn bulk_patch_refuses_all_when_one_row_is_invalid() {
     let before = row_seqs(&pool, &batch).await;
 
     let edits = json!([
-        { "itemId": ids[0], "patch": { "condition": "EX" } },
+        { "itemId": ids[0], "patch": { "condition": "SP" } },
         { "itemId": ids[1], "patch": { "condition": "XX" } },
-        { "itemId": ids[2], "patch": { "condition": "EX" } },
+        { "itemId": ids[2], "patch": { "condition": "SP" } },
     ]);
-    let refused = scan_store::bulk_patch_items(&db, SELLER, &batch, &edits).await.unwrap_err();
-    assert_eq!((refused.status, refused.code.as_deref()), (409, Some("bulk_invalid")));
-    let problems = refused.problems.as_ref().and_then(Value::as_array).expect("problems");
+    let refused = scan_store::bulk_patch_items(&db, SELLER, &batch, &edits)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (refused.status, refused.code.as_deref()),
+        (409, Some("bulk_invalid"))
+    );
+    let problems = refused
+        .problems
+        .as_ref()
+        .and_then(Value::as_array)
+        .expect("problems");
     assert_eq!(problems.len(), 1);
     assert_eq!(problems[0]["itemId"], json!(ids[1]));
-    assert_eq!(row_states(&pool, &batch).await, vec![("NM".to_string(), "EN".to_string()); 4], "nothing is written");
+    assert_eq!(
+        row_states(&pool, &batch).await,
+        vec![("NM".to_string(), "EN".to_string()); 4],
+        "nothing is written"
+    );
     assert_eq!(row_seqs(&pool, &batch).await, before, "no seq is taken");
 
     // A bulk edit never changes which card a row is.
     let card = json!([
-        { "itemId": ids[0], "patch": { "condition": "EX" } },
+        { "itemId": ids[0], "patch": { "condition": "SP" } },
         { "itemId": ids[1], "patch": { "cardId": "220962" } },
     ]);
-    let refused = scan_store::bulk_patch_items(&db, SELLER, &batch, &card).await.unwrap_err();
+    let refused = scan_store::bulk_patch_items(&db, SELLER, &batch, &card)
+        .await
+        .unwrap_err();
     assert_eq!(refused.code.as_deref(), Some("bulk_invalid"));
-    assert_eq!(row_states(&pool, &batch).await, vec![("NM".to_string(), "EN".to_string()); 4]);
+    assert_eq!(
+        row_states(&pool, &batch).await,
+        vec![("NM".to_string(), "EN".to_string()); 4]
+    );
 
     // An id that is not a uuid names the row it belongs to, instead of failing
     // the whole request on the ::uuid cast.
     let malformed = json!([
-        { "itemId": ids[0], "patch": { "condition": "EX" } },
-        { "itemId": "not-a-uuid", "patch": { "condition": "EX" } },
+        { "itemId": ids[0], "patch": { "condition": "SP" } },
+        { "itemId": "not-a-uuid", "patch": { "condition": "SP" } },
     ]);
-    let refused = scan_store::bulk_patch_items(&db, SELLER, &batch, &malformed).await.unwrap_err();
-    assert_eq!((refused.status, refused.code.as_deref()), (409, Some("bulk_invalid")));
-    let problems = refused.problems.as_ref().and_then(Value::as_array).expect("problems");
+    let refused = scan_store::bulk_patch_items(&db, SELLER, &batch, &malformed)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (refused.status, refused.code.as_deref()),
+        (409, Some("bulk_invalid"))
+    );
+    let problems = refused
+        .problems
+        .as_ref()
+        .and_then(Value::as_array)
+        .expect("problems");
     assert_eq!(problems.len(), 1);
     assert_eq!(problems[0]["itemId"], json!("not-a-uuid"));
     assert_eq!(problems[0]["reason"], json!("not_in_batch"));
-    assert_eq!(row_states(&pool, &batch).await, vec![("NM".to_string(), "EN".to_string()); 4]);
+    assert_eq!(
+        row_states(&pool, &batch).await,
+        vec![("NM".to_string(), "EN".to_string()); 4]
+    );
 
     // The same refusal answers a list with nothing in it and a row named twice.
-    let empty = scan_store::bulk_patch_items(&db, SELLER, &batch, &json!([])).await.unwrap_err();
-    assert_eq!((empty.status, empty.code.as_deref()), (400, Some("bulk_invalid")));
+    let empty = scan_store::bulk_patch_items(&db, SELLER, &batch, &json!([]))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (empty.status, empty.code.as_deref()),
+        (400, Some("bulk_invalid"))
+    );
     let twice = json!([
-        { "itemId": ids[0], "patch": { "condition": "EX" } },
-        { "itemId": ids[0], "patch": { "condition": "EX" } },
+        { "itemId": ids[0], "patch": { "condition": "SP" } },
+        { "itemId": ids[0], "patch": { "condition": "SP" } },
     ]);
-    let refused = scan_store::bulk_patch_items(&db, SELLER, &batch, &twice).await.unwrap_err();
-    assert_eq!((refused.status, refused.code.as_deref()), (400, Some("bulk_invalid")));
-    assert_eq!(row_states(&pool, &batch).await, vec![("NM".to_string(), "EN".to_string()); 4]);
+    let refused = scan_store::bulk_patch_items(&db, SELLER, &batch, &twice)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (refused.status, refused.code.as_deref()),
+        (400, Some("bulk_invalid"))
+    );
+    assert_eq!(
+        row_states(&pool, &batch).await,
+        vec![("NM".to_string(), "EN".to_string()); 4]
+    );
 }
 
 #[tokio::test]
@@ -244,24 +353,47 @@ async fn bulk_patch_refuses_rows_of_another_batch_or_closed_batch() {
     let foreign = row_ids(&pool, &other).await.remove(0);
 
     let edits = json!([
-        { "itemId": ids[0], "patch": { "condition": "EX" } },
-        { "itemId": foreign, "patch": { "condition": "EX" } },
+        { "itemId": ids[0], "patch": { "condition": "SP" } },
+        { "itemId": foreign, "patch": { "condition": "SP" } },
     ]);
-    let refused = scan_store::bulk_patch_items(&db, SELLER, &batch, &edits).await.unwrap_err();
-    assert_eq!((refused.status, refused.code.as_deref()), (409, Some("bulk_invalid")));
-    let problems = refused.problems.as_ref().and_then(Value::as_array).expect("problems");
+    let refused = scan_store::bulk_patch_items(&db, SELLER, &batch, &edits)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (refused.status, refused.code.as_deref()),
+        (409, Some("bulk_invalid"))
+    );
+    let problems = refused
+        .problems
+        .as_ref()
+        .and_then(Value::as_array)
+        .expect("problems");
     assert_eq!(problems.len(), 1);
     assert_eq!(problems[0]["itemId"], json!(foreign));
-    assert_eq!(row_states(&pool, &batch).await, vec![("NM".to_string(), "EN".to_string()); 2]);
-    assert_eq!(row_states(&pool, &other).await, vec![("NM".to_string(), "EN".to_string())]);
+    assert_eq!(
+        row_states(&pool, &batch).await,
+        vec![("NM".to_string(), "EN".to_string()); 2]
+    );
+    assert_eq!(
+        row_states(&pool, &other).await,
+        vec![("NM".to_string(), "EN".to_string())]
+    );
 
     sqlx::query("update public.scan_batches set status = 'submitted' where id = $1::uuid")
         .bind(&batch)
         .execute(&pool)
         .await
         .expect("close");
-    let closed = json!([{ "itemId": ids[0], "patch": { "condition": "EX" } }]);
-    let refused = scan_store::bulk_patch_items(&db, SELLER, &batch, &closed).await.unwrap_err();
-    assert_eq!((refused.status, refused.code.as_deref()), (409, Some("batch_closed")));
-    assert_eq!(row_states(&pool, &batch).await, vec![("NM".to_string(), "EN".to_string()); 2]);
+    let closed = json!([{ "itemId": ids[0], "patch": { "condition": "SP" } }]);
+    let refused = scan_store::bulk_patch_items(&db, SELLER, &batch, &closed)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (refused.status, refused.code.as_deref()),
+        (409, Some("batch_closed"))
+    );
+    assert_eq!(
+        row_states(&pool, &batch).await,
+        vec![("NM".to_string(), "EN".to_string()); 2]
+    );
 }

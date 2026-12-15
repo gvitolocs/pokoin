@@ -61,8 +61,10 @@ impl ScanOwnership for FailsOnSecondRow {
         let item_id = args.row.get("id").cloned().unwrap_or(Value::Null);
         Box::pin(async move {
             if call == 2 {
-                return Err(ApiError::new(503, "Collection ownership write is unavailable.")
-                    .with_code("ownership_write_failed"));
+                return Err(
+                    ApiError::new(503, "Collection ownership write is unavailable.")
+                        .with_code("ownership_write_failed"),
+                );
             }
             Ok(json!({ "docId": item_id, "quantity": 1 }))
         })
@@ -125,7 +127,11 @@ async fn a_failed_ownership_write_leaves_no_listing_and_the_batch_open() {
         eprintln!("skipped: POKOIN_TEST_DATABASE_URL is not set");
         return;
     };
-    let pool = PgPoolOptions::new().max_connections(4).connect(&url).await.expect("connect");
+    let pool = PgPoolOptions::new()
+        .max_connections(4)
+        .connect(&url)
+        .await
+        .expect("connect");
     sqlx::raw_sql(
         "drop table if exists public.seller_pricing_group_members, public.seller_pricing_groups,
            public.marketplace_user_listings, public.scan_items, public.scan_sessions, public.scan_batches cascade",
@@ -133,32 +139,56 @@ async fn a_failed_ownership_write_leaves_no_listing_and_the_batch_open() {
     .execute(&pool)
     .await
     .expect("drop");
-    sqlx::raw_sql(SCAN_SCHEMA).execute(&pool).await.expect("scan schema");
-    sqlx::raw_sql(LISTINGS).execute(&pool).await.expect("listings");
+    sqlx::raw_sql(SCAN_SCHEMA)
+        .execute(&pool)
+        .await
+        .expect("scan schema");
+    sqlx::raw_sql(LISTINGS)
+        .execute(&pool)
+        .await
+        .expect("listings");
     let db = DbPools::lazy(pool.clone(), pool.clone());
     let targets = json!({"pokoin": true, "cardtrader": false});
     let batch = batch_with_rows(&pool).await;
 
-    let refused = scan_store::submit_batch(&db, &FailsOnSecondRow::default(), SELLER, &batch, "k1", "Seller", "list", &targets)
-        .await
-        .unwrap_err();
-    assert_eq!((refused.status, refused.code.as_deref()), (503, Some("ownership_write_failed")));
-    assert!(listing_rows(&pool).await.is_empty(), "the failed submit wrote nothing");
-    let row_states: Vec<String> = sqlx::query("select status from public.scan_items where batch_id = $1::uuid")
-        .bind(&batch)
-        .fetch_all(&pool)
-        .await
-        .unwrap()
-        .iter()
-        .map(|row| row.get(0))
-        .collect();
+    let refused = scan_store::submit_batch(
+        &db,
+        &FailsOnSecondRow::default(),
+        SELLER,
+        &batch,
+        "k1",
+        "Seller",
+        "list",
+        &targets,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        (refused.status, refused.code.as_deref()),
+        (503, Some("ownership_write_failed"))
+    );
+    assert!(
+        listing_rows(&pool).await.is_empty(),
+        "the failed submit wrote nothing"
+    );
+    let row_states: Vec<String> =
+        sqlx::query("select status from public.scan_items where batch_id = $1::uuid")
+            .bind(&batch)
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| row.get(0))
+            .collect();
     assert_eq!(row_states, vec!["active".to_string(), "active".to_string()]);
     assert_eq!(batch_status(&pool, &batch).await, "open");
 
     // The same batch, same rows, with a writer that answers.
-    let out = scan_store::submit_batch(&db, &Owned, SELLER, &batch, "k2", "Seller", "list", &targets)
-        .await
-        .expect("retry");
+    let out = scan_store::submit_batch(
+        &db, &Owned, SELLER, &batch, "k2", "Seller", "list", &targets,
+    )
+    .await
+    .expect("retry");
     assert_eq!(out["result"]["listings"], json!(2));
     assert_eq!(out["result"]["ownership"], json!(2));
     assert_eq!(

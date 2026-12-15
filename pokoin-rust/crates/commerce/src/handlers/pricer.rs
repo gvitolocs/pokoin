@@ -106,7 +106,15 @@ async fn pokoin_sales(state: &DomainState) -> SoldFeed {
 /// row's own facet key first, else the bare card id (as the web's
 /// `compFor`). A row with no numeric card id has none. `zero_only` prices from
 /// the CardTrader Zero offers only (`pricing::zero_only`).
-pub async fn comps_for(state: &DomainState, uid: &str, rows: &[Value], zero_only: bool) -> Result<HashMap<String, Value>, ApiError> {
+///
+/// The error is boxed because an unboxed `ApiError` makes this signature result
+/// large enough for clippy's `result_large_err`; every call site unboxes it.
+pub async fn comps_for(
+    state: &DomainState,
+    uid: &str,
+    rows: &[Value],
+    zero_only: bool,
+) -> Result<HashMap<String, Value>, Box<ApiError>> {
     let pools = external_pools(state);
     let channel = seller_channel(state, uid).await;
     let sales = pokoin_sales(state).await;
@@ -132,7 +140,7 @@ pub async fn comps_for(state: &DomainState, uid: &str, rows: &[Value], zero_only
                 price_check::ReadOpts { zero_only },
             )
             .await
-            .map_err(from_external)?;
+            .map_err(|error| from_external(*error))?;
             if let (Some(channel), Some(map)) = (channel, prices.as_object_mut()) {
                 for comp in map.values_mut() {
                     price_check::renet(comp, channel);
@@ -160,7 +168,9 @@ pub async fn comps_for(state: &DomainState, uid: &str, rows: &[Value], zero_only
 /// listing is still in it (a manual price that took it out meanwhile wins:
 /// PO2 ManualPriceKept); such a listing is counted in `left`.
 pub async fn run_plan(state: &DomainState, uid: &str, rows: &[Value], strategy: &Value, apply: bool, group: Option<&str>) -> Result<Value, ApiError> {
-    let comps = comps_for(state, uid, rows, pricing::zero_only(strategy)).await?;
+    let comps = comps_for(state, uid, rows, pricing::zero_only(strategy))
+        .await
+        .map_err(|error| *error)?;
     let mut plan = Vec::new();
     let mut explain = json!({});
     let (mut no_comp, mut unchanged, mut scoped) = (0, 0, 0);
