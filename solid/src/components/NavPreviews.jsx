@@ -9,9 +9,14 @@ import {
   peekPortfolioHistory,
   subscribePortfolioHistory,
 } from '@market/portfolio-history-cache.js';
-import { sparkline } from '@market/portfolio-sparkline.js';
-import { previewHistoryMonth } from '@market/portfolio-history.js';
-import { DASHBOARD_SCAN } from '@market/punchouts.js';
+import { sparklineGeometry, sparklineIndexAt } from '@market/portfolio-sparkline.js';
+import {
+  formatDayLabel,
+  formatHistoryDelta,
+  historyWindowChange,
+  previewHistoryMonth,
+} from '@market/portfolio-history.js';
+import { DASHBOARD_HOME, DASHBOARD_SCAN } from '@market/punchouts.js';
 import { formatAssetsValue } from '@market/seller-currency.js';
 import BuySellIcon from './buysell/BuySellIcon.jsx';
 import { GameIcon } from './SearchToggles.jsx';
@@ -124,27 +129,105 @@ export function DashboardPreview() {
     },
   );
 
-  const points = () => {
-    const recent = previewHistoryMonth(days());
-    return recent.length >= 2 ? sparkline(recent) : '';
+  const [hoverIdx, setHoverIdx] = createSignal(-1);
+  const recent = () => previewHistoryMonth(days());
+  const geo = () => sparklineGeometry(recent());
+  const change = () => (recent().length >= 2 ? historyWindowChange(recent(), '1M') : null);
+  const deltaTone = () => {
+    const c = change();
+    if (!c || c.delta === 0) return 'flat';
+    return c.delta > 0 ? 'up' : 'down';
+  };
+  const activePoint = () => {
+    const g = geo();
+    const idx = hoverIdx();
+    if (!g || idx < 0 || idx >= g.coords.length) return null;
+    return g.coords[idx];
   };
   const last = () => (days().length ? days()[days().length - 1].totalPkn : 0);
+  const shownValue = () => (activePoint() ? activePoint().value : last());
+  const onScrub = (event) => {
+    const g = geo();
+    if (!g) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (!(rect.width > 0)) return;
+    const ratio = (event.clientX - rect.left) / rect.width;
+    setHoverIdx(sparklineIndexAt(g.coords.length, ratio));
+  };
 
   return (
     <div class="nav-preview nav-preview-dash" role="region" aria-label="Dashboard">
-      <div>
-        <strong>Assets</strong>
+      <a
+        class="nav-preview-assets"
+        href={DASHBOARD_HOME}
+        aria-label="Open Assets dashboard"
+        onMouseLeave={() => setHoverIdx(-1)}
+      >
+        <span class="nav-preview-assets-head">
+          <strong>Assets</strong>
+          <span class="nav-preview-assets-cue">
+            {activePoint()?.date ? formatDayLabel(activePoint().date) : '30d · Open ↗'}
+          </span>
+        </span>
         <Show when={pending()}><p>Loading your collection…</p></Show>
-        <Show when={!pending() && !points()}>
+        <Show when={!pending() && !geo()}>
           <p>{signedIn() ? 'Scan cards to start the graph.' : 'Sign in to see your collection.'}</p>
         </Show>
-        <Show when={days().length}><p class="nav-preview-total">{formatAssetsValue(last(), sellerCurrency())}</p></Show>
-        <Show when={points()}>
-          <svg viewBox="0 0 260 88" width="260" height="88" aria-hidden="true">
-            <polyline points={points()} fill="none" stroke="#ffd33d" stroke-width="2.5" />
-          </svg>
+        <Show when={days().length}>
+          <span class="nav-preview-metrics">
+            <span class="nav-preview-total">{formatAssetsValue(shownValue(), sellerCurrency())}</span>
+            <Show when={change() && !activePoint()}>
+              <span class={`nav-preview-delta is-${deltaTone()}`}>
+                {formatHistoryDelta(change(), sellerCurrency())}
+              </span>
+            </Show>
+          </span>
         </Show>
-      </div>
+        <Show when={geo()}>
+          {(g) => {
+            const dot = () => activePoint() || g().last;
+            return (
+              <>
+                <svg
+                  class="nav-preview-chart"
+                  viewBox={`0 0 ${g().width} ${g().height}`}
+                  width={g().width}
+                  height={g().height}
+                  aria-hidden="true"
+                  onMouseMove={onScrub}
+                  onMouseLeave={() => setHoverIdx(-1)}
+                >
+                  <defs>
+                    <linearGradient id="nav-assets-fill" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stop-color="#ffd33d" stop-opacity="0.28" />
+                      <stop offset="100%" stop-color="#ffd33d" stop-opacity="0.01" />
+                    </linearGradient>
+                  </defs>
+                  <line x1="0" y1={g().topY} x2={g().width} y2={g().topY} class="nav-chart-grid" />
+                  <line x1="0" y1={g().midY} x2={g().width} y2={g().midY} class="nav-chart-grid" />
+                  <line x1="0" y1={g().baseY} x2={g().width} y2={g().baseY} class="nav-chart-grid" />
+                  <path d={g().areaPath} fill="url(#nav-assets-fill)" />
+                  <path d={g().linePath} fill="none" stroke="#ffd33d" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+                  <Show when={activePoint()}>
+                    {(pt) => (
+                      <line x1={pt().x} y1={g().topY} x2={pt().x} y2={g().baseY} class="nav-chart-cross" />
+                    )}
+                  </Show>
+                  <circle cx={dot().x} cy={dot().y} r="6" fill="#ffd33d" fill-opacity="0.22" />
+                  <circle cx={dot().x} cy={dot().y} r="3.2" fill="#ffd33d" stroke="#15121d" stroke-width="1.4" />
+                </svg>
+                <span class="nav-preview-range">
+                  <span>{formatDayLabel(g().first.date)}</span>
+                  <span class="nav-preview-minmax">
+                    L {formatAssetsValue(g().min, sellerCurrency())} · H {formatAssetsValue(g().max, sellerCurrency())}
+                  </span>
+                  <span>{formatDayLabel(g().last.date)}</span>
+                </span>
+              </>
+            );
+          }}
+        </Show>
+      </a>
       <div class="nav-preview-actions">
         <a class="nav-scan tile-cta" href={DASHBOARD_SCAN} aria-label="Scan cards">
           <svg viewBox="0 0 72 100" width="72" height="100" aria-hidden="true">
