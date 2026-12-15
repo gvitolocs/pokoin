@@ -331,6 +331,19 @@ export default function StrategyEditor(props) {
             )}
           </For>
         </div>
+        <Show when={editor.draft().source === 'cardtrader' && editor.draft().basis === 'offers'}>
+          <label class="ps-field ps-check">
+            <input
+              type="checkbox"
+              checked={editor.draft().zeroOnly === true}
+              onChange={(event) => editor.edit({ zeroOnly: event.target.checked })}
+            />
+            <span>Only CardTrader Zero sellers</span>
+          </label>
+          <p class="pricer-hint">
+            Ignores offers from sellers who do not ship through CardTrader Zero. No Zero offer means no price.
+          </p>
+        </Show>
         <Show when={editor.basisHint()}>
           <p class="pricer-hint">{editor.basisHint()}</p>
         </Show>

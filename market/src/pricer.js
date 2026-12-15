@@ -16,6 +16,11 @@
  *                 Cardmarket 'trend' | 'low' | 'avg1' | 'avg7' | 'avg30'
  *                 (its daily price guide); TCGplayer 'market' | 'low' | 'mid'
  *                 (USD at the day's ECB rate)
+ *   zeroOnly      CardTrader + 'offers' only: the cheapest current offer among
+ *                 the sellers that ship through CardTrader Zero (the comp's
+ *                 `ctMatchZero`, server: `pricing::zero_only`). No Zero offer
+ *                 means no price — never an ordinary offer instead. Any other
+ *                 rule stores and reads it as false
  *   match         { condition, language, finish, firstEdition }: one toggle
  *                 each, all on = "All exact" (saved 'matched' before
  *                 2026-11-05), all off = any copy (saved 'cheapest'). Only
@@ -258,6 +263,7 @@ export const DEFAULT_STRATEGY = {
   name: '',
   source: 'cardtrader',
   basis: 'offers',
+  zeroOnly: false,
   match: { ...MATCH_EXACT },
   feeExclusive: true,
   action: 'match',
@@ -289,11 +295,15 @@ export function normalizeStrategy(input = {}) {
   const raw = input || {};
   const source = pick(String(raw.source || '').toLowerCase(), PRICER_SOURCES, 'cardtrader');
   const bases = pricerBases(source);
+  const basis = pick(String(raw.basis || '').toLowerCase(), bases, bases[0].id);
   return {
     id: String(raw.id || ''),
     name: String(raw.name || '').trim().slice(0, 80),
     source,
-    basis: pick(String(raw.basis || '').toLowerCase(), bases, bases[0].id),
+    basis,
+    // The setting exists on a CardTrader 'offers' strategy: anywhere else a
+    // stored true reads as false (server: `pricing::sanitize_strategy`).
+    zeroOnly: source === 'cardtrader' && basis === 'offers' && raw.zeroOnly === true,
     match: matchOf(raw),
     feeExclusive: raw.feeExclusive !== false,
     action: pick(String(raw.action || '').toLowerCase(), PRICER_ACTIONS, 'match'),
@@ -326,10 +336,20 @@ function positive(value) {
 }
 
 /**
+ * Does this strategy price only from CardTrader Zero sellers? (server:
+ * `pricing::zero_only`). Normalisation already dropped the flag for every
+ * other source and basis, so the field alone is the answer.
+ */
+export function strategyZeroOnly(input) {
+  return normalizeStrategy(input).zeroOnly === true;
+}
+
+/**
  * The market number a strategy starts from, in PKN, or null (server:
  * `pricing::strategy_comp`). CardTrader numbers are fee-exclusive unless the
  * strategy asks for the ask itself (`…GrossPkn`; an older answer only has
- * the net, which is then used either way). Pokoin offers: the cheapest
+ * the net, which is then used either way). A `zeroOnly` strategy reads the
+ * comp's `ctMatchZero` map and nothing else. Pokoin offers: the cheapest
  * Pokoin ask, else CardTrader's sold median. Every other number is the
  * comp's `sources[source][basis]` entry under the key of the toggles the
  * source honours; an answer from before `sources` only has CardTrader's sold
@@ -351,6 +371,11 @@ export function strategyComp(comp, input) {
   if (source === 'cardtrader' && basis === 'sold') return fromSources() ?? (comp.sources ? null : sold());
   if (source !== 'cardtrader') return fromSources() ?? null;
   const key = matchKey(strategy.match);
+  // Zero sellers only: no `ctMatchZero` entry, no price — never the general offer.
+  if (strategy.zeroOnly) {
+    const zero = comp.ctMatchZero && typeof comp.ctMatchZero === 'object' ? comp.ctMatchZero[key] : null;
+    return zero ? choose(zero.pkn, zero.grossPkn) : null;
+  }
   // The offer of the strategy's toggles; no entry: no such offer.
   if (comp.ctMatch && typeof comp.ctMatch === 'object') {
     const entry = comp.ctMatch[key];

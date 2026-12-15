@@ -318,6 +318,17 @@ export function queueRows(rows) {
   return orderedRows(rows).filter((row) => row.status === 'active' || row.status === 'submitted');
 }
 
+/**
+ * What the desk renders: the queue newest first, so the card just scanned is at
+ * the top. Display only — `orderedRows` / `queueRows` stay the storage, slot and
+ * submit order. A copy with a fractional position stays next to its original.
+ * A repeat never moves to the top: merging raises the head row's quantity and
+ * the head keeps the place its `position` gave it.
+ */
+export function newestFirst(rows) {
+  return queueRows(rows).reverse();
+}
+
 export function stackKey(row = {}) {
   return [
     String(row.cardId ?? row.card_id ?? ''),
@@ -378,6 +389,35 @@ export function batchCounts(rows, { intent = 'list', priced = false } = {}) {
   }
   counts.ready = counts.rows > 0 && counts.blocked === 0;
   return counts;
+}
+
+/**
+ * What the batch is worth, in PKN. One row carries one price for every target,
+ * so the total is the value of the physical cards: Pokoin and CardTrader both on
+ * never doubles it. Merged children are not counted, their quantity lives in the
+ * head row. Summed in integer hundredths and divided once, so a long queue does
+ * not drift; a missing or null price is unknown, never zero.
+ */
+export function batchValue(rows) {
+  let hundredths = 0;
+  let pricedCards = 0;
+  let unpricedCards = 0;
+  let unpricedRows = 0;
+  let cards = 0;
+  for (const row of queueRows(rows)) {
+    if (row.status !== 'active') continue;
+    const quantity = Number(row.quantity) || 0;
+    cards += quantity;
+    const price = Number(row.pricePkn);
+    if (row.pricePkn == null || !Number.isFinite(price) || price <= 0) {
+      unpricedCards += quantity;
+      unpricedRows += 1;
+      continue;
+    }
+    hundredths += Math.round(price * 100) * quantity;
+    pricedCards += quantity;
+  }
+  return { totalPkn: hundredths / 100, pricedCards, unpricedCards, unpricedRows, cards };
 }
 
 /** Validate an editable queue-row quantity without silently rounding/clamping it. */
