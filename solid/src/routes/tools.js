@@ -42,6 +42,7 @@ export default [
   { path: '/dashboard/scan', component: ScanDesk },
   { path: '/inventory/scan', component: ScanDesk },
   { path: '/inventory/sync-review', component: SyncReview },
+  { path: '/sync/review', component: SyncReview },
   { path: '/forum', component: Forum },
   { path: '/forum/category/:categoryId', component: Forum },
   { path: '/forum/topic/:topicId', component: Forum },
