@@ -30,6 +30,7 @@ pub mod illus;
 pub mod nightly;
 pub mod notes;
 pub mod report;
+pub mod upstream;
 pub mod worklist;
 
 use std::collections::HashMap;
@@ -99,6 +100,34 @@ pub async fn run(command: &Command) -> Result<i32, String> {
             };
             nightly::run(&options).await
         }
+        // Read-only: no `Db`, no writer URL, no `--apply`. The child processes it
+        // starts are `ssh` for the CardTrader bridge and `docker exec psql` for the
+        // comparison, and the only file it writes is its own state.
+        Command::Upstream {
+            json,
+            state,
+            write_state,
+            from_file,
+            db_snapshot,
+            bridge_host,
+            bridge_script,
+            db_container,
+            repo,
+            pokemon_only,
+            recent_days,
+        } => upstream::run(&upstream::Options {
+            json: *json,
+            state: state.clone(),
+            write_state: *write_state,
+            from_file: from_file.clone(),
+            db_snapshot: db_snapshot.clone(),
+            bridge_host: bridge_host.clone(),
+            bridge_script: bridge_script.clone(),
+            db_container: db_container.clone(),
+            repo: repo.clone(),
+            pokemon_only: *pokemon_only,
+            recent_days: *recent_days,
+        }),
     }
 }
 

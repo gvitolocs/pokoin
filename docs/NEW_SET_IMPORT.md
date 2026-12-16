@@ -433,6 +433,7 @@ it cannot explain is what that table exists to prevent.
 | Layout work list | `pokoin-newset worklist layout --out FILE [--set NAME]… [--limit N]` | `read-only` |
 | Layout | `scripts/artwork-layout.py --ct-id-file FILE [--apply]` | `dry run`; `--apply` = `WRITES PRODUCTION` |
 | Report | `pokoin-newset report [--set NAME]… [--since YYYY-MM-DD] [--json]` | `read-only` |
+| Upstream check | `pokoin-newset upstream [--json] [--state FILE] [--write-state] [--from-file FILE] [--db-snapshot FILE] [--bridge-host HOST] [--bridge-script PATH] [--db-container NAME] [--repo DIR] [--pokemon-only] [--recent-days N]` | `read-only`; `--write-state` files its own state |
 
 `--set` repeats and filters by the catalog set name; `--limit` cuts the printed
 list after ordering (0 is no cut). The work lists are ordered newest import
@@ -562,6 +563,34 @@ window is the sets imported in the last 60 days; an explicit `--set` reports tha
 set however old its last import was. Exit 1 comes from one number, `unnoted`: a
 single with neither an artist nor an artist note means the pipeline stopped
 without saying why.
+
+### Upstream check
+
+`pokoin-newset upstream` answers the question the eight steps above cannot: which
+CardTrader expansions Pokoin does not hold yet. It asks CardTrader for `/games`
+and `/expansions` through the fetch bridge on Oracle
+(`scripts/cardtrader-fetch-bridge.py`, `--bridge-host`), so the reader token never
+leaves that host, and it asks the writer which `expansion_id` each tracked game's
+raw table already knows through `docker exec … psql` in `--db-container` — the
+deliberate exception to section 8's writer-URL rule: this command carries no
+connection string and can write no database. It compares the sixteen family A+B
+games (family C is Cardmarket-sourced); `--pokemon-only` checks game 5 alone.
+
+What counts as *news* is the state file's job (`--state`, written atomically only
+with `--write-state`): an id the previous run had never seen is `new_since_last_check`.
+On the first run there is nothing to compare with, so it reports `recent_missing`
+instead — the missing ids within 150 of the highest id CardTrader has handed out.
+Without that window a first run announces fifty twenty-year-old promo sets with no
+blueprints as newly released. Pokémon gets two reads the others do not have: the
+expansions imported in the last `--recent-days` (14) that never reached
+`pokoin_pokemon_expansions`, and whether a symbol file exists in
+`market/public/expansion-symbols`; together they are `needs_integration`.
+
+`--json` prints the whole report, `--from-file` and `--db-snapshot` replace the two
+live reads with saved JSON, and exit 1 means only that *every* tracked game failed to
+answer — one dead satellite is an `error` field on its row, never a silent all-clear.
+`scripts/poko-expansions-watch.py` runs it and hands the report to Lucina; its
+message carries the check's facts and no recommendation.
 
 ### Recorded run — Delta Reign, 2026-12-05
 
