@@ -753,7 +753,7 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 .scan-toolbar .grid-zoom-range {
   width: 3.6rem;
 }
-@media (max-width: 1200px) {
+@media (max-width: 1480px) {
   .scan-toolbar { gap: 0.32rem; }
   .scan-toolbar .grid-zoom-label,
   .scan-toolbar .inventory-targets-label { display: none; }
@@ -844,6 +844,49 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 .scan-row-head > [role="columnheader"] {
   justify-content: center;
   text-align: center;
+  gap: 0.25rem;
+}
+.scan-head-check {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  accent-color: var(--yellow);
+  cursor: pointer;
+  flex: none;
+}
+.scan-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.22rem;
+  min-width: 0;
+  padding: 0.14rem 0.28rem;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+.scan-sort-btn.is-left {
+  justify-content: flex-start;
+}
+.scan-sort-btn:hover {
+  color: #fff;
+  background: rgb(255 255 255 / 0.08);
+}
+.scan-sort-btn.is-sorted {
+  color: #ffe37a;
+  background: rgb(255 211 61 / 0.12);
+}
+.scan-sort-arrow {
+  font-size: 0.58rem;
+  line-height: 1;
+  opacity: 0.95;
 }
 
 .scan-row.focused { background: #1d1a10; box-shadow: inset 3px 0 0 var(--yellow); }
@@ -2495,6 +2538,43 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 }
 .scan-view-tools .scan-view-seg {
   margin-right: 0;
+}
+.scan-sort-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.08rem 0.28rem 0.08rem 0.42rem;
+  border: 1px solid var(--g5);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.scan-sort-icon {
+  font-size: 0.78rem;
+  line-height: 1;
+  color: var(--yellow);
+}
+.scan-sort-select select {
+  background: transparent;
+  color: #fff;
+  border: 0;
+  padding: 0.16rem 0.1rem;
+  max-width: 6.4rem;
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+  outline: none;
+}
+.scan-sort-select select option {
+  background: #14131a;
+  color: #fff;
+}
+.scan-sort-select:focus-within {
+  border-color: var(--yellow);
 }
 .c-card-head {
   display: inline-flex;
