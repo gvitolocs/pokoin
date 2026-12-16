@@ -268,7 +268,9 @@ fn blueprint_table_for_game(game: &str) -> Option<String> {
     let slug = game.trim().to_ascii_lowercase().replace('-', "_");
     if slug.is_empty()
         || slug == "pokemon"
-        || !slug.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        || !slug
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
     {
         return None;
     }
@@ -349,7 +351,8 @@ pub async fn read_expansions_from_set_counts_for_game(
     "
         .to_string(),
     };
-    let rows = super::sql_json::rows_json(pool, &sql, &[super::sql_json::SqlBind::Int(cap)]).await?;
+    let rows =
+        super::sql_json::rows_json(pool, &sql, &[super::sql_json::SqlBind::Int(cap)]).await?;
     Ok(rows
         .iter()
         .map(|row| expansion_from_set_count(row, ""))
@@ -487,7 +490,11 @@ pub async fn read_newest_english_cards(
         .map(|rows| {
             super::hero_expansions::select_latest_major(&rows, true, 4)
                 .into_iter()
-                .map(|row| js::string_or_empty(js::get(&row, "name")).trim().to_string())
+                .map(|row| {
+                    js::string_or_empty(js::get(&row, "name"))
+                        .trim()
+                        .to_string()
+                })
                 .filter(|name| !name.is_empty())
                 .collect()
         })
@@ -581,10 +588,16 @@ pub fn split_neighbor_rows(rows: &[Value], radius: i64) -> (Vec<Value>, Vec<Valu
         }
     }
     next.sort_by(|a, b| {
-        pokoin_sort::cmp_f64(js::number(js::get(a, "dist_next")), js::number(js::get(b, "dist_next")))
+        pokoin_sort::cmp_f64(
+            js::number(js::get(a, "dist_next")),
+            js::number(js::get(b, "dist_next")),
+        )
     });
     prev.sort_by(|a, b| {
-        pokoin_sort::cmp_f64(js::number(js::get(a, "dist_prev")), js::number(js::get(b, "dist_prev")))
+        pokoin_sort::cmp_f64(
+            js::number(js::get(a, "dist_prev")),
+            js::number(js::get(b, "dist_prev")),
+        )
     });
     (prev, next)
 }

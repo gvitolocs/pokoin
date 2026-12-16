@@ -11,7 +11,9 @@ use pokoin_api_common::RouteState;
 use serde_json::{json, Value};
 
 use super::support;
-use crate::shared::{card_versions, expansions, hero_expansions, js, page_snapshot, react_card, react_sql};
+use crate::shared::{
+    card_versions, expansions, hero_expansions, js, page_snapshot, react_card, react_sql,
+};
 
 /// `slugify(value)` of the reference handler (NFKD fold, `&` -> ` and `,
 /// 140-unit cap).
@@ -98,14 +100,21 @@ async fn handle(state: RouteState, headers: HeaderMap, uri: Uri) -> Response {
         if hero_mode {
             let hero_limit = react_card::parse_limit(q.search_param("limit"), 5, 20);
             if !live_only {
-                if let Some(page) = page_snapshot::read(&pool, page_snapshot::SET_INDEX, "all", 0, 2000, false).await {
+                if let Some(page) =
+                    page_snapshot::read(&pool, page_snapshot::SET_INDEX, "all", 0, 2000, false)
+                        .await
+                {
                     let parsed: Vec<Value> = page
                         .rows
                         .iter()
                         .filter_map(|raw| serde_json::from_str::<Value>(raw).ok())
                         .collect();
                     if hero_expansions::has_expansion_ids(&parsed) {
-                        let picked = hero_expansions::select_latest_major(&parsed, is_pokemon, hero_limit as usize);
+                        let picked = hero_expansions::select_latest_major(
+                            &parsed,
+                            is_pokemon,
+                            hero_limit as usize,
+                        );
                         return support::json_with_cache_control_c1(
                             wanted,
                             StatusCode::OK,
@@ -121,10 +130,15 @@ async fn handle(state: RouteState, headers: HeaderMap, uri: Uri) -> Response {
                 react_sql::read_expansions_from_set_counts_for_game(&pool, &game, 2000).await
             };
             let expansions = match listed {
-                Ok(rows) => hero_expansions::select_latest_major(&rows, is_pokemon, hero_limit as usize),
+                Ok(rows) => {
+                    hero_expansions::select_latest_major(&rows, is_pokemon, hero_limit as usize)
+                }
                 Err(error) => {
                     tracing::error!(route = "expansion-page", step = "hero-expansion-list", game = %game, %error, "marketplace-expansion-page failed");
-                    return support::node_error_response(&error, "Marketplace expansion page failed.");
+                    return support::node_error_response(
+                        &error,
+                        "Marketplace expansion page failed.",
+                    );
                 }
             };
             return support::json_with_cache_control_c1(
@@ -137,8 +151,22 @@ async fn handle(state: RouteState, headers: HeaderMap, uri: Uri) -> Response {
 
         let expansions_limit = react_card::parse_limit(q.search_param("limit"), 500, 2000);
         if !live_only {
-            if let Some(page) = page_snapshot::read(&pool, page_snapshot::SET_INDEX, "all", 0, expansions_limit, false).await {
-                return support::prebuilt(wanted, index_bytes(&page.rows, &game, limit), None, SET_INDEX_CACHE);
+            if let Some(page) = page_snapshot::read(
+                &pool,
+                page_snapshot::SET_INDEX,
+                "all",
+                0,
+                expansions_limit,
+                false,
+            )
+            .await
+            {
+                return support::prebuilt(
+                    wanted,
+                    index_bytes(&page.rows, &game, limit),
+                    None,
+                    SET_INDEX_CACHE,
+                );
             }
         }
         // `listExpansions`: satellite games list from their set counts, not
@@ -146,10 +174,10 @@ async fn handle(state: RouteState, headers: HeaderMap, uri: Uri) -> Response {
         let listed = if is_pokemon {
             expansions::rows_for_expansions(&pool, None, expansions_limit).await
         } else {
-            react_sql::read_expansions_from_set_counts_for_game(&pool, &game, expansions_limit).await
+            react_sql::read_expansions_from_set_counts_for_game(&pool, &game, expansions_limit)
+                .await
         };
-        let expansions = match listed
-        {
+        let expansions = match listed {
             Ok(expansions) => expansions,
             Err(error) => {
                 tracing::error!(route = "expansion-page", step = "expansion-list", game = %game, slug = %slug, %error, "marketplace-expansion-page failed");
@@ -167,7 +195,9 @@ async fn handle(state: RouteState, headers: HeaderMap, uri: Uri) -> Response {
     // One set, singles: the prebuilt desk, cut to this page by Postgres.
     if product_type == "card" && !live_only {
         if let Some(key) = page_snapshot::clean_key(&slug) {
-            if let Some(page) = page_snapshot::read(&pool, page_snapshot::SET, &key, offset, limit, false).await {
+            if let Some(page) =
+                page_snapshot::read(&pool, page_snapshot::SET, &key, offset, limit, false).await
+            {
                 if let Some(bytes) = set_bytes(&page, limit, offset) {
                     return support::prebuilt(wanted, bytes, None, SET_CACHE);
                 }
