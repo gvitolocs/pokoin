@@ -6,7 +6,9 @@ import {
   computeSellPricePkn,
   deckRowRefPkn,
   formatDecklistText,
+  nextDeckSellSort,
   normalizeDeckSections,
+  sortDeckSellRows,
   summarizeDeck,
 } from './decklist-commerce.js';
 
@@ -98,4 +100,36 @@ test('buildDeckSellRows and computeSellPricePkn pre-price matched cards and flag
   assert.equal(deckRowRefPkn({ eurPrice: 0.3 }), 60);
   assert.equal(computeSellPricePkn({ liveLowPkn: 100, refPkn: 80 }, 'market'), 80);
   assert.equal(computeSellPricePkn({ liveLowPkn: 100, refPkn: 80 }, 'plus10'), 110);
+});
+
+test('nextDeckSellSort cycles default -> opposite -> reset', () => {
+  const s1 = nextDeckSellSort({ key: '', dir: 'asc' }, 'unit');
+  assert.deepEqual(s1, { key: 'unit', dir: 'desc' });
+  const s2 = nextDeckSellSort(s1, 'unit');
+  assert.deepEqual(s2, { key: 'unit', dir: 'asc' });
+  const s3 = nextDeckSellSort(s2, 'unit');
+  assert.deepEqual(s3, { key: '', dir: 'asc' });
+
+  const c1 = nextDeckSellSort({ key: '', dir: 'asc' }, 'card');
+  assert.deepEqual(c1, { key: 'card', dir: 'asc' });
+  const c2 = nextDeckSellSort(c1, 'card');
+  assert.deepEqual(c2, { key: 'card', dir: 'desc' });
+});
+
+test('sortDeckSellRows orders by card, qty, condition, language, finish, unit, and total', () => {
+  const rows = [
+    { key: 'a', name: 'Drakloak', qty: 4, condition: 'MP', language: 'IT', foilState: 'reverse', pricePkn: 20 },
+    { key: 'b', name: 'Budew', qty: 2, condition: 'NM', language: 'EN', foilState: 'holo', pricePkn: 100 },
+    { key: 'c', name: 'Dragapult ex', qty: 3, condition: 'SP', language: 'DE', foilState: 'standard', pricePkn: 250 },
+  ];
+  assert.deepEqual(sortDeckSellRows(rows, '', 'asc').map((r) => r.key), ['a', 'b', 'c']);
+  assert.deepEqual(sortDeckSellRows(rows, 'card', 'asc').map((r) => r.key), ['b', 'c', 'a']);
+  assert.deepEqual(sortDeckSellRows(rows, 'card', 'desc').map((r) => r.key), ['a', 'c', 'b']);
+  assert.deepEqual(sortDeckSellRows(rows, 'qty', 'desc').map((r) => r.key), ['a', 'c', 'b']);
+  assert.deepEqual(sortDeckSellRows(rows, 'condition', 'asc').map((r) => r.key), ['b', 'c', 'a']);
+  assert.deepEqual(sortDeckSellRows(rows, 'language', 'asc').map((r) => r.key), ['c', 'b', 'a']);
+  assert.deepEqual(sortDeckSellRows(rows, 'finish', 'asc').map((r) => r.key), ['c', 'a', 'b']);
+  assert.deepEqual(sortDeckSellRows(rows, 'unit', 'desc').map((r) => r.key), ['c', 'b', 'a']);
+  assert.deepEqual(sortDeckSellRows(rows, 'total', 'desc').map((r) => r.key), ['c', 'b', 'a']);
+  assert.deepEqual(sortDeckSellRows(rows, 'total', 'asc').map((r) => r.key), ['a', 'b', 'c']);
 });
