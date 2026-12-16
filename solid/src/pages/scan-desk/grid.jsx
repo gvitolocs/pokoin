@@ -37,7 +37,7 @@ function compactSetLine(row) {
   return [row?.setName, row?.collectorNumber].filter(Boolean).join(' · ');
 }
 
-function compactPriceText(row, { priceCurrency, priceOnLoad, includeCurrency = false } = {}) {
+function compactPriceText(row, { priceCurrency, priceOnLoad, reason = '', includeCurrency = false } = {}) {
   const currency = priceCurrency || sellerListCurrency();
   const hasPrice = Number(row?.pricePkn) > 0;
   if (hasPrice) {
@@ -52,6 +52,7 @@ function compactPriceText(row, { priceCurrency, priceOnLoad, includeCurrency = f
     }
     return includeCurrency ? `${raw} ${currency}` : raw;
   }
+  if (reason) return 'no price';
   if (priceOnLoad) return 'on load';
   return '—';
 }
@@ -109,6 +110,7 @@ export function QueueTile(props) {
   const priceSummary = () => compactPriceText(row(), {
     priceCurrency: props.priceCurrency,
     priceOnLoad: props.priceOnLoad,
+    reason: props.priceReason,
     includeCurrency: zoom() === 2,
   });
 
@@ -167,8 +169,10 @@ export function QueueTile(props) {
                 fallback={<span class="scan-tile-price-val muted">×{qty()}</span>}
               >
                 <span
-                  class={['scan-tile-price-val', { muted: !hasPrice(), suggested: Boolean(row().priceSuggested) }]}
-                  title={hasPrice() ? `${compactPriceText(row(), { priceCurrency: props.priceCurrency, includeCurrency: true })}` : priceSummary()}
+                  class={['scan-tile-price-val', { muted: !hasPrice(), suggested: Boolean(row().priceSuggested), warn: !hasPrice() && Boolean(props.priceReason) }]}
+                  title={hasPrice()
+                    ? `${compactPriceText(row(), { priceCurrency: props.priceCurrency, includeCurrency: true })}`
+                    : (props.priceReason || priceSummary())}
                 >
                   {priceSummary()}
                 </span>
@@ -214,6 +218,7 @@ export function QueueTile(props) {
                     closed={props.closed}
                     priceCurrency={props.priceCurrency}
                     priceOnLoad={props.priceOnLoad}
+                    priceReason={props.priceReason}
                     onPatch={props.onPatch}
                     onPriceEdited={props.onPriceEdited}
                     onPriceEmptied={props.onPriceEmptied}
@@ -270,6 +275,7 @@ export function QueueTile(props) {
                         closed={props.closed}
                         priceCurrency={props.priceCurrency}
                         priceOnLoad={props.priceOnLoad}
+                        priceReason={props.priceReason}
                         onPatch={props.onPatch}
                         onPriceEdited={props.onPriceEdited}
                         onPriceEmptied={props.onPriceEmptied}

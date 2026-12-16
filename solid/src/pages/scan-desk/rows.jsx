@@ -552,6 +552,7 @@ export function QuantityControl(props) {
 /** The price box of a row priced when the batch loads. The thin space keeps the
  * italic "d" inside the right-aligned field. */
 const ON_LOAD_PLACEHOLDER = 'on load\u2009';
+const NO_PRICE_PLACEHOLDER = 'no price\u2009';
 
 /**
  * The price, in the seller's currency. `priceOnLoad`: the row is priced when the
@@ -559,6 +560,7 @@ const ON_LOAD_PLACEHOLDER = 'on load\u2009';
  */
 export function PriceControl(props) {
   const row = () => props.row;
+  const noMarketPrice = () => !(Number(row().pricePkn) > 0) && Boolean(props.priceReason);
   const unpricedOnLoad = () => Boolean(props.priceOnLoad) && !(Number(row().pricePkn) > 0);
   const currency = () => props.priceCurrency || sellerListCurrency();
   // What the seller typed in the price box and has not committed (null: nothing
@@ -585,10 +587,13 @@ export function PriceControl(props) {
         // is a value, not a button, and it never disappears on focus.
         // With batch pricing an unpriced row is priced when the batch loads,
         // and while its suggestion is in flight the box shows it as a ghost.
-        class={{ 'price-on-load': unpricedOnLoad() }}
-        placeholder={unpricedOnLoad()
-          ? ON_LOAD_PLACEHOLDER
-          : row().pricePkn != null ? priceInputFromPkn(row().pricePkn, currency()) : currency()}
+        class={{ 'price-on-load': unpricedOnLoad() || noMarketPrice(), 'price-no-market': noMarketPrice() }}
+        title={noMarketPrice() ? props.priceReason : undefined}
+        placeholder={noMarketPrice()
+          ? NO_PRICE_PLACEHOLDER
+          : unpricedOnLoad()
+            ? ON_LOAD_PLACEHOLDER
+            : row().pricePkn != null ? priceInputFromPkn(row().pricePkn, currency()) : currency()}
         onFocus={(e) => e.currentTarget.select()}
         onInput={(e) => {
           // The first keystroke is the seller taking over this shape's price;
@@ -771,6 +776,7 @@ export function QueueRow(props) {
             closed={props.closed}
             priceCurrency={props.priceCurrency}
             priceOnLoad={props.priceOnLoad}
+            priceReason={props.priceReason}
             onPatch={props.onPatch}
             onPriceEdited={props.onPriceEdited}
             onPriceEmptied={props.onPriceEmptied}
