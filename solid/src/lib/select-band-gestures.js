@@ -25,12 +25,36 @@ let pointer = { x: 0, y: 0 };
 /** Document-space snapshot taken once when marquee arms (avoids reflows per pointermove). */
 let cachedCardDocs = null;
 let cachedListingDocs = null;
+let cachedCustomDocs = null;
 let disabledDragRows = [];
+
+function sameIds(a, b) {
+  if (a === b) return true;
+  if (!a || !b || a.size !== b.size) return false;
+  for (const v of a) if (!b.has(v)) return false;
+  return true;
+}
 
 function snapshotRectsInDoc() {
   const sx = window.scrollX || 0;
   const sy = window.scrollY || 0;
   const scope = document.querySelector('main');
+  const custom = bandState.customTarget;
+  if (custom && scope) {
+    const rows = [];
+    for (const node of scope.querySelectorAll(custom.selector)) {
+      const id = node.getAttribute(custom.attr);
+      if (!id) continue;
+      const rect = node.getBoundingClientRect();
+      rows.push({ id, left: rect.left + sx, right: rect.right + sx, top: rect.top + sy, bottom: rect.bottom + sy });
+    }
+    cachedCustomDocs = rows;
+    cachedCardDocs = [];
+    cachedListingDocs = [];
+    disabledDragRows = [];
+    return;
+  }
+  cachedCustomDocs = null;
   const cards = [];
   if (scope) {
     for (const node of scope.querySelectorAll('[data-card-id]')) {
@@ -73,6 +97,10 @@ function clearAll() {
   setListings(new Set());
   bandState.cardAnchor = '';
   bandState.listingAnchor = '';
+  const custom = bandState.customTarget;
+  if (custom && custom.getSelected?.()?.size) {
+    custom.setSelected(new Set());
+  }
 }
 
 function paint(rect) {
@@ -84,6 +112,13 @@ function paint(rect) {
     top: rect.top + sy,
     bottom: rect.bottom + sy,
   };
+  const custom = bandState.customTarget;
+  if (custom && cachedCustomDocs) {
+    const hits = bandHits(cachedCustomDocs, { x0: docRect.left, y0: docRect.top, x1: docRect.right, y1: docRect.bottom });
+    const next = selectionFromBand(origin?.additive ? origin.customBase : new Set(), hits, { ctrl: Boolean(origin?.additive) });
+    if (!sameIds(custom.getSelected?.(), next)) custom.setSelected(next);
+    return;
+  }
   const hits = bandHits(cachedCardDocs || [], { x0: docRect.left, y0: docRect.top, x1: docRect.right, y1: docRect.bottom });
   setCards(selectionFromBand(origin?.additive ? origin.cardBase : new Set(), hits, { ctrl: Boolean(origin?.additive) }));
   const next = new Set(origin?.additive ? origin.listingBase : []);
@@ -146,6 +181,7 @@ export function endGesture() {
   armed = false;
   cachedCardDocs = null;
   cachedListingDocs = null;
+  cachedCustomDocs = null;
   setBand(null);
   restoreListingDrag();
   document.documentElement.classList.remove('is-card-banding', 'is-shop-marquee');
@@ -172,6 +208,7 @@ function onDown(event) {
     additive,
     cardBase: additive ? new Set(bandState.cards) : new Set(),
     listingBase: additive ? new Set(bandState.listings) : new Set(),
+    customBase: additive && bandState.customTarget ? new Set(bandState.customTarget.getSelected?.() || []) : new Set(),
   };
   pointer = { x: event.clientX, y: event.clientY };
   armed = false;
