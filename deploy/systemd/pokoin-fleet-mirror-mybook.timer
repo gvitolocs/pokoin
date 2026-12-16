@@ -1,0 +1,10 @@
+[Unit]
+Description=Run nightly 3-2-1 Pokoin fleet backup mirror to MyBook (during nezopt 02:20 UTC wake window)
+
+[Timer]
+OnCalendar=*-*-* 03:40:00 UTC
+RandomizedDelaySec=5m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

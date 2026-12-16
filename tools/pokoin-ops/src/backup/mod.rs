@@ -219,6 +219,67 @@ pub fn keygen(identity: &Path, public: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Encrypt `reader` to `recipients`, writing atomically with mode 0600 to `out` (and optional `.sha256`) or to stdout.
+pub fn encrypt_stream(
+    mut reader: impl Read,
+    recipients: &[age::x25519::Recipient],
+    out: Option<&Path>,
+    write_sha256: bool,
+) -> Result<(u64, String)> {
+    let enc = age::Encryptor::with_recipients(recipients.iter().map(|r| r as &dyn age::Recipient))
+        .map_err(|e| anyhow!("age: {e}"))?;
+    match out {
+        Some(dest) => {
+            if let Some(parent) = dest.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let tmp = dest.with_extension("age.tmp");
+            let res = (|| -> Result<(u64, String)> {
+                use std::os::unix::fs::OpenOptionsExt;
+                let file = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(true)
+                    .mode(0o600)
+                    .open(&tmp)
+                    .with_context(|| format!("create {}", tmp.display()))?;
+                let hw = HashWriter { inner: BufWriter::with_capacity(1 << 20, file), hasher: Sha256::new(), bytes: 0 };
+                let mut w = enc.wrap_output(hw)?;
+                io::copy(&mut reader, &mut w)?;
+                let mut hw = w.finish()?;
+                hw.flush()?;
+                let file = hw.inner.into_inner().map_err(|e| anyhow!("flush: {e}"))?;
+                file.sync_all()?;
+                Ok((hw.bytes, hex::encode(hw.hasher.finalize())))
+            })();
+            match res {
+                Ok((bytes, sha)) => {
+                    std::fs::rename(&tmp, dest)?;
+                    if write_sha256 {
+                        let name = dest.file_name().and_then(|n| n.to_str()).unwrap_or("archive.age");
+                        let sha_path = PathBuf::from(format!("{}.sha256", dest.display()));
+                        std::fs::write(&sha_path, format!("{sha}  {name}\n"))?;
+                    }
+                    Ok((bytes, sha))
+                }
+                Err(err) => {
+                    let _ = std::fs::remove_file(&tmp);
+                    Err(err)
+                }
+            }
+        }
+        None => {
+            let stdout = io::stdout();
+            let hw = HashWriter { inner: BufWriter::new(stdout.lock()), hasher: Sha256::new(), bytes: 0 };
+            let mut w = enc.wrap_output(hw)?;
+            io::copy(&mut reader, &mut w)?;
+            let mut hw = w.finish()?;
+            hw.flush()?;
+            Ok((hw.bytes, hex::encode(hw.hasher.finalize())))
+        }
+    }
+}
+
 /// Plaintext reader for an age file (the zstd stream inside it).
 pub fn decrypt_reader(path: &Path, identity: &age::x25519::Identity) -> Result<impl Read> {
     let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
@@ -560,6 +621,31 @@ mod tests {
         assert_eq!(cfg.remote(&["psql", "-c", "select 1"]).last().unwrap(), "'select 1'");
         cfg.exec = vec!["docker".into(), "exec".into(), "-i".into(), "c".into()];
         assert_eq!(cfg.remote(&["psql", "-c", "select 1"]).last().unwrap(), "select 1");
+    }
+
+    #[test]
+    fn encrypt_stream_atomic_file_and_sha256_roundtrip() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let id_path = dir.path().join("id.key");
+        let pub_path = dir.path().join("id.pub");
+        keygen(&id_path, &pub_path).unwrap();
+        let recs = read_recipients(&pub_path).unwrap();
+        let id = read_identity(&id_path).unwrap();
+
+        let out = dir.path().join("host-config.tar.zst.age");
+        let payload = b"secret host config payload 12345";
+        let (bytes, sha) = encrypt_stream(&payload[..], &recs, Some(&out), true).unwrap();
+        assert!(bytes > 0);
+        assert_eq!(sha.len(), 64);
+        assert_eq!(std::fs::metadata(&out).unwrap().permissions().mode() & 0o777, 0o600);
+        let sha_txt = std::fs::read_to_string(format!("{}.sha256", out.display())).unwrap();
+        assert!(sha_txt.starts_with(&sha));
+        assert!(sha_txt.contains("host-config.tar.zst.age"));
+
+        let mut plain = Vec::new();
+        decrypt_reader(&out, &id).unwrap().read_to_end(&mut plain).unwrap();
+        assert_eq!(plain, payload);
     }
 
     #[test]
