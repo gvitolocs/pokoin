@@ -130,6 +130,7 @@ pub enum Command {
         bridge_host: String,
         bridge_script: PathBuf,
         db_container: String,
+        db_host: Option<String>,
         repo: PathBuf,
         pokemon_only: bool,
         recent_days: i64,
@@ -382,8 +383,9 @@ pub fn parse(argv: Vec<String>) -> Result<Command, String> {
                 crate::upstream::DEFAULT_BRIDGE_HOST.to_string(),
                 PathBuf::from(crate::upstream::DEFAULT_BRIDGE_SCRIPT),
             );
-            let (mut db_container, mut repo) = (
+            let (mut db_container, mut db_host, mut repo) = (
                 crate::upstream::DEFAULT_DB_CONTAINER.to_string(),
+                None,
                 PathBuf::from("."),
             );
             let (mut pokemon_only, mut recent_days) = (false, crate::upstream::DEFAULT_RECENT_DAYS);
@@ -404,6 +406,7 @@ pub fn parse(argv: Vec<String>) -> Result<Command, String> {
                         bridge_script = PathBuf::from(needed(word, words.next())?);
                     }
                     "--db-container" => db_container = needed(word, words.next())?.to_string(),
+                    "--db-host" => db_host = Some(needed(word, words.next())?.to_string()),
                     "--repo" => repo = PathBuf::from(needed(word, words.next())?),
                     "--pokemon-only" => pokemon_only = true,
                     "--recent-days" => {
@@ -421,6 +424,7 @@ pub fn parse(argv: Vec<String>) -> Result<Command, String> {
                 bridge_host,
                 bridge_script,
                 db_container,
+                db_host,
                 repo,
                 pokemon_only,
                 recent_days,
@@ -454,6 +458,7 @@ mod tests {
                 bridge_host: crate::upstream::DEFAULT_BRIDGE_HOST.to_string(),
                 bridge_script: PathBuf::from(crate::upstream::DEFAULT_BRIDGE_SCRIPT),
                 db_container: crate::upstream::DEFAULT_DB_CONTAINER.to_string(),
+                db_host: None,
                 repo: PathBuf::from("."),
                 pokemon_only: false,
                 recent_days: crate::upstream::DEFAULT_RECENT_DAYS,
@@ -486,6 +491,8 @@ mod tests {
             "/opt/bridge.py",
             "--db-container",
             "pokoin-writer",
+            "--db-host",
+            "nes@192.168.178.47",
             "--repo",
             "/srv/pokoin-web",
             "--pokemon-only",
@@ -503,6 +510,7 @@ mod tests {
                 bridge_host,
                 bridge_script,
                 db_container,
+                db_host,
                 repo,
                 pokemon_only,
                 recent_days,
@@ -514,6 +522,7 @@ mod tests {
                 assert_eq!(bridge_host, "oracle");
                 assert_eq!(bridge_script, &PathBuf::from("/opt/bridge.py"));
                 assert_eq!(db_container, "pokoin-writer");
+                assert_eq!(db_host, &Some("nes@192.168.178.47".to_string()));
                 assert_eq!(repo, &PathBuf::from("/srv/pokoin-web"));
                 assert_eq!(*recent_days, 30);
             }

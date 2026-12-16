@@ -189,6 +189,7 @@ pub struct Options {
     pub bridge_host: String,
     pub bridge_script: PathBuf,
     pub db_container: String,
+    pub db_host: Option<String>,
     pub repo: PathBuf,
     pub pokemon_only: bool,
     pub recent_days: i64,
@@ -205,6 +206,7 @@ impl Default for Options {
             bridge_host: DEFAULT_BRIDGE_HOST.to_string(),
             bridge_script: PathBuf::from(DEFAULT_BRIDGE_SCRIPT),
             db_container: DEFAULT_DB_CONTAINER.to_string(),
+            db_host: None,
             repo: PathBuf::from("."),
             pokemon_only: false,
             recent_days: DEFAULT_RECENT_DAYS,
@@ -649,6 +651,29 @@ pub fn docker_argv(container: &str, db: &str, sql: &str) -> Vec<String> {
     ]
 }
 
+/// Run [`docker_argv`] locally, or over `ssh -o BatchMode=yes` when the writer
+/// lives on another LAN host (e.g. `nes@192.168.178.47` after the nespc move).
+pub fn psql_argv(host: Option<&str>, container: &str, db: &str, sql: &str) -> Vec<String> {
+    let local = docker_argv(container, db, sql);
+    let Some(remote) = host.map(str::trim).filter(|h| !h.is_empty()) else {
+        return local;
+    };
+    let quoted = local
+        .iter()
+        .map(|arg| shell_quote(arg))
+        .collect::<Vec<_>>()
+        .join(" ");
+    vec![
+        "ssh".to_string(),
+        "-o".to_string(),
+        "BatchMode=yes".to_string(),
+        "-o".to_string(),
+        "ConnectTimeout=20".to_string(),
+        remote.to_string(),
+        quoted,
+    ]
+}
+
 /// One bridge request line: the protocol `scripts/cardtrader-fetch-bridge.py`
 /// reads, one JSON object per line on stdin.
 pub fn bridge_request_line(id: i64, path: &str) -> String {
@@ -878,7 +903,12 @@ fn read_db_state(options: &Options, games: &[Game]) -> Result<DbState, String> {
     }
     let mut out = DbState::default();
     for game in games {
-        match psql_stdout(&options.db_container, game.db, &known_ids_sql(game.table)) {
+        match psql_stdout(
+            options.db_host.as_deref(),
+            &options.db_container,
+            game.db,
+            &known_ids_sql(game.table),
+        ) {
             Ok(stdout) => {
                 out.known.insert(game.slug.to_string(), parse_ids(&stdout));
             }
@@ -889,11 +919,17 @@ fn read_db_state(options: &Options, games: &[Game]) -> Result<DbState, String> {
         if game.slug != POKEMON {
             continue;
         }
-        match psql_stdout(&options.db_container, game.db, &unprojected_sql()) {
+        match psql_stdout(
+            options.db_host.as_deref(),
+            &options.db_container,
+            game.db,
+            &unprojected_sql(),
+        ) {
             Ok(stdout) => out.unprojected = parse_ids(&stdout),
             Err(error) => push_error(&mut out.errors, game.slug, &format!("projection: {error}")),
         }
         match psql_stdout(
+            options.db_host.as_deref(),
             &options.db_container,
             game.db,
             &recent_sql(options.recent_days),
@@ -909,8 +945,8 @@ fn read_db_state(options: &Options, games: &[Game]) -> Result<DbState, String> {
     Ok(out)
 }
 
-fn psql_stdout(container: &str, db: &str, sql: &str) -> Result<String, String> {
-    let (code, stdout, stderr) = capture(&docker_argv(container, db, sql))?;
+fn psql_stdout(host: Option<&str>, container: &str, db: &str, sql: &str) -> Result<String, String> {
+    let (code, stdout, stderr) = capture(&psql_argv(host, container, db, sql))?;
     if code != 0 {
         return Err(format!(
             "psql on {container}/{db} exited {code}: {}",
@@ -1660,6 +1696,21 @@ mod tests {
         assert_eq!(first.fingerprint, back.fingerprint);
         assert_eq!(fingerprint(&[]), fingerprint(&[]));
         assert_ne!(fingerprint(&[]), first.fingerprint);
+    }
+
+    #[test]
+    fn psql_argv_wraps_with_ssh_when_db_host_is_set() {
+        let local = psql_argv(None, "pg", "pokoin_marketplace", "SELECT 1;");
+        assert_eq!(local[0], "docker");
+        let remote = psql_argv(
+            Some("nes@192.168.178.47"),
+            "pg",
+            "pokoin_marketplace",
+            "SELECT 1;",
+        );
+        assert_eq!(remote[0], "ssh");
+        assert_eq!(remote[5], "nes@192.168.178.47");
+        assert!(remote[6].contains("docker") && remote[6].contains("SELECT 1;"));
     }
 
     #[test]
