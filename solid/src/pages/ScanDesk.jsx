@@ -110,6 +110,16 @@ import {
   resolveRowStrategy,
   rowStrategyKey,
 } from './scan-desk/strategy-price.js';
+import {
+  normalizeScanSort,
+  parseScanSort,
+  readScanSort,
+  scanSortOptions,
+  scanSortValue,
+  sortScanRows,
+  toggleScanSort,
+  writeScanSort,
+} from './scan-desk/sort.js';
 import { openCardMarketSource } from './scan-desk/market-link.js';
 import PricerPopup from '../components/pricer/PricerPopup.jsx';
 import { TagIcon } from '../components/pricer/icons.jsx';
@@ -173,6 +183,9 @@ function ScanDeskDesk(props) {
    * choice lives in this browser; a store that refuses keeps it for this session. */
   const viewStore = typeof localStorage === 'undefined' ? null : localStorage;
   const [view, setView] = createSignal(readScanView(viewStore));
+  const [sort, setSort] = createSignal(readScanSort(viewStore));
+  const chooseSort = (next) => setSort(writeScanSort(viewStore, next));
+  const toggleColumnSort = (field) => chooseSort(toggleScanSort(effectiveSort(), field));
   const [gridZoom, setGridZoom] = createSignal(readGridZoom());
   const chooseGridZoom = (next) => setGridZoom(writeGridZoom(next));
   const [connectMinimized, setConnectMinimized] = createSignal((() => {
@@ -488,8 +501,6 @@ function ScanDeskDesk(props) {
    * free position are allocated in this order, so a display flip cannot move a
    * card to another slot in the box. */
   const storageList = createMemo(() => queueRows(displayRows()));
-  /** Display order: newest added first, for rendering and navigation. */
-  const list = createMemo(() => [...storageList()].reverse());
   const occupiedAbs = createMemo(() => occupiedAbsForScanBoxes(storageList(), boxStockRows()));
   const slots = createMemo(() => boxSlots(storageList(), { occupiedAbs: occupiedAbs() }));
   /** The Loc column suffix: with the stack setup Off every row keeps the plain box name. */
@@ -518,6 +529,39 @@ function ScanDeskDesk(props) {
   const defaults = () => batch()?.defaults || DEFAULTS;
   /** Listing, and the row's own pricing choice or the batch's names a group or strategy: an unpriced row is priced on load. */
   const rowPriced = (row) => submitIntent() === 'list' && rowIsPriced(row, defaults());
+  const effectiveSort = createMemo(() => normalizeScanSort(sort(), { isCollection: submitIntent() === 'collection' }));
+  const sortDropdownOptions = createMemo(() => {
+    const isCollection = submitIntent() === 'collection';
+    const base = scanSortOptions({ isCollection });
+    const currentVal = scanSortValue(effectiveSort(), { isCollection });
+    if (base.some((opt) => opt.value === currentVal)) return base;
+    const { field, dir } = effectiveSort();
+    const names = {
+      order: '#',
+      card: 'Card',
+      set: 'Set / #',
+      language: 'Language',
+      condition: 'Condition',
+      finish: 'Finish',
+      flags: 'Flags',
+      location: 'Location',
+      quantity: 'Qty',
+      price: 'Price',
+      unpriced: 'Unpriced',
+      pricing: 'Pricing rule',
+      state: 'State',
+    };
+    return [...base, { value: currentVal, label: `${names[field] || field} (${dir === 'asc' ? '↑' : '↓'})` }];
+  });
+  /** Display order: sorted view for Table, Grid, and keyboard navigation. */
+  const list = createMemo(() => sortScanRows(storageList(), effectiveSort(), {
+    numbers: rowNumbers(),
+    slots: rowSlots(),
+    isCollection: submitIntent() === 'collection',
+    problemOf: (row) => problems()[row.id] || rowProblem(row, { intent: submitIntent(), priced: rowPriced }),
+    reasonOf: (row) => pricingReasons()[row.id] || '',
+    pricingLabelOf: (row) => rowPricingChip(row, defaults(), pricingData(), pricingCtx()).label,
+  }));
   const counts = createMemo(() => batchCounts(displayRows(), { intent: submitIntent(), priced: rowPriced }));
   /** The batch's worth, over the rows with pending patches: a typed price or
    * quantity shows at once. Never PKN — the seller reads their local currency. */
@@ -1942,7 +1986,7 @@ function ScanDeskDesk(props) {
    * landed are not in here, so they cannot restart the run.
    */
   const priceIntent = createMemo(() => [
-    list().map((row) => `${row.id} ${facetSignature(row)} ${row.pricePkn == null ? 'none' : row.priceSuggested ? 'suggested' : 'manual'}`).join(';'),
+    storageList().map((row) => `${row.id} ${facetSignature(row)} ${row.pricePkn == null ? 'none' : row.priceSuggested ? 'suggested' : 'manual'}`).join(';'),
     [...priceTouched].map(([id, signature]) => `${id} ${signature}`).join(';'),
     pricingChoiceValue(defaults()),
   ].join('|'));
@@ -1955,7 +1999,7 @@ function ScanDeskDesk(props) {
     // Only the rows no rule owns. A row whose batch or own choice names a group
     // or a strategy is priced from that rule (see the live strategy run below),
     // and a row set to `None` is priced by nothing.
-    const open = untrack(list).filter((row) => (
+    const open = untrack(storageList).filter((row) => (
       effectiveRowPricing(row, picked) == null && !rowOwnPricing(row)?.none
     ));
     const want = selectPriceRows(open, { books, touched: priceTouched });
@@ -1979,7 +2023,7 @@ function ScanDeskDesk(props) {
    * the rule each one is priced by and whether that rule's number is in the field.
    * Location, stack, qty and a note are not in here, so they cannot restart a run.
    */
-  const strategyIntent = createMemo(() => list()
+  const strategyIntent = createMemo(() => storageList()
     .filter((row) => row.status === 'active' && row.cardId)
     .map((row) => [
       row.id,
@@ -2076,7 +2120,7 @@ function ScanDeskDesk(props) {
   async function priceStrategyRows() {
     const picked = untrack(defaults);
     const data = untrack(pricingData);
-    const rowsNow = untrack(list);
+    const rowsNow = untrack(storageList);
     const todo = [];
     const live = new Set();
     for (const row of rowsNow) {
@@ -2687,6 +2731,25 @@ function ScanDeskDesk(props) {
           <Show when={view() === 'grid'}>
             <GridZoomControl value={gridZoom()} onChange={chooseGridZoom} />
           </Show>
+          <label class="scan-sort-select" title="Sort queue by column or card field">
+            <span class="scan-sort-icon" aria-hidden="true">⇅</span>
+            <select
+              aria-label="Sort cards"
+              prop:value={scanSortValue(effectiveSort(), { isCollection: submitIntent() === 'collection' })}
+              onChange={(event) => chooseSort(parseScanSort(event.currentTarget.value, { isCollection: submitIntent() === 'collection' }))}
+            >
+              <For each={sortDropdownOptions()}>
+                {(opt) => (
+                  <option
+                    value={opt.value}
+                    selected={opt.value === scanSortValue(effectiveSort(), { isCollection: submitIntent() === 'collection' })}
+                  >
+                    {opt.label}
+                  </option>
+                )}
+              </For>
+            </select>
+          </label>
         </div>
         <Show when={!closed()}>
           <Show
@@ -2871,32 +2934,181 @@ function ScanDeskDesk(props) {
           ref={setQueueEl}
         >
           <div class="scan-row scan-row-head" role="row">
-            <span role="columnheader" class="c-num">
-              <Show when={!closed() && list().length} fallback="#">
-                <label class="c-pick">
-                  <input
-                    type="checkbox"
-                    tabindex={-1}
-                    aria-label="Select every row"
-                    checked={list().length > 0 && list().every((row) => picked().has(row.id))}
-                    prop:indeterminate={picked().size > 0 && !list().every((row) => picked().has(row.id))}
-                    onChange={(event) => setPicked(event.currentTarget.checked ? new Set(list().map((row) => row.id)) : new Set())}
-                  />
-                  <span>#</span>
-                </label>
+            <span
+              role="columnheader"
+              class="c-num"
+              aria-sort={effectiveSort().field === 'order' ? (effectiveSort().dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+            >
+              <Show when={!closed() && list().length}>
+                <input
+                  type="checkbox"
+                  class="scan-head-check"
+                  tabindex={-1}
+                  aria-label="Select every row"
+                  checked={list().length > 0 && list().every((row) => picked().has(row.id))}
+                  prop:indeterminate={picked().size > 0 && !list().every((row) => picked().has(row.id))}
+                  onChange={(event) => setPicked(event.currentTarget.checked ? new Set(list().map((row) => row.id)) : new Set())}
+                />
               </Show>
+              <button
+                type="button"
+                class={['scan-sort-btn', { 'is-sorted': effectiveSort().field === 'order' }]}
+                onClick={() => toggleColumnSort('order')}
+                title="Sort by scan order (#)"
+              >
+                <span>#</span>
+                <Show when={effectiveSort().field === 'order'}>
+                  <span class="scan-sort-arrow" aria-hidden="true">{effectiveSort().dir === 'asc' ? '▲' : '▼'}</span>
+                </Show>
+              </button>
             </span>
-            <span role="columnheader" class="c-card-head">Card</span>
-            <span role="columnheader">Lang</span>
-            <span role="columnheader">Cond</span>
-            <span role="columnheader">Finish</span>
-            <span role="columnheader">Flags</span>
-            <span role="columnheader">Location</span>
-            <span role="columnheader">Qty</span>
+            <span
+              role="columnheader"
+              class="c-card-head"
+              aria-sort={effectiveSort().field === 'card' ? (effectiveSort().dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+            >
+              <button
+                type="button"
+                class={['scan-sort-btn', 'is-left', { 'is-sorted': effectiveSort().field === 'card' }]}
+                onClick={() => toggleColumnSort('card')}
+                title="Sort by card name"
+              >
+                <span>Card</span>
+                <Show when={effectiveSort().field === 'card'}>
+                  <span class="scan-sort-arrow" aria-hidden="true">{effectiveSort().dir === 'asc' ? '▲' : '▼'}</span>
+                </Show>
+              </button>
+            </span>
+            <span
+              role="columnheader"
+              aria-sort={effectiveSort().field === 'language' ? (effectiveSort().dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+            >
+              <button
+                type="button"
+                class={['scan-sort-btn', { 'is-sorted': effectiveSort().field === 'language' }]}
+                onClick={() => toggleColumnSort('language')}
+                title="Sort by language"
+              >
+                <span>Lang</span>
+                <Show when={effectiveSort().field === 'language'}>
+                  <span class="scan-sort-arrow" aria-hidden="true">{effectiveSort().dir === 'asc' ? '▲' : '▼'}</span>
+                </Show>
+              </button>
+            </span>
+            <span
+              role="columnheader"
+              aria-sort={effectiveSort().field === 'condition' ? (effectiveSort().dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+            >
+              <button
+                type="button"
+                class={['scan-sort-btn', { 'is-sorted': effectiveSort().field === 'condition' }]}
+                onClick={() => toggleColumnSort('condition')}
+                title="Sort by condition (NM → Poor)"
+              >
+                <span>Cond</span>
+                <Show when={effectiveSort().field === 'condition'}>
+                  <span class="scan-sort-arrow" aria-hidden="true">{effectiveSort().dir === 'asc' ? '▲' : '▼'}</span>
+                </Show>
+              </button>
+            </span>
+            <span
+              role="columnheader"
+              aria-sort={effectiveSort().field === 'finish' ? (effectiveSort().dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+            >
+              <button
+                type="button"
+                class={['scan-sort-btn', { 'is-sorted': effectiveSort().field === 'finish' }]}
+                onClick={() => toggleColumnSort('finish')}
+                title="Sort by finish"
+              >
+                <span>Finish</span>
+                <Show when={effectiveSort().field === 'finish'}>
+                  <span class="scan-sort-arrow" aria-hidden="true">{effectiveSort().dir === 'asc' ? '▲' : '▼'}</span>
+                </Show>
+              </button>
+            </span>
+            <span
+              role="columnheader"
+              aria-sort={effectiveSort().field === 'flags' ? (effectiveSort().dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+            >
+              <button
+                type="button"
+                class={['scan-sort-btn', { 'is-sorted': effectiveSort().field === 'flags' }]}
+                onClick={() => toggleColumnSort('flags')}
+                title="Sort by flags (1st Ed. / Signed / Altered)"
+              >
+                <span>Flags</span>
+                <Show when={effectiveSort().field === 'flags'}>
+                  <span class="scan-sort-arrow" aria-hidden="true">{effectiveSort().dir === 'asc' ? '▲' : '▼'}</span>
+                </Show>
+              </button>
+            </span>
+            <span
+              role="columnheader"
+              aria-sort={effectiveSort().field === 'location' ? (effectiveSort().dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+            >
+              <button
+                type="button"
+                class={['scan-sort-btn', { 'is-sorted': effectiveSort().field === 'location' }]}
+                onClick={() => toggleColumnSort('location')}
+                title="Sort by location & slot"
+              >
+                <span>Location</span>
+                <Show when={effectiveSort().field === 'location'}>
+                  <span class="scan-sort-arrow" aria-hidden="true">{effectiveSort().dir === 'asc' ? '▲' : '▼'}</span>
+                </Show>
+              </button>
+            </span>
+            <span
+              role="columnheader"
+              aria-sort={effectiveSort().field === 'quantity' ? (effectiveSort().dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+            >
+              <button
+                type="button"
+                class={['scan-sort-btn', { 'is-sorted': effectiveSort().field === 'quantity' }]}
+                onClick={() => toggleColumnSort('quantity')}
+                title="Sort by quantity"
+              >
+                <span>Qty</span>
+                <Show when={effectiveSort().field === 'quantity'}>
+                  <span class="scan-sort-arrow" aria-hidden="true">{effectiveSort().dir === 'asc' ? '▲' : '▼'}</span>
+                </Show>
+              </button>
+            </span>
             <Show when={submitIntent() === 'list'}>
-              <span role="columnheader">Price · {priceCurrency()}</span>
+              <span
+                role="columnheader"
+                aria-sort={effectiveSort().field === 'price' ? (effectiveSort().dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+              >
+                <button
+                  type="button"
+                  class={['scan-sort-btn', { 'is-sorted': effectiveSort().field === 'price' || effectiveSort().field === 'unpriced' }]}
+                  onClick={() => toggleColumnSort('price')}
+                  title="Sort by price (click again to put unpriced cards first)"
+                >
+                  <span>Price · {priceCurrency()}</span>
+                  <Show when={effectiveSort().field === 'price' || effectiveSort().field === 'unpriced'}>
+                    <span class="scan-sort-arrow" aria-hidden="true">{effectiveSort().dir === 'asc' ? '▲' : '▼'}</span>
+                  </Show>
+                </button>
+              </span>
             </Show>
-            <span role="columnheader">State</span>
+            <span
+              role="columnheader"
+              aria-sort={effectiveSort().field === 'state' ? (effectiveSort().dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+            >
+              <button
+                type="button"
+                class={['scan-sort-btn', { 'is-sorted': effectiveSort().field === 'state' }]}
+                onClick={() => toggleColumnSort('state')}
+                title="Sort by state (needs attention first)"
+              >
+                <span>State</span>
+                <Show when={effectiveSort().field === 'state'}>
+                  <span class="scan-sort-arrow" aria-hidden="true">{effectiveSort().dir === 'asc' ? '▲' : '▼'}</span>
+                </Show>
+              </button>
+            </span>
             <span role="columnheader" class="c-remove" aria-label="Remove" />
           </div>
           <Show when={list().length === 0}>
