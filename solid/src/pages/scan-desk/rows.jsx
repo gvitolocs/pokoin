@@ -560,13 +560,15 @@ const NO_PRICE_PLACEHOLDER = 'no price\u2009';
  */
 export function PriceControl(props) {
   const row = () => props.row;
-  const noMarketPrice = () => !(Number(row().pricePkn) > 0) && Boolean(props.priceReason);
-  const unpricedOnLoad = () => Boolean(props.priceOnLoad) && !(Number(row().pricePkn) > 0);
   const currency = () => props.priceCurrency || sellerListCurrency();
   // What the seller typed in the price box and has not committed (null: nothing
   // typed). It keeps a patch of the row from repainting the field under them,
   // and it is the desk's only sign that a price was written by hand.
   const [priceTyped, setPriceTyped] = createSignal(null);
+  const noMarketPrice = () => !(Number(row().pricePkn) > 0)
+    && Boolean(props.priceReason)
+    && !(priceTyped() && String(priceTyped()).trim());
+  const unpricedOnLoad = () => Boolean(props.priceOnLoad) && !(Number(row().pricePkn) > 0);
   let priceField = null;
   createEffect(
     // `undefined` while the seller types: their text is the value, and nothing
