@@ -2,10 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   filterInventoryRows,
+  INVENTORY_SORTS,
   inventoryFacets,
   locationBoxSuggestions,
   matchesLocationFilter,
   normalizeLocationToken,
+  sortInventoryRows,
   sumInventoryValuePkn,
 } from './inventory-listings.js';
 
@@ -86,4 +88,49 @@ test('structured box·stack filter matches exact stack and does not bleed into s
   assert.deepEqual(facets.boxes[1].stacks, []);
   assert.deepEqual(locationBoxSuggestions(facets.boxes, '').map((b) => b.name), ['megaevoluzionietb', 'etb-collection']);
   assert.deepEqual(locationBoxSuggestions(facets.boxes, 'etb; !mega').map((b) => b.name), ['megaevoluzionietb']);
+});
+
+test('multi-condition filter and extended PowerTools sort modes work on inventory rows', () => {
+  const book = [
+    { id: '1', cardName: 'Pikachu', setName: 'Base Set', setReleaseDate: '1999-01-09', collectorNumber: '58/102', rarity: 'Common', condition: 'NM', pricePkn: 150, location: 'BOX-B·1' },
+    { id: '2', cardName: 'Charizard', setName: 'Base Set', setReleaseDate: '1999-01-09', collectorNumber: '4/102', rarity: 'Holo Rare', condition: 'SP', pricePkn: 1800, location: 'BOX-A·2' },
+    { id: '3', cardName: 'Psyduck', setName: '151', setReleaseDate: '2023-09-22', collectorNumber: '#Illustration Rare | 175/165', condition: 'MP', pricePkn: 80, location: '' },
+    { id: '4', cardName: 'Mewtwo', setName: 'Base Set', setReleaseDate: '1999-01-09', collectorNumber: '10/102', rarity: 'Rare', condition: 'Poor', pricePkn: 50, location: 'BOX-A·1' },
+  ];
+  assert.deepEqual(
+    filterInventoryRows(book, { conditions: ['SP', 'MP'] }).map((r) => r.id),
+    ['2', '3'],
+  );
+  // Single legacy string condition remains supported
+  assert.deepEqual(
+    filterInventoryRows(book, { condition: 'Poor' }).map((r) => r.id),
+    ['4'],
+  );
+  // Extended sorts
+  assert.ok(INVENTORY_SORTS.includes('collector-up'));
+  assert.ok(INVENTORY_SORTS.includes('rarity-down'));
+  assert.ok(INVENTORY_SORTS.includes('release-desc') === false && INVENTORY_SORTS.includes('release-down'));
+  assert.ok(INVENTORY_SORTS.includes('diff-up'));
+  assert.ok(INVENTORY_SORTS.includes('location-down'));
+
+  assert.deepEqual(sortInventoryRows(book, 'name-desc').map((r) => r.id), ['3', '1', '4', '2']);
+  assert.deepEqual(sortInventoryRows(book, 'collector-up').map((r) => r.id), ['2', '4', '1', '3']);
+  assert.deepEqual(sortInventoryRows(book, 'collector-down').map((r) => r.id), ['3', '1', '4', '2']);
+  assert.deepEqual(sortInventoryRows(book, 'rarity-up').map((r) => r.id), ['1', '4', '2', '3']);
+  assert.deepEqual(sortInventoryRows(book, 'rarity-down').map((r) => r.id), ['3', '2', '4', '1']);
+  assert.deepEqual(sortInventoryRows(book, 'release-down').map((r) => r.id), ['3', '2', '4', '1']);
+  assert.deepEqual(sortInventoryRows(book, 'location-up').map((r) => r.id), ['4', '2', '1', '3']);
+  assert.deepEqual(sortInventoryRows(book, 'location-down').map((r) => r.id), ['1', '2', '4', '3']);
+  assert.deepEqual(sortInventoryRows(book, 'condition-up').map((r) => r.id), ['1', '2', '3', '4']);
+  assert.deepEqual(sortInventoryRows(book, 'condition-down').map((r) => r.id), ['4', '3', '2', '1']);
+
+  const comps = { '1': 100, '2': 2000, '3': 100, '4': null }; // 1: +50%, 2: -10%, 3: -20%, 4: null
+  assert.deepEqual(
+    sortInventoryRows(book, 'diff-up', { marketPriceOf: (r) => comps[r.id] }).map((r) => r.id),
+    ['3', '2', '1', '4'],
+  );
+  assert.deepEqual(
+    sortInventoryRows(book, 'diff-down', { marketPriceOf: (r) => comps[r.id] }).map((r) => r.id),
+    ['1', '2', '3', '4'],
+  );
 });
