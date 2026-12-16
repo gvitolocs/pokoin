@@ -25,6 +25,10 @@ mkdir -p "$TMP/src/pokoin" "$TMP/src/systemd"
 printf 'DATABASE_URL=postgres://secret@127.0.0.1/pokoin\n' > "$TMP/src/pokoin/alerts.env"
 printf 'AGE-SECRET-KEY-SHOULD-NOT-BE-INCLUDED\n' > "$TMP/src/pokoin/backup-age.key"
 printf '[Unit]\nDescription=Test\n' > "$TMP/src/systemd/test.service"
+# Add >256 KB compressible payload so tar stream exceeds pipe buffer (catches grep -q SIGPIPE under pipefail)
+for i in $(seq 1 200); do
+  printf 'unit-%03d %0*d\n' "$i" 1500 0 > "$TMP/src/systemd/pad-${i}.conf"
+done
 
 # 3. Create encrypted snapshot
 "$HERE/host-config-backup.sh" \
