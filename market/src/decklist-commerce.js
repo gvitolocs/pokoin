@@ -361,15 +361,55 @@ function normalizeSearchFold(value) {
     .toLowerCase();
 }
 
+const FULL_ART_TERMS = [
+  'full art',
+  'full-art',
+  'fullart',
+  'ultra rare',
+  'illustration rare',
+  'special illustration',
+  'special art',
+  'art rare',
+];
+
+const EXPANSION_PRINTING_ALIASES = {
+  fa: FULL_ART_TERMS,
+  fullart: FULL_ART_TERMS,
+  ir: ['illustration rare', 'art rare'],
+  ar: ['art rare', 'illustration rare'],
+  sir: ['special illustration', 'special art'],
+  sar: ['special art', 'special illustration'],
+  ur: ['ultra rare'],
+  sr: ['secret rare', 'super rare'],
+  hr: ['hyper rare', 'gold'],
+  rr: ['double rare'],
+  rh: ['reverse holo', 'reverse'],
+  pb: ['poke ball'],
+  mb: ['master ball'],
+  aa: ['alt art', 'alternate art', 'special illustration', 'special art'],
+  tg: ['trainer gallery'],
+  gg: ['galarian gallery'],
+  gold: ['gold', 'hyper rare'],
+  pp: ['prize pack'],
+};
+
+function hasWholeWord(haystack, word) {
+  const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`).test(haystack);
+}
+
 /**
  * Filter printing options by space-separated tokens across expansion name,
  * resolved set code, card number, rarity/variant, and card name.
+ * Supports TCG collector shorthands like `fa` / `full art`, `ir`, `sir`, `ur`, `rh`, `pb`, `mb`.
  */
 export function filterExpansionPrintings(options, query, resolveCode = null) {
   const list = Array.isArray(options) ? options : [];
   const raw = normalizeSearchFold(query).trim();
   if (!raw) return list;
-  const tokens = raw.split(/\s+/).filter(Boolean);
+  // Normalize two-word "full art" phrase to the same alias group as "fa".
+  const normalized = raw.replace(/\bfull\s+art\b/g, 'fullart');
+  const tokens = normalized.split(/\s+/).filter(Boolean);
   if (!tokens.length) return list;
   return list.filter((cand) => {
     const code = typeof resolveCode === 'function' ? resolveCode(cand) : (cand?.setCode || cand?.code || '');
@@ -380,6 +420,12 @@ export function filterExpansionPrintings(options, query, resolveCode = null) {
       cand?.rarity,
       cand?.name,
     ].filter(Boolean).join(' '));
-    return tokens.every((tok) => haystack.includes(tok));
+    return tokens.every((tok) => {
+      const alts = EXPANSION_PRINTING_ALIASES[tok];
+      if (alts) {
+        return alts.some((alt) => haystack.includes(alt)) || hasWholeWord(haystack, tok);
+      }
+      return haystack.includes(tok);
+    });
   });
 }
