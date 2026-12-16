@@ -58,7 +58,7 @@ export function workingPageHtml({ gifUrl = WORKING_GIF_URL } = {}) {
   <meta name="robots" content="noindex">
   <style>
     html, body { margin: 0; min-height: 100%; background: #000; color: #fff;
-      font-family: Satoshi, ui-sans-serif, system-ui, sans-serif; }
+      font-family: Geist, ui-sans-serif, system-ui, sans-serif; }
     main { min-height: 100vh; min-height: 100dvh; display: grid; place-content: center;
       justify-items: center; gap: 1.35rem; padding: 2rem; text-align: center; }
     img { width: 160px; height: 160px; object-fit: contain; image-rendering: pixelated; }
