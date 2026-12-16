@@ -563,3 +563,11 @@ money = false
 entry = []
 proof = []
 status = "unproved"
+
+[[flow]]
+id = "competitive-limitless"
+name = "Competitive tournaments, archetypes, decklists, cards and player rankings backed daily by Limitless"
+money = false
+entry = ["pokoin-rust/crates/catalog-api/src/market/competitive.rs", "scripts/sql/156_competitive_limitless_v2.sql", "market/src/competitive.js", "market/src/competitive-assets.js", "solid/src/components/CompetitiveNav.jsx", "solid/src/pages/Competitive.jsx", "solid/src/pages/CompetitiveTournaments.jsx", "solid/src/pages/CompetitiveDecks.jsx", "solid/src/pages/CompetitiveDecklist.jsx", "solid/src/pages/CompetitivePlayers.jsx", "solid/src/pages/CompetitiveCards.jsx"]
+proof = ["market/src/competitive.test.js", "pokoin-rust/crates/catalog-api/src/market/competitive.rs::scan_path_pads_numeric_and_preserves_alpha_numbers", "pokoin-rust/crates/catalog-api/src/market/competitive.rs::aggregate_standings_meta_computes_shares_descending"]
+status = "partial"

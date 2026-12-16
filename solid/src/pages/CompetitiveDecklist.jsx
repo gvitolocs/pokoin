@@ -1,26 +1,30 @@
-import { For, Show } from 'solid-js';
+import { createEffect, For, Show } from 'solid-js';
 import { useParams } from '@solidjs/router';
 import {
-  cardHrefForName,
-  deckById,
-  listById,
+  cardDestinationHref,
+  fetchCompetitiveDecklist,
   placeSuffix,
-  tournamentById,
 } from '@market/competitive.js';
-import CompetitiveNav, { NotInSnapshot } from '../components/CompetitiveNav.jsx';
+import CompetitiveNav, { CompLoading, Flag, NotInSnapshot, useAsync } from '../components/CompetitiveNav.jsx';
 import { gameHref } from '@market/game.js';
 
 function Column(props) {
-  const count = () => (props.rows || []).reduce((sum, [qty]) => sum + Number(qty || 0), 0);
+  const count = () => (props.rows || []).reduce((sum, row) => sum + Number(row.count || 0), 0);
   return (
     <div class="deck-col">
       <h3>{props.title} ({count()})</h3>
       <For each={props.rows || []}>
-        {([qty, name]) => (
+        {(row) => (
           <div>
-            <span class="qty">{qty}</span>
+            <span class="qty">{row.count}</span>
             {' '}
-            <a href={gameHref(cardHrefForName(name))}>{name}</a>
+            <a href={gameHref(cardDestinationHref(row))}>
+              {row.name}
+              <Show when={row.set && row.num}>
+                {' '}
+                <span class="muted">{row.set} {row.num}</span>
+              </Show>
+            </a>
           </div>
         )}
       </For>
@@ -28,53 +32,67 @@ function Column(props) {
   );
 }
 
-function Decklist(props) {
-  const list = props.list;
-  const deck = deckById(list.deck);
-  const event = tournamentById(list.event);
-
-  document.title = `${deck?.name || 'Decklist'} · Pokoin`;
-
-  return (
-    <div class="page desk comp-page">
-      <CompetitiveNav />
-      <nav class="crumbs">
-        <a href={gameHref('/marketplace/competitive/decks')}>Decks</a>
-        <span>/</span>
-        <a href={gameHref(`/marketplace/competitive/decks/${list.deck}`)}>{deck?.name || 'Deck'}</a>
-        <span>/</span>
-        <span>List {list.id}</span>
-      </nav>
-      <header class="comp-infobox">
-        <h1>{deck?.name || 'Decklist'}</h1>
-        <p class="muted">
-          {list.place}{placeSuffix(list.place)}
-          {' · '}
-          <a href={gameHref(`/marketplace/competitive/players/${list.playerId}`)}>{list.player}</a>
-          {' · '}
-          <a href={gameHref(`/marketplace/competitive/tournaments/${list.event}`)}>{event?.name || list.event}</a>
-        </p>
-      </header>
-      <div class="decklist-main">
-        <Column title="Pokémon" rows={list.pokemon} />
-        <Column title="Trainer" rows={list.trainer} />
-        <Column title="Energy" rows={list.energy} />
-      </div>
-    </div>
-  );
-}
-
-function Missing() {
-  document.title = 'Decklist · Pokoin';
-  return <NotInSnapshot>That decklist is not in the snapshot.</NotInSnapshot>;
-}
-
 /** /marketplace/competitive/decklists/:decklistId. */
 export default function CompetitiveDecklist() {
   const params = useParams();
+  const res = useAsync(() => params.decklistId, fetchCompetitiveDecklist);
+
+  createEffect(() => res.data()?.decklist?.deckName, (name) => {
+    document.title = `${name || 'Decklist'} · Pokoin`;
+  });
+
   return (
-    <Show when={listById(params.decklistId)} keyed fallback={<Missing />}>
-      {(list) => <Decklist list={list} />}
+    <Show when={!res.loading()} fallback={<div class="page desk comp-page"><CompetitiveNav /><CompLoading /></div>}>
+      <Show when={res.data()} fallback={<NotInSnapshot>That decklist was not found.</NotInSnapshot>}>
+        {(payload) => {
+          const list = () => payload().decklist;
+          return (
+            <div class="page desk comp-page">
+              <CompetitiveNav />
+              <nav class="crumbs">
+                <a href={gameHref('/marketplace/competitive/decks')}>Decks</a>
+                <Show when={list().deck}>
+                  <span>/</span>
+                  <a href={gameHref(`/marketplace/competitive/decks/${list().deck}`)}>{list().deckName || 'Deck'}</a>
+                </Show>
+                <span>/</span>
+                <span>List {list().id}</span>
+              </nav>
+              <header class="comp-infobox">
+                <h1>{list().deckName || 'Decklist'}</h1>
+                <p class="muted">
+                  <Show when={list().place}>
+                    {list().place}{placeSuffix(list().place)}
+                    {' · '}
+                  </Show>
+                  <Flag cc={list().flag} />
+                  <Show
+                    when={list().playerId && !String(list().playerId).startsWith('jp-')}
+                    fallback={<span>{list().player || 'Player'}</span>}
+                  >
+                    <a href={gameHref(`/marketplace/competitive/players/${list().playerId}`)}>{list().player}</a>
+                  </Show>
+                  <Show when={list().event}>
+                    {' · '}
+                    <a href={gameHref(`/marketplace/competitive/tournaments/${list().event}`)}>
+                      {list().eventName || list().event}
+                    </a>
+                  </Show>
+                  <Show when={list().date}>
+                    {' · '}
+                    {list().date}
+                  </Show>
+                </p>
+              </header>
+              <div class="decklist-main">
+                <Column title="Pokémon" rows={payload().pokemon} />
+                <Column title="Trainer" rows={payload().trainer} />
+                <Column title="Energy" rows={payload().energy} />
+              </div>
+            </div>
+          );
+        }}
+      </Show>
     </Show>
   );
 }

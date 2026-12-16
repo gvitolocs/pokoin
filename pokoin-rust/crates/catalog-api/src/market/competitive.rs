@@ -1,36 +1,48 @@
-//! `GET|OPTIONS /api/marketplace-competitive` — port of `marketplace-competitive.js`
-//! (Limitless tournaments, meta decks and decklists). SQL is verbatim in
-//! `competitive_sql.rs`; `${...}` slots are filled here like the JS templates.
+//! `GET|OPTIONS /api/marketplace-competitive` — rebuilt Limitless TCG competitive
+//! backend backed by Postgres (`limitless_public_*` & `limitless_players`), updated
+//! daily from `nespc` via LucinaNet and served from Pi + overflow behind the Rust edge.
 
-use std::sync::OnceLock;
+use std::collections::{HashMap, HashSet};
 
 use axum::extract::State;
 use axum::http::{Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use pokoin_api_common::pg::{self, Bind};
 use pokoin_api_common::{http, RouteState};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use sqlx::PgPool;
 
-use super::common::{encode_uri_component, failed, num0, num_or_null, or_chain, or_empty, raw, with_headers};
-use super::competitive_sql as q;
+use super::common::{failed, num0, num_or_null, with_headers};
 use crate::shared::js;
 
 const CORS: [(&str, &str); 4] = [
     ("access-control-allow-origin", "*"),
     ("access-control-allow-methods", "GET, OPTIONS"),
-    ("access-control-allow-headers", "Content-Type, Authorization"),
+    (
+        "access-control-allow-headers",
+        "Content-Type, Authorization",
+    ),
     ("access-control-max-age", "86400"),
 ];
+
+const OVERVIEW_CACHE: &str = "public, max-age=120, s-maxage=600, stale-while-revalidate=3600";
+const LIST_CACHE: &str = "public, max-age=120, s-maxage=600, stale-while-revalidate=3600";
+const DETAIL_CACHE: &str = "public, max-age=30, s-maxage=180, stale-while-revalidate=300";
 
 type Res<T> = Result<T, sqlx::Error>;
 
 pub fn clean_limit(value: Option<&str>, fallback: i64, max: i64) -> i64 {
-    let Some(text) = value.filter(|v| !v.is_empty()) else { return fallback };
+    let Some(text) = value.filter(|v| !v.is_empty()) else {
+        return fallback;
+    };
     match http::js_number(text) {
         Some(n) if n.is_finite() => (n.trunc() as i64).clamp(1, max),
         _ => fallback,
     }
+}
+
+fn clean_page(value: Option<&str>) -> i64 {
+    clean_limit(value, 1, 5_000)
 }
 
 fn clean_text(value: Option<&str>, max: usize) -> String {
@@ -38,704 +50,1711 @@ fn clean_text(value: Option<&str>, max: usize) -> String {
 }
 
 pub fn clean_tournament_id(value: Option<&str>) -> String {
-    clean_text(value, 64).chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect()
+    clean_text(value, 80)
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .collect()
 }
 
 fn clean_deck_id(value: Option<&str>) -> String {
-    clean_text(value, 32).chars().filter(char::is_ascii_digit).collect()
+    clean_text(value, 32)
+        .chars()
+        .filter(char::is_ascii_digit)
+        .collect()
 }
 
-fn clean_decklist_id_str(value: &str) -> String {
-    let clean = js::clean_text_str(value, 120);
-    if clean == "[object Object]" { String::new() } else { clean }
+fn clean_entity_id(value: Option<&str>, max: usize) -> String {
+    clean_text(value, max)
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect()
 }
 
-fn clean_decklist_id(value: Option<&Value>) -> String {
-    match value {
-        Some(Value::Object(_)) => String::new(),
-        other => clean_decklist_id_str(&js::string_or_empty(other)),
-    }
-}
-
-fn clean_year(value: Option<&str>) -> Option<i32> {
-    let n = match value {
-        None => 0.0,
-        Some(text) => http::js_number(text).unwrap_or(f64::NAN),
+fn clean_csv_tokens(value: Option<&str>, allowed: &[&str]) -> Vec<String> {
+    let Some(raw) = value.filter(|v| !v.trim().is_empty()) else {
+        return Vec::new();
     };
-    if !js::is_safe_integer(n) || !(2000.0..=2100.0).contains(&n) {
-        return None;
+    let mut out = Vec::new();
+    for part in raw.split(',') {
+        let tok = part.trim();
+        if let Some(&canonical) = allowed.iter().find(|a| a.eq_ignore_ascii_case(tok)) {
+            if !out.iter().any(|existing| existing == canonical) {
+                out.push(canonical.to_owned());
+            }
+        }
     }
-    Some(n as i32)
+    out
 }
 
-fn wants(value: Option<&str>) -> bool {
-    matches!(value, Some("1" | "true" | "yes"))
-}
-
-fn is_missing_public_limitless_table(error: &sqlx::Error) -> bool {
+fn is_missing_table(error: &sqlx::Error) -> bool {
     error
         .as_database_error()
-        .is_some_and(|db| db.code().as_deref() == Some("42P01") && db.message().contains("limitless_public_"))
+        .is_some_and(|db| db.code().as_deref() == Some("42P01"))
 }
 
 async fn rows(pool: &PgPool, sql: &str, binds: &[Bind]) -> Res<Vec<Value>> {
     pg::pool_rows(pool, sql, binds).await
 }
 
-async fn has_blueprint_mapping_table(pool: &PgPool) -> Res<bool> {
-    static CACHE: OnceLock<bool> = OnceLock::new();
-    if let Some(v) = CACHE.get() {
-        return Ok(*v);
-    }
-    let exists = match rows(pool, "select to_regclass('public.limitless_marketplace_expansion_blueprints') is not null as exists", &[]).await {
-        Ok(r) => r.first().and_then(|row| row.get("exists")).and_then(Value::as_bool) == Some(true),
-        Err(error) if error.as_database_error().and_then(|d| d.code()).as_deref() == Some("42P01") => false,
+async fn rows_or_empty(pool: &PgPool, sql: &str, binds: &[Bind]) -> Res<Vec<Value>> {
+    match rows(pool, sql, binds).await {
+        Ok(list) => Ok(list),
+        Err(error) if is_missing_table(&error) => Ok(Vec::new()),
         Err(error) => return Err(error),
-    };
-    let _ = CACHE.set(exists);
-    Ok(exists)
-}
-
-fn tournament_from_row(row: &Value) -> Value {
-    json!({
-        "id": raw(row, "tournament_id"),
-        "name": or_empty(row, "name"),
-        "game": or_empty(row, "game_id"),
-        "gameName": or_chain(row, &["game_name", "game_id"], json!("")),
-        "format": or_empty(row, "format"),
-        "formatLabel": or_chain(row, &["format_label", "format"], json!("")),
-        "date": raw(row, "tournament_date"),
-        "players": num0(row, "player_count"),
-        "organizerId": raw(row, "organizer_id"),
-        "organizerName": or_empty(row, "organizer_name"),
-        "platform": or_empty(row, "platform"),
-        "decklistsAvailable": row.get("decklists_available") == Some(&json!(true)),
-        "isPublic": row.get("is_public") != Some(&json!(false)),
-        "isOnline": row.get("is_online") == Some(&json!(true)),
-        "phases": or_chain(row, &["phases"], json!([])),
-        "sourceUrl": or_empty(row, "source_url"),
-        "detailsFetchedAt": raw(row, "details_fetched_at"),
-        "standingsFetchedAt": raw(row, "standings_fetched_at"),
-        "pairingsFetchedAt": raw(row, "pairings_fetched_at"),
-        "updatedAt": raw(row, "updated_at"),
-    })
-}
-
-fn public_tournament_from_row(row: &Value) -> Value {
-    json!({
-        "id": raw(row, "tournament_id"),
-        "name": or_empty(row, "name"),
-        "game": "PTCG",
-        "gameName": "Pokemon TCG",
-        "format": or_empty(row, "format"),
-        "formatLabel": or_chain(row, &["format_label", "format"], json!("")),
-        "date": raw(row, "tournament_date"),
-        "players": num0(row, "player_count"),
-        "organizerId": null,
-        "organizerName": or_chain(row, &["country_name", "country"], json!("")),
-        "platform": "Limitless",
-        "decklistsAvailable": true,
-        "isPublic": true,
-        "isOnline": false,
-        "phases": [],
-        "sourceUrl": or_empty(row, "source_url"),
-        "detailsFetchedAt": raw(row, "source_fetched_at"),
-        "standingsFetchedAt": raw(row, "source_fetched_at"),
-        "pairingsFetchedAt": null,
-        "updatedAt": raw(row, "updated_at"),
-        "winnerName": or_empty(row, "winner_name"),
-        "winnerCountry": or_empty(row, "winner_country"),
-    })
-}
-
-fn standing_from_row(row: &Value) -> Value {
-    json!({
-        "placing": raw(row, "placing"),
-        "playerId": or_empty(row, "player_id"),
-        "name": or_chain(row, &["display_name", "player_id"], json!("")),
-        "country": or_empty(row, "country"),
-        "record": { "wins": num0(row, "wins"), "losses": num0(row, "losses"), "ties": num0(row, "ties") },
-        "dropRound": raw(row, "drop_round"),
-        "deckName": or_empty(row, "deck_name"),
-        "deckArchetype": or_empty(row, "deck_archetype"),
-        "decklistId": clean_decklist_id(row.get("decklist_id")),
-        "deckSummary": or_chain(row, &["deck_summary"], json!({})),
-    })
-}
-
-fn pairing_from_row(row: &Value) -> Value {
-    json!({
-        "phase": num0(row, "phase"),
-        "round": num0(row, "round"),
-        "table": num0(row, "table_number"),
-        "player1Id": or_empty(row, "player1_id"),
-        "player1Name": or_chain(row, &["player1_name", "player1_id"], json!("")),
-        "player2Id": or_empty(row, "player2_id"),
-        "player2Name": or_chain(row, &["player2_name", "player2_id"], json!("")),
-        "winnerPlayerId": or_empty(row, "winner_player_id"),
-        "result": or_empty(row, "result"),
-    })
-}
-
-fn public_standing_from_row(row: &Value) -> Value {
-    json!({
-        "placing": raw(row, "placing"),
-        "playerId": or_empty(row, "player_id"),
-        "name": or_chain(row, &["player_name", "player_id"], json!("")),
-        "country": or_empty(row, "country"),
-        "record": { "wins": 0, "losses": 0, "ties": 0 },
-        "dropRound": null,
-        "deckName": or_empty(row, "deck_name"),
-        "deckArchetype": or_chain(row, &["variant", "deck_name"], json!("")),
-        "decklistId": clean_decklist_id(row.get("decklist_id")),
-        "deckSummary": { "deckId": or_empty(row, "deck_id"), "sourceUrl": or_empty(row, "source_url") },
-    })
-}
-
-fn game_from_row(row: &Value) -> Value {
-    json!({
-        "id": or_empty(row, "game_id"),
-        "name": or_chain(row, &["name", "game_id"], json!("")),
-        "formats": or_chain(row, &["formats"], json!({})),
-        "platforms": or_chain(row, &["platforms"], json!({})),
-        "metagame": row.get("metagame") == Some(&json!(true)),
-    })
-}
-
-fn string_or_empty_if_truthy(row: &Value, key: &str) -> Value {
-    match row.get(key).filter(|v| js::truthy(Some(v))) {
-        Some(v) => json!(js::js_string(v)),
-        None => json!(""),
     }
 }
 
-fn top_deck_from_row(row: &Value) -> Value {
-    json!({
-        "deckId": string_or_empty_if_truthy(row, "deck_id"),
-        "archetype": or_chain(row, &["archetype"], json!("Unknown deck")),
-        "game": or_empty(row, "game_id"),
-        "format": or_empty(row, "format"),
-        "formatLabel": or_chain(row, &["format_label", "format"], json!("")),
-        "count": num0(row, "deck_count"),
-        "share": num0(row, "share"),
-        "points": num0(row, "points"),
-        "featuredPlayer": or_empty(row, "featured_player"),
-        "featuredPlacing": raw(row, "featured_placing"),
-        "featuredRecord": { "wins": num0(row, "featured_wins"), "losses": num0(row, "featured_losses"), "ties": num0(row, "featured_ties") },
-        "featuredTournamentId": or_empty(row, "featured_tournament_id"),
-        "featuredTournamentName": or_empty(row, "featured_tournament_name"),
-        "featuredTournamentDate": or_chain(row, &["featured_tournament_date"], Value::Null),
-        "featuredDecklistId": clean_decklist_id(row.get("featured_decklist_id")),
-        "representativeCardId": string_or_empty_if_truthy(row, "representative_card_id"),
-        "representativeCardName": or_empty(row, "representative_card_name"),
-        "representativeCardSetName": or_empty(row, "representative_card_set_name"),
-        "representativeCardNumber": or_empty(row, "representative_card_number"),
-        "representativeCardPath": or_empty(row, "representative_card_path"),
-        "imageUrl": or_empty(row, "representative_image_url"),
-        "cardImageUrl": or_empty(row, "representative_image_url"),
-        "sourceUrl": or_empty(row, "source_url"),
-    })
+fn str_field<'a>(row: &'a Value, key: &str) -> &'a str {
+    row.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
-fn deck_card_from_row(row: &Value) -> Value {
-    json!({
-        "name": or_chain(row, &["display_name", "card_name"], json!("")),
-        "count": num_or_null(row, "count"),
-        "inclusionShare": num_or_null(row, "inclusion_share"),
-        "section": or_empty(row, "section"),
-        "setCode": or_empty(row, "set_code"),
-        "collectorNumber": or_empty(row, "collector_number"),
-        "sourceUrl": or_empty(row, "source_url"),
-        "marketplaceCardId": string_or_empty_if_truthy(row, "marketplace_card_id"),
-        "marketplacePath": or_empty(row, "marketplace_card_path"),
-        "imageUrl": or_empty(row, "marketplace_image_url"),
-    })
+fn raw_obj(row: &Value) -> &Value {
+    row.get("raw").unwrap_or(&Value::Null)
 }
 
-fn deck_result_from_row(row: &Value) -> Value {
-    json!({
-        "tournamentId": or_empty(row, "tournament_id"),
-        "tournamentName": or_empty(row, "tournament_name"),
-        "tournamentDate": or_chain(row, &["tournament_date"], Value::Null),
-        "format": or_empty(row, "format"),
-        "placing": raw(row, "placing"),
-        "placingLabel": or_empty(row, "placing_label"),
-        "variant": or_empty(row, "variant"),
-        "playerId": or_empty(row, "player_id"),
-        "playerName": or_empty(row, "player_name"),
-        "decklistId": clean_decklist_id(row.get("decklist_id")),
-        "sourceUrl": or_empty(row, "source_url"),
-    })
+fn raw_str<'a>(row: &'a Value, key: &str) -> &'a str {
+    raw_obj(row).get(key).and_then(Value::as_str).unwrap_or("")
 }
 
-fn decklist_detail_from_row(row: &Value) -> Value {
-    let decklist_id = clean_decklist_id(row.get("decklist_id"));
-    let source_url = match row.get("source_url").filter(|v| js::truthy(Some(v))) {
-        Some(v) => v.clone(),
-        None if !decklist_id.is_empty() => json!(format!("https://limitlesstcg.com/decks/list/{}", encode_uri_component(&decklist_id))),
-        None => json!(""),
-    };
-    json!({
-        "decklistId": decklist_id,
-        "deckId": string_or_empty_if_truthy(row, "deck_id"),
-        "deckName": or_chain(row, &["deck_name", "name"], json!("")),
-        "format": or_empty(row, "format"),
-        "formatLabel": or_chain(row, &["format_label", "format"], json!("")),
-        "tournamentId": or_empty(row, "tournament_id"),
-        "tournamentName": or_empty(row, "tournament_name"),
-        "tournamentDate": or_chain(row, &["tournament_date"], Value::Null),
-        "placing": raw(row, "placing"),
-        "placingLabel": or_empty(row, "placing_label"),
-        "variant": or_empty(row, "variant"),
-        "playerId": or_empty(row, "player_id"),
-        "playerName": or_empty(row, "player_name"),
-        "sourceUrl": source_url,
-        "deckSourceUrl": or_empty(row, "deck_source_url"),
-        "tournamentSourceUrl": or_empty(row, "tournament_source_url"),
-    })
+fn raw_i64(row: &Value, key: &str) -> i64 {
+    raw_obj(row)
+        .get(key)
+        .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
+        .unwrap_or(0)
 }
 
-fn deck_player_from_row(row: &Value) -> Value {
-    json!({
-        "playerId": or_empty(row, "player_id"),
-        "playerName": or_empty(row, "player_name"),
-        "country": or_empty(row, "country"),
-        "rank": raw(row, "rank"),
-        "points": num0(row, "points"),
-        "sourceUrl": or_empty(row, "source_url"),
-    })
+fn raw_strings(row: &Value, key: &str) -> Vec<String> {
+    raw_obj(row)
+        .get(key)
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
-fn deck_detail_from_row(row: &Value) -> Value {
-    let points = or_chain(row, &["points", "total_points"], json!(0));
-    json!({
-        "id": or_empty(row, "deck_id"),
-        "name": or_empty(row, "name"),
-        "format": or_empty(row, "format"),
-        "formatLabel": or_chain(row, &["format_label", "format"], json!("")),
-        "rank": raw(row, "rank"),
-        "points": js::js_json_number(js::number(Some(&points))),
-        "share": num0(row, "share"),
-        "earningsText": or_empty(row, "earnings_text"),
-        "totalPoints": num0(row, "total_points"),
-        "regionalTop8": num0(row, "regional_top8"),
-        "regionalWins": num0(row, "regional_wins"),
-        "internationalTop8": num0(row, "international_top8"),
-        "internationalWins": num0(row, "international_wins"),
-        "variants": row.get("variants").filter(|v| v.is_array()).cloned().unwrap_or(json!([])),
-        "sourceUrl": or_empty(row, "source_url"),
-        "updatedAt": raw(row, "updated_at"),
-    })
-}
-
-/// `deckCardImageJoinSql(alias, nameColumn, { useBlueprintMapping, useFallbackScan: false })`.
-/// Production always runs with the module query, so the fallback scan is off.
-fn deck_card_image_join_sql(alias: &str, name_column: &str, use_blueprint_mapping: bool) -> String {
-    let source_name = format!("{alias}.{name_column}");
-    let mapped = if use_blueprint_mapping {
-        format!(
-            r#"left join lateral (
-        select
-          c.card_id,
-          coalesce(urls.canonical_path, '') as marketplace_card_path,
-          coalesce(
-            nullif(c.preview_image_url, ''),
-            nullif(c.homepage_image_url, ''),
-            nullif(c.cdn_image_url, ''),
-            nullif(c.image_url, ''),
-            ''
-          ) as marketplace_image_url
-        from public.limitless_marketplace_expansion_blueprints mapping
-        join public.marketplace_search_candidates c
-          on c.card_id = mapping.blueprint_id
-        left join public.marketplace_card_urls urls
-          on urls.card_id = c.card_id and urls.language = 'en'
-        where c.item_kind = 'single'
-          and (
-            nullif({alias}.set_code, '') is null
-            or lower(mapping.set_code) = lower({alias}.set_code)
-          )
-          and (
-            nullif({alias}.collector_number, '') is null
-            or mapping.normalized_collector_number = regexp_replace(
-              lower(coalesce(substring({alias}.collector_number from '[A-Za-z]*0*([0-9]+[A-Za-z]?)'), {alias}.collector_number)),
-              '[^a-z0-9]+',
-              '',
-              'g'
-            )
-          )
-          and (
-            regexp_replace(lower(mapping.card_name), '[^a-z0-9]+', '', 'g') =
-              regexp_replace(lower(coalesce({source_name}, '')), '[^a-z0-9]+', '', 'g')
-            or regexp_replace(lower(mapping.limitless_card_name), '[^a-z0-9]+', '', 'g') =
-              regexp_replace(lower(coalesce({source_name}, '')), '[^a-z0-9]+', '', 'g')
-          )
-        order by mapping.match_confidence desc, c.search_weight desc, c.imported_at desc nulls last, c.card_id asc
-        limit 1
-      ) mapped_card on true"#
-        )
-    } else {
-        "
-      left join lateral (
-        select
-          null::bigint as card_id,
-          ''::text as marketplace_card_path,
-          ''::text as marketplace_image_url
-        where false
-      ) mapped_card on true"
-            .to_owned()
-    };
-    format!(
-        "
-      {mapped}
-      
-      left join lateral (
-        select
-          null::bigint as card_id,
-          ''::text as marketplace_card_path,
-          ''::text as marketplace_image_url
-        where false
-      ) fallback_card on true
-  "
-    )
-}
-
-struct Filters {
-    where_sql: String,
-    values: Vec<Bind>,
-}
-
-fn build_tournament_filters(game: Option<&str>, format: Option<&str>, year: Option<&str>) -> Filters {
-    let mut values = Vec::new();
-    let mut where_sql = "where true".to_owned();
-    let game = clean_text(game, 24).to_uppercase();
-    let format = clean_text(format, 40).to_uppercase();
-    if !game.is_empty() {
-        values.push(Bind::Text(game));
-        where_sql += &format!(" and t.game_id = ${}", values.len());
-    }
-    if !format.is_empty() {
-        values.push(Bind::Text(format));
-        where_sql += &format!(" and upper(t.format) = ${}", values.len());
-    }
-    if let Some(year) = clean_year(year) {
-        values.push(Bind::Int4(year));
-        where_sql += &format!(" and t.tournament_date >= make_timestamptz(${}, 1, 1, 0, 0, 0)", values.len());
-        values.push(Bind::Int4(year + 1));
-        where_sql += &format!(" and t.tournament_date < make_timestamptz(${}, 1, 1, 0, 0, 0)", values.len());
-    }
-    Filters { where_sql, values }
-}
-
-fn fill(sql: &str, where_sql: &str, limit_index: usize) -> String {
-    sql.replace("$${values.length}", &format!("${limit_index}")).replace("${where}", where_sql)
-}
-
-async fn fetch_games(pool: &PgPool) -> Res<Vec<Value>> {
-    Ok(rows(pool, q::SQL_0, &[]).await?.iter().map(game_from_row).collect())
-}
-
-async fn fetch_tournament_list(pool: &PgPool, game: Option<&str>, format: Option<&str>, year: Option<&str>, limit: Option<&str>) -> Res<Vec<Value>> {
-    let Filters { where_sql, mut values } = build_tournament_filters(game, format, year);
-    values.push(Bind::Int(clean_limit(limit, 40, 120)));
-    let sql = fill(q::SQL_1, &where_sql, values.len());
-    Ok(rows(pool, &sql, &values).await?.iter().map(tournament_from_row).collect())
-}
-
-async fn fetch_public_top_decks(pool: &PgPool, format: Option<&str>, year: Option<&str>) -> Res<Vec<Value>> {
-    let mut values = Vec::new();
-    let mut where_sql = "where true".to_owned();
-    let format = clean_text(format, 40).to_uppercase();
-    if !format.is_empty() {
-        values.push(Bind::Text(format));
-        where_sql += &format!(" and (upper(d.format) = ${} or d.format is null)", values.len());
-    }
-    if let Some(year) = clean_year(year) {
-        values.push(Bind::Int4(year));
-        let n = values.len();
-        where_sql += &format!(
-            " and exists (
-      select 1
-      from public.limitless_public_deck_results r
-      where r.deck_id = d.deck_id
-        and r.tournament_date >= make_date(${n}, 1, 1)
-        and r.tournament_date < make_date(${n} + 1, 1, 1)
-    )"
-        );
-    }
-    values.push(Bind::Int(clean_limit(Some("8"), 8, 24)));
-    let sql = fill(q::SQL_3, &where_sql, values.len());
-    Ok(rows(pool, &sql, &values).await?.iter().map(top_deck_from_row).collect())
-}
-
-async fn fetch_top_decks(pool: &PgPool, game: Option<&str>, format: Option<&str>, year: Option<&str>) -> Res<Vec<Value>> {
-    let public = match fetch_public_top_decks(pool, format, year).await {
-        Ok(decks) => decks,
-        Err(error) if is_missing_public_limitless_table(&error) => Vec::new(),
-        Err(error) => return Err(error),
-    };
-    if !public.is_empty() {
-        return Ok(public);
-    }
-    let Filters { where_sql, mut values } = build_tournament_filters(game, format, year);
-    values.push(Bind::Int(clean_limit(Some("8"), 8, 24)));
-    let sql = fill(q::SQL_2, &where_sql, values.len());
-    Ok(rows(pool, &sql, &values).await?.iter().map(top_deck_from_row).collect())
-}
-
-async fn fetch_public_tournament_group(pool: &PgPool, format: Option<&str>, year: Option<&str>) -> Res<Vec<Value>> {
-    let mut values = Vec::new();
-    let mut where_sql = "where true".to_owned();
-    let format = clean_text(format, 40).to_uppercase();
-    if !format.is_empty() {
-        values.push(Bind::Text(format));
-        where_sql += &format!(" and upper(t.format) = ${}", values.len());
-    }
-    if let Some(year) = clean_year(year) {
-        values.push(Bind::Int4(year));
-        where_sql += &format!(" and t.tournament_date >= make_date(${}, 1, 1)", values.len());
-        values.push(Bind::Int4(year + 1));
-        where_sql += &format!(" and t.tournament_date < make_date(${}, 1, 1)", values.len());
-    }
-    values.push(Bind::Int(8));
-    let sql = fill(q::SQL_5, &where_sql, values.len());
-    Ok(rows(pool, &sql, &values).await?.iter().map(public_tournament_from_row).collect())
-}
-
-async fn fetch_tournament_group(pool: &PgPool, game: Option<&str>, format: Option<&str>, year: Option<&str>, group: &str) -> Res<Vec<Value>> {
-    if group == "recent" {
-        let public = match fetch_public_tournament_group(pool, format, year).await {
-            Ok(list) => list,
-            Err(error) if is_missing_public_limitless_table(&error) => Vec::new(),
-            Err(error) => return Err(error),
-        };
-        if !public.is_empty() {
-            return Ok(public);
-        }
-    }
-    let Filters { where_sql, mut values } = build_tournament_filters(game, format, year);
-    let (group_filter, order_by) = match group {
-        "upcoming" => ("and t.tournament_date >= now()", "t.tournament_date asc nulls last, t.player_count desc, t.tournament_id desc"),
-        "city" => ("and t.is_online is false", "t.tournament_date desc nulls last, t.player_count desc, t.tournament_id desc"),
-        _ => ("and (t.tournament_date is null or t.tournament_date <= now())", "t.tournament_date desc nulls last, t.player_count desc, t.tournament_id desc"),
-    };
-    values.push(Bind::Int(8));
-    let sql = fill(q::SQL_4, &where_sql, values.len()).replace("${groupFilter}", group_filter).replace("${orderBy}", order_by);
-    Ok(rows(pool, &sql, &values).await?.iter().map(tournament_from_row).collect())
-}
-
-async fn fetch_dashboard(pool: &PgPool, game: Option<&str>, format: Option<&str>, year: Option<&str>) -> Res<Value> {
-    let (top, recent, upcoming, city) = tokio::try_join!(
-        fetch_top_decks(pool, game, format, year),
-        fetch_tournament_group(pool, game, format, year, "recent"),
-        fetch_tournament_group(pool, game, format, year, "upcoming"),
-        fetch_tournament_group(pool, game, format, year, "city"),
-    )?;
-    Ok(json!({ "topDecks": top, "recentTournaments": recent, "upcomingTournaments": upcoming, "cityLeagues": city }))
-}
-
-async fn fetch_years(pool: &PgPool, game: Option<&str>, format: Option<&str>) -> Res<Vec<Value>> {
-    let Filters { where_sql, values } = build_tournament_filters(game, format, None);
-    let sql = q::SQL_6.replace("${where}", &where_sql);
-    Ok(rows(pool, &sql, &values)
-        .await?
-        .iter()
-        .map(|r| js::number(r.get("year")))
-        .filter(|n| js::is_safe_integer(*n))
-        .map(|n| json!(n as i64))
-        .collect())
-}
-
-async fn fetch_tournament_snapshot(pool: &PgPool, id: &str, standings_limit: Option<&str>, pairings_limit: Option<&str>) -> Res<Option<Value>> {
-    if id.is_empty() {
-        return Ok(None);
-    }
-    let found = rows(pool, q::SQL_7, &[Bind::Text(id.to_owned())]).await?;
-    let Some(row) = found.first() else { return Ok(None) };
-    let standings = rows(pool, q::SQL_8, &[Bind::Text(id.to_owned()), Bind::Int(clean_limit(standings_limit, 80, 300))]).await?;
-    let pairings = rows(pool, q::SQL_9, &[Bind::Text(id.to_owned()), Bind::Int(clean_limit(pairings_limit, 120, 500))]).await?;
-    Ok(Some(json!({
-        "tournament": tournament_from_row(row),
-        "standings": standings.iter().map(standing_from_row).collect::<Vec<_>>(),
-        "pairings": pairings.iter().map(pairing_from_row).collect::<Vec<_>>(),
-    })))
-}
-
-async fn fetch_public_tournament_snapshot(pool: &PgPool, id: &str, standings_limit: Option<&str>) -> Res<Option<Value>> {
-    if id.is_empty() {
-        return Ok(None);
-    }
-    let found = rows(pool, q::SQL_10, &[Bind::Text(id.to_owned())]).await?;
-    let Some(row) = found.first() else { return Ok(None) };
-    let standings = rows(pool, q::SQL_11, &[Bind::Text(id.to_owned()), Bind::Int(clean_limit(standings_limit, 80, 300))]).await?;
-    Ok(Some(json!({
-        "tournament": public_tournament_from_row(row),
-        "standings": standings.iter().map(public_standing_from_row).collect::<Vec<_>>(),
-        "pairings": [],
-    })))
-}
-
-struct DeckLimits<'a> {
-    result: Option<&'a str>,
-    card: Option<&'a str>,
-    player: Option<&'a str>,
-    decklist: Option<&'a str>,
-}
-
-async fn fetch_deck_detail(pool: &PgPool, id: &str, limits: DeckLimits<'_>) -> Res<Option<Value>> {
-    if id.is_empty() {
-        return Ok(None);
-    }
-    let mapping = has_blueprint_mapping_table(pool).await?;
-    let found = rows(pool, q::SQL_12, &[Bind::Text(id.to_owned())]).await?;
-    let Some(row) = found.first() else { return Ok(None) };
-    let cards_sql = q::SQL_13.replace("${JOIN}", &deck_card_image_join_sql("core", "display_name", mapping));
-    let cards = rows(pool, &cards_sql, &[Bind::Text(id.to_owned()), Bind::Int(clean_limit(limits.card, 24, 80))]).await?;
-    let results = rows(pool, q::SQL_14, &[Bind::Text(id.to_owned()), Bind::Int(clean_limit(limits.result, 80, 300))]).await?;
-    let players = rows(pool, q::SQL_15, &[Bind::Text(id.to_owned()), Bind::Int(clean_limit(limits.player, 10, 50))]).await?;
-    let decklist_ids: Vec<String> = results
-        .iter()
-        .map(|r| clean_decklist_id(r.get("decklist_id")))
-        .filter(|id| !id.is_empty())
-        .take(clean_limit(limits.decklist, 4, 20) as usize)
+pub fn scan_path(set_code: &str, num: &str) -> String {
+    let code: String = set_code
+        .trim()
+        .to_ascii_uppercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
         .collect();
-    let mut decklists = Vec::new();
-    if !decklist_ids.is_empty() {
-        let sql = q::SQL_16.replace("${JOIN}", &deck_card_image_join_sql("deck_card", "card_name", mapping));
-        let cards = rows(pool, &sql, &[Bind::TextArray(decklist_ids.clone())]).await?;
-        for decklist_id in &decklist_ids {
-            let base = results.iter().find(|r| clean_decklist_id(r.get("decklist_id")) == *decklist_id).cloned().unwrap_or(json!({}));
-            let mut merged: Map<String, Value> = base.as_object().cloned().unwrap_or_default();
-            merged.insert("decklist_id".into(), json!(decklist_id));
-            merged.insert("deck_id".into(), json!(id));
-            merged.insert("deck_name".into(), or_empty(row, "name"));
-            merged.insert("format_label".into(), or_chain(row, &["format_label", "format"], json!("")));
-            merged.insert("deck_source_url".into(), or_empty(row, "source_url"));
-            let mut detail = decklist_detail_from_row(&Value::Object(merged));
-            let grouped: Vec<Value> = cards
-                .iter()
-                .filter(|c| c.get("decklist_id").map(js::js_string).as_deref() == Some(decklist_id.as_str()))
-                .map(deck_card_from_row)
-                .collect();
-            detail["cards"] = Value::Array(grouped);
-            decklists.push(detail);
+    if code.is_empty() || num.trim().is_empty() {
+        return String::new();
+    }
+    let stripped = num.trim().trim_start_matches('0');
+    let norm = if stripped.is_empty() { "0" } else { stripped };
+    let padded = if norm.chars().all(|c| c.is_ascii_digit()) {
+        format!("{norm:0>3}")
+    } else {
+        norm.to_owned()
+    };
+    format!("/card-images/competitive/scans/{code}_{padded}_R_EN.png")
+}
+
+fn format_short_date(iso: &str, fallback_label: &str) -> String {
+    if !fallback_label.is_empty() {
+        return fallback_label.to_owned();
+    }
+    if iso.len() < 10 {
+        return iso.to_owned();
+    }
+    let year = &iso[2..4];
+    let month = match &iso[5..7] {
+        "01" => "Jan",
+        "02" => "Feb",
+        "03" => "Mar",
+        "04" => "Apr",
+        "05" => "May",
+        "06" => "Jun",
+        "07" => "Jul",
+        "08" => "Aug",
+        "09" => "Sep",
+        "10" => "Oct",
+        "11" => "Nov",
+        "12" => "Dec",
+        other => other,
+    };
+    let day = &iso[8..10];
+    format!("{day} {month} {year}")
+}
+
+fn tournament_json(row: &Value) -> Value {
+    let iso = str_field(row, "tournament_date_iso");
+    let date_label = format_short_date(iso, raw_str(row, "dateLabel"));
+    let status = match raw_str(row, "status") {
+        "" => "completed",
+        s => s,
+    };
+    let t_type = match raw_str(row, "type") {
+        "" => {
+            if status == "city_league" {
+                "city_league"
+            } else {
+                "regional"
+            }
+        }
+        s => s,
+    };
+    let region = match raw_str(row, "region") {
+        "" => "OT",
+        s => s,
+    };
+    json!({
+        "id": str_field(row, "tournament_id"),
+        "name": str_field(row, "name"),
+        "date": date_label,
+        "iso": iso,
+        "country": str_field(row, "country"),
+        "countryName": str_field(row, "country_name"),
+        "format": str_field(row, "format"),
+        "formatLabel": str_field(row, "format_label"),
+        "players": num0(row, "player_count"),
+        "winner": str_field(row, "winner_name"),
+        "winnerId": str_field(row, "winner_player_id"),
+        "winnerFlag": str_field(row, "winner_country"),
+        "winnerSprites": raw_strings(row, "winnerSprites"),
+        "winnerListId": raw_str(row, "winnerListId"),
+        "status": status,
+        "type": t_type,
+        "region": region,
+        "city": raw_str(row, "city"),
+        "shop": raw_str(row, "shop"),
+        "infoUrl": raw_str(row, "infoUrl"),
+        "isJp": raw_obj(row).get("isJp").and_then(Value::as_bool).unwrap_or(false),
+        "sourceUrl": str_field(row, "source_url"),
+        "standingsCount": num0(row, "standings_count"),
+    })
+}
+
+fn deck_json(row: &Value) -> Value {
+    let sprites = raw_strings(row, "sprites");
+    let primary_sprite = {
+        let s = raw_str(row, "sprite");
+        if !s.is_empty() {
+            s.to_owned()
+        } else {
+            sprites.first().cloned().unwrap_or_default()
+        }
+    };
+    let hero_set = raw_str(row, "set");
+    let hero_num = raw_str(row, "num");
+    let short = {
+        let s = raw_str(row, "short");
+        if !s.is_empty() {
+            s
+        } else {
+            str_field(row, "name")
+        }
+    };
+    json!({
+        "id": str_field(row, "deck_id"),
+        "name": str_field(row, "name"),
+        "short": short,
+        "annotation": raw_str(row, "annotation"),
+        "format": str_field(row, "format"),
+        "formatLabel": str_field(row, "format_label"),
+        "rank": num_or_null(row, "rank"),
+        "points": num0(row, "points"),
+        "share": num0(row, "share"),
+        "sprite": primary_sprite,
+        "sprites": sprites,
+        "set": hero_set,
+        "num": hero_num,
+        "heroScanUrl": scan_path(hero_set, hero_num),
+        "earningsText": row.get("earnings_text").cloned().unwrap_or(Value::Null),
+        "totalPoints": num_or_null(row, "total_points"),
+        "regionalTop8": num_or_null(row, "regional_top8"),
+        "regionalWins": num_or_null(row, "regional_wins"),
+        "internationalTop8": num_or_null(row, "international_top8"),
+        "internationalWins": num_or_null(row, "international_wins"),
+        "variants": row.get("variants").cloned().unwrap_or_else(|| json!([])),
+        "featured": raw_obj(row).get("featured").cloned().unwrap_or(Value::Null),
+        "sourceUrl": str_field(row, "source_url"),
+    })
+}
+
+fn player_json(row: &Value) -> Value {
+    let region = match raw_str(row, "region") {
+        "" => "OT",
+        s => s,
+    };
+    json!({
+        "id": str_field(row, "player_id"),
+        "name": str_field(row, "display_name"),
+        "flag": str_field(row, "country"),
+        "countryName": raw_str(row, "countryName"),
+        "region": region,
+        "rank": raw_obj(row).get("rank").cloned().unwrap_or(Value::Null),
+        "points": raw_i64(row, "points"),
+        "earnings": raw_i64(row, "earnings"),
+        "day2": raw_i64(row, "day2"),
+        "top8": raw_i64(row, "top8"),
+        "wins": raw_i64(row, "wins"),
+        "twitter": raw_str(row, "twitter"),
+        "metafy": raw_str(row, "metafy"),
+    })
+}
+
+fn card_json(row: &Value) -> Value {
+    let set_code = str_field(row, "set_code");
+    let num = str_field(row, "collector_number");
+    let mcid = row.get("marketplace_card_id").and_then(Value::as_i64);
+    let mpath = mcid.map(|id| format!("/marketplace/en/cards/{id}"));
+    json!({
+        "id": str_field(row, "card_id"),
+        "name": str_field(row, "name"),
+        "set": set_code,
+        "setName": str_field(row, "set_name"),
+        "num": num,
+        "supertype": str_field(row, "supertype"),
+        "type": str_field(row, "card_type"),
+        "hp": num_or_null(row, "hp"),
+        "rarity": str_field(row, "rarity"),
+        "usdPrice": num_or_null(row, "usd_price"),
+        "eurPrice": num_or_null(row, "eur_price"),
+        "scanUrl": scan_path(set_code, num),
+        "marketplaceCardId": mcid,
+        "marketplacePath": mpath,
+        "decklistCount": num0(row, "decklist_count"),
+        "sourceUrl": str_field(row, "source_url"),
+    })
+}
+
+pub fn aggregate_standings_meta(standings: &[Value]) -> Vec<Value> {
+    struct Bucket {
+        deck_id: String,
+        deck_name: String,
+        sprite: String,
+        sprites: Vec<String>,
+        count: usize,
+    }
+    let mut map: HashMap<String, Bucket> = HashMap::new();
+    let mut total = 0usize;
+    for row in standings {
+        let deck_id = row.get("deck").and_then(Value::as_str).unwrap_or("").trim();
+        let deck_name = row
+            .get("deckName")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let sprites: Vec<String> = row
+            .get("sprites")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let key = if !deck_id.is_empty() {
+            deck_id.to_owned()
+        } else if !deck_name.is_empty() {
+            format!("name:{deck_name}")
+        } else if !sprites.is_empty() {
+            format!("sp:{}", sprites.join("+"))
+        } else {
+            continue;
+        };
+        total += 1;
+        let entry = map.entry(key).or_insert_with(|| Bucket {
+            deck_id: deck_id.to_owned(),
+            deck_name: if !deck_name.is_empty() {
+                deck_name.to_owned()
+            } else {
+                sprites.join(" / ")
+            },
+            sprite: sprites.first().cloned().unwrap_or_default(),
+            sprites: sprites.clone(),
+            count: 0,
+        });
+        entry.count += 1;
+        if entry.sprite.is_empty() && !sprites.is_empty() {
+            entry.sprite = sprites[0].clone();
+            entry.sprites = sprites;
         }
     }
+    let denom = total.max(1) as f64;
+    let mut items: Vec<Bucket> = map.into_values().collect();
+    items.sort_by(|a, b| {
+        b.count
+            .cmp(&a.count)
+            .then_with(|| a.deck_name.cmp(&b.deck_name))
+    });
+    items
+        .into_iter()
+        .map(|b| {
+            let share = ((b.count as f64) / denom) * 100.0;
+            json!({
+                "deckId": b.deck_id,
+                "deckName": b.deck_name,
+                "sprite": b.sprite,
+                "sprites": b.sprites,
+                "count": b.count,
+                "share": (share * 100.0).round() / 100.0,
+            })
+        })
+        .collect()
+}
+
+async fn fetch_overview(pool: &PgPool) -> Res<Value> {
+    let meta_rows = rows_or_empty(
+        pool,
+        "SELECT key, value, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS updated_at
+         FROM public.limitless_public_meta WHERE key IN ('home', 'counts')",
+        &[],
+    );
+    let counts_sql = "
+        SELECT
+            (SELECT count(*)::bigint FROM public.limitless_public_tournaments WHERE coalesce(raw->>'status','completed') = 'completed') AS completed_tournaments,
+            (SELECT count(*)::bigint FROM public.limitless_public_tournaments WHERE raw->>'status' = 'upcoming') AS upcoming_tournaments,
+            (SELECT count(*)::bigint FROM public.limitless_public_tournaments WHERE raw->>'status' = 'city_league') AS city_leagues,
+            (SELECT count(*)::bigint FROM public.limitless_public_decks) AS decks,
+            (SELECT count(*)::bigint FROM public.limitless_public_decklists) AS decklists,
+            (SELECT count(*)::bigint FROM public.limitless_players) AS players,
+            (SELECT count(*)::bigint FROM public.limitless_public_sets) AS sets,
+            (SELECT count(*)::bigint FROM public.limitless_public_cards) AS cards,
+            (SELECT count(*)::bigint FROM public.limitless_public_tournament_standings) AS standings,
+            (SELECT coalesce(sum(player_count),0)::bigint FROM public.limitless_public_tournaments) AS total_players,
+            (SELECT to_char(max(updated_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM public.limitless_public_tournaments) AS updated_at
+    ";
+    let top_decks_sql = "
+        SELECT deck_id, name, format, format_label, rank, points, share::double precision AS share,
+               earnings_text, total_points, regional_top8, regional_wins, international_top8, international_wins,
+               variants, raw, source_url
+        FROM public.limitless_public_decks
+        WHERE coalesce(format, 'standard') = 'standard'
+        ORDER BY rank ASC NULLS LAST, points DESC, deck_id ASC
+        LIMIT 12
+    ";
+    let recent_sql = "
+        SELECT t.tournament_id, t.name, t.country, t.country_name, t.format, t.format_label,
+               to_char(t.tournament_date, 'YYYY-MM-DD') AS tournament_date_iso,
+               t.player_count, t.winner_player_id, t.winner_name, t.winner_country, t.source_url, t.raw,
+               0::bigint AS standings_count
+        FROM public.limitless_public_tournaments t
+        WHERE coalesce(t.raw->>'status', 'completed') = 'completed'
+        ORDER BY t.tournament_date DESC NULLS LAST, t.player_count DESC, t.tournament_id DESC
+        LIMIT 10
+    ";
+    let upcoming_sql = "
+        SELECT t.tournament_id, t.name, t.country, t.country_name, t.format, t.format_label,
+               to_char(t.tournament_date, 'YYYY-MM-DD') AS tournament_date_iso,
+               t.player_count, t.winner_player_id, t.winner_name, t.winner_country, t.source_url, t.raw,
+               0::bigint AS standings_count
+        FROM public.limitless_public_tournaments t
+        WHERE t.raw->>'status' = 'upcoming'
+        ORDER BY t.tournament_date ASC NULLS LAST, t.tournament_id ASC
+        LIMIT 10
+    ";
+    let city_sql = "
+        SELECT t.tournament_id, t.name, t.country, t.country_name, t.format, t.format_label,
+               to_char(t.tournament_date, 'YYYY-MM-DD') AS tournament_date_iso,
+               t.player_count, t.winner_player_id, t.winner_name, t.winner_country, t.source_url, t.raw,
+               0::bigint AS standings_count
+        FROM public.limitless_public_tournaments t
+        WHERE t.raw->>'status' = 'city_league'
+        ORDER BY t.tournament_date DESC NULLS LAST, t.tournament_id DESC
+        LIMIT 10
+    ";
+    let posts_sql = "
+        SELECT slug, title, excerpt, author, to_char(published_date, 'YYYY-MM-DD') AS published_date, thumbnail_key, source_url
+        FROM public.limitless_public_posts
+        ORDER BY published_date DESC NULLS LAST, slug ASC
+        LIMIT 6
+    ";
+    let tools_sql = "
+        SELECT tool_id, name, blurb, image_key, source_url
+        FROM public.limitless_public_tools
+        ORDER BY tool_id ASC
+        LIMIT 20
+    ";
+
+    let (meta, counts_rows, top_decks, recent, upcoming, city, posts, tools) = tokio::try_join!(
+        meta_rows,
+        rows_or_empty(pool, counts_sql, &[]),
+        rows_or_empty(pool, top_decks_sql, &[]),
+        rows_or_empty(pool, recent_sql, &[]),
+        rows_or_empty(pool, upcoming_sql, &[]),
+        rows_or_empty(pool, city_sql, &[]),
+        rows_or_empty(pool, posts_sql, &[]),
+        rows_or_empty(pool, tools_sql, &[]),
+    )?;
+
+    let home_meta = meta
+        .iter()
+        .find(|r| str_field(r, "key") == "home")
+        .and_then(|r| r.get("value"))
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+
+    let c = counts_rows.first().cloned().unwrap_or_else(|| json!({}));
+    let format_code = home_meta
+        .get("format")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("TEF-DLR");
+    let updated_at = home_meta
+        .get("updatedAt")
+        .cloned()
+        .filter(|v| js::truthy(Some(v)))
+        .or_else(|| c.get("updated_at").cloned())
+        .unwrap_or(Value::Null);
+
+    let top_decks_json: Vec<Value> = top_decks.iter().map(deck_json).collect();
+    let recent_json: Vec<Value> = recent.iter().map(tournament_json).collect();
+    let upcoming_json: Vec<Value> = upcoming.iter().map(tournament_json).collect();
+    let city_json: Vec<Value> = city.iter().map(tournament_json).collect();
+    let posts_json: Vec<Value> = posts
+        .iter()
+        .map(|p| {
+            let thumb = str_field(p, "thumbnail_key");
+            json!({
+                "id": str_field(p, "slug"),
+                "title": str_field(p, "title"),
+                "excerpt": str_field(p, "excerpt"),
+                "author": str_field(p, "author"),
+                "date": format_short_date(str_field(p, "published_date"), ""),
+                "iso": str_field(p, "published_date"),
+                "thumbnailUrl": if thumb.is_empty() { String::new() } else { format!("/card-images/competitive/{thumb}") },
+                "sourceUrl": str_field(p, "source_url"),
+            })
+        })
+        .collect();
+    let tools_json: Vec<Value> = tools
+        .iter()
+        .map(|t| {
+            let img = str_field(t, "image_key");
+            json!({
+                "id": str_field(t, "tool_id"),
+                "name": str_field(t, "name"),
+                "blurb": str_field(t, "blurb"),
+                "imageUrl": if img.is_empty() { String::new() } else { format!("/card-images/competitive/{img}") },
+                "sourceUrl": str_field(t, "source_url"),
+            })
+        })
+        .collect();
+
+    let latest = home_meta
+        .get("latest")
+        .cloned()
+        .unwrap_or_else(|| json!([]));
+    let completed_cnt = num0(&c, "completed_tournaments");
+    let city_cnt = num0(&c, "city_leagues");
+    let upcoming_cnt = num0(&c, "upcoming_tournaments");
+    let decks_cnt = num0(&c, "decks");
+    let decklists_cnt = num0(&c, "decklists");
+    let players_cnt = num0(&c, "players");
+    let sets_cnt = num0(&c, "sets");
+    let cards_cnt = num0(&c, "cards");
+    let standings_cnt = num0(&c, "standings");
+
+    Ok(json!({
+        "format": format_code,
+        "formatLabel": format!("Standard ({format_code})"),
+        "updatedAt": updated_at,
+        "latest": latest,
+        "counts": {
+            "tournaments": completed_cnt,
+            "upcoming": upcoming_cnt,
+            "cityLeagues": city_cnt,
+            "decks": decks_cnt,
+            "decklists": decklists_cnt,
+            "players": players_cnt,
+            "sets": sets_cnt,
+            "cards": cards_cnt,
+            "standings": standings_cnt,
+        },
+        "topDecks": top_decks_json,
+        "recentTournaments": recent_json,
+        "upcomingTournaments": upcoming_json,
+        "cityLeagues": city_json,
+        "posts": posts_json,
+        "tools": tools_json,
+        "summary": {
+            "tournamentCount": completed_cnt,
+            "totalPlayers": num0(&c, "total_players"),
+            "tournamentsWithStandings": standings_cnt,
+            "tournamentsWithPairings": 0,
+            "publicDeckCount": decks_cnt,
+            "publicDeckPoints": 0,
+            "updatedAt": updated_at,
+        },
+        "dashboard": {
+            "topDecks": top_decks_json,
+            "recentTournaments": recent_json,
+            "upcomingTournaments": upcoming_json,
+            "cityLeagues": city_json,
+        },
+        "tournaments": recent_json,
+        "games": [],
+        "years": [],
+    }))
+}
+
+async fn fetch_tournaments_view(pool: &PgPool, qs: &http::Query) -> Res<Value> {
+    let tab = clean_text(qs.search_param("tab"), 24).to_ascii_lowercase();
+    let tab = match tab.as_str() {
+        "upcoming" | "city" | "city_league" | "all" => tab.as_str(),
+        _ => "completed",
+    };
+    let page = clean_page(qs.search_param("page"));
+    let limit = clean_limit(qs.search_param("limit"), 50, 200);
+    let offset = (page - 1) * limit;
+    let query = clean_text(qs.search_param("q"), 100);
+    let types = clean_csv_tokens(
+        qs.search_param("types"),
+        &[
+            "worlds",
+            "international",
+            "regional",
+            "special",
+            "national",
+            "cl",
+            "city_league",
+        ],
+    );
+    let formats = clean_csv_tokens(
+        qs.search_param("formats"),
+        &["standard", "standard-jp", "expanded", "expanded-jp"],
+    );
+    let regions = clean_csv_tokens(
+        qs.search_param("regions"),
+        &["EU", "NA", "LA", "OC", "AS", "OT"],
+    );
+
+    let mut clauses = Vec::<String>::new();
+    let mut binds = Vec::<Bind>::new();
+
+    match tab {
+        "upcoming" => clauses.push("t.raw->>'status' = 'upcoming'".to_owned()),
+        "city" | "city_league" => clauses.push("t.raw->>'status' = 'city_league'".to_owned()),
+        "completed" => {
+            clauses.push("coalesce(t.raw->>'status', 'completed') = 'completed'".to_owned())
+        }
+        _ => {}
+    }
+    if !types.is_empty() {
+        binds.push(Bind::TextArray(types));
+        clauses.push(format!(
+            "coalesce(t.raw->>'type', 'regional') = ANY(${})",
+            binds.len()
+        ));
+    }
+    if !formats.is_empty() {
+        binds.push(Bind::TextArray(formats));
+        clauses.push(format!(
+            "lower(coalesce(t.format, '')) = ANY(${})",
+            binds.len()
+        ));
+    }
+    if !regions.is_empty() {
+        binds.push(Bind::TextArray(regions));
+        clauses.push(format!(
+            "coalesce(t.raw->>'region', 'OT') = ANY(${})",
+            binds.len()
+        ));
+    }
+    if !query.is_empty() {
+        binds.push(Bind::Text(format!("%{query}%")));
+        let n = binds.len();
+        clauses.push(format!(
+            "(t.name ILIKE ${n} OR coalesce(t.winner_name, '') ILIKE ${n} OR coalesce(t.country_name, '') ILIKE ${n} OR coalesce(t.raw->>'city', '') ILIKE ${n})"
+        ));
+    }
+
+    let where_sql = if clauses.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {}", clauses.join(" AND "))
+    };
+    let order_sql = if tab == "upcoming" {
+        "ORDER BY t.tournament_date ASC NULLS LAST, t.tournament_id ASC"
+    } else {
+        "ORDER BY t.tournament_date DESC NULLS LAST, t.player_count DESC, t.tournament_id DESC"
+    };
+
+    let count_sql = format!(
+        "SELECT count(*)::bigint AS total FROM public.limitless_public_tournaments t {where_sql}"
+    );
+    let mut list_binds = binds.clone();
+    list_binds.push(Bind::Int(limit));
+    let lim_n = list_binds.len();
+    list_binds.push(Bind::Int(offset));
+    let off_n = list_binds.len();
+    let list_sql = format!(
+        "SELECT t.tournament_id, t.name, t.country, t.country_name, t.format, t.format_label,
+                to_char(t.tournament_date, 'YYYY-MM-DD') AS tournament_date_iso,
+                t.player_count, t.winner_player_id, t.winner_name, t.winner_country, t.source_url, t.raw,
+                (SELECT count(*)::bigint FROM public.limitless_public_tournament_standings s WHERE s.tournament_id = t.tournament_id) AS standings_count
+         FROM public.limitless_public_tournaments t
+         {where_sql}
+         {order_sql}
+         LIMIT ${lim_n} OFFSET ${off_n}"
+    );
+
+    let (count_rows, item_rows) = tokio::try_join!(
+        rows_or_empty(pool, &count_sql, &binds),
+        rows_or_empty(pool, &list_sql, &list_binds),
+    )?;
+    let total = count_rows
+        .first()
+        .and_then(|r| r.get("total"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let total_pages = ((total + limit - 1) / limit).max(1);
+    Ok(json!({
+        "tab": tab,
+        "page": page,
+        "limit": limit,
+        "total": total,
+        "totalPages": total_pages,
+        "items": item_rows.iter().map(tournament_json).collect::<Vec<_>>(),
+    }))
+}
+
+async fn fetch_tournament_detail(
+    pool: &PgPool,
+    id: &str,
+    standings_limit: i64,
+) -> Res<Option<Value>> {
+    let t_sql = "
+        SELECT t.tournament_id, t.name, t.country, t.country_name, t.format, t.format_label,
+               to_char(t.tournament_date, 'YYYY-MM-DD') AS tournament_date_iso,
+               t.player_count, t.winner_player_id, t.winner_name, t.winner_country, t.source_url, t.raw,
+               (SELECT count(*)::bigint FROM public.limitless_public_tournament_standings s WHERE s.tournament_id = t.tournament_id) AS standings_count
+        FROM public.limitless_public_tournaments t
+        WHERE t.tournament_id = $1
+        LIMIT 1
+    ";
+    let t_list = match rows(pool, t_sql, &[Bind::Text(id.to_owned())]).await {
+        Ok(list) => list,
+        Err(error) if is_missing_table(&error) => Vec::new(),
+        Err(error) => return Err(error),
+    };
+    let Some(t_row) = t_list.into_iter().next() else {
+        return Ok(None);
+    };
+
+    let s_sql = r#"
+        SELECT s."placing", s.player_id, s.player_name, s.country, s.deck_id, s.deck_name,
+               s.variant, s.decklist_id, s.raw,
+               (dl.decklist_id IS NOT NULL) AS has_decklist,
+               dl.price_usd::double precision AS price_usd,
+               dl.price_eur::double precision AS price_eur
+        FROM public.limitless_public_tournament_standings s
+        LEFT JOIN public.limitless_public_decklists dl ON dl.decklist_id = s.decklist_id
+        WHERE s.tournament_id = $1
+        ORDER BY s."placing" ASC, s.player_name ASC
+        LIMIT $2
+    "#;
+    let dl_sql = r#"
+        SELECT decklist_id, "placing", player_id, player_name, country, deck_id, deck_name,
+               price_usd::double precision AS price_usd, price_eur::double precision AS price_eur
+        FROM public.limitless_public_decklists
+        WHERE tournament_id = $1
+        ORDER BY "placing" ASC NULLS LAST, decklist_id ASC
+        LIMIT 128
+    "#;
+    let s_binds = [Bind::Text(id.to_owned()), Bind::Int(standings_limit)];
+    let dl_binds = [Bind::Text(id.to_owned())];
+    let (s_rows, dl_rows) = tokio::try_join!(
+        rows_or_empty(pool, s_sql, &s_binds),
+        rows_or_empty(pool, dl_sql, &dl_binds),
+    )?;
+
+    let standings: Vec<Value> = s_rows
+        .iter()
+        .map(|r| {
+            let sprites = raw_strings(r, "sprites");
+            let sprite = sprites.first().cloned().unwrap_or_default();
+            json!({
+                "place": num0(r, "placing"),
+                "playerId": str_field(r, "player_id"),
+                "player": str_field(r, "player_name"),
+                "flag": str_field(r, "country"),
+                "deck": str_field(r, "deck_id"),
+                "deckName": str_field(r, "deck_name"),
+                "variant": str_field(r, "variant"),
+                "sprite": sprite,
+                "sprites": sprites,
+                "list": str_field(r, "decklist_id"),
+                "hasList": r.get("has_decklist").and_then(Value::as_bool).unwrap_or(false),
+                "priceUsd": num_or_null(r, "price_usd"),
+                "priceEur": num_or_null(r, "price_eur"),
+            })
+        })
+        .collect();
+
+    let meta = aggregate_standings_meta(&standings);
+    let mut seen_dl = HashSet::<String>::new();
+    let mut decklists = Vec::<Value>::new();
+    for r in &dl_rows {
+        let dlid = str_field(r, "decklist_id").to_owned();
+        if dlid.is_empty() || !seen_dl.insert(dlid.clone()) {
+            continue;
+        }
+        decklists.push(json!({
+            "id": dlid,
+            "place": num_or_null(r, "placing"),
+            "playerId": str_field(r, "player_id"),
+            "player": str_field(r, "player_name"),
+            "flag": str_field(r, "country"),
+            "deck": str_field(r, "deck_id"),
+            "deckName": str_field(r, "deck_name"),
+            "priceUsd": num_or_null(r, "price_usd"),
+            "priceEur": num_or_null(r, "price_eur"),
+        }));
+    }
+    // Also surface any decklist references present in standings even before full backfill scrapes them.
+    for row in &standings {
+        let dlid = row.get("list").and_then(Value::as_str).unwrap_or("");
+        let has_list = row.get("hasList").and_then(Value::as_bool).unwrap_or(false);
+        if has_list && !dlid.is_empty() && seen_dl.insert(dlid.to_owned()) {
+            decklists.push(json!({
+                "id": dlid,
+                "place": row["place"],
+                "playerId": row["playerId"],
+                "player": row["player"],
+                "flag": row["flag"],
+                "deck": row["deck"],
+                "deckName": row["deckName"],
+                "sprite": row["sprite"],
+                "sprites": row["sprites"],
+                "priceUsd": row["priceUsd"],
+                "priceEur": row["priceEur"],
+            }));
+        }
+    }
+
     Ok(Some(json!({
-        "deck": deck_detail_from_row(row),
-        "coreCards": cards.iter().map(deck_card_from_row).collect::<Vec<_>>(),
-        "results": results.iter().map(deck_result_from_row).collect::<Vec<_>>(),
-        "players": players.iter().map(deck_player_from_row).collect::<Vec<_>>(),
+        "tournament": tournament_json(&t_row),
+        "standings": standings,
+        "meta": meta,
+        "decklists": decklists,
+    })))
+}
+
+async fn fetch_decks_view(pool: &PgPool, qs: &http::Query) -> Res<Value> {
+    let format = clean_text(qs.search_param("format"), 24).to_ascii_lowercase();
+    let rank = clean_text(qs.search_param("rank"), 24).to_ascii_lowercase();
+    let query = clean_text(qs.search_param("q"), 100);
+    let page = clean_page(qs.search_param("page"));
+    let limit = clean_limit(qs.search_param("limit"), 100, 250);
+    let offset = (page - 1) * limit;
+
+    let mut clauses = Vec::<String>::new();
+    let mut binds = Vec::<Bind>::new();
+    match format.as_str() {
+        "standard" => clauses.push("coalesce(format, 'standard') = 'standard'".to_owned()),
+        "expanded" => clauses.push("format = 'expanded'".to_owned()),
+        _ => {}
+    }
+    if !query.is_empty() {
+        binds.push(Bind::Text(format!("%{query}%")));
+        clauses.push(format!(
+            "(name ILIKE ${0} OR coalesce(raw->>'short','') ILIKE ${0})",
+            binds.len()
+        ));
+    }
+    let where_sql = if clauses.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {}", clauses.join(" AND "))
+    };
+    let order_sql = match rank.as_str() {
+        "share" => "ORDER BY share DESC, points DESC, deck_id ASC",
+        "wins" => "ORDER BY coalesce(regional_wins, 0) + coalesce(international_wins, 0) DESC, points DESC, deck_id ASC",
+        "name" => "ORDER BY name ASC, deck_id ASC",
+        _ => "ORDER BY points DESC, share DESC, rank ASC NULLS LAST, deck_id ASC",
+    };
+
+    let count_sql =
+        format!("SELECT count(*)::bigint AS total FROM public.limitless_public_decks {where_sql}");
+    let mut list_binds = binds.clone();
+    list_binds.push(Bind::Int(limit));
+    let lim_n = list_binds.len();
+    list_binds.push(Bind::Int(offset));
+    let off_n = list_binds.len();
+    let list_sql = format!(
+        "SELECT deck_id, name, format, format_label, rank, points, share::double precision AS share,
+                earnings_text, total_points, regional_top8, regional_wins, international_top8, international_wins,
+                variants, raw, source_url
+         FROM public.limitless_public_decks
+         {where_sql}
+         {order_sql}
+         LIMIT ${lim_n} OFFSET ${off_n}"
+    );
+
+    let (count_rows, item_rows) = tokio::try_join!(
+        rows_or_empty(pool, &count_sql, &binds),
+        rows_or_empty(pool, &list_sql, &list_binds),
+    )?;
+    let total = count_rows
+        .first()
+        .and_then(|r| r.get("total"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let total_pages = ((total + limit - 1) / limit).max(1);
+    Ok(json!({
+        "format": if format.is_empty() { "all" } else { format.as_str() },
+        "rank": if rank.is_empty() { "points" } else { rank.as_str() },
+        "page": page,
+        "limit": limit,
+        "total": total,
+        "totalPages": total_pages,
+        "items": item_rows.iter().map(deck_json).collect::<Vec<_>>(),
+    }))
+}
+
+async fn fetch_deck_detail(pool: &PgPool, id: &str) -> Res<Option<Value>> {
+    let deck_sql = "
+        SELECT deck_id, name, format, format_label, rank, points, share::double precision AS share,
+               earnings_text, total_points, regional_top8, regional_wins, international_top8, international_wins,
+               variants, raw, source_url
+        FROM public.limitless_public_decks
+        WHERE deck_id = $1
+        LIMIT 1
+    ";
+    let deck_list = match rows(pool, deck_sql, &[Bind::Text(id.to_owned())]).await {
+        Ok(list) => list,
+        Err(error) if is_missing_table(&error) => Vec::new(),
+        Err(error) => return Err(error),
+    };
+    let Some(deck_row) = deck_list.into_iter().next() else {
+        return Ok(None);
+    };
+
+    let core_sql = "
+        SELECT cc.card_key, cc.display_name, cc.count::double precision AS count,
+               cc.inclusion_share::double precision AS inclusion_share,
+               cc.set_code, cc.collector_number, cc.source_url,
+               lc.card_id, lc.name AS catalog_name, lc.marketplace_card_id
+        FROM public.limitless_public_deck_core_cards cc
+        LEFT JOIN public.limitless_public_cards lc
+          ON upper(lc.set_code) = upper(coalesce(cc.set_code, ''))
+         AND lc.normalized_number = regexp_replace(coalesce(cc.collector_number, ''), '^0+', '')
+        WHERE cc.deck_id = $1
+        ORDER BY cc.inclusion_share DESC NULLS LAST, cc.count DESC NULLS LAST, cc.card_key ASC
+        LIMIT 60
+    ";
+    let res_sql = r#"
+        SELECT r.tournament_id, r.tournament_name,
+               to_char(r.tournament_date, 'YYYY-MM-DD') AS tournament_date_iso,
+               r.format, r."placing", r.placing_label, r.variant,
+               r.player_id, r.player_name, r.decklist_id,
+               (dl.decklist_id IS NOT NULL) AS has_decklist
+        FROM public.limitless_public_deck_results r
+        LEFT JOIN public.limitless_public_decklists dl ON dl.decklist_id = r.decklist_id
+        WHERE r.deck_id = $1
+        ORDER BY r.tournament_date DESC NULLS LAST, r."placing" ASC
+        LIMIT 80
+    "#;
+    let standings_fallback_sql = r#"
+        SELECT s.tournament_id, t.name AS tournament_name,
+               to_char(t.tournament_date, 'YYYY-MM-DD') AS tournament_date_iso,
+               t.format, s."placing", s.player_id, s.player_name, s.country, s.decklist_id,
+               (dl.decklist_id IS NOT NULL) AS has_decklist
+        FROM public.limitless_public_tournament_standings s
+        JOIN public.limitless_public_tournaments t ON t.tournament_id = s.tournament_id
+        LEFT JOIN public.limitless_public_decklists dl ON dl.decklist_id = s.decklist_id
+        WHERE s.deck_id = $1
+        ORDER BY t.tournament_date DESC NULLS LAST, s."placing" ASC
+        LIMIT 80
+    "#;
+    let players_sql = "
+        SELECT player_id, player_name, country, rank, points
+        FROM public.limitless_public_deck_players
+        WHERE deck_id = $1
+        ORDER BY rank ASC NULLS LAST, points DESC, player_name ASC
+        LIMIT 30
+    ";
+    let lists_sql = r#"
+        SELECT decklist_id, tournament_id, tournament_name,
+               to_char(tournament_date, 'YYYY-MM-DD') AS tournament_date_iso,
+               player_id, player_name, country, "placing",
+               price_usd::double precision AS price_usd, price_eur::double precision AS price_eur
+        FROM public.limitless_public_decklists
+        WHERE deck_id = $1
+        ORDER BY tournament_date DESC NULLS LAST, "placing" ASC NULLS LAST, decklist_id DESC
+        LIMIT 40
+    "#;
+
+    let id_bind = [Bind::Text(id.to_owned())];
+    let (core_rows, res_rows, fb_rows, player_rows, list_rows) = tokio::try_join!(
+        rows_or_empty(pool, core_sql, &id_bind),
+        rows_or_empty(pool, res_sql, &id_bind),
+        rows_or_empty(pool, standings_fallback_sql, &id_bind),
+        rows_or_empty(pool, players_sql, &id_bind),
+        rows_or_empty(pool, lists_sql, &id_bind),
+    )?;
+
+    let core_cards: Vec<Value> = core_rows
+        .iter()
+        .map(|r| {
+            let sc = str_field(r, "set_code");
+            let cn = str_field(r, "collector_number");
+            let name = match str_field(r, "catalog_name") {
+                "" => str_field(r, "display_name"),
+                s => s,
+            };
+            let cid = {
+                let c = str_field(r, "card_id");
+                if !c.is_empty() {
+                    c.to_owned()
+                } else if !sc.is_empty() && !cn.is_empty() {
+                    format!("{}-{}", sc.to_ascii_lowercase(), cn.trim_start_matches('0'))
+                } else {
+                    String::new()
+                }
+            };
+            let mcid = r.get("marketplace_card_id").and_then(Value::as_i64);
+            json!({
+                "cardKey": str_field(r, "card_key"),
+                "cardId": cid,
+                "name": name,
+                "set": sc,
+                "num": cn,
+                "count": num_or_null(r, "count"),
+                "inclusionShare": num_or_null(r, "inclusion_share"),
+                "scanUrl": scan_path(sc, cn),
+                "marketplaceCardId": mcid,
+                "marketplacePath": mcid.map(|x| format!("/marketplace/en/cards/{x}")),
+            })
+        })
+        .collect();
+
+    let results_source = if !res_rows.is_empty() {
+        &res_rows
+    } else {
+        &fb_rows
+    };
+    let results: Vec<Value> = results_source
+        .iter()
+        .map(|r| {
+            let iso = str_field(r, "tournament_date_iso");
+            json!({
+                "tournamentId": str_field(r, "tournament_id"),
+                "tournamentName": str_field(r, "tournament_name"),
+                "date": format_short_date(iso, ""),
+                "iso": iso,
+                "format": str_field(r, "format"),
+                "place": num0(r, "placing"),
+                "placeLabel": str_field(r, "placing_label"),
+                "playerId": str_field(r, "player_id"),
+                "player": str_field(r, "player_name"),
+                "list": str_field(r, "decklist_id"),
+                "hasList": r.get("has_decklist").and_then(Value::as_bool).unwrap_or(false),
+            })
+        })
+        .collect();
+
+    let players: Vec<Value> = player_rows
+        .iter()
+        .map(|r| {
+            json!({
+                "rank": num_or_null(r, "rank"),
+                "id": str_field(r, "player_id"),
+                "name": str_field(r, "player_name"),
+                "flag": str_field(r, "country"),
+                "points": num0(r, "points"),
+            })
+        })
+        .collect();
+
+    let decklists: Vec<Value> = list_rows
+        .iter()
+        .map(|r| {
+            let iso = str_field(r, "tournament_date_iso");
+            json!({
+                "id": str_field(r, "decklist_id"),
+                "event": str_field(r, "tournament_id"),
+                "eventName": str_field(r, "tournament_name"),
+                "date": format_short_date(iso, ""),
+                "iso": iso,
+                "playerId": str_field(r, "player_id"),
+                "player": str_field(r, "player_name"),
+                "flag": str_field(r, "country"),
+                "place": num_or_null(r, "placing"),
+                "priceUsd": num_or_null(r, "price_usd"),
+                "priceEur": num_or_null(r, "price_eur"),
+            })
+        })
+        .collect();
+
+    Ok(Some(json!({
+        "deck": deck_json(&deck_row),
+        "coreCards": core_cards,
+        "results": results,
+        "players": players,
         "decklists": decklists,
     })))
 }
 
 async fn fetch_decklist_detail(pool: &PgPool, id: &str) -> Res<Option<Value>> {
-    if id.is_empty() {
+    let header_sql = r#"
+        SELECT dl.decklist_id, dl.tournament_id,
+               coalesce(dl.tournament_name, t.name, '') AS tournament_name,
+               to_char(coalesce(dl.tournament_date, t.tournament_date), 'YYYY-MM-DD') AS tournament_date_iso,
+               dl.deck_id, coalesce(dl.deck_name, d.name, '') AS deck_name,
+               dl.player_id, dl.player_name, dl.country, dl."placing",
+               coalesce(dl.format, t.format, '') AS format,
+               dl.lang, dl.is_jp,
+               dl.price_usd::double precision AS price_usd,
+               dl.price_eur::double precision AS price_eur,
+               dl.source_url, dl.raw
+        FROM public.limitless_public_decklists dl
+        LEFT JOIN public.limitless_public_tournaments t ON t.tournament_id = dl.tournament_id
+        LEFT JOIN public.limitless_public_decks d ON d.deck_id = dl.deck_id
+        WHERE dl.decklist_id = $1
+        LIMIT 1
+    "#;
+    let cards_sql = "
+        SELECT c.card_key, c.card_name, c.count::double precision AS count, c.section,
+               c.set_code, c.collector_number, c.source_url,
+               lc.card_id, lc.marketplace_card_id,
+               lc.usd_price::double precision AS usd_price,
+               lc.eur_price::double precision AS eur_price
+        FROM public.limitless_public_decklist_cards c
+        LEFT JOIN public.limitless_public_cards lc
+          ON upper(lc.set_code) = upper(coalesce(c.set_code, ''))
+         AND lc.normalized_number = regexp_replace(coalesce(c.collector_number, ''), '^0+', '')
+        WHERE c.decklist_id = $1
+        ORDER BY CASE c.section WHEN 'pokemon' THEN 1 WHEN 'trainer' THEN 2 WHEN 'energy' THEN 3 ELSE 4 END,
+                 c.count DESC, c.card_name ASC
+    ";
+    let id_bind = [Bind::Text(id.to_owned())];
+    let (h_rows, c_rows) = tokio::try_join!(
+        rows_or_empty(pool, header_sql, &id_bind),
+        rows_or_empty(pool, cards_sql, &id_bind),
+    )?;
+    if h_rows.is_empty() && c_rows.is_empty() {
         return Ok(None);
     }
-    let mapping = has_blueprint_mapping_table(pool).await?;
-    let mut detail = rows(pool, q::SQL_17, &[Bind::Text(id.to_owned())]).await?.into_iter().next();
-    if detail.is_none() {
-        detail = rows(pool, q::SQL_18, &[Bind::Text(id.to_owned())]).await?.into_iter().next();
+
+    let mut pokemon = Vec::new();
+    let mut trainer = Vec::new();
+    let mut energy = Vec::new();
+    let mut flat = Vec::new();
+
+    for r in &c_rows {
+        let sc = str_field(r, "set_code");
+        let cn = str_field(r, "collector_number");
+        let section = str_field(r, "section");
+        let mcid = r.get("marketplace_card_id").and_then(Value::as_i64);
+        let cid = {
+            let c = str_field(r, "card_id");
+            if !c.is_empty() {
+                c.to_owned()
+            } else if !sc.is_empty() && !cn.is_empty() {
+                let norm = cn.trim_start_matches('0');
+                format!(
+                    "{}-{}",
+                    sc.to_ascii_lowercase(),
+                    if norm.is_empty() { "0" } else { norm }
+                )
+            } else {
+                String::new()
+            }
+        };
+        let item = json!({
+            "section": section,
+            "count": num0(r, "count"),
+            "name": str_field(r, "card_name"),
+            "set": sc,
+            "num": cn,
+            "cardId": cid,
+            "scanUrl": scan_path(sc, cn),
+            "marketplaceCardId": mcid,
+            "marketplacePath": mcid.map(|x| format!("/marketplace/en/cards/{x}")),
+            "usdPrice": num_or_null(r, "usd_price"),
+            "eurPrice": num_or_null(r, "eur_price"),
+        });
+        match section {
+            "pokemon" => pokemon.push(item.clone()),
+            "energy" => energy.push(item.clone()),
+            _ => trainer.push(item.clone()),
+        }
+        flat.push(item);
     }
-    let sql = q::SQL_19.replace("${JOIN}", &deck_card_image_join_sql("deck_card", "card_name", mapping));
-    let cards = rows(pool, &sql, &[Bind::Text(id.to_owned())]).await?;
-    if detail.is_none() && cards.is_empty() {
-        return Ok(None);
-    }
-    let detail = detail.unwrap_or_else(|| json!({ "decklist_id": id }));
+
+    let h = h_rows
+        .first()
+        .cloned()
+        .unwrap_or_else(|| json!({ "decklist_id": id }));
+    let iso = str_field(&h, "tournament_date_iso");
     Ok(Some(json!({
-        "decklist": decklist_detail_from_row(&detail),
-        "cards": cards.iter().map(deck_card_from_row).collect::<Vec<_>>(),
+        "decklist": {
+            "id": str_field(&h, "decklist_id"),
+            "deck": str_field(&h, "deck_id"),
+            "deckName": str_field(&h, "deck_name"),
+            "event": str_field(&h, "tournament_id"),
+            "eventName": str_field(&h, "tournament_name"),
+            "date": format_short_date(iso, ""),
+            "iso": iso,
+            "playerId": str_field(&h, "player_id"),
+            "player": str_field(&h, "player_name"),
+            "flag": str_field(&h, "country"),
+            "place": num_or_null(&h, "placing"),
+            "format": str_field(&h, "format"),
+            "lang": str_field(&h, "lang"),
+            "isJp": h.get("is_jp").and_then(Value::as_bool).unwrap_or(false),
+            "priceUsd": num_or_null(&h, "price_usd"),
+            "priceEur": num_or_null(&h, "price_eur"),
+            "sourceUrl": str_field(&h, "source_url"),
+        },
+        "pokemon": pokemon,
+        "trainer": trainer,
+        "energy": energy,
+        "cards": flat,
     })))
 }
 
-async fn fetch_summary(pool: &PgPool, game: Option<&str>, format: Option<&str>, year: Option<&str>) -> Res<Value> {
-    let Filters { where_sql, values } = build_tournament_filters(game, format, year);
-    let sql = q::SQL_20.replace("${where}", &where_sql);
-    let row = rows(pool, &sql, &values).await?.into_iter().next().unwrap_or(json!({}));
-    let public = rows(pool, q::SQL_21, &[]).await.unwrap_or_default().into_iter().next().unwrap_or(json!({}));
+async fn fetch_players_view(pool: &PgPool, qs: &http::Query) -> Res<Value> {
+    let rank = clean_text(qs.search_param("rank"), 24).to_ascii_lowercase();
+    let region = clean_text(qs.search_param("region"), 16).to_ascii_uppercase();
+    let query = clean_text(qs.search_param("q"), 100);
+    let page = clean_page(qs.search_param("page"));
+    let limit = clean_limit(qs.search_param("limit"), 50, 200);
+    let offset = (page - 1) * limit;
+
+    let mut clauses = Vec::<String>::new();
+    let mut binds = Vec::<Bind>::new();
+    if matches!(region.as_str(), "EU" | "NA" | "LA" | "OC" | "AS" | "OT") {
+        binds.push(Bind::Text(region.clone()));
+        clauses.push(format!("coalesce(raw->>'region', 'OT') = ${}", binds.len()));
+    }
+    if !query.is_empty() {
+        binds.push(Bind::Text(format!("%{query}%")));
+        clauses.push(format!(
+            "(display_name ILIKE ${0} OR coalesce(country,'') ILIKE ${0})",
+            binds.len()
+        ));
+    }
+    let where_sql = if clauses.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {}", clauses.join(" AND "))
+    };
+    let metric_col = match rank.as_str() {
+        "earnings" => "coalesce((raw->>'earnings')::bigint, 0)",
+        "day2" => "coalesce((raw->>'day2')::bigint, 0)",
+        "top8" => "coalesce((raw->>'top8')::bigint, 0)",
+        "wins" => "coalesce((raw->>'wins')::bigint, 0)",
+        _ => "coalesce((raw->>'points')::bigint, 0)",
+    };
+
+    let count_sql =
+        format!("SELECT count(*)::bigint AS total FROM public.limitless_players {where_sql}");
+    let mut list_binds = binds.clone();
+    list_binds.push(Bind::Int(limit));
+    let lim_n = list_binds.len();
+    list_binds.push(Bind::Int(offset));
+    let off_n = list_binds.len();
+    let list_sql = format!(
+        "SELECT player_id, display_name, country, raw
+         FROM public.limitless_players
+         {where_sql}
+         ORDER BY {metric_col} DESC, coalesce((raw->>'points')::bigint, 0) DESC, player_id ASC
+         LIMIT ${lim_n} OFFSET ${off_n}"
+    );
+
+    let (count_rows, item_rows) = tokio::try_join!(
+        rows_or_empty(pool, &count_sql, &binds),
+        rows_or_empty(pool, &list_sql, &list_binds),
+    )?;
+    let total = count_rows
+        .first()
+        .and_then(|r| r.get("total"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let total_pages = ((total + limit - 1) / limit).max(1);
     Ok(json!({
-        "tournamentCount": num0(&row, "tournament_count"),
-        "totalPlayers": num0(&row, "total_players"),
-        "tournamentsWithStandings": num0(&row, "standings_count"),
-        "tournamentsWithPairings": num0(&row, "pairings_count"),
-        "publicDeckCount": num0(&public, "deck_count"),
-        "publicDeckPoints": num0(&public, "total_points"),
-        "updatedAt": public.get("updated_at").filter(|v| js::truthy(Some(v))).or(row.get("updated_at").filter(|v| js::truthy(Some(v)))).cloned().unwrap_or(Value::Null),
+        "rank": if rank.is_empty() { "points" } else { rank.as_str() },
+        "region": region,
+        "page": page,
+        "limit": limit,
+        "total": total,
+        "totalPages": total_pages,
+        "items": item_rows.iter().map(player_json).collect::<Vec<_>>(),
     }))
 }
 
-const DETAIL_CACHE: &str = "public, max-age=30, s-maxage=180, stale-while-revalidate=300";
+async fn fetch_player_detail(pool: &PgPool, id: &str) -> Res<Option<Value>> {
+    let p_sql = "SELECT player_id, display_name, country, raw FROM public.limitless_players WHERE player_id = $1 LIMIT 1";
+    let s_sql = r#"
+        SELECT s.tournament_id, t.name AS tournament_name,
+               to_char(t.tournament_date, 'YYYY-MM-DD') AS tournament_date_iso,
+               s."placing", s.deck_id, s.deck_name, s.decklist_id, s.raw,
+               (dl.decklist_id IS NOT NULL) AS has_decklist
+        FROM public.limitless_public_tournament_standings s
+        LEFT JOIN public.limitless_public_tournaments t ON t.tournament_id = s.tournament_id
+        LEFT JOIN public.limitless_public_decklists dl ON dl.decklist_id = s.decklist_id
+        WHERE s.player_id = $1
+        ORDER BY t.tournament_date DESC NULLS LAST, s."placing" ASC
+        LIMIT 120
+    "#;
+    let id_bind = [Bind::Text(id.to_owned())];
+    let (p_rows, s_rows) = tokio::try_join!(
+        rows_or_empty(pool, p_sql, &id_bind),
+        rows_or_empty(pool, s_sql, &id_bind),
+    )?;
+
+    let p_row = match p_rows.into_iter().next() {
+        Some(r) => r,
+        None if !s_rows.is_empty() => json!({
+            "player_id": id,
+            "display_name": id,
+            "country": "",
+            "raw": {},
+        }),
+        None => return Ok(None),
+    };
+
+    let mut seen = HashSet::<(String, i64)>::new();
+    let mut results = Vec::<Value>::new();
+
+    for r in &s_rows {
+        let tid = str_field(r, "tournament_id").to_owned();
+        let place = r.get("placing").and_then(Value::as_i64).unwrap_or(0);
+        seen.insert((tid.clone(), place));
+        let iso = str_field(r, "tournament_date_iso");
+        let sprites = raw_strings(r, "sprites");
+        results.push(json!({
+            "tid": tid,
+            "tournamentName": str_field(r, "tournament_name"),
+            "date": format_short_date(iso, ""),
+            "iso": iso,
+            "place": place,
+            "deckId": str_field(r, "deck_id"),
+            "deckName": str_field(r, "deck_name"),
+            "sprite": sprites.first().cloned().unwrap_or_default(),
+            "sprites": sprites,
+            "list": str_field(r, "decklist_id"),
+            "hasList": r.get("has_decklist").and_then(Value::as_bool).unwrap_or(false),
+        }));
+    }
+
+    if let Some(finishes) = raw_obj(&p_row).get("finishes").and_then(Value::as_array) {
+        for f in finishes {
+            let tid = f
+                .get("tournamentId")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            let place = f.get("placing").and_then(Value::as_i64).unwrap_or(0);
+            if !tid.is_empty() && seen.contains(&(tid.clone(), place)) {
+                continue;
+            }
+            let sprites: Vec<String> = f
+                .get("sprites")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            results.push(json!({
+                "tid": tid,
+                "tournamentName": f.get("tournamentName").and_then(Value::as_str).unwrap_or(""),
+                "date": f.get("dateText").and_then(Value::as_str).unwrap_or(""),
+                "place": place,
+                "deckId": f.get("deckId").and_then(Value::as_str).unwrap_or(""),
+                "deckName": f.get("deckName").and_then(Value::as_str).unwrap_or(""),
+                "sprite": sprites.first().cloned().unwrap_or_default(),
+                "sprites": sprites,
+                "list": f.get("decklistId").and_then(Value::as_str).unwrap_or(""),
+                "hasList": false,
+                "cash": f.get("cashText").and_then(Value::as_str).unwrap_or(""),
+                "points": f.get("points").and_then(Value::as_i64).unwrap_or(0),
+            }));
+        }
+    }
+
+    Ok(Some(json!({
+        "player": player_json(&p_row),
+        "results": results,
+    })))
+}
+
+async fn fetch_sets_view(pool: &PgPool) -> Res<Value> {
+    let sql = "
+        SELECT set_code, name, era, to_char(release_date, 'YYYY-MM-DD') AS release_date_iso,
+               card_count, playability_pct::double precision AS playability_pct,
+               usd_total::double precision AS usd_total, eur_total::double precision AS eur_total,
+               symbol_key, source_url
+        FROM public.limitless_public_sets
+        ORDER BY release_date DESC NULLS LAST, set_code ASC
+    ";
+    let list = rows_or_empty(pool, sql, &[]).await?;
+    let items: Vec<Value> = list
+        .iter()
+        .map(|r| {
+            let sym = str_field(r, "symbol_key");
+            let iso = str_field(r, "release_date_iso");
+            json!({
+                "code": str_field(r, "set_code"),
+                "name": str_field(r, "name"),
+                "era": str_field(r, "era"),
+                "releaseDate": format_short_date(iso, ""),
+                "iso": iso,
+                "cardCount": num0(r, "card_count"),
+                "playabilityPct": num_or_null(r, "playability_pct"),
+                "usdTotal": num_or_null(r, "usd_total"),
+                "eurTotal": num_or_null(r, "eur_total"),
+                "symbolUrl": if sym.is_empty() { String::new() } else { format!("/card-images/competitive/{sym}") },
+                "sourceUrl": str_field(r, "source_url"),
+            })
+        })
+        .collect();
+    Ok(json!({ "total": items.len(), "items": items }))
+}
+
+async fn fetch_cards_view(pool: &PgPool, qs: &http::Query) -> Res<Value> {
+    let set_code = clean_entity_id(qs.search_param("set"), 16).to_ascii_uppercase();
+    let query = clean_text(qs.search_param("q"), 100);
+    let page = clean_page(qs.search_param("page"));
+    let limit = clean_limit(qs.search_param("limit"), 60, 200);
+    let offset = (page - 1) * limit;
+
+    let mut clauses = Vec::<String>::new();
+    let mut binds = Vec::<Bind>::new();
+    if !set_code.is_empty() {
+        binds.push(Bind::Text(set_code.clone()));
+        clauses.push(format!("upper(c.set_code) = ${}", binds.len()));
+    }
+    if !query.is_empty() {
+        binds.push(Bind::Text(format!("%{query}%")));
+        let n = binds.len();
+        clauses.push(format!(
+            "(c.name ILIKE ${n} OR c.set_code ILIKE ${n} OR coalesce(c.set_name,'') ILIKE ${n} OR c.collector_number ILIKE ${n} OR coalesce(c.card_type,'') ILIKE ${n})"
+        ));
+    }
+    let where_sql = if clauses.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {}", clauses.join(" AND "))
+    };
+
+    let count_sql = format!(
+        "SELECT count(*)::bigint AS total FROM public.limitless_public_cards c {where_sql}"
+    );
+    let mut list_binds = binds.clone();
+    list_binds.push(Bind::Int(limit));
+    let lim_n = list_binds.len();
+    list_binds.push(Bind::Int(offset));
+    let off_n = list_binds.len();
+    let list_sql = format!(
+        "SELECT c.card_id, c.set_code, c.set_name, c.collector_number, c.name, c.supertype,
+                c.card_type, c.hp, c.rarity, c.usd_price::double precision AS usd_price,
+                c.eur_price::double precision AS eur_price, c.marketplace_card_id, c.source_url,
+                0::bigint AS decklist_count
+         FROM public.limitless_public_cards c
+         LEFT JOIN public.limitless_public_sets s ON s.set_code = c.set_code
+         {where_sql}
+         ORDER BY s.release_date DESC NULLS LAST, c.set_code ASC,
+                  NULLIF(regexp_replace(c.collector_number, '[^0-9]', '', 'g'), '')::integer ASC NULLS LAST,
+                  c.collector_number ASC
+         LIMIT ${lim_n} OFFSET ${off_n}"
+    );
+    let (count_rows, item_rows) = tokio::try_join!(
+        rows_or_empty(pool, &count_sql, &binds),
+        rows_or_empty(pool, &list_sql, &list_binds),
+    )?;
+    let total = count_rows
+        .first()
+        .and_then(|r| r.get("total"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let total_pages = ((total + limit - 1) / limit).max(1);
+    Ok(json!({
+        "set": set_code,
+        "q": query,
+        "page": page,
+        "limit": limit,
+        "total": total,
+        "totalPages": total_pages,
+        "items": item_rows.iter().map(card_json).collect::<Vec<_>>(),
+    }))
+}
+
+async fn fetch_card_detail(pool: &PgPool, id: &str) -> Res<Option<Value>> {
+    let cid = id.to_ascii_lowercase();
+    let card_sql = "
+        SELECT card_id, set_code, set_name, collector_number, normalized_number, name, supertype,
+               card_type, hp, rarity, usd_price::double precision AS usd_price,
+               eur_price::double precision AS eur_price, marketplace_card_id, source_url,
+               0::bigint AS decklist_count
+        FROM public.limitless_public_cards
+        WHERE lower(card_id) = $1
+        LIMIT 1
+    ";
+    let Some(c_row) = rows_or_empty(pool, card_sql, &[Bind::Text(cid)])
+        .await?
+        .into_iter()
+        .next()
+    else {
+        return Ok(None);
+    };
+    let sc = str_field(&c_row, "set_code").to_ascii_uppercase();
+    let norm_num = str_field(&c_row, "normalized_number").to_owned();
+
+    let decks_sql = "
+        SELECT d.deck_id, d.name, d.share::double precision AS share, d.points, d.raw,
+               cc.count::double precision AS avg_count, cc.inclusion_share::double precision AS inclusion_share
+        FROM public.limitless_public_deck_core_cards cc
+        JOIN public.limitless_public_decks d ON d.deck_id = cc.deck_id
+        WHERE upper(coalesce(cc.set_code, '')) = $1
+          AND regexp_replace(coalesce(cc.collector_number, ''), '^0+', '') = $2
+        ORDER BY d.share DESC, d.points DESC
+        LIMIT 30
+    ";
+    let lists_sql = r#"
+        SELECT dl.decklist_id, dl.deck_id, dl.deck_name, dl.tournament_id, dl.tournament_name,
+               to_char(dl.tournament_date, 'YYYY-MM-DD') AS tournament_date_iso,
+               dl.player_id, dl.player_name, dl.country, dl."placing",
+               dc.count::double precision AS card_count
+        FROM public.limitless_public_decklist_cards dc
+        JOIN public.limitless_public_decklists dl ON dl.decklist_id = dc.decklist_id
+        WHERE upper(coalesce(dc.set_code, '')) = $1
+          AND regexp_replace(coalesce(dc.collector_number, ''), '^0+', '') = $2
+        ORDER BY dl.tournament_date DESC NULLS LAST, dl."placing" ASC NULLS LAST
+        LIMIT 30
+    "#;
+    let card_binds = [Bind::Text(sc), Bind::Text(norm_num)];
+    let (deck_rows, list_rows) = tokio::try_join!(
+        rows_or_empty(pool, decks_sql, &card_binds),
+        rows_or_empty(pool, lists_sql, &card_binds),
+    )?;
+
+    let decks: Vec<Value> = deck_rows
+        .iter()
+        .map(|r| {
+            let mut obj = deck_json(r);
+            if let Some(m) = obj.as_object_mut() {
+                m.insert("avgCount".to_owned(), num_or_null(r, "avg_count"));
+                m.insert(
+                    "inclusionShare".to_owned(),
+                    num_or_null(r, "inclusion_share"),
+                );
+            }
+            obj
+        })
+        .collect();
+
+    let decklists: Vec<Value> = list_rows
+        .iter()
+        .map(|r| {
+            let iso = str_field(r, "tournament_date_iso");
+            json!({
+                "id": str_field(r, "decklist_id"),
+                "deck": str_field(r, "deck_id"),
+                "deckName": str_field(r, "deck_name"),
+                "event": str_field(r, "tournament_id"),
+                "eventName": str_field(r, "tournament_name"),
+                "date": format_short_date(iso, ""),
+                "playerId": str_field(r, "player_id"),
+                "player": str_field(r, "player_name"),
+                "flag": str_field(r, "country"),
+                "place": num_or_null(r, "placing"),
+                "count": num0(r, "card_count"),
+            })
+        })
+        .collect();
+
+    Ok(Some(json!({
+        "card": card_json(&c_row),
+        "decks": decks,
+        "decklists": decklists,
+    })))
+}
 
 async fn respond(state: &RouteState, uri: &Uri) -> Result<Response, sqlx::Error> {
     let pool = state.api.read();
     let qs = http::Query::from_uri(uri);
     let p = |k: &str| qs.search_param(k);
-    let decklist_id = clean_decklist_id_str(p("decklistId").unwrap_or(""));
+
+    let decklist_id = clean_entity_id(p("decklistId"), 80);
     if !decklist_id.is_empty() {
         return Ok(match fetch_decklist_detail(pool, &decklist_id).await? {
-            Some(detail) => http::json_with(StatusCode::OK, detail, &[("cache-control", DETAIL_CACHE)]),
-            None => http::json(StatusCode::NOT_FOUND, json!({ "error": "Decklist not found." })),
+            Some(detail) => {
+                http::json_with(StatusCode::OK, detail, &[("cache-control", DETAIL_CACHE)])
+            }
+            None => http::json(
+                StatusCode::NOT_FOUND,
+                json!({ "error": "Decklist not found." }),
+            ),
         });
     }
+
     let deck_id = clean_deck_id(p("deckId"));
     if !deck_id.is_empty() {
-        let limits = DeckLimits { result: p("resultLimit"), card: p("cardLimit"), player: p("playerLimit"), decklist: p("decklistLimit") };
-        return Ok(match fetch_deck_detail(pool, &deck_id, limits).await? {
-            Some(detail) => http::json_with(StatusCode::OK, detail, &[("cache-control", DETAIL_CACHE)]),
+        return Ok(match fetch_deck_detail(pool, &deck_id).await? {
+            Some(detail) => {
+                http::json_with(StatusCode::OK, detail, &[("cache-control", DETAIL_CACHE)])
+            }
             None => http::json(StatusCode::NOT_FOUND, json!({ "error": "Deck not found." })),
         });
     }
+
     let tournament_id = clean_tournament_id(p("tournamentId"));
     if !tournament_id.is_empty() {
-        let first = match fetch_tournament_snapshot(pool, &tournament_id, p("standingsLimit"), p("pairingsLimit")).await {
-            Ok(v) => v,
-            Err(error) if is_missing_public_limitless_table(&error) => None,
-            Err(error) => return Err(error),
-        };
-        let snapshot = match first {
-            Some(s) => Some(s),
-            None => match fetch_public_tournament_snapshot(pool, &tournament_id, p("standingsLimit")).await {
-                Ok(v) => v,
-                Err(error) if is_missing_public_limitless_table(&error) => None,
-                Err(error) => return Err(error),
+        let s_lim = clean_limit(p("standingsLimit"), 256, 1024);
+        return Ok(
+            match fetch_tournament_detail(pool, &tournament_id, s_lim).await? {
+                Some(detail) => {
+                    http::json_with(StatusCode::OK, detail, &[("cache-control", DETAIL_CACHE)])
+                }
+                None => http::json(
+                    StatusCode::NOT_FOUND,
+                    json!({ "error": "Tournament not found." }),
+                ),
             },
-        };
-        return Ok(match snapshot {
-            Some(s) => http::json_with(StatusCode::OK, s, &[("cache-control", "public, max-age=30, s-maxage=120, stale-while-revalidate=300")]),
-            None => http::json(StatusCode::NOT_FOUND, json!({ "error": "Tournament not found." })),
+        );
+    }
+
+    let player_id = clean_entity_id(p("playerId"), 64);
+    if !player_id.is_empty() {
+        return Ok(match fetch_player_detail(pool, &player_id).await? {
+            Some(detail) => {
+                http::json_with(StatusCode::OK, detail, &[("cache-control", DETAIL_CACHE)])
+            }
+            None => http::json(
+                StatusCode::NOT_FOUND,
+                json!({ "error": "Player not found." }),
+            ),
         });
     }
-    let (game, format, year) = (p("game"), p("format"), p("year"));
-    let games = async {
-        if wants(p("includeGames")) { fetch_games(pool).await } else { Ok(Vec::new()) }
+
+    let card_id = clean_entity_id(p("cardId"), 64);
+    if !card_id.is_empty() {
+        return Ok(match fetch_card_detail(pool, &card_id).await? {
+            Some(detail) => {
+                http::json_with(StatusCode::OK, detail, &[("cache-control", DETAIL_CACHE)])
+            }
+            None => http::json(StatusCode::NOT_FOUND, json!({ "error": "Card not found." })),
+        });
+    }
+
+    let view = clean_text(p("view"), 32).to_ascii_lowercase();
+    let payload = match view.as_str() {
+        "tournaments" => fetch_tournaments_view(pool, &qs).await?,
+        "decks" => fetch_decks_view(pool, &qs).await?,
+        "players" => fetch_players_view(pool, &qs).await?,
+        "sets" => fetch_sets_view(pool).await?,
+        "cards" => fetch_cards_view(pool, &qs).await?,
+        _ => fetch_overview(pool).await?,
     };
-    let (summary, games, years, tournaments, dashboard) = tokio::try_join!(
-        fetch_summary(pool, game, format, year),
-        games,
-        fetch_years(pool, game, format),
-        fetch_tournament_list(pool, game, format, year, p("limit")),
-        fetch_dashboard(pool, game, format, year),
-    )?;
+    let cc = if view.is_empty() || view == "overview" {
+        OVERVIEW_CACHE
+    } else {
+        LIST_CACHE
+    };
     Ok(http::json_with(
         StatusCode::OK,
-        json!({ "summary": summary, "games": games, "years": years, "tournaments": tournaments, "dashboard": dashboard }),
-        &[("cache-control", DETAIL_CACHE)],
+        payload,
+        &[("cache-control", cc)],
     ))
 }
 
 pub async fn handler(State(state): State<RouteState>, method: Method, uri: Uri) -> Response {
     let response = if method == Method::OPTIONS {
-        with_headers(StatusCode::NO_CONTENT.into_response(), &[("allow", "GET, OPTIONS")])
+        with_headers(
+            StatusCode::NO_CONTENT.into_response(),
+            &[("allow", "GET, OPTIONS")],
+        )
     } else if method != Method::GET {
-        http::json_with(StatusCode::METHOD_NOT_ALLOWED, json!({ "error": "Method not allowed." }), &[("allow", "GET, OPTIONS")])
+        http::json_with(
+            StatusCode::METHOD_NOT_ALLOWED,
+            json!({ "error": "Method not allowed." }),
+            &[("allow", "GET, OPTIONS")],
+        )
     } else {
         match respond(&state, &uri).await {
             Ok(response) => response,
-            Err(error) => failed("marketplace-competitive", &error, "Marketplace competitive data failed."),
+            Err(error) => failed(
+                "marketplace-competitive",
+                &error,
+                "Marketplace competitive data failed.",
+            ),
         }
     };
     with_headers(response, &CORS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scan_path_pads_numeric_and_preserves_alpha_numbers() {
+        assert_eq!(
+            scan_path("twm", "130"),
+            "/card-images/competitive/scans/TWM_130_R_EN.png"
+        );
+        assert_eq!(
+            scan_path("PRE", "004"),
+            "/card-images/competitive/scans/PRE_004_R_EN.png"
+        );
+        assert_eq!(
+            scan_path("SVP", "12"),
+            "/card-images/competitive/scans/SVP_012_R_EN.png"
+        );
+        assert_eq!(
+            scan_path("GG", "GG05"),
+            "/card-images/competitive/scans/GG_GG05_R_EN.png"
+        );
+        assert_eq!(scan_path("", "10"), "");
+    }
+
+    #[test]
+    fn format_short_date_handles_iso_and_fallback() {
+        assert_eq!(format_short_date("2026-12-03", ""), "03 Dec 26");
+        assert_eq!(format_short_date("2026-08-28", "28 Aug 26"), "28 Aug 26");
+        assert_eq!(format_short_date("", ""), "");
+    }
+
+    #[test]
+    fn clean_csv_tokens_filters_unknown_values() {
+        assert_eq!(
+            clean_csv_tokens(Some("eu, na, bogus, EU"), &["EU", "NA", "AS"]),
+            vec!["EU".to_owned(), "NA".to_owned()]
+        );
+        assert!(clean_csv_tokens(None, &["EU"]).is_empty());
+    }
+
+    #[test]
+    fn aggregate_standings_meta_computes_shares_descending() {
+        let rows = vec![
+            json!({ "deck": "284", "deckName": "Dragapult", "sprites": ["dragapult"] }),
+            json!({ "deck": "284", "deckName": "Dragapult", "sprites": ["dragapult"] }),
+            json!({ "deck": "322", "deckName": "Slowking", "sprites": ["slowking"] }),
+            json!({ "deck": "", "deckName": "", "sprites": [] }),
+        ];
+        let meta = aggregate_standings_meta(&rows);
+        assert_eq!(meta.len(), 2);
+        assert_eq!(meta[0]["deckId"], "284");
+        assert_eq!(meta[0]["count"], 2);
+        assert_eq!(meta[0]["share"], 66.67);
+        assert_eq!(meta[1]["deckId"], "322");
+        assert_eq!(meta[1]["share"], 33.33);
+    }
+
+    #[test]
+    fn clean_tournament_id_keeps_jp_and_strips_unsafe_chars() {
+        assert_eq!(
+            clean_tournament_id(Some("jp-5495; DROP TABLE")),
+            "jp-5495DROPTABLE"
+        );
+        assert_eq!(clean_tournament_id(Some("587")), "587");
+    }
 }
