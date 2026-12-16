@@ -14308,7 +14308,7 @@ button.sold-graph-key.is-source:hover { color: var(--text); }
 .comp-leader-share { font-size: 1.02rem; font-variant-numeric: tabular-nums; padding-bottom: 0.4rem !important; }
 .comp-feat { display: flex !important; flex-direction: column; gap: 4px; padding: 0.45rem 0.65rem 0.7rem !important; font-size: 0.8rem; line-height: 1.35; border-top: 1px solid rgba(255,255,255,.06); }
 .comp-feat-meta { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.comp-feat-meta .comp-flag { margin-right: 0; border-radius: 2px; }
+.comp-leader .comp-feat-meta img.comp-flag, .comp-leader .comp-feat-meta .card-art { width: 20px !important; height: 14px !important; aspect-ratio: auto !important; object-fit: cover !important; margin-right: 0; border-radius: 2px; flex: 0 0 auto; display: inline-block; }
 .comp-feat-event { color: var(--muted, #a1a1aa); font-size: 0.78rem; }
 .comp-feat-player { color: var(--ink, #fff); font-weight: 800; font-size: 0.84rem; }
 .comp-player-bold, .comp-winner-name { color: var(--ink, #fff); font-weight: 700; }
