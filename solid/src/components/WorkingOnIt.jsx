@@ -1,6 +1,7 @@
 import { createSignal, onCleanup, onSettled } from 'solid-js';
 import { publicApiUrl } from '@market/extension-auth-bridge.js';
 import { WORKING_MESSAGE } from '@market/working-page.js';
+import mascotUrl from '@market/assets/pokoin-mascot@8x.png';
 
 const POLL_SECONDS = 20;
 
@@ -187,37 +188,9 @@ export default function WorkingOnIt(props) {
           <rect x="22" y="156" width="84" height="22" rx="8" fill="#1d1a2c" stroke="rgba(255,211,61,0.3)" stroke-width="1.4" />
           <rect x="36" y="164" width="56" height="5" rx="2.5" fill="rgba(255,211,61,0.22)" />
 
-          <g class="wm-poko" transform="translate(26, 78)">
-            <ellipse cx="38" cy="76" rx="24" ry="5" fill="#000" fill-opacity="0.5" />
-            <rect x="20" y="10" width="36" height="6" fill="#0a1030" />
-            <rect x="14" y="16" width="48" height="6" fill="#0a1030" />
-            <rect x="8" y="22" width="60" height="30" fill="#0a1030" />
-            <rect x="14" y="52" width="48" height="6" fill="#0a1030" />
-            <rect x="20" y="58" width="36" height="6" fill="#0a1030" />
-            <rect x="2" y="34" width="8" height="10" fill="#0a1030" />
-            <rect x="66" y="34" width="8" height="10" fill="#0a1030" />
-            <rect x="4" y="36" width="6" height="6" fill="#ffd33d" />
-            <rect x="66" y="36" width="6" height="6" fill="#ffd33d" />
-            <rect x="18" y="64" width="12" height="10" fill="#0a1030" />
-            <rect x="46" y="64" width="12" height="10" fill="#0a1030" />
-            <rect x="20" y="64" width="8" height="7" fill="#f5b800" />
-            <rect x="48" y="64" width="8" height="7" fill="#f5b800" />
-            <rect x="20" y="16" width="36" height="42" fill="#ffd33d" />
-            <rect x="14" y="22" width="48" height="30" fill="#ffd33d" />
-            <rect x="22" y="18" width="22" height="5" fill="#fff2a6" />
-            <rect x="16" y="23" width="6" height="12" fill="#ffe680" />
-            <rect x="20" y="52" width="36" height="6" fill="#f5b800" />
-            <g class="wm-eyes">
-              <rect x="24" y="30" width="6" height="10" fill="#0a1030" />
-              <rect x="46" y="30" width="6" height="10" fill="#0a1030" />
-              <rect x="25" y="31" width="2" height="3" fill="#fff" />
-              <rect x="47" y="31" width="2" height="3" fill="#fff" />
-            </g>
-            <rect x="33" y="42" width="10" height="4" fill="#0a1030" />
-            <rect x="30" y="39" width="3" height="3" fill="#0a1030" />
-            <rect x="43" y="39" width="3" height="3" fill="#0a1030" />
-            <rect x="18" y="4" width="40" height="8" rx="3" fill="#ffd33d" stroke="#0a1030" stroke-width="2.5" />
-            <rect x="14" y="10" width="48" height="4" rx="2" fill="#f5b800" stroke="#0a1030" stroke-width="2" />
+          <ellipse class="wm-poko-shadow" cx="64" cy="156" rx="24" ry="4" fill="#000" fill-opacity="0.52" />
+          <g class="wm-poko" transform="translate(25, 83)">
+            <image class="wm-poko-img" href={mascotUrl} x="0" y="0" width="78" height="72" preserveAspectRatio="xMidYMid meet" />
           </g>
         </svg>
 
