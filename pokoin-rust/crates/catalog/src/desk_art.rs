@@ -38,6 +38,71 @@ struct CacheRule {
     ranges: Vec<(u64, u64)>,
 }
 
+struct ProductCutouts {
+    rev: String,
+    ids: HashSet<u64>,
+    ranges: Vec<(u64, u64)>,
+}
+
+static PRODUCT_CUTOUTS: LazyLock<ProductCutouts> = LazyLock::new(|| {
+    let table: Value = serde_json::from_str(include_str!(
+        "../../../../market/src/data/product-cutouts.json"
+    ))
+    .expect("product-cutouts.json");
+    let rev = table["rev"].as_str().unwrap_or("").to_owned();
+    let ids = table["ids"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_u64).collect())
+        .unwrap_or_default();
+    let ranges = table["ranges"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|r| Some((r[0].as_u64()?, r[1].as_u64()?)))
+                .collect()
+        })
+        .unwrap_or_default();
+    ProductCutouts { rev, ids, ranges }
+});
+
+static PRODUCT_CUTOUT_URL_RE: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?i-u:(?:^|/)product-cutouts/[0-9]+(?:_thumb)?\.webp(?:[?#]|$))"));
+static PRODUCT_CUTOUT_THUMB_RE: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?i-u:_thumb\.webp)(\?|$|#)"));
+static PRODUCT_CUTOUT_EXT_RE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i-u:\.webp)(\?|$|#)"));
+
+fn is_product_cutout_url(value: &str) -> bool {
+    PRODUCT_CUTOUT_URL_RE.is_match(value)
+}
+
+fn has_product_cutout(id: &str) -> bool {
+    if PRODUCT_CUTOUTS.rev.is_empty() || id.is_empty() {
+        return false;
+    }
+    let Ok(value) = id.parse::<u64>() else {
+        return false;
+    };
+    if value == 0 {
+        return false;
+    }
+    PRODUCT_CUTOUTS.ids.contains(&value)
+        || PRODUCT_CUTOUTS
+            .ranges
+            .iter()
+            .any(|(from, to)| value >= *from && value <= *to)
+}
+
+fn product_cutout_url(id: &str, thumb: bool) -> String {
+    if !has_product_cutout(id) {
+        return String::new();
+    }
+    let suffix = if thumb { "_thumb" } else { "" };
+    format!(
+        "/card-images/product-cutouts/{id}{suffix}.webp?v={}",
+        PRODUCT_CUTOUTS.rev
+    )
+}
+
 static CACHE_TABLE: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../../market/src/data/catalog-image-cache.json")).expect("catalog-image-cache.json")
 });
@@ -186,7 +251,11 @@ fn catalog_cache_token(id: &str) -> &'static str {
 }
 
 fn with_catalog_cache(url: &str) -> String {
-    if url.is_empty() || is_prefixed_catalog(url) || COMPETITIVE_RE.is_match(url) {
+    if url.is_empty()
+        || is_prefixed_catalog(url)
+        || is_product_cutout_url(url)
+        || COMPETITIVE_RE.is_match(url)
+    {
         return url.to_owned();
     }
     let token = catalog_cache_token(&catalog_image_id(url));
@@ -433,6 +502,11 @@ fn prefer_full_image(value: &str) -> String {
             next = format!("/card-images{}", path_and_search(&url));
         }
     }
+    if is_product_cutout_url(&next) {
+        return replace_first(&PRODUCT_CUTOUT_THUMB_RE, &next, |c| {
+            format!(".webp{}", group(c, 1))
+        });
+    }
     if HOMEPAGE_WEBP_RE.is_match(&next) {
         next = without_thumb_token(&replace_first(&HOMEPAGE_WEBP_RE, &next, |c| format!(".jpg{}", group(c, 1))));
     }
@@ -446,6 +520,11 @@ fn homepage_derivative_url(value: &str) -> String {
     let full = prefer_full_image(value);
     if full.is_empty() {
         return full;
+    }
+    if is_product_cutout_url(&full) {
+        return replace_first(&PRODUCT_CUTOUT_EXT_RE, &full, |c| {
+            format!("_thumb.webp{}", group(c, 1))
+        });
     }
     if HOMEPAGE_WEBP_RE.is_match(&full) {
         return with_thumb_token(&full);
@@ -475,10 +554,34 @@ fn hero_src(card: &Value, game: &str) -> String {
         "heroImageUrl", "imageUrl", "cdn_image_url", "image_url",
         "gridImageUrl", "tileImageUrl", "homepageImageUrl", "homepage_image_url",
     ]);
+    if game_slug(game).is_empty() && !is_prefixed_catalog(&advertised) {
+        let lid = leftover_cdn_id(&first(card, &["id", "card_id"]));
+        if has_product_cutout(&lid) {
+            return product_cutout_url(&lid, false);
+        }
+    }
     own_catalog_image(card, &prefer_full_image(&advertised), game)
 }
 
 fn grid_src(card: &Value, game: &str) -> String {
+    let raw_any = first(
+        card,
+        &[
+            "gridImageUrl",
+            "imageUrl",
+            "cdn_image_url",
+            "image_url",
+            "tileImageUrl",
+            "homepageImageUrl",
+            "homepage_image_url",
+        ],
+    );
+    if game_slug(game).is_empty() && !is_prefixed_catalog(&raw_any) {
+        let lid = leftover_cdn_id(&first(card, &["id", "card_id"]));
+        if has_product_cutout(&lid) {
+            return product_cutout_url(&lid, true);
+        }
+    }
     let full = own_catalog_image(card, &prefer_full_image(&first(card, &["gridImageUrl", "imageUrl", "cdn_image_url", "image_url"])), game);
     let advertised = first(card, &["tileImageUrl", "homepageImageUrl", "homepage_image_url"]);
     let public_id = real_public_card_id(&first(card, &["id", "card_id"]));
@@ -512,6 +615,9 @@ fn first_full_sibling(value: &str) -> String {
     if text.is_empty() {
         return String::new();
     }
+    if is_product_cutout_url(text) {
+        return prefer_full_image(text);
+    }
     if is_prefixed_catalog(text) {
         return prefixed_master(text);
     }
@@ -542,4 +648,69 @@ pub fn desk_art_url(card: &Value, game: &str) -> String {
     let hero = hero_src(card, game);
     let src = if hero.is_empty() { grid_src(card, game) } else { hero };
     cdn_fetch_url(&first_full_sibling(&src))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn product_cutouts_route_only_listed_pokemon_products() {
+        let rev = PRODUCT_CUTOUTS.rev.as_str();
+        let sample_ct = PRODUCT_CUTOUTS
+            .ids
+            .iter()
+            .copied()
+            .next()
+            .or_else(|| PRODUCT_CUTOUTS.ranges.first().map(|(lo, _)| *lo))
+            .expect("at least one product cutout");
+        let public_id = (sample_ct * 2).to_string();
+        let product = json!({
+            "id": public_id,
+            "name": "Destined Rivals Elite Trainer Box",
+            "imageUrl": format!("/card-images/{public_id}_destined-rivals-elite-trainer-box.jpg"),
+            "tileImageUrl": format!("/card-images/{public_id}_destined-rivals-elite-trainer-box_homepage.webp"),
+        });
+        assert_eq!(
+            desk_art_url(&product, "pokemon"),
+            format!("https://cdn.pokoin.com/product-cutouts/{sample_ct}.webp?v={rev}")
+        );
+        let satellite = json!({
+            "id": public_id,
+            "name": "One Piece Box",
+            "imageUrl": format!("/card-images/one-piece/{public_id}_box.jpg"),
+        });
+        assert!(!is_product_cutout_url(&desk_art_url(
+            &satellite,
+            "one_piece"
+        )));
+    }
+
+    #[test]
+    fn desk_art_matches_golden_fixture() {
+        let golden: Value = serde_json::from_str(include_str!("../fixtures/desk-art-golden.json"))
+            .expect("desk-art-golden.json");
+        let cases = golden["cases"].as_array().expect("cases");
+        let mut mismatches = Vec::new();
+        for case in cases {
+            let game = case["game"].as_str().unwrap_or("pokemon");
+            let want = case["url"].as_str().unwrap_or("");
+            let got = desk_art_url(&case["card"], game);
+            if got != want {
+                mismatches.push(format!(
+                    "{} ({game}): got {got}, want {want}",
+                    case["card"]["id"]
+                ));
+                if mismatches.len() >= 10 {
+                    break;
+                }
+            }
+        }
+        assert!(
+            mismatches.is_empty(),
+            "golden mismatches:\n{}",
+            mismatches.join("\n")
+        );
+    }
 }

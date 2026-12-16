@@ -33,7 +33,7 @@ import { getSearchLang } from './locale.js';
 import { artistSlug } from './artist-name.js';
 import { expansionNationality } from './expansion-nationality.js';
 import { collectPrintingThumbUrls, preloadSuggestThumbs } from './suggest-images.js';
-import { realPublicCardId, rewriteCanonicalCardPath } from './card-stub.js';
+import { leftoverCdnId, realPublicCardId, rewriteCanonicalCardPath } from './card-stub.js';
 export { artistNameFromSlug, artistSlug } from './artist-name.js';
 import { peekStoredCardPage, rememberStoredCardPage } from './card-page-cache.js';
 import { printingSlugFromCanonicalPath } from './card-path.js';
@@ -62,7 +62,11 @@ import {
   homepageDerivativeUrl,
   homepageMatchesCatalog,
   leftoverKeyMatchesCard,
+  hasProductCutout,
+  isPrefixedCatalog,
+  isProductCutoutUrl,
   ownCatalogImage,
+  productCutoutUrl,
   withCatalogCache,
   preferFullImage,
   cdnFetchUrl,
@@ -2300,6 +2304,12 @@ const preloadedArt = new Set();
 export function deskArtUrl(card) {
   const served = card?.deskArtUrl;
   if (typeof served === 'string' && served) {
+    if (!isPrefixedCatalog(served) && !isProductCutoutUrl(served)) {
+      const lid = leftoverCdnId(publicCardId(card));
+      if (lid && hasProductCutout(lid)) {
+        return cdnFetchUrl(productCutoutUrl(lid, { thumb: false }));
+      }
+    }
     // An older API release may not yet know an immutable image replacement.
     return withCatalogCache(served);
   }
@@ -2488,6 +2498,16 @@ export function publicCardId(card) {
 }
 
 export function imageSrc(card, kind = 'grid', gameId) {
+  const gameSlug = String(gameId || '').trim().toLowerCase();
+  if (!gameSlug || gameSlug === 'pokemon') {
+    const rawAny = card?.heroImageUrl || card?.gridImageUrl || card?.imageUrl || card?.cdn_image_url || card?.image_url || card?.tileImageUrl || card?.homepageImageUrl || card?.homepage_image_url || '';
+    if (!isPrefixedCatalog(rawAny)) {
+      const lid = leftoverCdnId(publicCardId(card));
+      if (lid && hasProductCutout(lid)) {
+        return productCutoutUrl(lid, { thumb: kind !== 'hero' });
+      }
+    }
+  }
   if (kind === 'hero') {
     return ownCatalogImage(card, preferFullImage(
       card?.heroImageUrl

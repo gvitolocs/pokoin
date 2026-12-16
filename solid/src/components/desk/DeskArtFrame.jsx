@@ -5,6 +5,7 @@ import { getChatDock } from '@market/chat-dock-store.js';
 import { referenceForPeer, writeListingDrag } from '@market/chat-listing.js';
 import { langScanLabel } from '@market/lang-scans.js';
 import { cardImageAlt } from '@market/seo.js';
+import { isSingleKind } from '@market/identity.js';
 import { cardSelected, deskDragReference, dragPayload } from '../../lib/select-band.js';
 import CardArt from '../CardArt.jsx';
 
@@ -58,7 +59,7 @@ export default function DeskArtFrame(props) {
     <div
       role="button"
       tabindex="0"
-      class={['art-frame', { 'is-selected': picked(), 'is-landscape': isLandscapeDesk(props.card) }]}
+      class={['art-frame', { 'is-selected': picked(), 'is-landscape': isLandscapeDesk(props.card), 'is-product': Boolean(props.card && !isSingleKind(props.card)) }]}
       data-card-id={id() || undefined}
       draggable="true"
       onClick={() => props.onZoom?.()}

@@ -60,10 +60,26 @@ impl CdnConfig {
     }
 }
 
-const SKIP_INDEX_PREFIXES: [&str; 18] = [
-    "originals/", "manifests/", "previews/", "competitive/", "one-piece/", "riftbound/", "artcut/",
-    "magic/", "yugioh/", "lorcana/", "flesh-and-blood/", "digimon/", "dragon-ball-super/", "vanguard/",
-    "star-wars/", "union-arena/", "gundam/", "sorcery/",
+const SKIP_INDEX_PREFIXES: [&str; 19] = [
+    "originals/",
+    "product-cutouts/",
+    "manifests/",
+    "previews/",
+    "competitive/",
+    "one-piece/",
+    "riftbound/",
+    "artcut/",
+    "magic/",
+    "yugioh/",
+    "lorcana/",
+    "flesh-and-blood/",
+    "digimon/",
+    "dragon-ball-super/",
+    "vanguard/",
+    "star-wars/",
+    "union-arena/",
+    "gundam/",
+    "sorcery/",
 ];
 
 fn re(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
@@ -141,6 +157,7 @@ fn keep_raw_object_key(key: &str) -> bool {
         || key.starts_with("manifests/")
         || key.starts_with("previews/")
         || key.starts_with("competitive/")
+        || key.starts_with("product-cutouts/")
         || homepage_webp_re().is_match(key)
 }
 
@@ -633,5 +650,26 @@ async fn serve(State(cdn): State<Cdn>, req: Request) -> Response {
     match tokio::fs::File::open(&hit.full).await {
         Ok(file) => reply(StatusCode::OK, name, &extra, Body::from_stream(ReaderStream::new(file))),
         Err(_) => not_found(name, &[("cache-control", "private, no-store".to_owned())]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn product_cutouts_stay_raw_webp_keys() {
+        assert_eq!(
+            candidate_keys("product-cutouts/326997.webp"),
+            vec!["product-cutouts/326997.webp".to_string()]
+        );
+        assert_eq!(
+            candidate_keys("product-cutouts/326997_thumb.webp"),
+            vec!["product-cutouts/326997_thumb.webp".to_string()]
+        );
+        assert_eq!(
+            content_type(Path::new("product-cutouts/326997.webp")),
+            "image/webp"
+        );
     }
 }

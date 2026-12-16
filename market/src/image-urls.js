@@ -13,6 +13,7 @@ import CATALOG_IMAGE_CACHE from './data/catalog-image-cache.json' with { type: '
 import SMALL_SCAN_IDS from './data/small-scan-ctf1.json' with { type: 'json' };
 import SMALL_SCAN_CTF2_IDS from './data/small-scan-ctf2.json' with { type: 'json' };
 import POKOIN_PLACEHOLDER_IDS from './data/pokoin-placeholder-leftovers.json' with { type: 'json' };
+import PRODUCT_CUTOUTS from './data/product-cutouts.json' with { type: 'json' };
 
 const ID_LISTS = {
   'small-scan-ctf1': SMALL_SCAN_IDS,
@@ -39,9 +40,32 @@ function catalogCacheToken(id) {
   return '';
 }
 
+
+const PRODUCT_CUTOUT_REV = String(PRODUCT_CUTOUTS.rev || '');
+const PRODUCT_CUTOUT_IDS = new Set((PRODUCT_CUTOUTS.ids || []).map(Number));
+const PRODUCT_CUTOUT_RANGES = PRODUCT_CUTOUTS.ranges || [];
+
+export function isProductCutoutUrl(value) {
+  return /(?:^|\/)product-cutouts\/\d+(?:_thumb)?\.webp(?:[?#]|$)/i.test(String(value || ''));
+}
+
+export function hasProductCutout(id) {
+  if (!PRODUCT_CUTOUT_REV) return false;
+  const value = Number(id);
+  if (!Number.isFinite(value) || value <= 0) return false;
+  if (PRODUCT_CUTOUT_IDS.has(value)) return true;
+  return PRODUCT_CUTOUT_RANGES.some(([from, to]) => value >= from && value <= to);
+}
+
+export function productCutoutUrl(id, { thumb = false } = {}) {
+  const clean = String(id || '').trim();
+  if (!/^\d+$/.test(clean) || !hasProductCutout(clean)) return '';
+  return `/card-images/product-cutouts/${clean}${thumb ? '_thumb' : ''}.webp?v=${PRODUCT_CUTOUT_REV}`;
+}
+
 export function withCatalogCache(url) {
   const text = String(url || '');
-  if (!text || isPrefixedCatalog(text) || /(?:^|\/)competitive\//i.test(text)) {
+  if (!text || isPrefixedCatalog(text) || isProductCutoutUrl(text) || /(?:^|\/)competitive\//i.test(text)) {
     return text;
   }
   const token = catalogCacheToken(catalogImageId(text));
@@ -188,6 +212,9 @@ export function homepageDerivativeUrl(value) {
   if (!full) {
     return '';
   }
+  if (isProductCutoutUrl(full)) {
+    return full.replace(/\.webp(\?|$|#)/i, '_thumb.webp$1');
+  }
   if (/_homepage\.webp(?:\?|$)/i.test(full)) {
     return withThumbToken(full);
   }
@@ -241,6 +268,9 @@ export function rewritePublicImage(value, { allowPreview = false } = {}) {
   } catch (_) {
     next = text;
   }
+  if (isProductCutoutUrl(next)) {
+    return next.replace(/_thumb\.webp(\?|$|#)/i, '.webp$1');
+  }
   if (/_homepage\.webp(?:\?|$)/i.test(next)) {
     next = withoutThumbToken(next.replace(/_homepage\.webp(\?|$)/i, '.jpg$1'));
   }
@@ -287,6 +317,13 @@ export function rasterSiblings(value, { full = false } = {}) {
   const text = String(value || '').trim();
   if (!text) {
     return [];
+  }
+  if (isProductCutoutUrl(text)) {
+    const master = preferFullImage(text) || text;
+    if (full) {
+      return [master];
+    }
+    return uniqueUrls([homepageDerivativeUrl(master), master]);
   }
   if (full) {
     if (isPrefixedCatalog(text)) {
