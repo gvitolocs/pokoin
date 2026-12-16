@@ -7840,3 +7840,135 @@ button.sell-quote.is-src-pokoin {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+
+/* Strategy Icon & 8-Color Night Space Picker (StrategyEditor, PricerPopup, StrategiesPanel) */
+.pricer-visual-row {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 0.65rem 0.8rem;
+  margin: 0.45rem 0 0.85rem;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--g2, #14121c) 88%, #1d1a30);
+  border: 1px solid var(--g5, rgb(255 255 255 / 0.1));
+}
+
+.pricer-vis-preview {
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 12px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--strat-color, #ffd33d);
+  background: color-mix(in srgb, var(--strat-color, #ffd33d) 16%, #14121c);
+  border: 1px solid color-mix(in srgb, var(--strat-color, #ffd33d) 55%, transparent);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--strat-color, #ffd33d) 24%, transparent);
+  transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.pricer-vis-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pricer-vis-icons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.32rem;
+}
+
+.pricer-ico-btn {
+  width: 1.95rem;
+  height: 1.95rem;
+  border-radius: 8px;
+  border: 1px solid var(--g5, rgb(255 255 255 / 0.12));
+  background: var(--g3, #181624);
+  color: var(--muted, #9aa0b4);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease, transform 120ms ease;
+}
+
+.pricer-ico-btn:hover {
+  color: var(--text, #fff);
+  border-color: rgb(255 255 255 / 0.32);
+  transform: translateY(-1px);
+}
+
+.pricer-ico-btn.on {
+  color: var(--strat-color, #ffd33d);
+  background: color-mix(in srgb, var(--strat-color, #ffd33d) 18%, #14121c);
+  border-color: color-mix(in srgb, var(--strat-color, #ffd33d) 70%, transparent);
+}
+
+.pricer-vis-colors {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.48rem;
+}
+
+.pricer-color-dot {
+  width: 1.35rem;
+  height: 1.35rem;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background: var(--swatch);
+  cursor: pointer;
+  padding: 0;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.25);
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+.pricer-color-dot:hover {
+  transform: scale(1.14);
+}
+
+.pricer-color-dot.on {
+  transform: scale(1.12);
+  border-color: #14121c;
+  box-shadow: 0 0 0 2px var(--swatch), 0 0 12px color-mix(in srgb, var(--swatch) 55%, transparent);
+}
+
+.pricer-tile-icon.has-custom-color,
+.pricer-modal-mark.has-custom-color {
+  color: var(--strat-color);
+  background: color-mix(in srgb, var(--strat-color) 16%, #14121c);
+  border-color: color-mix(in srgb, var(--strat-color) 48%, transparent);
+}
+
+.pricer-side-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.pricer-side-ico {
+  width: 1.45rem;
+  height: 1.45rem;
+  border-radius: 6px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--strat-color, #ffd33d);
+  background: color-mix(in srgb, var(--strat-color, #ffd33d) 16%, #14121c);
+  border: 1px solid color-mix(in srgb, var(--strat-color, #ffd33d) 42%, transparent);
+}
+
+.dsp-tone-ico.has-custom-color {
+  color: var(--strat-color);
+  background: color-mix(in srgb, var(--strat-color) 18%, #14121c);
+}
+
+.dsp-pricing-btn.has-custom-color {
+  border-color: color-mix(in srgb, var(--strat-color) 58%, transparent);
+  color: var(--strat-color);
+}

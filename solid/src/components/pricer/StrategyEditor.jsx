@@ -12,6 +12,7 @@ import {
   switchNote,
 } from '@market/pricer.js';
 import { Alert } from '../Desk.jsx';
+import { StrategyIcon } from './icons.jsx';
 import {
   draftChanged,
   EDITOR_SOURCES,
@@ -72,10 +73,10 @@ export function createStrategyEditor(options = {}) {
   const ctx = () => options.ctx();
   const stored = () => options.strategies() || [];
   const [selectedId, setSelectedId] = createSignal(options.strategy?.id || '');
-  const [draft, setDraft] = createSignal(strategyDraft(options.strategy));
+  const [draft, setDraft] = createSignal(strategyDraft(withStrategyVisual(options.strategy)));
   // What the draft was opened as: the saved strategy, or the empty form for
   // a new one (a duplicate is new, so it starts unsaved).
-  const [baseline, setBaseline] = createSignal(strategyDraft(options.strategy));
+  const [baseline, setBaseline] = createSignal(strategyDraft(withStrategyVisual(options.strategy)));
   // A strategy (or 'new' / 'back') waiting for "Discard and open" while the draft is unsaved.
   const [pending, setPending] = createSignal(null);
   const [touched, setTouched] = createSignal(false);
@@ -176,8 +177,11 @@ export function createStrategyEditor(options = {}) {
     setBusy('save');
     setError('');
     try {
-      const id = await options.save(draft());
-      const next = stored().find((entry) => entry.id === id);
+      const currentDraft = draft();
+      const id = await options.save(currentDraft);
+      if (id) rememberStrategyVisual(id, { icon: currentDraft.icon, color: currentDraft.color });
+      const rawNext = stored().find((entry) => entry.id === id);
+      const next = rawNext ? withStrategyVisual({ ...rawNext, icon: rawNext.icon || currentDraft.icon, color: rawNext.color || currentDraft.color }) : null;
       setSelectedId(id);
       setDraft(strategyDraft(next || { ...draft(), id }));
       setBaseline(strategyDraft(next || { ...draft(), id }));
@@ -288,6 +292,64 @@ export default function StrategyEditor(props) {
       <p class={editor.touched() && editor.problem() ? 'pricer-field-error' : 'pricer-hint'} role={editor.touched() && editor.problem() ? 'alert' : undefined}>
         {editor.touched() && editor.problem() ? editor.problem() : `Must be unique. ${editor.usedBy().length ? `${usedByLine(editor.usedBy())}.` : 'Not used by any group yet.'}`}
       </p>
+
+      <div class="pricer-visual-row" aria-label="Strategy icon and color">
+        <div
+          class="pricer-vis-preview"
+          style={{ '--strat-color': strategyColorHex(editor.draft().color, editor.draft().action) }}
+          title="Strategy badge preview"
+        >
+          <StrategyIcon icon={editor.draft().icon} action={editor.draft().action} size={20} />
+        </div>
+
+        <div class="pricer-vis-groups">
+          <div class="pricer-vis-icons" role="radiogroup" aria-label="Strategy icon">
+            <For each={STRATEGY_ICONS}>
+              {(item) => {
+                const on = () => (editor.draft().icon || 'auto') === item.id;
+                return (
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={String(on())}
+                    class={['pricer-ico-btn', { on: on() }]}
+                    style={on() ? { '--strat-color': strategyColorHex(editor.draft().color, editor.draft().action) } : undefined}
+                    title={item.label}
+                    aria-label={item.label}
+                    onClick={() => editor.edit({ icon: item.id })}
+                  >
+                    <StrategyIcon icon={item.id} action={editor.draft().action} size={15} />
+                  </button>
+                );
+              }}
+            </For>
+          </div>
+
+          <div class="pricer-vis-colors" role="radiogroup" aria-label="Strategy color">
+            <For each={STRATEGY_COLORS}>
+              {(swatch) => {
+                const activeColor = () => editor.draft().color || (
+                  editor.draft().action === 'undercut' ? 'cyan'
+                    : (editor.draft().action === 'premium' ? 'amber' : 'emerald')
+                );
+                const on = () => activeColor() === swatch.id;
+                return (
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={String(on())}
+                    class={['pricer-color-dot', { on: on() }]}
+                    style={{ '--swatch': swatch.hex }}
+                    title={swatch.label}
+                    aria-label={swatch.label}
+                    onClick={() => editor.edit({ color: swatch.id })}
+                  />
+                );
+              }}
+            </For>
+          </div>
+        </div>
+      </div>
 
       <fieldset class="pricer-fieldset">
         <legend>1 · Start from</legend>

@@ -15,6 +15,7 @@ import { priceCheckItem, priceCheckKey } from '@market/inventory-price.js';
 import {
   currencyContext,
   normalizeStrategy,
+  rememberStrategyVisual,
   strategyComp,
   strategyTarget,
   strategyZeroOnly,
@@ -470,10 +471,13 @@ export default function CompetitiveDecklistSell() {
     const normalized = normalizeStrategy(draft);
     if (signedIn()) {
       const data = await savePricingStrategies({ strategy: normalized }, await getBearer());
+      const savedId = data?.savedId || normalized.id;
+      if (savedId) rememberStrategyVisual(savedId, { icon: normalized.icon, color: normalized.color });
       await loadSellerPricing();
-      return data?.savedId || normalized.id;
+      return savedId;
     }
     const id = normalized.id || `local-${Date.now().toString(36)}`;
+    rememberStrategyVisual(id, { icon: normalized.icon, color: normalized.color });
     const saved = { ...normalized, id, _local: true };
     setLocalStrategies((prev) => {
       const exists = prev.some((s) => String(s.id) === String(id));

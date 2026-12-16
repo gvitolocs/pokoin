@@ -23,7 +23,9 @@ use crate::error::{clean_text, f64_field, ApiError, ApiResult};
 /// `PRICER_SOURCES`; docs/PRICING.md "Price sources").
 pub const SOURCES: [&str; 5] = ["cardtrader", "pokoin", "cardmarket", "cardmarketoffers", "tcgplayer"];
 pub const ACTIONS: [&str; 3] = ["match", "undercut", "premium"];
-pub const ROUNDINGS: [&str; 4] = ["none", "integer", "down", "up"];
+pub const STRATEGY_ICONS: [&str; 8] = ["auto", "bolt", "tag", "trend", "shield", "crown", "flame", "sparkle"];
+const STRATEGY_COLORS: [&str; 8] = ["gold", "cyan", "emerald", "violet", "coral", "amber", "indigo", "teal"];
+const ROUNDINGS: [&str; 4] = ["none", "integer", "down", "up"];
 /// What a CardTrader or Pokoin strategy prices from: the current offers (on
 /// CardTrader narrowed by the `match` toggles; on Pokoin the cheapest ask) or
 /// the sold median. Strategies saved before 2026-11-05 had `matched` (all
@@ -222,6 +224,28 @@ pub fn sanitize_strategy(input: &Value, existing: Option<&Value>, others: &[Valu
     out.insert("rounding".into(), json!(rounding));
     out.insert("minPkn".into(), json!(round2(number_or(f64_field(input, &["minPkn"]), 0.0, 0.0, 1_000_000.0))));
     out.insert("activatePaused".into(), json!(input.get("activatePaused") == Some(&Value::Bool(true))));
+    let raw_icon = word(input, "icon", 20);
+    let icon = if STRATEGY_ICONS.contains(&raw_icon.as_str()) {
+        raw_icon
+    } else {
+        let kept = clean_text(existing.get("icon").and_then(Value::as_str), 20).to_lowercase();
+        if STRATEGY_ICONS.contains(&kept.as_str()) { kept } else { "auto".to_string() }
+    };
+    if icon != "auto" {
+        out.insert("icon".into(), json!(icon));
+    }
+    let raw_color = word(input, "color", 20);
+    let color = if STRATEGY_COLORS.contains(&raw_color.as_str()) {
+        raw_color
+    } else if input.get("color").and_then(Value::as_str) == Some("") {
+        String::new()
+    } else {
+        let kept = clean_text(existing.get("color").and_then(Value::as_str), 20).to_lowercase();
+        if STRATEGY_COLORS.contains(&kept.as_str()) { kept } else { String::new() }
+    };
+    if !color.is_empty() {
+        out.insert("color".into(), json!(color));
+    }
     if let Some(scope) = existing.get("legacyScope").filter(|scope| scope.is_object()) {
         out.insert("legacyScope".into(), scope.clone());
     }

@@ -179,6 +179,83 @@ export function matchSummary(match) {
   return `same ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
+/** Strategy icon choices (empty/`auto` follows the action icon: match/undercut/premium). */
+export const STRATEGY_ICONS = [
+  { id: 'auto', label: 'Auto' },
+  { id: 'bolt', label: 'Fast sell' },
+  { id: 'tag', label: 'Price tag' },
+  { id: 'trend', label: 'Market trend' },
+  { id: 'shield', label: 'Floor shield' },
+  { id: 'crown', label: 'Premium crown' },
+  { id: 'flame', label: 'Hot staple' },
+  { id: 'sparkle', label: 'Foil / special' },
+];
+
+/** 8-color Night Space palette tuned for high contrast & luminous glow on Pokoin dark surfaces. */
+export const STRATEGY_COLORS = [
+  { id: 'gold', label: 'Solar Gold', hex: '#ffd33d' },
+  { id: 'cyan', label: 'Nebula Cyan', hex: '#38bdf8' },
+  { id: 'emerald', label: 'Aurora Green', hex: '#4ade80' },
+  { id: 'violet', label: 'Cosmic Violet', hex: '#c084fc' },
+  { id: 'coral', label: 'Supernova Rose', hex: '#fb7185' },
+  { id: 'amber', label: 'Comet Amber', hex: '#fb923c' },
+  { id: 'indigo', label: 'Starlight Indigo', hex: '#818cf8' },
+  { id: 'teal', label: 'Plasma Teal', hex: '#2dd4bf' },
+];
+
+const STRATEGY_VISUALS_KEY = 'pokoin.pricer.visuals';
+
+export function strategyColorEntry(colorId, fallbackAction = 'match') {
+  const clean = String(colorId || '').trim().toLowerCase();
+  const hit = STRATEGY_COLORS.find((c) => c.id === clean);
+  if (hit) return hit;
+  const fallbackId = fallbackAction === 'undercut' ? 'cyan' : (fallbackAction === 'premium' ? 'amber' : 'emerald');
+  return STRATEGY_COLORS.find((c) => c.id === fallbackId) || STRATEGY_COLORS[0];
+}
+
+export function strategyColorHex(colorId, fallbackAction = 'match') {
+  return strategyColorEntry(colorId, fallbackAction).hex;
+}
+
+export function readStrategyVisuals() {
+  try {
+    if (typeof localStorage === 'undefined') return {};
+    const parsed = JSON.parse(localStorage.getItem(STRATEGY_VISUALS_KEY) || '{}');
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch (_) {
+    return {};
+  }
+}
+
+export function rememberStrategyVisual(id, { icon = '', color = '' } = {}) {
+  const key = String(id || '').trim();
+  if (!key) return;
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const map = readStrategyVisuals();
+    map[key] = {
+      icon: pick(String(icon || '').toLowerCase(), STRATEGY_ICONS, 'auto'),
+      color: STRATEGY_COLORS.some((c) => c.id === String(color || '').toLowerCase()) ? String(color).toLowerCase() : '',
+    };
+    localStorage.setItem(STRATEGY_VISUALS_KEY, JSON.stringify(map));
+  } catch (_) {
+    // ignore storage limits
+  }
+}
+
+export function withStrategyVisual(strategy) {
+  if (!strategy || typeof strategy !== 'object') return strategy;
+  const id = String(strategy.id || '').trim();
+  if (!id || (strategy.icon && strategy.icon !== 'auto') || strategy.color) return strategy;
+  const remembered = readStrategyVisuals()[id];
+  if (!remembered) return strategy;
+  return {
+    ...strategy,
+    icon: strategy.icon || remembered.icon || 'auto',
+    color: strategy.color || remembered.color || '',
+  };
+}
+
 export const PRICER_ACTIONS = [
   { id: 'match', label: 'Match' },
   { id: 'undercut', label: 'Undercut' },
@@ -328,6 +405,10 @@ export function normalizeStrategy(input = {}) {
     rounding: pick(String(raw.rounding || '').toLowerCase(), PRICER_ROUNDINGS, 'none'),
     minPkn: cents(finite(raw.minPkn, 0, 0, 1_000_000)),
     activatePaused: raw.activatePaused === true,
+    icon: pick(String(raw.icon || '').toLowerCase(), STRATEGY_ICONS, 'auto'),
+    color: STRATEGY_COLORS.some((c) => c.id === String(raw.color || '').toLowerCase())
+      ? String(raw.color).toLowerCase()
+      : '',
   };
 }
 
