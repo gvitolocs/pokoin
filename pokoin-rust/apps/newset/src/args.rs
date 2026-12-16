@@ -16,6 +16,9 @@ pub const USAGE: &str = concat!(
     "       pokoin-newset report [--set NAME]... [--since YYYY-MM-DD] [--json]\n",
     "       pokoin-newset nightly --run-root DIR [--repo DIR] [--python PATH] \
      [--device cpu|gpu] [--limit N] [--apply]\n",
+    "       pokoin-newset upstream [--json] [--state FILE] [--write-state] \
+     [--from-file FILE] [--db-snapshot FILE] [--bridge-host HOST] [--bridge-script PATH] \
+     [--db-container NAME] [--repo DIR] [--pokemon-only] [--recent-days N]\n",
     "\n",
     "worklist ocr  writes the nine-column CSV scripts/western-gpu-ocr.py --csv\n",
     "              reads. --mode full is western/american/french singles never\n",
@@ -42,6 +45,18 @@ pub const USAGE: &str = concat!(
     "              exits non-zero stops the steps after it in its\n",
     "              own chain — the layout list never waits on an OCR run — and the\n",
     "              run ends non-zero naming it. Writes nothing without --apply.\n",
+    "upstream    what CardTrader lists that Pokoin does not hold: the expansions of the\n",
+    "              sixteen tracked games whose id is in no raw table, plus the Pokémon\n",
+    "              sets imported recently that never reached the catalog or have no\n",
+    "              symbol file in the checkout. Read-only — the two CardTrader GETs go\n",
+    "              through the fetch bridge on Oracle (--bridge-host, --bridge-script)\n",
+    "              and the database reads through psql in --db-container — and the only\n",
+    "              file it writes is --state, and only with --write-state. That state is\n",
+    "              what makes an id *new* rather than merely absent, so the first run\n",
+    "              reports the recent id window instead of every old promo set; point it\n",
+    "              somewhere else with --state to keep two histories. --from-file and\n",
+    "              --db-snapshot replace the live reads with JSON, for a run that is\n",
+    "              deterministic and needs no host. --json prints the whole report.\n",
     "\n",
     "--limit N cuts the printed work list after ordering (0 is no cut).\n",
     "The database URL comes from the environment (MARKETPLACE_WRITER_DATABASE_URL,\n",
@@ -104,6 +119,22 @@ pub enum Command {
         limit: Option<i64>,
         apply: bool,
     },
+    /// The CardTrader-vs-Pokoin expansion check; every option is `crate::upstream`'s
+    /// own, including the defaults it carries.
+    Upstream {
+        json: bool,
+        state: Option<PathBuf>,
+        write_state: bool,
+        from_file: Option<PathBuf>,
+        db_snapshot: Option<PathBuf>,
+        bridge_host: String,
+        bridge_script: PathBuf,
+        db_container: String,
+        db_host: Option<String>,
+        repo: PathBuf,
+        pokemon_only: bool,
+        recent_days: i64,
+    },
 }
 
 impl Command {
@@ -116,14 +147,19 @@ impl Command {
             Self::Artists { .. } => "artists",
             Self::Report { .. } => "report",
             Self::Nightly { .. } => "nightly",
+            Self::Upstream { .. } => "upstream",
         }
     }
 
+    /// Whether the command is allowed to change anything. For `upstream` the only
+    /// thing it can change is its own state file: no command here writes a database
+    /// that `upstream` reads, and it never writes CardTrader at all.
     pub fn writes(&self) -> bool {
         match self {
             Self::WorklistOcr { apply, .. }
             | Self::Artists { apply, .. }
             | Self::Nightly { apply, .. } => *apply,
+            Self::Upstream { write_state, .. } => *write_state,
             _ => false,
         }
     }
@@ -178,6 +214,19 @@ fn parse_limit(flag: &str, value: &str) -> Result<Option<i64>, String> {
     }
     // 0 means "no cut", the way the OCR programs read their own --limit.
     Ok(if parsed == 0 { None } else { Some(parsed) })
+}
+
+/// The `--recent-days` window: a whole number of days and at least one, because zero
+/// days asks the writer for nothing and then reports "nothing to integrate".
+fn parse_recent_days(flag: &str, value: &str) -> Result<i64, String> {
+    let parsed: i64 = value
+        .trim()
+        .parse()
+        .map_err(|_| format!("{flag} needs a whole number of days, got {value}"))?;
+    if parsed < 1 {
+        return Err(format!("{flag} needs a whole number of days, got {value}"));
+    }
+    Ok(parsed)
 }
 
 pub fn parse(argv: Vec<String>) -> Result<Command, String> {
@@ -325,8 +374,206 @@ pub fn parse(argv: Vec<String>) -> Result<Command, String> {
                 apply,
             })
         }
+        "upstream" => {
+            // Every default is the host and path `docs/NEW_SET_IMPORT.md` names, so
+            // the bare word is the whole check.
+            let (mut json, mut state, mut write_state) = (false, None, false);
+            let (mut from_file, mut db_snapshot) = (None, None);
+            let (mut bridge_host, mut bridge_script) = (
+                crate::upstream::DEFAULT_BRIDGE_HOST.to_string(),
+                PathBuf::from(crate::upstream::DEFAULT_BRIDGE_SCRIPT),
+            );
+            let (mut db_container, mut db_host, mut repo) = (
+                crate::upstream::DEFAULT_DB_CONTAINER.to_string(),
+                None,
+                PathBuf::from("."),
+            );
+            let (mut pokemon_only, mut recent_days) = (false, crate::upstream::DEFAULT_RECENT_DAYS);
+            while let Some(word) = words.next() {
+                match word.as_str() {
+                    // As with `nightly`, the flags are many enough that the binary is
+                    // where the stage reads them from.
+                    "--help" | "-h" => return Ok(Command::Help),
+                    "--json" => json = true,
+                    "--state" => state = Some(PathBuf::from(needed(word, words.next())?)),
+                    "--write-state" => write_state = true,
+                    "--from-file" => from_file = Some(PathBuf::from(needed(word, words.next())?)),
+                    "--db-snapshot" => {
+                        db_snapshot = Some(PathBuf::from(needed(word, words.next())?));
+                    }
+                    "--bridge-host" => bridge_host = needed(word, words.next())?.to_string(),
+                    "--bridge-script" => {
+                        bridge_script = PathBuf::from(needed(word, words.next())?);
+                    }
+                    "--db-container" => db_container = needed(word, words.next())?.to_string(),
+                    "--db-host" => db_host = Some(needed(word, words.next())?.to_string()),
+                    "--repo" => repo = PathBuf::from(needed(word, words.next())?),
+                    "--pokemon-only" => pokemon_only = true,
+                    "--recent-days" => {
+                        recent_days = parse_recent_days(word, needed(word, words.next())?)?;
+                    }
+                    other => return Err(format!("unknown flag for upstream: {other}")),
+                }
+            }
+            Ok(Command::Upstream {
+                json,
+                state,
+                write_state,
+                from_file,
+                db_snapshot,
+                bridge_host,
+                bridge_script,
+                db_container,
+                db_host,
+                repo,
+                pokemon_only,
+                recent_days,
+            })
+        }
         other => Err(format!(
             "unknown command {other}\n\n{USAGE}\nhint: did you mean 'lane exec {NAME} {other}'?"
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn words(rest: &[&str]) -> Vec<String> {
+        rest.iter().map(|w| (*w).to_string()).collect()
+    }
+
+    #[test]
+    fn upstream_needs_no_argument_at_all() {
+        // The bare word is the whole check, so a cron line can be one word long.
+        assert_eq!(
+            parse(words(&["upstream"])).unwrap(),
+            Command::Upstream {
+                json: false,
+                state: None,
+                write_state: false,
+                from_file: None,
+                db_snapshot: None,
+                bridge_host: crate::upstream::DEFAULT_BRIDGE_HOST.to_string(),
+                bridge_script: PathBuf::from(crate::upstream::DEFAULT_BRIDGE_SCRIPT),
+                db_container: crate::upstream::DEFAULT_DB_CONTAINER.to_string(),
+                db_host: None,
+                repo: PathBuf::from("."),
+                pokemon_only: false,
+                recent_days: crate::upstream::DEFAULT_RECENT_DAYS,
+            }
+        );
+        let parsed = parse(words(&["upstream"])).unwrap();
+        assert_eq!(parsed.summary_key(), "upstream");
+        assert!(!parsed.writes(), "read-only until --write-state");
+        assert!(
+            USAGE.contains("pokoin-newset upstream [--json] [--state FILE]"),
+            "the usage names the flags a cron line needs"
+        );
+    }
+
+    #[test]
+    fn upstream_keeps_the_files_hosts_and_the_window_it_is_given() {
+        let parsed = parse(words(&[
+            "upstream",
+            "--json",
+            "--state",
+            "/var/lib/poko/upstream.json",
+            "--write-state",
+            "--from-file",
+            "/tmp/live.json",
+            "--db-snapshot",
+            "/tmp/db.json",
+            "--bridge-host",
+            "oracle",
+            "--bridge-script",
+            "/opt/bridge.py",
+            "--db-container",
+            "pokoin-writer",
+            "--db-host",
+            "nes@192.168.178.47",
+            "--repo",
+            "/srv/pokoin-web",
+            "--pokemon-only",
+            "--recent-days",
+            "30",
+        ]))
+        .unwrap();
+        match &parsed {
+            Command::Upstream {
+                json,
+                state,
+                write_state,
+                from_file,
+                db_snapshot,
+                bridge_host,
+                bridge_script,
+                db_container,
+                db_host,
+                repo,
+                pokemon_only,
+                recent_days,
+            } => {
+                assert!(*json && *write_state && *pokemon_only);
+                assert_eq!(state, &Some(PathBuf::from("/var/lib/poko/upstream.json")));
+                assert_eq!(from_file, &Some(PathBuf::from("/tmp/live.json")));
+                assert_eq!(db_snapshot, &Some(PathBuf::from("/tmp/db.json")));
+                assert_eq!(bridge_host, "oracle");
+                assert_eq!(bridge_script, &PathBuf::from("/opt/bridge.py"));
+                assert_eq!(db_container, "pokoin-writer");
+                assert_eq!(db_host, &Some("nes@192.168.178.47".to_string()));
+                assert_eq!(repo, &PathBuf::from("/srv/pokoin-web"));
+                assert_eq!(*recent_days, 30);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(parsed.writes(), "--write-state is a write");
+        // The flags take values in any order, and a repeated one keeps the last.
+        match parse(words(&[
+            "upstream",
+            "--recent-days",
+            "7",
+            "--json",
+            "--recent-days",
+            "3",
+        ]))
+        .unwrap()
+        {
+            Command::Upstream {
+                json, recent_days, ..
+            } => {
+                assert!(json);
+                assert_eq!(recent_days, 3);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            parse(words(&["upstream", "--help"])).unwrap(),
+            Command::Help
+        );
+    }
+
+    #[test]
+    fn upstream_refuses_a_window_that_is_not_days() {
+        for value in ["0", "-1", "two", "1.5", ""] {
+            let error = parse(words(&["upstream", "--recent-days", value])).unwrap_err();
+            assert!(
+                error.contains("--recent-days needs a whole number"),
+                "{value}: {error}"
+            );
+        }
+        // A flag that takes a path needs one, and an unknown flag is refused rather
+        // than quietly ignored.
+        let error = parse(words(&["upstream", "--state"])).unwrap_err();
+        assert!(error.contains("--state needs a value"), "{error}");
+        let error = parse(words(&["upstream", "--apply"])).unwrap_err();
+        assert!(error.contains("unknown flag for upstream"), "{error}");
+        // A database URL is refused before the verb is ever read.
+        let error = parse(words(&["upstream", "--state", "postgres://u:p@h/d"])).unwrap_err();
+        assert!(
+            error.contains("does not belong on the command line"),
+            "{error}"
+        );
     }
 }
