@@ -5,9 +5,8 @@
 
 use std::collections::HashMap;
 
-use serde_json::{json, Value};
+use serde_json::Value;
 use sqlx::postgres::{PgPool, PgPoolOptions, PgRow};
-
 
 use crate::error::{ApiError, ApiResult};
 
@@ -15,28 +14,112 @@ use crate::error::{ApiError, ApiResult};
 pub const INGEST_GAMES: [(&str, &str, &str); 24] = [
     ("magic", "MAGIC_MARKETPLACE_DATABASE_URL", "pokoin_magic"),
     ("yugioh", "YUGIOH_MARKETPLACE_DATABASE_URL", "pokoin_yugioh"),
-    ("flesh_and_blood", "FLESH_AND_BLOOD_MARKETPLACE_DATABASE_URL", "pokoin_flesh_and_blood"),
-    ("digimon", "DIGIMON_MARKETPLACE_DATABASE_URL", "pokoin_digimon"),
-    ("dragon_ball_super", "DRAGON_BALL_SUPER_MARKETPLACE_DATABASE_URL", "pokoin_dragon_ball_super"),
-    ("vanguard", "VANGUARD_MARKETPLACE_DATABASE_URL", "pokoin_vanguard"),
-    ("one_piece", "ONE_PIECE_MARKETPLACE_DATABASE_URL", "pokoin_one_piece"),
-    ("lorcana", "LORCANA_MARKETPLACE_DATABASE_URL", "pokoin_lorcana"),
-    ("star_wars", "STAR_WARS_MARKETPLACE_DATABASE_URL", "pokoin_star_wars"),
-    ("union_arena", "UNION_ARENA_MARKETPLACE_DATABASE_URL", "pokoin_union_arena"),
-    ("riftbound", "RIFTBOUND_MARKETPLACE_DATABASE_URL", "pokoin_riftbound"),
+    (
+        "flesh_and_blood",
+        "FLESH_AND_BLOOD_MARKETPLACE_DATABASE_URL",
+        "pokoin_flesh_and_blood",
+    ),
+    (
+        "digimon",
+        "DIGIMON_MARKETPLACE_DATABASE_URL",
+        "pokoin_digimon",
+    ),
+    (
+        "dragon_ball_super",
+        "DRAGON_BALL_SUPER_MARKETPLACE_DATABASE_URL",
+        "pokoin_dragon_ball_super",
+    ),
+    (
+        "vanguard",
+        "VANGUARD_MARKETPLACE_DATABASE_URL",
+        "pokoin_vanguard",
+    ),
+    (
+        "one_piece",
+        "ONE_PIECE_MARKETPLACE_DATABASE_URL",
+        "pokoin_one_piece",
+    ),
+    (
+        "lorcana",
+        "LORCANA_MARKETPLACE_DATABASE_URL",
+        "pokoin_lorcana",
+    ),
+    (
+        "star_wars",
+        "STAR_WARS_MARKETPLACE_DATABASE_URL",
+        "pokoin_star_wars",
+    ),
+    (
+        "union_arena",
+        "UNION_ARENA_MARKETPLACE_DATABASE_URL",
+        "pokoin_union_arena",
+    ),
+    (
+        "riftbound",
+        "RIFTBOUND_MARKETPLACE_DATABASE_URL",
+        "pokoin_riftbound",
+    ),
     ("gundam", "GUNDAM_MARKETPLACE_DATABASE_URL", "pokoin_gundam"),
-    ("sorcery", "SORCERY_MARKETPLACE_DATABASE_URL", "pokoin_sorcery"),
-    ("palworld", "PALWORLD_MARKETPLACE_DATABASE_URL", "pokoin_palworld"),
-    ("cyberpunk", "CYBERPUNK_MARKETPLACE_DATABASE_URL", "pokoin_cyberpunk"),
-    ("weiss_schwarz", "WEISS_SCHWARZ_MARKETPLACE_DATABASE_URL", "pokoin_weiss_schwarz"),
-    ("final_fantasy", "FINAL_FANTASY_MARKETPLACE_DATABASE_URL", "pokoin_final_fantasy"),
-    ("force_of_will", "FORCE_OF_WILL_MARKETPLACE_DATABASE_URL", "pokoin_force_of_will"),
-    ("world_of_warcraft", "WORLD_OF_WARCRAFT_MARKETPLACE_DATABASE_URL", "pokoin_world_of_warcraft"),
-    ("battle_spirits_saga", "BATTLE_SPIRITS_SAGA_MARKETPLACE_DATABASE_URL", "pokoin_battle_spirits_saga"),
-    ("star_wars_destiny", "STAR_WARS_DESTINY_MARKETPLACE_DATABASE_URL", "pokoin_star_wars_destiny"),
-    ("dragon_born", "DRAGON_BORN_MARKETPLACE_DATABASE_URL", "pokoin_dragon_born"),
-    ("my_little_pony", "MY_LITTLE_PONY_MARKETPLACE_DATABASE_URL", "pokoin_my_little_pony"),
-    ("the_spoils", "THE_SPOILS_MARKETPLACE_DATABASE_URL", "pokoin_the_spoils"),
+    (
+        "sorcery",
+        "SORCERY_MARKETPLACE_DATABASE_URL",
+        "pokoin_sorcery",
+    ),
+    (
+        "palworld",
+        "PALWORLD_MARKETPLACE_DATABASE_URL",
+        "pokoin_palworld",
+    ),
+    (
+        "cyberpunk",
+        "CYBERPUNK_MARKETPLACE_DATABASE_URL",
+        "pokoin_cyberpunk",
+    ),
+    (
+        "weiss_schwarz",
+        "WEISS_SCHWARZ_MARKETPLACE_DATABASE_URL",
+        "pokoin_weiss_schwarz",
+    ),
+    (
+        "final_fantasy",
+        "FINAL_FANTASY_MARKETPLACE_DATABASE_URL",
+        "pokoin_final_fantasy",
+    ),
+    (
+        "force_of_will",
+        "FORCE_OF_WILL_MARKETPLACE_DATABASE_URL",
+        "pokoin_force_of_will",
+    ),
+    (
+        "world_of_warcraft",
+        "WORLD_OF_WARCRAFT_MARKETPLACE_DATABASE_URL",
+        "pokoin_world_of_warcraft",
+    ),
+    (
+        "battle_spirits_saga",
+        "BATTLE_SPIRITS_SAGA_MARKETPLACE_DATABASE_URL",
+        "pokoin_battle_spirits_saga",
+    ),
+    (
+        "star_wars_destiny",
+        "STAR_WARS_DESTINY_MARKETPLACE_DATABASE_URL",
+        "pokoin_star_wars_destiny",
+    ),
+    (
+        "dragon_born",
+        "DRAGON_BORN_MARKETPLACE_DATABASE_URL",
+        "pokoin_dragon_born",
+    ),
+    (
+        "my_little_pony",
+        "MY_LITTLE_PONY_MARKETPLACE_DATABASE_URL",
+        "pokoin_my_little_pony",
+    ),
+    (
+        "the_spoils",
+        "THE_SPOILS_MARKETPLACE_DATABASE_URL",
+        "pokoin_the_spoils",
+    ),
 ];
 
 pub fn normalize_game(value: &str) -> String {
@@ -48,9 +131,12 @@ pub fn is_pokemon_game(game: &str) -> bool {
 }
 
 fn env_first(names: &[&str]) -> Option<String> {
-    names
-        .iter()
-        .find_map(|name| std::env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()))
+    names.iter().find_map(|name| {
+        std::env::var(name)
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    })
 }
 
 /// `marketplaceDatabaseUrl()` — the pokemon read pool URL.
@@ -70,8 +156,10 @@ pub fn database_url_for_game(game: &str) -> String {
     if normalized == "pokemon" {
         return marketplace_database_url();
     }
-    let (_, env_name, database) =
-        INGEST_GAMES.iter().find(|(id, _, _)| *id == normalized).expect("normalized game is in table");
+    let (_, env_name, database) = INGEST_GAMES
+        .iter()
+        .find(|(id, _, _)| *id == normalized)
+        .expect("normalized game is in table");
     if let Some(explicit) = env_first(&[env_name]) {
         return explicit;
     }
@@ -83,14 +171,19 @@ fn derive_database_url(base: &str, database: &str) -> String {
         return String::new();
     }
     match base.rfind('/') {
-        Some(index) if index >= "postgres://".len() - 1 => format!("{}/{}", &base[..index], database),
+        Some(index) if index >= "postgres://".len() - 1 => {
+            format!("{}/{}", &base[..index], database)
+        }
         _ => String::new(),
     }
 }
 
 async fn build_pool(url: &str, max: u32) -> ApiResult<PgPool> {
     if url.is_empty() {
-        return Err(ApiError::new(500, "MARKETPLACE_DATABASE_URL is not configured."));
+        return Err(ApiError::new(
+            500,
+            "MARKETPLACE_DATABASE_URL is not configured.",
+        ));
     }
     // Node strips sslmode unless SSL_VERIFY=1; sqlx rustls handles TLS itself,
     // so strip the param for parity (never verify off/on against rustls config).
@@ -100,7 +193,9 @@ async fn build_pool(url: &str, max: u32) -> ApiResult<PgPool> {
         .acquire_timeout(std::time::Duration::from_millis(8000))
         .connect(&cleaned)
         .await
-        .map_err(|error| ApiError::new(500, format!("marketplace database connect failed: {error}")))
+        .map_err(|error| {
+            ApiError::new(500, format!("marketplace database connect failed: {error}"))
+        })
 }
 
 fn strip_sslmode(url: &str) -> String {
@@ -162,7 +257,10 @@ impl DbPools {
         }
         let url = database_url_for_game(&normalized);
         if url.is_empty() {
-            return Err(ApiError::new(503, "marketplace database is not configured."));
+            return Err(ApiError::new(
+                503,
+                "marketplace database is not configured.",
+            ));
         }
         if normalized != "pokemon" {
             // Satellite games share the process-wide pool (pokoin_db budget)
@@ -178,7 +276,9 @@ impl DbPools {
 
     /// The writer pool (`getMarketplaceWriterPool`).
     pub fn writer(&self) -> ApiResult<PgPool> {
-        self.writer.clone().ok_or_else(|| ApiError::new(503, "marketplace writer database is not configured."))
+        self.writer
+            .clone()
+            .ok_or_else(|| ApiError::new(503, "marketplace writer database is not configured."))
     }
 
     /// `marketplaceQuery` — game-scoped read.
@@ -198,7 +298,10 @@ impl DbPools {
         } else {
             let url = writer_url_for_game(&normalized);
             if url.is_empty() {
-                return Err(ApiError::new(503, "marketplace writer database is not configured."));
+                return Err(ApiError::new(
+                    503,
+                    "marketplace writer database is not configured.",
+                ));
             }
             pokoin_db::satellite_pool(&url).map_err(|error| {
                 ApiError::new(500, format!("marketplace writer pool failed: {error}"))
@@ -210,8 +313,18 @@ impl DbPools {
 }
 
 /// Build a query with serde_json params bound like node-postgres would.
-pub(crate) fn bound_query<'q>(sql: &'q str, params: &'q [Value]) -> sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments> {
-    let mut query = sqlx::query(sql);
+///
+/// Always uses `.persistent(false)`: `BindValue` chooses the Postgres wire OID
+/// dynamically per call (`Null`/`String` -> TEXT, small int -> INT4, big int ->
+/// INT8, float -> FLOAT8, object -> JSONB). Caching a prepared statement by SQL
+/// text alone reuses the first call's OIDs on later calls with different JSON
+/// types (e.g. `NULL` then `191` or `12.34` on `price_pkn = $3::numeric`),
+/// causing Postgres to decode raw binary int/float bytes as UTF-8 TEXT.
+pub(crate) fn bound_query<'q>(
+    sql: &'q str,
+    params: &'q [Value],
+) -> sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments> {
+    let mut query = sqlx::query(sql).persistent(false);
     for value in params {
         query = query.bind(BindValue(value));
     }
@@ -219,9 +332,12 @@ pub(crate) fn bound_query<'q>(sql: &'q str, params: &'q [Value]) -> sqlx::query:
 }
 
 fn writer_url_for_game(game: &str) -> String {
-    let (_, env_name, database) =
-        INGEST_GAMES.iter().find(|(id, _, _)| *id == game).expect("game in table");
-    env_first(&[env_name]).unwrap_or_else(|| derive_database_url(&marketplace_writer_database_url(), database))
+    let (_, env_name, database) = INGEST_GAMES
+        .iter()
+        .find(|(id, _, _)| *id == game)
+        .expect("game in table");
+    env_first(&[env_name])
+        .unwrap_or_else(|| derive_database_url(&marketplace_writer_database_url(), database))
 }
 
 /// Bind a serde_json value the way node-postgres would bind the equivalent JS
@@ -252,7 +368,9 @@ impl<'a> sqlx::Encode<'a, sqlx::Postgres> for BindValue<'a> {
             Value::Null | Value::String(_) => <String as sqlx::Type<sqlx::Postgres>>::type_info(),
             Value::Bool(_) => <bool as sqlx::Type<sqlx::Postgres>>::type_info(),
             Value::Number(n) => match n.as_i64() {
-                Some(i) if i32::try_from(i).is_ok() => <i32 as sqlx::Type<sqlx::Postgres>>::type_info(),
+                Some(i) if i32::try_from(i).is_ok() => {
+                    <i32 as sqlx::Type<sqlx::Postgres>>::type_info()
+                }
                 Some(_) => <i64 as sqlx::Type<sqlx::Postgres>>::type_info(),
                 None => <f64 as sqlx::Type<sqlx::Postgres>>::type_info(),
             },
@@ -300,5 +418,7 @@ impl<'a> sqlx::Type<sqlx::Postgres> for BindValue<'a> {
 /// Convert a pg row to a serde_json object like node-postgres would hand back
 /// a JS object: strings, numbers, booleans, nulls, and JSONB passthrough.
 pub fn rows_to_json(rows: &[PgRow]) -> Vec<Value> {
-    rows.iter().map(pokoin_api_common::pg::row_to_node_json).collect()
+    rows.iter()
+        .map(pokoin_api_common::pg::row_to_node_json)
+        .collect()
 }

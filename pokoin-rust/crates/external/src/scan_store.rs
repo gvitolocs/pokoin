@@ -52,11 +52,13 @@ async fn limit_hits(
     limit: rules::Limit,
     now_ms: i64,
 ) -> ApiResult<i64> {
-    let row = sqlx::query("select hits from public.scan_rate_limits where bucket = $1 and window_start = $2")
-        .bind(bucket)
-        .bind(window_start(now_ms, limit.window_ms))
-        .fetch_optional(&mut *conn)
-        .await?;
+    let row = sqlx::query(
+        "select hits from public.scan_rate_limits where bucket = $1 and window_start = $2",
+    )
+    .bind(bucket)
+    .bind(window_start(now_ms, limit.window_ms))
+    .fetch_optional(&mut *conn)
+    .await?;
     // `hits` is integer: try_get::<i64> read it as 0 and no limit ever tripped.
     Ok(row
         .and_then(|row| pokoin_api_common::pg::number_i64(&row, "hits"))
@@ -138,7 +140,10 @@ pub async fn create_pairing(
 }
 
 /// `pairingForSession`.
-pub async fn pairing_for_session(conn: &mut sqlx::PgConnection, session_id: &str) -> ApiResult<Option<Value>> {
+pub async fn pairing_for_session(
+    conn: &mut sqlx::PgConnection,
+    session_id: &str,
+) -> ApiResult<Option<Value>> {
     let row = sqlx::query(
         "select pin, qr_secret, expires_at from public.scan_pairings where session_id = $1::uuid and expires_at > now()",
     )
@@ -221,7 +226,11 @@ pub async fn live_session_for_batch(
     let mut live: Option<Value> = None;
     for row in rows {
         let value = row_value(&row);
-        let id = value.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+        let id = value
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
         if rules::is_scan_idle_expired(&value, now_ms) {
             let dropped = disconnect_phone_row(conn, &id, now).await?;
             if live.is_none() {
@@ -249,11 +258,13 @@ pub async fn start_session(db: &DbPools, seller_uid: &str, batch_id: &str) -> Ap
         if !rules::is_uuid(batch_id) {
             return Err(ApiError::not_found("Batch not found."));
         }
-        let row = sqlx::query("select * from public.scan_batches where id = $1::uuid and seller_uid = $2 for update")
-            .bind(batch_id)
-            .bind(seller_uid)
-            .fetch_optional(&mut *tx)
-            .await?;
+        let row = sqlx::query(
+            "select * from public.scan_batches where id = $1::uuid and seller_uid = $2 for update",
+        )
+        .bind(batch_id)
+        .bind(seller_uid)
+        .fetch_optional(&mut *tx)
+        .await?;
         let value = row.as_ref().map(row_value);
         match value {
             None => return Err(ApiError::not_found("Batch not found.")),
@@ -284,7 +295,9 @@ pub async fn start_session(db: &DbPools, seller_uid: &str, batch_id: &str) -> Ap
             .bind(seller_uid)
             .fetch_optional(&mut *tx)
             .await?;
-            let last = previous.map(|row| row_value(&row)).and_then(|value| value.get("defaults").cloned());
+            let last = previous
+                .map(|row| row_value(&row))
+                .and_then(|value| value.get("defaults").cloned());
             let defaults = match last {
                 Some(last) => rules::normalize_defaults(
                     &json!({"location": last.get("location"), "stackSize": last.get("stackSize")}),
@@ -306,9 +319,22 @@ pub async fn start_session(db: &DbPools, seller_uid: &str, batch_id: &str) -> Ap
         }
     };
 
-    let mut session = live_session_for_batch(&mut tx, seller_uid, batch["id"].as_str().unwrap_or_default(), now_ms, now).await?;
+    let mut session = live_session_for_batch(
+        &mut tx,
+        seller_uid,
+        batch["id"].as_str().unwrap_or_default(),
+        now_ms,
+        now,
+    )
+    .await?;
     if session.is_none() {
-        enforce_limit(&mut tx, &format!("start:{seller_uid}"), rules::LIMIT_SESSION_START_PER_SELLER, now_ms).await?;
+        enforce_limit(
+            &mut tx,
+            &format!("start:{seller_uid}"),
+            rules::LIMIT_SESSION_START_PER_SELLER,
+            now_ms,
+        )
+        .await?;
         let inserted = sqlx::query(
             "insert into public.scan_sessions (seller_uid, batch_id) values ($1, $2::uuid) returning *",
         )
@@ -345,33 +371,47 @@ pub async fn lock_session(
     if !rules::is_uuid(session_id) {
         return Err(ApiError::not_found("Session not found."));
     }
-    let row = sqlx::query("select * from public.scan_sessions where id = $1::uuid and seller_uid = $2 for update")
-        .bind(session_id)
-        .bind(seller_uid)
-        .fetch_optional(&mut *conn)
-        .await?;
+    let row = sqlx::query(
+        "select * from public.scan_sessions where id = $1::uuid and seller_uid = $2 for update",
+    )
+    .bind(session_id)
+    .bind(seller_uid)
+    .fetch_optional(&mut *conn)
+    .await?;
     row.as_ref()
         .map(row_value)
         .ok_or_else(|| ApiError::not_found("Session not found."))
 }
 
 /// `regeneratePairing`.
-pub async fn regenerate_pairing(db: &DbPools, seller_uid: &str, session_id: &str) -> ApiResult<Value> {
+pub async fn regenerate_pairing(
+    db: &DbPools,
+    seller_uid: &str,
+    session_id: &str,
+) -> ApiResult<Value> {
     let pool = writer(db).await?;
     let mut tx = pool.begin().await?;
     let now = OffsetDateTime::now_utc();
     let now_ms = crate::time_util::now_ms();
     let session = lock_session(&mut tx, seller_uid, session_id).await?;
     if session.get("status").and_then(Value::as_str) != Some("waiting") {
-        return Err(ApiError::conflict("A phone is already connected. Disconnect it first.")
-            .with_code("not_waiting"));
+        return Err(
+            ApiError::conflict("A phone is already connected. Disconnect it first.")
+                .with_code("not_waiting"),
+        );
     }
     if rules::is_idle_expired(&session, now_ms) {
         let _ = end_session_row(&mut tx, session_id, "expired").await?;
         tx.commit().await?;
         return Err(ApiError::new(410, "Session expired.").with_code("session_expired"));
     }
-    enforce_limit(&mut tx, &format!("regen:{session_id}"), rules::LIMIT_PAIRING_REGEN_PER_SESSION, now_ms).await?;
+    enforce_limit(
+        &mut tx,
+        &format!("regen:{session_id}"),
+        rules::LIMIT_PAIRING_REGEN_PER_SESSION,
+        now_ms,
+    )
+    .await?;
     sqlx::query("update public.scan_sessions set last_activity_at = now() where id = $1::uuid")
         .bind(session_id)
         .execute(&mut *tx)
@@ -392,10 +432,14 @@ pub async fn get_session(db: &DbPools, seller_uid: &str, session_id: &str) -> Ap
     let mut just_expired = false;
     let mut just_idle_disconnected = false;
     if rules::is_scan_idle_expired(&session, now_ms) {
-        row = disconnect_phone_row(&mut tx, session_id, now).await?.unwrap_or(session);
+        row = disconnect_phone_row(&mut tx, session_id, now)
+            .await?
+            .unwrap_or(session);
         just_idle_disconnected = true;
     } else if rules::is_idle_expired(&session, now_ms) {
-        row = end_session_row(&mut tx, session_id, "expired").await?.unwrap_or(session);
+        row = end_session_row(&mut tx, session_id, "expired")
+            .await?
+            .unwrap_or(session);
         just_expired = true;
     }
     let pairing = if row.get("status").and_then(Value::as_str) == Some("waiting") {
@@ -432,7 +476,11 @@ pub async fn update_session(
     }
     match action {
         "end" => {
-            let clean = if reason == "completed" || reason == "logout" { reason } else { "completed" };
+            let clean = if reason == "completed" || reason == "logout" {
+                reason
+            } else {
+                "completed"
+            };
             let _ = end_session_row(&mut tx, session_id, clean).await?;
         }
         "disconnect" => {
@@ -486,8 +534,11 @@ async fn session_for_token(
 
 fn session_gone(idle: bool) -> ApiError {
     if idle {
-        ApiError::new(401, "Session expired after 10 minutes without a scan. Pair again.")
-            .with_code("session_idle")
+        ApiError::new(
+            401,
+            "Session expired after 10 minutes without a scan. Pair again.",
+        )
+        .with_code("session_idle")
     } else {
         ApiError::new(401, "This scanner is no longer connected.").with_code("session_ended")
     }
@@ -505,8 +556,17 @@ pub async fn claim_pairing(
     let pool = writer(db).await?;
     let mut tx = pool.begin().await?;
     let now_ms = crate::time_util::now_ms();
-    let code = if rules::is_pin(pin) { pin.to_string() } else { String::new() };
-    let secret = if qr.len() >= 20 && qr.len() <= 64 && qr.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+    let code = if rules::is_pin(pin) {
+        pin.to_string()
+    } else {
+        String::new()
+    };
+    let secret = if qr.len() >= 20
+        && qr.len() <= 64
+        && qr
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
         qr.to_string()
     } else {
         String::new()
@@ -517,7 +577,13 @@ pub async fn claim_pairing(
     let ip_key = pokoin_api_common::limits::ip_rate_identity(ip);
     let ip_bucket = format!("pairfail:ip:{ip_key}");
     let global_bucket = "pairfail:global".to_string();
-    if limit_hits(&mut tx, &global_bucket, rules::LIMIT_PAIR_FAIL_GLOBAL, now_ms).await?
+    if limit_hits(
+        &mut tx,
+        &global_bucket,
+        rules::LIMIT_PAIR_FAIL_GLOBAL,
+        now_ms,
+    )
+    .await?
         >= rules::LIMIT_PAIR_FAIL_GLOBAL.max
     {
         return Err(too_many(rules::LIMIT_PAIR_FAIL_GLOBAL, now_ms));
@@ -527,7 +593,13 @@ pub async fn claim_pairing(
     {
         return Err(too_many(rules::LIMIT_PAIR_FAIL_PER_IP, now_ms));
     }
-    let tries = limit_increment(&mut tx, &format!("pairtry:ip:{ip_key}"), rules::LIMIT_PAIR_TRY_PER_IP, now_ms).await?;
+    let tries = limit_increment(
+        &mut tx,
+        &format!("pairtry:ip:{ip_key}"),
+        rules::LIMIT_PAIR_TRY_PER_IP,
+        now_ms,
+    )
+    .await?;
     if tries > rules::LIMIT_PAIR_TRY_PER_IP.max {
         return Err(too_many(rules::LIMIT_PAIR_TRY_PER_IP, now_ms));
     }
@@ -573,7 +645,13 @@ pub async fn claim_pairing(
 
     let Some(session) = session else {
         limit_increment(&mut tx, &ip_bucket, rules::LIMIT_PAIR_FAIL_PER_IP, now_ms).await?;
-        limit_increment(&mut tx, &global_bucket, rules::LIMIT_PAIR_FAIL_GLOBAL, now_ms).await?;
+        limit_increment(
+            &mut tx,
+            &global_bucket,
+            rules::LIMIT_PAIR_FAIL_GLOBAL,
+            now_ms,
+        )
+        .await?;
         tx.commit().await?;
         return Err(ApiError::bad_request("Code not valid or expired.").with_code("invalid_code"));
     };
@@ -605,7 +683,11 @@ pub async fn claim_pairing(
         .and_then(|value| value.get("defaults").cloned())
         .unwrap_or_else(rules::default_batch_defaults);
     let normalized = rules::normalize_defaults(&defaults, &rules::default_batch_defaults());
-    let game = normalized.get("game").and_then(Value::as_str).unwrap_or("pokemon").to_string();
+    let game = normalized
+        .get("game")
+        .and_then(Value::as_str)
+        .unwrap_or("pokemon")
+        .to_string();
     Ok(json!({
         "phoneToken": phone_token,
         "sessionId": updated["id"],
@@ -628,12 +710,18 @@ pub async fn heartbeat(db: &DbPools, token: &str) -> ApiResult<Value> {
         return Err(session_gone(false));
     };
     if rules::is_scan_idle_expired(&session, now_ms) {
-        let _ = disconnect_phone_row(&mut tx, session["id"].as_str().unwrap_or_default(), now).await?;
+        let _ =
+            disconnect_phone_row(&mut tx, session["id"].as_str().unwrap_or_default(), now).await?;
         tx.commit().await?;
         return Err(session_gone(true));
     }
     if rules::is_idle_expired(&session, now_ms) {
-        let _ = end_session_row(&mut tx, session["id"].as_str().unwrap_or_default(), "expired").await?;
+        let _ = end_session_row(
+            &mut tx,
+            session["id"].as_str().unwrap_or_default(),
+            "expired",
+        )
+        .await?;
         tx.commit().await?;
         return Err(session_gone(false));
     }
@@ -653,7 +741,11 @@ pub async fn heartbeat(db: &DbPools, token: &str) -> ApiResult<Value> {
         .cloned()
         .unwrap_or_else(rules::default_batch_defaults);
     let normalized = rules::normalize_defaults(&batch_defaults, &rules::default_batch_defaults());
-    let game = normalized.get("game").and_then(Value::as_str).unwrap_or("pokemon").to_string();
+    let game = normalized
+        .get("game")
+        .and_then(Value::as_str)
+        .unwrap_or("pokemon")
+        .to_string();
     Ok(json!({
         "sessionId": session["id"],
         "batchId": session["batch_id"],
@@ -693,23 +785,31 @@ pub async fn leave(db: &DbPools, token: &str) -> ApiResult<Value> {
 }
 
 /// `readBatchSnapshot` style: batch row + its items ordered by seq.
-pub async fn read_batch_snapshot(db: &DbPools, seller_uid: &str, batch_id: &str) -> ApiResult<Value> {
+pub async fn read_batch_snapshot(
+    db: &DbPools,
+    seller_uid: &str,
+    batch_id: &str,
+) -> ApiResult<Value> {
     if !rules::is_uuid(batch_id) {
         return Err(ApiError::not_found("Batch not found."));
     }
     let pool = writer(db).await?;
-    let batch = sqlx::query("select * from public.scan_batches where id = $1::uuid and seller_uid = $2")
-        .bind(batch_id)
-        .bind(seller_uid)
-        .fetch_optional(&pool)
-        .await?
-        .map(|row| row_value(&row))
-        .ok_or_else(|| ApiError::not_found("Batch not found."))?;
-    let items = sqlx::query("select * from public.scan_items where batch_id = $1::uuid order by seq asc limit 10000")
+    let batch =
+        sqlx::query("select * from public.scan_batches where id = $1::uuid and seller_uid = $2")
+            .bind(batch_id)
+            .bind(seller_uid)
+            .fetch_optional(&pool)
+            .await?
+            .map(|row| row_value(&row))
+            .ok_or_else(|| ApiError::not_found("Batch not found."))?;
+    let items = sqlx::query(&format!("select {ITEM_COLUMNS} from public.scan_items where batch_id = $1::uuid order by seq asc limit 10000"))
         .bind(batch_id)
         .fetch_all(&pool)
         .await?;
-    let items: Vec<Value> = items.iter().map(|row| rules::item_view(&row_value(row))).collect();
+    let items: Vec<Value> = items
+        .iter()
+        .map(|row| rules::item_view(&row_value(row)))
+        .collect();
     let now_ms = crate::time_util::now_ms();
     let session = latest_session(db, batch_id)
         .await?
@@ -740,17 +840,26 @@ pub async fn batch_for_stream(db: &DbPools, seller_uid: &str, batch_id: &str) ->
 }
 
 /// Items changed after `cursor` (stream replay).
-pub async fn items_after(db: &DbPools, batch_id: &str, cursor: i64, limit: i64) -> ApiResult<Value> {
+pub async fn items_after(
+    db: &DbPools,
+    batch_id: &str,
+    cursor: i64,
+    limit: i64,
+) -> ApiResult<Value> {
     let pool = writer(db).await?;
-    let rows = sqlx::query(
-        "select * from public.scan_items where batch_id = $1::uuid and seq > $2 order by seq asc limit $3",
-    )
+    let rows = sqlx::query(&format!(
+        "select {ITEM_COLUMNS} from public.scan_items where batch_id = $1::uuid and seq > $2 order by seq asc limit $3",
+    ))
     .bind(batch_id)
     .bind(cursor)
     .bind(limit.clamp(1, 500))
     .fetch_all(&pool)
     .await?;
-    Ok(Value::Array(rows.iter().map(|row| rules::item_view(&row_value(row))).collect()))
+    Ok(Value::Array(
+        rows.iter()
+            .map(|row| rules::item_view(&row_value(row)))
+            .collect(),
+    ))
 }
 
 /// `latestSession` for a batch (stream header).
@@ -764,7 +873,6 @@ pub async fn latest_session(db: &DbPools, batch_id: &str) -> ApiResult<Option<Va
     .await?;
     Ok(row.as_ref().map(row_value))
 }
-
 
 /// `listOpenBatches`.
 pub async fn list_open_batches(db: &DbPools, seller_uid: &str) -> ApiResult<Value> {
@@ -783,16 +891,21 @@ pub async fn list_open_batches(db: &DbPools, seller_uid: &str) -> ApiResult<Valu
 }
 
 /// `readImage` — raw scan JPEG for a batch item owned by the seller.
-pub async fn read_image(db: &DbPools, seller_uid: &str, item_id: &str) -> ApiResult<Option<Vec<u8>>> {
+pub async fn read_image(
+    db: &DbPools,
+    seller_uid: &str,
+    item_id: &str,
+) -> ApiResult<Option<Vec<u8>>> {
     if !rules::is_uuid(item_id) {
         return Ok(None);
     }
     let pool = writer(db).await?;
-    let row = sqlx::query("select image from public.scan_items where id = $1::uuid and seller_uid = $2")
-        .bind(item_id)
-        .bind(seller_uid)
-        .fetch_optional(&pool)
-        .await?;
+    let row =
+        sqlx::query("select image from public.scan_items where id = $1::uuid and seller_uid = $2")
+            .bind(item_id)
+            .bind(seller_uid)
+            .fetch_optional(&pool)
+            .await?;
     Ok(row.and_then(|row| row.try_get::<Option<Vec<u8>>, _>("image").ok().flatten()))
 }
 
@@ -824,12 +937,13 @@ pub async fn purge_expired(db: &DbPools) -> ApiResult<()> {
     sqlx::query("delete from public.scan_pairings where expires_at < now() - interval '5 minutes'")
         .execute(&pool)
         .await?;
-    sqlx::query("delete from public.scan_rate_limits where window_start < now() - interval '1 hour'")
-        .execute(&pool)
-        .await?;
+    sqlx::query(
+        "delete from public.scan_rate_limits where window_start < now() - interval '1 hour'",
+    )
+    .execute(&pool)
+    .await?;
     Ok(())
 }
-
 
 /// `_scan_store.js` ITEM_COLUMNS — the returning list shared by ingest/merge.
 pub const ITEM_COLUMNS: &str = "id, batch_id, seller_uid, scan_event_id, session_id, client_sequence, captured_at, received_at, \
@@ -838,14 +952,24 @@ status, merged_into, reviewed, card_id, card_name, set_name, collector_number, i
 foil_state, first_edition, signed, altered, graded, grading_company, grade, certification_id, location, quantity, price_pkn, \
 price_suggested, seller_comment, pricing, listing_id, updated_at";
 
+const ITEM_COLUMNS_I: &str = "i.id, i.batch_id, i.seller_uid, i.scan_event_id, i.session_id, i.client_sequence, i.captured_at, i.received_at, \
+i.recognition_state, i.recognition, i.defaults_version, i.defaults_snapshot, (i.image is not null) as has_image, i.timings, i.seq, i.position, \
+i.status, i.merged_into, i.reviewed, i.card_id, i.card_name, i.set_name, i.collector_number, i.image_url, i.nationality, i.condition, i.language, \
+i.foil_state, i.first_edition, i.signed, i.altered, i.graded, i.grading_company, i.grade, i.certification_id, i.location, i.quantity, i.price_pkn, \
+i.price_suggested, i.seller_comment, i.pricing, i.listing_id, i.updated_at";
+
 const MAX_BATCH_ROWS: i64 = 10_000;
 
 fn ms_to_time(ms: i64) -> OffsetDateTime {
-    OffsetDateTime::from_unix_timestamp_nanos(ms as i128 * 1_000_000).unwrap_or(OffsetDateTime::UNIX_EPOCH)
+    OffsetDateTime::from_unix_timestamp_nanos(ms as i128 * 1_000_000)
+        .unwrap_or(OffsetDateTime::UNIX_EPOCH)
 }
 
 /// `lookupCardsFromCatalog` — candidate metadata for the recognition hits.
-pub async fn lookup_cards_from_catalog(db: &DbPools, card_ids: &[String]) -> ApiResult<std::collections::HashMap<String, Value>> {
+pub async fn lookup_cards_from_catalog(
+    db: &DbPools,
+    card_ids: &[String],
+) -> ApiResult<std::collections::HashMap<String, Value>> {
     let mut ids: Vec<i64> = Vec::new();
     for id in card_ids {
         let clean = rules::clean_card_id(id);
@@ -876,7 +1000,11 @@ pub async fn lookup_cards_from_catalog(db: &DbPools, card_ids: &[String]) -> Api
     .await?;
     for row in rows {
         let value = row_value(&row);
-        let key = value.get("card_id").and_then(Value::as_str).unwrap_or_default().to_string();
+        let key = value
+            .get("card_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
         map.insert(
             key,
             json!({
@@ -905,11 +1033,17 @@ pub async fn ingest_scan(db: &DbPools, token: &str, body: &Value) -> ApiResult<V
         .and_then(Value::as_array)
         .map(|rows| {
             rows.iter()
-                .filter_map(|row| row.get("cardId").and_then(Value::as_str).map(|s| s.to_string()))
+                .filter_map(|row| {
+                    row.get("cardId")
+                        .and_then(Value::as_str)
+                        .map(|s| s.to_string())
+                })
                 .collect()
         })
         .unwrap_or_default();
-    let meta = lookup_cards_from_catalog(db, &candidate_ids).await.unwrap_or_default();
+    let meta = lookup_cards_from_catalog(db, &candidate_ids)
+        .await
+        .unwrap_or_default();
     let candidates: Vec<Value> = recognition
         .get("candidates")
         .and_then(Value::as_array)
@@ -917,7 +1051,11 @@ pub async fn ingest_scan(db: &DbPools, token: &str, body: &Value) -> ApiResult<V
         .unwrap_or_default()
         .into_iter()
         .map(|candidate| {
-            let card_id = candidate.get("cardId").and_then(Value::as_str).unwrap_or_default().to_string();
+            let card_id = candidate
+                .get("cardId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
             let mut merged = candidate.clone();
             if let Some(extra) = meta.get(&card_id) {
                 merged["name"] = extra.get("name").cloned().unwrap_or(merged["name"].clone());
@@ -951,8 +1089,14 @@ pub async fn ingest_scan(db: &DbPools, token: &str, body: &Value) -> ApiResult<V
     .await?;
     if let Some(prior) = prior {
         let prior = row_value(&prior);
-        let prior_seller = prior.get("seller_uid").and_then(Value::as_str).unwrap_or_default();
-        let session_seller = session.get("seller_uid").and_then(Value::as_str).unwrap_or_default();
+        let prior_seller = prior
+            .get("seller_uid")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let session_seller = session
+            .get("seller_uid")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         if prior_seller != session_seller {
             return Err(ApiError::conflict("Scan id already used.").with_code("scan_id_conflict"));
         }
@@ -974,19 +1118,26 @@ pub async fn ingest_scan(db: &DbPools, token: &str, body: &Value) -> ApiResult<V
         event.captured_at,
         event.clock_offset_ms,
         received_at_ms,
-        if connected_at_ms > 0 { connected_at_ms - 5_000 } else { 0 },
+        if connected_at_ms > 0 {
+            connected_at_ms - 5_000
+        } else {
+            0
+        },
     );
     let activity_ms = rules::scan_idle_activity_ms(&session);
     let expiry_ms = match activity_ms {
         Some(activity) => activity + rules::SCAN_IDLE_MS,
-        None => session
-            .get("last_activity_at")
-            .and_then(Value::as_str)
-            .and_then(crate::time_util::ms_from_iso)
-            .unwrap_or(received_at_ms)
-            + rules::SESSION_IDLE_MS,
+        None => {
+            session
+                .get("last_activity_at")
+                .and_then(Value::as_str)
+                .and_then(crate::time_util::ms_from_iso)
+                .unwrap_or(received_at_ms)
+                + rules::SESSION_IDLE_MS
+        }
     };
-    let in_grace = captured_ms <= expiry_ms && received_at_ms - expiry_ms <= rules::EXPIRY_UPLOAD_GRACE_MS;
+    let in_grace =
+        captured_ms <= expiry_ms && received_at_ms - expiry_ms <= rules::EXPIRY_UPLOAD_GRACE_MS;
     match session.get("status").and_then(Value::as_str) {
         Some("ended") => {
             if session.get("end_reason").and_then(Value::as_str) != Some("expired") || !in_grace {
@@ -996,7 +1147,12 @@ pub async fn ingest_scan(db: &DbPools, token: &str, body: &Value) -> ApiResult<V
         }
         Some("connected") => {
             if received_at_ms >= expiry_ms && !in_grace {
-                let _ = disconnect_phone_row(&mut tx, session["id"].as_str().unwrap_or_default(), ms_to_time(received_at_ms)).await?;
+                let _ = disconnect_phone_row(
+                    &mut tx,
+                    session["id"].as_str().unwrap_or_default(),
+                    ms_to_time(received_at_ms),
+                )
+                .await?;
                 tx.commit().await?;
                 return Err(session_gone(true));
             }
@@ -1010,51 +1166,91 @@ pub async fn ingest_scan(db: &DbPools, token: &str, body: &Value) -> ApiResult<V
         return Err(ApiError::conflict("Scanning is paused on the dashboard.").with_code("paused"));
     }
     let scan_bucket = format!("scan:{}", session["id"].as_str().unwrap_or_default());
-    if limit_hits(&mut tx, &scan_bucket, rules::LIMIT_SCAN_PER_SESSION, received_at_ms).await?
+    if limit_hits(
+        &mut tx,
+        &scan_bucket,
+        rules::LIMIT_SCAN_PER_SESSION,
+        received_at_ms,
+    )
+    .await?
         >= rules::LIMIT_SCAN_PER_SESSION.max
     {
         tx.commit().await?;
         return Err(too_many(rules::LIMIT_SCAN_PER_SESSION, received_at_ms));
     }
-    limit_increment(&mut tx, &scan_bucket, rules::LIMIT_SCAN_PER_SESSION, received_at_ms).await?;
+    limit_increment(
+        &mut tx,
+        &scan_bucket,
+        rules::LIMIT_SCAN_PER_SESSION,
+        received_at_ms,
+    )
+    .await?;
     let batch_id = session["batch_id"].as_str().unwrap_or_default().to_string();
     let batch_seller = session["seller_uid"].as_str().unwrap_or_default();
     // Open or closed is decided by the row this transaction has just locked. The
     // `batch_status` joined with the session is the value that was committed before
     // the lock, so a submit that closed the batch in between stayed invisible here.
     let batch = lock_batch(&mut tx, batch_seller, &batch_id, true).await?;
-    if batch.get("item_position").and_then(Value::as_i64).unwrap_or(0) >= MAX_BATCH_ROWS {
-        return Err(ApiError::conflict("This batch is full. Add it to inventory and start a new one.")
-            .with_code("batch_full"));
+    if batch
+        .get("item_position")
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+        >= MAX_BATCH_ROWS
+    {
+        return Err(ApiError::conflict(
+            "This batch is full. Add it to inventory and start a new one.",
+        )
+        .with_code("batch_full"));
     }
     let history = batch.get("defaults_history").cloned().unwrap_or(json!([]));
     let picked = rules::pick_defaults(&history, captured_ms);
-    let snapshot = picked.get("defaults").cloned().unwrap_or_else(rules::default_batch_defaults);
+    let snapshot = picked
+        .get("defaults")
+        .cloned()
+        .unwrap_or_else(rules::default_batch_defaults);
 
-    let scoped = rules::scope_candidates_to_print_family(&candidates, snapshot.get("language").and_then(Value::as_str).unwrap_or("EN"));
+    let scoped = rules::scope_candidates_to_print_family(
+        &candidates,
+        snapshot
+            .get("language")
+            .and_then(Value::as_str)
+            .unwrap_or("EN"),
+    );
     let scoped_hits: Vec<Value> = scoped
         .iter()
-        .map(|candidate| json!({
-            "public_id": candidate.get("cardId"),
-            "score": candidate.get("score"),
-            "name": candidate.get("name"),
-        }))
+        .map(|candidate| {
+            json!({
+                "public_id": candidate.get("cardId"),
+                "score": candidate.get("score"),
+                "name": candidate.get("name"),
+            })
+        })
         .collect();
     let scoped_recognition = rules::classify_recognition(&scoped_hits);
     let decided = scoped_recognition.clone();
     let top: Option<Value> = match decided.get("state").and_then(Value::as_str) {
-        Some("ambiguous") => rules::provisional_candidate(&scoped, snapshot.get("language").and_then(Value::as_str).unwrap_or("EN")),
+        Some("ambiguous") => rules::provisional_candidate(
+            &scoped,
+            snapshot
+                .get("language")
+                .and_then(Value::as_str)
+                .unwrap_or("EN"),
+        ),
         Some("matched") => scoped.first().cloned(),
         _ => None,
     };
-    let listing_language = snapshot.get("language").and_then(Value::as_str).unwrap_or("EN").to_string();
+    let listing_language = snapshot
+        .get("language")
+        .and_then(Value::as_str)
+        .unwrap_or("EN")
+        .to_string();
     let mut listing_snapshot = snapshot.clone();
     listing_snapshot["language"] = json!(listing_language);
 
-    let last_row = sqlx::query(
-        "select * from public.scan_items where batch_id = $1::uuid and status <> 'removed'
+    let last_row = sqlx::query(&format!(
+        "select {ITEM_COLUMNS} from public.scan_items where batch_id = $1::uuid and status <> 'removed'
          order by position desc limit 1",
-    )
+    ))
     .bind(&batch_id)
     .fetch_optional(&mut *tx)
     .await?
@@ -1065,7 +1261,7 @@ pub async fn ingest_scan(db: &DbPools, token: &str, body: &Value) -> ApiResult<V
             Some("active") => head = Some(last.clone()),
             Some("merged") => {
                 if let Some(merged_into) = last.get("merged_into").and_then(Value::as_str) {
-                    head = sqlx::query("select * from public.scan_items where id = $1::uuid and status = $2 for update")
+                    head = sqlx::query(&format!("select {ITEM_COLUMNS} from public.scan_items where id = $1::uuid and status = $2 for update"))
                         .bind(merged_into)
                         .bind("active")
                         .fetch_optional(&mut *tx)
@@ -1088,8 +1284,14 @@ pub async fn ingest_scan(db: &DbPools, token: &str, body: &Value) -> ApiResult<V
             .and_then(|row| row.get("id").and_then(Value::as_str))
             .map(|id| Some(id.to_string()) == last_event_id)
             .unwrap_or(false);
-    let head_quantity = head.as_ref().and_then(|row| row.get("quantity").and_then(Value::as_i64)).unwrap_or(0);
-    let quantity = snapshot.get("quantity").and_then(Value::as_i64).unwrap_or(1);
+    let head_quantity = head
+        .as_ref()
+        .and_then(|row| row.get("quantity").and_then(Value::as_i64))
+        .unwrap_or(0);
+    let quantity = snapshot
+        .get("quantity")
+        .and_then(Value::as_i64)
+        .unwrap_or(1);
     let merge = consecutive
         && top.is_some()
         && head
@@ -1098,7 +1300,10 @@ pub async fn ingest_scan(db: &DbPools, token: &str, body: &Value) -> ApiResult<V
                 rules::should_merge(
                     head,
                     decided.get("state").and_then(Value::as_str).unwrap_or(""),
-                    top.as_ref().and_then(|t| t.get("cardId")).and_then(Value::as_str).unwrap_or_default(),
+                    top.as_ref()
+                        .and_then(|t| t.get("cardId"))
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
                     &listing_snapshot,
                 )
             })
@@ -1167,7 +1372,12 @@ pub async fn ingest_scan(db: &DbPools, token: &str, body: &Value) -> ApiResult<V
 
     let mut head_row: Option<Value> = None;
     if merge {
-        let head_id = head.as_ref().and_then(|h| h.get("id")).and_then(Value::as_str).unwrap_or_default().to_string();
+        let head_id = head
+            .as_ref()
+            .and_then(|h| h.get("id"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
         let (head_seq, _) = bump_batch(&mut tx, &batch_id, 0).await?;
         let updated = sqlx::query(&format!(
             "update public.scan_items set quantity = quantity + $2, seq = $3, updated_at = now()
@@ -1186,7 +1396,12 @@ pub async fn ingest_scan(db: &DbPools, token: &str, body: &Value) -> ApiResult<V
                phone_scans = phone_scans + 1, version = version + 1
          where id = $1::uuid",
     )
-    .bind(session.get("id").and_then(Value::as_str).unwrap_or_default())
+    .bind(
+        session
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+    )
     .execute(&mut *tx)
     .await?;
     let active_rows = sqlx::query(
@@ -1227,7 +1442,6 @@ pub async fn ingest_scan(db: &DbPools, token: &str, body: &Value) -> ApiResult<V
     }))
 }
 
-
 // ---------------------------------------------------------------------------
 // Batch mutations
 // ---------------------------------------------------------------------------
@@ -1258,8 +1472,10 @@ impl ScanOwnership for UnconfiguredOwnership {
         _args: ScanOwnershipArgs,
     ) -> futures_util::future::BoxFuture<'a, ApiResult<Value>> {
         Box::pin(async {
-            Err(ApiError::new(503, "Collection ownership write is not configured.")
-                .with_code("ownership_write_failed"))
+            Err(
+                ApiError::new(503, "Collection ownership write is not configured.")
+                    .with_code("ownership_write_failed"),
+            )
         })
     }
 }
@@ -1296,11 +1512,13 @@ async fn lock_batch(
     if !rules::is_uuid(batch_id) {
         return Err(ApiError::not_found("Batch not found."));
     }
-    let row = sqlx::query("select * from public.scan_batches where id = $1::uuid and seller_uid = $2 for update")
-        .bind(batch_id)
-        .bind(seller_uid)
-        .fetch_optional(&mut *conn)
-        .await?;
+    let row = sqlx::query(
+        "select * from public.scan_batches where id = $1::uuid and seller_uid = $2 for update",
+    )
+    .bind(batch_id)
+    .bind(seller_uid)
+    .fetch_optional(&mut *conn)
+    .await?;
     let value = row
         .as_ref()
         .map(row_value)
@@ -1327,11 +1545,11 @@ async fn lock_item(
     if !rules::is_uuid(item_id) {
         return Err(ApiError::not_found("Row not found."));
     }
-    let row = sqlx::query(
-        "select i.*, b.status as batch_status from public.scan_items i
+    let row = sqlx::query(&format!(
+        "select {ITEM_COLUMNS_I}, b.status as batch_status from public.scan_items i
          join public.scan_batches b on b.id = i.batch_id
          where i.id = $1::uuid and i.seller_uid = $2 for update of i, b",
-    )
+    ))
     .bind(item_id)
     .bind(seller_uid)
     .fetch_optional(&mut *conn)
@@ -1340,7 +1558,11 @@ async fn lock_item(
         .as_ref()
         .map(row_value)
         .ok_or_else(|| ApiError::not_found("Row not found."))?;
-    let batch_id = value.get("batch_id").and_then(Value::as_str).unwrap_or_default().to_string();
+    let batch_id = value
+        .get("batch_id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
     Ok((value, batch_id))
 }
 
@@ -1354,14 +1576,28 @@ fn require_open_batch(row: &Value) -> ApiResult<()> {
 /// `setDefaults` — bump defaults_version. A default speeds up the cards added
 /// after the change; the rows already in the batch keep what they were scanned
 /// with, so changing one never rewrites them.
-pub async fn set_defaults(db: &DbPools, seller_uid: &str, batch_id: &str, defaults: &Value) -> ApiResult<Value> {
+pub async fn set_defaults(
+    db: &DbPools,
+    seller_uid: &str,
+    batch_id: &str,
+    defaults: &Value,
+) -> ApiResult<Value> {
     let pool = writer(db).await?;
     let mut tx = pool.begin().await?;
     let now_ms = crate::time_util::now_ms();
     let locked = lock_batch(&mut tx, seller_uid, batch_id, true).await?;
-    let prev = rules::normalize_defaults(locked.get("defaults").unwrap_or(&rules::default_batch_defaults()), &rules::default_batch_defaults());
+    let prev = rules::normalize_defaults(
+        locked
+            .get("defaults")
+            .unwrap_or(&rules::default_batch_defaults()),
+        &rules::default_batch_defaults(),
+    );
     let next = rules::normalize_defaults(defaults, &prev);
-    let version = locked.get("defaults_version").and_then(Value::as_i64).unwrap_or(1) + 1;
+    let version = locked
+        .get("defaults_version")
+        .and_then(Value::as_i64)
+        .unwrap_or(1)
+        + 1;
     let history = rules::append_defaults(
         locked.get("defaults_history").unwrap_or(&json!([])),
         &next,
@@ -1442,11 +1678,11 @@ pub async fn bulk_patch_items(
             problems.push(json!({ "itemId": item_id, "reason": "not_in_batch" }));
             continue;
         }
-        let found = sqlx::query(
-            "select i.* from public.scan_items i
+        let found = sqlx::query(&format!(
+            "select {ITEM_COLUMNS_I} from public.scan_items i
               where i.id = $1::uuid and i.seller_uid = $2 and i.batch_id = $3::uuid
               for update of i",
-        )
+        ))
         .bind(&item_id)
         .bind(seller_uid)
         .bind(batch_id)
@@ -1487,7 +1723,15 @@ pub async fn bulk_patch_items(
         let mut sets: Vec<String> = vec!["seq = $2".into(), "updated_at = now()".into()];
         let mut values: Vec<Value> = vec![json!(item_id.as_str()), json!(seq)];
         for (column, value) in &changes {
-            values.push(value.clone());
+            let bound = if column == "price_pkn" {
+                match value {
+                    Value::Number(n) => Value::String(n.to_string()),
+                    other => other.clone(),
+                }
+            } else {
+                value.clone()
+            };
+            values.push(bound);
             if column == "defaults_snapshot_patch" {
                 sets.push(format!(
                     "defaults_snapshot = coalesce(defaults_snapshot, '{{}}'::jsonb) || ${}::jsonb",
@@ -1542,7 +1786,9 @@ pub async fn patch_item(
         .find(|(column, _)| column == "card_id")
         .map(|(_, value)| value.as_str().unwrap_or_default().to_string());
     let meta = match &card_change {
-        Some(card_id) => lookup_cards_from_catalog(db, std::slice::from_ref(card_id)).await.unwrap_or_default(),
+        Some(card_id) => lookup_cards_from_catalog(db, std::slice::from_ref(card_id))
+            .await
+            .unwrap_or_default(),
         None => std::collections::HashMap::new(),
     };
     let pool = writer(db).await?;
@@ -1552,18 +1798,38 @@ pub async fn patch_item(
     if row.get("status").and_then(Value::as_str) != Some("active") {
         return Err(ApiError::conflict("Only active rows can be edited.").with_code("not_active"));
     }
-    if only_if_empty_price && row.get("price_pkn").map(|value| !value.is_null()).unwrap_or(false) {
+    if only_if_empty_price
+        && row
+            .get("price_pkn")
+            .map(|value| !value.is_null())
+            .unwrap_or(false)
+    {
         changes.retain(|(column, _)| column != "price_pkn" && column != "price_suggested");
     }
     if let Some(card_id) = &card_change {
         changes.retain(|(column, _)| column != "card_id");
         let extra = meta.get(card_id).cloned().unwrap_or(json!({}));
         changes.push(("card_id".into(), json!(card_id)));
-        changes.push(("card_name".into(), extra.get("name").cloned().unwrap_or(json!(""))));
-        changes.push(("set_name".into(), extra.get("setName").cloned().unwrap_or(json!(""))));
-        changes.push(("collector_number".into(), extra.get("number").cloned().unwrap_or(json!(""))));
-        changes.push(("image_url".into(), extra.get("imageUrl").cloned().unwrap_or(json!(""))));
-        changes.push(("nationality".into(), extra.get("nationality").cloned().unwrap_or(json!(""))));
+        changes.push((
+            "card_name".into(),
+            extra.get("name").cloned().unwrap_or(json!("")),
+        ));
+        changes.push((
+            "set_name".into(),
+            extra.get("setName").cloned().unwrap_or(json!("")),
+        ));
+        changes.push((
+            "collector_number".into(),
+            extra.get("number").cloned().unwrap_or(json!("")),
+        ));
+        changes.push((
+            "image_url".into(),
+            extra.get("imageUrl").cloned().unwrap_or(json!("")),
+        ));
+        changes.push((
+            "nationality".into(),
+            extra.get("nationality").cloned().unwrap_or(json!("")),
+        ));
         changes.push(("reviewed".into(), json!(true)));
         let has_price = changes.iter().any(|(column, _)| column == "price_pkn");
         if !has_price && row.get("card_id").and_then(Value::as_str) != Some(card_id.as_str()) {
@@ -1579,7 +1845,15 @@ pub async fn patch_item(
     let mut sets: Vec<String> = vec!["seq = $2".into(), "updated_at = now()".into()];
     let mut values: Vec<Value> = vec![json!(item_id), json!(seq)];
     for (column, value) in &changes {
-        values.push(value.clone());
+        let bound = if column == "price_pkn" {
+            match value {
+                Value::Number(n) => Value::String(n.to_string()),
+                other => other.clone(),
+            }
+        } else {
+            value.clone()
+        };
+        values.push(bound);
         if column == "defaults_snapshot_patch" {
             sets.push(format!(
                 "defaults_snapshot = coalesce(defaults_snapshot, '{{}}'::jsonb) || ${}::jsonb",
@@ -1622,7 +1896,10 @@ pub async fn set_status(
     let (row, batch_id) = lock_item(&mut tx, seller_uid, item_id).await?;
     require_open_batch(&row)?;
     if row.get("status").and_then(Value::as_str) != Some(from) {
-        let current = row.get("status").and_then(Value::as_str).unwrap_or("unknown");
+        let current = row
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown");
         return Err(ApiError::conflict(format!("Row is {current}.")).with_code("wrong_status"));
     }
     let (seq, _) = bump_batch(&mut tx, &batch_id, 0).await?;
@@ -1695,17 +1972,26 @@ pub async fn unmerge_item(db: &DbPools, seller_uid: &str, item_id: &str) -> ApiR
     let (row, batch_id) = lock_item(&mut tx, seller_uid, item_id).await?;
     require_open_batch(&row)?;
     if row.get("status").and_then(Value::as_str) != Some("merged")
-        || row.get("merged_into").map(|value| value.is_null()).unwrap_or(true)
+        || row
+            .get("merged_into")
+            .map(|value| value.is_null())
+            .unwrap_or(true)
     {
         return Err(ApiError::conflict("Row is not merged.").with_code("not_merged"));
     }
     let mut out: Vec<Value> = Vec::new();
-    let head_id = row.get("merged_into").and_then(Value::as_str).unwrap_or_default().to_string();
-    let head = sqlx::query("select * from public.scan_items where id = $1::uuid for update")
-        .bind(&head_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .map(|row| row_value(&row));
+    let head_id = row
+        .get("merged_into")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let head = sqlx::query(&format!(
+        "select {ITEM_COLUMNS} from public.scan_items where id = $1::uuid for update"
+    ))
+    .bind(&head_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .map(|row| row_value(&row));
     if let Some(head) = head {
         if head.get("status").and_then(Value::as_str) == Some("active") {
             let (head_seq, _) = bump_batch(&mut tx, &batch_id, 0).await?;
@@ -1739,16 +2025,32 @@ pub async fn unmerge_item(db: &DbPools, seller_uid: &str, item_id: &str) -> ApiR
 }
 
 /// `addManual`.
-pub async fn add_manual(db: &DbPools, seller_uid: &str, batch_id: &str, body: &Value) -> ApiResult<Value> {
-    let card_id = rules::clean_card_id(body.get("cardId").and_then(Value::as_str).unwrap_or_default());
+pub async fn add_manual(
+    db: &DbPools,
+    seller_uid: &str,
+    batch_id: &str,
+    body: &Value,
+) -> ApiResult<Value> {
+    let card_id = rules::clean_card_id(
+        body.get("cardId")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+    );
     if card_id.is_empty() {
         return Err(ApiError::bad_request("cardId must be a public card id."));
     }
-    let meta = lookup_cards_from_catalog(db, std::slice::from_ref(&card_id)).await.unwrap_or_default();
+    let meta = lookup_cards_from_catalog(db, std::slice::from_ref(&card_id))
+        .await
+        .unwrap_or_default();
     let pool = writer(db).await?;
     let mut tx = pool.begin().await?;
     let batch = lock_batch(&mut tx, seller_uid, batch_id, true).await?;
-    let base = rules::normalize_defaults(batch.get("defaults").unwrap_or(&rules::default_batch_defaults()), &rules::default_batch_defaults());
+    let base = rules::normalize_defaults(
+        batch
+            .get("defaults")
+            .unwrap_or(&rules::default_batch_defaults()),
+        &rules::default_batch_defaults(),
+    );
     let defaults = rules::normalize_defaults(body, &base);
     let (seq, position) = bump_batch(&mut tx, batch_id, 1).await?;
     let extra = meta.get(&card_id).cloned().unwrap_or(json!({}));
@@ -1793,10 +2095,12 @@ pub async fn discard_batch(db: &DbPools, seller_uid: &str, batch_id: &str) -> Ap
     let pool = writer(db).await?;
     let mut tx = pool.begin().await?;
     let _ = lock_batch(&mut tx, seller_uid, batch_id, true).await?;
-    let sessions = sqlx::query("select id from public.scan_sessions where batch_id = $1::uuid and status <> 'ended'")
-        .bind(batch_id)
-        .fetch_all(&mut *tx)
-        .await?;
+    let sessions = sqlx::query(
+        "select id from public.scan_sessions where batch_id = $1::uuid and status <> 'ended'",
+    )
+    .bind(batch_id)
+    .fetch_all(&mut *tx)
+    .await?;
     for session in sessions {
         let id: String = session.try_get("id").unwrap_or_default();
         let _ = end_session_row(&mut tx, &id, "discarded").await?;
@@ -1885,7 +2189,11 @@ pub async fn submit_batch(
     intent: &str,
     targets: &Value,
 ) -> ApiResult<Value> {
-    let intent = if intent == "collection" { "collection" } else { "list" };
+    let intent = if intent == "collection" {
+        "collection"
+    } else {
+        "list"
+    };
     let targets = if intent == "collection" {
         json!({"pokoin": true, "cardtrader": false})
     } else {
@@ -1908,7 +2216,7 @@ pub async fn submit_batch(
     if batch.get("status").and_then(Value::as_str) != Some("open") {
         return Err(ApiError::conflict("This batch is closed.").with_code("batch_closed"));
     }
-    let rows = sqlx::query("select * from public.scan_items where batch_id = $1::uuid and status = 'active' order by position for update")
+    let rows = sqlx::query(&format!("select {ITEM_COLUMNS} from public.scan_items where batch_id = $1::uuid and status = 'active' order by position for update"))
         .bind(batch_id)
         .fetch_all(&mut *tx)
         .await?;
@@ -1923,15 +2231,30 @@ pub async fn submit_batch(
         Value::Null
     };
     // Each row is priced by its own choice, else the batch's.
-    let row_pricing = |row: &Value| if write_pokoin { rules::row_pricing(row, &pricing) } else { Value::Null };
+    let row_pricing = |row: &Value| {
+        if write_pokoin {
+            rules::row_pricing(row, &pricing)
+        } else {
+            Value::Null
+        }
+    };
     let mut pricing_groups: Vec<String> = rows
         .iter()
-        .filter_map(|row| row_pricing(row).get("groupId").and_then(Value::as_str).map(str::to_string))
+        .filter_map(|row| {
+            row_pricing(row)
+                .get("groupId")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
         .collect();
     pricing_groups.sort();
     pricing_groups.dedup();
     for group_id in &pricing_groups {
-        let found = sqlx::query(GROUP_LOCK_SQL).bind(group_id).bind(seller_uid).fetch_optional(&mut *tx).await?;
+        let found = sqlx::query(GROUP_LOCK_SQL)
+            .bind(group_id)
+            .bind(seller_uid)
+            .fetch_optional(&mut *tx)
+            .await?;
         if found.is_none() {
             return Err(pricing_group_unknown());
         }
@@ -1948,13 +2271,21 @@ pub async fn submit_batch(
         })
         .collect();
     if !problems.is_empty() {
-        return Err(ApiError::conflict(format!("{} row(s) need attention before adding.", problems.len()))
-            .with_code("not_ready"));
+        return Err(ApiError::conflict(format!(
+            "{} row(s) need attention before adding.",
+            problems.len()
+        ))
+        .with_code("not_ready"));
     }
 
     let stock_rows: Vec<Value> = if write_pokoin
-        && rows.iter().any(|row| !row.get("location").and_then(Value::as_str).unwrap_or("").trim().is_empty())
-    {
+        && rows.iter().any(|row| {
+            !row.get("location")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .is_empty()
+        }) {
         sqlx::query(
             "select location
                from public.marketplace_user_listings
@@ -1998,7 +2329,11 @@ pub async fn submit_batch(
     for row in &rows {
         let mut listing_id: Option<String> = None;
         if write_pokoin {
-            let item_id = row.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+            let item_id = row
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
             let source_listing_id = format!("scan:{item_id}");
             let location = scan_listing_location(db, row, &batch_id).await;
             let inserted = sqlx::query(
@@ -2072,12 +2407,15 @@ pub async fn submit_batch(
             };
             listing_id = id.clone();
             if listing_id.is_none() {
-                return Err(ApiError::new(500, "Listing insert did not return an id.").with_code("listing_missing"));
+                return Err(ApiError::new(500, "Listing insert did not return an id.")
+                    .with_code("listing_missing"));
             }
             match status.as_deref() {
                 Some("active") => {
-                    return Err(ApiError::conflict("This scan listing is already live; refresh and retry if needed.")
-                        .with_code("listing_already_active"))
+                    return Err(ApiError::conflict(
+                        "This scan listing is already live; refresh and retry if needed.",
+                    )
+                    .with_code("listing_already_active"))
                 }
                 Some("inactive") => {}
                 other => {
@@ -2094,9 +2432,17 @@ pub async fn submit_batch(
             }
         }
         created.push(Created {
-            item_id: row.get("id").and_then(Value::as_str).unwrap_or_default().to_string(),
+            item_id: row
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
             listing_id,
-            card_id: row.get("card_id").and_then(Value::as_str).unwrap_or_default().to_string(),
+            card_id: row
+                .get("card_id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
             quantity: row.get("quantity").and_then(Value::as_i64).unwrap_or(0),
             row: row.clone(),
         });
@@ -2136,7 +2482,11 @@ pub async fn submit_batch(
         return Err(ApiError::conflict("This batch is closed.").with_code("batch_closed"));
     }
     for group_id in &pricing_groups {
-        let found = sqlx::query(GROUP_LOCK_SQL).bind(group_id).bind(seller_uid).fetch_optional(&mut *tx).await?;
+        let found = sqlx::query(GROUP_LOCK_SQL)
+            .bind(group_id)
+            .bind(seller_uid)
+            .fetch_optional(&mut *tx)
+            .await?;
         if found.is_none() {
             return Err(pricing_group_unknown());
         }
@@ -2147,7 +2497,11 @@ pub async fn submit_batch(
             if let Some(listing_id) = &entry.listing_id {
                 // Unpriced stock (only possible with batch pricing) is listed
                 // paused at 0, as Card Rails lists an unquoted copy.
-                let status = if rules::row_priced(&entry.row) { "active" } else { "paused" };
+                let status = if rules::row_priced(&entry.row) {
+                    "active"
+                } else {
+                    "paused"
+                };
                 if status == "paused" {
                     paused += 1;
                 }
@@ -2163,8 +2517,10 @@ pub async fn submit_batch(
                 .fetch_optional(&mut *tx)
                 .await?;
                 if activated.is_none() {
-                    return Err(ApiError::conflict("Could not activate scan listing (not pending).")
-                        .with_code("listing_activate_failed"));
+                    return Err(ApiError::conflict(
+                        "Could not activate scan listing (not pending).",
+                    )
+                    .with_code("listing_activate_failed"));
                 }
             }
         }
@@ -2182,12 +2538,22 @@ pub async fn submit_batch(
     for group_id in &pricing_groups {
         let ids: Vec<uuid::Uuid> = created
             .iter()
-            .filter(|entry| row_pricing(&entry.row).get("groupId").and_then(Value::as_str) == Some(group_id.as_str()))
+            .filter(|entry| {
+                row_pricing(&entry.row)
+                    .get("groupId")
+                    .and_then(Value::as_str)
+                    == Some(group_id.as_str())
+            })
             .filter_map(|entry| entry.listing_id.as_deref())
             .filter_map(|id| uuid::Uuid::parse_str(id).ok())
             .collect();
         if !ids.is_empty() {
-            sqlx::query(GROUP_MEMBERS_SQL).bind(seller_uid).bind(group_id).bind(&ids).execute(&mut *tx).await?;
+            sqlx::query(GROUP_MEMBERS_SQL)
+                .bind(seller_uid)
+                .bind(group_id)
+                .bind(&ids)
+                .execute(&mut *tx)
+                .await?;
         }
     }
     // What the desk prices after submit: each created listing and its pricing.
@@ -2228,7 +2594,13 @@ pub async fn submit_batch(
     let created_rows: Vec<(String, Option<String>, Value)> = created
         .iter()
         .filter(|entry| rules::row_priced(&entry.row))
-        .map(|entry| (entry.item_id.clone(), entry.listing_id.clone(), entry.row.clone()))
+        .map(|entry| {
+            (
+                entry.item_id.clone(),
+                entry.listing_id.clone(),
+                entry.row.clone(),
+            )
+        })
         .collect();
     let updated = sqlx::query(
         "update public.scan_batches
@@ -2240,10 +2612,12 @@ pub async fn submit_batch(
     .bind(sqlx::types::Json(&result))
     .fetch_one(&mut *tx)
     .await?;
-    let sessions = sqlx::query("select id from public.scan_sessions where batch_id = $1::uuid and status <> 'ended'")
-        .bind(batch_id)
-        .fetch_all(&mut *tx)
-        .await?;
+    let sessions = sqlx::query(
+        "select id from public.scan_sessions where batch_id = $1::uuid and status <> 'ended'",
+    )
+    .bind(batch_id)
+    .fetch_all(&mut *tx)
+    .await?;
     for session in sessions {
         let id: String = session.try_get("id").unwrap_or_default();
         let _ = end_session_row(&mut tx, &id, "completed").await?;
@@ -2276,7 +2650,11 @@ pub async fn submit_batch(
 
 /// Node `submitBatch` CardTrader step: push every created scan listing with the
 /// seller's integration, linking it when a Pokoin listing exists.
-async fn push_created_to_cardtrader(writer: &PgPool, seller_uid: &str, created: &[(String, Option<String>, Value)]) -> Value {
+async fn push_created_to_cardtrader(
+    writer: &PgPool,
+    seller_uid: &str,
+    created: &[(String, Option<String>, Value)],
+) -> Value {
     use crate::cardtrader::{client::CardTraderClient, push};
     let Some(fs) = crate::firebase::FirestoreRest::from_env() else {
         return json!({"ok": false, "productIds": [], "errors": [{"itemId": Value::Null, "error": "Firebase Admin credentials are not configured."}]});
@@ -2323,7 +2701,12 @@ async fn push_created_to_cardtrader(writer: &PgPool, seller_uid: &str, created: 
 
 /// Listing location with the box slot suffix (`listingLocationOf`).
 async fn scan_listing_location(db: &DbPools, row: &Value, batch_id: &str) -> String {
-    let location = row.get("location").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let location = row
+        .get("location")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
     if location.is_empty() {
         return location;
     }
@@ -2333,7 +2716,13 @@ async fn scan_listing_location(db: &DbPools, row: &Value, batch_id: &str) -> Str
     let slots = rules::box_slots(&active);
     let id = row.get("id").and_then(Value::as_str).unwrap_or_default();
     match slots.get(id) {
-        Some(slot) => format!("{location}{}", rules::slot_text(slot, slot.get("stackSize").and_then(Value::as_i64).unwrap_or(1))),
+        Some(slot) => format!(
+            "{location}{}",
+            rules::slot_text(
+                slot,
+                slot.get("stackSize").and_then(Value::as_i64).unwrap_or(1)
+            )
+        ),
         None => location,
     }
 }
@@ -2381,14 +2770,23 @@ pub async fn mutate_batch(
     action: &str,
     payload: &Value,
 ) -> ApiResult<Value> {
-    let item_id = payload.get("itemId").and_then(Value::as_str).unwrap_or_default();
+    let item_id = payload
+        .get("itemId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     match action {
         "defaults" => {
-            let defaults = payload.get("defaults").cloned().unwrap_or_else(|| payload.clone());
+            let defaults = payload
+                .get("defaults")
+                .cloned()
+                .unwrap_or_else(|| payload.clone());
             set_defaults(db, seller_uid, batch_id, &defaults).await
         }
         "item" => {
-            let patch = payload.get("patch").cloned().unwrap_or_else(|| payload.clone());
+            let patch = payload
+                .get("patch")
+                .cloned()
+                .unwrap_or_else(|| payload.clone());
             // The desk sends the guard inside `patch` (market/src/scan-api.js);
             // a top-level `true` stays accepted.
             let flag = |value: &Value| value.get("onlyIfEmptyPrice") == Some(&Value::Bool(true));
@@ -2408,11 +2806,33 @@ pub async fn mutate_batch(
         "unmerge" => unmerge_item(db, seller_uid, item_id).await,
         "discard" => discard_batch(db, seller_uid, batch_id).await,
         "submit" => {
-            let submit_key = payload.get("submitKey").and_then(Value::as_str).unwrap_or_default();
-            let seller_name = payload.get("sellerName").and_then(Value::as_str).unwrap_or("Pokoin seller");
-            let intent = payload.get("intent").and_then(Value::as_str).unwrap_or("list");
-            let targets = payload.get("targets").cloned().unwrap_or_else(|| json!({"pokoin": true, "cardtrader": false}));
-            submit_batch(db, ownership, seller_uid, batch_id, submit_key, seller_name, intent, &targets).await
+            let submit_key = payload
+                .get("submitKey")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let seller_name = payload
+                .get("sellerName")
+                .and_then(Value::as_str)
+                .unwrap_or("Pokoin seller");
+            let intent = payload
+                .get("intent")
+                .and_then(Value::as_str)
+                .unwrap_or("list");
+            let targets = payload
+                .get("targets")
+                .cloned()
+                .unwrap_or_else(|| json!({"pokoin": true, "cardtrader": false}));
+            submit_batch(
+                db,
+                ownership,
+                seller_uid,
+                batch_id,
+                submit_key,
+                seller_name,
+                intent,
+                &targets,
+            )
+            .await
         }
         _ => Err(ApiError::bad_request("Unknown batch action.")),
     }
