@@ -71,6 +71,8 @@ pub struct Listing {
     pub condition: u32,
     /// `lower(btrim(condition))`: the stack key.
     pub condition_key: u32,
+    /// `cardtrader_sold_condition`: the sold-graph condition (`NM`, `SP`, `MP`, `PL`, `Poor`, …).
+    pub sold_condition: u32,
     pub language: u32,
     /// `lower(btrim(language))`: the stack key.
     pub language_key: u32,
@@ -78,6 +80,10 @@ pub struct Listing {
     pub sold_language: u32,
     /// `"reverse"`, a game's foil value (`"foil"`, `"rainbow foil"`, …) or `""`.
     pub foil: u32,
+    /// Whether `foil == REVERSE_FACET` (Pokémon's `reverse` column).
+    pub is_reverse: bool,
+    /// Whether `foil` is non-empty (other games' `reverse` column).
+    pub is_foil: bool,
     pub first_edition: bool,
     pub graded: bool,
     /// `properties->>'signed'`: a signed copy, its own facet (`price_check::pro_floor_all_sql`).
@@ -105,6 +111,7 @@ pub struct Raw {
     pub quantity: i32,
     pub condition: String,
     pub condition_key: String,
+    pub sold_condition: String,
     pub language: String,
     pub language_key: String,
     pub sold_language: String,
@@ -177,10 +184,13 @@ impl Strings {
             quantity: raw.quantity,
             condition: strings.id(&raw.condition),
             condition_key: strings.id(&raw.condition_key),
+            sold_condition: strings.id(&raw.sold_condition),
             language: strings.id(&raw.language),
             language_key: strings.id(&raw.language_key),
             sold_language: strings.id(&raw.sold_language),
             foil: strings.id(raw.foil),
+            is_reverse: raw.foil == REVERSE_FACET,
+            is_foil: !raw.foil.is_empty(),
             first_edition: raw.first_edition,
             graded: raw.graded,
             signed: raw.signed,
@@ -333,6 +343,12 @@ impl Rules {
             .map(String::as_str)
             .unwrap_or("");
         let sold_language = listing_language(&language, &pokemon_language, nationality);
+        let sold_condition = sold_condition(if condition.is_empty() {
+            "NM"
+        } else {
+            &condition
+        })
+        .unwrap_or_default();
 
         Some(Raw {
             id,
@@ -343,6 +359,7 @@ impl Rules {
                 .unwrap_or(0)
                 .clamp(0, i32::MAX as i64) as i32,
             condition_key: condition.trim().to_lowercase(),
+            sold_condition,
             condition,
             language_key: language.trim().to_lowercase(),
             language,

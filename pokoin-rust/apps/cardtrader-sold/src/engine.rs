@@ -409,6 +409,7 @@ impl Engine {
             drips.push((listing, snap.first_seen, snap.last_seen, young));
         }
         for (listing, first_seen, last_seen, young) in drips {
+            let facet = FacetKey::of(&listing, self.pokemon);
             let seq = self.next_seq();
             let inserted = self.insert_episode(Episode {
                 seq,
@@ -430,6 +431,9 @@ impl Engine {
             });
             if inserted {
                 self.counts.drips += 1;
+                if !young {
+                    self.sale_facets.insert(facet);
+                }
             }
         }
 
@@ -513,7 +517,7 @@ impl Engine {
                 Reason::ListingIdRotated
             };
             let mut listing = snap.listing.clone();
-            let facet = FacetKey::of(&listing);
+            let facet = FacetKey::of(&listing, self.pokemon);
             if !is_suspicious {
                 listing.quantity = attributed as i32;
             }
@@ -537,11 +541,7 @@ impl Engine {
                 match reason {
                     Reason::InferredSale => {
                         self.counts.inferred += 1;
-                        // Only a sale attributed to this very night can be measured by
-                        // this night's book; an older removed day keeps the merged guard.
-                        if removed_day == night.removed {
-                            self.sale_facets.insert(facet);
-                        }
+                        self.sale_facets.insert(facet);
                     }
                     Reason::ListingIdRotated => self.counts.rotated += 1,
                     Reason::CompleteBookCutover => self.counts.cutover += 1,
@@ -549,18 +549,16 @@ impl Engine {
                 }
             }
         }
-        // The owner's rule prices a sale against the facet's book as it was the night it
-        // vanished, so that book is read here, where it is still whole: `incoming` is
-        // exactly the copies on sale that night — the ones that leave only later are
-        // still in it, and the ones that arrive later are not. `pro_floor_all_sql`'s own
-        // filters pick which of them are asks. A copy that vanished this night is not in
-        // it, so pulls never cap each other and the cheapest pull keeps its own price.
+        // Record that night's cheapest clean CardTrader Zero listing for every facet
+        // that saw a sale (either a vanished listing or a quantity decrease). `incoming`
+        // is the whole night's book while it is still fresh, so every sold row can be
+        // priced at that exact day's cheapest Zero ask for the matching normalized facet.
         if !self.sale_facets.is_empty() {
             let sale_facets = std::mem::take(&mut self.sale_facets);
             let mut floors: FxMap<FacetKey, f64> = FxMap::default();
             for row in incoming
                 .iter()
-                .filter(|row| sale_facets.contains(&FacetKey::of(row)))
+                .filter(|row| sale_facets.contains(&FacetKey::of(row, self.pokemon)))
             {
                 if row.quantity <= 0
                     || row.on_vacation
@@ -572,7 +570,8 @@ impl Engine {
                 let Some(price) = row.price_pkn.filter(|price| *price > 0.0) else {
                     continue;
                 };
-                let floor = floors.entry(FacetKey::of(row)).or_insert(price);
+                let facet = FacetKey::of(row, self.pokemon);
+                let floor = floors.entry(facet).or_insert(price);
                 if price < *floor {
                     *floor = price;
                 }
