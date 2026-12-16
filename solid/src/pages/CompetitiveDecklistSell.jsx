@@ -1111,7 +1111,7 @@ export default function CompetitiveDecklistSell() {
                               </td>
                               <td class="col-card">
                                 <div class="deck-sell-tbl-card">
-                                  <ThumbZoom src={cardImageSrc(row)} full alt={row.name || ''} maxHeight={460}>
+                                  <ThumbZoom src={cardImageSrc(row)} full allowNarrow delayMs={80} alt={row.name || ''} maxHeight={460}>
                                     <span class="deck-sell-tbl-thumb">
                                       <CardArt src={cardImageSrc(row)} alt={row.name} />
                                     </span>
@@ -1255,7 +1255,7 @@ export default function CompetitiveDecklistSell() {
                         <div class="deck-sell-unmatched-item">
                           <div class="deck-sell-unmatched-row">
                             <div class="deck-sell-tbl-card">
-                              <ThumbZoom src={cardImageSrc(row)} full alt={row.name || ''} maxHeight={460}>
+                              <ThumbZoom src={cardImageSrc(row)} full allowNarrow delayMs={80} alt={row.name || ''} maxHeight={460}>
                                 <span class="deck-sell-tbl-thumb">
                                   <CardArt src={cardImageSrc(row)} alt={row.name} />
                                 </span>
