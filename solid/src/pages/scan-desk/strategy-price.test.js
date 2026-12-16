@@ -232,3 +232,29 @@ test('switching batch defaults changes a row strategy key so stale responses are
   assert.notEqual(keyA, keyNone);
   assert.notEqual(keyB, keyNone);
 });
+
+test('switching batch or row game changes the strategy key so rows re-price against the right game', () => {
+  const inherited = row({});
+  const pokeKey = rowStrategyKey(inherited, { game: 'pokemon', pricingStrategyId: 'ct' }, PRICING);
+  const riftKey = rowStrategyKey(inherited, { game: 'riftbound', pricingStrategyId: 'ct' }, PRICING);
+  assert.notEqual(pokeKey, riftKey);
+  // A row that carries its own game stays keyed to that game even if batch defaults change.
+  const ownGameRow = row({ game: 'pokemon' });
+  assert.equal(
+    rowStrategyKey(ownGameRow, { game: 'pokemon', pricingStrategyId: 'ct' }, PRICING),
+    rowStrategyKey(ownGameRow, { game: 'riftbound', pricingStrategyId: 'ct' }, PRICING),
+  );
+});
+
+test('an unpriced row in a chunk returns a miss reason without affecting sibling rows', () => {
+  const missingRow = row({ id: 'r-miss', cardId: 'card-missing', pricing: { strategyId: 'ct' } });
+  const pricedRow = row({ id: 'r-hit', cardId: 'card-1', pricing: { strategyId: 'ct' } });
+  const missRes = evaluateStrategyPrice(missingRow, null, offers);
+  const hitRes = evaluateStrategyPrice(pricedRow, comp, offers);
+  assert.deepEqual(missRes, {
+    ok: false,
+    pricePkn: null,
+    reason: 'CardTrader has no price for this card',
+  });
+  assert.deepEqual(hitRes, { ok: true, pricePkn: 27, reason: '' });
+});
