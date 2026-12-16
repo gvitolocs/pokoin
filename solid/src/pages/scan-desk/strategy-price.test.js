@@ -16,11 +16,12 @@ const ANY = { condition: false, language: false, finish: false, firstEdition: fa
 
 const offers = { id: 'ct', name: 'Under the cheapest offer', source: 'cardtrader', basis: 'offers', action: 'undercut', amountPct: 10, match: ANY };
 const zeroOnly = { id: 'zero', name: 'Zero sellers', source: 'cardtrader', basis: 'offers', zeroOnly: true, action: 'match', match: ANY };
+const zeroNormal = { id: 'zero-n', name: 'Normal Zero sellers', source: 'cardtrader', basis: 'offers', zeroOnly: true, zeroSeller: 'normal', action: 'match', match: ANY };
 const guide = { id: 'cm', name: 'Follow the guide', source: 'cardmarket', basis: 'trend', action: 'match', match: ANY };
 const player = { id: 'tcg', name: 'Market price', source: 'tcgplayer', basis: 'market', action: 'match', match: ANY };
 
 const PRICING = {
-  strategies: [offers, zeroOnly, guide, player],
+  strategies: [offers, zeroOnly, zeroNormal, guide, player],
   groups: [{ id: 'g1', name: 'Graded slabs', strategyId: 'cm' }],
 };
 
@@ -128,6 +129,12 @@ test('a rule that found no number says why, in the market’s words', () => {
   );
   assert.equal(evaluateStrategyPrice(row({ pricing: { strategyId: 'zero' } }), comp, zeroOnly).ok, true);
   assert.equal(evaluateStrategyPrice(row({ pricing: { strategyId: 'zero' } }), comp, zeroOnly).pricePkn, 20);
+  const compWithNormal = { ...comp, ctMatchZeroNormal: { '': { pkn: 15 } } };
+  assert.equal(evaluateStrategyPrice(row({ pricing: { strategyId: 'zero-n' } }), compWithNormal, zeroNormal).pricePkn, 15);
+  assert.equal(
+    evaluateStrategyPrice(row({ pricing: { strategyId: 'zero-n' } }), comp, zeroNormal).reason,
+    'no normal Zero offer for this card',
+  );
   // A row with no printing is nobody's card to price: it says nothing.
   assert.deepEqual(evaluateStrategyPrice(row({ cardId: '' }), null, guide), { ok: false, pricePkn: null, reason: '' });
 });
@@ -167,7 +174,8 @@ test('the row’s link opens the market that priced it', () => {
     market: 'CardTrader',
     title: 'Open on CardTrader to verify price',
   });
-  assert.equal(marketRefForRow(row({ pricing: { strategyId: 'zero' } }), {}, PRICING).label, 'CardTrader Zero');
+  assert.equal(marketRefForRow(row({ pricing: { strategyId: 'zero' } }), {}, PRICING).label, 'CardTrader Zero · pro');
+  assert.equal(marketRefForRow(row({ pricing: { strategyId: 'zero-n' } }), {}, PRICING).label, 'CardTrader Zero · normal');
   assert.equal(marketRefForRow(row({ pricing: { strategyId: 'zero' } }), {}, PRICING).source, 'cardtrader');
   assert.equal(marketRefForRow(row({ pricing: { strategyId: 'tcg' } }), {}, PRICING).source, 'tcgplayer');
   // Both Cardmarket settings are Cardmarket, and the compact label is the batch's.

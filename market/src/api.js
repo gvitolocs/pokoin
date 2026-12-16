@@ -3599,8 +3599,8 @@ export async function fetchPriceCheck(items, token, { game: gameId, zeroOnly } =
  * One price check per `priceCheckGroups` group, in parallel:
  * `{ [game]: prices }`, a failed game `null` so only its rows lack a comp.
  */
-export async function fetchPriceChecksByGame(groups, token) {
-  const answers = await Promise.all((groups || []).map((group) => fetchPriceCheck(group.items, token, { game: group.game })
+export async function fetchPriceChecksByGame(groups, token, { zeroOnly } = {}) {
+  const answers = await Promise.all((groups || []).map((group) => fetchPriceCheck(group.items, token, { game: group.game, zeroOnly })
     .then((data) => [group.game, data?.prices || {}], () => [group.game, null])));
   return Object.fromEntries(answers);
 }

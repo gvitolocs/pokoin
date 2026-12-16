@@ -219,7 +219,10 @@ export function askFor(comp, input) {
   const strategy = normalizeStrategy(input);
   if (strategy.source !== 'cardtrader' || strategy.basis !== 'offers') return null;
   const key = matchKey(strategy.match);
-  if (strategy.zeroOnly) return positive(comp?.ctMatchZero?.[key]?.grossPkn);
+  if (strategy.zeroOnly) {
+    const map = strategy.zeroSeller === 'normal' ? comp?.ctMatchZeroNormal : comp?.ctMatchZero;
+    return positive(map?.[key]?.grossPkn);
+  }
   if (comp?.ctMatch && typeof comp.ctMatch === 'object') return positive(comp.ctMatch[key]?.grossPkn);
   return key === 'CLFE' ? positive(comp?.ctMatchedGrossPkn) : key === '' ? positive(comp?.ctCheapestGrossPkn) : null;
 }
