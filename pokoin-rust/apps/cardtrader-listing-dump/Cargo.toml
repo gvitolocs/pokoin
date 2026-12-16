@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-# Daily raw CardTrader listing books on nezopt (see scripts/run-all-cardtrader-daily.sh).
+# Daily raw CardTrader listing books on nespc (see scripts/run-all-cardtrader-daily.sh).
 [[bin]]
 name = "pokoin-cardtrader-listing-dump"
 path = "src/main.rs"

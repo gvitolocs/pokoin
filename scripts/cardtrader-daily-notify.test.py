@@ -534,6 +534,7 @@ elif 'rev-parse' in args:
                 env = {**os.environ, "PATH": str(bin_dir) + ":" + os.environ["PATH"],
                        "POKOIN_CATALOG_RUN_ROOT": str(self.root), "CATALOG_EXIT": str(import_exit),
                        "PREFLIGHT_EXIT": str(preflight_exit),
+                       "POKOIN_AI_PYTHON": str(bin_dir / "python3"),
                        "POKOIN_GPU_LEASE": str(bin_dir / "dump"),
                        "POKOIN_CARD_REFRESH": "off", "POKOIN_CT_SOLD": "off",
                        "POKOIN_CT_DUMP_BIN": str(bin_dir / "dump"),

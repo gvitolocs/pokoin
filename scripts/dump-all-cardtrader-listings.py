@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Daily raw listing books for all live CardTrader games; no inferred sales."""
 import gzip,json,os,pathlib,select,shlex,subprocess,time
-ROOT=pathlib.Path(os.environ.get("POKOIN_CATALOG_RUN_ROOT","/home/nez/data/pokoin-catalog-refresh/"+time.strftime("%Y-%m-%d",time.gmtime())))
+ROOT=pathlib.Path(os.environ.get("POKOIN_CATALOG_RUN_ROOT",os.path.expanduser("~/data/pokoin-catalog-refresh/daily/"+time.strftime("%Y-%m-%d",time.gmtime()))))
 OUT=ROOT/"listing-books";OUT.mkdir(parents=True,exist_ok=True)
 source=pathlib.Path(__file__).with_name("cardtrader-fetch-bridge.py").read_text()
 process=subprocess.Popen(["ssh","-o","BatchMode=yes","-o","ConnectTimeout=20","pokoin-marketplace","python3 -u -c "+shlex.quote(source)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)

@@ -1,5 +1,5 @@
 [Unit]
-Description=Reverse tunnel: Oracle CardTrader dump persist → nezopt NVMe Postgres
+Description=Reverse tunnel: Oracle CardTrader dump persist → nespc NVMe Postgres
 After=network-online.target
 Wants=network-online.target
 

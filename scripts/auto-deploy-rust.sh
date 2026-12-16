@@ -37,7 +37,7 @@
 #   WEB_LIVE_URL (https://pokoin.com, checked after the promote),
 #   JOB_CMD (default scripts/deploy-cardtrader-daily-checkout.sh of DEPLOY_CWD, run with the sha),
 #   JOB_DIR (its checkout, default $POKOIN_DEPLOY_DIR/cardtrader-daily: the job's current commit) and
-#   POKOIN_CT_DAILY_LOCK (the nightly job's own flock file, default /home/nez/data/pokoin-catalog-refresh/daily.lock:
+#   POKOIN_CT_DAILY_LOCK (the nightly job's own flock file, default $HOME/data/pokoin-catalog-refresh/daily.lock:
 #     held means the job step is skipped, never waited for).
 # exit: 0 done / skipped / paused / stalled / busy, 1 a step failed, 2 cannot plan, 3 migration-pending.
 set -euo pipefail
@@ -94,7 +94,7 @@ JOB_CMD=${JOB_CMD:-$DEPLOY_CWD/scripts/deploy-cardtrader-daily-checkout.sh}
 JOB_DIR=${JOB_DIR:-$deploy_dir/cardtrader-daily}
 # The lock scripts/deploy-cardtrader-daily-checkout.sh waits on, and the nightly unit's ExecStart holds. This run never
 # waits for it: held means the job step is skipped, so no auto-deploy ever blocks on a job that is still running.
-JOB_LOCK=${POKOIN_CT_DAILY_LOCK:-/home/nez/data/pokoin-catalog-refresh/daily.lock}
+JOB_LOCK=${POKOIN_CT_DAILY_LOCK:-$HOME/data/pokoin-catalog-refresh/daily.lock}
 
 # The Pi is out of service: the overflow is production on its own (docs/AUTO_DEPLOY.md). The unit says
 # which of the two this run deploys; pi+overflow keeps the old behaviour of deploying the Pi first.

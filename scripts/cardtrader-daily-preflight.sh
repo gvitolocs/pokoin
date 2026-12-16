@@ -10,14 +10,16 @@ readable() { [[ -f "$2" && -r "$2" ]] || problem "$1" "$2" 'missing or unreadabl
 executable() { command -v "$2" >/dev/null 2>&1 || problem "$1" "$2" 'missing executable'; }
 optional() { [[ -x "$2" ]] || warning "$1" "$2" 'not installed; stage uses its fallback or skips'; }
 
-executable 'pictures,artwork' "$AI_PYTHON"
-if command -v "$AI_PYTHON" >/dev/null 2>&1; then
-  # Bound even a broken interpreter; suppress its traceback and name the path once.
-  if ! PYTHONDONTWRITEBYTECODE=1 timeout 30 "$AI_PYTHON" -c 'import numpy, PIL' >/dev/null 2>&1; then
-    problem 'pictures,artwork' "$AI_PYTHON" 'cannot import numpy, PIL within 30 seconds'
+if [[ "${POKOIN_DAILY_GPU_STAGES:-on}" != off ]]; then
+  executable 'pictures,artwork' "$AI_PYTHON"
+  if command -v "$AI_PYTHON" >/dev/null 2>&1; then
+    # Bound even a broken interpreter; suppress its traceback and name the path once.
+    if ! PYTHONDONTWRITEBYTECODE=1 timeout 30 "$AI_PYTHON" -c 'import numpy, PIL' >/dev/null 2>&1; then
+      problem 'pictures,artwork' "$AI_PYTHON" 'cannot import numpy, PIL within 30 seconds'
+    fi
   fi
+  executable 'pictures,artwork' "$GPU_LEASE_BIN"
 fi
-executable 'pictures,artwork' "$GPU_LEASE_BIN"
 for tool in node docker python3 ssh rsync scp timeout; do
   case "$tool" in
     node) stages=catalog ;;
@@ -29,14 +31,16 @@ for tool in node docker python3 ssh rsync scp timeout; do
   esac
   executable "$stages" "$tool"
 done
-cardvault=$HOME/Projects/Startup/Pokoin/cardvault/pokemon_card_vault
+cardvault="${POKOIN_CARDVAULT_DIR:-$HOME/Projects/Startup/Pokoin/cardvault/pokemon_card_vault}"
 readable catalog "$cardvault/scripts/cardtrader-multigame-import.js"
 readable catalog "$cardvault/node_modules/pg/package.json"
-cluster=$HOME/Projects/Startup/Pokoin/pokemon-card-extension/scripts/cluster-name-version-sets.py
-readable artwork "$cluster"
-cache_dir="${CLUSTER_SETS_OUT_DIR:-$(dirname "$cluster")/out}"
-readable artwork "$cache_dir/artbox-clip.npz"
-readable artwork "$cache_dir/artbox-pixel.npz"
+if [[ "${POKOIN_DAILY_GPU_STAGES:-on}" != off ]]; then
+  cluster=$HOME/Projects/Startup/Pokoin/pokemon-card-extension/scripts/cluster-name-version-sets.py
+  readable artwork "$cluster"
+  cache_dir="${CLUSTER_SETS_OUT_DIR:-$(dirname "$cluster")/out}"
+  readable artwork "$cache_dir/artbox-clip.npz"
+  readable artwork "$cache_dir/artbox-pixel.npz"
+fi
 for objects in "${POKOIN_NVME_LEFTOVERS:-$HOME/data/pokoin-leftovers}/objects" $HOME/data/pokoin-leftovers/objects; do
   [[ -d "$objects" && -r "$objects" && -w "$objects" && -x "$objects" ]] \
     || problem 'pictures,picture-sync,artwork' "$objects" 'missing or inaccessible objects directory'

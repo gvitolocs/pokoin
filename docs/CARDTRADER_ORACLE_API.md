@@ -2,7 +2,7 @@
 
 The CardTrader HTTP API and GET dump live on Oracle `pokoin-marketplace`
 (`130.61.251.250`). They are **not** `api.pokoin.com`. Public marketplace
-traffic stays on the Pi replica of nezopt NVMe Postgres.
+traffic stays on the Pi replica of nespc NVMe Postgres.
 
 Giuseppe 2026-09-12: call this process **`cardtrader-oracle-api`**. Do not
 name it `pokoin-oracle-api` on Oracle (that container name is the Pi public
@@ -19,7 +19,7 @@ API). Do not alias `api.pokoin.com` here.
 | Listen | `0.0.0.0:18080` on the Oracle VM only |
 | Process | `node server/oracle-api-server.js` from the CardVault tree (full route manifest). Still Node: [rust-migration/NODE_REMAINING.md](rust-migration/NODE_REMAINING.md) |
 | `/healthz` `service` | `cardtrader-oracle-api` (`POKOIN_API_SERVICE_NAME`) |
-| Postgres | nezopt NVMe through reverse tunnel `127.0.0.1:15543` → `127.0.0.1:25433`. `MARKETPLACE_DATABASE_SSL=0` |
+| Postgres | nespc NVMe through reverse tunnel `127.0.0.1:15543` → `127.0.0.1:25433`. `MARKETPLACE_DATABASE_SSL=0` |
 | Health skips | `PIPELINE_HEALTH_SKIP=redis,cdn` — cache and CDN belong to the Pi public API. `ok` follows **postgres** (NVMe via tunnel). |
 
 Redis on this VM is optional local cache. It is separate from Pi `pokoin-redis`.
@@ -28,7 +28,7 @@ Redis on this VM is optional local cache. It is separate from Pi `pokoin-redis`.
 
 - Not the SPA first hop. `/api/*` → `api.pokoin.com` → Pi native Rust
   (`pokoin-rust-api`, edge `:18079`) reading the replica at `127.0.0.1:5432`.
-- Not Oracle Docker Postgres. Persist/SQL is the nezopt NVMe writer
+- Not Oracle Docker Postgres. Persist/SQL is the nespc NVMe writer
   (the container keeps the historical `15t` name; HDD is rollback only).
 - Not a second CardTrader crawl. One flocked dump at a time.
 
@@ -38,11 +38,11 @@ Redis on this VM is optional local cache. It is separate from Pi `pokoin-redis`.
 
 ```
 GET /marketplace/products?expansion_id=   (CardTrader, ~834 sets)
-  → persist into the nezopt NVMe writer via 127.0.0.1:15543
+  → persist into the nespc NVMe writer via 127.0.0.1:15543
 ```
 
 Satellite games (One Piece, Riftbound, Magic, Yu-Gi-Oh, …) use this same
-ingest point. Oracle GETs CardTrader JSON (and scan bytes); the nezopt NVMe
+ingest point. Oracle GETs CardTrader JSON (and scan bytes); the nespc NVMe
 writer is the writer. Isolated `pokoin_*` databases stream to the Pi replica. Leftover
 JPEGs land on the NVMe leftover tree, not Pi `/srv/pokoin/card-images`. Map:
 [MULTIGAME_REIMPORT.md](MULTIGAME_REIMPORT.md).
@@ -56,14 +56,14 @@ on the Pi (native Rust `pokoin-rust-api`). Install:
 Wrapper: `/home/ubuntu/pokoin-oracle-api/run-cardtrader-daily-market-refresh-docker.sh`
 (`APP_ROOT` defaults to `$HOME/cardtrader-oracle-api`). Env:
 `.env` on that tree (same 15T URL as the HTTP API). Drop-in
-`scripts/pokoin-cardtrader-daily-nezopt.conf`. Tunnel unit on nezopt:
+`scripts/pokoin-cardtrader-daily-nezopt.conf`. Tunnel unit on nespc:
 `pokoin-oracle-dump-pg-tunnel`.
 
 Do not `systemctl restart` that oneshot while a crawl is `activating`.
 
 ## Recreate / deploy
 
-From nezopt (this repo):
+From nespc (this repo):
 
 ```bash
 scripts/install-cardtrader-oracle-api.sh
@@ -94,13 +94,13 @@ CardTrader.com
     ↑ GET JSON (Oracle VM, 1 GB micro) — not api.pokoin.com
 cardtrader-oracle-api  :18080
     + daily dump docker (flock, complete-book)
-    ├─ raw JSON  →  nezopt NVMe  (main SSD, not 15T)
+    ├─ raw JSON  →  nespc NVMe
     └─ persist   →  127.0.0.1:15543
                        ↓
-nezopt NVMe Postgres :25433     historicization
+nespc NVMe Postgres :25433      historicization
   snapshots / sold_daily / observations / archiveMissing
                        ↓ streaming slot pokoin_pi_replica
-Pi replica :5432               read-only, LAN 192.168.178.55:25433
+Pi replica :5432                read-only, LAN 192.168.178.47:25433
                        ↓
 api.pokoin.com  (Pi native Rust, pokoin-rust-api)
   GET /api/marketplace-card-sales  →  cardtrader_sold_daily
@@ -112,8 +112,8 @@ Vercel pokoin.com SPA  /api/* rewrite
 
 | Hop | Disk | Job |
 | --- | --- | --- |
-| Oracle GET | Oracle RAM, then JSON copied to nezopt NVMe | Crawl CardTrader expansion products |
-| nezopt writer | NVMe Postgres (container `pokoin-marketplace-postgres-15t`; HDD rollback only) | Historicization: live book + sold diffs |
+| Oracle GET | Oracle RAM, then JSON copied to nespc NVMe | Crawl CardTrader expansion products |
+| nespc writer | NVMe Postgres (container `pokoin-marketplace-postgres-15t`) | Historicization: live book + sold diffs |
 | Pi | SSD replica of the writer | Public API + Meili/Redis. No dump writes |
 | SPA | none | `pokoin.com` → `api.pokoin.com` → Pi |
 
@@ -129,7 +129,7 @@ Host map: [GAMES.md](GAMES.md).
 
 ## Daily completion notification
 
-Nezopt's `pokoin-all-cardtrader-daily.timer` starts the all-game catalogue,
+`nespc`'s `pokoin-all-cardtrader-daily.timer` starts the all-game catalogue,
 picture and raw-book wrapper at **23:00 UTC**. Its wrapper sends one Flareon
 Telegram summary after all stages finish. The summary distinguishes raw
 listing-book completeness, failed catalogue/picture/artwork/search stages,
@@ -139,7 +139,7 @@ its actual `refreshed_at`; a failed probe reports unknown, and a raw book
 alone does not establish a successful price refresh.
 
 `scripts/cardtrader-daily-notify.py` calls the shared notifier at
-`/home/nez/Projects/tcgprices/notify_flareon.py` (override with
+`~/Projects/Startup/Pokoin/tcgprices/notify_flareon.py` (override with
 `POKOIN_PRICE_NOTIFIER`). Delivery failures never change the import exit
 code. The shared notifier retains pending delivery on NVMe and retries it
 through its hourly flush. Each run also retains the exact message and
