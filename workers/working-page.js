@@ -3,6 +3,7 @@
 export const WORKING_MESSAGE = 'We are working on a solution.';
 export const WORKING_GIF_URL = 'https://pokoin.com/home/working.gif';
 export const TUNNEL_RE = /cloudflare tunnel|error code:\s*1033|unable to reach it/i;
+export const POKO_MASCOT_DATA_URI = 'data:image/png;base64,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';
 
 export function isOriginDownStatus(status) {
   const code = Number(status);
@@ -172,45 +173,10 @@ export const VAULT_LOOP_SVG = `<svg class="wm-scene" viewBox="0 0 420 206" fill=
   <rect x="22" y="156" width="84" height="22" rx="8" fill="#1d1a2c" stroke="rgba(255,211,61,0.3)" stroke-width="1.4"/>
   <rect x="36" y="164" width="56" height="5" rx="2.5" fill="rgba(255,211,61,0.22)"/>
 
-  <!-- Original Pixel-Art Poko Mascot (zero external image needed!) -->
-  <g class="wm-poko" transform="translate(26, 78)">
-    <!-- Soft floor shadow -->
-    <ellipse cx="38" cy="76" rx="24" ry="5" fill="#000" fill-opacity="0.5"/>
-    <!-- Pixel Coin Body -->
-    <rect x="20" y="10" width="36" height="6" fill="#0a1030"/>
-    <rect x="14" y="16" width="48" height="6" fill="#0a1030"/>
-    <rect x="8" y="22" width="60" height="30" fill="#0a1030"/>
-    <rect x="14" y="52" width="48" height="6" fill="#0a1030"/>
-    <rect x="20" y="58" width="36" height="6" fill="#0a1030"/>
-    <!-- Little Pixel Arms -->
-    <rect x="2" y="34" width="8" height="10" fill="#0a1030"/>
-    <rect x="66" y="34" width="8" height="10" fill="#0a1030"/>
-    <rect x="4" y="36" width="6" height="6" fill="#ffd33d"/>
-    <rect x="66" y="36" width="6" height="6" fill="#ffd33d"/>
-    <!-- Little Pixel Feet -->
-    <rect x="18" y="64" width="12" height="10" fill="#0a1030"/>
-    <rect x="46" y="64" width="12" height="10" fill="#0a1030"/>
-    <rect x="20" y="64" width="8" height="7" fill="#f5b800"/>
-    <rect x="48" y="64" width="8" height="7" fill="#f5b800"/>
-    <!-- Golden Fill + Pixel Highlight -->
-    <rect x="20" y="16" width="36" height="42" fill="#ffd33d"/>
-    <rect x="14" y="22" width="48" height="30" fill="#ffd33d"/>
-    <rect x="22" y="18" width="22" height="5" fill="#fff2a6"/>
-    <rect x="16" y="23" width="6" height="12" fill="#ffe680"/>
-    <rect x="20" y="52" width="36" height="6" fill="#f5b800"/>
-    <!-- Eyes (animated blink) + Happy Smile -->
-    <g class="wm-eyes">
-      <rect x="24" y="30" width="6" height="10" fill="#0a1030"/>
-      <rect x="46" y="30" width="6" height="10" fill="#0a1030"/>
-      <rect x="25" y="31" width="2" height="3" fill="#fff"/>
-      <rect x="47" y="31" width="2" height="3" fill="#fff"/>
-    </g>
-    <rect x="33" y="42" width="10" height="4" fill="#0a1030"/>
-    <rect x="30" y="39" width="3" height="3" fill="#0a1030"/>
-    <rect x="43" y="39" width="3" height="3" fill="#0a1030"/>
-    <!-- Tiny Builder Hard Hat Accent -->
-    <rect x="18" y="4" width="40" height="8" rx="3" fill="#ffd33d" stroke="#0a1030" stroke-width="2.5"/>
-    <rect x="14" y="10" width="48" height="4" rx="2" fill="#f5b800" stroke="#0a1030" stroke-width="2"/>
+  <!-- Official Poko Mascot (inline base64 PNG — zero external network requests) -->
+  <ellipse class="wm-poko-shadow" cx="64" cy="156" rx="24" ry="4" fill="#000" fill-opacity="0.52"/>
+  <g class="wm-poko" transform="translate(25, 83)">
+    <image class="wm-poko-img" href="${POKO_MASCOT_DATA_URI}" x="0" y="0" width="78" height="72" preserveAspectRatio="xMidYMid meet"/>
   </g>
 </svg>`;
 
@@ -402,8 +368,9 @@ export function workingPageHtml({ mode = 'maintenance' } = {}) {
     }
     /* Seamless 60 FPS GPU-composited SVG loops */
     .wm-cards { animation: wm-conveyor 4.2s linear infinite; }
-    .wm-poko { animation: wm-bob 1.8s ease-in-out infinite; transform-origin: 64px 152px; }
-    .wm-eyes { animation: wm-blink 4.4s steps(1, end) infinite; transform-origin: 38px 35px; }
+    .wm-poko { animation: wm-bob 1.8s ease-in-out infinite; }
+    .wm-poko-img { image-rendering: pixelated; image-rendering: crisp-edges; }
+    .wm-poko-shadow { animation: wm-shadow 1.8s ease-in-out infinite; transform-origin: 64px 156px; }
     .wm-laser { animation: wm-scan 2.1s ease-in-out infinite; }
     .wm-cone { animation: wm-cone-pulse 2.1s ease-in-out infinite; }
     .wm-led { animation: wm-pulse 1.4s ease-in-out infinite; }
@@ -416,12 +383,12 @@ export function workingPageHtml({ mode = 'maintenance' } = {}) {
       to { transform: translateX(-176px); }
     }
     @keyframes wm-bob {
-      0%, 100% { transform: translate(26px, 78px); }
-      50% { transform: translate(26px, 72px); }
+      0%, 100% { transform: translate(25px, 83px); }
+      50% { transform: translate(25px, 76px); }
     }
-    @keyframes wm-blink {
-      0%, 92%, 100% { opacity: 1; }
-      95% { opacity: 0.08; }
+    @keyframes wm-shadow {
+      0%, 100% { transform: scaleX(1); opacity: 0.52; }
+      50% { transform: scaleX(0.84); opacity: 0.34; }
     }
     @keyframes wm-scan {
       0%, 100% { transform: translateY(-28px); opacity: 0.35; }
@@ -448,7 +415,7 @@ export function workingPageHtml({ mode = 'maintenance' } = {}) {
       .wm-stat { flex-direction: row; justify-content: space-between; align-items: center; padding: 0.55rem 0.75rem; }
     }
     @media (prefers-reduced-motion: reduce) {
-      .wm-cards, .wm-poko, .wm-eyes, .wm-laser, .wm-cone, .wm-led, .wm-sp, .wm-dot, .wm-bar-fill {
+      .wm-cards, .wm-poko, .wm-poko-shadow, .wm-laser, .wm-cone, .wm-led, .wm-sp, .wm-dot, .wm-bar-fill {
         animation: none !important;
       }
     }
