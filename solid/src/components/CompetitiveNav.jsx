@@ -1,25 +1,70 @@
-import { For, Show } from 'solid-js';
+import { createEffect, createSignal, For, Show } from 'solid-js';
 import { useLocation } from '@solidjs/router';
-import { COMP_NAV, FLAG, SPRITE, competitiveData } from '@market/competitive.js';
+import {
+  COMP_NAV,
+  FLAG,
+  SPRITE,
+  fetchCompetitiveOverview,
+  formatUpdatedAt,
+} from '@market/competitive.js';
 import CardArt from './CardArt.jsx';
 import { PageHead } from './Desk.jsx';
 import { gameHref } from '@market/game.js';
 
+/** Solid 2.0 async helper: tracks `source()` and runs `fetcher(key)` with cancellation. */
+export function useAsync(source, fetcher) {
+  const [data, setData] = createSignal(undefined);
+  const [loading, setLoading] = createSignal(true);
+  const [error, setError] = createSignal(null);
+  let seq = 0;
+
+  createEffect(source, (key) => {
+    const token = ++seq;
+    if (key === undefined || key === null || key === false) {
+      setLoading(false);
+      setData(undefined);
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    let cancelled = false;
+    Promise.resolve(fetcher(key)).then(
+      (value) => {
+        if (cancelled || token !== seq) return;
+        setData(() => value);
+        setLoading(false);
+      },
+      (err) => {
+        if (cancelled || token !== seq) return;
+        setError(err);
+        setLoading(false);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  return { data, loading, error };
+}
+
 /** Head and section tabs shared by the competitive pages. */
-export default function CompetitiveNav() {
+export default function CompetitiveNav(props) {
   const location = useLocation();
-  const data = competitiveData();
+  const overview = useAsync(() => true, () => fetchCompetitiveOverview());
   const title = () => {
     const active = COMP_NAV.find((row) => row.match(location.pathname));
     return !active || active.label === 'Overview' ? 'Competitive' : active.label;
   };
+  const lede = () => {
+    if (props.lede) return props.lede;
+    const ov = overview.data();
+    if (!ov) return 'Live Limitless TCG tournament database · Updated daily';
+    return `${ov.formatLabel || ov.format || 'Standard'} · ${formatUpdatedAt(ov.updatedAt)} from Limitless`;
+  };
   return (
     <>
-      <PageHead
-        kicker="Play"
-        title={title()}
-        lede={`${data.formatLabel} · Pokoin snapshot (Oracle assets, not Limitless CDN)`}
-      />
+      <PageHead kicker="Play" title={title()} lede={lede()} />
       <nav class="comp-tabs" aria-label="Competitive">
         <For each={COMP_NAV}>
           {(row) => (
@@ -40,16 +85,60 @@ export function Flag(props) {
   );
 }
 
-/** Deck sprite; nothing for a deck without one. */
+/** One or more Pokemon sprites for a deck archetype. */
 export function Sprite(props) {
+  const list = () => {
+    if (Array.isArray(props.sprites) && props.sprites.length) return props.sprites;
+    if (Array.isArray(props.deck?.sprites) && props.deck.sprites.length) return props.deck.sprites;
+    const single = props.sprite || props.deck?.sprite;
+    return single ? [single] : [];
+  };
   return (
-    <Show when={props.deck?.sprite}>
-      <CardArt class="comp-sprite" src={SPRITE(props.deck.sprite)} alt="" fallback="hide" />
+    <Show when={list().length}>
+      <span class="comp-sprites">
+        <For each={list()}>
+          {(name) => <CardArt class="comp-sprite" src={SPRITE(name)} alt="" fallback="hide" />}
+        </For>
+      </span>
     </Show>
   );
 }
 
-/** The "not in the snapshot" page every competitive detail route falls back to. */
+/** Simple pagination bar shared across list views. */
+export function Pager(props) {
+  return (
+    <Show when={(props.totalPages || 1) > 1}>
+      <div class="shop-toolbar comp-pager">
+        <button
+          type="button"
+          class="btn"
+          disabled={props.page <= 1}
+          onClick={() => props.onPage(Math.max(1, props.page - 1))}
+        >
+          Previous
+        </button>
+        <span class="muted">
+          Page {props.page} of {props.totalPages}
+        </span>
+        <button
+          type="button"
+          class="btn"
+          disabled={props.page >= props.totalPages}
+          onClick={() => props.onPage(Math.min(props.totalPages, props.page + 1))}
+        >
+          Next
+        </button>
+      </div>
+    </Show>
+  );
+}
+
+/** Loading state shown while competitive API data is fetched. */
+export function CompLoading(props) {
+  return <p class="status muted">{props.children || 'Loading competitive data…'}</p>;
+}
+
+/** Error or not-found fallback for competitive detail routes. */
 export function NotInSnapshot(props) {
   return (
     <div class="page desk comp-page">

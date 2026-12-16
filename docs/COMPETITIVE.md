@@ -1,64 +1,41 @@
-# Competitive (Pokoin Oracle assets)
+# Competitive (Limitless TCG Backend & Pokoin CDN Assets)
 
-`/marketplace/competitive` is a **static tournament snapshot** (`market/src/data/limitless.json`), not a live Limitless scrape and not `GET /api/marketplace-competitive`.
+`/marketplace/competitive` is powered live by `GET /api/marketplace-competitive` in `pokoin-rust` (`crates/catalog-api/src/market/competitive.rs`), backed by PostgreSQL (`limitless_public_*` & `limitless_players`, migration `scripts/sql/156_competitive_limitless_v2.sql`).
 
-Every picture on that tree is **same-origin Pokoin**:
+Data is scraped daily from `limitlesstcg.com` on `nespc` using **LucinaNet** (`~/services/limitless-scraper/limitless_lucinet.py`, `pokoin-limitless-daily.timer` + resumable `pokoin-limitless-backfill.service`) and synced automatically to `nezopt` writer Postgres (replicated to `pi-home`) and both CDNs (`pokoin-limitless-sync.timer`).
 
-`/card-images/competitive/{sprites|formats|scans|flags}/…`
+Every picture on `/marketplace/competitive` is **same-origin Pokoin**:
 
-Production `pokoin.com/card-images/*` is the `pokoin-cdn-card-images` Cloudflare Worker, which fetches the Raspberry Pi (`https://cdn.pokoin.com`, disk `/srv/pokoin/card-images/objects/competitive`). Vercel and local Vite proxy `/card-images/*` to that same Pi host. Do **not** hotlink `r2.limitlesstcg.net`, `limitless3.nyc3.cdn.digitaloceanspaces.com`, or `limitlesstcg.nyc3.cdn.digitaloceanspaces.com`. Tournament / deck / player / card **links** stay on `/marketplace/competitive/…`.
+`/card-images/competitive/{sprites|formats|scans|flags|sets|blog}/…`
+
+Production `pokoin.com/card-images/*` proxies to `https://cdn.pokoin.com` (`/srv/pokoin/card-images/objects/competitive` on `pi-home`, mirrored on `nezopt` leftover CDN). Only missing assets are downloaded; never hotlink Limitless CDNs.
+
+## API Views (`GET /api/marketplace-competitive`)
+
+| Query | Returns |
+| --- | --- |
+| `?view=overview` (default) | Format, counts, top decks, recent/upcoming tournaments, JP City Leagues, posts, tools |
+| `?view=tournaments&tab=completed\|upcoming\|city&types=...&formats=...&regions=...&q=...&page=1` | Paginated tournaments |
+| `?tournamentId=:id` | Tournament metadata, standings, aggregated event metagame, decklists |
+| `?view=decks&format=standard\|expanded\|all&rank=points\|share\|wins&q=...&page=1` | Paginated archetypes |
+| `?deckId=:id` | Archetype detail, core cards (linked to Pokoin marketplace), results, top players, decklists |
+| `?decklistId=:id` | 60-card decklist grouped by Pokémon / Trainer / Energy with live Pokoin marketplace card links |
+| `?view=players&rank=points\|earnings\|day2\|top8\|wins&region=...&q=...&page=1` | Paginated rankings |
+| `?playerId=:id` | Player profile and tournament finish history |
+| `?view=sets` | All Limitless sets with era, release date, card count, playability % |
+| `?view=cards&set=...&q=...&page=1` | Searchable competitive card catalog |
+| `?cardId=:id` | Card detail, Pokoin marketplace link, archetype usage, recent decklists |
 
 ## URL helpers
 
-`market/src/competitive-assets.js` (re-exported from `competitive.js`):
+`market/src/competitive-assets.js` (re-exported from `market/src/competitive.js`):
 
-| Helper | Example |
-| --- | --- |
-| `SPRITE(name)` | `/card-images/competitive/sprites/dragapult.png` |
-| `FORMAT(id)` | `/card-images/competitive/formats/standard.png` |
-| `FLAG(cc)` | `/card-images/competitive/flags/us.svg` (ISO lowercase) |
-| `scanUrl(set, num)` | `/card-images/competitive/scans/TWM_130_R_EN.png` |
+- `SPRITE(name)` → `/card-images/competitive/sprites/{name}.png`
+- `FORMAT(id)` → `/card-images/competitive/formats/{id}.png`
+- `FLAG(cc)` → `/card-images/competitive/flags/{cc}.svg`
+- `SET_ICON(code)` → `/card-images/competitive/sets/{CODE}.png`
+- `scanUrl(set, num)` → `/card-images/competitive/scans/{SET}_{NNN}_R_EN.png`
 
-Tests: `node --test market/src/competitive.test.js`.
-
-Country flags are HatScripts [circle-flags](https://github.com/HatScripts/circle-flags) (MIT), same family as print flags in `market/public/flags/`. Language print flags stay in `/flags/{lang}.svg`. Competitive **country** flags are Oracle SVGs, not Limitless PNGs.
-
-## Sync onto Oracle
-
-```bash
-scripts/sync-competitive-cdn.sh            # default host oracle-peer1
-# python collector: scripts/sync-competitive-cdn.py
-```
-
-Reads the dump, downloads **missing** files only, rsyncs to `/home/ubuntu/pokoin-cdn/competitive/`.
-
-| Kind | Source (one-time copy) | Disk key |
-| --- | --- | --- |
-| Deck sprites | Limitless gen9 PNG | `competitive/sprites/{name}.png` |
-| Format badges | Limitless formats PNG | `competitive/formats/{id}.png` |
-| Card scans | Limitless TPCI PNG | `competitive/scans/{SET}_{NNN}_R_EN.png` |
-| Country flags | HatScripts circle-flags SVG | `competitive/flags/{cc}.svg` |
-
-The Rust CDN (`pokoin-rust/crates/edge/src/cdn.rs`) and the `pokoin-cdn-card-images` Worker
-`keepRawObjectKey` include `competitive/` so those PNG/SVG files are **not**
-rewritten to leftover JPEG. `pokoin.com/card-images/*` is that Worker, which
-fetches the Pi (`cdn.pokoin.com`).
-
-## Routes
-
-| Path | Page |
-| --- | --- |
-| `/marketplace/competitive` | Overview: top decks + recent / upcoming / city leagues |
-| `/marketplace/competitive/tournaments` | Completed / upcoming / city |
-| `/marketplace/competitive/tournaments/:id` | Event standings + meta |
-| `/marketplace/competitive/decks` | Archetype table (sprites) |
-| `/marketplace/competitive/decks/:id` | Deck hero scan + results |
-| `/marketplace/competitive/decklists/:id` | List columns → our card routes |
-| `/marketplace/competitive/cards` | Snapshot card grid |
-| `/marketplace/competitive/players` | Rankings + flags |
-
-`DATA.latest.href` is `/marketplace/competitive/tournaments/515`, not `limitless-tournament.html`.
-
-## Surfaces (CARD_ART Type G)
-
-Sprites, format badges, country flags, and TPCI-style scans. `CardArt` as `<img>` only. **No** `cut`. **No** leftover `imageSrc` keys. Competitive is Pokemon-host only (`game.js` `features.competitive`).
+Tests:
+- `node --test market/src/competitive.test.js`
+- `cargo test -p pokoin-catalog-api competitive`

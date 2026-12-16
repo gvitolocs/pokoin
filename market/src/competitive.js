@@ -1,7 +1,6 @@
-import DATA from './data/limitless.json';
-import { FLAG, FORMAT, SPRITE, scanUrl } from './competitive-assets.js';
+import { FLAG, FORMAT, SET_ICON, SPRITE, scanUrl } from './competitive-assets.js';
 
-export { FLAG, FORMAT, SPRITE, scanUrl };
+export { FLAG, FORMAT, SET_ICON, SPRITE, scanUrl };
 
 export const TYPE_LABEL = {
   worlds: 'Worlds',
@@ -15,6 +14,7 @@ export const TYPE_LABEL = {
 export const FORMAT_LABEL = {
   standard: 'Standard',
   'standard-jp': 'Standard (JP)',
+  expanded: 'Expanded',
   'expanded-jp': 'Expanded (JP)',
 };
 
@@ -31,67 +31,104 @@ export const ALL_TYPES = Object.keys(TYPE_LABEL);
 export const ALL_FORMATS = Object.keys(FORMAT_LABEL);
 export const ALL_REGIONS = Object.keys(REGION_LABEL);
 
-export function competitiveData() {
-  return DATA;
-}
+export const COMP_NAV = [
+  { to: '/marketplace/competitive', label: 'Overview', match: (path) => path === '/marketplace/competitive' || path === '/marketplace/competitive/' },
+  { to: '/marketplace/competitive/tournaments', label: 'Tournaments', match: (path) => path.includes('/tournaments') },
+  { to: '/marketplace/competitive/decks', label: 'Decks', match: (path) => path.includes('/decks') || path.includes('/decklists') },
+  { to: '/marketplace/competitive/cards', label: 'Cards', match: (path) => path.includes('/cards') },
+  { to: '/marketplace/competitive/players', label: 'Rankings', match: (path) => path.includes('/players') },
+];
 
-export function deckById(id) {
-  return DATA.decks.find((row) => row.id === String(id)) || null;
-}
+const API_BASE = '/api/marketplace-competitive';
+const CACHE_TTL_MS = 60_000;
+const responseCache = new Map();
 
-export function playerById(id) {
-  return DATA.players.find((row) => row.id === String(id)) || null;
-}
-
-export function tournamentById(id) {
-  return DATA.tournaments.find((row) => row.id === String(id))
-    || DATA.cityLeagues.find((row) => row.id === String(id))
-    || null;
-}
-
-export function listById(id) {
-  return DATA.lists[String(id)] || null;
-}
-
-export function standingsFor(id) {
-  return DATA.standings[String(id)] || [];
-}
-
-export function listsForEvent(id) {
-  return Object.values(DATA.lists).filter((row) => String(row.event) === String(id));
-}
-
-export function metaFromStandings(rows) {
-  const counts = new Map();
-  for (const row of rows) {
-    if (!row.deck) continue;
-    counts.set(row.deck, (counts.get(row.deck) || 0) + 1);
+export function buildCompetitiveUrl(params = {}) {
+  const qs = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === null || value === '') continue;
+    if (Array.isArray(value)) {
+      if (value.length) qs.set(key, value.join(','));
+    } else {
+      qs.set(key, String(value));
+    }
   }
-  const total = rows.length || 1;
-  return [...counts.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .map(([deckId, count]) => ({
-      deck: deckById(deckId),
-      deckId,
-      count,
-      share: (count / total) * 100,
-    }));
+  const query = qs.toString();
+  return query ? `${API_BASE}?${query}` : API_BASE;
 }
 
-export function completedTournaments() {
-  return DATA.tournaments.filter((row) => row.status === 'completed');
+async function fetchJson(params, { ttlMs = CACHE_TTL_MS } = {}) {
+  const url = buildCompetitiveUrl(params);
+  const now = Date.now();
+  const cached = responseCache.get(url);
+  if (cached && cached.expiresAt > now) {
+    return cached.promise;
+  }
+  const promise = fetch(url, { headers: { accept: 'application/json' } }).then(async (res) => {
+    if (res.status === 404) return null;
+    if (!res.ok) {
+      throw new Error(`Competitive API error (${res.status})`);
+    }
+    return res.json();
+  }).catch((err) => {
+    responseCache.delete(url);
+    throw err;
+  });
+  responseCache.set(url, { expiresAt: now + ttlMs, promise });
+  return promise;
 }
 
-export function filterCompleted({ types, formats, regions }) {
-  return completedTournaments().filter((row) => (
-    types.has(row.type)
-    && formats.has(row.format)
-    && regions.has(row.region)
-  ));
+export function fetchCompetitiveOverview() {
+  return fetchJson({ view: 'overview' });
 }
 
-export function upcomingTournaments() {
-  return DATA.tournaments.filter((row) => row.status === 'upcoming');
+export function fetchCompetitiveTournaments({ tab = 'completed', types, formats, regions, q = '', page = 1, limit = 50 } = {}) {
+  return fetchJson({
+    view: 'tournaments',
+    tab,
+    types: types && types.length < ALL_TYPES.length ? types : undefined,
+    formats: formats && formats.length < ALL_FORMATS.length ? formats : undefined,
+    regions: regions && regions.length < ALL_REGIONS.length ? regions : undefined,
+    q: q || undefined,
+    page,
+    limit,
+  });
+}
+
+export function fetchCompetitiveTournament(id, standingsLimit = 256) {
+  return fetchJson({ tournamentId: id, standingsLimit });
+}
+
+export function fetchCompetitiveDecks({ format = 'standard', rank = 'points', q = '', page = 1, limit = 100 } = {}) {
+  return fetchJson({ view: 'decks', format, rank, q: q || undefined, page, limit });
+}
+
+export function fetchCompetitiveDeck(id) {
+  return fetchJson({ deckId: id });
+}
+
+export function fetchCompetitiveDecklist(id) {
+  return fetchJson({ decklistId: id });
+}
+
+export function fetchCompetitivePlayers({ rank = 'points', region = '', q = '', page = 1, limit = 50 } = {}) {
+  return fetchJson({ view: 'players', rank, region: region || undefined, q: q || undefined, page, limit });
+}
+
+export function fetchCompetitivePlayer(id) {
+  return fetchJson({ playerId: id });
+}
+
+export function fetchCompetitiveSets() {
+  return fetchJson({ view: 'sets' }, { ttlMs: 300_000 });
+}
+
+export function fetchCompetitiveCards({ set = '', q = '', page = 1, limit = 60 } = {}) {
+  return fetchJson({ view: 'cards', set: set || undefined, q: q || undefined, page, limit });
+}
+
+export function fetchCompetitiveCard(id) {
+  return fetchJson({ cardId: id });
 }
 
 export function placeSuffix(n) {
@@ -106,21 +143,17 @@ export function money(n) {
   return `$${Number(n || 0).toLocaleString('en-US')}`;
 }
 
-export function cardHrefForName(name) {
-  const needle = String(name || '').toLowerCase();
-  const hit = DATA.cards.find((card) => needle.includes(String(card.name).toLowerCase())
-    || String(card.name).toLowerCase().includes(needle.split(' ')[0] || ''));
-  if (hit) {
-    return `/marketplace/competitive/cards/${hit.id}`;
-  }
-  const query = String(name || '').replace(/\s+\w{2,4}\s+\d+.*$/, '').trim();
-  return `/marketplace/search?q=${encodeURIComponent(query || name || '')}`;
+export function formatUpdatedAt(iso) {
+  if (!iso) return 'Updated daily';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'Updated daily';
+  return `Updated ${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
 }
 
-export const COMP_NAV = [
-  { to: '/marketplace/competitive', label: 'Overview', match: (path) => path === '/marketplace/competitive' || path === '/marketplace/competitive/' },
-  { to: '/marketplace/competitive/tournaments', label: 'Tournaments', match: (path) => path.includes('/tournaments') },
-  { to: '/marketplace/competitive/decks', label: 'Decks', match: (path) => path.includes('/decks') || path.includes('/decklists') },
-  { to: '/marketplace/competitive/cards', label: 'Cards', match: (path) => path.includes('/cards') },
-  { to: '/marketplace/competitive/players', label: 'Rankings', match: (path) => path.includes('/players') },
-];
+export function cardDestinationHref(card) {
+  if (!card) return '/marketplace/competitive/cards';
+  if (card.marketplacePath) return card.marketplacePath;
+  if (card.cardId) return `/marketplace/competitive/cards/${card.cardId}`;
+  const query = String(card.name || '').replace(/\s+\w{2,4}\s+\d+.*$/, '').trim();
+  return `/marketplace/search?q=${encodeURIComponent(query || card.name || '')}`;
+}
