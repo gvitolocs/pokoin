@@ -64,6 +64,7 @@ import { trackJourney } from '@market/ux-journey.js';
 import { gameIdFromHost } from '@market/game.js';
 import { currencyContext, normalizeStrategy, strategyZeroOnly } from '@market/pricer.js';
 import { readGridZoom, writeGridZoom } from '@market/grid-zoom.js';
+import { clearScanPokoContext, setScanPokoContext } from '@market/scan-poko-context.js';
 import { marketUrl } from '@market/punchouts.js';
 import '@market/scan-desk.css';
 import InventoryTargets from '../components/desk/InventoryTargets.jsx';
@@ -369,6 +370,7 @@ function ScanDeskDesk(props) {
       clearInterval(timer);
       clearTimeout(priceRetryTimer);
       clearTimeout(strategyRetryTimer);
+      clearScanPokoContext();
     };
   });
 
@@ -587,6 +589,28 @@ function ScanDeskDesk(props) {
   const phaseInfo = createMemo(() => phaseText(sessionPhase(session(), now(), serverOffset()), session()));
   const closed = () => Boolean(batch() && batch().status !== 'open');
   const stockUid = uid;
+
+  // Expose lightweight live Scan Desk UI state so Poko can answer seller questions
+  // about the active batch, focused/selected cards, and unpriced items.
+  watch(
+    () => [batch()?.id, submitIntent(), view(), effectiveSort(), priceCurrency(), focusId(), picked(), pricingReasons()],
+    ([batchId, intent, viewMode, activeSort, currency, focusedItemId, pickedSet, reasons]) => {
+      if (props.preview || !batchId) {
+        clearScanPokoContext();
+        return;
+      }
+      setScanPokoContext({
+        batchId,
+        intent,
+        view: viewMode,
+        sort: scanSortValue(activeSort, { isCollection: intent === 'collection' }),
+        currency,
+        focusedItemId,
+        selectedItemIds: [...pickedSet],
+        pricingReasons: reasons,
+      });
+    },
+  );
 
   // Push Game picker (dashboard localStorage override) into batch defaults for a fresh/empty
   // batch. Never silently overwrite an existing non-empty batch's game just because another tab

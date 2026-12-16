@@ -168,7 +168,12 @@ pub fn clean_page_context(
         }
     };
     let path = attached_page_path(&clean_text(&field_str(src, &["path"]), 300), cards);
-    json!({
+    let scan = if super::scan_chat_context::is_scan_desk_path(&path) {
+        super::scan_chat_context::clean_scan_ui_context(src.get("scan"))
+    } else {
+        None
+    };
+    let mut out = json!({
         "channel": channel,
         "path": path,
         "deskCardId": field_str(&desk, &["cardId"]),
@@ -178,7 +183,11 @@ pub fn clean_page_context(
         "cart": cart,
         "attachedCards": cards,
         "attachedImages": images,
-    })
+    });
+    if let (Some(obj), Some(scan_ui)) = (out.as_object_mut(), scan) {
+        obj.insert("scan".into(), scan_ui);
+    }
+    out
 }
 
 /// `cardsContext(cards)`.
