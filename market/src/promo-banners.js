@@ -23,7 +23,6 @@ export function satellitePromoBanners(rows, gameName, limit = SATELLITE_PROMO_LI
     slides.push({
       slug,
       series,
-      kicker: series ? `${series} · Expansion` : 'Featured Expansion',
       title,
       lede: count > 0
         ? `${count.toLocaleString('en-US')}\u00a0cards in the catalog.`
@@ -161,7 +160,6 @@ export function featuredPromoBanner(config) {
   return {
     slug: title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
     series: 'Pokémon',
-    kicker: String(config?.kicker || '').trim() || 'Newest Expansion',
     title,
     lede: String(config?.lede || '').trim() || 'Every card from the newest set, priced and ready to trade.',
     highlights: Array.isArray(config?.highlights) ? config.highlights : undefined,
@@ -176,7 +174,6 @@ export const PROMO_BANNERS = [
   {
     slug: 'mega-evolution',
     series: 'Mega Evolution',
-    kicker: 'Mega Evolution Series',
     title: 'Mega Evolution',
     lede: 'Megas are back: Mega Gardevoir ex and Mega Lucario ex, worth three Prizes each.',
     highlights: ['Mega Gardevoir ex', 'Mega Lucario ex', 'three Prizes'],
@@ -186,7 +183,6 @@ export const PROMO_BANNERS = [
   {
     slug: 'phantasmal-flames',
     series: 'Mega Evolution',
-    kicker: 'Mega Evolution Series',
     title: 'Phantasmal Flames',
     lede: 'Mega Charizard X ex burns blue: 90\u00a0damage for every Fire Energy it throws.',
     highlights: ['Mega Charizard X ex', '90\u00a0damage'],
@@ -196,7 +192,6 @@ export const PROMO_BANNERS = [
   {
     slug: 'black-bolt',
     series: 'Black & White',
-    kicker: 'Black & White Era',
     title: 'Black Bolt',
     lede: 'All of Unova, split in two. Zekrom ex is the only Black White Rare on this side.',
     highlights: ['Zekrom ex', 'Black White Rare'],
@@ -206,7 +201,6 @@ export const PROMO_BANNERS = [
   {
     slug: 'white-flare',
     series: 'Black & White',
-    kicker: 'Black & White Era',
     title: 'White Flare',
     lede: 'The white half of Unova, crowned by Reshiram ex and its Black White Rare.',
     highlights: ['Reshiram ex', 'Black White Rare'],

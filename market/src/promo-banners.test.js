@@ -24,16 +24,16 @@ test('promoLedeSegments uses explicit slide highlights when provided and support
   assert.deepEqual(segs.filter((s) => s.accent).map((s) => s.text), ['Mega Charizard X ex', '90\u00a0damage']);
 
   const [rift] = satellitePromoBanners([{ slug: 'origins', name: 'Origins', cardCount: 353 }], 'Riftbound');
-  assert.equal(rift.kicker, 'Riftbound · Expansion');
+  assert.equal(rift.kicker, undefined);
   assert.deepEqual(promoLedeSegments(rift.lede), [
     { text: '353\u00a0cards', accent: true },
     { text: ' in the catalog.', accent: false },
   ]);
 });
 
-test('featuredPromoBanner sets a clean kicker and preserves lede fallback', () => {
+test('featuredPromoBanner preserves lede fallback without kicker label', () => {
   const slide = featuredPromoBanner({ newCardsSet: 'Delta Reign', lede: '', western: true });
-  assert.equal(slide.kicker, 'Newest Expansion');
+  assert.equal(slide.kicker, undefined);
   assert.equal(slide.slug, 'delta-reign');
   assert.notEqual(slide.lede, slide.cta);
 });
