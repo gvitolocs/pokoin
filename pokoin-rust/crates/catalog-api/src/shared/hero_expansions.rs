@@ -122,7 +122,9 @@ pub fn select_latest_major(rows: &[Value], is_pokemon: bool, limit: usize) -> Ve
     let cap = limit.max(1);
     let mut pool: Vec<&Value> = rows
         .iter()
-        .filter(|row| row_card_count(row) > 0 && !row_slug(row).is_empty() && !row_name(row).is_empty())
+        .filter(|row| {
+            row_card_count(row) > 0 && !row_slug(row).is_empty() && !row_name(row).is_empty()
+        })
         .collect();
 
     if pool.is_empty() {
@@ -140,7 +142,11 @@ pub fn select_latest_major(rows: &[Value], is_pokemon: bool, limit: usize) -> Ve
         }
     }
 
-    let max_cards = pool.iter().map(|row| row_card_count(row)).max().unwrap_or(0);
+    let max_cards = pool
+        .iter()
+        .map(|row| row_card_count(row))
+        .max()
+        .unwrap_or(0);
     let min_major: i64 = if max_cards >= 140 {
         80
     } else {
@@ -167,10 +173,7 @@ pub fn select_latest_major(rows: &[Value], is_pokemon: bool, limit: usize) -> Ve
             return false;
         }
         let code = row_code(row);
-        if !code.is_empty() && code_re.is_match(&code) {
-            return false;
-        }
-        true
+        code.is_empty() || !code_re.is_match(&code)
     };
 
     let is_non_promo_sized = |row: &&Value| -> bool {
@@ -228,38 +231,109 @@ mod tests {
         let rows = vec![
             exp(4166, "ogn", "Origins", "origins", 353, ""),
             exp(4299, "sfd", "Spiritforged", "spiritforged", 302, ""),
-            exp(4348, "nnp", "Nexus Night Promos", "nexus-night-promos", 92, ""),
+            exp(
+                4348,
+                "nnp",
+                "Nexus Night Promos",
+                "nexus-night-promos",
+                92,
+                "",
+            ),
             exp(4425, "unl", "Unleashed", "unleashed", 300, ""),
             exp(4521, "ven", "Vendetta", "vendetta", 247, ""),
             exp(4522, "rad", "Radiance", "radiance", 243, ""),
-            exp(4771, "t1s", "Riftbound x T1 2025 Worlds Champion Collection", "t1", 15, ""),
+            exp(
+                4771,
+                "t1s",
+                "Riftbound x T1 2025 Worlds Champion Collection",
+                "t1",
+                15,
+                "",
+            ),
             exp(4947, "prk", "Project K", "project-k", 83, ""),
             exp(4951, "rfb", "Rune Kit", "rune-kit", 1, ""),
         ];
         let picked = select_latest_major(&rows, false, 5);
         let slugs: Vec<String> = picked.iter().map(row_slug).collect();
-        assert_eq!(slugs, vec!["radiance", "vendetta", "unleashed", "spiritforged", "origins"]);
+        assert_eq!(
+            slugs,
+            vec![
+                "radiance",
+                "vendetta",
+                "unleashed",
+                "spiritforged",
+                "origins"
+            ]
+        );
     }
 
     #[test]
     fn pokemon_picks_newest_western_major_sets_and_skips_wcd_and_non_western() {
         let rows = vec![
-            exp(4943, "smf", "Ultra Sun & Ultra Moon Premium Trainer Box", "smf", 20, "japanese"),
-            exp(4927, "m26", "McDonald's Collection 2026", "m26", 15, "american"),
+            exp(
+                4943,
+                "smf",
+                "Ultra Sun & Ultra Moon Premium Trainer Box",
+                "smf",
+                20,
+                "japanese",
+            ),
+            exp(
+                4927,
+                "m26",
+                "McDonald's Collection 2026",
+                "m26",
+                15,
+                "american",
+            ),
             exp(4868, "m7", "Aura Seeker", "aura-seeker", 114, "japanese"),
             exp(4799, "der", "Delta Reign", "delta-reign", 144, "western"),
-            exp(4679, "30c", "30th Celebration", "30th-celebration", 200, "western"),
+            exp(
+                4679,
+                "30c",
+                "30th Celebration",
+                "30th-celebration",
+                200,
+                "western",
+            ),
             exp(4639, "pbl", "Pitch Black", "pitch-black", 120, "western"),
             exp(4546, "cri", "Chaos Rising", "chaos-rising", 122, "western"),
-            exp(4519, "wcd2025", "World Championship Decks 2025", "wcd2025", 99, "western"),
-            exp(4461, "p-asc", "Ascended Heroes - Ball & Rocket Reverse Holo", "p-asc", 140, "western"),
-            exp(4448, "por", "Perfect Order", "perfect-order", 124, "western"),
+            exp(
+                4519,
+                "wcd2025",
+                "World Championship Decks 2025",
+                "wcd2025",
+                99,
+                "western",
+            ),
+            exp(
+                4461,
+                "p-asc",
+                "Ascended Heroes - Ball & Rocket Reverse Holo",
+                "p-asc",
+                140,
+                "western",
+            ),
+            exp(
+                4448,
+                "por",
+                "Perfect Order",
+                "perfect-order",
+                124,
+                "western",
+            ),
         ];
         let picked = select_latest_major(&rows, true, 5);
         let slugs: Vec<String> = picked.iter().map(row_slug).collect();
         assert_eq!(
             slugs,
-            vec!["delta-reign", "30th-celebration", "pitch-black", "chaos-rising", "perfect-order"]
+            vec![
+                "delta-reign",
+                "30th-celebration",
+                "pitch-black",
+                "chaos-rising",
+                "perfect-order"
+            ]
         );
     }
 
@@ -268,39 +342,103 @@ mod tests {
         let mut rows = vec![
             exp(4811, "lor15", "Into the Inkdark", "into-the-inkdark", 2, ""),
             exp(4698, "lor14", "Hyperia City", "hyperia-city", 244, ""),
-            exp(4562, "lor13", "Attack of the Vine!", "attack-of-the-vine", 260, ""),
+            exp(
+                4562,
+                "lor13",
+                "Attack of the Vine!",
+                "attack-of-the-vine",
+                260,
+                "",
+            ),
         ];
-        let before: Vec<String> = select_latest_major(&rows, false, 3).iter().map(row_slug).collect();
+        let before: Vec<String> = select_latest_major(&rows, false, 3)
+            .iter()
+            .map(row_slug)
+            .collect();
         assert_eq!(before, vec!["hyperia-city", "attack-of-the-vine"]);
 
         rows[0]["cardCount"] = json!(216);
-        let after: Vec<String> = select_latest_major(&rows, false, 3).iter().map(row_slug).collect();
-        assert_eq!(after, vec!["into-the-inkdark", "hyperia-city", "attack-of-the-vine"]);
+        let after: Vec<String> = select_latest_major(&rows, false, 3)
+            .iter()
+            .map(row_slug)
+            .collect();
+        assert_eq!(
+            after,
+            vec!["into-the-inkdark", "hyperia-city", "attack-of-the-vine"]
+        );
     }
 
     #[test]
     fn magic_and_one_piece_skip_promos_secret_lair_commander_and_starters() {
         let mtg = vec![
-            exp(4926, "slcmh", "Secret Lair Countdown Kit: Marvel", "slcmh", 61, ""),
-            exp(4923, "ctrc", "Commander: Star Trek Collectors", "ctrc", 232, ""),
-            exp(4913, "plist-c", "The List - Mystery Booster Commander Edition", "plist-c", 473, ""),
+            exp(
+                4926,
+                "slcmh",
+                "Secret Lair Countdown Kit: Marvel",
+                "slcmh",
+                61,
+                "",
+            ),
+            exp(
+                4923,
+                "ctrc",
+                "Commander: Star Trek Collectors",
+                "ctrc",
+                232,
+                "",
+            ),
+            exp(
+                4913,
+                "plist-c",
+                "The List - Mystery Booster Commander Edition",
+                "plist-c",
+                473,
+                "",
+            ),
             exp(4661, "trc", "Commander: Star Trek", "trc", 286, ""),
             exp(4660, "ctrk", "Star Trek Collectors", "ctrk", 260, ""),
             exp(4659, "trk", "Star Trek", "star-trek", 326, ""),
             exp(4634, "fra", "Reality Fracture", "reality-fracture", 291, ""),
             exp(4629, "hob", "The Hobbit", "the-hobbit", 208, ""),
         ];
-        let slugs: Vec<String> = select_latest_major(&mtg, false, 3).iter().map(row_slug).collect();
+        let slugs: Vec<String> = select_latest_major(&mtg, false, 3)
+            .iter()
+            .map(row_slug)
+            .collect();
         assert_eq!(slugs, vec!["star-trek", "reality-fracture", "the-hobbit"]);
 
         let op = vec![
             exp(4832, "t-cup", "Treasure Cup", "treasure-cup", 50, ""),
-            exp(4828, "op-17p", "OP-17: The World's Strongest Warriors Promos", "op17p", 76, ""),
+            exp(
+                4828,
+                "op-17p",
+                "OP-17: The World's Strongest Warriors Promos",
+                "op17p",
+                76,
+                "",
+            ),
             exp(4819, "st38", "ST-38: Baroque Works", "st38", 17, ""),
-            exp(4817, "op18", "OP-18: The Dominance of God", "op-18", 166, ""),
-            exp(4769, "op17", "OP-17: The World's Strongest Warriors", "op-17", 181, ""),
+            exp(
+                4817,
+                "op18",
+                "OP-18: The Dominance of God",
+                "op-18",
+                166,
+                "",
+            ),
+            exp(
+                4769,
+                "op17",
+                "OP-17: The World's Strongest Warriors",
+                "op-17",
+                181,
+                "",
+            ),
         ];
-        let op_slugs: Vec<String> = select_latest_major(&op, false, 2).iter().map(row_slug).collect();
+        let op_slugs: Vec<String> = select_latest_major(&op, false, 2)
+            .iter()
+            .map(row_slug)
+            .collect();
         assert_eq!(op_slugs, vec!["op-18", "op-17"]);
     }
 }
