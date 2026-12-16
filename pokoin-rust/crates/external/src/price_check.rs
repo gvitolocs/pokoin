@@ -197,16 +197,33 @@ pub fn pro_floor_sql() -> String {
     pro_floor_select(
         "coalesce(blueprint_id, cardtrader_blueprint_id) = any($1::bigint[])
            and not (coalesce(seller_account_id, '') = any($2::text[]))",
+        true,
     )
 }
 
 /// The same floor over every blueprint of the book, no seller left out: the
 /// price store's Pokémon refill (`facet_store`), computed on the writer.
 pub fn pro_floor_all_sql() -> String {
-    pro_floor_select("true")
+    pro_floor_select("true", false)
 }
 
-fn pro_floor_select(filter: &str) -> String {
+fn pro_floor_select(filter: &str, include_normal_zero: bool) -> String {
+    let seller_predicate = if include_normal_zero {
+        "(seller_type = 'pro' or raw_metadata->'user'->>'can_sell_via_hub' = 'true')"
+    } else {
+        "seller_type = 'pro'"
+    };
+    let normal_zero_cols = if include_normal_zero {
+        ",
+           min(case when coalesce(seller_type, '') <> 'pro'
+                     and raw_metadata->'user'->>'can_sell_via_hub' = 'true'
+                    then public.marketplace_price_pkn_from_cardtrader(price, price_cents, currency)
+               end)::float8 as zero_normal_min_pkn,
+           count(*) filter (where coalesce(seller_type, '') <> 'pro'
+                              and raw_metadata->'user'->>'can_sell_via_hub' = 'true')::int as zero_normal_offers"
+    } else {
+        ""
+    };
     format!(
         "select
            coalesce(blueprint_id, cardtrader_blueprint_id) as ct_id,
@@ -214,18 +231,23 @@ fn pro_floor_select(filter: &str) -> String {
            {LANGUAGE_KEY_SQL} as language_key,
            coalesce(properties->>'pokemon_reverse', '') = 'true' as reverse,
            (coalesce(properties->>'first_edition', '') = 'true' or coalesce(properties->>'pokemon_first_edition', '') = 'true') as first_edition,
-           min(public.marketplace_price_pkn_from_cardtrader(price, price_cents, currency))::float8 as min_pkn,
-           count(*)::int as offers,
+           min(case when seller_type = 'pro'
+                    then public.marketplace_price_pkn_from_cardtrader(price, price_cents, currency)
+               end)::float8 as min_pkn,
+           count(*) filter (where seller_type = 'pro')::int as offers,
            -- The same floor over the sellers that ship through CardTrader Zero
-           -- (`user.can_sell_via_hub`, as in `ct_fees`): null and 0 when none.
-           min(case when raw_metadata->'user'->>'can_sell_via_hub' = 'true'
+           -- (`user.can_sell_via_hub`, as in `ct_fees`): pro Zero and normal
+           -- (private) Zero stay separate; null and 0 when none.
+           min(case when seller_type = 'pro'
+                     and raw_metadata->'user'->>'can_sell_via_hub' = 'true'
                     then public.marketplace_price_pkn_from_cardtrader(price, price_cents, currency)
                end)::float8 as zero_min_pkn,
-           count(*) filter (where raw_metadata->'user'->>'can_sell_via_hub' = 'true')::int as zero_offers
+           count(*) filter (where seller_type = 'pro'
+                              and raw_metadata->'user'->>'can_sell_via_hub' = 'true')::int as zero_offers{normal_zero_cols}
          from public.cardtrader_market_listing_snapshots as offer
          where {filter}
            and quantity > 0
-           and seller_type = 'pro'
+           and {seller_predicate}
            and last_seen_at >= now() - interval '3 days'
            and coalesce(raw_metadata->>'graded', '') <> 'true'
            and coalesce(properties->>'signed', '') <> 'true'
@@ -265,10 +287,12 @@ pub async fn pro_floors(db: &DbPools, ct_ids: &[i64], exclude_ct_sellers: &[Stri
             "language": row.get("language_key").and_then(Value::as_str).unwrap_or(""),
             "reverse": row.get("reverse") == Some(&Value::Bool(true)),
             "firstEdition": row.get("first_edition") == Some(&Value::Bool(true)),
-            "minPkn": number(row.get("min_pkn")).unwrap_or(0.0),
+            "minPkn": number(row.get("min_pkn")).filter(|pkn| *pkn > 0.0),
             "offers": row.get("offers").and_then(Value::as_i64).unwrap_or(0),
             "zeroMinPkn": number(row.get("zero_min_pkn")).filter(|pkn| *pkn > 0.0),
             "zeroOffers": row.get("zero_offers").and_then(Value::as_i64).unwrap_or(0),
+            "zeroNormalMinPkn": number(row.get("zero_normal_min_pkn")).filter(|pkn| *pkn > 0.0),
+            "zeroNormalOffers": row.get("zero_normal_offers").and_then(Value::as_i64).unwrap_or(0),
         });
         if let Some(list) = groups.entry(ct_id).or_insert_with(|| json!([])).as_array_mut() {
             list.push(group);
@@ -280,20 +304,28 @@ pub async fn pro_floors(db: &DbPools, ct_ids: &[i64], exclude_ct_sellers: &[Stri
 /// A CardTrader floor: the price and how many offers it counts.
 type Floor = (f64, i64);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FloorKind {
+    Pro,
+    ZeroPro,
+    ZeroNormal,
+}
+
 /// One group's CardTrader floor: `(pkn, offers)` — the general `minPkn` and
-/// `offers`, or with `zero` the `zeroMinPkn` of the offers that ship through
-/// CardTrader Zero and their `zeroOffers` count (a group without one has no
-/// Zero floor at all). A missing or non-positive price is no floor either.
-fn group_floor(group: &Value, zero: bool) -> Option<Floor> {
-    let offers = group
-        .get(if zero { "zeroOffers" } else { "offers" })
-        .and_then(Value::as_i64)
-        .unwrap_or(0);
-    if zero && offers <= 0 {
+/// `offers` (professional sellers), or with `ZeroPro` / `ZeroNormal` the
+/// CardTrader Zero floor of professional or normal (private) sellers
+/// respectively. A missing or non-positive price is no floor either.
+fn group_floor(group: &Value, kind: FloorKind) -> Option<Floor> {
+    let (offers_key, pkn_key, require_offers) = match kind {
+        FloorKind::Pro => ("offers", "minPkn", false),
+        FloorKind::ZeroPro => ("zeroOffers", "zeroMinPkn", true),
+        FloorKind::ZeroNormal => ("zeroNormalOffers", "zeroNormalMinPkn", true),
+    };
+    let offers = group.get(offers_key).and_then(Value::as_i64).unwrap_or(0);
+    if require_offers && offers <= 0 {
         return None;
     }
-    let pkn =
-        number(group.get(if zero { "zeroMinPkn" } else { "minPkn" })).filter(|pkn| *pkn > 0.0)?;
+    let pkn = number(group.get(pkn_key)).filter(|pkn| *pkn > 0.0)?;
     Some((pkn, offers))
 }
 
@@ -308,7 +340,7 @@ fn matched_ct(
     language: &str,
     reverse: bool,
     first_edition: bool,
-    zero: bool,
+    kind: FloorKind,
 ) -> (Option<Floor>, Option<Floor>) {
     if groups.is_empty() {
         return (None, None);
@@ -331,7 +363,7 @@ fn matched_ct(
     let mut cheapest: Option<(f64, i64)> = None;
     let mut matched: Option<(f64, i64)> = None;
     for group in groups {
-        let Some(floor) = group_floor(group, zero) else {
+        let Some(floor) = group_floor(group, kind) else {
             continue;
         };
         if cheapest.is_none_or(|(best, _)| floor.0 < best) {
@@ -368,7 +400,7 @@ pub fn pick_matched_ct(
     first_edition: bool,
 ) -> (Option<f64>, Option<f64>) {
     let (cheapest, matched) =
-        matched_ct(groups, condition, language, reverse, first_edition, false);
+        matched_ct(groups, condition, language, reverse, first_edition, FloorKind::Pro);
     (cheapest.map(|(pkn, _)| pkn), matched.map(|(pkn, _)| pkn))
 }
 
@@ -439,7 +471,7 @@ pub fn pick_ct_by(
         reverse,
         first_edition,
         m,
-        false,
+        FloorKind::Pro,
     )
     .map(|(pkn, _)| pkn)
 }
@@ -460,12 +492,12 @@ pub fn pick_ct_floor_by(
         reverse,
         first_edition,
         m,
-        false,
+        FloorKind::Pro,
     )
 }
 
-/// [`pick_ct_by`] over the offers that ship through CardTrader Zero: the floor
-/// and the count of Zero offers behind it, `None` when no group has one.
+/// [`pick_ct_by`] over the professional offers that ship through CardTrader Zero:
+/// the floor and the count of pro Zero offers behind it, `None` when none.
 pub fn pick_ct_zero_by(
     groups: &[Value],
     condition: &str,
@@ -474,7 +506,20 @@ pub fn pick_ct_zero_by(
     first_edition: bool,
     m: Match,
 ) -> Option<Floor> {
-    ct_floor_by(groups, condition, language, reverse, first_edition, m, true)
+    ct_floor_by(groups, condition, language, reverse, first_edition, m, FloorKind::ZeroPro)
+}
+
+/// [`pick_ct_by`] over the normal (non-pro) offers that ship through CardTrader Zero:
+/// the floor and the count of normal Zero offers behind it, `None` when none.
+pub fn pick_ct_zero_normal_by(
+    groups: &[Value],
+    condition: &str,
+    language: &str,
+    reverse: bool,
+    first_edition: bool,
+    m: Match,
+) -> Option<Floor> {
+    ct_floor_by(groups, condition, language, reverse, first_edition, m, FloorKind::ZeroNormal)
 }
 
 fn ct_floor_by(
@@ -484,13 +529,13 @@ fn ct_floor_by(
     reverse: bool,
     first_edition: bool,
     m: Match,
-    zero: bool,
+    kind: FloorKind,
 ) -> Option<Floor> {
     if m == Match::EXACT {
-        return matched_ct(groups, condition, language, reverse, first_edition, zero).1;
+        return matched_ct(groups, condition, language, reverse, first_edition, kind).1;
     }
     if m == Match::ANY {
-        return matched_ct(groups, condition, language, reverse, first_edition, zero).0;
+        return matched_ct(groups, condition, language, reverse, first_edition, kind).0;
     }
     let want_condition = CT_CONDITION_SETS.iter().find(|(key, _)| *key == condition).map(|(_, values)| *values);
     let want_language: Option<Vec<String>> = CT_LANGUAGE_NAMES
@@ -500,7 +545,7 @@ fn ct_floor_by(
         .or_else(|| (!language.is_empty()).then(|| vec![language.to_lowercase()]));
     let mut best: Option<(f64, i64)> = None;
     for group in groups {
-        let Some(floor) = group_floor(group, zero) else {
+        let Some(floor) = group_floor(group, kind) else {
             continue;
         };
         let group_condition = group
@@ -596,6 +641,18 @@ pub fn set_ct_matches_zero(
     ask: impl Fn(Match) -> Option<Floor>,
 ) {
     comp["ctMatchZero"] = ct_match_map(item, crate::ct_fees::Channel::Zero, |m| {
+        ask(m).map(|(gross, offers)| (gross, Some(offers)))
+    });
+}
+
+/// A comp's `ctMatchZeroNormal` map: the same 16 toggle keys over normal
+/// (non-professional) sellers that ship through CardTrader Zero.
+pub fn set_ct_matches_zero_normal(
+    comp: &mut Value,
+    item: &PriceItem,
+    ask: impl Fn(Match) -> Option<Floor>,
+) {
+    comp["ctMatchZeroNormal"] = ct_match_map(item, crate::ct_fees::Channel::Zero, |m| {
         ask(m).map(|(gross, offers)| (gross, Some(offers)))
     });
 }
@@ -921,6 +978,16 @@ pub async fn read_prices_with(
                 });
                 set_ct_matches_zero(&mut comp, item, |m| {
                     pick_ct_zero_by(
+                        &groups,
+                        &item.condition,
+                        &item.language,
+                        item.reverse,
+                        item.first_edition,
+                        m,
+                    )
+                });
+                set_ct_matches_zero_normal(&mut comp, item, |m| {
+                    pick_ct_zero_normal_by(
                         &groups,
                         &item.condition,
                         &item.language,
@@ -1434,6 +1501,32 @@ mod tests {
         assert!(sql.contains("raw_metadata->>'graded', '') <> 'true'"));
         assert!(sql.contains("properties->>'signed', '') <> 'true'"));
         assert!(sql.contains("properties->>'altered', '') <> 'true'"));
+        assert!(sql.contains("zero_normal_min_pkn"));
+        assert!(!pro_floor_all_sql().contains("zero_normal_min_pkn"));
+    }
+
+    #[test]
+    fn zero_pro_and_zero_normal_floors_stay_separate() {
+        let groups = vec![
+            json!({
+                "condition": "NM", "language": "IT", "reverse": false, "firstEdition": false,
+                "minPkn": 436.0, "offers": 3,
+                "zeroMinPkn": 436.0, "zeroOffers": 2,
+                "zeroNormalMinPkn": 378.0, "zeroNormalOffers": 3
+            }),
+            json!({
+                "condition": "SP", "language": "IT", "reverse": false, "firstEdition": false,
+                "minPkn": null, "offers": 0,
+                "zeroMinPkn": null, "zeroOffers": 0,
+                "zeroNormalMinPkn": 120.0, "zeroNormalOffers": 1
+            }),
+        ];
+        assert_eq!(pick_ct_floor_by(&groups, "NM", "IT", false, false, Match::EXACT), Some((436.0, 3)));
+        assert_eq!(pick_ct_zero_by(&groups, "NM", "IT", false, false, Match::EXACT), Some((436.0, 2)));
+        assert_eq!(pick_ct_zero_normal_by(&groups, "NM", "IT", false, false, Match::EXACT), Some((378.0, 3)));
+        assert_eq!(pick_ct_floor_by(&groups, "SP", "IT", false, false, Match::EXACT), None);
+        assert_eq!(pick_ct_zero_by(&groups, "SP", "IT", false, false, Match::EXACT), None);
+        assert_eq!(pick_ct_zero_normal_by(&groups, "SP", "IT", false, false, Match::EXACT), Some((120.0, 1)));
     }
 
     #[test]

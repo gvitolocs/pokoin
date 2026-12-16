@@ -41,3 +41,19 @@ test('a zero-only strategy prices from the Zero offers and nothing else', () => 
   assert.equal(strategyComp(COMP, { ...zero, match: { ...MATCH_ANY } }), null, 'no Zero offer in that copy');
   assert.equal(strategyComp(COMP, { ...zero, zeroOnly: false }), 220, 'without the setting the offers answer');
 });
+
+test('Zero pro and Zero normal select their own Zero map independently', () => {
+  const both = {
+    ...COMP,
+    ctMatchZeroNormal: { CLFE: { grossPkn: 300, pkn: 274, offers: 3 } },
+  };
+  const zeroPro = { source: 'cardtrader', basis: 'offers', zeroOnly: true, zeroSeller: 'pro', action: 'match', match: { ...MATCH_EXACT } };
+  const zeroNormal = { source: 'cardtrader', basis: 'offers', zeroOnly: true, zeroSeller: 'normal', action: 'match', match: { ...MATCH_EXACT } };
+  assert.equal(normalizeStrategy(zeroPro).zeroSeller, 'pro');
+  assert.equal(normalizeStrategy(zeroNormal).zeroSeller, 'normal');
+  assert.equal(normalizeStrategy({ ...zeroNormal, zeroOnly: false }).zeroSeller, 'pro');
+  assert.equal(strategyComp(both, zeroPro), 340);
+  assert.equal(strategyComp(both, zeroNormal), 274);
+  assert.equal(strategyComp(both, { ...zeroNormal, feeExclusive: false }), 300);
+  assert.equal(strategyComp(COMP, zeroNormal), null, 'never falls back to pro Zero');
+});

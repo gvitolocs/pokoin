@@ -69,7 +69,7 @@ export function rowStrategyKey(row, defaults, pricingData) {
     rule.id,
     rule.source,
     rule.basis,
-    rule.zeroOnly ? 'zero' : 'any',
+    rule.zeroOnly ? `zero:${rule.zeroSeller}` : 'any',
     matchKey(rule.match),
     rule.feeExclusive ? 'net' : 'gross',
     rule.action,
@@ -108,7 +108,11 @@ function sourceStatusKey(rule) {
  * `pricing::no_number_reason`): the market, not the setting behind it.
  */
 export function strategyMissReason(comp, strategy) {
-  if (strategyZeroOnly(strategy)) return 'no Zero offer for this card';
+  if (strategyZeroOnly(strategy)) {
+    return normalizeStrategy(strategy).zeroSeller === 'normal'
+      ? 'no normal Zero offer for this card'
+      : 'no Zero offer for this card';
+  }
   const market = priceMarketName(normalizeStrategy(strategy).source);
   if (!market) return '';
   const status = comp?.sourceStatus?.[sourceStatusKey(normalizeStrategy(strategy))];
@@ -137,7 +141,8 @@ export function strategyMarketRef(strategy) {
     market,
     source: rule.source,
     zeroOnly: rule.zeroOnly,
-    label: rule.zeroOnly ? `${market} Zero` : market,
+    zeroSeller: rule.zeroOnly ? rule.zeroSeller : null,
+    label: rule.zeroOnly ? `${market} Zero · ${rule.zeroSeller}` : market,
   };
 }
 

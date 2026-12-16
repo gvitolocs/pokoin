@@ -333,17 +333,48 @@ export default function StrategyEditor(props) {
           </For>
         </div>
         <Show when={editor.draft().source === 'cardtrader' && editor.draft().basis === 'offers'}>
-          <label class="ps-field ps-check">
-            <input
-              type="checkbox"
-              checked={editor.draft().zeroOnly === true}
-              onChange={(event) => editor.edit({ zeroOnly: event.target.checked })}
-            />
-            <span>Only CardTrader Zero sellers</span>
-          </label>
-          <p class="pricer-hint">
-            Ignores offers from sellers who do not ship through CardTrader Zero. No Zero offer means no price.
-          </p>
+          <div class="pricer-basis-group">
+            <p class="pricer-basis-group-label">CardTrader sellers</p>
+            <div class="pricer-bases" role="radiogroup" aria-label="CardTrader seller tier">
+              <label class={['pricer-basis', { on: editor.draft().zeroOnly !== true }]}>
+                <input
+                  type="radio"
+                  name="pricer-ct-seller"
+                  value="all-pro"
+                  checked={editor.draft().zeroOnly !== true}
+                  onChange={() => editor.edit({ zeroOnly: false, zeroSeller: 'pro' })}
+                />
+                <span><strong>All pro sellers</strong><small>Direct + Zero pro offers</small></span>
+              </label>
+              <label class={['pricer-basis', { on: editor.draft().zeroOnly === true && editor.draft().zeroSeller !== 'normal' }]}>
+                <input
+                  type="radio"
+                  name="pricer-ct-seller"
+                  value="zero-pro"
+                  checked={editor.draft().zeroOnly === true && editor.draft().zeroSeller !== 'normal'}
+                  onChange={() => editor.edit({ zeroOnly: true, zeroSeller: 'pro' })}
+                />
+                <span><strong>Zero · pro</strong><small>Professional CardTrader Zero sellers</small></span>
+              </label>
+              <label class={['pricer-basis', { on: editor.draft().zeroOnly === true && editor.draft().zeroSeller === 'normal' }]}>
+                <input
+                  type="radio"
+                  name="pricer-ct-seller"
+                  value="zero-normal"
+                  checked={editor.draft().zeroOnly === true && editor.draft().zeroSeller === 'normal'}
+                  onChange={() => editor.edit({ zeroOnly: true, zeroSeller: 'normal' })}
+                />
+                <span><strong>Zero · normal</strong><small>Private/normal CardTrader Zero sellers</small></span>
+              </label>
+            </div>
+            <p class="pricer-hint">
+              {editor.draft().zeroOnly === true
+                ? (editor.draft().zeroSeller === 'normal'
+                  ? 'Prices only from normal (non-pro) sellers who ship through CardTrader Zero. No normal Zero offer means no price.'
+                  : 'Prices only from professional sellers who ship through CardTrader Zero. No pro Zero offer means no price.')
+                : 'Uses the cheapest professional CardTrader seller, direct or Zero.'}
+            </p>
+          </div>
         </Show>
         <Show when={editor.basisHint()}>
           <p class="pricer-hint">{editor.basisHint()}</p>

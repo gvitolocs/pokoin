@@ -3656,6 +3656,7 @@
 .inv-pricer {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   margin-left: auto;
 }
@@ -3704,6 +3705,7 @@
   font-size: 11px;
   font-weight: 500;
   color: var(--muted);
+  white-space: nowrap;
 }
 
 @media (max-width: 860px) {
@@ -6484,11 +6486,18 @@ button.sell-quote b {
   border-color: #f5b942;
   color: #141008;
 }
-.inv-chip.inv-src.is-src-cardtrader.on {
+.inv-chip.inv-src.is-src-cardtrader.on,
+.inv-chip.inv-src.is-src-cardtraderzeropro.on {
   background: var(--ct-blue, #5bbad5);
   border-color: var(--ct-blue, #5bbad5);
   color: #0b1c26;
 }
+.inv-chip.inv-src.is-src-cardtraderzeronormal.on {
+  background: #33a3a8;
+  border-color: #5fd0c4;
+  color: #07191a;
+}
+.inv-chip.inv-src.is-src-cardmarket.on,
 .inv-chip.inv-src.is-src-cardmarketpro.on,
 .inv-chip.inv-src.is-src-cardmarketprivate.on {
   background: var(--cm-blue, #1a4f9c);
