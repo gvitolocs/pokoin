@@ -239,7 +239,9 @@ async function coverage(pool, options = {}) {
   const sinceDay = new Date(today.getTime() - windowDays * DAY_MS).toISOString().slice(0, 10);
   const probed = await pool.query(
     "select to_regclass('public.cardtrader_sold_daily') is not null as has_sales, "
-    + "to_regclass('public.pokoin_pokemon_expansions') is not null as has_expansions");
+    + "(select count(*) = 2 from information_schema.columns "
+    + " where table_schema = 'public' and table_name = 'pokoin_pokemon_expansions' "
+    + "   and column_name in ('expansion_id', 'nationality')) as has_expansions");
   const probedRow = probed.rows && probed.rows[0];
   const hasSales = Boolean(probedRow && probedRow.has_sales);
   const hasExpansions = Boolean(probedRow && probedRow.has_expansions);
