@@ -929,34 +929,50 @@ export default function SearchBox(props) {
           <GameSelect />
           <LangToggle />
         </div>
-        <input
-          id={inputId}
-          type="search"
-          role="combobox"
-          ref={(node) => node.addEventListener('suggest-fill', (event) => fillWhole(String(event.detail || '')))}
-          value={query()}
-          onInput={(event) => {
-            onIntent();
-            const value = event.currentTarget.value;
-            setQuery(value);
-            setOpen(true);
-            commitTerm(value);
-          }}
-          onPointerDown={onIntent}
-          onFocus={() => {
-            setOpen(true);
-            onIntent();
-          }}
-          onKeyDown={onKeyDown}
-          placeholder={props.placeholder || (props.extensionDesk ? 'Search cards' : 'Search cards, sets, products...')}
-          autocomplete="off"
-          maxLength={SEARCH_MAX_CHARS}
-          aria-expanded={ariaBool(suggestVisible())}
-          aria-controls="market-suggest"
-          aria-activedescendant={activeOption()?.optionId}
-          aria-autocomplete="list"
-          aria-busy={ariaBool(suggestVisible() && suggestPending())}
-        />
+        <span class="search-input-wrap">
+          <input
+            id={inputId}
+            type="search"
+            role="combobox"
+            ref={(node) => node.addEventListener('suggest-fill', (event) => fillWhole(String(event.detail || '')))}
+            value={query()}
+            onInput={(event) => {
+              onIntent();
+              const value = event.currentTarget.value;
+              setQuery(value);
+              setOpen(true);
+              commitTerm(value);
+            }}
+            onPointerDown={onIntent}
+            onFocus={() => {
+              setOpen(true);
+              onIntent();
+            }}
+            onKeyDown={onKeyDown}
+            placeholder={props.placeholder || (props.extensionDesk ? 'Search cards' : 'Search cards, sets, products...')}
+            autocomplete="off"
+            maxLength={SEARCH_MAX_CHARS}
+            aria-expanded={ariaBool(suggestVisible())}
+            aria-controls="market-suggest"
+            aria-activedescendant={activeOption()?.optionId}
+            aria-autocomplete="list"
+            aria-busy={ariaBool(suggestVisible() && suggestPending())}
+          />
+          <span class="search-kbd-hint" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="5" width="20" height="14" rx="2.5" />
+              <rect x="5.5" y="8.5" width="1.5" height="1.5" rx="0.4" fill="currentColor" stroke="none" />
+              <rect x="9" y="8.5" width="1.5" height="1.5" rx="0.4" fill="currentColor" stroke="none" />
+              <rect x="13.5" y="8.5" width="1.5" height="1.5" rx="0.4" fill="currentColor" stroke="none" />
+              <rect x="17" y="8.5" width="1.5" height="1.5" rx="0.4" fill="currentColor" stroke="none" />
+              <rect x="5.5" y="12" width="1.5" height="1.5" rx="0.4" fill="currentColor" stroke="none" />
+              <rect x="9" y="12" width="1.5" height="1.5" rx="0.4" fill="currentColor" stroke="none" />
+              <rect x="13.5" y="12" width="1.5" height="1.5" rx="0.4" fill="currentColor" stroke="none" />
+              <rect x="17" y="12" width="1.5" height="1.5" rx="0.4" fill="currentColor" stroke="none" />
+              <path d="M8 15.8h8" />
+            </svg>
+          </span>
+        </span>
         <Show when={pokemon()}><PrintLangToggle /></Show>
         <button class={props.hero ? 'search-go' : 'sr-only'} type="submit">Search</button>
       </div>
