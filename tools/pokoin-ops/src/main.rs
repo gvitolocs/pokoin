@@ -9,6 +9,7 @@ mod faults;
 mod hc;
 mod health;
 mod mail;
+mod mail_html;
 mod mailcheck;
 mod nezopt;
 mod notify;
