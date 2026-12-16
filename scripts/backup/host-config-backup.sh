@@ -149,7 +149,7 @@ collect_local_nezopt() {
 
 collect_remote_pi() {
   local target="$1"
-  ssh -n -o BatchMode=yes -o ConnectTimeout=15 "$target" 'bash -s' <<'REMOTE' | tar -C "$STAGE" -xf -
+  ssh -o BatchMode=yes -o ConnectTimeout=15 "$target" 'bash -s' <<'REMOTE' | tar -C "$STAGE" -xf -
 set -euo pipefail
 umask 077
 tmp="$(mktemp -d -t pokoin-pi-cfg.XXXXXX)"
