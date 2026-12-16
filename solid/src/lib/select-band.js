@@ -27,6 +27,7 @@ export const bandState = {
   listingAnchor: '',
   catalog: new Map(),
   shop: { offers: [], deskCard: null },
+  customTarget: null,
 };
 const gridCards = new Map();
 /** Ref-counted self-registered tiles so any CardTile inside CardSelectGrid is always in the catalog. */
@@ -130,6 +131,17 @@ export function registerShop({ offers = [], deskCard = null } = {}) {
 export function unregisterShop() {
   bandState.shop = { offers: [], deskCard: null };
   rebuildCatalog();
+}
+
+/**
+ * Register a page-local marquee target (e.g. MyPokoin InventoryBoard or Scan Desk)
+ * so rubber-band dragging updates that desk's own selection Set directly.
+ */
+export function registerBandTarget(target) {
+  bandState.customTarget = target || null;
+  return () => {
+    if (bandState.customTarget === target) bandState.customTarget = null;
+  };
 }
 
 export const bandEngine = lazyModule(() => import('./select-band-gestures.js'));

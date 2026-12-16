@@ -1,4 +1,4 @@
-import { createMemo, createSignal, flush, For, onSettled, Show, untrack } from 'solid-js';
+import { createEffect, createMemo, createSignal, flush, For, onSettled, Show, untrack } from 'solid-js';
 import { useLocation, useSearchParams } from '@solidjs/router';
 import {
   applyPricing,
@@ -68,6 +68,7 @@ import InventoryTargets from '../components/desk/InventoryTargets.jsx';
 import GridZoomControl from '../components/GridZoomControl.jsx';
 import { accountProfile, accountSilver } from '../stores/account.js';
 import { authUser, getBearer, signedIn } from '../stores/auth.js';
+import { registerBandTarget } from '../lib/select-band.js';
 import { sellerCurrency } from '../stores/buyer.js';
 import { AutoFocusButton, DefaultsBar, HelpOverlay, PerfPanel, QrBlock } from './scan-desk/bars.jsx';
 import { BulkEditBar } from './scan-desk/bulk-bar.jsx';
@@ -1369,14 +1370,46 @@ function ScanDeskDesk(props) {
     return row ? [row.id] : [];
   };
 
-  function togglePicked(id) {
+  let pickAnchor = '';
+  function togglePicked(id, opts = {}) {
+    const key = String(id || '');
+    if (!key) return;
+    if (opts?.shift && pickAnchor) {
+      const ids = list().map((row) => String(row.id));
+      const from = ids.indexOf(pickAnchor);
+      const to = ids.indexOf(key);
+      if (from >= 0 && to >= 0) {
+        const [lo, hi] = from < to ? [from, to] : [to, from];
+        setPicked((current) => {
+          const next = new Set(current);
+          for (let idx = lo; idx <= hi; idx += 1) next.add(ids[idx]);
+          return next;
+        });
+        pickAnchor = key;
+        return;
+      }
+    }
     setPicked((current) => {
       const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
       return next;
     });
+    pickAnchor = key;
   }
+
+  createEffect(
+    () => !closed(),
+    (open) => {
+      if (!open) return undefined;
+      return registerBandTarget({
+        selector: '.scan-tile[data-row], .scan-row[data-row]',
+        attr: 'data-row',
+        getSelected: () => picked(),
+        setSelected: (next) => setPicked(next),
+      });
+    },
+  );
 
   /** The pricer pop-up's marked tile: the rows' shared own choice, else none marked. */
   const pricingCurrent = createMemo(() => {
@@ -2627,7 +2660,7 @@ function ScanDeskDesk(props) {
             reasonOf={(row) => pricingReasons()[row.id] || ''}
             api={(api) => { gridApi = api; }}
             setHost={setQueueEl}
-            onTogglePick={(id) => togglePicked(id)}
+            onTogglePick={(id, opts) => togglePicked(id, opts)}
             onFocusRow={rowFocus}
             onPatch={(id, changes) => patchRows([id], changes)}
             onPick={(id, cardId) => {
@@ -2708,7 +2741,7 @@ function ScanDeskDesk(props) {
                 problem={problems()[row().id] || rowProblem(row(), { intent: submitIntent(), priced: rowPriced })}
                 priceOnLoad={rowPriced(row())}
                 picked={picked().has(row().id)}
-                onTogglePick={!closed() ? () => togglePicked(row().id) : undefined}
+                onTogglePick={!closed() ? (opts) => togglePicked(row().id, opts) : undefined}
                 pricingChip={submitIntent() === 'list' ? rowPricingChip(row(), defaults(), pricingData(), pricingCtx()) : null}
                 marketRef={accountSilver() && submitIntent() === 'list' ? marketRefForRow(row(), defaults(), pricingData()) : null}
                 priceReason={pricingReasons()[row().id] || ''}
