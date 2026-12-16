@@ -825,35 +825,39 @@ export default function CompetitiveDecklistSell() {
                     <thead>
                       <tr>
                         <th class="col-pick" />
-                        <th>Card &amp; Expansion</th>
-                        <th>Qty</th>
-                        <th>Cond</th>
-                        <th>Lang</th>
-                        <th>Finish</th>
-                        <th>Unit ({cur()})</th>
-                        <th>Total</th>
-                        <th />
+                        <th class="col-card">Card</th>
+                        <th class="col-qty">Qty</th>
+                        <th class="col-cond">Cond</th>
+                        <th class="col-lang">Lang</th>
+                        <th class="col-fin">Finish</th>
+                        <th class="col-unit">{cur()}</th>
+                        <th class="col-tot">Total</th>
+                        <th class="col-act" />
                       </tr>
                     </thead>
                     <tbody>
                       <For each={activeRows()}>
                         {(row) => {
                           const isListed = () => row.status === 'listed';
+                          const isPicked = () => picked().has(row.key);
                           return (
-                            <tr class={{ 'is-listed': isListed(), 'is-invalid': !isListed() && row.pricePkn <= 0 }}>
+                            <tr class={{ 'is-picked': isPicked(), 'is-listed': isListed(), 'is-invalid': !isListed() && row.pricePkn <= 0 }}>
                               <td class="col-pick">
                                 <input
                                   type="checkbox"
                                   disabled={isListed()}
-                                  checked={picked().has(row.key)}
+                                  checked={isPicked()}
                                   onChange={() => togglePick(row.key)}
+                                  aria-label={`Select ${row.name}`}
                                 />
                               </td>
-                              <td>
+                              <td class="col-card">
                                 <div class="deck-sell-tbl-card">
-                                  <CardArt src={cardImageSrc(row)} alt={row.name} />
+                                  <span class="deck-sell-tbl-thumb">
+                                    <CardArt src={cardImageSrc(row)} alt={row.name} />
+                                  </span>
                                   <div class="deck-sell-tbl-ident">
-                                    <strong>{row.name}</strong>
+                                    <strong title={row.name}>{row.name}</strong>
                                     <SellExpansionPick
                                       row={row}
                                       disabled={isListed()}
@@ -862,20 +866,35 @@ export default function CompetitiveDecklistSell() {
                                   </div>
                                 </div>
                               </td>
-                              <td>
-                                <input
-                                  class="deck-sell-tbl-qty"
-                                  type="number"
-                                  min="1"
-                                  max="99"
-                                  disabled={isListed()}
-                                  value={row.qty}
-                                  onInput={(e) => updateRow(row.key, {
-                                    qty: Math.max(1, Math.min(99, Math.trunc(Number(e.currentTarget.value) || 1))),
-                                  })}
-                                />
+                              <td class="col-qty">
+                                <div class="deck-sell-stepper deck-sell-tbl-stepper">
+                                  <button
+                                    type="button"
+                                    disabled={isListed() || row.qty <= 1}
+                                    onClick={() => updateRow(row.key, { qty: Math.max(1, row.qty - 1) })}
+                                  >
+                                    −
+                                  </button>
+                                  <input
+                                    type="number"
+                                    min="1"
+                                    max="99"
+                                    disabled={isListed()}
+                                    value={row.qty}
+                                    onInput={(e) => updateRow(row.key, {
+                                      qty: Math.max(1, Math.min(99, Math.trunc(Number(e.currentTarget.value) || 1))),
+                                    })}
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={isListed() || row.qty >= 99}
+                                    onClick={() => updateRow(row.key, { qty: Math.min(99, row.qty + 1) })}
+                                  >
+                                    +
+                                  </button>
+                                </div>
                               </td>
-                              <td>
+                              <td class="col-cond">
                                 <SellConditionPick
                                   compact
                                   disabled={isListed()}
@@ -883,7 +902,7 @@ export default function CompetitiveDecklistSell() {
                                   onChange={(val) => updateRow(row.key, { condition: val })}
                                 />
                               </td>
-                              <td>
+                              <td class="col-lang">
                                 <SellLangPick
                                   compact
                                   disabled={isListed()}
@@ -891,7 +910,7 @@ export default function CompetitiveDecklistSell() {
                                   onChange={(val) => updateRow(row.key, { language: val })}
                                 />
                               </td>
-                              <td>
+                              <td class="col-fin">
                                 <SellFinishPick
                                   compact
                                   disabled={isListed()}
@@ -899,12 +918,13 @@ export default function CompetitiveDecklistSell() {
                                   onChange={(val) => updateRow(row.key, { foilState: val })}
                                 />
                               </td>
-                              <td>
+                              <td class="col-unit">
                                 <input
                                   class="deck-sell-tbl-price"
                                   type="text"
                                   inputmode="decimal"
                                   disabled={isListed()}
+                                  title={row.liveLowPkn > 0 ? `Pokoin low: ${formatSellerPrice(row.liveLowPkn, cur())}` : undefined}
                                   value={pknToInputValue(row.pricePkn, cur())}
                                   onChange={(e) => updateRow(row.key, {
                                     pricePkn: inputValueToPkn(e.currentTarget.value, cur()),
@@ -912,17 +932,18 @@ export default function CompetitiveDecklistSell() {
                                   })}
                                 />
                               </td>
-                              <td class="deck-sell-tbl-total">
+                              <td class="col-tot deck-sell-tbl-total">
                                 {row.pricePkn > 0 ? formatSellerPrice(row.qty * row.pricePkn, cur()) : '—'}
                               </td>
-                              <td>
+                              <td class="col-act">
                                 <Show
                                   when={!isListed()}
-                                  fallback={<span class="deck-sell-status is-ok">Listed ✓</span>}
+                                  fallback={<span class="deck-sell-status is-ok">✓</span>}
                                 >
                                   <button
                                     type="button"
                                     class="deck-sell-remove"
+                                    title="Remove from batch"
                                     onClick={() => updateRow(row.key, { included: false })}
                                   >
                                     ×
@@ -974,7 +995,9 @@ export default function CompetitiveDecklistSell() {
                         <div class="deck-sell-unmatched-item">
                           <div class="deck-sell-unmatched-row">
                             <div class="deck-sell-tbl-card">
-                              <CardArt src={cardImageSrc(row)} alt={row.name} />
+                              <span class="deck-sell-tbl-thumb">
+                                <CardArt src={cardImageSrc(row)} alt={row.name} />
+                              </span>
                               <div>
                                 <strong>{row.qty}× {row.name}</strong>
                                 <span class="muted">{[row.set, row.num].filter(Boolean).join(' ')}</span>
