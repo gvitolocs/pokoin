@@ -59,6 +59,7 @@ function rowChoiceKey(row, defaults) {
 export function rowStrategyKey(row, defaults, pricingData) {
   const key = rowChoiceKey(row, defaults);
   if (!key) return '';
+  const rowGame = String(row?.game || defaults?.game || '').trim();
   const strategy = resolveRowStrategy(row, defaults, pricingData);
   // A choice whose strategy or group is gone has no rule to read: the key still
   // says what the row picked, so switching away from it is seen as a change.
@@ -66,6 +67,7 @@ export function rowStrategyKey(row, defaults, pricingData) {
   const rule = normalizeStrategy(strategy);
   return [
     key,
+    ...(rowGame ? [`game:${rowGame}`] : []),
     rule.id,
     rule.source,
     rule.basis,

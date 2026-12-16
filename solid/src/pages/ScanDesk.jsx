@@ -128,6 +128,8 @@ import { usePageTitle } from './tools/board.jsx';
 
 /** Cards one market read takes: the server's own cap (`price_check::MAX_ITEMS`). */
 const PRICE_CHECK_LIMIT = 100;
+/** Backoff delays (ms) when a live strategy price check or bulk save fails transiently. */
+const STRATEGY_RETRY_DELAYS = [2000, 4000, 8000, 16000];
 
 /**
  * Scan Connect desk: the phone pairs with a
@@ -207,11 +209,13 @@ function ScanDeskDesk(props) {
   /** One line after submit: what batch pricing did, or that it failed. */
   const [pricingNote, setPricingNote] = createSignal({ text: '', failed: false });
   /** Per row: why the pricing the row named left it without a price (`{ [rowId]: text }`). */
-  const [pricingReasons, setPricingReasons] = createSignal({});
+  const [pricingReasons, setPricingReasons] = createSignal(fixture?.pricingReasons ?? {});
   const [now, setNow] = createSignal(Date.now());
   const [images, setImages] = createSignal({});
   // Bumped to re-run the price suggestion effect for a row whose price field was emptied.
   const [priceRetry, setPriceRetry] = createSignal(0);
+  // Bumped after a backoff when a live strategy price check fails transiently.
+  const [strategyRetry, setStrategyRetry] = createSignal(0);
   /** PowerTools single-card draft: printing picked, Qty focused, hotkeys edit, Enter creates. */
   const [draft, setDraft] = createSignal(null);
   const [boxStockRows, setBoxStockRows] = createSignal([]);
@@ -248,6 +252,9 @@ function ScanDeskDesk(props) {
   let strategyWritten = new Map();
   // rowId → the `${shape}~${rule}` keys its strategy runs are working on or done with.
   let strategyAsked = new Map();
+  let strategyRetryTimer = null;
+  let strategyRetryAttempt = 0;
+  let lastStrategyIntent = '';
   /** Everything the claim helpers in `scan-desk/price-requests.js` read. */
   const priceBooks = () => ({
     pricesAsked,
@@ -348,6 +355,7 @@ function ScanDeskDesk(props) {
     return () => {
       clearInterval(timer);
       clearTimeout(priceRetryTimer);
+      clearTimeout(strategyRetryTimer);
     };
   });
 
@@ -536,11 +544,15 @@ function ScanDeskDesk(props) {
   const closed = () => Boolean(batch() && batch().status !== 'open');
   const stockUid = uid;
 
-  // Push Game picker (dashboard localStorage override) into batch defaults once a batch exists.
+  // Push Game picker (dashboard localStorage override) into batch defaults for a fresh/empty
+  // batch. Never silently overwrite an existing non-empty batch's game just because another tab
+  // visited a different TCG.
   watch(() => [batch()?.id, closed()], ([batchId, isClosed]) => {
     if (!batchId || isClosed) return;
     const id = gameIdFromHost();
-    if ((defaults().game || 'pokemon') === id) return;
+    const existing = String(defaults().game || '').trim();
+    const hasRows = Number(batch()?.rows) > 0 || activeRows().length > 0;
+    if (existing && (existing === id || hasRows)) return;
     setDefaults({ game: id });
   });
   const focusIndex = createMemo(() => list().findIndex((row) => row.id === focusId()));
@@ -1437,7 +1449,23 @@ function ScanDeskDesk(props) {
     const ids = pricingFor() || [];
     setPricingFor(null);
     setPicked(new Set());
-    if (ids.length) patchRows(ids, { pricing: rowPricingPatch(choice) }, { label: 'Pricing' });
+    if (!ids.length) return;
+    const patch = { pricing: rowPricingPatch(choice) };
+    if (ids.length === 1) {
+      patchRows(ids, patch, { label: 'Pricing' });
+      return;
+    }
+    const live = untrack(displayRows);
+    const committed = untrack(rows);
+    const edits = [];
+    const undo = [];
+    for (const id of ids) {
+      const row = live[id] || committed[id];
+      if (!row || row.status !== 'active') continue;
+      edits.push({ itemId: row.id, patch });
+      undo.push({ itemId: row.id, patch: { pricing: row.pricing ?? null } });
+    }
+    if (edits.length) void applyBulkEdits({ edits, undo });
   }
 
   /** "New strategy…" in the pop-up: the strategy exists, the Pricing choices list it. */
@@ -1970,13 +1998,28 @@ function ScanDeskDesk(props) {
    * never written, overwritten or cleared here.
    */
   watch(
-    () => [strategyIntent(), pricingChoiceValue(defaults()), pricingData(), closed(), submitIntent(), batch()?.id],
-    ([, , , isClosed, intent]) => {
+    () => [strategyIntent(), pricingChoiceValue(defaults()), defaults().game, pricingData(), closed(), submitIntent(), batch()?.id, strategyRetry()],
+    ([intentKey, , , , isClosed, intent]) => {
       if (props.preview || isClosed || intent === 'collection') return undefined;
+      if (intentKey !== lastStrategyIntent) {
+        lastStrategyIntent = intentKey;
+        strategyRetryAttempt = 0;
+      }
       void priceStrategyRows();
       return undefined;
     },
   );
+
+  function scheduleStrategyRetry() {
+    if (strategyRetryTimer) return;
+    if (strategyRetryAttempt >= STRATEGY_RETRY_DELAYS.length) return;
+    const delay = STRATEGY_RETRY_DELAYS[strategyRetryAttempt];
+    strategyRetryAttempt += 1;
+    strategyRetryTimer = setTimeout(() => {
+      strategyRetryTimer = null;
+      setStrategyRetry((n) => n + 1);
+    }, delay);
+  }
 
   /** One row's note under its price: why a rule left it without one, or none. */
   function writeStrategyNote(rowId, reason) {
@@ -2073,20 +2116,26 @@ function ScanDeskDesk(props) {
       }
     }
     if (!todo.length) return;
-    // A Zero-only rule reads a comp an ordinary price check does not return, so the
-    // two kinds cannot share a request. Up to 100 cards each, either way.
+    // A Zero-only rule reads a comp an ordinary price check does not return, and
+    // rows from different games query different catalogs, so group by (zeroOnly, game).
     const groups = new Map();
+    const defaultGame = String(picked.game || gameIdFromHost() || 'pokemon');
     for (const one of todo) {
-      const zero = strategyZeroOnly(one.strategy);
-      groups.set(zero, [...(groups.get(zero) || []), one]);
+      const zeroOnly = strategyZeroOnly(one.strategy);
+      const rowGame = String(one.row.game || defaultGame);
+      const groupKey = `${zeroOnly ? '1' : '0'}:${rowGame}`;
+      const existing = groups.get(groupKey);
+      if (existing) existing.items.push(one);
+      else groups.set(groupKey, { zeroOnly, game: rowGame, items: [one] });
     }
-    for (const [zeroOnly, items] of groups) {
+    let anyFailed = false;
+    for (const { zeroOnly, game: rowGame, items } of groups.values()) {
       for (let at = 0; at < items.length; at += PRICE_CHECK_LIMIT) {
         const chunk = items.slice(at, at + PRICE_CHECK_LIMIT);
         let prices = null;
         try {
           const answer = await fetchPriceCheck(chunk.map((one) => priceCheckItem(one.row)), await token(), {
-            game: picked.game || gameIdFromHost(),
+            game: rowGame,
             zeroOnly,
           });
           prices = answer?.prices || null;
@@ -2094,50 +2143,116 @@ function ScanDeskDesk(props) {
           prices = null;
         }
         if (!prices) {
-          // A read that failed says nothing about these cards: un-claim the chunk,
-          // so the next change of the queue asks for it again.
+          // A read that failed says nothing about these cards: un-claim the chunk
+          // and schedule a backoff retry so rows never stay stranded on "on load".
           for (const one of chunk) strategyAsked.get(one.row.id)?.delete(one.ask);
+          anyFailed = true;
           continue;
         }
-        for (const one of chunk) applyStrategyPrice(one, prices);
+        strategyRetryAttempt = 0;
+        const writes = [];
+        for (const one of chunk) {
+          const write = evaluateStrategyChunkRow(one, prices);
+          if (write) writes.push(write);
+        }
+        if (writes.length) void saveStrategyPriceWrites(writes);
       }
     }
+    if (anyFailed) scheduleStrategyRetry();
   }
 
   /**
    * One row's outcome of a strategy read. The live row is re-read first: a scan, a
    * re-pick or a price typed while the comps were on their way is not overwritten
-   * by what an older question found out.
+   * by what an older question found out. Returns a pending write descriptor when
+   * the server row needs updating, or null when already up to date.
    */
-  function applyStrategyPrice(one, prices) {
+  function evaluateStrategyChunkRow(one, prices) {
     const current = untrack(displayRows)[one.row.id];
     const liveDefaults = untrack(defaults);
     const liveData = untrack(pricingData);
     if (!current || current.status !== 'active' || !current.cardId) {
       strategyWritten.delete(one.row.id);
       strategyAsked.delete(one.row.id);
-      return;
+      return null;
     }
     if (facetSignature(current) !== one.signature || rowStrategyKey(current, liveDefaults, liveData) !== one.key) {
-      // Another rule or printing now owns the row: drop only this stale ask so
+      // Another rule, game or printing now owns the row: drop only this stale ask so
       // a newer run's price and note are never overwritten by a late response.
       strategyAsked.get(one.row.id)?.delete(one.ask);
-      return;
+      return null;
     }
     if (!isStrategyPricedRow(current)) {
       // A price the seller typed owns the row: their number, and no note of ours.
       strategyAsked.get(one.row.id)?.delete(one.ask);
       strategyWritten.delete(one.row.id);
       writeStrategyNote(one.row.id, '');
-      return;
+      return null;
     }
     const res = evaluateStrategyPrice(current, compForPrice(prices, current), one.strategy);
     writeStrategyNote(current.id, res.ok ? '' : res.reason);
     const next = res.ok ? res.pricePkn : null;
     strategyWritten.set(current.id, { signature: one.signature, key: one.key, pkn: next });
-    const unchanged = rowHoldsStrategyPrice(current, next);
-    if (unchanged) return;
-    void patchRows([current.id], { pricePkn: next, priceSuggested: res.ok }, { record: false });
+    if (rowHoldsStrategyPrice(current, next)) return null;
+    return { itemId: current.id, patch: { pricePkn: next, priceSuggested: res.ok }, ask: one.ask };
+  }
+
+  /**
+   * Persist a chunk of live strategy prices in one bulk request instead of
+   * firing up to 100 parallel single-item patches against the batch row lock.
+   * Falls back per-row if one item became stale/removed, and schedules a retry
+   * on transient server/network failures.
+   */
+  async function saveStrategyPriceWrites(writes) {
+    if (!writes.length) return;
+    if (writes.length === 1) {
+      const ok = await patchRows([writes[0].itemId], writes[0].patch, { record: false });
+      if (!ok) {
+        strategyAsked.get(writes[0].itemId)?.delete(writes[0].ask);
+        strategyWritten.delete(writes[0].itemId);
+        scheduleStrategyRetry();
+      }
+      return;
+    }
+    const holdToken = `${Date.now()}-${Math.random()}`;
+    const ids = writes.map((w) => w.itemId);
+    setPending((state) => {
+      const next = { ...state };
+      for (const w of writes) next[w.itemId] = [...(next[w.itemId] || []), { token: holdToken, changes: w.patch }];
+      return next;
+    });
+    let bulkErr = null;
+    try {
+      await bulkEdit(writes.map(({ itemId, patch }) => ({ itemId, patch })));
+    } catch (err) {
+      bulkErr = err;
+    } finally {
+      setPending((state) => {
+        const next = { ...state };
+        for (const id of ids) {
+          next[id] = (next[id] || []).filter((held) => held.token !== holdToken);
+          if (!next[id].length) delete next[id];
+        }
+        return next;
+      });
+    }
+    if (!bulkErr) return;
+    if (bulkErr.status === 400 || bulkErr.status === 409 || bulkErr.code === 'bulk_invalid') {
+      // One row in the chunk may have been removed/submitted while comps loaded:
+      // save the remaining live rows individually so one stale row never blocks the rest.
+      const live = untrack(displayRows);
+      for (const w of writes) {
+        const row = live[w.itemId];
+        if (!row || row.status !== 'active' || !isStrategyPricedRow(row)) continue;
+        await patchRows([w.itemId], w.patch, { record: false });
+      }
+      return;
+    }
+    for (const w of writes) {
+      strategyAsked.get(w.itemId)?.delete(w.ask);
+      strategyWritten.delete(w.itemId);
+    }
+    scheduleStrategyRetry();
   }
 
   /**
@@ -2308,6 +2423,10 @@ function ScanDeskDesk(props) {
     lastSuggested = new Map();
     strategyWritten = new Map();
     strategyAsked = new Map();
+    clearTimeout(strategyRetryTimer);
+    strategyRetryTimer = null;
+    strategyRetryAttempt = 0;
+    lastStrategyIntent = '';
     dispatch({ type: 'reset', items: [] });
     setBatch(null);
     await startSession();

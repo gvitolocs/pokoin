@@ -109,5 +109,6 @@ export function previewScanDesk(now = Date.now()) {
       }],
     }])),
     pricing: { strategies, groups },
+    pricingReasons: { 'preview-scan-5': 'CardTrader has no price for this card' },
   };
 }

@@ -309,10 +309,12 @@ export function DefaultsBar(props) {
         <label class="sd-field sd-game" title="Switch TCG — phone catalog follows this">
           <span>Game</span>
           <select
-            value={gameIdFromHost()}
-            onChange={(e) => {
+            value={d().game || gameIdFromHost()}
+            onChange={async (e) => {
               const next = e.currentTarget.value;
-              if (next === gameIdFromHost()) return;
+              const current = d().game || gameIdFromHost();
+              if (next === current && next === gameIdFromHost()) return;
+              await props.onChange({ game: next });
               setScanGameOverride(next);
               const base = gameBasename();
               const path = window.location.pathname;
