@@ -1,0 +1,323 @@
+import { createSignal, For, Show } from 'solid-js';
+import { fetchExactNameCards, imageSrc } from '@market/api.js';
+import { SET_ICON } from '@market/competitive.js';
+import { cdnFetchUrl } from '@market/image-urls.js';
+import { conditionChipSrc } from '@market/listing-meta.js';
+import { flagSrc } from '@market/locale.js';
+import CardArt from '../CardArt.jsx';
+import ExpansionMark from '../ExpansionMark.jsx';
+import { dismissWhileOpen } from './ListingLangPick.jsx';
+
+export const SELL_CONDITIONS = [
+  { value: 'NM', label: 'Near Mint' },
+  { value: 'SP', label: 'Slightly Played' },
+  { value: 'MP', label: 'Moderately Played' },
+  { value: 'PL', label: 'Played' },
+  { value: 'PO', label: 'Poor' },
+];
+
+export const SELL_LANGUAGES = ['EN', 'IT', 'DE', 'FR', 'ES', 'PT', 'JP', 'KO', 'ZH'];
+
+export const SELL_FINISHES = [
+  { id: 'standard', label: 'Standard', short: 'Std' },
+  { id: 'reverse', label: 'Reverse', short: 'Rev' },
+  { id: 'holo', label: 'Holo', short: 'Holo' },
+];
+
+// Shared per-name printing cache so opening expansion menus on multiple rows is instant.
+const printingCache = new Map();
+
+function loadPrintingsForName(name) {
+  const key = String(name || '').trim().toLowerCase();
+  if (!key) return Promise.resolve([]);
+  if (printingCache.has(key)) return printingCache.get(key);
+  const promise = fetchExactNameCards(name, { limit: 48 })
+    .then((rows) => (Array.isArray(rows) ? rows : []))
+    .catch(() => {
+      printingCache.delete(key);
+      return [];
+    });
+  printingCache.set(key, promise);
+  return promise;
+}
+
+function Caret() {
+  return (
+    <svg class="dsp-caret" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true">
+      <path fill="currentColor" d="M2.2 4.2 6 8l3.8-3.8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" fill-opacity="0" />
+    </svg>
+  );
+}
+
+/** Color-coded condition chip dropdown (NM / SP / MP / PL / PO). */
+export function SellConditionPick(props) {
+  const [open, setOpen] = createSignal(false);
+  let root;
+  dismissWhileOpen(open, setOpen, () => root);
+  const current = () => SELL_CONDITIONS.find((c) => c.value === props.value) || SELL_CONDITIONS[0];
+
+  return (
+    <div class={['dsp-pick', 'dsp-cond', { 'is-open': open(), 'is-compact': Boolean(props.compact) }]} ref={(el) => { root = el; }}>
+      <button
+        type="button"
+        class="dsp-btn"
+        disabled={props.disabled}
+        aria-haspopup="listbox"
+        aria-expanded={open() ? 'true' : 'false'}
+        aria-label={`Condition ${current().label}`}
+        onClick={() => !props.disabled && setOpen((v) => !v)}
+      >
+        <img class="dsp-cond-chip" src={conditionChipSrc(current().value)} alt={current().value} width="34" height="22" draggable="false" />
+        <Show when={!props.compact}>
+          <span class="dsp-cond-name">{current().label}</span>
+        </Show>
+        <Caret />
+      </button>
+      <Show when={open()}>
+        <ul class="dsp-menu dsp-menu-cond" role="listbox" aria-label="Condition">
+          <For each={SELL_CONDITIONS}>
+            {(item) => (
+              <li>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={item.value === props.value ? 'true' : 'false'}
+                  onClick={() => {
+                    setOpen(false);
+                    props.onChange?.(item.value);
+                  }}
+                >
+                  <img class="dsp-cond-chip" src={conditionChipSrc(item.value)} alt={item.value} width="34" height="22" draggable="false" />
+                  <span class="dsp-opt-label">{item.label}</span>
+                  <Show when={item.value === props.value}><em class="dsp-check" aria-hidden="true">✓</em></Show>
+                </button>
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
+    </div>
+  );
+}
+
+/** Flag + language code dropdown. */
+export function SellLangPick(props) {
+  const [open, setOpen] = createSignal(false);
+  let root;
+  dismissWhileOpen(open, setOpen, () => root);
+
+  return (
+    <div class={['dsp-pick', 'dsp-lang', { 'is-open': open(), 'is-compact': Boolean(props.compact) }]} ref={(el) => { root = el; }}>
+      <button
+        type="button"
+        class="dsp-btn"
+        disabled={props.disabled}
+        aria-haspopup="listbox"
+        aria-expanded={open() ? 'true' : 'false'}
+        aria-label={`Language ${props.value}`}
+        onClick={() => !props.disabled && setOpen((v) => !v)}
+      >
+        <img class="dsp-flag" src={flagSrc(props.value)} alt="" width="16" height="16" draggable="false" />
+        <span class="dsp-lang-code">{props.value}</span>
+        <Caret />
+      </button>
+      <Show when={open()}>
+        <ul class="dsp-menu dsp-menu-lang" role="listbox" aria-label="Language">
+          <For each={SELL_LANGUAGES}>
+            {(code) => (
+              <li>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={code === props.value ? 'true' : 'false'}
+                  onClick={() => {
+                    setOpen(false);
+                    props.onChange?.(code);
+                  }}
+                >
+                  <img class="dsp-flag" src={flagSrc(code)} alt="" width="16" height="16" draggable="false" />
+                  <span class="dsp-opt-label">{code}</span>
+                  <Show when={code === props.value}><em class="dsp-check" aria-hidden="true">✓</em></Show>
+                </button>
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
+    </div>
+  );
+}
+
+/** Dark-themed finish picker (Standard / Reverse / Holo). */
+export function SellFinishPick(props) {
+  const [open, setOpen] = createSignal(false);
+  let root;
+  dismissWhileOpen(open, setOpen, () => root);
+  const current = () => SELL_FINISHES.find((f) => f.id === props.value) || SELL_FINISHES[0];
+
+  return (
+    <div class={['dsp-pick', 'dsp-finish', { 'is-open': open(), 'is-compact': Boolean(props.compact) }]} ref={(el) => { root = el; }}>
+      <button
+        type="button"
+        class={['dsp-btn', { 'is-special': current().id !== 'standard' }]}
+        disabled={props.disabled}
+        aria-haspopup="listbox"
+        aria-expanded={open() ? 'true' : 'false'}
+        aria-label={`Finish ${current().label}`}
+        onClick={() => !props.disabled && setOpen((v) => !v)}
+      >
+        <span class="dsp-finish-label">
+          {current().id !== 'standard' ? '✦ ' : ''}
+          {props.compact ? current().short : current().label}
+        </span>
+        <Caret />
+      </button>
+      <Show when={open()}>
+        <ul class="dsp-menu dsp-menu-finish" role="listbox" aria-label="Finish">
+          <For each={SELL_FINISHES}>
+            {(item) => (
+              <li>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={item.id === props.value ? 'true' : 'false'}
+                  onClick={() => {
+                    setOpen(false);
+                    props.onChange?.(item.id);
+                  }}
+                >
+                  <span class="dsp-opt-label">{item.id !== 'standard' ? '✦ ' : ''}{item.label}</span>
+                  <Show when={item.id === props.value}><em class="dsp-check" aria-hidden="true">✓</em></Show>
+                </button>
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
+    </div>
+  );
+}
+
+function SetBadgeIcon(props) {
+  const [codeImgFailed, setCodeImgFailed] = createSignal(false);
+  const isShortCode = () => /^[A-Z0-9_-]{2,6}$/i.test(String(props.setCode || '').trim());
+  const codeIconSrc = () => (isShortCode() ? cdnFetchUrl(SET_ICON(props.setCode)) : '');
+
+  return (
+    <Show
+      when={!props.setFullName && codeIconSrc() && !codeImgFailed()}
+      fallback={(
+        <span class="dsp-exp-mark-wrap">
+          <ExpansionMark setName={props.setFullName || props.setCode} number={props.num} cardId={props.cardId} />
+        </span>
+      )}
+    >
+      <img
+        class="dsp-set-ico"
+        src={codeIconSrc()}
+        alt=""
+        width="18"
+        height="14"
+        loading="lazy"
+        onError={() => setCodeImgFailed(true)}
+      />
+    </Show>
+  );
+}
+
+/**
+ * Expansion / Printing dropdown with expansion icon right on the card tile & table row.
+ * Lazily loads all catalog printings of `row.name` on open so the seller can switch expansions in 1 click.
+ */
+export function SellExpansionPick(props) {
+  const [open, setOpen] = createSignal(false);
+  const [loading, setLoading] = createSignal(false);
+  const [options, setOptions] = createSignal([]);
+  const [loadedFor, setLoadedFor] = createSignal('');
+  let root;
+  dismissWhileOpen(open, setOpen, () => root);
+
+  async function toggle() {
+    if (props.disabled) return;
+    const next = !open();
+    setOpen(next);
+    if (!next) return;
+    const name = props.row?.name || '';
+    if (loadedFor() === name && options().length) return;
+    setLoading(true);
+    const list = await loadPrintingsForName(name);
+    setOptions(list);
+    setLoadedFor(name);
+    setLoading(false);
+  }
+
+  const labelText = () => {
+    const setLabel = props.row?.setFullName || props.row?.set || '';
+    const num = props.row?.num || '';
+    return [setLabel, num].filter(Boolean).join(' ') || 'Select expansion';
+  };
+
+  return (
+    <div class={['dsp-pick', 'dsp-exp', { 'is-open': open() }]} ref={(el) => { root = el; }}>
+      <button
+        type="button"
+        class="dsp-btn dsp-exp-btn"
+        disabled={props.disabled}
+        aria-haspopup="listbox"
+        aria-expanded={open() ? 'true' : 'false'}
+        title={`Change expansion for ${props.row?.name || 'card'} (${labelText()})`}
+        onClick={toggle}
+      >
+        <SetBadgeIcon
+          setCode={props.row?.set}
+          setFullName={props.row?.setFullName}
+          num={props.row?.num}
+          cardId={props.row?.cardId}
+        />
+        <span class="dsp-exp-label">{labelText()}</span>
+        <Caret />
+      </button>
+
+      <Show when={open()}>
+        <div class="dsp-menu dsp-menu-exp" role="listbox" aria-label={`Expansions for ${props.row?.name || 'card'}`}>
+          <Show when={!loading()} fallback={<p class="dsp-exp-empty muted">Loading expansions…</p>}>
+            <Show
+              when={options().length > 0}
+              fallback={<p class="dsp-exp-empty muted">No other printings found.</p>}
+            >
+              <For each={options()}>
+                {(cand) => {
+                  const selected = () => String(cand.id) === String(props.row?.cardId || '');
+                  return (
+                    <button
+                      type="button"
+                      role="option"
+                      class={['dsp-exp-opt', { 'is-selected': selected() }]}
+                      aria-selected={selected() ? 'true' : 'false'}
+                      onClick={() => {
+                        setOpen(false);
+                        props.onPickPrinting?.(cand);
+                      }}
+                    >
+                      <span class="dsp-exp-opt-thumb">
+                        <CardArt src={imageSrc(cand, 'grid') || cand.imageUrl || cand.gridImageUrl} alt="" />
+                      </span>
+                      <span class="dsp-exp-mark-wrap">
+                        <ExpansionMark setName={cand.set} number={cand.number} cardId={cand.id} />
+                      </span>
+                      <span class="dsp-exp-opt-text">
+                        <strong>{cand.set || 'Set'}</strong>
+                        <em class="muted">{cand.number || ''}{cand.rarity ? ` · ${cand.rarity}` : ''}</em>
+                      </span>
+                      <Show when={selected()}><em class="dsp-check" aria-hidden="true">✓</em></Show>
+                    </button>
+                  );
+                }}
+              </For>
+            </Show>
+          </Show>
+        </div>
+      </Show>
+    </div>
+  );
+}

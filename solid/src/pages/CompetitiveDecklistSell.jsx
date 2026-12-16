@@ -29,17 +29,19 @@ import { formatSellerPrice } from '@market/seller-currency.js';
 import { recordSellerJob } from '@market/seller-power-tools.js';
 import CardArt from '../components/CardArt.jsx';
 import CompetitiveNav, { CompLoading, Flag, NotInSnapshot, PlaceBadge, useAsync } from '../components/CompetitiveNav.jsx';
+import {
+  SELL_CONDITIONS,
+  SELL_LANGUAGES,
+  SellConditionPick,
+  SellExpansionPick,
+  SellFinishPick,
+  SellLangPick,
+} from '../components/desk/DeckSellPickers.jsx';
 import { accountProfile } from '../stores/account.js';
 import { authUser, getBearer, signedIn } from '../stores/auth.js';
 import { sellerCurrency } from '../stores/buyer.js';
 
-const CONDITIONS = ['NM', 'SP', 'MP', 'PL', 'PO'];
-const LANGUAGES = ['EN', 'IT', 'DE', 'FR', 'ES', 'PT', 'JP', 'KO', 'ZH'];
-const FINISHES = [
-  { id: 'standard', label: 'Standard' },
-  { id: 'reverse', label: 'Reverse' },
-  { id: 'holo', label: 'Holo' },
-];
+const CONDITION_CODES = SELL_CONDITIONS.map((c) => c.value);
 const PRICE_MODES = [
   { id: 'match', label: 'Pokoin lowest' },
   { id: 'undercut5', label: 'Undercut -5%' },
@@ -158,10 +160,14 @@ export default function CompetitiveDecklistSell() {
               return {
                 ...row,
                 cardId: prev.cardId || row.cardId,
+                set: prev.set || row.set,
+                setFullName: prev.setFullName || '',
+                num: prev.num || row.num,
+                scanUrl: prev.scanUrl || row.scanUrl,
                 matched: Boolean(prev.cardId || row.cardId),
                 qty: Math.max(1, Math.min(99, Math.trunc(Number(prev.qty) || row.qty))),
-                condition: CONDITIONS.includes(prev.condition) ? prev.condition : row.condition,
-                language: LANGUAGES.includes(prev.language) ? prev.language : row.language,
+                condition: CONDITION_CODES.includes(prev.condition) ? prev.condition : row.condition,
+                language: SELL_LANGUAGES.includes(prev.language) ? prev.language : row.language,
                 foilState: prev.foilState || row.foilState,
                 location: typeof prev.location === 'string' ? prev.location : row.location,
                 pricePkn: Number(prev.pricePkn) > 0 ? Math.round(Number(prev.pricePkn)) : row.pricePkn,
@@ -292,6 +298,10 @@ export default function CompetitiveDecklistSell() {
         rows: rows().map((r) => ({
           key: r.key,
           cardId: r.cardId,
+          set: r.set,
+          setFullName: r.setFullName || '',
+          num: r.num,
+          scanUrl: r.scanUrl,
           qty: r.qty,
           condition: r.condition,
           language: r.language,
@@ -305,6 +315,31 @@ export default function CompetitiveDecklistSell() {
     } catch (_) {
       // ignore
     }
+  }
+
+  async function applyPrintingPick(row, card) {
+    const cid = String(card?.id || '');
+    if (!cid) return;
+    const scan = imageSrc(card, 'grid') || card.imageUrl || card.gridImageUrl || row.scanUrl;
+    let liveLow = 0;
+    try {
+      const map = await fetchCheapestPricePknMap([cid]);
+      if (map?.[cid] > 0) liveLow = Math.round(map[cid]);
+    } catch (_) {
+      // keep fallback
+    }
+    const nextPrice = computeSellPricePkn({ ...row, liveLowPkn: liveLow }, priceMode());
+    updateRow(row.key, {
+      cardId: cid,
+      matched: true,
+      included: true,
+      scanUrl: scan,
+      liveLowPkn: liveLow,
+      pricePkn: row.priceTouched ? row.pricePkn : (nextPrice || row.pricePkn),
+      set: card.set || row.set,
+      setFullName: card.set || '',
+      num: card.number || row.num,
+    });
   }
 
   async function openCatalogMatch(row) {
@@ -327,27 +362,7 @@ export default function CompetitiveDecklistSell() {
   }
 
   async function pickCatalogMatch(row, card) {
-    const cid = String(card.id || '');
-    if (!cid) return;
-    const scan = imageSrc(card, 'grid') || row.scanUrl;
-    let liveLow = 0;
-    try {
-      const map = await fetchCheapestPricePknMap([cid]);
-      if (map?.[cid] > 0) liveLow = Math.round(map[cid]);
-    } catch (_) {
-      // fallback to ref price
-    }
-    const nextPrice = computeSellPricePkn({ ...row, liveLowPkn: liveLow }, priceMode());
-    updateRow(row.key, {
-      cardId: cid,
-      matched: true,
-      included: true,
-      scanUrl: scan,
-      liveLowPkn: liveLow,
-      pricePkn: nextPrice || row.pricePkn,
-      set: card.set || row.set,
-      num: card.number || row.num,
-    });
+    await applyPrintingPick(row, card);
     setMatchingKey('');
     setMatchCandidates([]);
   }
@@ -463,7 +478,7 @@ export default function CompetitiveDecklistSell() {
                   </div>
                   <h2 class="deck-sell-title">Sell {list().deckName || 'Decklist'}</h2>
                   <p class="muted deck-sell-lede">
-                    Review quantities, condition, language, finish, and prices below—just like Scan Desk—then list every card in one batch.
+                    Review quantities, condition, language, expansion, finish, and prices below—just like Scan Desk—then list every card in one batch.
                   </p>
                 </div>
 
@@ -520,24 +535,18 @@ export default function CompetitiveDecklistSell() {
               {/* ScanDesk-style Batch Defaults Bar */}
               <section class="deck-sell-defaults" aria-label="Batch defaults">
                 <div class="deck-sell-defaults-grid">
-                  <label class="deck-sell-field">
+                  <div class="deck-sell-field">
                     <span>Condition</span>
-                    <select value={defCondition()} onChange={(e) => setDefCondition(e.currentTarget.value)}>
-                      <For each={CONDITIONS}>{(c) => <option value={c}>{c}</option>}</For>
-                    </select>
-                  </label>
-                  <label class="deck-sell-field">
+                    <SellConditionPick value={defCondition()} onChange={setDefCondition} />
+                  </div>
+                  <div class="deck-sell-field">
                     <span>Language</span>
-                    <select value={defLanguage()} onChange={(e) => setDefLanguage(e.currentTarget.value)}>
-                      <For each={LANGUAGES}>{(l) => <option value={l}>{l}</option>}</For>
-                    </select>
-                  </label>
-                  <label class="deck-sell-field">
+                    <SellLangPick value={defLanguage()} onChange={setDefLanguage} />
+                  </div>
+                  <div class="deck-sell-field">
                     <span>Finish</span>
-                    <select value={defFinish()} onChange={(e) => setDefFinish(e.currentTarget.value)}>
-                      <For each={FINISHES}>{(f) => <option value={f.id}>{f.label}</option>}</For>
-                    </select>
-                  </label>
+                    <SellFinishPick value={defFinish()} onChange={setDefFinish} />
+                  </div>
                   <label class="deck-sell-field">
                     <span>Box / location</span>
                     <input
@@ -684,7 +693,11 @@ export default function CompetitiveDecklistSell() {
 
                             <div class="deck-sell-card-ident">
                               <strong title={row.name}>{row.name}</strong>
-                              <span class="muted">{[row.set, row.num].filter(Boolean).join(' ')}</span>
+                              <SellExpansionPick
+                                row={row}
+                                disabled={isListed()}
+                                onPickPrinting={(cand) => applyPrintingPick(row, cand)}
+                              />
                             </div>
 
                             <div class="deck-sell-controls">
@@ -720,30 +733,24 @@ export default function CompetitiveDecklistSell() {
                               </div>
 
                               <div class="deck-sell-mini-grid">
-                                <select
-                                  aria-label={`Condition for ${row.name}`}
+                                <SellConditionPick
+                                  compact
                                   disabled={isListed()}
                                   value={row.condition}
-                                  onChange={(e) => updateRow(row.key, { condition: e.currentTarget.value })}
-                                >
-                                  <For each={CONDITIONS}>{(c) => <option value={c}>{c}</option>}</For>
-                                </select>
-                                <select
-                                  aria-label={`Language for ${row.name}`}
+                                  onChange={(val) => updateRow(row.key, { condition: val })}
+                                />
+                                <SellLangPick
+                                  compact
                                   disabled={isListed()}
                                   value={row.language}
-                                  onChange={(e) => updateRow(row.key, { language: e.currentTarget.value })}
-                                >
-                                  <For each={LANGUAGES}>{(l) => <option value={l}>{l}</option>}</For>
-                                </select>
-                                <select
-                                  aria-label={`Finish for ${row.name}`}
+                                  onChange={(val) => updateRow(row.key, { language: val })}
+                                />
+                                <SellFinishPick
+                                  compact
                                   disabled={isListed()}
                                   value={row.foilState}
-                                  onChange={(e) => updateRow(row.key, { foilState: e.currentTarget.value })}
-                                >
-                                  <For each={FINISHES}>{(f) => <option value={f.id}>{f.label}</option>}</For>
-                                </select>
+                                  onChange={(val) => updateRow(row.key, { foilState: val })}
+                                />
                               </div>
 
                               <div class="deck-sell-price-input-wrap">
@@ -789,7 +796,7 @@ export default function CompetitiveDecklistSell() {
                     <thead>
                       <tr>
                         <th class="col-pick" />
-                        <th>Card</th>
+                        <th>Card &amp; Expansion</th>
                         <th>Qty</th>
                         <th>Cond</th>
                         <th>Lang</th>
@@ -816,9 +823,13 @@ export default function CompetitiveDecklistSell() {
                               <td>
                                 <div class="deck-sell-tbl-card">
                                   <CardArt src={cardImageSrc(row)} alt={row.name} />
-                                  <div>
+                                  <div class="deck-sell-tbl-ident">
                                     <strong>{row.name}</strong>
-                                    <span class="muted">{[row.set, row.num].filter(Boolean).join(' ')}</span>
+                                    <SellExpansionPick
+                                      row={row}
+                                      disabled={isListed()}
+                                      onPickPrinting={(cand) => applyPrintingPick(row, cand)}
+                                    />
                                   </div>
                                 </div>
                               </td>
@@ -836,19 +847,28 @@ export default function CompetitiveDecklistSell() {
                                 />
                               </td>
                               <td>
-                                <select disabled={isListed()} value={row.condition} onChange={(e) => updateRow(row.key, { condition: e.currentTarget.value })}>
-                                  <For each={CONDITIONS}>{(c) => <option value={c}>{c}</option>}</For>
-                                </select>
+                                <SellConditionPick
+                                  compact
+                                  disabled={isListed()}
+                                  value={row.condition}
+                                  onChange={(val) => updateRow(row.key, { condition: val })}
+                                />
                               </td>
                               <td>
-                                <select disabled={isListed()} value={row.language} onChange={(e) => updateRow(row.key, { language: e.currentTarget.value })}>
-                                  <For each={LANGUAGES}>{(l) => <option value={l}>{l}</option>}</For>
-                                </select>
+                                <SellLangPick
+                                  compact
+                                  disabled={isListed()}
+                                  value={row.language}
+                                  onChange={(val) => updateRow(row.key, { language: val })}
+                                />
                               </td>
                               <td>
-                                <select disabled={isListed()} value={row.foilState} onChange={(e) => updateRow(row.key, { foilState: e.currentTarget.value })}>
-                                  <For each={FINISHES}>{(f) => <option value={f.id}>{f.label}</option>}</For>
-                                </select>
+                                <SellFinishPick
+                                  compact
+                                  disabled={isListed()}
+                                  value={row.foilState}
+                                  onChange={(val) => updateRow(row.key, { foilState: val })}
+                                />
                               </td>
                               <td>
                                 <input
