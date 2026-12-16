@@ -23,8 +23,12 @@ use crate::error::{clean_text, f64_field, ApiError, ApiResult};
 /// `PRICER_SOURCES`; docs/PRICING.md "Price sources").
 pub const SOURCES: [&str; 5] = ["cardtrader", "pokoin", "cardmarket", "cardmarketoffers", "tcgplayer"];
 pub const ACTIONS: [&str; 3] = ["match", "undercut", "premium"];
-pub const STRATEGY_ICONS: [&str; 8] = ["auto", "bolt", "tag", "trend", "shield", "crown", "flame", "sparkle"];
-const STRATEGY_COLORS: [&str; 8] = ["gold", "cyan", "emerald", "violet", "coral", "amber", "indigo", "teal"];
+pub const STRATEGY_ICONS: [&str; 8] = [
+    "auto", "bolt", "tag", "trend", "shield", "crown", "flame", "sparkle",
+];
+const STRATEGY_COLORS: [&str; 8] = [
+    "gold", "cyan", "emerald", "violet", "coral", "amber", "indigo", "teal",
+];
 const ROUNDINGS: [&str; 4] = ["none", "integer", "down", "up"];
 /// What a CardTrader or Pokoin strategy prices from: the current offers (on
 /// CardTrader narrowed by the `match` toggles; on Pokoin the cheapest ask) or
@@ -229,7 +233,11 @@ pub fn sanitize_strategy(input: &Value, existing: Option<&Value>, others: &[Valu
         raw_icon
     } else {
         let kept = clean_text(existing.get("icon").and_then(Value::as_str), 20).to_lowercase();
-        if STRATEGY_ICONS.contains(&kept.as_str()) { kept } else { "auto".to_string() }
+        if STRATEGY_ICONS.contains(&kept.as_str()) {
+            kept
+        } else {
+            "auto".to_string()
+        }
     };
     if icon != "auto" {
         out.insert("icon".into(), json!(icon));
@@ -241,7 +249,11 @@ pub fn sanitize_strategy(input: &Value, existing: Option<&Value>, others: &[Valu
         String::new()
     } else {
         let kept = clean_text(existing.get("color").and_then(Value::as_str), 20).to_lowercase();
-        if STRATEGY_COLORS.contains(&kept.as_str()) { kept } else { String::new() }
+        if STRATEGY_COLORS.contains(&kept.as_str()) {
+            kept
+        } else {
+            String::new()
+        }
     };
     if !color.is_empty() {
         out.insert("color".into(), json!(color));
