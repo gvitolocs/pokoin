@@ -8020,7 +8020,7 @@ dialog.zoom:not([open]) {
 
 .deck-sell-defaults-grid {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.72fr) minmax(0, 0.85fr) minmax(0, 1.05fr) minmax(0, 1.55fr) minmax(0, 0.62fr);
   gap: 0.5rem;
 }
 
