@@ -106,7 +106,7 @@ fn failing(path: &Path) -> BTreeSet<String> {
 
 fn render(groups: &BTreeMap<String, Group>, failing: &BTreeSet<String>) -> (String, String) {
     let still = groups.keys().filter(|k| failing.contains(*k)).count();
-    let subject = mail::subject(&format!("weekly: {} things, {still} still failing", groups.len()));
+    let subject = mail::subject_icon("📊", &format!("weekly: {} things, {still} still failing", groups.len()));
     let mut body = String::new();
     let mut shown = 0;
     for (active, heading) in [(true, "Still failing"), (false, "Happened, no action needed")] {

@@ -339,7 +339,12 @@ pub fn slug_matches(pattern: &str, slug: &str) -> bool {
 
 fn alert(title: &str, body: &str) {
     let host = env::hostname();
-    if let Err(err) = mail::send(&mail::subject(title), body) {
+    let icon = if title.contains("back") || title.contains("healthy") || title.contains("recovered") {
+        "✅"
+    } else {
+        "🍓"
+    };
+    if let Err(err) = mail::send(&mail::subject_icon(icon, title), body) {
         eprintln!("pi-health: mail: {err:#}");
     }
     let client = secretary::Client::from_env();
