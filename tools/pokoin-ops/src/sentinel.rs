@@ -298,6 +298,7 @@ pub fn render(events: &[Event], active: &BTreeMap<String, AlertState>, now: i64)
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, clap::ValueEnum)]
 pub enum Role {
+    #[value(alias = "nespc", alias = "primary")]
     Nezopt,
     Pi,
 }
@@ -315,6 +316,7 @@ pub struct Cfg {
     pub disk_paths: Vec<PathBuf>,
     pub slot_warn_gb: u64,
     pub metrics_url: String,
+    pub health_url: String,
     pub metrics_errors_max: u64,
     pub wal_spool: PathBuf,
     pub replica_pgdata: PathBuf,
@@ -349,6 +351,7 @@ impl Cfg {
             disk_paths: paths.split(',').filter(|p| !p.is_empty()).map(PathBuf::from).collect(),
             slot_warn_gb: env::get_num("POKOIN_SENTINEL_SLOT_WARN_GB", 40),
             metrics_url: env::get_or("POKOIN_SENTINEL_METRICS_URL", "http://127.0.0.1:18082/metrics"),
+            health_url: env::get_or("POKOIN_SENTINEL_HEALTH_URL", "http://127.0.0.1:18082/health"),
             metrics_errors_max: env::get_num("POKOIN_SENTINEL_METRICS_ERRORS_MAX", 25),
             wal_spool: PathBuf::from(env::get_or("POKOIN_WAL_SPOOL", "/srv/pokoin/postgres/wal-spool")),
             wal_spool_max_age_s: env::get_num("POKOIN_WAL_SPOOL_MAX_AGE_S", 900),
@@ -356,7 +359,7 @@ impl Cfg {
             backup_dir: env::get("POKOIN_BACKUP_DIR").map(PathBuf::from),
             backup_mount: env::get("POKOIN_BACKUP_REQUIRE_MOUNT").map(PathBuf::from),
             backup_max_age_h: env::get_num("POKOIN_SENTINEL_BACKUP_MAX_AGE_H", 30),
-            peer_tcp: env::get("POKOIN_SENTINEL_PEER_TCP").or_else(|| pi.then(|| "192.168.178.55:25433".to_string())),
+            peer_tcp: env::get("POKOIN_SENTINEL_PEER_TCP").or_else(|| pi.then(|| "192.168.178.47:25433".to_string())),
             ignore_units: Regex::new(&env::get_or("POKOIN_SENTINEL_IGNORE_UNITS", DEFAULT_IGNORE_UNITS))
                 .context("POKOIN_SENTINEL_IGNORE_UNITS")?,
             remind_s: env::get_num("POKOIN_SENTINEL_REMIND_S", 6 * 3600),
@@ -635,7 +638,31 @@ fn run_checks(cfg: &Cfg, state: &mut State, now: i64) -> Vec<CheckOut> {
                     errors: v["errors"].as_u64().ok_or_else(|| anyhow!("no errors counter"))?,
                 };
                 sample = Some(cur);
-                Ok(vec![eval_metrics(prev, cur, cfg.metrics_errors_max)])
+                let mut findings = vec![eval_metrics(prev, cur, cfg.metrics_errors_max)];
+                if !cfg.health_url.trim().is_empty() {
+                    let h: serde_json::Value = match agent.get(&cfg.health_url).call() {
+                        Ok(resp) => resp.into_json()?,
+                        Err(ureq::Error::Status(_, resp)) => resp.into_json()?,
+                        Err(err) => return Err(err.into()),
+                    };
+                    let ok = h["ok"].as_bool().unwrap_or(false);
+                    let ready = h["ready"].as_bool().unwrap_or(false);
+                    let db = h["db"].as_bool().unwrap_or(false);
+                    let redis = h["redis"].as_bool().unwrap_or(false);
+                    findings.push(if ok && ready && db && redis {
+                        let rel = h["release"].as_str().unwrap_or("?");
+                        let short = &rel[..rel.len().min(12)];
+                        Finding::new("api.ready", Sev::Ok, format!("ready (db=true, redis=true, release={short})"), 2)
+                    } else {
+                        Finding::new(
+                            "api.ready",
+                            Sev::Crit,
+                            format!("pokoin-rust-api not ready (ok={ok}, ready={ready}, db={db}, redis={redis}). next: journalctl -u pokoin-rust-api -n 40"),
+                            2,
+                        )
+                    });
+                }
+                Ok(findings)
             }));
             if sample.is_some() {
                 state.metrics = sample;
@@ -779,7 +806,19 @@ pub fn run(role: Role, dry_run: bool) -> Result<()> {
     let mut delivered = true;
     if !mail_events.is_empty() {
         let (subject, body) = render(&mail_events, &mail_active, now);
-        if let Err(err) = mail::send(&mail::subject(&subject), &body) {
+        let mut counts = crate::mail_html::SummaryCounts::default();
+        for o in &outs {
+            for f in &o.findings {
+                match f.sev {
+                    Sev::Ok => counts.ok += 1,
+                    Sev::Warn => counts.warn += 1,
+                    Sev::Crit => counts.crit += 1,
+                }
+            }
+        }
+        let icon = crate::mail_html::sentinel_subject_icon(&mail_events, &mail_active);
+        let html = crate::mail_html::render_sentinel_html(&mail_events, &mail_active, Some(counts), &host, now);
+        if let Err(err) = mail::send_html(&mail::subject_icon(icon, &subject), &body, &html) {
             eprintln!("{err:#}");
             delivered = false;
         }

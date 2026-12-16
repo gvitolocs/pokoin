@@ -12,6 +12,16 @@ pub const TO_FALLBACK_KEY: &str = "POKOIN_UPTIME_MAIL_TO";
 // Resend sits behind Cloudflare; the uptime mailer sends a browser-like UA for the same reason.
 const UA: &str = "Mozilla/5.0 (X11; Linux x86_64) pokoin-ops/1";
 
+pub fn subject_icon(icon: &str, text: &str) -> String {
+    format!("{icon} [pokoin {}] {}", env::hostname(), text)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(200)
+        .collect()
+}
+
 pub fn subject(text: &str) -> String {
     format!("[pokoin {}] {}", env::hostname(), text)
         .split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect()
@@ -31,8 +41,17 @@ fn sender() -> Result<String> {
 }
 
 pub fn send(subject: &str, body: &str) -> Result<()> {
+    let now = chrono::Utc::now().timestamp();
+    let html = crate::mail_html::render_plain_card_html(subject, body, &env::hostname(), now);
+    send_html(subject, body, &html)
+}
+
+pub fn send_html(subject: &str, body: &str, html: &str) -> Result<()> {
     let to = recipient()?;
     let from = sender()?;
+    if let Some(dump_path) = env::get("POKOIN_OPS_DUMP_HTML") {
+        let _ = std::fs::write(&dump_path, html);
+    }
     if env::get("POKOIN_OPS_DRY_RUN").is_some() {
         eprintln!("[dry-run mail] to={to} subject={subject}\n{body}");
         return Ok(());
@@ -46,6 +65,7 @@ pub fn send(subject: &str, body: &str) -> Result<()> {
         "to": [to],
         "subject": subject,
         "text": truncate(body, 60_000),
+        "html": truncate(html, 120_000),
     });
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(20)).user_agent(UA).build();
     let mut last = String::new();
