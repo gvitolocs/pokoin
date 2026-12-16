@@ -1,6 +1,6 @@
 [package]
 name = "pokoin-ops"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 license = "UNLICENSED"
 description = "Pokoin host operations: failure mail, sentinel, Postgres backups and restore tests"

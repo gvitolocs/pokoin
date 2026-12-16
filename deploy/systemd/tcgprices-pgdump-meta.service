@@ -1,0 +1,14 @@
+[Unit]
+Description=Daily encrypted tcgprices metadata & product-links pg_dump (local + Oracle off-site)
+After=network-online.target docker.service
+OnFailure=pokoin-notify@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/lib/pokoin-backup/tcgprices-pgdump.sh --mode meta --out-dir %h/data/tcgprices-backups/meta --rclone-remote oracle-backups:/home/ubuntu/tcgprices-meta-backups --keep 14
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=1h
+MemoryHigh=1536M
+MemoryMax=2G
+CPUQuota=200%

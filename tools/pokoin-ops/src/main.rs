@@ -128,6 +128,15 @@ enum BackupCmd {
     PitrTest,
     /// Create the age key pair for dumps (identity 0600 + public recipient file).
     Keygen,
+    /// Encrypt stdin with the age recipient key (atomic 0600 file with --out, else stdout).
+    Encrypt {
+        #[arg(long)]
+        recipients: Option<PathBuf>,
+        #[arg(long, short)]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        sha256: bool,
+    },
     /// Decrypt an .age file to stdout (still zstd-compressed) for a manual restore.
     Decrypt {
         file: PathBuf,
@@ -231,6 +240,15 @@ fn run(cli: Cli) -> Result<()> {
                     let id = env::get("POKOIN_BACKUP_AGE_IDENTITY").map(PathBuf::from).unwrap_or_else(|| dir.join("backup-age.key"));
                     let pubf = env::get("POKOIN_BACKUP_AGE_RECIPIENTS_FILE").map(PathBuf::from).unwrap_or_else(|| dir.join("backup-age.pub"));
                     backup::keygen(&id, &pubf)
+                }
+                BackupCmd::Encrypt { recipients, out, sha256 } => {
+                    let pubf = recipients
+                        .or_else(|| env::get("POKOIN_BACKUP_AGE_RECIPIENTS_FILE").map(PathBuf::from))
+                        .unwrap_or_else(|| env::home().join(".config/pokoin/backup-age.pub"));
+                    let recs = backup::read_recipients(&pubf)?;
+                    let stdin = std::io::stdin();
+                    let (_bytes, _sha) = backup::encrypt_stream(stdin.lock(), &recs, out.as_deref(), sha256)?;
+                    Ok(())
                 }
                 BackupCmd::Decrypt { file } => {
                     let id = env::get("POKOIN_BACKUP_AGE_IDENTITY")

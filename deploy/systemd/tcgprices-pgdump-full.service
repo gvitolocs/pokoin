@@ -1,0 +1,11 @@
+[Unit]
+Description=Weekly encrypted full tcgprices pg_dump from nespc to MyBook
+After=network-online.target
+OnFailure=pokoin-notify@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/lib/pokoin-backup/tcgprices-pgdump.sh --mode full --nespc-ssh nes@192.168.178.47 --require-mount /home/nez/mnt/mybook --out-dir /home/nez/mnt/mybook/backups/tcgprices-dumps --keep 4
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=4h
