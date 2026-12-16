@@ -24,6 +24,8 @@ import {
   gamePrices, inventoryMarketLabel, inventoryMarketValue, marketAmountLabel, priceCheckGroups,
 } from '@market/inventory-price.js';
 import { conditionChipSrc, conditionShort, conditionTone, listingLanguageFlag } from '@market/listing-meta.js';
+import { countByConditionGrade, normalizeConditionSelection } from '@market/condition-filter.js';
+import ConditionFilter from '../ConditionFilter.jsx';
 import ScanImage from '../ScanImage.jsx';
 import { accountSilver } from '../../stores/account.js';
 import { registerBandTarget } from '../../lib/select-band.js';
@@ -82,10 +84,23 @@ const PRICER_SOURCES = [
 const SORT_LABELS = {
   newest: 'Newest first',
   oldest: 'Oldest first',
-  'price-up': 'Price low → high',
-  'price-down': 'Price high → low',
+  name: 'Name asc',
+  'name-desc': 'Name desc',
+  'collector-up': 'Collector No. asc',
+  'collector-down': 'Collector No. desc',
+  'rarity-up': 'Rarity asc',
+  'rarity-down': 'Rarity desc',
+  'release-up': 'Set release date asc',
+  'release-down': 'Set release date desc',
+  'price-up': 'Price asc',
+  'price-down': 'Price desc',
+  'diff-up': '% Difference asc',
+  'diff-down': '% Difference desc',
+  'location-up': 'Location name asc',
+  'location-down': 'Location name desc',
+  'condition-up': 'Condition NM → Poor',
+  'condition-down': 'Condition Poor → NM',
   'qty-down': 'Qty high → low',
-  name: 'Name A → Z',
 };
 
 const BOARD_MODES = [['table', 'Table'], ['stacks', 'Stacks'], ['titles', 'Titles'], ['grid', 'Grid']];
@@ -493,7 +508,8 @@ function LocLink(props) {
 export default function InventoryBoard(props) {
   const [query, setQuery] = createSignal('');
   const [status, setStatus] = createSignal('');
-  const [condition, setCondition] = createSignal('');
+  const [conditions, setConditions] = createSignal([]);
+  const chooseConditions = (next) => setConditions(normalizeConditionSelection(next));
   const [language, setLanguage] = createSignal('');
   const [origin, setOrigin] = createSignal('');
   const [duplicatesOnly, setDuplicatesOnly] = createSignal(false);
@@ -572,22 +588,30 @@ export default function InventoryBoard(props) {
   };
 
   const facets = createMemo(() => facetsOf(props.rows));
+  const conditionCounts = createMemo(() => countByConditionGrade(props.rows));
   const origins = createMemo(() => originsOf(props.rows));
   // One pass over the whole book; rows look their flag up by id.
   const duplicates = createMemo(() => duplicatesOf(props.rows));
   const summary = createMemo(() => summaryOf(props.rows));
+  const [prices, setPrices] = createSignal({});
+  const [pricesPending, setPricesPending] = createSignal(false);
+  let pricesKey = '';
+  const market = (row) => inventoryMarketValue(gamePrices(prices(), row, game().id), row, pricerSource());
+  const isDiffSort = () => sort() === 'diff-up' || sort() === 'diff-down';
+  const filteredView = createMemo(() => filterInventoryRows(props.rows, {
+    query: query(),
+    location: locationFilter(),
+    status: status(),
+    conditions: conditions(),
+    language: language(),
+    origin: origin(),
+    duplicatesOnly: duplicatesOnly() && duplicates().size > 0,
+    duplicates: duplicates(),
+  }).filter(groupFilter(groupPick(), memberships())));
   const view = createMemo(() => sortInventoryRows(
-    filterInventoryRows(props.rows, {
-      query: query(),
-      location: locationFilter(),
-      status: status(),
-      condition: condition(),
-      language: language(),
-      origin: origin(),
-      duplicatesOnly: duplicatesOnly() && duplicates().size > 0,
-      duplicates: duplicates(),
-    }).filter(groupFilter(groupPick(), memberships())),
+    filteredView(),
     sort(),
+    isDiffSort() ? { marketPriceOf: (row) => market(row)?.pkn ?? null } : undefined,
   ));
   const filteredValuePkn = createMemo(() => sumInventoryValuePkn(view()));
   const selectedValuePkn = createMemo(() => {
@@ -597,7 +621,7 @@ export default function InventoryBoard(props) {
   });
   // Filter the full book, but mount only one page, as the seller shop does.
   const [page, setPage] = createSignal(() => {
-    query(); locationFilter(); status(); condition(); language(); origin(); groupPick(); duplicatesOnly(); sort(); mode();
+    query(); locationFilter(); status(); conditions(); language(); origin(); groupPick(); duplicatesOnly(); sort(); mode();
     return 1;
   });
   let board;
@@ -614,15 +638,21 @@ export default function InventoryBoard(props) {
   const visibleRows = () => mode() === 'stacks' || mode() === 'titles'
     ? pageEntries().flatMap((group) => group.postings) : pageEntries();
   const pausedCount = () => props.rows.filter(paused).length;
-  const firstPrices = untrack(() => (pricerOn() ? priceRequest(pricerSource(), visibleRows()) : null));
-  const [prices, setPrices] = createSignal((firstPrices && memoPrices(firstPrices.key)) || {});
-  const [pricesPending, setPricesPending] = createSignal(false);
-  let pricesKey = firstPrices && memoPrices(firstPrices.key) ? firstPrices.key : '';
-  const market = (row) => inventoryMarketValue(gamePrices(prices(), row, game().id), row, pricerSource());
+  const initialPriceReq = untrack(() => (pricerOn() ? priceRequest(pricerSource(), visibleRows()) : null));
+  if (initialPriceReq && memoPrices(initialPriceReq.key)) {
+    setPrices(memoPrices(initialPriceReq.key));
+    pricesKey = initialPriceReq.key;
+  }
 
   // Market comps for the current filtered rows while a pricer source is on.
   createEffect(
-    () => (pricerOn() ? { source: pricerSource(), rows: visibleRows(), previewComps: props.preview ? props.previewComps : null } : null),
+    () => (pricerOn()
+      ? {
+        source: pricerSource(),
+        rows: isDiffSort() ? filteredView().slice(0, 200) : visibleRows(),
+        previewComps: props.preview ? props.previewComps : null,
+      }
+      : null),
     (input) => {
       if (!input) {
         pricesKey = '';
@@ -845,12 +875,12 @@ export default function InventoryBoard(props) {
             )}
           </For>
         </div>
-        <Show when={facets().conditions.length > 1}>
-          <select class="inv-select" value={condition()} onChange={(event) => setCondition(event.target.value)} aria-label="Condition">
-            <option value="">Any condition</option>
-            <For each={facets().conditions}>{(key) => <option value={key}>{conditionShort(key) || key}</option>}</For>
-          </select>
-        </Show>
+        <ConditionFilter
+          value={conditions()}
+          onChange={chooseConditions}
+          counts={conditionCounts()}
+          ariaLabel="Filter listings by condition"
+        />
         <Show when={facets().languages.length > 1}>
           <select class="inv-select" value={language()} onChange={(event) => setLanguage(event.target.value)} aria-label="Language">
             <option value="">Any language</option>
@@ -881,8 +911,19 @@ export default function InventoryBoard(props) {
             Possible duplicates · {duplicates().size}
           </button>
         </Show>
-        <select class="inv-select inv-sort" value={sort()} onChange={(event) => setSort(event.target.value)} aria-label="Sort">
-          <For each={INVENTORY_SORTS}>{(key) => <option value={key}>{SORT_LABELS[key] || key}</option>}</For>
+        <select
+          class="inv-select inv-sort"
+          prop:value={sort()}
+          onChange={(event) => setSort(event.target.value)}
+          aria-label="Sort"
+        >
+          <For each={INVENTORY_SORTS}>
+            {(key) => (
+              <option value={key} selected={key === sort()}>
+                {SORT_LABELS[key] || key}
+              </option>
+            )}
+          </For>
         </select>
         <span class="inv-pricer" role="group" aria-label="Pricer source">
           <span class="inv-pricer-label">Pricer</span>

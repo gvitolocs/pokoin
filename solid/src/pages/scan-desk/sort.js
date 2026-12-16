@@ -6,18 +6,28 @@
  * pricing intents never shift when the seller sorts the view.
  */
 
-// Relative import so `node --test` loads this module without Vite's alias.
+// Relative imports so `node --test` loads this module without Vite's alias.
 import { CONDITIONS, FINISHES } from '../../../../market/src/scan-model.js';
+import {
+  compareCollectorNumbers,
+  compareLocationValues,
+  comparePriceDiff,
+  compareRarities,
+  compareSetRelease,
+} from '../../../../market/src/card-sort-fields.js';
 
 export const SCAN_SORT_KEY = 'pokoin.scanSort';
 
 export const DEFAULT_SCAN_SORT = Object.freeze({ field: 'order', dir: 'desc' });
 
-const PRICE_ONLY_FIELDS = new Set(['price', 'unpriced', 'pricing']);
+const PRICE_ONLY_FIELDS = new Set(['price', 'unpriced', 'pricing', 'diff']);
 
 const DEFAULT_DIR = Object.freeze({
   order: 'desc',
   card: 'asc',
+  collector: 'asc',
+  rarity: 'desc',
+  release: 'desc',
   set: 'asc',
   language: 'asc',
   condition: 'asc',
@@ -26,6 +36,7 @@ const DEFAULT_DIR = Object.freeze({
   location: 'asc',
   quantity: 'desc',
   price: 'desc',
+  diff: 'desc',
   unpriced: 'asc',
   pricing: 'asc',
   state: 'asc',
@@ -98,23 +109,32 @@ export function scanSortOptions({ isCollection = false } = {}) {
   const base = [
     { value: 'order:desc', label: 'Newest' },
     { value: 'order:asc', label: 'Oldest' },
+    { value: 'card:asc', label: 'Name ↑' },
+    { value: 'card:desc', label: 'Name ↓' },
+    { value: 'collector:asc', label: 'Collector No. ↑' },
+    { value: 'collector:desc', label: 'Collector No. ↓' },
+    { value: 'rarity:asc', label: 'Rarity ↑' },
+    { value: 'rarity:desc', label: 'Rarity ↓' },
+    { value: 'release:asc', label: 'Set release ↑' },
+    { value: 'release:desc', label: 'Set release ↓' },
   ];
   if (!isCollection) {
     base.push(
-      { value: 'unpriced:asc', label: 'Unpriced' },
-      { value: 'price:desc', label: 'Price ↓' },
       { value: 'price:asc', label: 'Price ↑' },
+      { value: 'price:desc', label: 'Price ↓' },
+      { value: 'diff:asc', label: '% Diff ↑' },
+      { value: 'diff:desc', label: '% Diff ↓' },
+      { value: 'unpriced:asc', label: 'Unpriced' },
     );
   }
   base.push(
-    { value: 'card:asc', label: 'Card A→Z' },
-    { value: 'card:desc', label: 'Card Z→A' },
+    { value: 'location:asc', label: 'Location ↑' },
+    { value: 'location:desc', label: 'Location ↓' },
     { value: 'set:asc', label: 'Set / #' },
     { value: 'condition:asc', label: 'Condition' },
     { value: 'language:asc', label: 'Language' },
     { value: 'finish:asc', label: 'Finish' },
     { value: 'flags:desc', label: 'Flags' },
-    { value: 'location:asc', label: 'Location' },
     { value: 'quantity:desc', label: 'Qty ↓' },
   );
   if (!isCollection) {
@@ -162,6 +182,7 @@ export function sortScanRows(storageList, sort, ctx = {}) {
   const problemOf = typeof ctx.problemOf === 'function' ? ctx.problemOf : () => '';
   const reasonOf = typeof ctx.reasonOf === 'function' ? ctx.reasonOf : () => '';
   const pricingLabelOf = typeof ctx.pricingLabelOf === 'function' ? ctx.pricingLabelOf : () => '';
+  const marketPriceOf = typeof ctx.marketPriceOf === 'function' ? ctx.marketPriceOf : () => null;
 
   const indexOf = (row, fallback) => (numbers && numbers.has(row.id) ? numbers.get(row.id) : fallback);
   const sign = dir === 'asc' ? 1 : -1;
@@ -172,6 +193,7 @@ export function sortScanRows(storageList, sort, ctx = {}) {
     problem: field === 'state' ? String(problemOf(row) || '') : '',
     reason: field === 'price' || field === 'unpriced' ? String(reasonOf(row) || '') : '',
     pricingLabel: field === 'pricing' ? String(pricingLabelOf(row) || '') : '',
+    marketPrice: field === 'diff' ? marketPriceOf(row) : null,
     slot: field === 'location' ? (slots?.get(row.id) || null) : null,
   }));
 
@@ -198,6 +220,23 @@ export function sortScanRows(storageList, sort, ctx = {}) {
         break;
       }
 
+      case 'collector':
+        cmp = compareCollectorNumbers(ra.collectorNumber, rb.collectorNumber, dir);
+        if (!cmp) cmp = naturalCompare(ra.setName, rb.setName);
+        if (!cmp) cmp = naturalCompare(ra.cardName, rb.cardName);
+        break;
+
+      case 'rarity':
+        cmp = compareRarities(ra, rb, dir);
+        if (!cmp) cmp = naturalCompare(ra.cardName, rb.cardName);
+        break;
+
+      case 'release':
+        cmp = compareSetRelease(ra, rb, dir);
+        if (!cmp) cmp = compareCollectorNumbers(ra.collectorNumber, rb.collectorNumber, 'asc');
+        if (!cmp) cmp = naturalCompare(ra.cardName, rb.cardName);
+        break;
+
       case 'set': {
         const sa = String(ra.setName || '').trim();
         const sb = String(rb.setName || '').trim();
@@ -205,7 +244,7 @@ export function sortScanRows(storageList, sort, ctx = {}) {
           cmp = sa ? -1 : 1;
         } else {
           cmp = naturalCompare(sa, sb) * sign;
-          if (!cmp) cmp = naturalCompare(ra.collectorNumber, rb.collectorNumber) * sign;
+          if (!cmp) cmp = compareCollectorNumbers(ra.collectorNumber, rb.collectorNumber, dir);
           if (!cmp) cmp = naturalCompare(ra.cardName, rb.cardName) * sign;
         }
         break;
@@ -237,21 +276,10 @@ export function sortScanRows(storageList, sort, ctx = {}) {
         if (!cmp) cmp = naturalCompare(ra.cardName, rb.cardName);
         break;
 
-      case 'location': {
-        const la = String(ra.location || '').trim();
-        const lb = String(rb.location || '').trim();
-        if (!la !== !lb) {
-          cmp = (la ? -1 : 1) * sign;
-        } else {
-          cmp = naturalCompare(la, lb) * sign;
-          if (!cmp) {
-            const sa = Number(a.slot?.start) || 0;
-            const sb = Number(b.slot?.start) || 0;
-            cmp = (sa - sb) * sign;
-          }
-        }
+      case 'location':
+        cmp = compareLocationValues(ra.location, rb.location, { dir, slotA: a.slot, slotB: b.slot });
+        if (!cmp) cmp = naturalCompare(ra.cardName, rb.cardName);
         break;
-      }
 
       case 'quantity':
         cmp = ((Number(ra.quantity) || 1) - (Number(rb.quantity) || 1)) * sign;
@@ -272,6 +300,11 @@ export function sortScanRows(storageList, sort, ctx = {}) {
         }
         break;
       }
+
+      case 'diff':
+        cmp = comparePriceDiff(ra.pricePkn, a.marketPrice, rb.pricePkn, b.marketPrice, dir);
+        if (!cmp) cmp = naturalCompare(ra.cardName, rb.cardName);
+        break;
 
       case 'unpriced': {
         const ba = unpricedBucket(ra, a.reason);
