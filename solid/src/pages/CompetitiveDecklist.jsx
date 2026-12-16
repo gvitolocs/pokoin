@@ -17,7 +17,7 @@ import {
   summarizeDeck,
 } from '@market/decklist-commerce.js';
 import { game, gameHref } from '@market/game.js';
-import { formatLocalFromPkn, formatPkn } from '@market/pkn.js';
+import { formatFiatFromPkn, formatLocalFromPkn, formatPkn } from '@market/pkn.js';
 import CardArt from '../components/CardArt.jsx';
 import CompetitiveNav, { CompLoading, Flag, NotInSnapshot, PlaceBadge, useAsync } from '../components/CompetitiveNav.jsx';
 import { buyerCurrency, buyerFormat } from '../stores/buyer.js';
@@ -34,6 +34,14 @@ function formatMoney(pkn) {
   return formatLocalFromPkn(n, cur) || formatPkn(n);
 }
 
+function formatShortMoney(pkn) {
+  const n = Math.round(Number(pkn) || 0);
+  if (n <= 0) return '—';
+  const cur = buyerCurrency() || 'EUR';
+  if (cur === 'PKN') return formatPkn(n);
+  return formatFiatFromPkn(n, cur) || formatPkn(n);
+}
+
 function shapedDeckCard(row) {
   const img = cardImageSrc(row);
   return {
@@ -46,17 +54,21 @@ function shapedDeckCard(row) {
   };
 }
 
-function pickShowcaseCards(sections) {
+function pickShowcaseCards(sections, deckName = '') {
   const all = (sections || []).flatMap((s) => s.cards || []);
   if (!all.length) return [];
+  const needle = String(deckName || '').trim().toLowerCase().split(/\s+/)[0] || '';
   const scored = all
-    .map((row, idx) => ({
-      row,
-      score: (Number(row.eurPrice) || Number(row.usdPrice) || 0) * 10
-        + (row.section === 'pokemon' || row.section === 'leader' ? 3 : 0)
-        + (row.count >= 3 ? 1.5 : 0)
-        - idx * 0.01,
-    }))
+    .map((row, idx) => {
+      const lower = String(row.name || '').toLowerCase();
+      const nameMatch = needle.length >= 3 && lower.includes(needle) ? 500 : 0;
+      const isLeadSec = row.section === 'pokemon' || row.section === 'leader' ? 80 : 0;
+      const isEx = /(ex|vstar|vmax|gx|lvl?\.x)/i.test(row.name || '') ? 25 : 0;
+      return {
+        row,
+        score: nameMatch + isLeadSec + isEx + (Number(row.eurPrice) || Number(row.usdPrice) || 0) * 4 + (row.count >= 3 ? 5 : 0) - idx * 0.05,
+      };
+    })
     .sort((a, b) => b.score - a.score);
   return scored.slice(0, 3).map((x) => x.row);
 }
@@ -107,12 +119,12 @@ function DeckCardTile(props) {
             <span>{[props.row.set, props.row.num].filter(Boolean).join(' ')}</span>
           </Show>
           <Show when={unit().pkn > 0 && props.row.count > 1}>
-            <span class="deck-card-each">{formatMoney(unit().pkn)} ea</span>
+            <span class="deck-card-each">{formatShortMoney(unit().pkn)} ea</span>
           </Show>
         </div>
         <div class="deck-card-foot">
           <span class={['deck-card-price', { 'is-live': inDirectStock() || unit().source === 'live' }]}>
-            {linePkn() > 0 ? formatMoney(linePkn()) : '—'}
+            {linePkn() > 0 ? formatShortMoney(linePkn()) : '—'}
           </span>
           <Show
             when={inDirectStock()}
@@ -162,9 +174,9 @@ function DeckListRow(props) {
       </div>
       <div class="deck-list-right">
         <Show when={unit().pkn > 0 && props.row.count > 1}>
-          <span class="muted deck-list-each">{formatMoney(unit().pkn)} ea</span>
+          <span class="muted deck-list-each">{formatShortMoney(unit().pkn)} ea</span>
         </Show>
-        <strong class="deck-list-price">{linePkn() > 0 ? formatMoney(linePkn()) : '—'}</strong>
+        <strong class="deck-list-price">{linePkn() > 0 ? formatShortMoney(linePkn()) : '—'}</strong>
         <Show
           when={inDirectStock()}
           fallback={(
@@ -204,7 +216,7 @@ export default function CompetitiveDecklist() {
 
   const sections = createMemo(() => normalizeDeckSections(res.data()));
   const allRows = createMemo(() => sections().flatMap((s) => s.cards));
-  const showcase = createMemo(() => pickShowcaseCards(sections()));
+  const showcase = createMemo(() => pickShowcaseCards(sections(), res.data()?.decklist?.deckName));
   const summary = createMemo(() => summarizeDeck(sections(), cheapestMap(), directPlans(), res.data()?.decklist));
 
   const visibleSections = createMemo(() => {
@@ -403,7 +415,7 @@ export default function CompetitiveDecklist() {
               const total = summary().totalCopies;
               if (ready > 0) {
                 const scope = ready >= total ? 'whole deck' : `${ready}/${total} in-stock`;
-                return `Add ${scope} to cart · ${formatMoney(summary().cartSubtotalPkn)}`;
+                return `Add ${scope} to cart · ${formatShortMoney(summary().cartSubtotalPkn)}`;
               }
               return 'Add whole deck to cart';
             }
@@ -483,9 +495,6 @@ export default function CompetitiveDecklist() {
                   <div class="deck-price-box">
                     <div class="deck-price-head">
                       <span class="deck-price-kicker">Full deck price</span>
-                      <Show when={summary().fullDeckPkn > 0}>
-                        <span class="deck-price-pkn muted">{formatPkn(summary().fullDeckPkn)}</span>
-                      </Show>
                     </div>
                     <strong class="deck-price-main">
                       {summary().fullDeckPkn > 0

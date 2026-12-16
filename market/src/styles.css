@@ -7745,8 +7745,8 @@ dialog.zoom:not([open]) {
 
 .deck-list-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(22rem, 1fr));
-  gap: 0.5rem;
+  grid-template-columns: repeat(auto-fill, minmax(28rem, 1fr));
+  gap: 0.55rem;
 }
 
 .deck-list-row {
@@ -8397,11 +8397,21 @@ dialog.zoom:not([open]) {
   font-size: 0.7rem;
 }
 
+.deck-sell-head-cta {
+  width: auto;
+  align-self: stretch;
+  display: inline-flex;
+  align-items: center;
+  padding: 0.55rem 1.05rem;
+  white-space: nowrap;
+}
+
 .deck-sell-dock {
   position: sticky;
   bottom: 0.85rem;
   z-index: 25;
   margin-top: 1.5rem;
+  margin-right: 4.5rem;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -8460,6 +8470,9 @@ dialog.zoom:not([open]) {
   }
   .deck-list-grid {
     grid-template-columns: 1fr;
+  }
+  .deck-sell-dock {
+    margin-right: 0;
   }
 }
 .comp-card-grid {
