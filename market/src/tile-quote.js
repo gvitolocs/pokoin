@@ -174,6 +174,24 @@ export function trendFromCard(card) {
   };
 }
 
+/**
+ * Order a card section so cards with an evidenced price move (`trendFromCard`)
+ * appear first, ranked by largest absolute percentage move (`|pct|`) descending.
+ * Cards without a valid trend follow in their original order; ties keep their
+ * original order. Does not mutate the input array.
+ */
+export function sortTopMoversFirst(cards) {
+  if (!Array.isArray(cards)) return [];
+  if (cards.length < 2) return cards.slice();
+  return cards
+    .map((card, index) => {
+      const trend = trendFromCard(card);
+      return { card, index, move: trend ? Math.abs(trend.pct) : -1 };
+    })
+    .sort((a, b) => (b.move - a.move) || (a.index - b.index))
+    .map((entry) => entry.card);
+}
+
 /** Small facet caption: `EX · DE`, one side alone, or ''. */
 export function facetLabel(condition, language) {
   return [CODE(condition), CODE(language)].filter(Boolean).join(' · ');

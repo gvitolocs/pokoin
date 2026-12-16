@@ -19,6 +19,7 @@ import { game, gameHref, isPokemonGame } from '@market/game.js';
 import { HOME_BROWSE_BLOCK, createEnglishBrowseState, fillEnglishBrowse } from '@market/home-browse.js';
 import { readHomeVectorCache, scheduleHomeVectorCacheWrite } from '@market/home-cache.js';
 import { tilePricePkn } from '@market/pkn.js';
+import { sortTopMoversFirst } from '@market/tile-quote.js';
 import {
   RECENT_MAX,
   hasQuoteFields,
@@ -367,16 +368,16 @@ export default function Home() {
       browseState = createEnglishBrowseState(data.expansions || data.sets || []);
       const next = await fillEnglishBrowse(browseState, { fetchExpansionPage: fetchExpansion });
       if (stale(gen)) return;
-      const filled = next.cards.length ? next.cards : spotlightBrowse(payload);
+      const filled = sortTopMoversFirst(next.cards.length ? next.cards : spotlightBrowse(payload));
       setBrowseCards(filled);
       setBrowseHasMore(next.hasMore && next.cards.length > 0);
       if (!filled.length) return;
       browseLoaded = next.cards.length > 0;
       const priced = await fillMissingLastMedianPrices(filled);
-      if (!stale(gen)) setBrowseCards(priced);
+      if (!stale(gen)) setBrowseCards(sortTopMoversFirst(priced));
     } catch (_) {
       if (stale(gen)) return;
-      const fallback = spotlightBrowse(payload);
+      const fallback = sortTopMoversFirst(spotlightBrowse(payload));
       if (fallback.length) setBrowseCards(fallback);
       setBrowseHasMore(false);
     } finally {
@@ -392,16 +393,17 @@ export default function Home() {
       const next = await fillEnglishBrowse(browseState, { fetchExpansionPage: fetchExpansion });
       if (stale(gen)) return;
       const shown = browse.cards.length;
+      const incoming = sortTopMoversFirst(next.cards);
       setBrowse((draft) => {
-        draft.cards.push(...next.cards);
+        draft.cards.push(...incoming);
       });
       setBrowseHasMore(next.hasMore);
-      const priced = await fillMissingLastMedianPrices(next.cards);
+      const priced = await fillMissingLastMedianPrices(incoming);
       if (stale(gen)) return;
       const byId = new Map(priced.map((card) => [String(card.id), card]));
       setBrowseCards(snapshot(browse.cards).map((card) => byId.get(String(card.id)) || card));
-      if (next.cards[0]) {
-        track(Action.loadMore, next.cards[0], { query: 'home-english', resultCount: shown + next.cards.length });
+      if (incoming[0]) {
+        track(Action.loadMore, incoming[0], { query: 'home-english', resultCount: shown + incoming.length });
       }
     } finally {
       if (!stale(gen)) setBrowseMoreBusy(false);
@@ -477,10 +479,10 @@ export default function Home() {
     const spotlight = cardsForIds(cards, ids.spotlightIds);
     return {
       recentlySeen: cardsForIds(cards, ids.recentlySeenIds).slice(0, 20),
-      newCards: cardsForIds(cards, ids.newArrivalIds),
-      bestSellers: cardsForIds(cards, ids.bestSellerIds),
-      featured: cardsForIds(cards, ids.featuredIds),
-      spotlight: spotlight.length ? spotlight : cards,
+      newCards: sortTopMoversFirst(cardsForIds(cards, ids.newArrivalIds)),
+      bestSellers: sortTopMoversFirst(cardsForIds(cards, ids.bestSellerIds)),
+      featured: sortTopMoversFirst(cardsForIds(cards, ids.featuredIds)),
+      spotlight: sortTopMoversFirst(spotlight.length ? spotlight : cards),
     };
   });
 

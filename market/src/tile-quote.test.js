@@ -3,7 +3,7 @@ import test from 'node:test';
 import { cheapestAvailableListing, resolveAskListing } from './cart-offer.js';
 import { createAskFlow } from './cart-add.js';
 import {
-  askFromCard, bidFromCard, trendFromCard, facetLabel,
+  askFromCard, bidFromCard, trendFromCard, sortTopMoversFirst, facetLabel,
   quoteAmount, askHalf, sellQuery, buyQuery, medianSoldPkn, TREND_MIN_DAYS,
 } from './tile-quote.js';
 
@@ -348,4 +348,26 @@ test('PH-C051 buyQuery opens the desk buy flow with the facet when known', () =>
   assert.equal(buyQuery({}), '?buy=1');
   assert.equal(buyQuery({ condition: 'NM', language: 'EN' }), '?buy=1&condition=NM&language=EN');
   assert.equal(buyQuery({ language: 'de' }), '?buy=1&language=DE');
+});
+
+test('sortTopMoversFirst ranks evidenced movers by |pct| descending and preserves non-mover order', () => {
+  const evidenced = { trendFacet: '30d:NM:EN', trendRecentDays: 5, trendBaselineDays: 4 };
+  const input = [
+    { id: 'flat', trendPct: 0, ...evidenced },
+    { id: 'none' },
+    { id: 'up20', trendPct: 20.43, ...evidenced },
+    { id: 'thin', trendPct: 99, trendFacet: '30d:NM:EN', trendRecentDays: 1, trendBaselineDays: 4 },
+    { id: 'down60', trendPct: -60.71, ...evidenced },
+    { id: 'tieA', trendPct: 15, ...evidenced },
+    { id: 'tieB', trendPct: -15, ...evidenced },
+    { id: 'up34', trendPct: 34.38, ...evidenced },
+  ];
+  const sorted = sortTopMoversFirst(input);
+  assert.deepEqual(
+    sorted.map((c) => c.id),
+    ['down60', 'up34', 'up20', 'tieA', 'tieB', 'flat', 'none', 'thin'],
+  );
+  // Original array is never mutated.
+  assert.equal(input[0].id, 'flat');
+  assert.deepEqual(sortTopMoversFirst(null), []);
 });
