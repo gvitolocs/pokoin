@@ -422,5 +422,32 @@ class ServerTest(unittest.TestCase):
         self.assertIsNone(self.path, "nothing reached the server")
 
 
+    def test_state_is_written_only_after_confirmed_post(self):
+        root = pathlib.Path(self.folder.name)
+        state_path = root / "cardtrader-expansions.json"
+        fake_bin = root / "fake-newset"
+        fake_bin.write_text(
+            "#!/usr/bin/env python3\nimport pathlib, sys\n"
+            "assert '--write-state' not in sys.argv\n"
+            f"print(pathlib.Path({str(self.report)!r}).read_text())\n"
+        )
+        fake_bin.chmod(0o755)
+        # Failing POST must NOT write state
+        self.status = 500
+        code, _out, _err = silence(lambda: watch.main([
+            "--bin", str(fake_bin), "--state", str(state_path),
+            "--token-file", str(self.token), "--url", self.url]))
+        self.assertEqual(code, 1)
+        self.assertFalse(state_path.exists())
+        # Confirmed POST persists state atomically
+        self.status = 200
+        code, _out, err = silence(lambda: watch.main([
+            "--bin", str(fake_bin), "--state", str(state_path),
+            "--token-file", str(self.token), "--url", self.url]))
+        self.assertEqual(code, 0, err)
+        self.assertTrue(state_path.exists())
+        saved = json.loads(state_path.read_text())
+        self.assertEqual(saved["fingerprint"], "00000000abcd0123")
+
 if __name__ == "__main__":
     unittest.main()
