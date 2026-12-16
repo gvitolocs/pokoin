@@ -202,7 +202,7 @@ export function QueueGrid(props) {
             replacing={props.replacing() === row().id}
             preferredLanguage={props.defaults().language}
             remapTried={props.remapTried}
-            onTogglePick={props.closed() ? undefined : () => props.onTogglePick(row().id)}
+            onTogglePick={props.closed() ? undefined : (opts) => props.onTogglePick(row().id, opts)}
             onFocus={(event) => props.onFocusRow(event, row().id)}
             onPatch={(changes) => props.onPatch(row().id, changes)}
             onPick={(cardId) => props.onPick(row().id, cardId)}
