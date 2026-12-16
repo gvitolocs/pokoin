@@ -7,6 +7,20 @@
 import { game, gameIdFromPath, gamePublicPath, knownGameId, publicGamePath } from './game.js';
 import { listingOrigin } from './inventory-origin.js';
 import { stackPosToIndex } from './scan-model.js';
+import {
+  CONDITION_GRADES,
+  matchesConditionFilter,
+  normalizeConditionGrade,
+  normalizeConditionSelection,
+} from './condition-filter.js';
+import {
+  compareCollectorNumbers,
+  compareLocationValues,
+  comparePriceDiff,
+  compareRarities,
+  compareSetRelease,
+} from './card-sort-fields.js';
+import { naturalCmp } from './zero-sort.js';
 
 export function isLiveInventoryListing(row) {
   if (!row || typeof row !== 'object') return false;
@@ -215,7 +229,7 @@ function inventoryRowHaystack(row) {
  * Set of listing ids).
  */
 export function filterInventoryRows(rows, {
-  query = '', location = '', status = '', condition = '', language = '', origin = '', duplicatesOnly = false, duplicates = null,
+  query = '', location = '', status = '', condition = '', conditions = null, language = '', origin = '', duplicatesOnly = false, duplicates = null,
 } = {}) {
   const list = Array.isArray(rows) ? rows : [];
   const wantOrigin = String(origin || '').toLowerCase();
@@ -223,6 +237,7 @@ export function filterInventoryRows(rows, {
   const needleFold = normalizeLocationToken(needle);
   const wantStatus = String(status || '').toLowerCase();
   const wantCondition = String(condition || '').toUpperCase();
+  const wantConditions = normalizeConditionSelection(conditions);
   const wantLanguage = String(language || '').toUpperCase();
   return list.filter((row) => {
     if (needle) {
@@ -235,9 +250,13 @@ export function filterInventoryRows(rows, {
       const rowStatus = String(row?.status || 'active').toLowerCase();
       if (rowStatus !== wantStatus) return false;
     }
-    if (wantCondition) {
+    if (wantConditions.length) {
+      if (!matchesConditionFilter(row, wantConditions)) return false;
+    } else if (wantCondition) {
       const rowCondition = String(row?.condition || 'NM').toUpperCase();
-      if (rowCondition !== wantCondition) return false;
+      if (rowCondition !== wantCondition && normalizeConditionGrade(rowCondition) !== normalizeConditionGrade(wantCondition)) {
+        return false;
+      }
     }
     if (wantLanguage) {
       const rowLanguage = String(row?.language || '').toUpperCase();
@@ -249,26 +268,81 @@ export function filterInventoryRows(rows, {
   });
 }
 
-export const INVENTORY_SORTS = ['newest', 'oldest', 'price-up', 'price-down', 'qty-down', 'name'];
+export const INVENTORY_SORTS = [
+  'newest',
+  'oldest',
+  'name',
+  'name-desc',
+  'collector-up',
+  'collector-down',
+  'rarity-up',
+  'rarity-down',
+  'release-up',
+  'release-down',
+  'price-up',
+  'price-down',
+  'diff-up',
+  'diff-down',
+  'location-up',
+  'location-down',
+  'condition-up',
+  'condition-down',
+  'qty-down',
+];
+
+const CONDITION_ORDER = new Map(CONDITION_GRADES.map((grade, index) => [grade, index]));
 
 /** Sort rows for the inventory table. */
-export function sortInventoryRows(rows, sort = 'newest') {
+export function sortInventoryRows(rows, sort = 'newest', { marketPriceOf = null } = {}) {
   const list = [...(Array.isArray(rows) ? rows : [])];
   const price = (row) => Number(row?.pricePkn ?? row?.price_pkn ?? 0) || 0;
   const qty = (row) => Number(row?.quantityAvailable ?? row?.quantity_available ?? 0) || 0;
-  const created = (row) => String(row?.createdAt || row?.created_at || '');
-  const name = (row) => String(row?.cardName || row?.name || '').toLowerCase();
+  const created = (row) => String(row?.createdAt || row?.created_at || row?.listedAt || row?.listed_at || '');
+  const name = (row) => String(row?.cardName || row?.name || '');
+  const setName = (row) => String(row?.setName || row?.set_name || '');
+  const collector = (row) => row?.collectorNumber ?? row?.collector_number ?? '';
+  const condRank = (row) => {
+    const grade = normalizeConditionGrade(row?.condition || 'NM') || 'NM';
+    return CONDITION_ORDER.has(grade) ? CONDITION_ORDER.get(grade) : 99;
+  };
+  const mkt = typeof marketPriceOf === 'function' ? marketPriceOf : () => null;
   switch (sort) {
     case 'oldest':
       return list.sort((a, b) => created(a).localeCompare(created(b)));
     case 'price-up':
-      return list.sort((a, b) => price(a) - price(b));
+      return list.sort((a, b) => price(a) - price(b) || naturalCmp(name(a), name(b)));
     case 'price-down':
-      return list.sort((a, b) => price(b) - price(a));
+      return list.sort((a, b) => price(b) - price(a) || naturalCmp(name(a), name(b)));
     case 'qty-down':
-      return list.sort((a, b) => qty(b) - qty(a));
+      return list.sort((a, b) => qty(b) - qty(a) || naturalCmp(name(a), name(b)));
     case 'name':
-      return list.sort((a, b) => name(a).localeCompare(name(b)));
+      return list.sort((a, b) => naturalCmp(name(a), name(b)) || naturalCmp(setName(a), setName(b)));
+    case 'name-desc':
+      return list.sort((a, b) => naturalCmp(name(b), name(a)) || naturalCmp(setName(b), setName(a)));
+    case 'collector-up':
+      return list.sort((a, b) => compareCollectorNumbers(collector(a), collector(b), 'asc') || naturalCmp(setName(a), setName(b)) || naturalCmp(name(a), name(b)));
+    case 'collector-down':
+      return list.sort((a, b) => compareCollectorNumbers(collector(a), collector(b), 'desc') || naturalCmp(setName(a), setName(b)) || naturalCmp(name(a), name(b)));
+    case 'rarity-up':
+      return list.sort((a, b) => compareRarities(a, b, 'asc') || naturalCmp(name(a), name(b)));
+    case 'rarity-down':
+      return list.sort((a, b) => compareRarities(a, b, 'desc') || naturalCmp(name(a), name(b)));
+    case 'release-up':
+      return list.sort((a, b) => compareSetRelease(a, b, 'asc') || compareCollectorNumbers(collector(a), collector(b), 'asc') || naturalCmp(name(a), name(b)));
+    case 'release-down':
+      return list.sort((a, b) => compareSetRelease(a, b, 'desc') || compareCollectorNumbers(collector(a), collector(b), 'asc') || naturalCmp(name(a), name(b)));
+    case 'diff-up':
+      return list.sort((a, b) => comparePriceDiff(price(a), mkt(a), price(b), mkt(b), 'asc') || naturalCmp(name(a), name(b)));
+    case 'diff-down':
+      return list.sort((a, b) => comparePriceDiff(price(a), mkt(a), price(b), mkt(b), 'desc') || naturalCmp(name(a), name(b)));
+    case 'location-up':
+      return list.sort((a, b) => compareLocationValues(rowLocationText(a), rowLocationText(b), { dir: 'asc' }) || naturalCmp(name(a), name(b)));
+    case 'location-down':
+      return list.sort((a, b) => compareLocationValues(rowLocationText(a), rowLocationText(b), { dir: 'desc' }) || naturalCmp(name(a), name(b)));
+    case 'condition-up':
+      return list.sort((a, b) => (condRank(a) - condRank(b)) || naturalCmp(name(a), name(b)));
+    case 'condition-down':
+      return list.sort((a, b) => (condRank(b) - condRank(a)) || naturalCmp(name(a), name(b)));
     case 'newest':
     default:
       return list.sort((a, b) => created(b).localeCompare(created(a)));
