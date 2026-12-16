@@ -67,7 +67,10 @@ impl CtAsks {
         }
         let rows = u32::from_le_bytes(bytes[16..20].try_into().unwrap()) as usize;
         if bytes.len() < HEADER + rows * ROW {
-            return Err(format!("truncated PKP3: {rows} rows need {} bytes", HEADER + rows * ROW));
+            return Err(format!(
+                "truncated PKP3: {rows} rows need {} bytes",
+                HEADER + rows * ROW
+            ));
         }
         let mut out: Vec<Ask> = bytes[HEADER..HEADER + rows * ROW]
             .chunks_exact(ROW)
@@ -82,7 +85,10 @@ impl CtAsks {
         out.sort_by_key(|ask| ask.card_id);
         out.shrink_to_fit();
         let generated_at = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
-        Ok(Self { rows: out, generated_at })
+        Ok(Self {
+            rows: out,
+            generated_at,
+        })
     }
 
     /// Every source-7 row, sorted by card id (the price store's refill).
@@ -125,7 +131,10 @@ pub fn lang_code(raw: &str) -> Option<u8> {
         "KR" | "KOREAN" => "KO",
         other => other,
     };
-    LANGS.iter().position(|lang| *lang == code).map(|i| i as u8 + 1)
+    LANGS
+        .iter()
+        .position(|lang| *lang == code)
+        .map(|i| i as u8 + 1)
 }
 
 /// Condition index (0 NM … 4 PO) of a `price_check::condition_key`.
@@ -143,8 +152,17 @@ pub fn condition_index(key: &str) -> Option<u8> {
 /// `(cheapest ask overall, cheapest ask of this facet)` in EUR cents. The
 /// facet price is the cheapest copy of the same language and finish in this
 /// condition or a better one; a worse copy never prices a better condition.
-pub fn facet_cents(asks: &[Ask], language: &str, condition: &str, finish: bool) -> (Option<u32>, Option<u32>) {
-    let cheapest = asks.iter().map(|ask| ask.cents).filter(|cents| *cents > 0).min();
+pub fn facet_cents(
+    asks: &[Ask],
+    language: &str,
+    condition: &str,
+    finish: bool,
+) -> (Option<u32>, Option<u32>) {
+    let cheapest = asks
+        .iter()
+        .map(|ask| ask.cents)
+        .filter(|cents| *cents > 0)
+        .min();
     let (Some(lang), Some(cond)) = (lang_code(language), condition_index(condition)) else {
         return (cheapest, None);
     };
@@ -165,7 +183,13 @@ pub fn facet_cents(asks: &[Ask], language: &str, condition: &str, finish: bool) 
 /// ignored): its language, its finish, and its condition or a better one.
 /// [`facet_cents`] is the all-on case and is used for it. An attribute the
 /// listing does not state matches nothing when it is asked for.
-pub fn facet_cents_by(asks: &[Ask], language: &str, condition: &str, finish: bool, m: crate::price_check::Match) -> Option<u32> {
+pub fn facet_cents_by(
+    asks: &[Ask],
+    language: &str,
+    condition: &str,
+    finish: bool,
+    m: crate::price_check::Match,
+) -> Option<u32> {
     if m.condition && m.language && m.finish {
         return facet_cents(asks, language, condition, finish).1;
     }
@@ -178,7 +202,9 @@ pub fn facet_cents_by(asks: &[Ask], language: &str, condition: &str, finish: boo
         .filter(|ask| ask.cents > 0)
         .filter(|ask| {
             split_variant(ask.variant).is_some_and(|(l, c, f)| {
-                (!m.language || Some(l) == lang) && (!m.condition || cond.is_some_and(|cond| c <= cond)) && (!m.finish || f == finish)
+                (!m.language || Some(l) == lang)
+                    && (!m.condition || cond.is_some_and(|cond| c <= cond))
+                    && (!m.finish || f == finish)
             })
         })
         .map(|ask| ask.cents)
@@ -225,11 +251,18 @@ fn http() -> &'static reqwest::Client {
 /// requests go through [`ct_asks`]). A game without a file answers `HTTP 404`.
 pub async fn download(game: &str) -> Result<CtAsks, String> {
     let url = format!("{}/v1/prices/{}", origin(), game);
-    let response = http().get(&url).send().await.map_err(|error| format!("{url}: {error}"))?;
+    let response = http()
+        .get(&url)
+        .send()
+        .await
+        .map_err(|error| format!("{url}: {error}"))?;
     if !response.status().is_success() {
         return Err(format!("{url}: HTTP {}", response.status().as_u16()));
     }
-    let bytes = response.bytes().await.map_err(|error| format!("{url}: {error}"))?;
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|error| format!("{url}: {error}"))?;
     // Parsing Magic's file is millions of rows: off the async workers.
     tokio::task::spawn_blocking(move || CtAsks::parse(&bytes))
         .await
@@ -264,6 +297,9 @@ pub async fn ct_asks(game: &str) -> Option<Arc<CtAsks>> {
             guard.as_ref().and_then(|cached| cached.asks.clone())
         }
     };
-    *guard = Some(Slot { asks: asks.clone(), at: Instant::now() });
+    *guard = Some(Slot {
+        asks: asks.clone(),
+        at: Instant::now(),
+    });
     asks
 }
