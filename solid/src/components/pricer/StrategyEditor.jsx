@@ -170,9 +170,9 @@ export function createStrategyEditor(options = {}) {
     setError('');
   }
 
-  async function save() {
+  async function save(meta) {
     setTouched(true);
-    if (problem() || busy()) return;
+    if (problem() || busy()) return '';
     setBusy('save');
     setError('');
     try {
@@ -184,7 +184,7 @@ export function createStrategyEditor(options = {}) {
       setPending(null);
       setTouched(false);
       setSaved('Saved.');
-      options.onSaved?.(next || { ...draft(), id });
+      options.onSaved?.(next || { ...draft(), id }, meta);
       return id;
     } catch (err) {
       setError(err.message || 'Could not save the strategy.');
@@ -469,13 +469,33 @@ export default function StrategyEditor(props) {
             {editor.busy() === 'delete' ? 'Deleting…' : 'Delete strategy'}
           </button>
         </Show>
-        <button type="button" class="btn ghost" disabled={Boolean(editor.busy())} onClick={() => editor.duplicate()}>Duplicate</button>
-        <Show when={editor.unsaved()}>
+        <Show when={!props.compact}>
+          <button type="button" class="btn ghost" disabled={Boolean(editor.busy())} onClick={() => editor.duplicate()}>Duplicate</button>
+        </Show>
+        <Show when={props.onCancel}>
+          <button type="button" class="btn ghost" disabled={Boolean(editor.busy())} onClick={() => props.onCancel()}>Cancel</button>
+        </Show>
+        <Show when={!props.compact && editor.unsaved()}>
           <button type="button" class="btn ghost" disabled={Boolean(editor.busy())} onClick={() => editor.discard()}>Discard</button>
           <span class="pricer-unsaved">Unsaved changes</span>
         </Show>
-        <button type="button" class="btn" disabled={Boolean(editor.busy()) || (editor.touched() && Boolean(editor.problem()))} onClick={() => editor.save()}>
-          {editor.busy() === 'save' ? 'Saving…' : 'Save'}
+        <Show when={props.saveOnlyLabel}>
+          <button
+            type="button"
+            class="btn ghost"
+            disabled={Boolean(editor.busy()) || (editor.touched() && Boolean(editor.problem()))}
+            onClick={() => editor.save({ pick: false })}
+          >
+            {editor.busy() === 'save' ? 'Saving…' : props.saveOnlyLabel}
+          </button>
+        </Show>
+        <button
+          type="button"
+          class="btn"
+          disabled={Boolean(editor.busy()) || (editor.touched() && Boolean(editor.problem()))}
+          onClick={() => editor.save({ pick: true })}
+        >
+          {editor.busy() === 'save' ? 'Saving…' : (props.submitLabel || 'Save')}
         </button>
       </div>
       <Show when={editor.draft().id && editor.usedBy().length}>
