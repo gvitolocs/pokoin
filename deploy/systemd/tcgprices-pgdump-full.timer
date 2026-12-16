@@ -1,0 +1,10 @@
+[Unit]
+Description=Run weekly full encrypted tcgprices pg_dump to MyBook
+
+[Timer]
+OnCalendar=Sun *-*-* 04:00:00 UTC
+RandomizedDelaySec=5m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

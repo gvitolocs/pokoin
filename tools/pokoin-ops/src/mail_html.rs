@@ -43,7 +43,7 @@ pub fn category_badge(key: &str) -> (&'static str, &'static str, &'static str, &
         ("DB", "◈", "#4f46e5", "#ffffff")
     } else if k.starts_with("disk") {
         ("DISK", "▣", "#0d9488", "#ffffff")
-    } else if k.starts_with("backup") {
+    } else if k.starts_with("backup") || k.starts_with("host-backup") {
         ("BAK", "⛁", "#059669", "#ffffff")
     } else if k.starts_with("api.") {
         ("API", "⚡", "#7c3aed", "#ffffff")

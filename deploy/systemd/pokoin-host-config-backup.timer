@@ -1,0 +1,10 @@
+[Unit]
+Description=Run daily encrypted host-config snapshot (nespc + pi-home)
+
+[Timer]
+OnCalendar=*-*-* 04:45:00
+RandomizedDelaySec=5m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
