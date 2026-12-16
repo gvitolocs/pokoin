@@ -205,11 +205,13 @@ pub fn sanitize_strategy(input: &Value, existing: Option<&Value>, others: &[Valu
     out.insert("zeroOnly".into(), json!(is_zero_only));
     out.insert(
         "zeroSeller".into(),
-        json!(if is_zero_only && word(input, "zeroSeller", 20) == "normal" {
-            "normal"
-        } else {
-            "pro"
-        }),
+        json!(
+            if is_zero_only && word(input, "zeroSeller", 20) == "normal" {
+                "normal"
+            } else {
+                "pro"
+            }
+        ),
     );
     out.insert("match".into(), match_json(toggles));
     // Fee-exclusive unless the seller asks for the CardTrader ask itself.
@@ -605,7 +607,12 @@ fn source_market(source: &str) -> &'static str {
 
 /// Why a rule found no number, in the seller's words: `reason` is what the
 /// desk shows under the row's price, so it names the market, not the field.
-fn no_number_reason(source: &str, zero_only: bool, zero_seller: &str, status: Option<&str>) -> Option<String> {
+fn no_number_reason(
+    source: &str,
+    zero_only: bool,
+    zero_seller: &str,
+    status: Option<&str>,
+) -> Option<String> {
     if zero_only {
         return Some(if zero_seller == "normal" {
             "no normal Zero offer for this card".into()
@@ -635,7 +642,11 @@ pub fn plan_explain(comp: Option<&Value>, strategy: &Value) -> Value {
     let key = effective_match(strategy).key();
     let reference = strategy_comp(comp.unwrap_or(&Value::Null), strategy);
     let status = source_status(comp, source, basis);
-    let ct_map = if zero_only { zero_match_key(strategy) } else { "ctMatch" };
+    let ct_map = if zero_only {
+        zero_match_key(strategy)
+    } else {
+        "ctMatch"
+    };
     let offers = (source == "cardtrader" && basis == "offers")
         .then(|| {
             comp.and_then(|comp| comp.get(ct_map))
@@ -686,7 +697,14 @@ pub fn strategy_summary(strategy: &Value) -> String {
     // naming the Zero seller tier when Zero-only is on.
     if source == "cardtrader" && basis == "offers" {
         if zero_only(strategy) {
-            parts.push(if zero_seller(strategy) == "normal" { "Zero · normal" } else { "Zero · pro" }.to_string());
+            parts.push(
+                if zero_seller(strategy) == "normal" {
+                    "Zero · normal"
+                } else {
+                    "Zero · pro"
+                }
+                .to_string(),
+            );
         }
     } else {
         parts.push(number.to_string());
@@ -1130,7 +1148,12 @@ mod tests {
         assert_eq!(strategy_comp(&comp, &normal), Some(346.0));
         let said = plan_explain(Some(&comp), &normal);
         assert_eq!(
-            (said["zeroOnly"].clone(), said["zeroSeller"].clone(), said["offers"].clone(), said["referencePkn"].clone()),
+            (
+                said["zeroOnly"].clone(),
+                said["zeroSeller"].clone(),
+                said["offers"].clone(),
+                said["referencePkn"].clone()
+            ),
             (json!(true), json!("normal"), json!(3), json!(346.0))
         );
         let missing = plan_explain(
