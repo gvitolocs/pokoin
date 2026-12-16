@@ -547,7 +547,7 @@ export function ShipmentPanel(props) {
       <div class="zero-toolbar">
         <button
           type="button"
-          class={['inv-chip', { on: byPt() }]}
+          class={['inv-chip', 'is-slate-chip', { on: byPt() }]}
           aria-pressed={byPt()}
           disabled={!ptComparable()}
           title={ptSortTitle()}
