@@ -260,32 +260,65 @@ function ListingTile(props) {
   const collector = () => String(row()?.collectorNumber || row()?.collector_number || '').trim();
   const loc = () => rowLocationText(row());
   const flag = () => listingLanguageFlag(row()?.language);
+  const href = () => inventoryListingHref(row());
+  const title = () => row()?.cardName || row()?.name || 'Listing';
   const src = () => imageSrc({
     id: row()?.cardId || row()?.card_id,
     imageUrl: row()?.cardImageUrl || row()?.card_image_url || '',
     heroImageUrl: row()?.cardImageUrl || row()?.card_image_url || '',
   }, 'hero');
   return (
-    <a class="collection-tile" href={inventoryListingHref(row())} draggable="false">
-      <ScanImage class="collection-tile-art" letterClass="collection-tile-art scan-letter" src={src()} label={row()?.cardName || row()?.name || 'Listing'} alt={row()?.cardName || 'Listing'} />
-      <span class="collection-tile-body">
-        <strong class="thread-title">{row()?.cardName || row()?.name || 'Listing'}</strong>
-        <span class="thread-meta">{[setName(), collector() ? `#${collector()}` : ''].filter(Boolean).join(' · ')}</span>
-        <span class="inv-tile-facets">
-          <CondChip condition={row()?.condition} width="32" height="22" />
-          <Show when={flag()}>
-            {(f) => <img class="inv-flag" src={f().src} alt={f().code} title={f().code.toUpperCase()} width="16" height="16" loading="lazy" />}
-          </Show>
-          <span class="inv-tile-qty num">×{qty(row())}</span>
+    <>
+      <div class="inv-tile-media">
+        <Show when={props.showPick}>
+          <label
+            class="inv-tile-pick"
+            onPointerDown={(event) => props.onPickPointerDown?.(event)}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <input
+              type="checkbox"
+              aria-label={`Select ${title()}`}
+              checked={props.picked}
+              onChange={() => props.onTogglePick?.()}
+            />
+          </label>
+        </Show>
+        <a class="inv-tile-art-link" href={href()} draggable="false">
+          <ScanImage class="collection-tile-art" letterClass="collection-tile-art scan-letter" src={src()} label={title()} alt={title()} />
+        </a>
+      </div>
+      <div class="inv-tile-info">
+        <div class="inv-tile-main">
+          <a class="inv-tile-title-link" href={href()} draggable="false">
+            <strong class="thread-title">{title()}</strong>
+          </a>
+          <span class="thread-meta">{[setName(), collector() ? `#${collector()}` : ''].filter(Boolean).join(' · ')}</span>
+          <span class="inv-tile-facets">
+            <CondChip condition={row()?.condition} width="32" height="22" />
+            <Show when={flag()}>
+              {(f) => <img class="inv-flag" src={f().src} alt={f().code} title={f().code.toUpperCase()} width="16" height="16" loading="lazy" />}
+            </Show>
+            <span class="inv-tile-qty num">×{qty(row())}</span>
+          </span>
           <Show when={loc()}><span class="inv-tile-loc" title={loc()}>{loc()}</span></Show>
-        </span>
-        <span class="inv-tile-price-row">
-          <span class="collection-tile-price">{props.formatPrice(row()?.pricePkn ?? row()?.price_pkn)}</span>
-          <RowStatus status={row()?.status} />
-        </span>
-        <OriginTags row={row()} duplicates={props.duplicates} />
-      </span>
-    </a>
+          <span class="inv-tile-price-row">
+            <span class="collection-tile-price">{props.formatPrice(row()?.pricePkn ?? row()?.price_pkn)}</span>
+            <RowStatus status={row()?.status} />
+          </span>
+          <OriginTags row={row()} duplicates={props.duplicates} />
+        </div>
+        <div class="inv-tile-bar">
+          <Show when={props.showSilver}>
+            <span class="inv-tile-jumps">
+              <button type="button" class="c-jump-pill is-cm" title="Open on Cardmarket" onClick={() => props.onOpenMarket?.('cardmarket')}>CM ↗</button>
+              <button type="button" class="c-jump-pill is-ct" title="Open on CardTrader" onClick={() => props.onOpenMarket?.('cardtrader')}>CT ↗</button>
+            </span>
+          </Show>
+          <RowActions row={row()} class="inv-tile-actions" busy={props.busy} onEdit={props.onEdit} onDelete={props.onDelete} />
+        </div>
+      </div>
+    </>
   );
 }
 
@@ -1037,34 +1070,24 @@ export default function InventoryBoard(props) {
                       data-listing-id={id}
                       onClick={(event) => onItemClick(id, event)}
                     >
-                      <Show when={props.pricing}>
-                        <label
-                          class="inv-tile-pick"
-                          onPointerDown={(event) => { shiftOnCheck = Boolean(event.shiftKey); }}
-                          onClick={(event) => event.stopPropagation()}
-                        >
-                          <input
-                            type="checkbox"
-                            aria-label={`Select ${row?.cardName || row?.name || 'listing'}`}
-                            checked={selected().has(id)}
-                            onChange={() => {
-                              const shift = shiftOnCheck;
-                              shiftOnCheck = false;
-                              pickListing(id, { shift });
-                            }}
-                          />
-                        </label>
-                      </Show>
-                      <ListingTile row={row} formatPrice={props.formatPrice} duplicates={duplicates()} />
-                      <div class="inv-tile-bar">
-                        <Show when={accountSilver()}>
-                          <span class="inv-tile-jumps">
-                            <button type="button" class="c-jump-pill is-cm" title="Open on Cardmarket" onClick={() => void openCardMarketSource(row, 'cardmarket', row?.marketplaceGame || row?.marketplace_game || game().id)}>CM ↗</button>
-                            <button type="button" class="c-jump-pill is-ct" title="Open on CardTrader" onClick={() => void openCardMarketSource(row, 'cardtrader', row?.marketplaceGame || row?.marketplace_game || game().id)}>CT ↗</button>
-                          </span>
-                        </Show>
-                        <RowActions row={row} class="inv-tile-actions" busy={busyId() === id} onEdit={openEditRow} onDelete={removeRow} />
-                      </div>
+                      <ListingTile
+                        row={row}
+                        formatPrice={props.formatPrice}
+                        duplicates={duplicates()}
+                        showPick={Boolean(props.pricing)}
+                        picked={selected().has(id)}
+                        onPickPointerDown={(event) => { shiftOnCheck = Boolean(event.shiftKey); }}
+                        onTogglePick={() => {
+                          const shift = shiftOnCheck;
+                          shiftOnCheck = false;
+                          pickListing(id, { shift });
+                        }}
+                        showSilver={accountSilver()}
+                        onOpenMarket={(source) => void openCardMarketSource(row, source, row?.marketplaceGame || row?.marketplace_game || game().id)}
+                        busy={busyId() === id}
+                        onEdit={openEditRow}
+                        onDelete={removeRow}
+                      />
                     </div>
                   );
                 }}
