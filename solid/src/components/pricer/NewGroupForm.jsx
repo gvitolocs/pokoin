@@ -9,11 +9,12 @@ import { localizeStrategyName, nameProblem } from '@market/pricer.js';
  */
 export default function NewGroupForm(props) {
   const [name, setName] = createSignal('');
-  const [strategyId, setStrategyId] = createSignal(() => props.strategies?.[0]?.id || '');
+  const [strategyId, setStrategyId] = createSignal(props.strategies?.[0]?.id || '');
   const [autoDaily, setAutoDaily] = createSignal(false);
   const [touched, setTouched] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal('');
+  const chosenStrategyId = () => strategyId() || props.strategies?.[0]?.id || '';
   const problem = () => nameProblem(name(), '', props.groups || [], 'group');
   const idPrefix = props.idPrefix || 'pricer-new-group';
   // Without a currency context the saved text stays as it is.
@@ -22,11 +23,12 @@ export default function NewGroupForm(props) {
   async function submit(event) {
     event.preventDefault();
     setTouched(true);
-    if (problem() || !strategyId() || busy()) return;
+    const sid = chosenStrategyId();
+    if (problem() || !sid || busy()) return;
     setBusy(true);
     setError('');
     try {
-      await props.onCreate({ name: name().trim(), strategyId: strategyId(), autoDaily: autoDaily() });
+      await props.onCreate({ name: name().trim(), strategyId: sid, autoDaily: autoDaily() });
       setName('');
       setTouched(false);
     } catch (err) {
@@ -52,7 +54,7 @@ export default function NewGroupForm(props) {
       </label>
       <label class="ps-field">
         <span>Strategy</span>
-        <select value={strategyId()} onChange={(event) => setStrategyId(event.target.value)} aria-label="Strategy for the new group">
+        <select value={chosenStrategyId()} onChange={(event) => setStrategyId(event.target.value)} aria-label="Strategy for the new group">
           <For each={props.strategies || []}>{(entry) => <option value={entry.id}>{optionText(entry)}</option>}</For>
         </select>
       </label>

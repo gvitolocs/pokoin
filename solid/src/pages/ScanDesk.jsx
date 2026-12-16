@@ -9,6 +9,7 @@ import {
   fetchPricingStrategies,
   fetchSellerBoxSlots,
   savePricingGroup,
+  savePricingStrategies,
   imageSrc,
 } from '@market/api.js';
 import { priceCheckItem, priceCheckKey } from '@market/inventory-price.js';
@@ -60,7 +61,7 @@ import { facetSignature } from '@market/scan-pricing.js';
 import { connectScanStream } from '@market/scan-stream.js';
 import { trackJourney } from '@market/ux-journey.js';
 import { gameIdFromHost } from '@market/game.js';
-import { currencyContext, strategyZeroOnly } from '@market/pricer.js';
+import { currencyContext, normalizeStrategy, strategyZeroOnly } from '@market/pricer.js';
 import { readGridZoom, writeGridZoom } from '@market/grid-zoom.js';
 import { marketUrl } from '@market/punchouts.js';
 import '@market/scan-desk.css';
@@ -1438,6 +1439,22 @@ function ScanDeskDesk(props) {
     if (ids.length) patchRows(ids, { pricing: rowPricingPatch(choice) }, { label: 'Pricing' });
   }
 
+  /** "New strategy…" in the pop-up: the strategy exists, the Pricing choices list it. */
+  async function createPricingStrategy(draft) {
+    const strategy = normalizeStrategy(draft);
+    if (fixture) {
+      const id = strategy.id || `preview-strategy-${Date.now().toString(36)}`;
+      setPricingData((current) => ({
+        ...current,
+        strategies: [...(current?.strategies || []), { ...strategy, id, groupNames: [] }],
+      }));
+      return id;
+    }
+    const data = await savePricingStrategies({ strategy }, await token());
+    await loadPricing();
+    return data.savedId || strategy.id;
+  }
+
   /** "New group…" in the pop-up: the group exists, the Pricing choices list it. */
   async function createPricingGroup(input) {
     if (fixture) {
@@ -2629,6 +2646,7 @@ function ScanDeskDesk(props) {
             current={pricingCurrent()}
             batchLabel={batchPricingLabel()}
             onChoose={choosePricing}
+            onCreateStrategy={createPricingStrategy}
             onCreateGroup={createPricingGroup}
             onClose={() => setPricingFor(null)}
           />
