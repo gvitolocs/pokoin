@@ -1,4 +1,4 @@
-import { lazy } from 'solid-js';
+import { createComponent, lazy } from 'solid-js';
 
 /**
  * Tools, admin and content pages: the test.pokoin.com review boards, the
@@ -22,6 +22,7 @@ const SyncReview = lazy(() => import('../pages/SyncReview.jsx'));
 const ScanDesk = lazy(() => import('../pages/ScanDesk.jsx'));
 const About = lazy(() => import('../pages/About.jsx'));
 const Careers = lazy(() => import('../pages/Careers.jsx'));
+const WorkingOnIt = lazy(() => import('../components/WorkingOnIt.jsx'));
 
 export default [
   { path: '/tests', component: TestsDashboard },
@@ -48,4 +49,6 @@ export default [
   { path: '/forum/topic/:topicId', component: Forum },
   { path: '/about', component: About },
   { path: '/careers', component: Careers },
+  { path: '/maintenance', component: () => createComponent(WorkingOnIt, { preview: true, mode: 'maintenance' }) },
+  { path: '/offline', component: () => createComponent(WorkingOnIt, { preview: true, mode: 'offline' }) },
 ];
