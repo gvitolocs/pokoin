@@ -39,3 +39,19 @@ Production `pokoin.com/card-images/*` proxies to `https://cdn.pokoin.com` (`/srv
 Tests:
 - `node --test market/src/competitive.test.js`
 - `cargo test -p pokoin-catalog-api competitive`
+
+## Multi-TCG Competitive Support
+
+Migration `157_competitive_multigame.sql` adds `game_id` across all `limitless_public_*` tables and `limitless_players`, plus `marketplace_path` and `image_url` on `limitless_public_cards`. `GET /api/marketplace-competitive` accepts `?game=<id>` (or `x-pokoin-game`) for all 9 Limitless TCGs:
+
+- `pokemon` (`/marketplace/competitive`) — `limitlesstcg.com`
+- `one_piece` (`/one-piece/marketplace/competitive`) — `onepiece.limitlesstcg.com` + `play.limitlesstcg.com`
+- `digimon` (`/digimon/marketplace/competitive`) — `play.limitlesstcg.com` (`DCG`) + `limitlesstcg.com/bandai/dcg`
+- `gundam` (`/gundam/marketplace/competitive`) — `play.limitlesstcg.com` (`GUNDAM`) + `limitlesstcg.com/bandai/gundam`
+- `dragon_ball_super` (`/dragon-ball-super/marketplace/competitive`) — `play.limitlesstcg.com` (`FW`/`DBS`) + `limitlesstcg.com/bandai/{fw,dbs}`
+- `lorcana` (`/lorcana/marketplace/competitive`) — `play.limitlesstcg.com` (`LORCANA`) + `limitlesstcg.com/lorcana`
+- `star_wars` (`/star-wars/marketplace/competitive`) — `play.limitlesstcg.com` (`SWU`) + `limitlesstcg.com/swu`
+- `battle_spirits_saga` (`/battle-spirits-saga/marketplace/competitive`) — `play.limitlesstcg.com` (`BSS`) + `limitlesstcg.com/bandai/bss`
+- `riftbound` (`/riftbound/marketplace/competitive`) — `play.limitlesstcg.com` (`RB`) + `limitlesstcg.com/riftbound`
+
+Non-Pokémon rows namespace their primary keys as `<game_id>:<raw_id>` while the API exposes clean per-game URLs. Daily incremental scraping runs on `nespc` via LucinaNet (`pokoin-limitless-multigame-daily.timer`) and syncs to `nezopt` Postgres (streaming to `pi-home`) and both CDN stores via `pokoin-limitless-sync.timer`.
