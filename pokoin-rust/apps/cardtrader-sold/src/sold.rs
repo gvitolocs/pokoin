@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::fx::{FxMap, FxSet};
 
 use crate::engine::{Day, Engine, Episode, Reason, Status, MIN_AGE_DAYS};
-use crate::listing::{round_pkn, sold_condition, Listing, Strings, EMPTY, REVERSE_FACET};
+use crate::listing::{round_pkn, Listing, Strings, EMPTY, REVERSE_FACET};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SoldKey {
@@ -321,47 +321,50 @@ const OUTLIER_MEDIAN_SAMPLES: usize = 2;
 const LEVEL_BAND: f64 = 2.0;
 
 /// Which listings of a facet form its reference set — the cheapest copy of the night's
-/// book an inferred sale is capped to and the facet's ask median. `false` is every
-/// listing of the facet; `true` is only the Zero (hub-eligible) ones, the sellers
-/// CardTrader can move stock through, which is what `cardtrader_facet_prices` prices a
-/// set from.
-pub const REFERENCE_ZERO_ONLY: bool = false;
+/// book a sold row is priced from and the facet's ask median. `true` is only the clean
+/// CardTrader Zero (hub-eligible) listings, so non-Zero direct-shipping asks never
+/// distort the green sold line up or down.
+pub const REFERENCE_ZERO_ONLY: bool = true;
 
-/// The group a live ask is measured over: `pro_floor_all_sql`'s `group by`, plus the
-/// `graded` column this roll already splits rows on, so a slab is never priced against
-/// a raw ask, plus the signed and altered copies. The table's own key stays
-/// `(blueprint_id, observed_day, condition, language, reverse, first_edition, graded)`
-/// — `scripts/sql/131_cardtrader_sold_daily_all_games.sql` — so a signed copy rolls
-/// into the same row as an unsigned one; it is only never *priced* against it.
+/// Nearby-day radius (in days) when an exact night has no recorded Zero floor
+/// (for example a missed dump night or a 1-day Zero stockout).
+const NEARBY_FLOOR_DAYS: Day = 7;
+
+/// Minimum ratio a vanished clean Zero listing must meet relative to the remaining
+/// Zero floor on that night to count as the true cheapest Zero copy rather than a
+/// typo/misprice.
+const MIN_ZERO_UNDERFLOOR_RATIO: f64 = 0.5;
+
+/// Normalized facet key matching `SoldKey`'s condition, language, finish, first edition
+/// and grading dimensions so every sale on a green-line slice looks up the exact same
+/// CardTrader Zero ask bucket. Signed and altered copies never split into empty buckets
+/// and never act as clean Zero reference asks (`is_reference` excludes them).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct FacetKey {
     blueprint: i64,
     condition: u32,
     language: u32,
-    /// The listing's whole foil facet, not the row's collapsed `reverse` boolean: a
-    /// reverse holo and a cold foil are separate reference sets, so neither ever caps the
-    /// other. The row key [`row_reverse`] folds them for Pokémon because that is the
-    /// column `cardtrader_sold_daily` has; the cap has no reason to.
-    foil: u32,
+    /// Pokémon: reverse holo flag (0 or 1), matching `row_reverse(true, ...)`.
+    /// Other games: interned foil facet (`""`, `"foil"`, `"rainbow foil"`, `"cold foil"`, …)
+    /// so distinct foil sub-types keep separate Zero floors.
+    finish: u32,
     first_edition: bool,
     graded: bool,
-    /// `properties->>'signed'`: a signed copy is not capped by an unsigned ask.
-    signed: bool,
-    /// `properties->>'altered'`: the same for an altered copy.
-    altered: bool,
 }
 
 impl FacetKey {
-    pub(crate) fn of(listing: &Listing) -> Self {
+    pub(crate) fn of(listing: &Listing, pokemon: bool) -> Self {
         Self {
             blueprint: listing.blueprint,
-            condition: listing.condition_key,
-            language: listing.language_key,
-            foil: listing.foil,
+            condition: listing.sold_condition,
+            language: listing.sold_language,
+            finish: if pokemon {
+                u32::from(listing.is_reverse)
+            } else {
+                listing.foil
+            },
             first_edition: listing.first_edition,
             graded: listing.graded,
-            signed: listing.signed,
-            altered: listing.altered,
         }
     }
 }
@@ -395,11 +398,10 @@ pub fn ask_median(asks: &[f64]) -> Option<f64> {
     (asks.len() >= OUTLIER_MEDIAN_SAMPLES).then(|| median(asks.to_vec()))
 }
 
-/// Whether a listing of a facet belongs to the reference set that caps an inferred
-/// sale: every copy, or only the Zero (hub-eligible) ones under `zero_only`. The roll
-/// passes [`REFERENCE_ZERO_ONLY`]; a test passes its own choice.
+/// Whether a listing of a facet belongs to the reference set that prices a sale:
+/// never signed or altered, and only Zero (hub-eligible) copies when `zero_only` is true.
 pub fn is_reference(listing: &Listing, zero_only: bool) -> bool {
-    !zero_only || listing.zero
+    !listing.signed && !listing.altered && (!zero_only || listing.zero)
 }
 
 /// One copy of the facet still on the book when the replay ended: the last price it
@@ -423,12 +425,41 @@ pub struct Reference {
 }
 
 impl Reference {
-    /// The facet's cheapest other listing in the book of night `day`, as the replay
-    /// recorded it while it walked that night. `None` for a night the replay had no
-    /// book for and for a night on which nothing but the vanished copies were on sale:
-    /// no reference, so the merged guard judges that sale.
+    /// The facet's cheapest clean Zero listing in the book of night `day`, as the replay
+    /// recorded it while it walked that night.
     pub fn cheapest_on(&self, day: Day) -> Option<f64> {
         self.floors.get(&day).copied()
+    }
+
+    /// The facet's cheapest clean Zero listing on `day`, or the closest recorded night
+    /// within `±max_gap` days (for missed dump nights or single-day stockouts).
+    pub fn cheapest_near(&self, day: Day, max_gap: Day) -> Option<f64> {
+        if let Some(exact) = self.cheapest_on(day) {
+            return Some(exact);
+        }
+        let mut best: Option<(Day, f64)> = None;
+        for (&d, &price) in &self.floors {
+            let gap = (d - day).abs();
+            if gap > max_gap {
+                continue;
+            }
+            best = match best {
+                None => Some((gap, price)),
+                Some((best_gap, best_price)) => {
+                    if gap < best_gap || (gap == best_gap && price < best_price) {
+                        Some((gap, price))
+                    } else {
+                        Some((best_gap, best_price))
+                    }
+                }
+            };
+        }
+        best.map(|(_, price)| price)
+    }
+
+    /// The cheapest surviving clean Zero listing on the facet at the end of the replay.
+    pub fn live_zero_floor(&self) -> Option<f64> {
+        self.copies.iter().map(|copy| copy.price).reduce(f64::min)
     }
 
     /// The same facet's median ask as of `as_of`, one ask being a price and not a
@@ -464,7 +495,9 @@ pub(crate) fn reference_sets(engine: &Engine) -> FxMap<FacetKey, Reference> {
             let Some(price) = listing.price_pkn.filter(|price| *price > 0.0) else {
                 continue;
             };
-            let reference = sets.entry(FacetKey::of(listing)).or_default();
+            let reference = sets
+                .entry(FacetKey::of(listing, engine.pokemon))
+                .or_default();
             reference.copies.push(LiveCopy {
                 last_seen: snap.last_seen,
                 price,
@@ -472,27 +505,38 @@ pub(crate) fn reference_sets(engine: &Engine) -> FxMap<FacetKey, Reference> {
         }
     }
     for &(day, facet, price) in engine.floors() {
-        sets.entry(facet).or_default().floors.insert(day, price);
+        sets.entry(facet)
+            .or_default()
+            .floors
+            .entry(day)
+            .and_modify(|existing| *existing = existing.min(price))
+            .or_insert(price);
     }
     sets
 }
 
-/// The owner's rule (2026-12-02), which replaces the guard wherever the facet had a
-/// reference on the night in question: an inferred sale is recorded at `min(its own
-/// price, the cheapest copy of the same facet that was on sale the night it vanished)`,
-/// and it counts. A pulled listing above that copy can never set a price above it; a
-/// pulled listing that WAS the cheapest keeps its own price, since the cap only ever
-/// lowers. With nothing else on the facet's book that night, nothing measures the facet,
-/// so the merged behaviour stands: the 10x guard against the facet's references, and the
-/// pending observation a repeated level recovers.
+/// Prices every sale (both `InferredSale` and `QuantityDecreased`) at that day's cheapest
+/// clean CardTrader Zero listing for the matching normalized facet (`condition × language ×
+/// finish × first_edition × graded`).
 ///
-/// `cheapest` is [`Reference::cheapest_on`], the facet's cheapest other copy in the book
-/// of the night this sale vanished, and `ask_median` [`Reference::ask_median`], both
-/// `None` for a facet the replay has no reference for. A quantity drop is not priced
-/// this way: the book still holds that stack, so its own ask is not a copy of it.
+/// - When `cheapest` (that day's cheapest clean Zero ask, or a nearby/live Zero floor) is
+///   present:
+///   - A clean Zero listing that itself vanished below `cheapest` (within
+///     [`MIN_ZERO_UNDERFLOOR_RATIO`]) WAS the cheapest Zero listing that day and keeps its
+///     own price.
+///   - Every other sale (overpriced asks, quantity drops on expensive stacks, non-Zero
+///     direct-shipping asks below the Zero floor, signed/altered copies) is priced at
+///     `cheapest`.
+/// - When no Zero floor exists anywhere in the replay for this facet:
+///   - Signed/altered copies and raw non-Zero copies are skipped so unreferenced asks never
+///     inject spikes onto the green sold line.
+///   - Clean Zero copies (the sole Zero listing sold out) and graded slabs fall back to
+///     the existing `counts_as_sale` / `level_recovers` outlier guard.
 #[allow(clippy::too_many_arguments)] // one argument per input the rule reads
 pub(crate) fn price_against_reference(
-    inferred: bool,
+    zero: bool,
+    clean: bool,
+    graded: bool,
     price: f64,
     cheapest: Option<f64>,
     ask_median: Option<f64>,
@@ -501,17 +545,14 @@ pub(crate) fn price_against_reference(
     pending: &[Pending],
     seller: u32,
 ) -> SalePrice {
-    if !inferred {
-        return SalePrice::Own(price);
-    }
     if let Some(cheapest) = cheapest {
-        // A pulled listing that WAS the cheapest keeps its own price: the cap never
-        // raises a sale to the ask, and only a lowered number is capped provenance.
-        return if cheapest < price {
-            SalePrice::Capped(cheapest)
-        } else {
-            SalePrice::Own(price)
-        };
+        if zero && clean && price < cheapest && price >= cheapest * MIN_ZERO_UNDERFLOOR_RATIO {
+            return SalePrice::Own(price);
+        }
+        return SalePrice::Capped(cheapest);
+    }
+    if !clean || (!zero && !graded) {
+        return SalePrice::Skipped;
     }
     if counts_as_sale(price, ask_median, sold_median) || level_recovers(day, price, seller, pending)
     {
@@ -577,9 +618,10 @@ struct Sale {
     price: f64,
     quantity: i64,
     seller: u32,
-    /// A vanished stack, priced against the facet's book of its night. A quantity drop
-    /// is a sale the book still holds a part of, so its own ask is not a copy of itself.
-    inferred: bool,
+    /// Seller is Zero (hub-eligible) for this listing.
+    zero: bool,
+    /// Listing is neither signed nor altered.
+    clean: bool,
     comment: Option<Box<str>>,
 }
 
@@ -662,7 +704,7 @@ fn sale_of(
             return Err(Drop::StillListed);
         }
     }
-    let facet = FacetKey::of(&episode.listing);
+    let facet = FacetKey::of(&episode.listing, pokemon);
     let Some(key) = sold_key(strings, &episode.listing, episode.removed_day, pokemon) else {
         return Err(Drop::NoKey);
     };
@@ -672,7 +714,8 @@ fn sale_of(
         price,
         quantity: i64::from(episode.listing.quantity),
         seller: episode.listing.seller,
-        inferred: episode.reason == Reason::InferredSale,
+        zero: episode.listing.zero,
+        clean: !episode.listing.signed && !episode.listing.altered,
         comment: episode.listing.comment.clone(),
     })
 }
@@ -701,23 +744,19 @@ pub fn row_reverse(pokemon: bool, facet: &str) -> bool {
 /// The row's sold facet: the collapsed condition and the sold language, exactly
 /// as the graph's slices read them.
 fn sold_key(strings: &Strings, listing: &Listing, day: Day, pokemon: bool) -> Option<SoldKey> {
-    let condition = strings.get(listing.condition);
-    let condition = if condition.is_empty() {
-        "NM"
-    } else {
-        condition
-    };
-    let condition = sold_condition(condition)?;
-    let language = strings.get(listing.sold_language).to_string();
-    if language.is_empty() {
+    if listing.sold_condition == EMPTY || listing.sold_language == EMPTY {
         return None;
     }
     Some(SoldKey {
         blueprint: listing.blueprint,
         day,
-        condition,
-        language,
-        reverse: row_reverse(pokemon, strings.get(listing.foil)),
+        condition: strings.get(listing.sold_condition).to_string(),
+        language: strings.get(listing.sold_language).to_string(),
+        reverse: if pokemon {
+            listing.is_reverse
+        } else {
+            listing.is_foil
+        },
         first_edition: listing.first_edition,
         graded: listing.graded,
     })
@@ -786,6 +825,38 @@ pub fn sold_rows_guarded(
     }
     sales.sort_unstable_by_key(|sale| (sale.facet, sale.key.day));
 
+    // Precompute the day-level cheapest clean Zero price per (facet, day): the minimum of
+    // that night's remaining Zero asks (or nearby/live Zero floor) and any clean Zero copy
+    // that itself vanished on that day (within MIN_ZERO_UNDERFLOOR_RATIO of the remaining
+    // floor so a typo listing cannot drag the whole day down).
+    let mut day_zero_floor: FxMap<(FacetKey, Day), f64> = FxMap::default();
+    for sale in &sales {
+        let key = (sale.facet, sale.key.day);
+        let entry = day_zero_floor.entry(key);
+        let base = references.get(&sale.facet).and_then(|book| {
+            book.cheapest_near(sale.key.day, NEARBY_FLOOR_DAYS)
+                .or_else(|| book.live_zero_floor())
+        });
+        let candidate = if sale.zero && sale.clean {
+            match base {
+                Some(floor)
+                    if sale.price < floor && sale.price >= floor * MIN_ZERO_UNDERFLOOR_RATIO =>
+                {
+                    Some(sale.price)
+                }
+                Some(floor) => Some(floor),
+                None => None,
+            }
+        } else {
+            base
+        };
+        if let Some(price) = candidate {
+            entry
+                .and_modify(|existing| *existing = existing.min(price))
+                .or_insert(price);
+        }
+    }
+
     let mut groups: BTreeMap<SoldKey, Group> = BTreeMap::new();
     let mut skipped: BTreeMap<Day, usize> = BTreeMap::new();
     let mut counted: VecDeque<(Day, f64)> = VecDeque::new();
@@ -808,13 +879,11 @@ pub fn sold_rows_guarded(
         }
         pending.retain(|seen| seen.day >= sale.key.day - OUTLIER_MEDIAN_DAYS);
         let book = references.get(&sale.facet);
-        // The reference is the facet's book of this very night: whatever else was on
-        // sale when this listing left, at the price it carried that night. A night the
-        // replay has no book for has no reference, so the merged guard judges it — with
-        // no stored-ask fallback, since a night without a book is not rewritten at all.
-        let cheapest = book.and_then(|set| set.cheapest_on(sale.key.day));
+        let cheapest = day_zero_floor.get(&(sale.facet, sale.key.day)).copied();
         let decided = price_against_reference(
-            sale.inferred,
+            sale.zero,
+            sale.clean,
+            sale.key.graded,
             sale.price,
             cheapest,
             book.and_then(|set| set.ask_median(sale.key.day)),
@@ -838,10 +907,9 @@ pub fn sold_rows_guarded(
             SalePrice::Own(price) => price,
             SalePrice::Capped(price) => price,
         };
-        // The window holds the asking price the sale went to market at, not the capped
-        // one the row stores: a facet with one cheap copy would else judge its own
-        // later sales against that copy's floor, and the cap would starve the guard.
-        counted.push_back((sale.key.day, sale.price));
+        // Feed the accepted Zero-grounded price into the trailing median so unreferenced
+        // outlier asks cannot distort subsequent days.
+        counted.push_back((sale.key.day, price));
         if !in_window {
             continue;
         }
@@ -893,4 +961,160 @@ pub fn percentile_cont(sorted: &[f64], fraction: f64) -> f64 {
     let low = position.floor() as usize;
     let high = position.ceil() as usize;
     sorted[low] + (sorted[high] - sorted[low]) * (position - low as f64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::Night;
+    use crate::listing::Shaper;
+    use serde_json::json;
+    use std::collections::HashMap;
+
+    #[allow(clippy::too_many_arguments)]
+    fn make_listing(
+        shaper: &mut Shaper,
+        id: u64,
+        seller: u64,
+        qty: i32,
+        price_eur: f64,
+        condition: &str,
+        zero: bool,
+        signed: bool,
+    ) -> Listing {
+        shaper
+            .listing(
+                &json!({
+                    "id": id,
+                    "blueprint_id": 418526,
+                    "quantity": qty,
+                    "price": { "cents": (price_eur * 100.0).round() as i64, "currency": "EUR" },
+                    "user": {
+                        "id": seller,
+                        "username": format!("seller_{seller}"),
+                        "can_sell_via_hub": zero,
+                    },
+                    "properties_hash": {
+                        "condition": condition,
+                        "pokemon_language": "en",
+                        "pokemon_reverse": false,
+                        "signed": signed,
+                    }
+                }),
+                None,
+            )
+            .expect("listing")
+    }
+
+    #[test]
+    fn prices_inferred_and_quantity_drop_at_cheapest_zero_listing() {
+        let mut shaper = Shaper::new(0.005, HashMap::new());
+        let mut engine = Engine::default();
+        engine.pokemon = true;
+
+        // Days 100..=103: warmup with:
+        // - listing 1: cheap non-Zero direct-shipping ask (0.04 EUR = 8 PKN)
+        // - listing 2: cheapest clean Zero ask (0.11 EUR = 22 PKN)
+        // - listing 3: overpriced Zero stack (0.33 EUR = 66 PKN, qty 3)
+        // - listing 4: signed Zero ask (0.05 EUR = 10 PKN) — must NOT set clean floor
+        for day in 100..=103 {
+            let rows = vec![
+                make_listing(&mut shaper, 1, 10, 1, 0.04, "Near Mint", false, false),
+                make_listing(&mut shaper, 2, 20, 1, 0.11, "NM", true, false),
+                make_listing(&mut shaper, 3, 30, 3, 0.33, "Near Mint", true, false),
+                make_listing(&mut shaper, 4, 40, 1, 0.05, "Near Mint", true, true),
+            ];
+            let night = Night::new(day);
+            engine.expansion(night, 1, rows);
+            engine.finalize(night);
+        }
+
+        // Day 104: cheap non-Zero listing 1 (8 PKN) vanishes (InferredSale, confirmed over
+        // days 104..=106). Day 107: overpriced Zero stack 3 (66 PKN) drops qty 3 -> 2
+        // (QuantityDecreased). Both days must price at the cheapest clean Zero ask (22 PKN),
+        // ignoring both the cheaper non-Zero ask (8 PKN) and the signed Zero ask (10 PKN).
+        for day in 104..=107 {
+            let qty3 = if day == 107 { 2 } else { 3 };
+            let rows = vec![
+                make_listing(&mut shaper, 2, 20, 1, 0.11, "NM", true, false),
+                make_listing(&mut shaper, 3, 30, qty3, 0.33, "Near Mint", true, false),
+                make_listing(&mut shaper, 4, 40, 1, 0.05, "Near Mint", true, true),
+            ];
+            let night = Night::new(day);
+            engine.expansion(night, 1, rows);
+            engine.finalize(night);
+        }
+
+        let rows = sold_rows(&engine, &shaper.strings, 104, 107);
+        assert_eq!(rows.len(), 2);
+        // Day 104: InferredSale of non-Zero listing 1 priced at Zero floor 22 PKN
+        assert_eq!(rows[0].key.day, 104);
+        assert_eq!(rows[0].key.condition, "NM");
+        assert_eq!(rows[0].key.language, "EN");
+        assert_eq!(rows[0].median_pkn, 22.0);
+        assert_eq!(rows[0].min_pkn, 22.0);
+        assert_eq!(rows[0].max_pkn, 22.0);
+        assert_eq!(rows[0].sold_qty, 1);
+        // Day 107: QuantityDecreased on overpriced 66 PKN stack priced at Zero floor 22 PKN
+        assert_eq!(rows[1].key.day, 107);
+        assert_eq!(rows[1].median_pkn, 22.0);
+        assert_eq!(rows[1].min_pkn, 22.0);
+        assert_eq!(rows[1].max_pkn, 22.0);
+        assert_eq!(rows[1].sold_qty, 1);
+    }
+
+    #[test]
+    fn vanished_cheapest_zero_keeps_its_own_price_over_higher_remaining_zero() {
+        let mut shaper = Shaper::new(0.005, HashMap::new());
+        let mut engine = Engine::default();
+        engine.pokemon = true;
+
+        for day in 100..=103 {
+            let rows = vec![
+                make_listing(&mut shaper, 1, 10, 1, 0.10, "Near Mint", true, false), // 20 PKN
+                make_listing(&mut shaper, 2, 20, 1, 0.14, "Near Mint", true, false), // 28 PKN
+            ];
+            let night = Night::new(day);
+            engine.expansion(night, 1, rows);
+            engine.finalize(night);
+        }
+        // Day 104: cheapest Zero (20 PKN) sells out; remaining Zero is 28 PKN.
+        for day in 104..=107 {
+            let rows = vec![make_listing(
+                &mut shaper,
+                2,
+                20,
+                1,
+                0.14,
+                "Near Mint",
+                true,
+                false,
+            )];
+            let night = Night::new(day);
+            engine.expansion(night, 1, rows);
+            engine.finalize(night);
+        }
+
+        let rows = sold_rows(&engine, &shaper.strings, 104, 104);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].median_pkn, 20.0);
+    }
+
+    #[test]
+    fn skips_unreferenced_raw_non_zero_listing() {
+        assert_eq!(
+            price_against_reference(false, true, false, 500.0, None, None, None, 104, &[], 1),
+            SalePrice::Skipped
+        );
+        // Graded non-Zero without a Zero floor still passes through the outlier guard.
+        assert_eq!(
+            price_against_reference(false, true, true, 500.0, None, None, None, 104, &[], 1),
+            SalePrice::Own(500.0)
+        );
+        // Non-Zero below Zero floor is raised to the Zero floor.
+        assert_eq!(
+            price_against_reference(false, true, false, 8.0, Some(22.0), None, None, 104, &[], 1),
+            SalePrice::Capped(22.0)
+        );
+    }
 }
