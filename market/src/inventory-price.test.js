@@ -230,3 +230,30 @@ test('Pokoin sold fallback is explicitly attributed to CardTrader inferred sales
   assert.match(value.title, /CardTrader 30-day inferred-sale median/);
   assert.equal(inventoryMarketLabel(value), '20000 PKN');
 });
+
+test('CardTrader thin-book outlier flags asks >= 2.5x above Cardmarket guide trend', () => {
+  const beldum = { cardId: '219862', condition: 'NM', language: 'IT' };
+  const val = inventoryMarketValue({
+    '219862:NM:IT:': {
+      ctMatchedPkn: 666,
+      ctMatchedGrossPkn: 700,
+      ctMatch: { CLFE: { pkn: 666, grossPkn: 700, offers: 3 } },
+      sources: { cardmarket: { trend: { '': { pkn: 40, eur: 0.2 } } } },
+    },
+  }, beldum, 'cardtrader');
+  assert.equal(val.offers, 3);
+  assert.deepEqual(val.outlier, { ratio: 17.5, refLabel: 'CM', refPkn: 40 });
+  assert.match(val.title, /17\.5× above Cardmarket guide trend/);
+
+  const dhelmise = { cardId: '798874', condition: 'NM', language: 'EN' };
+  const liquid = inventoryMarketValue({
+    '798874:NM:EN:': {
+      ctMatchedPkn: 437,
+      ctMatchedGrossPkn: 460,
+      ctMatch: { CLFE: { pkn: 437, grossPkn: 460, offers: 26 } },
+      sources: { cardmarket: { trend: { '': { pkn: 462, eur: 2.31 } } } },
+    },
+  }, dhelmise, 'cardtrader');
+  assert.equal(liquid.offers, 26);
+  assert.equal(liquid.outlier, null);
+});
