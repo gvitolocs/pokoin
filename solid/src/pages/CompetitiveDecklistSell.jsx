@@ -480,6 +480,27 @@ export default function CompetitiveDecklistSell() {
                     <strong>{totalPkn() > 0 ? formatSellerPrice(totalPkn(), cur()) : '—'}</strong>
                     <span>{totalPkn() > 0 ? formatPkn(totalPkn()) : 'Batch value'}</span>
                   </div>
+                  <Show
+                    when={signedIn()}
+                    fallback={(
+                      <a
+                        class="btn deck-btn-cart deck-sell-head-cta"
+                        href={signInHref()}
+                        onClick={persistDraftForAuth}
+                      >
+                        Sign in to list {totalCopies()}
+                      </a>
+                    )}
+                  >
+                    <button
+                      type="button"
+                      class="btn deck-btn-cart deck-sell-head-cta"
+                      disabled={submitting() || readyRows().length === 0}
+                      onClick={submitListings}
+                    >
+                      {submitting() ? `Listing ${progress().done}/${progress().total}…` : `List ${totalCopies()} cards`}
+                    </button>
+                  </Show>
                 </div>
               </header>
 
@@ -934,7 +955,7 @@ export default function CompetitiveDecklistSell() {
                                           class="deck-sell-match-opt"
                                           onClick={() => pickCatalogMatch(row, cand)}
                                         >
-                                          <CardArt src={imageSrc(cand, 'grid')} alt={cand.name} />
+                                          <CardArt card={cand} size="grid" alt={cand.name} />
                                           <span>
                                             <strong>{cand.name}</strong>
                                             <em class="muted">{cand.set} {cand.number}</em>
