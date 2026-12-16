@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack }
 import { cardHref, fetchExpansion, fetchPromoFanPool, getJson, imageSrc, peekPromoFanPool } from '@market/api.js';
 import { game, gameHref, isPokemonGame } from '@market/game.js';
 import {
+  heroPromoBanners,
   PROMO_BANNERS,
   promoLedeSegments,
   promoLogoIsName,
@@ -9,7 +10,6 @@ import {
   readStoredPromoBanners,
   rememberPromoBanners,
   samePromoBanners,
-  satellitePromoBanners,
 } from '@market/promo-banners.js';
 import { FAN_POOL, fillFan, pickFan } from '@market/promo-fan.js';
 import { Action, track } from '@market/track.js';
@@ -153,10 +153,12 @@ export default function PromoCarousel() {
   const initialPokemon = untrack(pokemon);
   const initialName = untrack(() => site().name);
   const initialId = untrack(() => site().id);
-  const firstSlug = PROMO_BANNERS[0].slug;
-  const [banners, setBanners] = createSignal(initialPokemon ? PROMO_BANNERS : readStoredPromoBanners(initialId));
+  const initialStored = readStoredPromoBanners(initialId);
+  const initialSlides = initialStored.length ? initialStored : (initialPokemon ? PROMO_BANNERS : []);
+  const firstSlug = initialSlides[0]?.slug || PROMO_BANNERS[0].slug;
+  const [banners, setBanners] = createSignal(initialSlides);
   // A satellite read still on its way with no stored slides to show.
-  const [loadingSlides, setLoadingSlides] = createSignal(!initialPokemon && !untrack(banners).length);
+  const [loadingSlides, setLoadingSlides] = createSignal(!initialPokemon && !initialSlides.length);
   const [index, setIndex] = createSignal(0);
   const [cardsBySlug, setCardsBySlug] = createSignal((() => {
     if (!initialPokemon) return {};
@@ -185,17 +187,16 @@ export default function PromoCarousel() {
     const onVis = () => setHidden(document.hidden);
     document.addEventListener('visibilitychange', onVis);
     let cancel = false;
-    if (!initialPokemon) {
-      getJson('/api/marketplace-expansion-page?limit=12')
-        .then((data) => {
-          if (cancel) return;
-          showSlides(initialId, satellitePromoBanners(data?.expansions, initialName));
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (!cancel) setLoadingSlides(false);
-        });
-    }
+    getJson('/api/marketplace-expansion-page?hero=1&limit=5')
+      .then((data) => {
+        if (cancel) return;
+        const next = heroPromoBanners(data?.expansions, initialName, { pokemon: initialPokemon });
+        if (next.length) showSlides(initialId, next);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancel) setLoadingSlides(false);
+      });
     return () => {
       cancel = true;
       mq.removeEventListener('change', onMotion);
@@ -209,22 +210,21 @@ export default function PromoCarousel() {
     setIndex(0);
     setLogoFailed('');
     setCardsBySlug({});
-    if (isPokemon) {
-      setBanners(PROMO_BANNERS);
-      setLoadingSlides(false);
-      const first = peekPromoFanPool(PROMO_BANNERS[0].slug);
-      if (first?.length) setCardsBySlug({ [PROMO_BANNERS[0].slug]: first });
-      loadFanPool(PROMO_BANNERS[0].slug).catch(() => {});
-      return undefined;
-    }
     const stored = readStoredPromoBanners(id);
-    setBanners(stored);
-    setLoadingSlides(!stored.length);
+    const seed = stored.length ? stored : (isPokemon ? PROMO_BANNERS : []);
+    setBanners(seed);
+    setLoadingSlides(!isPokemon && !seed.length);
+    if (seed[0]?.slug) {
+      const first = peekPromoFanPool(seed[0].slug);
+      if (first?.length) setCardsBySlug({ [seed[0].slug]: first });
+      loadFanPool(seed[0].slug).catch(() => {});
+    }
     let cancel = false;
-    getJson('/api/marketplace-expansion-page?limit=12')
+    getJson('/api/marketplace-expansion-page?hero=1&limit=5')
       .then((data) => {
         if (cancel || game().id !== id) return;
-        showSlides(id, satellitePromoBanners(data?.expansions, game().name));
+        const next = heroPromoBanners(data?.expansions, game().name, { pokemon: isPokemon });
+        if (next.length) showSlides(id, next);
       })
       .catch(() => {})
       .finally(() => {

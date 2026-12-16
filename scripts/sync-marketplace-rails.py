@@ -1729,11 +1729,20 @@ def main() -> None:
             exclude_names=best_names,
             max_per_set=2,
         )
+    hero_resp = get_json(f"{API_ORIGIN}/api/marketplace-expansion-page?hero=1&limit=5")
+    hero_rows = (hero_resp.get("expansions") or []) if isinstance(hero_resp, dict) else []
+    hero_first_name = str(hero_rows[0].get("name") or "").strip() if hero_rows else ""
+    active_new_set = hero_first_name or NEW_CARDS_SET
+    active_new_aliases = (
+        NEW_CARDS_SET_ALIASES
+        if active_new_set.lower() == NEW_CARDS_SET.lower()
+        else (active_new_set.lower(),)
+    )
     live_pool = overlay_pkn(psql_live_set_cards(16))
     new_pool = overlay_pkn(
         psql_cards_for_set_aliases(
-            NEW_CARDS_SET_ALIASES,
-            NEW_CARDS_SET_NEEDLES,
+            active_new_aliases,
+            active_new_aliases,
             limit=400,
             stable_limit=True,
         )
@@ -1749,8 +1758,8 @@ def main() -> None:
 
     meta_rate = {"pknUsdt": float(PKN_USDT_PRICE)}
     new_meta = {
-        "source": "featured_set_override",
-        "set": NEW_CARDS_SET,
+        "source": "latest_major_expansion" if hero_first_name else "featured_set_override",
+        "set": active_new_set,
         "rank": "daily_shuffle",
         "day": new_cards_day,
         **meta_rate,
@@ -1820,7 +1829,9 @@ def main() -> None:
         rows = expansions.get("expansions") or expansions.get("sets") or []
         rails.append(rail("set_index", [], {"expansions": rows}))
 
-    for slug in PROMO_SLUGS:
+    hero_slugs = [str(r.get("slug") or "").strip() for r in hero_rows if str(r.get("slug") or "").strip()]
+    active_promo_slugs = list(dict.fromkeys(hero_slugs + list(PROMO_SLUGS)))
+    for slug in active_promo_slugs:
         page = get_json(
             f"{API_ORIGIN}/api/marketplace-expansion-page?slug={slug}&limit=120&offset=0&productType=card",
             timeout=15,

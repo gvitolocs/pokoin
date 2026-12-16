@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   featuredPromoBanner,
+  heroPromoBanners,
   PROMO_BANNERS,
   promoLedeSegments,
   satellitePromoBanners,
@@ -36,4 +37,31 @@ test('featuredPromoBanner preserves lede fallback without kicker label', () => {
   assert.equal(slide.kicker, undefined);
   assert.equal(slide.slug, 'delta-reign');
   assert.notEqual(slide.lede, slide.cta);
+});
+
+test('satellitePromoBanners prioritizes latest major expansion over largest/promos', () => {
+  const slides = satellitePromoBanners([
+    { expansionId: 4166, code: 'ogn', slug: 'origins', name: 'Origins', cardCount: 353 },
+    { expansionId: 4299, code: 'sfd', slug: 'spiritforged', name: 'Spiritforged', cardCount: 302 },
+    { expansionId: 4348, code: 'nnp', slug: 'nexus-night-promos', name: 'Nexus Night Promos', cardCount: 92 },
+    { expansionId: 4425, code: 'unl', slug: 'unleashed', name: 'Unleashed', cardCount: 300 },
+    { expansionId: 4521, code: 'ven', slug: 'vendetta', name: 'Vendetta', cardCount: 247 },
+    { expansionId: 4522, code: 'rad', slug: 'radiance', name: 'Radiance', cardCount: 243 },
+    { expansionId: 4947, code: 'prk', slug: 'project-k', name: 'Project K', cardCount: 83 },
+    { expansionId: 4951, code: 'rfb', slug: 'rune-kit', name: 'Rune Kit', cardCount: 1 },
+  ], 'Riftbound');
+  assert.deepEqual(slides.map((s) => s.slug), ['radiance', 'vendetta', 'unleashed', 'spiritforged', 'origins']);
+});
+
+test('heroPromoBanners automatically promotes newly imported major Pokémon sets while keeping curated copy', () => {
+  const slides = heroPromoBanners([
+    { expansionId: 4999, code: 'nws', slug: 'nebula-storm', name: 'Nebula Storm', cardCount: 192, nationality: 'western' },
+    { expansionId: 4943, code: 'smf', slug: 'smf', name: 'Ultra Sun Premium Trainer Box', cardCount: 20, nationality: 'japanese' },
+    { expansionId: 4799, code: 'der', slug: 'delta-reign', name: 'Delta Reign', cardCount: 144, nationality: 'western' },
+    { expansionId: 4679, code: '30c', slug: '30th-celebration', name: '30th Celebration', cardCount: 200, nationality: 'western' },
+    { expansionId: 4519, code: 'wcd2025', slug: 'wcd2025', name: 'World Championship Decks 2025', cardCount: 99, nationality: 'western' },
+  ], 'Pokémon', { pokemon: true, limit: 3 });
+  assert.deepEqual(slides.map((s) => s.slug), ['nebula-storm', 'delta-reign', '30th-celebration']);
+  assert.equal(slides[0].lede, '192\u00a0cards in the catalog.');
+  assert.match(slides[1].lede, /Mega Rayquaza ex/);
 });
