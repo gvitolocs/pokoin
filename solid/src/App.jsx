@@ -189,7 +189,42 @@ export default function App(props) {
       <Show when={!(originDown() && !framed)} fallback={<WorkingOnIt />}>
         <Chrome onMessagesUnread={setMessagesUnread}>{route()}</Chrome>
         <CookieBanner />
-        <Show when={chatDock.mod()} fallback={<button type="button" class="chat-fab" aria-label={messagesUnread() ? `Open messages, ${messagesUnread()} unread` : 'Open messages'} onClick={() => { openChatList(); chatDock.warm(); }}><svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path fill="currentColor" d="M12 3C6.48 3 2 6.92 2 11.75c0 2.68 1.35 5.08 3.48 6.74V21l3.2-1.76c1.05.3 2.17.46 3.32.46 5.52 0 10-3.92 10-8.75S17.52 3 12 3z" /></svg><Show when={messagesUnread() > 0}><span class="chat-fab-badge" aria-hidden="true">{messagesUnread() > 9 ? '9+' : messagesUnread()}</span></Show></button>}>
+        <Show when={chatDock.mod()} fallback={(() => {
+          let hoverTimer = null;
+          const clearHover = () => {
+            if (hoverTimer) { clearTimeout(hoverTimer); hoverTimer = null; }
+          };
+          return (
+            <button
+              type="button"
+              class="chat-fab"
+              aria-label={messagesUnread() ? `Open messages, ${messagesUnread()} unread` : 'Open messages'}
+              onPointerEnter={(event) => {
+                if (event.pointerType !== 'mouse') return;
+                chatDock.warm();
+                clearHover();
+                hoverTimer = setTimeout(() => {
+                  hoverTimer = null;
+                  openChatList(undefined, { hover: true });
+                }, 90);
+              }}
+              onPointerLeave={clearHover}
+              onClick={() => {
+                clearHover();
+                openChatList();
+                chatDock.warm();
+              }}
+            >
+              <svg class="chat-fab-ico" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
+                <path fill="currentColor" d="M12 3C6.75 3 2.5 6.8 2.5 11.5c0 2.48 1.18 4.72 3.08 6.27-.14 1.12-.58 2.26-1.26 3.1a.45.45 0 0 0 .42.72c1.82-.2 3.44-.83 4.68-1.63.82.19 1.68.29 2.58.29 5.25 0 9.5-3.8 9.5-8.5S17.25 3 12 3Z" />
+                <circle cx="8.5" cy="11.5" r="1.25" fill="#14121d" />
+                <circle cx="12" cy="11.5" r="1.25" fill="#14121d" />
+                <circle cx="15.5" cy="11.5" r="1.25" fill="#14121d" />
+              </svg>
+              <Show when={messagesUnread() > 0}><span class="chat-fab-badge" aria-hidden="true">{messagesUnread() > 9 ? '9+' : messagesUnread()}</span></Show>
+            </button>
+          );
+        })()}>
           {(mod) => {
             const Dock = untrack(mod).default;
             return <Dock />;
