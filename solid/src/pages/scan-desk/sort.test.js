@@ -158,5 +158,36 @@ test('persistence round-trip and collection-mode fallback', () => {
   assert.equal(scanSortValue({ field: 'price', dir: 'asc' }, { isCollection: true }), 'order:desc');
   assert.deepEqual(parseScanSort('invalid:weird'), DEFAULT_SCAN_SORT);
   assert.equal(scanSortOptions({ isCollection: true }).some((o) => o.value.startsWith('price:')), false);
+  assert.equal(scanSortOptions({ isCollection: true }).some((o) => o.value.startsWith('diff:')), false);
   assert.equal(scanSortOptions({ isCollection: false }).some((o) => o.value === 'unpriced:asc'), true);
+  assert.equal(scanSortOptions({ isCollection: false }).some((o) => o.value === 'collector:asc'), true);
+  assert.equal(scanSortOptions({ isCollection: false }).some((o) => o.value === 'rarity:desc'), true);
+  assert.equal(scanSortOptions({ isCollection: false }).some((o) => o.value === 'release:desc'), true);
+  assert.equal(scanSortOptions({ isCollection: false }).some((o) => o.value === 'diff:desc'), true);
+  assert.equal(scanSortOptions({ isCollection: false }).some((o) => o.value === 'location:desc'), true);
+});
+
+test('sorts by Collector No., Rarity, Set release, % Diff, and Location desc with blanks last', () => {
+  const rich = [
+    { id: 'a', cardName: 'Pikachu', setName: 'Base Set', setReleaseDate: '1999-01-09', collectorNumber: '58/102', rarity: 'Common', location: 'BOX-B', pricePkn: 120 },
+    { id: 'b', cardName: 'Charizard', setName: 'Base Set', setReleaseDate: '1999-01-09', collectorNumber: '4/102', rarity: 'Holo Rare', location: 'BOX-A', pricePkn: 1800 },
+    { id: 'c', cardName: 'Psyduck', setName: '151', setReleaseDate: '2023-09-22', collectorNumber: '#Illustration Rare | 175/165', location: '', pricePkn: 90 },
+  ];
+  assert.deepEqual(ids(sortScanRows(rich, { field: 'collector', dir: 'asc' })), ['b', 'a', 'c']);
+  assert.deepEqual(ids(sortScanRows(rich, { field: 'collector', dir: 'desc' })), ['c', 'a', 'b']);
+  assert.deepEqual(ids(sortScanRows(rich, { field: 'rarity', dir: 'asc' })), ['a', 'b', 'c']);
+  assert.deepEqual(ids(sortScanRows(rich, { field: 'rarity', dir: 'desc' })), ['c', 'b', 'a']);
+  assert.deepEqual(ids(sortScanRows(rich, { field: 'release', dir: 'asc' })), ['b', 'a', 'c']);
+  assert.deepEqual(ids(sortScanRows(rich, { field: 'release', dir: 'desc' })), ['c', 'b', 'a']);
+  assert.deepEqual(ids(sortScanRows(rich, { field: 'location', dir: 'desc' })), ['a', 'b', 'c']);
+
+  const comps = { a: 100, b: 2000, c: null }; // a: +20%, b: -10%, c: no comp
+  assert.deepEqual(
+    ids(sortScanRows(rich, { field: 'diff', dir: 'asc' }, { marketPriceOf: (r) => comps[r.id] })),
+    ['b', 'a', 'c'],
+  );
+  assert.deepEqual(
+    ids(sortScanRows(rich, { field: 'diff', dir: 'desc' }, { marketPriceOf: (r) => comps[r.id] })),
+    ['a', 'b', 'c'],
+  );
 });

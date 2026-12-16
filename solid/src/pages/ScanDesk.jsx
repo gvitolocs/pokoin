@@ -65,8 +65,15 @@ import { gameIdFromHost } from '@market/game.js';
 import { currencyContext, normalizeStrategy, strategyZeroOnly } from '@market/pricer.js';
 import { readGridZoom, writeGridZoom } from '@market/grid-zoom.js';
 import { clearScanPokoContext, setScanPokoContext } from '@market/scan-poko-context.js';
+import {
+  countByConditionGrade,
+  isConditionFilterActive,
+  matchesConditionFilter,
+  normalizeConditionSelection,
+} from '@market/condition-filter.js';
 import { marketUrl } from '@market/punchouts.js';
 import '@market/scan-desk.css';
+import ConditionFilter from '../components/ConditionFilter.jsx';
 import InventoryTargets from '../components/desk/InventoryTargets.jsx';
 import GridZoomControl from '../components/GridZoomControl.jsx';
 import { accountProfile, accountSilver } from '../stores/account.js';
@@ -187,6 +194,10 @@ function ScanDeskDesk(props) {
   const [sort, setSort] = createSignal(readScanSort(viewStore));
   const chooseSort = (next) => setSort(writeScanSort(viewStore, next));
   const toggleColumnSort = (field) => chooseSort(toggleScanSort(effectiveSort(), field));
+  /** Multi-condition / range display filter (`[]` = all grades). Never touches storageList. */
+  const [conditionFilter, setConditionFilter] = createSignal([]);
+  const chooseConditionFilter = (next) => setConditionFilter(normalizeConditionSelection(next));
+  const conditionFilterOn = createMemo(() => isConditionFilterActive(conditionFilter()));
   const [gridZoom, setGridZoom] = createSignal(readGridZoom());
   const chooseGridZoom = (next) => setGridZoom(writeGridZoom(next));
   const [connectMinimized, setConnectMinimized] = createSignal((() => {
@@ -540,7 +551,10 @@ function ScanDeskDesk(props) {
     const { field, dir } = effectiveSort();
     const names = {
       order: '#',
-      card: 'Card',
+      card: 'Name',
+      collector: 'Collector No.',
+      rarity: 'Rarity',
+      release: 'Set release',
       set: 'Set / #',
       language: 'Language',
       condition: 'Condition',
@@ -549,20 +563,28 @@ function ScanDeskDesk(props) {
       location: 'Location',
       quantity: 'Qty',
       price: 'Price',
+      diff: '% Diff',
       unpriced: 'Unpriced',
       pricing: 'Pricing rule',
       state: 'State',
     };
     return [...base, { value: currentVal, label: `${names[field] || field} (${dir === 'asc' ? '↑' : '↓'})` }];
   });
-  /** Display order: sorted view for Table, Grid, and keyboard navigation. */
-  const list = createMemo(() => sortScanRows(storageList(), effectiveSort(), {
+  const conditionCounts = createMemo(() => countByConditionGrade(storageList()));
+  const filteredStorageList = createMemo(() => {
+    const activeConds = conditionFilter();
+    const base = storageList();
+    return activeConds.length ? base.filter((row) => matchesConditionFilter(row, activeConds)) : base;
+  });
+  /** Display order: condition-filtered & sorted view for Table, Grid, and keyboard navigation. */
+  const list = createMemo(() => sortScanRows(filteredStorageList(), effectiveSort(), {
     numbers: rowNumbers(),
     slots: rowSlots(),
     isCollection: submitIntent() === 'collection',
     problemOf: (row) => problems()[row.id] || rowProblem(row, { intent: submitIntent(), priced: rowPriced }),
     reasonOf: (row) => pricingReasons()[row.id] || '',
     pricingLabelOf: (row) => rowPricingChip(row, defaults(), pricingData(), pricingCtx()).label,
+    marketPriceOf: (row) => lastSuggested.get(row.id)?.pkn ?? cheapestCache.get(String(row.cardId || '')) ?? null,
   }));
   const counts = createMemo(() => batchCounts(displayRows(), { intent: submitIntent(), priced: rowPriced }));
   /** The batch's worth, over the rows with pending patches: a typed price or
@@ -651,6 +673,9 @@ function ScanDeskDesk(props) {
 
   /** What the queue says while it holds nothing. */
   function queueEmptyText() {
+    if (conditionFilterOn() && storageList().length > 0) {
+      return `No cards match the selected condition filter (${storageList().length} in batch).`;
+    }
     return session()?.status === 'connected'
       ? 'Scan a card with your phone, or search above to add one.'
       : 'Search above to add a card, or connect your phone to scan.';
@@ -867,6 +892,7 @@ function ScanDeskDesk(props) {
     rememberBatchFlag('stackOff', Boolean(next));
   }
   watch(() => [batch()?.id], ([batchId]) => {
+    setConditionFilter([]);
     setLocationTouched(batchFlag(batchFlags, batchId || '', 'locationTouched'));
     // A stored stack-off flag from before the gate must not grey the gear: the
     // choice is not on offer until the server holds an off value.
@@ -1144,7 +1170,7 @@ function ScanDeskDesk(props) {
     return activeRows().length > 0;
   }
 
-  const activeRows = () => untrack(list).filter((row) => row.status === 'active');
+  const activeRows = () => untrack(storageList).filter((row) => row.status === 'active');
 
   /** Paint the choice and send it: no card already in the batch is touched by it. */
   async function applyDefaults(patch, nextStackOff = null) {
@@ -2719,7 +2745,16 @@ function ScanDeskDesk(props) {
 
       <div class="scan-toolbar">
         <span class="scan-counts">
-          <strong>{counts().cards}</strong> {counts().cards === 1 ? 'card' : 'cards'} · {counts().rows} {counts().rows === 1 ? 'row' : 'rows'}
+          <Show
+            when={conditionFilterOn()}
+            fallback={(
+              <>
+                <strong>{counts().cards}</strong> {counts().cards === 1 ? 'card' : 'cards'} · {counts().rows} {counts().rows === 1 ? 'row' : 'rows'}
+              </>
+            )}
+          >
+            <strong>{list().length}</strong>/{storageList().length} shown
+          </Show>
           {counts().merged ? ` · ${counts().merged} repeat${counts().merged === 1 ? '' : 's'} merged` : ''}
           <Show when={valueLabel() || selectedValueLabel()}>
             <span class="scan-value-pair">
@@ -2755,6 +2790,13 @@ function ScanDeskDesk(props) {
           <Show when={view() === 'grid'}>
             <GridZoomControl value={gridZoom()} onChange={chooseGridZoom} />
           </Show>
+          <ConditionFilter
+            compact
+            value={conditionFilter()}
+            onChange={chooseConditionFilter}
+            counts={conditionCounts()}
+            ariaLabel="Filter scan queue by condition"
+          />
           <label class="scan-sort-select" title="Sort queue by column or card field">
             <span class="scan-sort-icon" aria-hidden="true">⇅</span>
             <select
@@ -3136,7 +3178,13 @@ function ScanDeskDesk(props) {
             <span role="columnheader" class="c-remove" aria-label="Remove" />
           </div>
           <Show when={list().length === 0}>
-            <p class="scan-empty">{queueEmptyText()}</p>
+            <p class="scan-empty">
+              {queueEmptyText()}
+              <Show when={conditionFilterOn() && storageList().length > 0}>
+                {' '}
+                <button type="button" class="linkish" onClick={() => chooseConditionFilter([])}>Show all conditions</button>
+              </Show>
+            </p>
           </Show>
           <For each={list()} keyed={(row) => row.id}>
             {(row) => (
