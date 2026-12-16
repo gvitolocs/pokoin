@@ -1100,4 +1100,37 @@ env "${scoped[@]}" bash "$runner" >/dev/null 2>&1 || true
   || fail "cpu quota: a stage other than newset carries one: $(grep -- '--unit=pokoin-daily-' "$log" | grep -c -- '-p MemorySwapMax=0 -- ') of 10"
 grep -q 'CPUQuota' "$log" && fail "cpu quota: CPUQuota reached a run that never opted in"
 
+# 26. POKOIN_DAILY_GPU_STAGES=off (GPU-less host like nespc): skips CLIP artwork and GPU lease,
+#     but STILL runs CPU Pillow pictures via python3 (or POKOIN_PICTURES_PYTHON).
+: >"$log"
+code=0
+env "${scoped[@]}" POKOIN_DAILY_GPU_STAGES=off bash "$runner" >/dev/null 2>"$tmp/err" || code=$?
+[[ "$code" == 0 ]] || fail "gpu-off pictures: runner exited $code: $(cat "$tmp/err")"
+grep -q -- '--unit=pokoin-daily-pictures-[0-9]\{8\}T[0-9]\{6\}Z -p MemoryMax=512M -p MemorySwapMax=0 -- .*python3 scripts/refresh-all-cardtrader-pictures.py' "$log"   || fail "gpu-off pictures: pictures did not run on CPU without gpu-lease: $(grep 'pictures' "$log")"
+grep -q -- '--unit=pokoin-daily-artwork-' "$log" && fail "gpu-off pictures: artwork should stay skipped"
+grep -q 'gpu-lease' "$log" && fail "gpu-off pictures: gpu-lease should not be invoked"
+
+# 27. POKOIN_DAILY_ANALYTICS=on runs bounded daily analytics refresh after sold stages and reports status.
+cat >"$tmp/bin/docker" <<'SH'
+#!/usr/bin/env bash
+printf 'docker %s
+' "$*" >>"$LOG"
+exit "${DOCKER_STAGE_EXIT:-0}"
+SH
+chmod +x "$tmp/bin/docker"
+: >"$log"
+code=0
+env "${scoped[@]}" POKOIN_DAILY_ANALYTICS=on bash "$runner" >/dev/null 2>"$tmp/err" || code=$?
+[[ "$code" == 0 ]] || fail "analytics stage: runner exited $code: $(cat "$tmp/err")"
+grep -q -- '--unit=pokoin-daily-analytics-[0-9]\{8\}T[0-9]\{6\}Z -p MemoryMax=256M -p MemorySwapMax=0 -- .*docker exec ' "$log"   || fail "analytics stage: missing scoped analytics call: $(grep 'analytics' "$log")"
+grep -q 'refresh_cardtrader_blueprint_daily_analytics' "$log"   || fail "analytics stage: did not call refresh_cardtrader_blueprint_daily_analytics"
+notify_line="$(grep 'cardtrader-daily-notify.py' "$log")"
+[[ "$notify_line" == *"analytics=0"* && "$notify_line" == *"--exit-code 0"* ]]   || fail "analytics stage: summary $notify_line"
+: >"$log"
+code=0
+env "${scoped[@]}" POKOIN_DAILY_ANALYTICS=on DOCKER_STAGE_EXIT=7 bash "$runner" >/dev/null 2>"$tmp/err" || code=$?
+(( code != 0 )) || fail "analytics failure: runner exited 0"
+notify_line="$(grep 'cardtrader-daily-notify.py' "$log")"
+[[ "$notify_line" == *"analytics=7"* && "$notify_line" == *"--exit-code 1"* ]]   || fail "analytics failure: summary $notify_line"
+
 echo "run-all-cardtrader-daily: ok"
