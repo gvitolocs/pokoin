@@ -9206,6 +9206,241 @@ dialog.zoom:not([open]) {
   padding: 0.52rem 0.95rem;
 }
 
+/* Icons, visual cues, and semantic color accents */
+.deck-sell-metric.is-sky strong { color: #7dd3fc; }
+.deck-sell-metric.is-violet strong { color: #d8b4fe; }
+
+.deck-view-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+}
+
+.deck-sell-apply-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+}
+
+.deck-sell-apply-btn.is-apply {
+  border-color: rgb(255 211 61 / 0.38);
+  background: rgb(255 211 61 / 0.08);
+  color: #fde68a;
+}
+
+.deck-sell-apply-btn.is-apply:hover {
+  border-color: var(--yellow);
+  background: rgb(255 211 61 / 0.18);
+  color: var(--yellow);
+}
+
+.deck-sell-apply-btn.is-reprice {
+  border-color: rgb(56 189 248 / 0.38);
+  background: rgb(56 189 248 / 0.08);
+  color: #7dd3fc;
+}
+
+.deck-sell-apply-btn.is-reprice:hover {
+  border-color: #38bdf8;
+  background: rgb(56 189 248 / 0.18);
+  color: #bae6fd;
+}
+
+.deck-sell-energy-btn {
+  border-color: rgb(251 113 133 / 0.36);
+  background: rgb(251 113 133 / 0.08);
+  color: #fda4af;
+}
+
+.deck-sell-energy-btn:hover {
+  border-color: #fb7185;
+  background: rgb(251 113 133 / 0.18);
+  color: #fecdd3;
+}
+
+.deck-sell-energy-restore {
+  border-color: rgb(74 222 128 / 0.45);
+  background: rgb(74 222 128 / 0.1);
+  color: #86efac;
+}
+
+/* Section color edge accents (Pokémon = Gold, Trainer = Sky, Energy = Emerald) */
+.deck-sell-card.sec-pokemon { border-top: 2px solid rgb(255 211 61 / 0.65); }
+.deck-sell-card.sec-trainer { border-top: 2px solid rgb(56 189 248 / 0.65); }
+.deck-sell-card.sec-energy  { border-top: 2px solid rgb(74 222 128 / 0.65); }
+
+.deck-sell-table tbody tr.sec-pokemon td:first-child { box-shadow: inset 3px 0 0 rgb(255 211 61 / 0.72); }
+.deck-sell-table tbody tr.sec-trainer td:first-child { box-shadow: inset 3px 0 0 rgb(56 189 248 / 0.72); }
+.deck-sell-table tbody tr.sec-energy  td:first-child { box-shadow: inset 3px 0 0 rgb(74 222 128 / 0.72); }
+
+/* Price comparison dot */
+.deck-sell-ref-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  color: var(--muted);
+}
+
+.deck-sell-ref-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--muted);
+}
+
+.deck-sell-ref-hint.is-comp .deck-sell-ref-dot { background: #4ade80; }
+.deck-sell-ref-hint.is-above .deck-sell-ref-dot { background: #fbbf24; }
+.deck-sell-ref-hint.is-ref .deck-sell-ref-dot { background: #c084fc; }
+
+/* Location box icon & Ships-from country flag */
+.dsp-loc-ico {
+  flex: none;
+  color: #7dd3fc;
+  margin-right: 0.35rem;
+}
+
+.dsp-country-flag {
+  width: 18px;
+  height: 12px;
+  border-radius: 2px;
+  object-fit: cover;
+  flex: none;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.14);
+}
+
+.dsp-menu-country {
+  left: auto;
+  right: 0;
+  min-width: 7.5rem;
+}
+
+/* Color-coded Pricing rule tone icons & badges */
+.dsp-tone-ico {
+  width: 1.28rem;
+  height: 1.28rem;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.dsp-tone-ico.is-match    { background: rgb(74 222 128 / 0.16); color: #4ade80; }
+.dsp-tone-ico.is-undercut { background: rgb(56 189 248 / 0.16); color: #38bdf8; }
+.dsp-tone-ico.is-premium  { background: rgb(251 191 36 / 0.16); color: #fbbf24; }
+.dsp-tone-ico.is-market   { background: rgb(192 132 252 / 0.16); color: #c084fc; }
+
+.dsp-pricing-btn.is-tone-undercut { border-color: rgb(56 189 248 / 0.45); }
+.dsp-pricing-btn.is-tone-match    { border-color: rgb(74 222 128 / 0.4); }
+.dsp-pricing-btn.is-tone-premium  { border-color: rgb(251 191 36 / 0.45); }
+.dsp-pricing-btn.is-tone-market   { border-color: rgb(192 132 252 / 0.45); }
+
+.dsp-pricing-act.is-inspect {
+  color: #7dd3fc;
+  border-color: rgb(56 189 248 / 0.38);
+}
+
+.dsp-pricing-act.is-inspect:hover {
+  border-color: #38bdf8;
+  color: #bae6fd;
+  background: rgb(56 189 248 / 0.14);
+}
+
+.dsp-pricing-act.is-add {
+  background: rgb(255 211 61 / 0.12);
+}
+
+.dsp-pricing-act.is-add:hover {
+  background: var(--yellow);
+  color: #14121c;
+}
+
+/* Concise Modal Header Status Pill & Visual Inspect Rows */
+.dsp-modal-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.dsp-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.52rem;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+}
+
+.dsp-status-pill.is-synced,
+.dsp-status-pill.is-match    { background: rgb(74 222 128 / 0.16); border: 1px solid rgb(74 222 128 / 0.45); color: #4ade80; }
+.dsp-status-pill.is-undercut { background: rgb(56 189 248 / 0.16); border: 1px solid rgb(56 189 248 / 0.45); color: #38bdf8; }
+.dsp-status-pill.is-local,
+.dsp-status-pill.is-premium  { background: rgb(251 191 36 / 0.16); border: 1px solid rgb(251 191 36 / 0.45); color: #fbbf24; }
+.dsp-status-pill.is-market   { background: rgb(192 132 252 / 0.16); border: 1px solid rgb(192 132 252 / 0.45); color: #c084fc; }
+
+.dsp-rule-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.22rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  border: 1px solid var(--g5);
+  background: var(--g3);
+  color: var(--text);
+}
+
+.dsp-rule-chip.is-match    { border-color: rgb(74 222 128 / 0.4); background: rgb(74 222 128 / 0.1); color: #86efac; }
+.dsp-rule-chip.is-undercut { border-color: rgb(56 189 248 / 0.45); background: rgb(56 189 248 / 0.12); color: #7dd3fc; }
+.dsp-rule-chip.is-premium  { border-color: rgb(251 191 36 / 0.45); background: rgb(251 191 36 / 0.12); color: #fde68a; }
+.dsp-rule-chip.is-market   { border-color: rgb(192 132 252 / 0.45); background: rgb(192 132 252 / 0.12); color: #e9d5ff; }
+
+.dsp-inspect-card-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.dsp-inspect-thumb {
+  width: 1.7rem;
+  height: 2.38rem;
+  border-radius: 4px;
+  overflow: hidden;
+  flex: none;
+  background: var(--g2);
+  display: block;
+}
+
+.dsp-inspect-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.dsp-delta-pill {
+  padding: 0.12rem 0.42rem;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 900;
+}
+
+.dsp-delta-pill.is-match    { background: rgb(74 222 128 / 0.16); color: #4ade80; }
+.dsp-delta-pill.is-undercut { background: rgb(56 189 248 / 0.16); color: #38bdf8; }
+.dsp-delta-pill.is-premium  { background: rgb(251 191 36 / 0.16); color: #fbbf24; }
+.dsp-delta-pill.is-market   { background: rgb(192 132 252 / 0.16); color: #c084fc; }
+
+.dsp-inspect-saved-left {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
 .deck-sell-extra {
   margin-top: 1.25rem;
   background: var(--g3);

@@ -1,8 +1,10 @@
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js';
+import { cardImageSrc } from '@market/competitive.js';
 import { EUR_CONTEXT, localizeStrategyName, normalizeStrategy } from '@market/pricer.js';
 import { formatSellerPrice } from '@market/seller-currency.js';
+import CardArt from '../CardArt.jsx';
 import StrategyEditor, { createStrategyEditor } from '../pricer/StrategyEditor.jsx';
-import { CloseIcon, PlusIcon, TagIcon } from '../pricer/icons.jsx';
+import { ActionIcon, CloseIcon, PlusIcon, TagIcon } from '../pricer/icons.jsx';
 import { strategyTile } from '../pricer/pricer-ui.js';
 import { dismissWhileOpen } from './ListingLangPick.jsx';
 
@@ -10,33 +12,61 @@ export const QUICK_PRICE_PRESETS = [
   {
     id: 'preset:match',
     mode: 'match',
+    tone: 'match',
+    badge: '= Low',
     label: 'Pokoin lowest',
-    summary: 'Match cheapest live offer (fallback market ref)',
-    chips: ['Source: Pokoin / CT lowest', 'Action: Match exact', 'Fallback: Market ref', 'Min: 1 PKN'],
+    summary: 'Match cheapest offer',
+    chips: [
+      { tone: 'match', text: 'Pokoin / CT ask' },
+      { tone: 'match', text: '= Match' },
+      { tone: 'neutral', text: 'Ref fallback' },
+      { tone: 'neutral', text: '≥ 1 PKN' },
+    ],
     seed: { name: 'Match Pokoin Lowest', source: 'pokoin', basis: 'offers', action: 'match', amountPct: 0, amountPkn: 0 },
   },
   {
     id: 'preset:undercut5',
     mode: 'undercut5',
-    label: 'Undercut -5%',
-    summary: '5% below cheapest live offer',
-    chips: ['Source: Pokoin / CT lowest', 'Action: Undercut 5%', 'Fallback: Market ref', 'Min: 1 PKN'],
+    tone: 'undercut',
+    badge: '−5%',
+    label: 'Undercut −5%',
+    summary: '5% under lowest',
+    chips: [
+      { tone: 'match', text: 'Pokoin / CT ask' },
+      { tone: 'undercut', text: '↓ −5%' },
+      { tone: 'neutral', text: 'Ref fallback' },
+      { tone: 'neutral', text: '≥ 1 PKN' },
+    ],
     seed: { name: 'Undercut Lowest 5%', source: 'pokoin', basis: 'offers', action: 'undercut', amountPct: 5, amountPkn: 0 },
   },
   {
     id: 'preset:market',
     mode: 'market',
+    tone: 'market',
+    badge: 'Ref',
     label: 'Market ref',
-    summary: 'Limitless / market reference price',
-    chips: ['Source: Market reference', 'Action: Match exact', 'Fallback: Live lowest', 'Min: 1 PKN'],
+    summary: 'Market trend estimate',
+    chips: [
+      { tone: 'market', text: 'Market ref' },
+      { tone: 'market', text: '◈ Reference' },
+      { tone: 'neutral', text: 'Ask fallback' },
+      { tone: 'neutral', text: '≥ 1 PKN' },
+    ],
     seed: { name: 'Match Cardmarket Trend', source: 'cardmarket', basis: 'trend', action: 'match', amountPct: 0, amountPkn: 0 },
   },
   {
     id: 'preset:plus10',
     mode: 'plus10',
-    label: '+10% above low',
-    summary: '10% premium over cheapest live offer',
-    chips: ['Source: Pokoin / CT lowest', 'Action: Premium +10%', 'Fallback: Market ref', 'Min: 1 PKN'],
+    tone: 'premium',
+    badge: '+10%',
+    label: '+10% above',
+    summary: '10% above lowest',
+    chips: [
+      { tone: 'match', text: 'Pokoin / CT ask' },
+      { tone: 'premium', text: '↑ +10%' },
+      { tone: 'neutral', text: 'Ref fallback' },
+      { tone: 'neutral', text: '≥ 1 PKN' },
+    ],
     seed: { name: 'Lowest +10% Premium', source: 'pokoin', basis: 'offers', action: 'premium', amountPct: 10, amountPkn: 0 },
   },
 ];
@@ -49,7 +79,7 @@ function Caret() {
   );
 }
 
-function EyeSlidersIcon() {
+function EyeIcon() {
   return (
     <svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true">
       <path
@@ -80,9 +110,24 @@ function EditIcon() {
   );
 }
 
+function RuleToneIcon(props) {
+  const tone = () => props.tone || 'match';
+  return (
+    <span class={`dsp-tone-ico is-${tone()}`} aria-hidden="true">
+      <Show
+        when={tone() === 'market'}
+        fallback={<ActionIcon action={tone() === 'undercut' ? 'undercut' : (tone() === 'premium' ? 'premium' : 'match')} size={12} />}
+      >
+        <svg viewBox="0 0 16 16" width="12" height="12">
+          <path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M2 11.5 6 7.5l3 2.5 5-6" />
+        </svg>
+      </Show>
+    </span>
+  );
+}
+
 /**
- * Custom dark/gold Pricing picker with saved strategies, groups, quick presets,
- * plus inline Inspect/Revise and + Create Strategy buttons.
+ * Icon-led, color-coded Pricing strategy picker with inline Inspect/Revise and + Create buttons.
  */
 export function SellPricingPick(props) {
   const [open, setOpen] = createSignal(false);
@@ -93,59 +138,58 @@ export function SellPricingPick(props) {
   const strategies = () => props.strategies || [];
   const groups = () => props.groups || [];
 
-  const activeLabel = createMemo(() => {
+  const activeInfo = createMemo(() => {
     const val = String(props.value || 'preset:match');
     if (val.startsWith('strategy:')) {
       const id = val.slice('strategy:'.length);
       const hit = strategies().find((s) => String(s.id) === id);
-      if (hit) return localizeStrategyName(hit.name, ctx());
+      if (hit) {
+        const tile = strategyTile(hit, ctx());
+        return { label: localizeStrategyName(hit.name, ctx()), tone: tile.icon || 'match', custom: true };
+      }
     }
     if (val.startsWith('group:')) {
       const id = val.slice('group:'.length);
       const hit = groups().find((g) => String(g.id) === id);
-      if (hit) return hit.name;
+      if (hit) return { label: hit.name, tone: 'market', custom: true };
     }
-    const preset = QUICK_PRICE_PRESETS.find((p) => p.id === val || p.mode === val);
-    return preset ? preset.label : 'Pokoin lowest';
+    const preset = QUICK_PRICE_PRESETS.find((p) => p.id === val || p.mode === val) || QUICK_PRICE_PRESETS[0];
+    return { label: preset.label, tone: preset.tone, custom: false };
   });
-
-  const isSavedStrategy = () => {
-    const val = String(props.value || '');
-    return val.startsWith('strategy:') || val.startsWith('group:');
-  };
 
   return (
     <div class={['dsp-pick', 'dsp-pricing', { 'is-open': open() }]} ref={(el) => { root = el; }}>
       <div class="dsp-pricing-row">
         <button
           type="button"
-          class={['dsp-btn', 'dsp-pricing-btn', { 'is-custom': isSavedStrategy() }]}
+          class={['dsp-btn', 'dsp-pricing-btn', `is-tone-${activeInfo().tone}`, { 'is-custom': activeInfo().custom }]}
           aria-haspopup="listbox"
           aria-expanded={open() ? 'true' : 'false'}
-          title={`Pricing strategy: ${activeLabel()}`}
+          title={`Pricing: ${activeInfo().label}`}
           onClick={() => setOpen((v) => !v)}
         >
-          <span class="dsp-pricing-label">{activeLabel()}</span>
+          <RuleToneIcon tone={activeInfo().tone} />
+          <span class="dsp-pricing-label">{activeInfo().label}</span>
           <Caret />
         </button>
 
         <button
           type="button"
-          class="dsp-pricing-act"
-          title={isSavedStrategy() ? 'Inspect or revise selected strategy' : 'Inspect pricing rule & live examples'}
+          class="dsp-pricing-act is-inspect"
+          title={activeInfo().custom ? 'Revise strategy' : 'Inspect rule'}
           aria-label="Inspect or revise pricing strategy"
           onClick={() => {
             setOpen(false);
             props.onInspectCurrent?.();
           }}
         >
-          <EyeSlidersIcon />
+          <EyeIcon />
         </button>
 
         <button
           type="button"
           class="dsp-pricing-act is-add"
-          title="Create new pricing strategy"
+          title="New strategy"
           aria-label="Create new pricing strategy"
           onClick={() => {
             setOpen(false);
@@ -177,6 +221,7 @@ export function SellPricingPick(props) {
                         props.onChange?.(choiceId());
                       }}
                     >
+                      <RuleToneIcon tone={tile().icon} />
                       <span class="dsp-pricing-opt-text">
                         <strong>
                           {localizeStrategyName(strat.name, ctx())}
@@ -193,7 +238,7 @@ export function SellPricingPick(props) {
                     <button
                       type="button"
                       class="dsp-pricing-opt-edit"
-                      title={`Inspect / revise ${strat.name}`}
+                      title={`Revise ${strat.name}`}
                       aria-label={`Inspect or revise ${strat.name}`}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -210,7 +255,7 @@ export function SellPricingPick(props) {
           </Show>
 
           <Show when={groups().length > 0}>
-            <div class="dsp-menu-sec">Pricing groups</div>
+            <div class="dsp-menu-sec">Groups</div>
             <For each={groups()}>
               {(group) => {
                 const choiceId = () => `group:${group.id}`;
@@ -228,10 +273,11 @@ export function SellPricingPick(props) {
                         props.onChange?.(choiceId());
                       }}
                     >
+                      <RuleToneIcon tone="market" />
                       <span class="dsp-pricing-opt-text">
                         <strong>{group.name}</strong>
                         <small class="muted">
-                          {strat() ? localizeStrategyName(strat().name, ctx()) : 'Group strategy'}
+                          {strat() ? localizeStrategyName(strat().name, ctx()) : 'Group'}
                         </small>
                       </span>
                       <Show when={selected()}><em class="dsp-check" aria-hidden="true">✓</em></Show>
@@ -241,7 +287,7 @@ export function SellPricingPick(props) {
                         <button
                           type="button"
                           class="dsp-pricing-opt-edit"
-                          title={`Inspect / revise ${s().name}`}
+                          title={`Revise ${s().name}`}
                           aria-label={`Inspect or revise ${s().name}`}
                           onClick={(e) => {
                             e.stopPropagation();
@@ -275,6 +321,7 @@ export function SellPricingPick(props) {
                       props.onChange?.(preset.id);
                     }}
                   >
+                    <RuleToneIcon tone={preset.tone} />
                     <span class="dsp-pricing-opt-text">
                       <strong>{preset.label}</strong>
                       <small class="muted">{preset.summary}</small>
@@ -292,7 +339,7 @@ export function SellPricingPick(props) {
                       props.onInspectPreset?.(preset);
                     }}
                   >
-                    <EyeSlidersIcon />
+                    <EyeIcon />
                   </button>
                 </div>
               );
@@ -320,10 +367,6 @@ export function SellPricingPick(props) {
   );
 }
 
-/**
- * Modal for Creating, Inspecting, or Revising a pricing strategy directly from
- * the Sell Desk — uses Pokoin's real <StrategyEditor /> component.
- */
 function SellStrategyEditorBody(props) {
   const editor = createStrategyEditor({
     strategy: props.strategy || null,
@@ -338,6 +381,7 @@ function SellStrategyEditorBody(props) {
   return <StrategyEditor editor={editor} heading={false} />;
 }
 
+/** Concise, visual Create / Inspect / Revise pricing strategy modal. */
 export function SellStrategyModal(props) {
   onSettled(() => {
     const onKey = (e) => {
@@ -348,7 +392,6 @@ export function SellStrategyModal(props) {
   });
 
   const isEditorMode = () => props.mode === 'create' || props.mode === 'edit';
-
   const preset = () => props.preset || QUICK_PRICE_PRESETS[0];
   const sampleRows = () => (props.sampleRows || []).slice(0, 4);
 
@@ -366,24 +409,21 @@ export function SellStrategyModal(props) {
             <TagIcon size={18} />
           </div>
           <div class="pricer-modal-title">
-            <h2>
+            <div class="dsp-modal-title-row">
+              <h2>
+                <Show when={isEditorMode()} fallback={preset().label}>
+                  {props.strategy?.id ? props.strategy.name : 'New strategy'}
+                </Show>
+              </h2>
               <Show
                 when={isEditorMode()}
-                fallback={`Inspect · ${preset().label}`}
+                fallback={<span class={`dsp-status-pill is-${preset().tone}`}>{preset().badge}</span>}
               >
-                {props.strategy?.id ? `Revise · ${props.strategy.name}` : 'New pricing strategy'}
+                <span class={['dsp-status-pill', props.signedIn ? 'is-synced' : 'is-local']}>
+                  {props.signedIn ? '● Pricer sync' : '● Local draft'}
+                </span>
               </Show>
-            </h2>
-            <p class="pricer-modal-lede">
-              <Show
-                when={isEditorMode()}
-                fallback={preset().summary}
-              >
-                {props.signedIn
-                  ? 'Saved directly to your Pokoin Pricer and applied immediately to this deck.'
-                  : 'Test and apply to this batch now (sign in to save permanently to your Pokoin Pricer).'}
-              </Show>
-            </p>
+            </div>
           </div>
           <button type="button" class="pricer-modal-close" aria-label="Close" onClick={() => props.onClose?.()}>
             <CloseIcon size={18} />
@@ -397,26 +437,31 @@ export function SellStrategyModal(props) {
               <div class="dsp-inspect-body">
                 <div class="dsp-inspect-chips">
                   <For each={preset().chips}>
-                    {(chip) => <span class="pricer-chip">{chip}</span>}
+                    {(chip) => <span class={`dsp-rule-chip is-${chip.tone}`}>{chip.text}</span>}
                   </For>
                 </div>
 
                 <Show when={sampleRows().length > 0}>
                   <div class="dsp-inspect-preview">
-                    <h4>Live preview on cards in this deck</h4>
+                    <h4>Deck preview</h4>
                     <div class="dsp-inspect-rows">
                       <For each={sampleRows()}>
                         {(r) => (
                           <div class="dsp-inspect-row">
-                            <span class="dsp-inspect-card">
-                              <strong>{r.name}</strong>
-                              <small class="muted">{[r.set, r.num].filter(Boolean).join(' ')}</small>
+                            <span class="dsp-inspect-card-wrap">
+                              <span class="dsp-inspect-thumb">
+                                <CardArt src={cardImageSrc(r)} alt="" />
+                              </span>
+                              <span class="dsp-inspect-card">
+                                <strong>{r.name}</strong>
+                                <small class="muted">{[r.set, r.num].filter(Boolean).join(' ')}</small>
+                              </span>
                             </span>
                             <span class="dsp-inspect-calc">
                               <small class="muted">
-                                Base {r.basePkn > 0 ? formatSellerPrice(r.basePkn, props.currency) : '—'}
+                                {r.basePkn > 0 ? formatSellerPrice(r.basePkn, props.currency) : '—'}
                               </small>
-                              <span class="dsp-inspect-arrow">→</span>
+                              <span class={`dsp-delta-pill is-${preset().tone}`}>{preset().badge}</span>
                               <strong>
                                 {r.resultPkn > 0 ? formatSellerPrice(r.resultPkn, props.currency) : '—'}
                               </strong>
@@ -430,27 +475,33 @@ export function SellStrategyModal(props) {
 
                 <Show when={(props.strategies || []).length > 0}>
                   <div class="dsp-inspect-saved">
-                    <h4>Your saved strategies ({props.strategies.length})</h4>
+                    <h4>Saved ({props.strategies.length})</h4>
                     <div class="dsp-inspect-saved-list">
                       <For each={props.strategies}>
-                        {(s) => (
-                          <div class="dsp-inspect-saved-row">
-                            <div>
-                              <strong>{localizeStrategyName(s.name, props.ctx || EUR_CONTEXT)}</strong>
-                              <small class="muted">
-                                {strategyTile(s, props.ctx || EUR_CONTEXT).source} · {(strategyTile(s, props.ctx || EUR_CONTEXT).rules || []).join(' · ')}
-                              </small>
+                        {(s) => {
+                          const tile = createMemo(() => strategyTile(s, props.ctx || EUR_CONTEXT));
+                          return (
+                            <div class="dsp-inspect-saved-row">
+                              <span class="dsp-inspect-saved-left">
+                                <RuleToneIcon tone={tile().icon} />
+                                <div>
+                                  <strong>{localizeStrategyName(s.name, props.ctx || EUR_CONTEXT)}</strong>
+                                  <small class="muted">
+                                    {tile().source}{tile().rules?.[0] ? ` · ${tile().rules[0]}` : ''}
+                                  </small>
+                                </div>
+                              </span>
+                              <div class="dsp-inspect-saved-acts">
+                                <button type="button" class="deck-sell-chip-btn" onClick={() => props.onSwitchToEdit?.(s)}>
+                                  Revise
+                                </button>
+                                <button type="button" class="deck-sell-chip-btn is-gold" onClick={() => props.onApplyStrategy?.(s)}>
+                                  Apply
+                                </button>
+                              </div>
                             </div>
-                            <div class="dsp-inspect-saved-acts">
-                              <button type="button" class="deck-sell-chip-btn" onClick={() => props.onSwitchToEdit?.(s)}>
-                                Revise
-                              </button>
-                              <button type="button" class="deck-sell-chip-btn is-gold" onClick={() => props.onApplyStrategy?.(s)}>
-                                Apply
-                              </button>
-                            </div>
-                          </div>
-                        )}
+                          );
+                        }}
                       </For>
                     </div>
                   </div>
@@ -462,7 +513,7 @@ export function SellStrategyModal(props) {
                     class="btn deck-btn-cart"
                     onClick={() => props.onCustomizePreset?.(preset())}
                   >
-                    <PlusIcon size={14} /> Customize as new strategy
+                    <PlusIcon size={14} /> Customize
                   </button>
                   <button type="button" class="btn ghost" onClick={() => props.onClose?.()}>
                     Close

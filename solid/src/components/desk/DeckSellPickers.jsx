@@ -1,6 +1,6 @@
 import { createSignal, For, Show } from 'solid-js';
 import { fetchExactNameCards, imageSrc } from '@market/api.js';
-import { SET_ICON } from '@market/competitive.js';
+import { FLAG, SET_ICON } from '@market/competitive.js';
 import { cdnFetchUrl } from '@market/image-urls.js';
 import { conditionChipSrc } from '@market/listing-meta.js';
 import { flagSrc } from '@market/locale.js';
@@ -365,6 +365,9 @@ export function SellLocationPick(props) {
   return (
     <div class={['dsp-pick', 'dsp-loc', { 'is-open': open() }]} ref={(el) => { root = el; }}>
       <div class="dsp-loc-wrap">
+        <svg class="dsp-loc-ico" viewBox="0 0 20 20" width="13" height="13" aria-hidden="true">
+          <path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" d="M3 6.5 10 3l7 3.5-7 3.5L3 6.5Zm0 0V14l7 3.5 7-3.5V6.5M10 10v7.5" />
+        </svg>
         <input
           type="text"
           class="dsp-loc-input"
@@ -439,6 +442,58 @@ export function SellLocationPick(props) {
                 >
                   <span class="dsp-opt-label">{item.name}</span>
                   <span class="dsp-loc-meta muted">{item.meta}</span>
+                </button>
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
+    </div>
+  );
+}
+
+export const SELL_SHIP_COUNTRIES = [
+  'DK', 'DE', 'FR', 'IT', 'ES', 'NL', 'BE', 'AT', 'SE', 'NO', 'FI', 'PL', 'PT', 'IE', 'CH', 'GB', 'US', 'CA', 'JP', 'AU',
+];
+
+/** Flag + country code picker for Ships From. */
+export function SellCountryPick(props) {
+  const [open, setOpen] = createSignal(false);
+  let root;
+  dismissWhileOpen(open, setOpen, () => root);
+  const code = () => String(props.value || 'DK').toUpperCase();
+
+  return (
+    <div class={['dsp-pick', 'dsp-country', { 'is-open': open() }]} ref={(el) => { root = el; }}>
+      <button
+        type="button"
+        class="dsp-btn"
+        aria-haspopup="listbox"
+        aria-expanded={open() ? 'true' : 'false'}
+        aria-label={`Ships from ${code()}`}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <img class="dsp-country-flag" src={cdnFetchUrl(FLAG(code()))} alt="" width="18" height="12" draggable="false" />
+        <span class="dsp-lang-code">{code()}</span>
+        <Caret />
+      </button>
+      <Show when={open()}>
+        <ul class="dsp-menu dsp-menu-country" role="listbox" aria-label="Ships from">
+          <For each={SELL_SHIP_COUNTRIES}>
+            {(cc) => (
+              <li>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={cc === code() ? 'true' : 'false'}
+                  onClick={() => {
+                    setOpen(false);
+                    props.onChange?.(cc);
+                  }}
+                >
+                  <img class="dsp-country-flag" src={cdnFetchUrl(FLAG(cc))} alt="" width="18" height="12" draggable="false" />
+                  <span class="dsp-opt-label">{cc}</span>
+                  <Show when={cc === code()}><em class="dsp-check" aria-hidden="true">✓</em></Show>
                 </button>
               </li>
             )}
