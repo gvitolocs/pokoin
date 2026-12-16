@@ -2606,7 +2606,37 @@ function ScanDeskDesk(props) {
           role="region"
           aria-label="Selected cards"
         >
-          <strong class="scan-pick-count">{picked().size} {picked().size === 1 ? 'card' : 'cards'} selected</strong>
+          <Show
+            when={view() === 'grid'}
+            fallback={
+              <strong class="scan-pick-count">
+                {picked().size} {picked().size === 1 ? 'card' : 'cards'} selected
+              </strong>
+            }
+          >
+            <label
+              class={['scan-pick-all', { 'is-disabled': list().length === 0 }]}
+              title={
+                list().length > 0 && list().every((row) => picked().has(row.id))
+                  ? 'Deselect all cards'
+                  : 'Select all cards'
+              }
+            >
+              <input
+                type="checkbox"
+                aria-label="Select every card"
+                disabled={list().length === 0}
+                checked={list().length > 0 && list().every((row) => picked().has(row.id))}
+                prop:indeterminate={picked().size > 0 && !list().every((row) => picked().has(row.id))}
+                onChange={(event) =>
+                  setPicked(event.currentTarget.checked ? new Set(list().map((row) => row.id)) : new Set())
+                }
+              />
+              <strong class="scan-pick-count">
+                {picked().size} {picked().size === 1 ? 'card' : 'cards'} selected
+              </strong>
+            </label>
+          </Show>
           <BulkEditBar
             rows={list()}
             picked={picked()}
