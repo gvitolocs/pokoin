@@ -6381,3 +6381,30 @@ button.sell-quote b {
   border-color: #5cc47e;
   color: #fff;
 }
+
+
+/* Keep MyPokoin tile CM/CT pills single-line even at Zoom 8-9 & crisp picked state */
+.inv-tile-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem;
+  min-width: 0;
+}
+.inv-tile-jumps {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex: 0 0 auto;
+}
+.inv-tile-bar .c-jump-pill {
+  white-space: nowrap;
+  flex-shrink: 0;
+  padding: 0.14rem 0.36rem;
+  font-size: 0.68rem;
+  line-height: 1.2;
+}
+.inv-tile.is-picked > .collection-tile {
+  border-color: var(--yellow, #ffd33d);
+  box-shadow: 0 0 0 2px rgb(255 211 61 / 0.45);
+}

@@ -26,6 +26,7 @@ import {
 import { conditionChipSrc, conditionShort, conditionTone, listingLanguageFlag } from '@market/listing-meta.js';
 import ScanImage from '../ScanImage.jsx';
 import { accountSilver } from '../../stores/account.js';
+import { registerBandTarget } from '../../lib/select-band.js';
 import { authUser, getBearer } from '../../stores/auth.js';
 import { authSession } from '../../stores/session.js';
 import ListingEditDrawer from './ListingEditDrawer.jsx';
@@ -470,6 +471,47 @@ export default function InventoryBoard(props) {
   const chooseGridZoom = (next) => setGridZoom(writeGridZoom(next));
   const [groupPick, setGroupPick] = createSignal('');
   const [selected, setSelected] = createSignal(new Set());
+  let pickAnchor = '';
+  let shiftOnCheck = false;
+  function pickListing(id, { shift = false } = {}) {
+    const key = String(id || '');
+    if (!key) return;
+    if (shift && pickAnchor) {
+      const ids = pageEntries().map((row) => rowId(row)).filter(Boolean);
+      const from = ids.indexOf(pickAnchor);
+      const to = ids.indexOf(key);
+      if (from >= 0 && to >= 0) {
+        const [lo, hi] = from < to ? [from, to] : [to, from];
+        const next = new Set(selected());
+        for (let idx = lo; idx <= hi; idx += 1) next.add(ids[idx]);
+        setSelected(next);
+        pickAnchor = key;
+        return;
+      }
+    }
+    setSelected(toggleSelected(selected(), key));
+    pickAnchor = key;
+  }
+  function onItemClick(id, event) {
+    if (!props.pricing) return;
+    if (!(event.ctrlKey || event.metaKey || event.shiftKey)) return;
+    if (event.target?.closest?.('button, input, select, textarea')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    pickListing(id, { shift: Boolean(event.shiftKey) });
+  }
+  createEffect(
+    () => Boolean(props.pricing),
+    (enabled) => {
+      if (!enabled) return undefined;
+      return registerBandTarget({
+        selector: '.inv-tile[data-listing-id], .inv-row[data-listing-id]',
+        attr: 'data-listing-id',
+        getSelected: () => selected(),
+        setSelected: (next) => setSelected(next),
+      });
+    },
+  );
   const [actionLine, setActionLine] = createSignal('');
   const [actionError, setActionError] = createSignal('');
   // The listings the "Price selected" pop-up prices (null: closed).
@@ -990,14 +1032,26 @@ export default function InventoryBoard(props) {
                 {(row) => {
                   const id = rowId(row);
                   return (
-                    <div class={['inv-tile', { 'is-picked': selected().has(id) }]} data-listing-id={id}>
+                    <div
+                      class={['inv-tile', { 'is-picked': selected().has(id) }]}
+                      data-listing-id={id}
+                      onClick={(event) => onItemClick(id, event)}
+                    >
                       <Show when={props.pricing}>
-                        <label class="inv-tile-pick" onClick={(event) => event.stopPropagation()}>
+                        <label
+                          class="inv-tile-pick"
+                          onPointerDown={(event) => { shiftOnCheck = Boolean(event.shiftKey); }}
+                          onClick={(event) => event.stopPropagation()}
+                        >
                           <input
                             type="checkbox"
                             aria-label={`Select ${row?.cardName || row?.name || 'listing'}`}
                             checked={selected().has(id)}
-                            onChange={() => setSelected(toggleSelected(selected(), id))}
+                            onChange={() => {
+                              const shift = shiftOnCheck;
+                              shiftOnCheck = false;
+                              pickListing(id, { shift });
+                            }}
                           />
                         </label>
                       </Show>
@@ -1095,14 +1149,23 @@ export default function InventoryBoard(props) {
                   <div
                     class={['inv-row', { 'has-pick': Boolean(props.pricing), 'is-picked': selected().has(id) }]}
                     data-listing-id={id}
+                    onClick={(event) => onItemClick(id, event)}
                   >
                     <Show when={props.pricing}>
-                      <label class="inv-pick">
+                      <label
+                        class="inv-pick"
+                        onPointerDown={(event) => { shiftOnCheck = Boolean(event.shiftKey); }}
+                        onClick={(event) => event.stopPropagation()}
+                      >
                         <input
                           type="checkbox"
                           aria-label={`Select ${row?.cardName || row?.name || 'listing'}`}
                           checked={selected().has(id)}
-                          onChange={() => setSelected(toggleSelected(selected(), id))}
+                          onChange={() => {
+                            const shift = shiftOnCheck;
+                            shiftOnCheck = false;
+                            pickListing(id, { shift });
+                          }}
                         />
                       </label>
                     </Show>

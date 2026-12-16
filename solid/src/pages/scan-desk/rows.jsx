@@ -397,15 +397,20 @@ export function CardIdentity(props) {
 
 /** The tick box of a row the seller picked to price together, with its number. */
 export function PickBox(props) {
+  let shiftOnCheck = false;
   return (
     <Show when={props.onTogglePick} fallback={props.index + 1}>
-      <label class="c-pick">
+      <label class="c-pick" onPointerDown={(event) => { shiftOnCheck = Boolean(event.shiftKey); }}>
         <input
           type="checkbox"
           tabindex={-1}
           checked={Boolean(props.picked)}
           aria-label={`Select ${props.row.cardName || 'row'} for pricing`}
-          onChange={() => props.onTogglePick()}
+          onChange={() => {
+            const shift = shiftOnCheck;
+            shiftOnCheck = false;
+            props.onTogglePick({ shift });
+          }}
         />
         <span>{props.index + 1}</span>
       </label>
