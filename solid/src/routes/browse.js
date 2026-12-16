@@ -24,6 +24,7 @@ const Competitive = lazy(() => import('../pages/Competitive.jsx'));
 const CompetitiveTournaments = lazy(() => import('../pages/CompetitiveTournaments.jsx'));
 const CompetitiveDecks = lazy(() => import('../pages/CompetitiveDecks.jsx'));
 const CompetitiveDecklist = lazy(() => import('../pages/CompetitiveDecklist.jsx'));
+const CompetitiveDecklistSell = lazy(() => import('../pages/CompetitiveDecklistSell.jsx'));
 const CompetitivePlayers = lazy(() => import('../pages/CompetitivePlayers.jsx'));
 const CompetitiveCards = lazy(() => import('../pages/CompetitiveCards.jsx'));
 
@@ -36,6 +37,7 @@ export default [
   { path: '/marketplace/competitive', component: Competitive },
   { path: '/marketplace/competitive/tournaments/:id?', component: CompetitiveTournaments },
   { path: '/marketplace/competitive/decks/:deckId?', component: CompetitiveDecks },
+  { path: '/marketplace/competitive/decklists/:decklistId/sell', component: CompetitiveDecklistSell },
   { path: '/marketplace/competitive/decklists/:decklistId', component: CompetitiveDecklist },
   { path: '/marketplace/competitive/players/:playerId?', component: CompetitivePlayers },
   { path: '/marketplace/competitive/cards/:cardId?', component: CompetitiveCards },
