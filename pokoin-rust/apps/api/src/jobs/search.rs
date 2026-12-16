@@ -35,6 +35,8 @@ const DELTA_SQL: &str = r#"
       coalesce(c.expansion_name, '') as expansion_name,
       coalesce(c.card_number, '') as card_number,
       coalesce(c.rarity, '') as rarity,
+      coalesce(c.item_kind, 'single') as item_kind,
+      coalesce(c.product_variant, '') as product_variant,
       coalesce(c.cdn_image_url, c.image_url, '') as cdn_image_url,
       coalesce(c.search_weight, 0) as search_weight,
       coalesce((
@@ -75,6 +77,67 @@ fn print_bucket(nationality: &str) -> &'static str {
         _ => "unknown",
     }
 }
+
+fn is_overnumbered_number(card_number: &str) -> bool {
+    let bytes = card_number.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            if i < bytes.len() && bytes[i] == b'/' {
+                let left = &card_number[start..i];
+                let denom_start = i + 1;
+                let mut j = denom_start;
+                while j < bytes.len() && bytes[j].is_ascii_digit() {
+                    j += 1;
+                }
+                if j > denom_start {
+                    let right = &card_number[denom_start..j];
+                    if let (Ok(num), Ok(den)) = (left.parse::<u64>(), right.parse::<u64>()) {
+                        if den > 0 && num > den {
+                            return true;
+                        }
+                    }
+                    i = j;
+                    continue;
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
+fn contains_word(haystack: &str, word: &str) -> bool {
+    haystack
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|part| part.eq_ignore_ascii_case(word))
+}
+
+fn search_nicknames(row: &Value) -> String {
+    let item_kind = text(row.get("item_kind"));
+    if !item_kind.is_empty() && !item_kind.eq_ignore_ascii_case("single") {
+        return String::new();
+    }
+    let rarity = text(row.get("rarity"));
+    let card_number = text(row.get("card_number"));
+    let product_variant = text(row.get("product_variant"));
+    if contains_word(&rarity, "showcase") || contains_word(&product_variant, "showcase") {
+        return "overnumbered|showcase|secret".into();
+    }
+    if is_overnumbered_number(&card_number)
+        || contains_word(&rarity, "secret")
+        || contains_word(&card_number, "secret")
+    {
+        return "overnumbered|secret".into();
+    }
+    String::new()
+}
+
 fn hash_fields(row: &Value) -> Option<(String, Vec<(String, String)>)> {
     let id = text(row.get("card_id")).trim().to_string();
     if id.is_empty() {
@@ -107,7 +170,7 @@ fn hash_fields(row: &Value) -> Option<(String, Vec<(String, String)>)> {
         fields.push((
             field.into(),
             if field == "nicknames" {
-                String::new()
+                search_nicknames(row)
             } else {
                 text(row.get(field))
             },
@@ -297,4 +360,49 @@ pub(super) async fn run(options: &Options) -> Result<()> {
         if options.dry_run { " (dry run)" } else { "" }
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod overnumbered_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn assigns_overnumbered_secret_nicknames_for_overnumbered_pokemon_singles() {
+        let ir = json!({
+            "card_id": "522668",
+            "name": "Caterpie",
+            "card_number": "Illustration Rare | 172/165",
+            "rarity": "Card",
+            "item_kind": "single"
+        });
+        assert_eq!(search_nicknames(&ir), "overnumbered|secret");
+
+        let secret = json!({
+            "card_id": "171622",
+            "name": "Mew",
+            "card_number": "025/025",
+            "rarity": "Secret Rare",
+            "item_kind": "single"
+        });
+        assert_eq!(search_nicknames(&secret), "overnumbered|secret");
+
+        let base = json!({
+            "card_id": "522000",
+            "name": "Pikachu",
+            "card_number": "025/165",
+            "rarity": "Common",
+            "item_kind": "single"
+        });
+        assert_eq!(search_nicknames(&base), "");
+
+        let sealed = json!({
+            "card_id": "999999",
+            "name": "Booster Box",
+            "card_number": "201/165",
+            "rarity": "Secret Rare",
+            "item_kind": "product"
+        });
+        assert_eq!(search_nicknames(&sealed), "");
+    }
 }
