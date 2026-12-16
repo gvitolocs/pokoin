@@ -80,6 +80,7 @@ impl CtAsks {
                 variant: b[5],
                 cents: u32::from_le_bytes([b[8], b[9], b[10], b[11]]),
             })
+            .filter(|ask| !crate::ct_fees::is_placeholder_eur_cents(i64::from(ask.cents)))
             .collect();
         // The file is sorted already; sorting again keeps lookups right if not.
         out.sort_by_key(|ask| ask.card_id);

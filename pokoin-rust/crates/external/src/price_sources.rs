@@ -109,7 +109,8 @@ pub const CT_SOLD_SQL: &str = "select blueprint_id, condition, language, reverse
        median_pkn::float8 as median_pkn \
      from public.cardtrader_sold_daily \
      where blueprint_id = any($1::bigint[]) and observed_day >= current_date - 30 \
-       and sold_qty > 0 and median_pkn > 0";
+       and sold_qty > 0 and median_pkn > 0 \
+       and not ((median_pkn between 1999800 and 2001000) or median_pkn >= 19999800)";
 
 /// One decoded row of [`CT_SOLD_SQL`].
 #[derive(Clone, Debug, PartialEq)]
@@ -131,7 +132,8 @@ pub fn ct_sold_row(value: &Value) -> Option<CtSoldRow> {
         reverse: value.get("reverse") == Some(&Value::Bool(true)),
         first_edition: value.get("first_edition") == Some(&Value::Bool(true)),
         graded: value.get("graded") == Some(&Value::Bool(true)),
-        median_pkn: float(value.get("median_pkn"))?,
+        median_pkn: float(value.get("median_pkn"))
+            .filter(|pkn| !crate::ct_fees::is_placeholder_pkn(*pkn))?,
     })
 }
 
