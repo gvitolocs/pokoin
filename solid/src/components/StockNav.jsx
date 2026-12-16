@@ -27,6 +27,7 @@ const WORKSPACE_ITEMS = [
     to: '/dashboard/scan',
     label: 'Scan & List',
     end: false,
+    match: (path) => /(?:^|\/)(?:dashboard|inventory)\/scan(?:\/|$)/.test(path),
     accent: 'gold',
     svg: () => (
       <>
@@ -408,6 +409,7 @@ export default function StockNav(props) {
 
   const active = (tab) => {
     const path = location.pathname.replace(/\/+$/, '') || '/';
+    if (typeof tab.match === 'function') return tab.match(path);
     return path === tab.to || (!tab.end && path.startsWith(`${tab.to}/`));
   };
   const isItemActive = (tab) => active(tab) || Boolean(props.forceActive && tab.label === props.forceActive);
@@ -541,71 +543,25 @@ export default function StockNav(props) {
     );
   }
 
-  return (
-    <div class="mypokoin mypokoin-shell">
-      <aside
-        class={['seller-rail', { 'is-collapsed': collapsed() }]}
-        aria-label="Seller workspace sidebar"
-      >
-        {renderNavBody(false)}
-      </aside>
+  const renderDrawerTrigger = () => (
+    <button
+      type="button"
+      class="seller-drawer-trigger"
+      aria-label="Open Seller & Power Tools menu"
+      aria-expanded={String(drawerOpen())}
+      onClick={() => setDrawerOpen(true)}
+    >
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="4" width="18" height="16" rx="2.5" />
+        <path d="M9 4v16" />
+      </svg>
+      <span>Menu</span>
+      <span class="seller-drawer-pill">+{MISSING_POWERTOOLS.length}</span>
+    </button>
+  );
 
-      <header class="mypokoin-head">
-        <div class="mypokoin-copy">
-          <div class="mypokoin-kicker-row">
-            <p class="page-kicker">Seller</p>
-            <button
-              type="button"
-              class="seller-drawer-trigger"
-              aria-label="Open Seller & Power Tools menu"
-              aria-expanded={String(drawerOpen())}
-              onClick={() => setDrawerOpen(true)}
-            >
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="3" y="4" width="18" height="16" rx="2.5" />
-                <path d="M9 4v16" />
-              </svg>
-              <span>Menu</span>
-              <span class="seller-drawer-pill">+{MISSING_POWERTOOLS.length}</span>
-            </button>
-          </div>
-          <h1 class="page-title">{props.title || 'MyPokoin'}</h1>
-          <p class="page-lede">{lede()}</p>
-        </div>
-        <Show when={props.children}>
-          <div class="page-actions mypokoin-actions">{props.children}</div>
-        </Show>
-      </header>
-
-      <Show when={props.metrics?.length}>
-        <div class="mypokoin-metrics">
-          <For each={props.metrics} keyed={(metric) => metric.label}>
-            {(metric) => (
-              <div class="mypokoin-metric">
-                <strong>{metric().value}</strong>
-                <span>{metric().label}</span>
-                <Show when={metric().hint}><small>{metric().hint}</small></Show>
-              </div>
-            )}
-          </For>
-        </div>
-      </Show>
-
-      <nav class="stock-nav" aria-label="MyPokoin">
-        <For each={allLiveTabs()}>
-          {(tab) => (
-            <a
-              href={hrefFor(tab.to)}
-              class={{ on: isItemActive(tab) }}
-              aria-current={isItemActive(tab) ? 'page' : undefined}
-            >
-              <RailSvg>{tab.svg()}</RailSvg>
-              {tab.label}
-            </a>
-          )}
-        </For>
-      </nav>
-
+  const renderPortals = () => (
+    <>
       <Portal mount={document.body}>
         <div
           class={['seller-drawer-scrim', { 'is-open': drawerOpen() }]}
@@ -671,6 +627,77 @@ export default function StockNav(props) {
           </Portal>
         )}
       </Show>
+    </>
+  );
+
+  if (props.railOnly) {
+    return (
+      <>
+        <aside
+          class={['seller-rail', { 'is-collapsed': collapsed() }]}
+          aria-label="Seller workspace sidebar"
+        >
+          {renderNavBody(false)}
+        </aside>
+        {renderDrawerTrigger()}
+        {renderPortals()}
+      </>
+    );
+  }
+
+  return (
+    <div class="mypokoin mypokoin-shell">
+      <aside
+        class={['seller-rail', { 'is-collapsed': collapsed() }]}
+        aria-label="Seller workspace sidebar"
+      >
+        {renderNavBody(false)}
+      </aside>
+
+      <header class="mypokoin-head">
+        <div class="mypokoin-copy">
+          <div class="mypokoin-kicker-row">
+            <p class="page-kicker">Seller</p>
+            {renderDrawerTrigger()}
+          </div>
+          <h1 class="page-title">{props.title || 'MyPokoin'}</h1>
+          <p class="page-lede">{lede()}</p>
+        </div>
+        <Show when={props.children}>
+          <div class="page-actions mypokoin-actions">{props.children}</div>
+        </Show>
+      </header>
+
+      <Show when={props.metrics?.length}>
+        <div class="mypokoin-metrics">
+          <For each={props.metrics} keyed={(metric) => metric.label}>
+            {(metric) => (
+              <div class="mypokoin-metric">
+                <strong>{metric().value}</strong>
+                <span>{metric().label}</span>
+                <Show when={metric().hint}><small>{metric().hint}</small></Show>
+              </div>
+            )}
+          </For>
+        </div>
+      </Show>
+
+      <nav class="stock-nav" aria-label="MyPokoin">
+        <For each={allLiveTabs()}>
+          {(tab) => (
+            <a
+              href={hrefFor(tab.to)}
+              class={{ on: isItemActive(tab) }}
+              aria-current={isItemActive(tab) ? 'page' : undefined}
+            >
+              <RailSvg>{tab.svg()}</RailSvg>
+              {tab.label}
+            </a>
+          )}
+        </For>
+      </nav>
+
+      {renderPortals()}
     </div>
   );
 }
