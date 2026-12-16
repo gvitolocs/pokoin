@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, Show } from 'solid-js';
-import { fetchPriceCheck } from '@market/api.js';
+import { fetchPriceCheck, imageSrc } from '@market/api.js';
 import { priceCheckItem } from '@market/inventory-price.js';
 import { listingOrigin } from '@market/inventory-origin.js';
 import {
@@ -17,7 +17,9 @@ import { sellerCurrency } from '../../stores/buyer.js';
 import { openCardMarketSource } from '../../pages/scan-desk/market-link.js';
 import { useDialogFocus } from '../../lib/dialog-focus.js';
 import ListingForm from '../desk/ListingForm.jsx';
-import RowThumb from './RowThumb.jsx';
+import ScanImage from '../ScanImage.jsx';
+import ThumbZoom from '../ThumbZoom.jsx';
+import { rowThumbSrc } from './RowThumb.jsx';
 
 /**
  * "Edit listing" as a drawer: the card desk's ListingForm in its `drawer`
@@ -31,6 +33,11 @@ export default function ListingEditDrawer(props) {
   const offer = createMemo(() => offerFromInventoryRow(row()));
   const card = createMemo(() => cardFromInventoryRow(row()));
   const identity = createMemo(() => identityFromInventoryRow(row()));
+  const artSrc = createMemo(() => imageSrc({
+    id: row()?.cardId || row()?.card_id,
+    imageUrl: row()?.cardImageUrl || row()?.card_image_url || '',
+    heroImageUrl: row()?.cardImageUrl || row()?.card_image_url || '',
+  }, 'hero') || rowThumbSrc(row()));
   const [fetched, setFetched] = createSignal([]);
   // Preview has no API: the quotes come straight from the fixture's comps.
   const presets = createMemo(() => (props.preview ? listingPresets(props.previewComps || {}, row()) : fetched()));
@@ -89,15 +96,25 @@ export default function ListingEditDrawer(props) {
         ref={(el) => { box = el; }}
       >
         <header class="listing-drawer-head">
-          <a
-            class="listing-drawer-thumb"
-            href={inventoryListingHref(row())}
-            target="_blank"
-            rel="noopener noreferrer"
-            title="Open card page in a new tab"
-          >
-            <RowThumb row={row()} />
-          </a>
+          <ThumbZoom src={artSrc()} full alt={card().name || 'Listing'}>
+            <a
+              class="listing-drawer-thumb"
+              href={inventoryListingHref(row())}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Open card page in a new tab"
+            >
+              <ScanImage
+                class="listing-drawer-art"
+                letterClass="listing-drawer-art scan-letter"
+                src={artSrc()}
+                label={card().name || 'Listing'}
+                alt={card().name || 'Listing'}
+                width="72"
+                height="100"
+              />
+            </a>
+          </ThumbZoom>
           <span class="listing-drawer-id">
             <a
               id="listing-drawer-title"

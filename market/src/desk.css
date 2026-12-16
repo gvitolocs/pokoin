@@ -6515,21 +6515,66 @@ button.sell-quote b {
 
 
 /* Modernized ListingEditDrawer header, sync badge, market quotes, and canonical chips */
+.listing-drawer-head {
+  align-items: flex-start;
+  gap: 12px;
+}
+.listing-drawer-head .thumb-zoom-host {
+  flex: none;
+  display: inline-flex;
+}
 .listing-drawer-thumb {
   display: inline-flex;
   flex: none;
-  border-radius: 7px;
+  border-radius: 9px;
   overflow: hidden;
   border: 1px solid var(--g5);
-  transition: border-color 140ms ease;
+  background: #14121c;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.45);
+  text-decoration: none;
+  transition: border-color 140ms ease, transform 140ms ease;
 }
 .listing-drawer-thumb:hover {
   border-color: var(--yellow, #ffd33d);
+  text-decoration: none;
+  transform: translateY(-1px);
 }
-.listing-drawer-thumb .inv-thumb {
-  width: 36px;
-  height: 50px;
-  border-radius: 6px;
+.listing-drawer-art {
+  display: block;
+  width: 72px;
+  height: auto;
+  aspect-ratio: 63 / 88;
+  object-fit: cover;
+  border-radius: 8px;
+}
+span.listing-drawer-art.scan-letter {
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 100px;
+  background: #17131f;
+  color: var(--yellow, #ffd33d);
+  font-size: 1.5rem;
+  font-weight: 750;
+}
+.listing-drawer-id {
+  gap: 4px;
+  padding-top: 2px;
+}
+.listing-drawer-id .thread-title {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.25;
+}
+@media (max-width: 600px) {
+  .listing-drawer-art,
+  span.listing-drawer-art.scan-letter {
+    width: 60px;
+    height: 84px;
+  }
 }
 .listing-drawer-title-link {
   color: var(--text, #fff);
