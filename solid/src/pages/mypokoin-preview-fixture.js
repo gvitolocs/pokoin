@@ -206,12 +206,22 @@ export function previewComps() {
     pokoinCheapestPkn: Math.round(ask * 0.96 * 100) / 100,
     sources: sourcesFor(ask),
     ctMatch: {
-      CLFE: { grossPkn: ask, pkn: net },
+      CLFE: { grossPkn: ask, pkn: net, offers: 4 },
       CLF: offer(Math.round(ask * 0.97 * 100) / 100),
       CL: offer(Math.round(ask * 0.94 * 100) / 100),
       C: offer(Math.round(ask * 0.9 * 100) / 100),
       L: offer(Math.round(ask * 0.88 * 100) / 100),
       '': offer(Math.round(ask * 0.85 * 100) / 100),
+    },
+    ctMatchZero: {
+      CLFE: { grossPkn: Math.round(ask * 1.06 * 100) / 100, pkn: Math.round(ask * 1.06 * 0.9146 * 100) / 100, offers: 2 },
+      CL: { grossPkn: Math.round(ask * 1.01 * 100) / 100, pkn: Math.round(ask * 1.01 * 0.9146 * 100) / 100, offers: 3 },
+      '': { grossPkn: Math.round(ask * 0.95 * 100) / 100, pkn: Math.round(ask * 0.95 * 0.9146 * 100) / 100, offers: 5 },
+    },
+    ctMatchZeroNormal: {
+      CLFE: { grossPkn: Math.round(ask * 0.92 * 100) / 100, pkn: Math.round(ask * 0.92 * 0.9146 * 100) / 100, offers: 3 },
+      CL: { grossPkn: Math.round(ask * 0.88 * 100) / 100, pkn: Math.round(ask * 0.88 * 0.9146 * 100) / 100, offers: 4 },
+      '': { grossPkn: Math.round(ask * 0.82 * 100) / 100, pkn: Math.round(ask * 0.82 * 0.9146 * 100) / 100, offers: 6 },
     },
     ...extra,
   });

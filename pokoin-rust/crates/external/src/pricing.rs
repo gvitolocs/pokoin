@@ -197,13 +197,19 @@ pub fn sanitize_strategy(input: &Value, existing: Option<&Value>, others: &[Valu
     out.insert("basis".into(), json!(basis));
     // CardTrader Zero sellers only: the setting exists on a CardTrader
     // "current offers" strategy, and reads as false anywhere else.
+    // `zeroSeller` separates professional Zero ("pro", default) from normal
+    // (private) Zero ("normal").
+    let is_zero_only = source == "cardtrader"
+        && basis == "offers"
+        && input.get("zeroOnly") == Some(&Value::Bool(true));
+    out.insert("zeroOnly".into(), json!(is_zero_only));
     out.insert(
-        "zeroOnly".into(),
-        json!(
-            source == "cardtrader"
-                && basis == "offers"
-                && input.get("zeroOnly") == Some(&Value::Bool(true))
-        ),
+        "zeroSeller".into(),
+        json!(if is_zero_only && word(input, "zeroSeller", 20) == "normal" {
+            "normal"
+        } else {
+            "pro"
+        }),
     );
     out.insert("match".into(), match_json(toggles));
     // Fee-exclusive unless the seller asks for the CardTrader ask itself.
@@ -279,13 +285,32 @@ fn source_and_basis(strategy: &Value) -> (&'static str, &'static str) {
 
 /// Does this strategy price only from CardTrader Zero sellers? Only a
 /// CardTrader "current offers" strategy has the setting: on any other rule a
-/// stored `true` reads as off, so nothing else ever asks for the `ctMatchZero`
-/// map (`strategy_comp`).
+/// stored `true` reads as off, so nothing else ever asks for the Zero maps
+/// (`strategy_comp`).
 pub fn zero_only(strategy: &Value) -> bool {
     let (source, basis) = source_and_basis(strategy);
     source == "cardtrader"
         && basis == "offers"
         && strategy.get("zeroOnly") == Some(&Value::Bool(true))
+}
+
+/// Which CardTrader Zero seller tier a `zeroOnly` strategy prices from:
+/// `"pro"` (professional Zero sellers, default) or `"normal"` (normal/private
+/// Zero sellers).
+pub fn zero_seller(strategy: &Value) -> &'static str {
+    if zero_only(strategy) && word(strategy, "zeroSeller", 20) == "normal" {
+        "normal"
+    } else {
+        "pro"
+    }
+}
+
+fn zero_match_key(strategy: &Value) -> &'static str {
+    if zero_seller(strategy) == "normal" {
+        "ctMatchZeroNormal"
+    } else {
+        "ctMatchZero"
+    }
 }
 
 /// A strategy as stored before groups, read back: the rule is kept, its
@@ -459,10 +484,11 @@ pub fn strategy_comp(comp: &Value, strategy: &Value) -> Option<f64> {
     }
     let m = strategy_match(strategy);
     if zero_only(strategy) {
-        // A zero-only strategy reads the `ctMatchZero` map and nothing else: no
-        // entry (or no map at all) means no Zero offer, so no price.
+        // A zero-only strategy reads the chosen Zero map (`ctMatchZero` for pro
+        // Zero, `ctMatchZeroNormal` for normal Zero) and nothing else: no entry
+        // (or no map at all) means no Zero offer, so no price.
         return comp
-            .get("ctMatchZero")
+            .get(zero_match_key(strategy))
             .and_then(Value::as_object)
             .and_then(|map| map.get(&m.key()))
             .and_then(|entry| choose(entry.get("pkn"), entry.get("grossPkn")));
@@ -579,9 +605,13 @@ fn source_market(source: &str) -> &'static str {
 
 /// Why a rule found no number, in the seller's words: `reason` is what the
 /// desk shows under the row's price, so it names the market, not the field.
-fn no_number_reason(source: &str, zero_only: bool, status: Option<&str>) -> Option<String> {
+fn no_number_reason(source: &str, zero_only: bool, zero_seller: &str, status: Option<&str>) -> Option<String> {
     if zero_only {
-        return Some("no Zero offer for this card".into());
+        return Some(if zero_seller == "normal" {
+            "no normal Zero offer for this card".into()
+        } else {
+            "no Zero offer for this card".into()
+        });
     }
     let status = status?;
     let market = source_market(source);
@@ -593,7 +623,7 @@ fn no_number_reason(source: &str, zero_only: bool, status: Option<&str>) -> Opti
 }
 
 /// Why the plan did what it did with one row, for the apply answer: the rule
-/// (`source`, `basis`, `zeroOnly`, `matchKey`), the market number it started
+/// (`source`, `basis`, `zeroOnly`, `zeroSeller`, `matchKey`), the market number it started
 /// from with the count of offers behind it (`referencePkn`, `offers`), what it
 /// turned that into (`finalPkn`), how current the source was for this card
 /// (`sourceStatus`), and `reason` when it found no number. Every number is
@@ -601,12 +631,14 @@ fn no_number_reason(source: &str, zero_only: bool, status: Option<&str>) -> Opti
 pub fn plan_explain(comp: Option<&Value>, strategy: &Value) -> Value {
     let (source, basis) = source_and_basis(strategy);
     let zero_only = zero_only(strategy);
+    let zero_seller = zero_seller(strategy);
     let key = effective_match(strategy).key();
     let reference = strategy_comp(comp.unwrap_or(&Value::Null), strategy);
     let status = source_status(comp, source, basis);
+    let ct_map = if zero_only { zero_match_key(strategy) } else { "ctMatch" };
     let offers = (source == "cardtrader" && basis == "offers")
         .then(|| {
-            comp.and_then(|comp| comp.get(if zero_only { "ctMatchZero" } else { "ctMatch" }))
+            comp.and_then(|comp| comp.get(ct_map))
                 .and_then(Value::as_object)
                 .and_then(|map| map.get(&key))
                 .and_then(|entry| entry.get("offers").and_then(Value::as_i64))
@@ -616,6 +648,7 @@ pub fn plan_explain(comp: Option<&Value>, strategy: &Value) -> Value {
         "source": source,
         "basis": basis,
         "zeroOnly": zero_only,
+        "zeroSeller": zero_only.then_some(zero_seller),
         "matchKey": key,
         "offers": offers,
         "referencePkn": reference,
@@ -628,7 +661,7 @@ pub fn plan_explain(comp: Option<&Value>, strategy: &Value) -> Value {
         "sourceStatus": status,
         "reason": reference
             .is_none()
-            .then(|| no_number_reason(source, zero_only, status))
+            .then(|| no_number_reason(source, zero_only, zero_seller, status))
             .flatten(),
     })
 }
@@ -649,8 +682,13 @@ pub fn strategy_summary(strategy: &Value) -> String {
     let (source, basis) = source_and_basis(strategy);
     let (label, number) = source_words(source, basis);
     let mut parts = vec![label.to_string()];
-    // CardTrader's offers read as before: "CardTrader · all exact · …".
-    if !(source == "cardtrader" && basis == "offers") {
+    // CardTrader's offers read as before: "CardTrader · all exact · …",
+    // naming the Zero seller tier when Zero-only is on.
+    if source == "cardtrader" && basis == "offers" {
+        if zero_only(strategy) {
+            parts.push(if zero_seller(strategy) == "normal" { "Zero · normal" } else { "Zero · pro" }.to_string());
+        }
+    } else {
         parts.push(number.to_string());
     }
     if !(source == "pokoin" && basis == "offers") {
@@ -1066,6 +1104,57 @@ mod tests {
             (none["referencePkn"].clone(), none["reason"].clone()),
             (Value::Null, json!("no Zero offer for this card"))
         );
+    }
+
+    #[test]
+    fn zero_normal_strategy_reads_only_normal_zero_offers() {
+        let comp = json!({
+            "ctMatch": { "CLFE": {"grossPkn": 436, "pkn": 400, "offers": 3} },
+            "ctMatchZero": { "CLFE": {"grossPkn": 436, "pkn": 399, "offers": 2} },
+            "ctMatchZeroNormal": { "CLFE": {"grossPkn": 378, "pkn": 346, "offers": 3} },
+        });
+        let normal = sanitize_strategy(
+            &json!({
+                "name": "Normal Zero", "source": "cardtrader", "basis": "offers",
+                "zeroOnly": true, "zeroSeller": "normal", "action": "match",
+                "match": {"condition": true, "language": true, "finish": true, "firstEdition": true},
+            }),
+            None,
+            &[],
+            now(),
+        )
+        .unwrap();
+        assert_eq!(normal["zeroOnly"], json!(true));
+        assert_eq!(normal["zeroSeller"], json!("normal"));
+        assert_eq!(zero_seller(&normal), "normal");
+        assert_eq!(strategy_comp(&comp, &normal), Some(346.0));
+        let said = plan_explain(Some(&comp), &normal);
+        assert_eq!(
+            (said["zeroOnly"].clone(), said["zeroSeller"].clone(), said["offers"].clone(), said["referencePkn"].clone()),
+            (json!(true), json!("normal"), json!(3), json!(346.0))
+        );
+        let missing = plan_explain(
+            Some(&json!({"ctMatchZero": comp["ctMatchZero"].clone()})),
+            &normal,
+        );
+        assert_eq!(
+            (missing["referencePkn"].clone(), missing["reason"].clone()),
+            (Value::Null, json!("no normal Zero offer for this card"))
+        );
+        assert!(strategy_summary(&normal).contains("Zero · normal"));
+        // Pro Zero default summary names Zero · pro.
+        let pro = sanitize_strategy(
+            &json!({
+                "name": "Pro Zero", "source": "cardtrader", "basis": "offers",
+                "zeroOnly": true, "action": "match",
+            }),
+            None,
+            &[],
+            now(),
+        )
+        .unwrap();
+        assert_eq!(pro["zeroSeller"], json!("pro"));
+        assert!(strategy_summary(&pro).contains("Zero · pro"));
     }
 
     #[test]

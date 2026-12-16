@@ -70,6 +70,8 @@ const STATUS_CHIPS = [
 const PRICER_SOURCES = [
   { id: 'pokoin', label: 'Pokoin', enabled: true },
   { id: 'cardtrader', label: 'CardTrader', enabled: true },
+  { id: 'cardtraderzeropro', label: 'CT Zero · pro', enabled: true },
+  { id: 'cardtraderzeronormal', label: 'CT Zero · normal', enabled: true },
   { id: 'cardmarket', label: 'Cardmarket · guide', enabled: true },
   { id: 'cardmarketpro', label: 'Cardmarket · pro', enabled: true },
   { id: 'cardmarketprivate', label: 'Cardmarket · private', enabled: true },
@@ -141,7 +143,7 @@ function MarketCell(props) {
             <small class="inv-mkt-ask">
               ask {marketAmountLabel(props.value.askPkn, props.currency)}
               <Show when={props.value.offers != null && props.value.offers <= 5}>
-                {' '}· {props.value.offers} pro
+                {' '}· {props.value.offers} {props.value.offersLabel || 'pro'}
               </Show>
             </small>
           </Show>
@@ -646,7 +648,8 @@ export default function InventoryBoard(props) {
         try {
           const token = await getBearer();
           // One game failing leaves only its own rows without a comp.
-          const answers = Object.entries(await fetchPriceChecksByGame(games, token));
+          const zeroOnly = input.source === 'cardtraderzeropro' || input.source === 'cardtraderzeronormal';
+          const answers = Object.entries(await fetchPriceChecksByGame(games, token, { zeroOnly }));
           if (!cancelled) {
             const byGame = Object.fromEntries(answers.filter(([, value]) => value));
             pricesKey = answers.every(([, value]) => value) ? key : '';
