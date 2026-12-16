@@ -631,9 +631,31 @@ pub fn normalize_live_listing(product: &Value, fallback_blueprint_id: Option<&st
     })
 }
 
+pub fn is_placeholder_listing(listing: &Value) -> bool {
+    if listing
+        .get("priceCents")
+        .and_then(Value::as_i64)
+        .is_some_and(crate::ct_fees::is_placeholder_eur_cents)
+    {
+        return true;
+    }
+    if listing
+        .get("price")
+        .and_then(Value::as_f64)
+        .is_some_and(crate::ct_fees::is_placeholder_eur)
+    {
+        return true;
+    }
+    listing
+        .get("displayPricePkn")
+        .and_then(Value::as_f64)
+        .is_some_and(crate::ct_fees::is_placeholder_pkn)
+}
+
 pub fn is_eligible_pokoin_listing(listing: &Value) -> bool {
     listing.get("quantity").and_then(Value::as_i64).unwrap_or(0) > 0
         && listing.get("displayPricePkn").and_then(Value::as_f64).is_some()
+        && !is_placeholder_listing(listing)
         && matches!(listing.get("shippingMode").and_then(Value::as_str), Some("zero") | Some("one_day_ready"))
 }
 

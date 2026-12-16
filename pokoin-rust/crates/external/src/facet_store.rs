@@ -120,7 +120,7 @@ impl ZeroRow {
 pub fn zero_rows(asks: &CtAsks) -> Vec<ZeroRow> {
     let mut rows: Vec<ZeroRow> = Vec::with_capacity(asks.len());
     for ask in asks.rows() {
-        if ask.cents == 0 {
+        if ask.cents == 0 || crate::ct_fees::is_placeholder_eur_cents(i64::from(ask.cents)) {
             continue;
         }
         let Some((lang, cond, foil)) = price_book::split_variant(ask.variant) else {
@@ -370,7 +370,8 @@ fn row_price(row: &Value) -> Option<FacetPrice> {
         condition: row.get("condition")?.as_str()?.to_string(),
         foil: row.get("foil") == Some(&Value::Bool(true)),
         first_edition: row.get("first_edition") == Some(&Value::Bool(true)),
-        min_pkn: float(row.get("min_pkn")).filter(|pkn| *pkn > 0.0)?,
+        min_pkn: float(row.get("min_pkn"))
+            .filter(|pkn| *pkn > 0.0 && !crate::ct_fees::is_placeholder_pkn(*pkn))?,
         offers: integer(row.get("offers")).unwrap_or(0),
         basis: Basis::parse(row.get("basis")?.as_str()?)?,
     })

@@ -158,25 +158,106 @@ fn population(rows:&[Value],blueprint:i64)->Value {
     let sellers:HashSet<String>=rows.iter().map(|row|text(&row["sellerAccountId"],160)).filter(|s|!s.is_empty()).collect();
     json!({"blueprintId":blueprint,"listingCount":rows.len(),"listedQuantity":rows.iter().filter_map(|row|row["quantity"].as_i64()).sum::<i64>(),"sellerCount":sellers.len(),"capped":rows.len()>=25})
 }
-pub fn rows_from_payload(payload:&Value,max:usize,cheapest:usize)->(Vec<Value>,Vec<i64>,Vec<Value>,bool) {
-    let mut groups:Vec<(Option<i64>,Vec<Value>)>=Vec::new();let mut blue=Vec::new();
-    if let Some(products)=payload.as_array(){
-        for p in products{let row=normalize_product(p,None);let id=int(&row["blueprintId"]);if let Some(id)=id{blue.push(id);}
-            if row["externalListingId"]==""{continue;}
-            if let Some((_,rows))=groups.iter_mut().find(|(key,_)|*key==id && id.is_some()){rows.push(row);}else{groups.push((id,vec![row]));}
+fn is_placeholder_row(row: &Value) -> bool {
+    let cur = text(&row["currency"], 12).to_uppercase();
+    if cur == "PKN" || cur == "POKOIN" {
+        return row["price"]
+            .as_f64()
+            .is_some_and(crate::ct_fees::is_placeholder_pkn);
+    }
+    row["priceCents"]
+        .as_i64()
+        .is_some_and(crate::ct_fees::is_placeholder_eur_cents)
+        || row["price"]
+            .as_f64()
+            .is_some_and(crate::ct_fees::is_placeholder_eur)
+}
+pub fn rows_from_payload(
+    payload: &Value,
+    max: usize,
+    cheapest: usize,
+) -> (Vec<Value>, Vec<i64>, Vec<Value>, bool) {
+    let mut groups: Vec<(Option<i64>, Vec<Value>)> = Vec::new();
+    let mut blue = Vec::new();
+    if let Some(products) = payload.as_array() {
+        for p in products {
+            let row = normalize_product(p, None);
+            let id = int(&row["blueprintId"]);
+            if let Some(id) = id {
+                blue.push(id);
+            }
+            if row["externalListingId"] == "" || is_placeholder_row(&row) {
+                continue;
+            }
+            if let Some((_, rows)) = groups
+                .iter_mut()
+                .find(|(key, _)| *key == id && id.is_some())
+            {
+                rows.push(row);
+            } else {
+                groups.push((id, vec![row]));
+            }
         }
-    }else if let Some(map)=payload.as_object(){
-        let mut entries:Vec<_>=map.iter().collect();entries.sort_by_key(|(key,_)|key.parse::<u64>().ok());
-        for (key,products) in entries{let id=key.parse::<i64>().ok();if let Some(id)=id{blue.push(id);}
-            if let Some(products)=products.as_array(){let mut rows=Vec::new();for p in products{let row=normalize_product(p,id);if let Some(id)=int(&row["blueprintId"]){blue.push(id);}if row["externalListingId"]!=""{rows.push(row);}}groups.push((id,rows));}
+    } else if let Some(map) = payload.as_object() {
+        let mut entries: Vec<_> = map.iter().collect();
+        entries.sort_by_key(|(key, _)| key.parse::<u64>().ok());
+        for (key, products) in entries {
+            let id = key.parse::<i64>().ok();
+            if let Some(id) = id {
+                blue.push(id);
+            }
+            if let Some(products) = products.as_array() {
+                let mut rows = Vec::new();
+                for p in products {
+                    let row = normalize_product(p, id);
+                    if let Some(id) = int(&row["blueprintId"]) {
+                        blue.push(id);
+                    }
+                    if row["externalListingId"] != "" && !is_placeholder_row(&row) {
+                        rows.push(row);
+                    }
+                }
+                groups.push((id, rows));
+            }
         }
     }
-    let mut rows=Vec::new();let mut populations=Vec::new();let mut truncated=false;
-    for (id,mut group) in groups{if let Some(id)=id{populations.push(population(&group,id));}
-        if cheapest>0 && group.len()>cheapest{group.sort_by(|a,b|a["priceCents"].as_f64().or_else(||a["price"].as_f64().map(|v|v*100.0)).unwrap_or(f64::INFINITY).total_cmp(&b["priceCents"].as_f64().or_else(||b["price"].as_f64().map(|v|v*100.0)).unwrap_or(f64::INFINITY)).then_with(||text(&a["externalListingId"],160).cmp(&text(&b["externalListingId"],160))));group.truncate(cheapest);}
-        for row in group{if rows.len()>=max{truncated=true;break;}rows.push(row);}if truncated{break;}
+    let mut rows = Vec::new();
+    let mut populations = Vec::new();
+    let mut truncated = false;
+    for (id, mut group) in groups {
+        if let Some(id) = id {
+            populations.push(population(&group, id));
+        }
+        if cheapest > 0 && group.len() > cheapest {
+            group.sort_by(|a, b| {
+                a["priceCents"]
+                    .as_f64()
+                    .or_else(|| a["price"].as_f64().map(|v| v * 100.0))
+                    .unwrap_or(f64::INFINITY)
+                    .total_cmp(
+                        &b["priceCents"]
+                            .as_f64()
+                            .or_else(|| b["price"].as_f64().map(|v| v * 100.0))
+                            .unwrap_or(f64::INFINITY),
+                    )
+                    .then_with(|| {
+                        text(&a["externalListingId"], 160).cmp(&text(&b["externalListingId"], 160))
+                    })
+            });
+            group.truncate(cheapest);
+        }
+        for row in group {
+            if rows.len() >= max {
+                truncated = true;
+                break;
+            }
+            rows.push(row);
+        }
+        if truncated {
+            break;
+        }
     }
-    (rows,unique(blue),populations,truncated)
+    (rows, unique(blue), populations, truncated)
 }
 fn sql_error(error:sqlx::Error)->ApiError{
     let code=error.as_database_error().and_then(|e|e.code()).map(|v|v.into_owned());

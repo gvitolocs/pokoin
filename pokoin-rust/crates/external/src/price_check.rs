@@ -259,6 +259,8 @@ fn pro_floor_select(filter: &str, include_normal_zero: bool) -> String {
                and vacation.on_vacation
            )
            and public.marketplace_price_pkn_from_cardtrader(price, price_cents, currency) > 0
+           and not ((public.marketplace_price_pkn_from_cardtrader(price, price_cents, currency) between 1999800 and 2001000)
+                    or public.marketplace_price_pkn_from_cardtrader(price, price_cents, currency) >= 19999800)
          group by 1, 2, 3, 4, 5"
     )
 }
@@ -287,11 +289,11 @@ pub async fn pro_floors(db: &DbPools, ct_ids: &[i64], exclude_ct_sellers: &[Stri
             "language": row.get("language_key").and_then(Value::as_str).unwrap_or(""),
             "reverse": row.get("reverse") == Some(&Value::Bool(true)),
             "firstEdition": row.get("first_edition") == Some(&Value::Bool(true)),
-            "minPkn": number(row.get("min_pkn")).filter(|pkn| *pkn > 0.0),
+            "minPkn": number(row.get("min_pkn")).filter(|pkn| *pkn > 0.0 && !crate::ct_fees::is_placeholder_pkn(*pkn)),
             "offers": row.get("offers").and_then(Value::as_i64).unwrap_or(0),
-            "zeroMinPkn": number(row.get("zero_min_pkn")).filter(|pkn| *pkn > 0.0),
+            "zeroMinPkn": number(row.get("zero_min_pkn")).filter(|pkn| *pkn > 0.0 && !crate::ct_fees::is_placeholder_pkn(*pkn)),
             "zeroOffers": row.get("zero_offers").and_then(Value::as_i64).unwrap_or(0),
-            "zeroNormalMinPkn": number(row.get("zero_normal_min_pkn")).filter(|pkn| *pkn > 0.0),
+            "zeroNormalMinPkn": number(row.get("zero_normal_min_pkn")).filter(|pkn| *pkn > 0.0 && !crate::ct_fees::is_placeholder_pkn(*pkn)),
             "zeroNormalOffers": row.get("zero_normal_offers").and_then(Value::as_i64).unwrap_or(0),
         });
         if let Some(list) = groups.entry(ct_id).or_insert_with(|| json!([])).as_array_mut() {
