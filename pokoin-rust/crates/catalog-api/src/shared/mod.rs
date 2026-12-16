@@ -32,7 +32,6 @@
 //! replica via `state.api.read()`) and an explicit `is_pokemon` flag where the
 //! Node helpers branched on `isPokemonGame()`. Redis helpers are fail-open.
 
-pub mod page_snapshot;
 pub mod artist_display;
 pub mod artist_summary;
 pub mod cache;
@@ -42,9 +41,11 @@ pub mod card_rarity;
 pub mod card_versions;
 pub mod card_visual_theme;
 pub mod expansions;
+pub mod hero_expansions;
 pub mod home_recent;
 pub mod image_log;
 pub mod js;
+pub mod page_snapshot;
 pub mod public_canonical_path;
 pub mod rails;
 pub mod react_card;

@@ -249,9 +249,12 @@ pub fn expansion_from_set_count(row: &Value, slug_fallback: &str) -> Value {
             .to_string();
     }
     let count = js::number(js::get(row, "catalog_card_count"));
+    let exp_id = js::number(js::get(row, "expansion_id"));
     json!({
         "name": name,
         "slug": slug,
+        "expansionId": js::js_json_number(if exp_id.is_finite() && exp_id > 0.0 { exp_id } else { 0.0 }),
+        "code": js::string_or_empty(js::get(row, "code")).trim().to_string(),
         "symbolImageUrl": js::string_or_empty(js::get(row, "symbol_image_url")).trim(),
         "logoImageUrl": js::string_or_empty(js::get(row, "logo_image_url")).trim(),
         "defaultSymbolUrl": "",
@@ -261,17 +264,82 @@ pub fn expansion_from_set_count(row: &Value, slug_fallback: &str) -> Value {
 }
 
 /// `readExpansionsFromSetCounts(limit)`.
+fn blueprint_table_for_game(game: &str) -> Option<String> {
+    let slug = game.trim().to_ascii_lowercase().replace('-', "_");
+    if slug.is_empty()
+        || slug == "pokemon"
+        || !slug
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    {
+        return None;
+    }
+    Some(format!("marketplace_{slug}.cardtrader_blueprints"))
+}
+
 pub async fn read_expansions_from_set_counts(
     pool: &PgPool,
     limit: i64,
 ) -> Result<Vec<Value>, sqlx::Error> {
+    read_expansions_from_set_counts_for_game(pool, "", limit).await
+}
+
+/// Satellite expansion index enriched with CardTrader `expansion_id` and `code`
+/// when `marketplace_<game>.cardtrader_blueprints` is present in this game DB.
+pub async fn read_expansions_from_set_counts_for_game(
+    pool: &PgPool,
+    game: &str,
+    limit: i64,
+) -> Result<Vec<Value>, sqlx::Error> {
     let base = if limit == 0 { 500 } else { limit };
     let cap = base.clamp(1, 2000);
-    let sql = "
+    let bp_table = match blueprint_table_for_game(game) {
+        Some(table)
+            if super::table_presence::presence(pool, &table).await
+                == super::table_presence::Presence::Present =>
+        {
+            Some(table)
+        }
+        _ => None,
+    };
+    let sql = match bp_table {
+        Some(table) => format!(
+            "
+      with bp_meta as (
+        select
+          b.expansion->>'name' as set_name,
+          max(b.expansion_id)::bigint as expansion_id,
+          coalesce(max(b.expansion->>'code'), '') as code
+        from {table} b
+        where b.expansion_id is not null
+          and b.expansion->>'name' is not null
+        group by 1
+      )
       select
         c.set_name as name,
         c.slug,
         c.catalog_card_count,
+        coalesce(bp.expansion_id, 0)::bigint as expansion_id,
+        coalesce(bp.code, '') as code,
+        coalesce(logos.logo_image_url, '') as logo_image_url,
+        coalesce(logos.symbol_image_url, '') as symbol_image_url
+      from public.marketplace_set_card_counts c
+      left join bp_meta bp
+        on bp.set_name = c.set_name
+      left join public.pokoin_pokemon_expansions logos
+        on logos.name = c.set_name
+      where c.catalog_card_count > 0
+      order by c.catalog_card_count desc, c.set_name
+      limit $1
+    "
+        ),
+        None => "
+      select
+        c.set_name as name,
+        c.slug,
+        c.catalog_card_count,
+        0::bigint as expansion_id,
+        ''::text as code,
         coalesce(logos.logo_image_url, '') as logo_image_url,
         coalesce(logos.symbol_image_url, '') as symbol_image_url
       from public.marketplace_set_card_counts c
@@ -280,8 +348,11 @@ pub async fn read_expansions_from_set_counts(
       where c.catalog_card_count > 0
       order by c.catalog_card_count desc, c.set_name
       limit $1
-    ";
-    let rows = super::sql_json::rows_json(pool, sql, &[super::sql_json::SqlBind::Int(cap)]).await?;
+    "
+        .to_string(),
+    };
+    let rows =
+        super::sql_json::rows_json(pool, &sql, &[super::sql_json::SqlBind::Int(cap)]).await?;
     Ok(rows
         .iter()
         .map(|row| expansion_from_set_count(row, ""))
@@ -413,18 +484,38 @@ pub async fn read_newest_english_cards(
         );
         return super::sql_json::rows_json(pool, &sql, &[super::sql_json::SqlBind::Int(cap)]).await;
     }
-    let set_name = featured_set_name(include_str!(
+    let dynamic_sets: Vec<String> = super::expansions::rows_for_expansions(pool, None, 2000)
+        .await
+        .ok()
+        .map(|rows| {
+            super::hero_expansions::select_latest_major(&rows, true, 4)
+                .into_iter()
+                .map(|row| {
+                    js::string_or_empty(js::get(&row, "name"))
+                        .trim()
+                        .to_string()
+                })
+                .filter(|name| !name.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let fallback_first = featured_set_name(include_str!(
         "../../../../../market/src/data/featured-set.json"
     ));
-    let slices = [
-        (set_name.as_str(), cap.min(12)),
-        ("Mega Evolution", cap.min(8)),
-        ("Phantasmal Flames", cap.min(8)),
-        ("Black Bolt", cap.min(8)),
-    ];
+    let target_sets: Vec<String> = if !dynamic_sets.is_empty() {
+        dynamic_sets
+    } else {
+        vec![
+            fallback_first,
+            "Mega Evolution".to_string(),
+            "Phantasmal Flames".to_string(),
+            "Black Bolt".to_string(),
+        ]
+    };
     let mut batches = Vec::new();
-    for (set_name, size) in slices {
-        batches.push(read_cards_for_set(pool, true, set_name, size, 0).await?);
+    for (idx, name) in target_sets.iter().enumerate() {
+        let size = if idx == 0 { cap.min(12) } else { cap.min(8) };
+        batches.push(read_cards_for_set(pool, true, name, size, 0).await?);
     }
     let mut by_id: Vec<Value> = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -497,10 +588,16 @@ pub fn split_neighbor_rows(rows: &[Value], radius: i64) -> (Vec<Value>, Vec<Valu
         }
     }
     next.sort_by(|a, b| {
-        pokoin_sort::cmp_f64(js::number(js::get(a, "dist_next")), js::number(js::get(b, "dist_next")))
+        pokoin_sort::cmp_f64(
+            js::number(js::get(a, "dist_next")),
+            js::number(js::get(b, "dist_next")),
+        )
     });
     prev.sort_by(|a, b| {
-        pokoin_sort::cmp_f64(js::number(js::get(a, "dist_prev")), js::number(js::get(b, "dist_prev")))
+        pokoin_sort::cmp_f64(
+            js::number(js::get(a, "dist_prev")),
+            js::number(js::get(b, "dist_prev")),
+        )
     });
     (prev, next)
 }
