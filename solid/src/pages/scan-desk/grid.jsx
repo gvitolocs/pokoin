@@ -22,7 +22,7 @@ import { watch } from './watch.js';
 /** Tiles drawn before the seller asks for the next page. */
 const GRID_PAGE = 200;
 /** The tile width the CSS asks for and the gap it leaves between tiles. */
-const GRID_TILE_MIN = 168;
+const GRID_TILE_MIN = 340;
 const GRID_GAP = 10;
 
 /**
@@ -68,34 +68,38 @@ export function QueueTile(props) {
         <span class={`c-state tone-${state().tone}`}>{state().label}</span>
         <span class="c-remove"><RemoveButton row={row()} closed={props.closed} onRemove={props.onRemove} /></span>
       </div>
-      <CardThumb row={row()} image={props.image} closed={props.closed} />
-      <CardIdentity
-        row={row()}
-        closed={props.closed}
-        replacing={props.replacing}
-        preferredLanguage={props.preferredLanguage}
-        remapTried={props.remapTried}
-        onPick={(cardId) => props.onPick(cardId)}
-        onReplaceDone={() => props.onReplaceDone()}
-        onOpenMarketSource={props.onOpenMarketSource}
-      />
-      <div class="scan-tile-attrs">
-        <span class="c-lang"><LanguageControl row={row()} closed={props.closed} onPatch={props.onPatch} /></span>
-        <span class="c-cond"><ConditionControl row={row()} closed={props.closed} onPatch={props.onPatch} /></span>
-        <span class="c-finish"><FinishControl row={row()} closed={props.closed} onPatch={props.onPatch} /></span>
-        <span class="c-flags"><FlagControls row={row()} closed={props.closed} onPatch={props.onPatch} /></span>
-      </div>
-      <span class="c-loc" title={slotTitle(props.slot)}>
-        <LocationControl row={row()} slot={props.slot} closed={props.closed} onPatch={props.onPatch} />
-      </span>
-      <div class="scan-tile-foot">
-        <span class="scan-tile-field">
-          <em class="scan-tile-cap">Qty</em>
-          <span class="c-qty"><QuantityControl row={row()} index={props.index} closed={props.closed} onPatch={props.onPatch} /></span>
-        </span>
-        <Show when={!props.hidePrice}>
-          <span class="scan-tile-field">
-            <em class="scan-tile-cap">Price · {props.priceCurrency}</em>
+      <div class="scan-tile-body">
+        <div class="scan-tile-media">
+          <CardThumb row={row()} image={props.image} closed={props.closed} />
+        </div>
+        <div class="scan-tile-info">
+          <CardIdentity
+            row={row()}
+            closed={props.closed}
+            replacing={props.replacing}
+            preferredLanguage={props.preferredLanguage}
+            remapTried={props.remapTried}
+            onPick={(cardId) => props.onPick(cardId)}
+            onReplaceDone={() => props.onReplaceDone()}
+            onOpenMarketSource={props.onOpenMarketSource}
+          />
+          <div class="scan-tile-attrs">
+            <span class="c-lang"><LanguageControl row={row()} closed={props.closed} onPatch={props.onPatch} /></span>
+            <span class="c-cond"><ConditionControl row={row()} closed={props.closed} onPatch={props.onPatch} /></span>
+            <span class="c-finish"><FinishControl row={row()} closed={props.closed} onPatch={props.onPatch} /></span>
+            <span class="c-flags"><FlagControls row={row()} closed={props.closed} onPatch={props.onPatch} /></span>
+          </div>
+          <span class="c-loc" title={slotTitle(props.slot)}>
+            <LocationControl row={row()} slot={props.slot} closed={props.closed} onPatch={props.onPatch} />
+          </span>
+          <div class="scan-tile-foot">
+            <span class="scan-tile-field scan-tile-qty">
+              <em class="scan-tile-cap">Qty</em>
+              <span class="c-qty"><QuantityControl row={row()} index={props.index} closed={props.closed} onPatch={props.onPatch} /></span>
+            </span>
+            <Show when={!props.hidePrice}>
+              <span class="scan-tile-field scan-tile-price">
+                <em class="scan-tile-cap">Price · {props.priceCurrency}</em>
             <span class={['c-price', { suggested: row().priceSuggested }]}>
               <PriceControl
                 row={row()}
@@ -121,6 +125,8 @@ export function QueueTile(props) {
             </span>
           </span>
         </Show>
+          </div>
+        </div>
       </div>
     </div>
   );

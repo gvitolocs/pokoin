@@ -5627,21 +5627,118 @@ html.is-pointer-dragging body {
   padding-right: 16px;
 }
 
-/* Grid: the bar hangs under the tile, outside its anchor. */
+/* Grid: unified side-by-side listing tile (art on left, details + actions inside on right). */
 
 .inv-tile {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--inv-tile-art, 108px) minmax(0, 1fr);
+  gap: 0.7rem;
+  align-items: stretch;
+  min-width: 0;
+  padding: 0.6rem;
+  border: 1px solid var(--g5);
+  border-radius: 14px;
+  background: #0f0e13;
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+}
+
+.inv-tile:hover {
+  transform: translateY(-2px);
+  border-color: rgb(255 211 61 / 0.45);
+}
+
+html.is-pointer-dragging .inv-tile:hover {
+  transform: none;
+}
+
+.inv-tile.is-picked {
+  border-color: var(--yellow, #ffd33d);
+  background: #17150e;
+  box-shadow: 0 0 0 2px rgb(255 211 61 / 0.35);
+}
+
+.inv-tile-media {
+  position: relative;
+  align-self: start;
   min-width: 0;
 }
 
-.inv-tile > .collection-tile {
-  flex: 1 1 auto;
+.inv-tile-art-link {
+  display: block;
+  border-radius: 10px;
+  overflow: hidden;
+  text-decoration: none;
+}
+
+.inv-tile-art-link:hover {
+  text-decoration: none;
+}
+
+.inv-tile-art-link .collection-tile-art {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 63 / 88;
+  object-fit: cover;
+  border-radius: 10px;
+}
+
+.inv-tile-info {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.inv-tile-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.24rem;
+  min-width: 0;
+}
+
+.inv-tile-title-link {
+  display: block;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+.inv-tile-title-link:hover .thread-title {
+  color: var(--yellow, #ffd33d);
+  text-decoration: underline;
+}
+
+.inv-tile-title-link .thread-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: calc(0.92rem * var(--grid-font-scale, 1));
+  line-height: 1.25;
+}
+
+.inv-tile-info .thread-meta {
+  font-size: calc(0.76rem * var(--grid-font-scale, 1));
+  color: var(--muted, #a9a4b8);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .inv-tile-actions {
-  justify-content: center;
+  margin-left: auto;
+  justify-content: flex-end;
+  gap: 0.3rem;
+  flex-shrink: 0;
+}
+
+.inv-tile-actions .icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
 }
 
 /* The listing drawer: the desk's own form in a panel on the right edge, the
@@ -6204,10 +6301,33 @@ button.sell-quote b {
   font-size: 0.78rem;
   color: var(--muted, #a9a4b8);
 }
-.mypokoin .collection-tile-grid,
+.mypokoin .collection-tile-grid {
+  grid-template-columns: repeat(auto-fill, minmax(var(--grid-tile-min, 218px), 1fr));
+}
 .mypokoin .inv-grid,
 .loc-grid {
-  grid-template-columns: repeat(auto-fill, minmax(var(--grid-tile-min, 218px), 1fr));
+  --inv-tile-art: clamp(94px, calc(var(--grid-tile-min, 218px) * 0.56), 166px);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(176px + var(--grid-tile-min, 218px) * 0.84)), 1fr));
+  align-items: stretch;
+}
+.mypokoin .loc-grid .collection-tile {
+  display: grid;
+  grid-template-columns: var(--inv-tile-art, 108px) minmax(0, 1fr);
+  gap: 0.7rem;
+  align-items: start;
+  padding: 0.6rem;
+  border-radius: 14px;
+}
+.mypokoin .loc-grid .collection-tile-art {
+  width: 100%;
+  border-radius: 10px;
+}
+@media (max-width: 560px) {
+  .mypokoin .inv-grid,
+  .loc-grid {
+    --inv-tile-art: 86px;
+    grid-template-columns: 1fr;
+  }
 }
 .mypokoin .collection-tile-grid.is-list {
   grid-template-columns: 1fr;
@@ -6239,39 +6359,32 @@ button.sell-quote b {
   gap: 0.5rem;
   flex-wrap: wrap;
 }
-.inv-tile {
-  position: relative;
-}
-.inv-tile.is-picked .collection-tile {
-  border-color: var(--yellow, #ffd33d);
-  box-shadow: 0 0 0 1px rgb(255 211 61 / 0.4);
-}
 .inv-tile-pick {
   position: absolute;
-  top: 0.45rem;
-  left: 0.45rem;
+  top: 0.35rem;
+  left: 0.35rem;
   z-index: 3;
   display: inline-grid;
   place-items: center;
-  width: 1.55rem;
-  height: 1.55rem;
+  width: 1.45rem;
+  height: 1.45rem;
   border-radius: 6px;
-  background: rgb(14 13 18 / 0.82);
-  border: 1px solid rgb(255 255 255 / 0.22);
+  background: rgb(14 13 18 / 0.84);
+  border: 1px solid rgb(255 255 255 / 0.26);
   cursor: pointer;
 }
 .inv-tile-pick input {
-  width: 0.95rem;
-  height: 0.95rem;
+  width: 0.9rem;
+  height: 0.9rem;
   accent-color: var(--yellow, #ffd33d);
   cursor: pointer;
 }
 .inv-tile-facets {
   display: flex;
   align-items: center;
-  gap: 0.3rem;
+  gap: 0.32rem;
   flex-wrap: wrap;
-  margin-top: 0.15rem;
+  margin-top: 0.1rem;
 }
 .inv-tile-qty {
   font-size: 0.78rem;
@@ -6279,13 +6392,15 @@ button.sell-quote b {
   color: var(--ink, #f5f2ea);
 }
 .inv-tile-loc {
+  display: inline-block;
+  align-self: flex-start;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding: 0.05rem 0.35rem;
+  padding: 0.08rem 0.38rem;
   border-radius: 5px;
-  background: rgb(255 255 255 / 0.08);
+  background: rgb(255 255 255 / 0.07);
   color: var(--muted, #cfc9dc);
   font-size: 0.72rem;
 }
@@ -6294,23 +6409,26 @@ button.sell-quote b {
   align-items: center;
   justify-content: space-between;
   gap: 0.35rem;
-  margin-top: 0.15rem;
+  flex-wrap: wrap;
+  margin-top: 0.12rem;
 }
 .inv-tile-jumps {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
-  margin-top: 0.15rem;
+  gap: 0.28rem;
+  flex: 0 0 auto;
 }
 .inv-tile .c-jump-pill {
   display: inline-flex;
   align-items: center;
-  padding: 0.08rem 0.38rem;
-  border-radius: 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  padding: 0.22rem 0.46rem;
+  border-radius: 6px;
   border: 1px solid transparent;
-  font-size: 0.68rem;
+  font-size: 0.7rem;
   font-weight: 800;
-  line-height: 1.3;
+  line-height: 1.2;
   cursor: pointer;
   letter-spacing: 0.02em;
 }
@@ -6332,7 +6450,10 @@ button.sell-quote b {
   align-items: center;
   justify-content: space-between;
   gap: 0.35rem;
-  padding: 0.25rem 0.5rem 0.35rem;
+  min-width: 0;
+  margin-top: auto;
+  padding-top: 0.45rem;
+  border-top: 1px solid rgb(255 255 255 / 0.08);
 }
 
 /* Canonical channel & status colors across InventoryTargets and MyPokoin */
@@ -6384,30 +6505,12 @@ button.sell-quote b {
 }
 
 
-/* Keep MyPokoin tile CM/CT pills single-line even at Zoom 8-9 & crisp picked state */
-.inv-tile-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.25rem;
-  min-width: 0;
-}
-.inv-tile-jumps {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  flex: 0 0 auto;
-}
-.inv-tile-bar .c-jump-pill {
-  white-space: nowrap;
-  flex-shrink: 0;
-  padding: 0.14rem 0.36rem;
-  font-size: 0.68rem;
-  line-height: 1.2;
-}
-.inv-tile.is-picked > .collection-tile {
-  border-color: var(--yellow, #ffd33d);
-  box-shadow: 0 0 0 2px rgb(255 211 61 / 0.45);
+/* Keep MyPokoin tile icon buttons compact on narrow screens too */
+@media (max-width: 860px) {
+  .inv-tile-actions .icon-btn {
+    width: 30px;
+    height: 30px;
+  }
 }
 
 
