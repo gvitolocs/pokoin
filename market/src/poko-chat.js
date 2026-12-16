@@ -1,5 +1,6 @@
 import { cardReference, chatQty } from './chat-listing.js';
 import { game, knownGameId } from './game.js';
+import { isScanDeskPath, peekScanPokoContext } from './scan-poko-context.js';
 
 const CART_KEY = 'pokoin.cartItems';
 const WATCH_KEY = 'pokoin.watchlistIds';
@@ -283,9 +284,11 @@ export function tagsToPokoCards(tags = []) {
 /** The desk card fields name the first attached card only — never the page being viewed. */
 export function buildPokoPageContext({ pathname = '', cards = [], images = [] } = {}) {
   const desk = cards[0] || null;
+  const path = String(pathname || '').slice(0, 300);
+  const scan = isScanDeskPath(path) ? peekScanPokoContext() : null;
   return {
     channel: 'website-messages',
-    path: String(pathname || '').slice(0, 300),
+    path,
     deskCardId: desk?.cardId || '',
     deskCardName: desk?.name || '',
     deskSetName: desk?.setName || '',
@@ -293,6 +296,7 @@ export function buildPokoPageContext({ pathname = '', cards = [], images = [] } 
     cart: peekBrowserCart(24),
     attachedCards: cards,
     attachedImages: images,
+    ...(scan ? { scan } : {}),
   };
 }
 
