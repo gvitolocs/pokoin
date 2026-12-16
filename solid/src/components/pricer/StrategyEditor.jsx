@@ -9,7 +9,12 @@ import {
   PRICER_ROUNDINGS,
   sourceHasFees,
   sourceSwitches,
+  STRATEGY_COLORS,
+  STRATEGY_ICONS,
+  rememberStrategyVisual,
+  strategyColorHex,
   switchNote,
+  withStrategyVisual,
 } from '@market/pricer.js';
 import { Alert } from '../Desk.jsx';
 import { StrategyIcon } from './icons.jsx';
