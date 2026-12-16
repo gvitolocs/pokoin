@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Build and install the Rust CardTrader listing dump (nezopt) and bridge (Oracle).
+# Build and install the Rust CardTrader listing dump (nespc) and bridge (Oracle).
 #
 #   scripts/deploy-cardtrader-dump.sh            # from a clean checkout of origin/main
 #
-# nezopt: /home/nez/services/pokoin-cardtrader/releases/<commit>/ + `current` symlink, which
+# nespc: ~/services/pokoin-cardtrader/releases/<commit>/ + `current` symlink, which
 #   scripts/run-all-cardtrader-daily.sh runs when present (else the Python dump); the release
 #   also carries pokoin-newset, which the nightly newset stage runs.
 #   POKOIN_CT_DUMP_HOME overrides the directory.

@@ -19,7 +19,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 MISSING = ROOT / "home" / "missing-card.webp"
 REPLICA = Path(
-    os.environ.get("POKOIN_NVME_LEFTOVERS", "/home/nez/data/pokoin-leftovers")
+    os.environ.get("POKOIN_NVME_LEFTOVERS", os.path.expanduser("~/data/pokoin-leftovers"))
 ) / "objects"
 HOST = "pi-home"
 PI_OBJECTS = "/srv/pokoin/card-images/objects"

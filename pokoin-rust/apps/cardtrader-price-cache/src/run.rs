@@ -523,7 +523,10 @@ fn credentials() -> Result<(String, String), String> {
     // The job's own login first (pokoin_jobs, docs/SECURITY_HARDENING.md): the
     // daily unit's other steps read POSTGRES_USER and stay on their own login.
     for (user_var, password_var) in [
-        ("POKOIN_PRICE_CACHE_PG_USER", "POKOIN_PRICE_CACHE_PG_PASSWORD"),
+        (
+            "POKOIN_PRICE_CACHE_PG_USER",
+            "POKOIN_PRICE_CACHE_PG_PASSWORD",
+        ),
         ("POSTGRES_USER", "POSTGRES_PASSWORD"),
     ] {
         if let (Ok(user), Ok(password)) = (std::env::var(user_var), std::env::var(password_var)) {
@@ -580,8 +583,9 @@ fn run_root() -> PathBuf {
     match std::env::var("POKOIN_CATALOG_RUN_ROOT") {
         Ok(value) if !value.trim().is_empty() => PathBuf::from(value),
         _ => {
+            let home = std::env::var("HOME").unwrap_or_else(|_| "/home/nes".to_string());
             let day = chrono::Utc::now().format("%Y-%m-%d");
-            PathBuf::from(format!("/home/nez/data/pokoin-catalog-refresh/daily/{day}"))
+            PathBuf::from(format!("{home}/data/pokoin-catalog-refresh/daily/{day}"))
         }
     }
 }

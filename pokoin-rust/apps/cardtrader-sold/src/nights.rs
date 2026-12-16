@@ -1,4 +1,4 @@
-//! Nightly run folders (`/home/nez/data/pokoin-catalog-refresh/daily/<UTC date>/`)
+//! Nightly run folders (`~/data/pokoin-catalog-refresh/daily/<UTC date>/`)
 //! and the game targets and books inside them.
 
 use std::collections::{BTreeMap, BTreeSet};

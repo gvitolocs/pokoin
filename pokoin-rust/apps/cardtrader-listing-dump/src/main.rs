@@ -18,7 +18,7 @@
 //!   the bridge's gate still spaces listing requests 1.05 s apart;
 //! - the bridge is the Rust `pokoin-cardtrader-bridge` on Oracle
 //!   (`POKOIN_CT_BRIDGE_CMD`, run through `sh -c`), asked for zstd frames
-//!   (`POKOIN_CT_ENCODING=none` turns that off): the Oracle → nezopt link
+//!   (`POKOIN_CT_ENCODING=none` turns that off): the Oracle → nespc link
 //!   moves ~4-5 MB/s and books compress ~27x. Plain line replies (the Python
 //!   bridge) are still understood.
 
@@ -86,7 +86,11 @@ struct Expansion {
 
 impl Expansion {
     fn file(&self, out: &Path, extension: &str) -> PathBuf {
-        out.join(format!("{}-{}{extension}", text(&self.game), text(&self.id)))
+        out.join(format!(
+            "{}-{}{extension}",
+            text(&self.game),
+            text(&self.id)
+        ))
     }
 
     fn error(&self, message: &str) -> Value {
@@ -102,7 +106,8 @@ struct Status {
 impl Status {
     fn add(&mut self, key: &str, amount: u64) {
         let current = self.report.get(key).and_then(Value::as_u64).unwrap_or(0);
-        self.report.insert(key.into(), Value::from(current + amount));
+        self.report
+            .insert(key.into(), Value::from(current + amount));
     }
 
     fn get(&self, key: &str) -> u64 {
@@ -120,7 +125,8 @@ impl Status {
     }
 
     fn write(&self) {
-        let body = serde_json::to_string_pretty(&Value::Object(self.report.clone())).expect("status");
+        let body =
+            serde_json::to_string_pretty(&Value::Object(self.report.clone())).expect("status");
         if let Err(error) = std::fs::write(&self.path, body) {
             eprintln!("cannot write {}: {error}", self.path.display());
         }
@@ -148,15 +154,27 @@ impl Status {
 /// Expansion ids with printings imported since the run date, per game database.
 fn new_printings(root: &Path, targets: &[Value]) -> Result<HashSet<i64>, String> {
     let psql = std::env::var("POKOIN_DUMP_PSQL").unwrap_or_else(|_| DEFAULT_PSQL.into());
-    let day = root.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
+    let day = root
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_default();
     let mut priority = HashSet::new();
     for target in targets {
-        let schema = target.get("schema").and_then(Value::as_str).unwrap_or_default();
-        let table = target.get("table").and_then(Value::as_str).unwrap_or_default();
+        let schema = target
+            .get("schema")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let table = target
+            .get("table")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         let db = if int(target.get("cardtraderGameId")) == 5 {
             "pokoin_marketplace".to_string()
         } else {
-            format!("pokoin_{}", schema.strip_prefix("marketplace_").unwrap_or(schema))
+            format!(
+                "pokoin_{}",
+                schema.strip_prefix("marketplace_").unwrap_or(schema)
+            )
         };
         let sql = format!("SELECT DISTINCT expansion_id FROM {schema}.{table} WHERE imported_at >= '{day}'::date;");
         let output = Command::new("sh")
@@ -168,8 +186,17 @@ fn new_printings(root: &Path, targets: &[Value]) -> Result<HashSet<i64>, String>
             .map_err(|error| format!("Cannot determine new-printing listing scope: {error}"))?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            let tail: String = stderr.chars().rev().take(500).collect::<Vec<_>>().into_iter().rev().collect();
-            return Err(format!("Cannot determine new-printing listing scope: {tail}"));
+            let tail: String = stderr
+                .chars()
+                .rev()
+                .take(500)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            return Err(format!(
+                "Cannot determine new-printing listing scope: {tail}"
+            ));
         }
         for line in String::from_utf8_lossy(&output.stdout).lines() {
             if !line.is_empty() && line.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -185,7 +212,10 @@ fn new_printings(root: &Path, targets: &[Value]) -> Result<HashSet<i64>, String>
 enum Event {
     Line(Vec<u8>),
     Eof,
-    Stored { index: usize, result: Result<ctbook::Counts, String> },
+    Stored {
+        index: usize,
+        result: Result<ctbook::Counts, String>,
+    },
 }
 
 struct Job {
@@ -255,7 +285,12 @@ fn read_reply(reader: &mut impl BufRead) -> std::io::Result<Option<Vec<u8>>> {
 }
 
 /// Parse one book reply and store it as `.ctb`.
-fn store(line: Vec<u8>, dest: &Path, quality: u32, sellers: &RwLock<ctbook::Sellers>) -> Result<ctbook::Counts, String> {
+fn store(
+    line: Vec<u8>,
+    dest: &Path,
+    quality: u32,
+    sellers: &RwLock<ctbook::Sellers>,
+) -> Result<ctbook::Counts, String> {
     let message: Value = serde_json::from_slice(&line).map_err(|_| UNREADABLE.to_string())?;
     drop(line);
     let Value::Object(mut message) = message else {
@@ -272,7 +307,8 @@ fn store(line: Vec<u8>, dest: &Path, quality: u32, sellers: &RwLock<ctbook::Sell
         return Err("ValueError: Expected listing book".into());
     }
     // The sellers the book references are synced to disk before the book is renamed into place.
-    let file = ctbook::write_with_sellers(&data, quality, sellers).map_err(|error| format!("ctbook: {error}"))?;
+    let file = ctbook::write_with_sellers(&data, quality, sellers)
+        .map_err(|error| format!("ctbook: {error}"))?;
     ctbook::write_atomic(dest, &file).map_err(|error| format!("OSError: {error}"))?;
     Ok(ctbook::counts(&data))
 }
@@ -312,16 +348,20 @@ fn main() {
 }
 
 fn run() -> Result<i32, String> {
-    let root = PathBuf::from(std::env::var("POKOIN_CATALOG_RUN_ROOT").unwrap_or_else(|_| {
-        format!(
-            "/home/nez/data/pokoin-catalog-refresh/{}",
-            chrono::Utc::now().format("%Y-%m-%d")
-        )
-    }));
+    let root = PathBuf::from(
+        std::env::var("POKOIN_CATALOG_RUN_ROOT").unwrap_or_else(|_| {
+            let home = std::env::var("HOME").unwrap_or_else(|_| "/home/nes".to_string());
+            format!(
+                "{home}/data/pokoin-catalog-refresh/daily/{}",
+                chrono::Utc::now().format("%Y-%m-%d")
+            )
+        }),
+    );
     let out = root.join("listing-books");
     std::fs::create_dir_all(&out).map_err(|error| format!("{}: {error}", out.display()))?;
     let sellers = Arc::new(RwLock::new(
-        ctbook::Sellers::open(&out.join(ctbook::SELLERS_FILE)).map_err(|error| error.to_string())?,
+        ctbook::Sellers::open(&out.join(ctbook::SELLERS_FILE))
+            .map_err(|error| error.to_string())?,
     ));
 
     let mut targets = Vec::new();
@@ -334,7 +374,10 @@ fn run() -> Result<i32, String> {
     for path in entries {
         targets.push(read_json(&path)?);
     }
-    let games: BTreeSet<i64> = targets.iter().map(|target| int(target.get("cardtraderGameId"))).collect();
+    let games: BTreeSet<i64> = targets
+        .iter()
+        .map(|target| int(target.get("cardtraderGameId")))
+        .collect();
     let expansions = match read_json(&root.join("_expansions-all.json"))? {
         Value::Array(expansions) => expansions,
         _ => return Err("_expansions-all.json is not a list".into()),
@@ -351,7 +394,14 @@ fn run() -> Result<i32, String> {
         .collect();
     // New printings in any expansion get captured before the historical backlog.
     let mut priority = new_printings(&root, &targets)?;
-    wanted.sort_by_key(|e| (!priority.contains(&e.id_num), e.game_num != 5, e.game_num, -e.id_num));
+    wanted.sort_by_key(|e| {
+        (
+            !priority.contains(&e.id_num),
+            e.game_num != 5,
+            e.game_num,
+            -e.id_num,
+        )
+    });
     if let Ok(limit) = std::env::var("POKOIN_DUMP_LIMIT") {
         if let Ok(limit) = limit.trim().parse::<usize>() {
             wanted.truncate(limit);
@@ -365,7 +415,9 @@ fn run() -> Result<i32, String> {
     let in_flight_max = env_usize("POKOIN_DUMP_INFLIGHT", 3).max(1);
     let encoders = env_usize("POKOIN_DUMP_ENCODERS", 3).max(1);
     let quality = env_usize("POKOIN_DUMP_QUALITY", 9) as u32;
-    let zstd_frames = std::env::var("POKOIN_CT_ENCODING").map(|value| value != "none").unwrap_or(true);
+    let zstd_frames = std::env::var("POKOIN_CT_ENCODING")
+        .map(|value| value != "none")
+        .unwrap_or(true);
     let deadline = Instant::now() + Duration::from_secs_f64(max_seconds.max(0.0));
     let give_up = deadline + Duration::from_secs_f64(grace_seconds.max(0.0));
 
@@ -376,7 +428,10 @@ fn run() -> Result<i32, String> {
     report.insert("blueprintsWithListings".into(), 0.into());
     report.insert("listings".into(), 0.into());
     report.insert("errors".into(), Value::Array(Vec::new()));
-    report.insert("games".into(), games.iter().copied().collect::<Vec<_>>().into());
+    report.insert(
+        "games".into(),
+        games.iter().copied().collect::<Vec<_>>().into(),
+    );
     report.insert("maxSeconds".into(), json!(max_seconds));
     report.insert("newPrintingExpansions".into(), priority.len().into());
     report.insert("newPrintingExpansionsCompleted".into(), 0.into());
@@ -454,7 +509,13 @@ fn run() -> Result<i32, String> {
                 Err(_) => return,
             };
             let result = store(job.line, &job.dest, quality, &sellers);
-            if events.send(Event::Stored { index: job.index, result }).is_err() {
+            if events
+                .send(Event::Stored {
+                    index: job.index,
+                    result,
+                })
+                .is_err()
+            {
                 return;
             }
         });
@@ -485,7 +546,10 @@ fn run() -> Result<i32, String> {
             if zstd_frames {
                 request["encoding"] = "zstd".into();
             }
-            if writeln!(bridge_in, "{request}").and_then(|()| bridge_in.flush()).is_err() {
+            if writeln!(bridge_in, "{request}")
+                .and_then(|()| bridge_in.flush())
+                .is_err()
+            {
                 status.push_error(e.error(UNREADABLE));
                 status.write();
                 halted = true;
@@ -505,7 +569,9 @@ fn run() -> Result<i32, String> {
             Ok(event) => event,
             Err(mpsc::RecvTimeoutError::Timeout) if !in_flight.is_empty() => {
                 let first = *in_flight.keys().next().unwrap();
-                status.report.insert("abandonedExpansionId".into(), wanted[first].id.clone());
+                status
+                    .report
+                    .insert("abandonedExpansionId".into(), wanted[first].id.clone());
                 stopped = true;
                 break 'run;
             }
@@ -550,7 +616,9 @@ fn run() -> Result<i32, String> {
                     let id = message.get("id")?.as_u64()? as usize;
                     Some((id, message.get("error").is_some()))
                 });
-                let Some((id, is_error)) = head.filter(|(id, _)| *id >= 1 && in_flight.contains_key(&(id - 1))) else {
+                let Some((id, is_error)) =
+                    head.filter(|(id, _)| *id >= 1 && in_flight.contains_key(&(id - 1)))
+                else {
                     let first = *in_flight.keys().next().unwrap();
                     status.push_error(wanted[first].error(UNREADABLE));
                     status.write();
@@ -614,7 +682,9 @@ fn run() -> Result<i32, String> {
     }
     drop(jobs);
     if stopped {
-        status.report.insert("stoppedAtDeadline".into(), true.into());
+        status
+            .report
+            .insert("stoppedAtDeadline".into(), true.into());
         println!(
             "{} daily listing books stopped at the {} h deadline: {} / {total}",
             now_iso(),
@@ -626,7 +696,11 @@ fn run() -> Result<i32, String> {
     stop_bridge(bridge, Duration::from_secs(if stopped { 30 } else { 180 }));
     status.report.insert(
         "sellerRecords".into(),
-        sellers.read().map(|sellers| sellers.len()).unwrap_or(0).into(),
+        sellers
+            .read()
+            .map(|sellers| sellers.len())
+            .unwrap_or(0)
+            .into(),
     );
     status.report.insert("finishedAt".into(), now_iso().into());
     status.write();

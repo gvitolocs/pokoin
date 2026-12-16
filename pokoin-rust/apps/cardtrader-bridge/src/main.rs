@@ -1,5 +1,5 @@
 //! CardTrader GET bridge for the 1 GB Oracle VM (`pokoin-marketplace`): the
-//! CardTrader token stays on Oracle, responses go to nezopt over ssh.
+//! CardTrader token stays on Oracle, responses go to nespc over ssh.
 //!
 //! Rust port of `scripts/cardtrader-fetch-bridge.py`, same protocol:
 //! - stdin: one JSON request per line, `{"id":<any>,"path":"<api path>","params":{...}}`;
@@ -14,7 +14,7 @@
 //! Opt-in compression: a book request with `"encoding":"zstd"` is compressed
 //! on the fly (zstd level 3, ~27x on a 32 MB book in ~0.5 s here) and answered
 //! as a frame, the header line `{"id":<id>,"encoding":"zstd","bytes":<n>}`
-//! followed by exactly `n` bytes. The Oracle → nezopt link moves ~4-5 MB/s, so
+//! followed by exactly `n` bytes. The Oracle → nespc link moves ~4-5 MB/s, so
 //! this removes most of the transfer time. The Python bridge ignores the field
 //! and answers plain lines; callers handle both.
 //!
@@ -37,7 +37,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
-const TOKEN_FILES: [&str; 2] = [
+const TOKEN_FILES: [&str; 3] = [
+    "/home/ubuntu/cardtrader-oracle-api/.env.cardtrader-nespc",
     "/home/ubuntu/cardtrader-oracle-api/.env.cardtrader-nezopt",
     "/home/ubuntu/cardtrader-oracle-api/.env",
 ];
@@ -80,11 +81,18 @@ fn load_token() -> Option<String> {
     }
     let mut token = None;
     for path in TOKEN_FILES {
-        let Ok(text) = std::fs::read_to_string(path) else { continue };
+        let Ok(text) = std::fs::read_to_string(path) else {
+            continue;
+        };
         for line in text.lines() {
             if let Some((key, value)) = line.split_once('=') {
                 if key.trim() == "CARDTRADER_AUTH_TOKEN" {
-                    token = Some(value.trim().trim_matches(|c| c == '\'' || c == '"').to_string());
+                    token = Some(
+                        value
+                            .trim()
+                            .trim_matches(|c| c == '\'' || c == '"')
+                            .to_string(),
+                    );
                 }
             }
         }
@@ -142,7 +150,9 @@ impl Gate {
     }
 
     fn file_until(&self) -> f64 {
-        Locked::open(&self.path).map(|mut file| file.until()).unwrap_or(0.0)
+        Locked::open(&self.path)
+            .map(|mut file| file.until())
+            .unwrap_or(0.0)
     }
 
     fn wait(&self, interval: f64) {
@@ -198,12 +208,17 @@ fn parse_http_date(value: &str) -> Option<f64> {
         return None;
     }
     let day: i64 = parts[1].parse().ok()?;
-    let month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-        .iter()
-        .position(|name| *name == parts[2])? as i64
+    let month = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ]
+    .iter()
+    .position(|name| *name == parts[2])? as i64
         + 1;
     let year: i64 = parts[3].parse().ok()?;
-    let time: Vec<i64> = parts[4].split(':').map(|v| v.parse().ok()).collect::<Option<_>>()?;
+    let time: Vec<i64> = parts[4]
+        .split(':')
+        .map(|v| v.parse().ok())
+        .collect::<Option<_>>()?;
     if time.len() != 3 {
         return None;
     }
@@ -226,7 +241,9 @@ fn urlencode(params: &serde_json::Map<String, Value>) -> String {
         let mut out = String::with_capacity(text.len());
         for byte in text.bytes() {
             match byte {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.' | b'-' | b'~' => out.push(byte as char),
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_' | b'.' | b'-' | b'~' => {
+                    out.push(byte as char)
+                }
                 b' ' => out.push('+'),
                 _ => out.push_str(&format!("%{byte:02X}")),
             }
@@ -347,14 +364,20 @@ fn store_book(mut body: impl Read, compress: bool) -> Result<Reply, Failure> {
             take_head(&mut head, &buffer[start..read]);
         }
     }
-    let first = head.iter().find(|byte| !byte.is_ascii_whitespace() && **byte != 0x0b);
+    let first = head
+        .iter()
+        .find(|byte| !byte.is_ascii_whitespace() && **byte != 0x0b);
     if first != Some(&b'{') {
         return Err(Failure::Retry("ValueError: Expected listing book".into()));
     }
     let mut file = writer.finish().map_err(os)?;
     let len = file.stream_position().map_err(os)?;
     file.seek(SeekFrom::Start(0)).map_err(os)?;
-    Ok(if compress { Reply::Zstd(file, len) } else { Reply::Book(file) })
+    Ok(if compress {
+        Reply::Zstd(file, len)
+    } else {
+        Reply::Book(file)
+    })
 }
 
 fn take_head(head: &mut Vec<u8>, bytes: &[u8]) {
@@ -386,11 +409,16 @@ impl Bridge {
                 let text = format!("HTTPError: HTTP Error {status}: {}", response.status_text());
                 return Err(match status {
                     401 => Failure::Fatal(text),
-                    403 | 429 => Failure::RateLimited(status, response.header("Retry-After").map(str::to_string)),
+                    403 | 429 => Failure::RateLimited(
+                        status,
+                        response.header("Retry-After").map(str::to_string),
+                    ),
                     _ => Failure::Retry(text),
                 });
             }
-            Err(ureq::Error::Transport(error)) => return Err(Failure::Retry(format!("URLError: {error}"))),
+            Err(ureq::Error::Transport(error)) => {
+                return Err(Failure::Retry(format!("URLError: {error}")))
+            }
         };
         if path == BOOK_PATH {
             return store_book(response.into_reader(), compress);
@@ -403,7 +431,9 @@ impl Bridge {
             }
         }
         if !data.is_array() {
-            return Err(Failure::Retry("ValueError: Expected catalogue array".into()));
+            return Err(Failure::Retry(
+                "ValueError: Expected catalogue array".into(),
+            ));
         }
         Ok(Reply::Data(data))
     }
@@ -417,7 +447,10 @@ impl Bridge {
             return Err("ValueError: Unsupported API path".into());
         }
         let empty = serde_json::Map::new();
-        let params = request.get("params").and_then(Value::as_object).unwrap_or(&empty);
+        let params = request
+            .get("params")
+            .and_then(Value::as_object)
+            .unwrap_or(&empty);
         let url = format!("{}{}?{}", self.base, path, urlencode(params));
         let compress = request.get("encoding").and_then(Value::as_str) == Some("zstd");
         let mut attempt = 0u32;
@@ -453,15 +486,20 @@ impl Bridge {
                 out.write_all(b"}\n")
             })(),
             Ok(Reply::Zstd(file, len)) => (|| {
-                writeln!(out, "{}", json!({"id": id, "encoding": "zstd", "bytes": len}))?;
-                let copied = std::io::copy(&mut BufReader::with_capacity(1 << 16, file), &mut *out)?;
+                writeln!(
+                    out,
+                    "{}",
+                    json!({"id": id, "encoding": "zstd", "bytes": len})
+                )?;
+                let copied =
+                    std::io::copy(&mut BufReader::with_capacity(1 << 16, file), &mut *out)?;
                 if copied != len {
                     return Err(std::io::Error::other("short zstd frame"));
                 }
                 Ok(())
             })(),
         };
-        // The reader on nezopt is gone: nothing useful left to do.
+        // The reader on nespc is gone: nothing useful left to do.
         if written.and_then(|()| out.flush()).is_err() {
             std::process::exit(1);
         }
@@ -481,7 +519,8 @@ fn main() {
     let bridge = Arc::new(Bridge {
         agent,
         token,
-        base: std::env::var("POKOIN_CT_API_BASE").unwrap_or_else(|_| "https://api.cardtrader.com/api/v2".into()),
+        base: std::env::var("POKOIN_CT_API_BASE")
+            .unwrap_or_else(|_| "https://api.cardtrader.com/api/v2".into()),
         gate: Gate::new(),
         retry_base: env_f64("POKOIN_CT_RETRY_BASE_SECONDS", 1.0),
         out: Mutex::new(std::io::stdout()),

@@ -23,7 +23,7 @@ use crate::sold::{sold_rows_guarded, SoldRow};
 
 pub const REPLAY_NIGHTS: Day = 16;
 pub const WARMUP_NIGHTS: Day = 4;
-const DEFAULT_ROOT: &str = "/home/nez/data/pokoin-catalog-refresh/daily";
+const DEFAULT_ROOT_SUFFIX: &str = "data/pokoin-catalog-refresh/daily";
 
 const USAGE: &str =
     "usage: pokoin-cardtrader-sold [--root DIR] [--game SLUG,...] [--from YYYY-MM-DD] \
@@ -1182,13 +1182,21 @@ fn print_key_diff(slug: &str, value: &Value) {
     }
 }
 
+fn default_root_fallback() -> PathBuf {
+    let home = std::env::var("HOME")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "/home/nes".to_string());
+    Path::new(&home).join(DEFAULT_ROOT_SUFFIX)
+}
+
 fn default_root() -> PathBuf {
     match std::env::var("POKOIN_CATALOG_RUN_ROOT") {
         Ok(run) if !run.trim().is_empty() => Path::new(run.trim())
             .parent()
             .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from(DEFAULT_ROOT)),
-        _ => PathBuf::from(DEFAULT_ROOT),
+            .unwrap_or_else(default_root_fallback),
+        _ => default_root_fallback(),
     }
 }
 
@@ -1321,7 +1329,7 @@ fn decode_in_order(
     });
 }
 
-/// `POKOIN_CT_SOLD_THREADS`, else up to 6 (the job shares nezopt with the writer).
+/// `POKOIN_CT_SOLD_THREADS`, else up to 6 (the job shares nespc with the writer).
 fn decode_threads() -> usize {
     std::env::var("POKOIN_CT_SOLD_THREADS")
         .ok()
