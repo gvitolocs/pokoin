@@ -3563,6 +3563,41 @@ html:root:root .card-page.flutter-page .asset-header.shaded {
   min-width: 0;
 }
 
+.asset-title-row {
+  align-items: center;
+}
+
+.asset-header .offer-wrap {
+  position: relative;
+  flex: 0 1 17rem;
+  min-width: 12.25rem;
+  max-width: 17.5rem;
+}
+
+.asset-header .offer-wrap .seller-preview-banner {
+  display: none;
+}
+
+.asset-header .offer-bar {
+  min-height: 2.55rem;
+  background: rgb(10 12 18 / 0.55);
+  border-color: rgb(255 255 255 / 0.16);
+}
+
+@media (min-width: 721px) {
+  .asset-header .offer-wrap > .sell-msg {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 0.25rem);
+    z-index: 6;
+    margin: 0;
+    padding: 0.12rem 0.55rem;
+    border-radius: 8px;
+    background: var(--g2);
+    white-space: nowrap;
+  }
+}
+
 .asset-title-row h1 {
   margin: 0;
   flex: 1;
@@ -9510,6 +9545,14 @@ dialog.zoom:not([open]) {
   .asset-header .quote-help {
     order: 5;
     flex: 0 0 100%;
+  }
+
+  .asset-header .offer-wrap {
+    order: 6;
+    flex: 0 0 100%;
+    min-width: 0;
+    max-width: none;
+    margin-top: 0.3rem;
   }
 
   .asset-sub {
