@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Send only this refresh's newly encoded JPEG/webp pairs to the Pi serving copy."""
 import datetime,json,os,pathlib,subprocess,time
-root=pathlib.Path(os.environ.get("POKOIN_CATALOG_RUN_ROOT","/home/nez/data/pokoin-catalog-refresh/"+time.strftime("%Y-%m-%d",time.gmtime())))
-objects=pathlib.Path("/home/nez/data/pokoin-leftovers/objects")
+root=pathlib.Path(os.environ.get("POKOIN_CATALOG_RUN_ROOT",os.path.expanduser("~/data/pokoin-catalog-refresh/daily/"+time.strftime("%Y-%m-%d",time.gmtime()))))
+objects=pathlib.Path(os.environ.get("POKOIN_NVME_LEFTOVERS",os.path.expanduser("~/data/pokoin-leftovers")))/"objects"
 cutoff=datetime.datetime.fromisoformat(root.name).replace(tzinfo=datetime.timezone.utc).timestamp()
 statepath=root/"picture-sync-state.json"
 state=json.loads(statepath.read_text()) if statepath.exists() else {}

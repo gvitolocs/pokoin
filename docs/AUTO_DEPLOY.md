@@ -96,7 +96,7 @@ them to try a run without touching production; the tests do exactly that.
 | `WEB_LIVE_URL` | `https://pokoin.com` | asked after the promote |
 | `JOB_CMD` | `scripts/deploy-cardtrader-daily-checkout.sh` | the nightly-job step, run with the sha |
 | `JOB_DIR` | `~/pokoin-deploy/cardtrader-daily` | the job's own checkout; its `HEAD` is the job's baseline |
-| `POKOIN_CT_DAILY_LOCK` | `/home/nez/data/pokoin-catalog-refresh/daily.lock` | the lock `JOB_CMD` waits on and the nightly unit's `ExecStart` holds: when it is held, the step is `skipped job`, never waited for |
+| `POKOIN_CT_DAILY_LOCK` | `$HOME/data/pokoin-catalog-refresh/daily.lock` | the lock `JOB_CMD` waits on and the nightly unit's `ExecStart` holds: when it is held, the step is `skipped job`, never waited for |
 
 A step whose baseline cannot be read is skipped, not failed: no readable `promoted` sha in the versions log means no website
 call, and a `JOB_DIR` that holds no known commit means no job call — as does a nightly job that is running. The run still says

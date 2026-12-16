@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Backfill every live game's leftover JPEGs on nezopt using Oracle scan GET."""
+"""Backfill every live game's leftover JPEGs on nespc using Oracle scan GET."""
 import csv, importlib.util, io, json, os, pathlib, subprocess, sys, time, shlex, uuid
 from concurrent.futures import ThreadPoolExecutor
-ROOT=pathlib.Path(os.environ.get("POKOIN_CATALOG_RUN_ROOT","/home/nez/data/pokoin-catalog-refresh/"+time.strftime("%Y-%m-%d",time.gmtime())))
+ROOT=pathlib.Path(os.environ.get("POKOIN_CATALOG_RUN_ROOT",os.path.expanduser("~/data/pokoin-catalog-refresh/daily/"+time.strftime("%Y-%m-%d",time.gmtime()))))
 os.environ.update(POKOIN_SCAN_WORKERS="4",POKOIN_SCAN_CHUNK="250",POKOIN_SCAN_TAG="catalog-sat-fast-0930",POKOIN_SCAN_STATE=str(ROOT/"pictures-state.json"),POKOIN_SCAN_FAILS=str(ROOT/"pictures-fails.json"),POKOIN_SCAN_RAW=str(ROOT/"raw-scans"))
 spec=importlib.util.spec_from_file_location("satellite",pathlib.Path(__file__).with_name("satellite-scan-ingest.py"))
 m=importlib.util.module_from_spec(spec);sys.modules["satellite"]=m;spec.loader.exec_module(m)
