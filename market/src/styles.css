@@ -7972,6 +7972,16 @@ dialog.zoom:not([open]) {
   border-radius: 9px;
 }
 
+.deck-sell-energy-btn:hover {
+  border-color: #f87171;
+  color: #f87171;
+}
+
+.deck-sell-energy-restore {
+  border-color: rgb(74 222 128 / 0.45);
+  color: #4ade80;
+}
+
 .deck-sell-sync-note {
   font-size: 0.78rem;
   margin-left: auto;
