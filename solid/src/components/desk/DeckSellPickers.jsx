@@ -243,6 +243,7 @@ export function SellExpansionPick(props) {
   let root;
   let triggerBtn;
   let searchInput;
+  let menuEl;
   let listEl;
 
   function closeMenu(refocusTrigger = false) {
@@ -380,7 +381,7 @@ export function SellExpansionPick(props) {
       </button>
 
       <Show when={open()}>
-        <div class="dsp-menu dsp-menu-exp" role="dialog" aria-label={`Expansions for ${props.row?.name || 'card'}`}>
+        <div class="dsp-menu dsp-menu-exp" role="dialog" aria-label={`Expansions for ${props.row?.name || 'card'}`} ref={(el) => { menuEl = el; }}>
           <div class="dsp-exp-search">
             <svg class="dsp-exp-search-ico" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
               <circle cx="7" cy="7" r="4.8" fill="none" stroke="currentColor" stroke-width="1.5" />
@@ -442,6 +443,9 @@ export function SellExpansionPick(props) {
                         <ThumbZoom
                           src={imageSrc(cand, 'hero') || cand.heroImageUrl || cand.imageUrl || imageSrc(cand, 'grid') || cand.gridImageUrl}
                           full
+                          allowNarrow
+                          delayMs={60}
+                          anchorRect={() => menuEl?.getBoundingClientRect?.() || null}
                           alt={cand.name || cand.set || ''}
                           maxHeight={420}
                         >

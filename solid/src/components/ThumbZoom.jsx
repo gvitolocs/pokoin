@@ -26,23 +26,74 @@ export default function ThumbZoom(props) {
 
   function place(x, y) {
     pointer = { x, y };
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    // On narrow split-screen viewports, cap height so the card never crowds out the whole pane.
+    const narrowCap = props.allowNarrow && vw < 760
+      ? Math.min(Number(props.maxHeight) || 340, Math.round(vw * 0.62))
+      : props.maxHeight;
+    if (typeof props.anchorRect === 'function') {
+      const a = props.anchorRect();
+      if (a) {
+        const pad = 10;
+        const gap = 12;
+        const ratio = 63 / 88;
+        let h = Math.max(160, Math.min(vh - pad * 2, Number(narrowCap) || 380));
+        let w = h * ratio;
+        const leftRoom = a.left - gap - pad;
+        const rightRoom = vw - a.right - gap - pad;
+        let left;
+        if (leftRoom >= w) {
+          left = a.left - gap - w;
+        } else if (rightRoom >= w) {
+          left = a.right + gap;
+        } else if (leftRoom >= rightRoom && leftRoom >= 140) {
+          w = leftRoom;
+          h = w / ratio;
+          left = pad;
+        } else if (rightRoom >= 140) {
+          w = rightRoom;
+          h = w / ratio;
+          left = a.right + gap;
+        } else {
+          // Neither side has 140px; sit cleanly to the side with more room, clamped into viewport.
+          w = Math.min(w, Math.max(170, vw * 0.46));
+          h = w / ratio;
+          left = leftRoom >= rightRoom ? pad : Math.max(pad, vw - w - pad);
+        }
+        const top = Math.max(pad, Math.min(y - h / 2, Math.max(pad, vh - h - pad)));
+        setBox({ left: Math.round(left), top: Math.round(top), width: Math.round(w), height: Math.round(h) });
+        return;
+      }
+    }
     setBox(scanZoomBox({
-      viewportWidth: window.innerWidth,
-      viewportHeight: window.innerHeight,
+      viewportWidth: vw,
+      viewportHeight: vh,
       pointerX: x,
       pointerY: y,
-      maxHeight: props.maxHeight,
+      maxHeight: narrowCap,
     }));
   }
 
   function enter(event) {
     if (props.disabled || !props.src) return;
-    if (!suggestHoverAllowed(window.innerWidth, window.matchMedia?.('(hover: hover)').matches)) return;
+    const hoverFine = window.matchMedia?.('(hover: hover)').matches !== false;
+    if (props.allowNarrow) {
+      const anyHover = window.matchMedia?.('(any-hover: hover)').matches !== false;
+      if (!hoverFine && !anyHover) return;
+    } else if (!suggestHoverAllowed(window.innerWidth, hoverFine)) {
+      return;
+    }
     pointer = { x: event.clientX, y: event.clientY };
+    const delay = props.delayMs != null ? Number(props.delayMs) : SCAN_ZOOM_DELAY_MS;
+    if (delay <= 0) {
+      place(pointer.x, pointer.y);
+      return;
+    }
     timer = setTimeout(() => {
       timer = null;
       place(pointer.x, pointer.y);
-    }, SCAN_ZOOM_DELAY_MS);
+    }, delay);
   }
 
   function move(event) {
@@ -115,7 +166,7 @@ export default function ThumbZoom(props) {
           <Portal mount={document.body}>
             <div
               ref={(el) => { portal = el; }}
-              class="suggest-hover"
+              class={['suggest-hover', { 'is-allow-narrow': Boolean(props.allowNarrow) }]}
               style={{
                 left: `${rect().left}px`,
                 top: `${rect().top}px`,
