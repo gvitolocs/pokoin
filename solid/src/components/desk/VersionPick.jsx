@@ -36,7 +36,7 @@ export default function VersionPick(props) {
         </svg>
       </button>
       <Show when={open()}>
-        <ul class="lang-pick-menu version-pick-menu" role="listbox" aria-label="Version">
+        <ul class="version-pick-menu" role="listbox" aria-label="Version">
           <For each={props.rows || []} keyed={(row) => String(row.id)}>
             {(row) => {
               const selected = () => String(row().id) === String(props.value);
