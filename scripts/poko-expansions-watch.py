@@ -228,6 +228,15 @@ def post(url, token, payload, timeout=30):
         return False, f'request failed: {error.__class__.__name__}: {error}'
 
 
+
+def write_state_atomic(path, report):
+    """Persist the verified check snapshot only after Lucina confirms receipt."""
+    target = Path(path).expanduser()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.parent / f'.{target.name}.tmp.{os.getpid()}'
+    tmp.write_text(json.dumps(report, indent=2, sort_keys=False, ensure_ascii=False) + '\n')
+    os.replace(tmp, target)
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -252,12 +261,13 @@ def parse_args(argv=None):
 
 def main(argv=None):
     args = parse_args(argv)
+    # Never advance state before Lucina confirms receipt: a failed POST must not drop news.
     report, problem = read_report(
         args.input_json,
         binary=args.bin,
         state=args.state,
         timeout=args.timeout,
-        write_state=not args.no_write_state,
+        write_state=False,
         recent_days=args.recent_days,
         pokemon_only=args.pokemon_only,
     )
@@ -282,6 +292,12 @@ def main(argv=None):
     if not ok:
         print(f'poko-expansions-watch: Lucina refused the message: {detail}', file=sys.stderr)
         return 1
+    if not args.no_write_state and not args.input_json:
+        try:
+            write_state_atomic(resolve_state(args.state), report)
+        except OSError as error:
+            print(f'poko-expansions-watch: posted, but failed to write state: {error}', file=sys.stderr)
+            return 1
     print(f'poko-expansions-watch: posted {payload["fingerprint"]}; '
           f'{len(payload["new_expansions"])} spotted, {len(payload["needs_integration"])} to integrate, '
           f'open_workspace_question={str(payload["open_workspace_question"]).lower()}; {detail}')
