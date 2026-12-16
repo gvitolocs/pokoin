@@ -19,6 +19,14 @@ if [[ "${POKOIN_DAILY_GPU_STAGES:-on}" != off ]]; then
     fi
   fi
   executable 'pictures,artwork' "$GPU_LEASE_BIN"
+elif [[ "${POKOIN_DAILY_PICTURES:-on}" != off ]]; then
+  pic_py="${POKOIN_PICTURES_PYTHON:-python3}"
+  executable 'pictures' "$pic_py"
+  if command -v "$pic_py" >/dev/null 2>&1; then
+    if ! PYTHONDONTWRITEBYTECODE=1 timeout 30 "$pic_py" -c 'import PIL' >/dev/null 2>&1; then
+      problem 'pictures' "$pic_py" 'cannot import PIL within 30 seconds'
+    fi
+  fi
 fi
 for tool in node docker python3 ssh rsync scp timeout; do
   case "$tool" in

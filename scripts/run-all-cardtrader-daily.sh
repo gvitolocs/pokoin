@@ -24,8 +24,11 @@ result=0
 POKOIN_DAILY_SLICE="${POKOIN_DAILY_SLICE:-pokoin-daily.slice}"
 # Per-stage MemorySwapMax (default 0; nespc 15 GB host overrides via drop-in, e.g. 6G).
 POKOIN_DAILY_SWAP_MAX="${POKOIN_DAILY_SWAP_MAX-0}"
-# Set to `off` on GPU-less hosts (nespc) to skip the local GPU/CLIP picture & artwork stages.
+# Set to `off` on GPU-less hosts (nespc) to skip GPU leases & CLIP artwork; CPU Pillow pictures still run unless POKOIN_DAILY_PICTURES=off.
 POKOIN_DAILY_GPU_STAGES="${POKOIN_DAILY_GPU_STAGES:-on}"
+POKOIN_DAILY_PICTURES="${POKOIN_DAILY_PICTURES:-on}"
+POKOIN_DAILY_ANALYTICS="${POKOIN_DAILY_ANALYTICS:-off}"
+POKOIN_ANALYTICS_PG_CONTAINER="${POKOIN_ANALYTICS_PG_CONTAINER:-pokoin-marketplace-postgres-15t}"
 POKOIN_DAILY_MEM_PREFLIGHT="${POKOIN_DAILY_MEM_PREFLIGHT-512M}"
 POKOIN_DAILY_MEM_CATALOG="${POKOIN_DAILY_MEM_CATALOG-3G}"
 POKOIN_DAILY_MEM_DUMP="${POKOIN_DAILY_MEM_DUMP-5G}"
@@ -48,6 +51,7 @@ POKOIN_DAILY_MEM_SOLD_MAGIC="${POKOIN_DAILY_MEM_SOLD_MAGIC-14G}"
 # Pokémon: not yet measured, same as sold. Its book is the largest of the night, so this stage is
 # off until POKOIN_CT_SOLD_POKEMON_FROM names the first night it should write.
 POKOIN_DAILY_MEM_SOLD_POKEMON="${POKOIN_DAILY_MEM_SOLD_POKEMON-8G}"
+POKOIN_DAILY_MEM_ANALYTICS="${POKOIN_DAILY_MEM_ANALYTICS-256M}"
 # The first day the nightly Pokémon stage may write, empty by default: Pokémon is written by the
 # Oracle job, and this stage only takes over from the night it names. Set, it runs after sold and
 # sold-magic with the same guards.
@@ -414,8 +418,12 @@ else
 fi
 dump_pid=$!
 pictures_result=0
-if [[ "$POKOIN_DAILY_GPU_STAGES" == off ]]; then
-  echo "run-all-cardtrader-daily: pictures: skipped (POKOIN_DAILY_GPU_STAGES=off)" >&2
+if [[ "$POKOIN_DAILY_PICTURES" == off ]]; then
+  echo "run-all-cardtrader-daily: pictures: skipped (POKOIN_DAILY_PICTURES=off)" >&2
+elif [[ "$POKOIN_DAILY_GPU_STAGES" == off ]]; then
+  # Pillow JPEG/WebP encoding is CPU-only: run directly without a GPU lease on GPU-less hosts (nespc).
+  PICTURES_PYTHON="${POKOIN_PICTURES_PYTHON:-python3}"
+  run_stage pictures "$POKOIN_DAILY_MEM_PICTURES" -- "$PICTURES_PYTHON" scripts/refresh-all-cardtrader-pictures.py || pictures_result=$?
 else
   # GPU stages hold a VRAM lease ($HOME/bin/gpu-lease): an unguarded GPU job
   # racing a Qwen load panicked amdgpu on 2026-10-06. They queue (up to 4 h) and
@@ -546,6 +554,13 @@ stage_args+=(--stage-result "sold-magic=$sold_magic_result")
 if [[ -n "$sold_pokemon_result" ]]; then
   (( sold_pokemon_result == 0 )) || result=1
   stage_args+=(--stage-result "sold-pokemon=$sold_pokemon_result")
+fi
+analytics_result=""
+if [[ "$POKOIN_DAILY_ANALYTICS" == on ]]; then
+  analytics_result=0
+  run_stage analytics "$POKOIN_DAILY_MEM_ANALYTICS" --     docker exec "$POKOIN_ANALYTICS_PG_CONTAINER" psql -X -U pokoin_marketplace -d pokoin_marketplace       -v ON_ERROR_STOP=1 -c "select public.refresh_cardtrader_blueprint_daily_analytics((timezone('utc', now()) - interval '1 day')::date);"     || analytics_result=$?
+  (( analytics_result == 0 )) || result=1
+  stage_args+=(--stage-result "analytics=$analytics_result")
 fi
 # Normal end: every stage and the dump has been waited for, so no marker is of any use now and
 # the per-run directory goes. This is the only place they are removed: a run ended by a signal

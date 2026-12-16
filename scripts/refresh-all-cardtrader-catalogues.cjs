@@ -79,16 +79,18 @@ async function cachedExports(ids){
  return gameExports(entries,ids);
 }
 // Read-only and never fatal: a failed check leaves the import result and the exit code alone.
-async function importCheck(pool,schema,table,dry){
+async function importCheck(pool,schema,table,dry,gameExpansions){
  try{
   const progress=dry.expansionProgress||[];
-  const names=Object.fromEntries(progress.map(p=>[String(p.expansion_id),p.expansion_name]));
-  return {drift:drift(await cachedExports(progress.map(p=>p.expansion_id)),await readRawRows(pool,schema,table),names),
+  const allExps=(gameExpansions&&gameExpansions.length)?gameExpansions:progress.map(p=>({id:p.expansion_id,name:p.expansion_name}));
+  const names=Object.fromEntries(allExps.map(e=>[String(e.id),e.name]));
+  const ids=allExps.map(e=>e.id);
+  return {drift:drift(await cachedExports(ids),await readRawRows(pool,schema,table),names),
    coverage:await coverage(pool,{schema,table})};
  }catch(e){return {error:e.message};}
 }
 async function main(){
- const admin=poolFor('pokoin_marketplace'), games=await api.get('/games'), categories=await api.get('/categories');
+ const admin=poolFor('pokoin_marketplace'), games=await api.get('/games'), categories=await api.get('/categories'), allExpansions=await api.get('/expansions');
  const dbs=(await admin.query("select datname from pg_database where datname like 'pokoin_%' order by (datname='pokoin_marketplace') desc,datname")).rows;
  const only=process.argv.find(a=>a.startsWith('--database='))?.split('=')[1];
  const expected=dbs.map(r=>r.datname).filter(db=>!only||db===only);
@@ -138,7 +140,7 @@ async function main(){
     await project(pool,target,categories.filter(c=>Number(c.game_id)===gameId));
    }
    const entry={database:db,gameId,name:game.name,counts:result.counts,finishedAt:new Date().toISOString(),
-    check:await importCheck(pool,schema,table,dry)};
+    check:await importCheck(pool,schema,table,dry,allExpansions.filter(e=>Number(e.game_id)===gameId))};
    report.games.push(entry);
    console.log(new Date().toISOString(),'DONE',db,JSON.stringify(result.counts));
   }catch(e){report.errors.push({database:db,error:e.message});console.error(new Date().toISOString(),'FAIL',db,e.message);}
