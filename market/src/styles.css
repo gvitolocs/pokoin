@@ -3793,7 +3793,11 @@ button.quote-pill { font: inherit; font-size: 0.72rem; font-weight: 800; cursor:
 .version-pick-btn:hover,
 .version-pick.is-open .version-pick-btn {
   border-color: var(--yellow);
-  background: color-mix(in srgb, var(--g2) 82%, var(--yellow) 18%);
+  background: var(--desk-raised, var(--g3));
+}
+
+.version-pick.is-open .version-pick-btn {
+  box-shadow: 0 0 0 2px rgb(255 211 61 / 0.22);
 }
 
 .version-pick-btn:focus-visible {
@@ -3834,7 +3838,7 @@ button.quote-pill { font: inherit; font-size: 0.72rem; font-weight: 800; cursor:
   padding: 0.3rem;
   list-style: none;
   background: var(--desk-bg, var(--g2));
-  border: 1px solid var(--desk-border, var(--g5));
+  border: 1px solid color-mix(in srgb, var(--desk-border, var(--g5)) 60%, var(--yellow) 40%);
   border-radius: 10px;
   box-shadow: 0 12px 28px rgb(0 0 0 / 0.55);
   display: flex;
@@ -3870,12 +3874,12 @@ button.quote-pill { font: inherit; font-size: 0.72rem; font-weight: 800; cursor:
 .version-pick-menu button:hover,
 .version-pick-menu button:focus-visible {
   outline: none;
-  background: color-mix(in srgb, var(--desk-raised, var(--g4)) 88%, var(--yellow) 12%);
+  background: var(--desk-raised, var(--g4));
   color: #fff;
 }
 
 .version-pick-menu button[aria-selected="true"] {
-  background: color-mix(in srgb, var(--desk-raised, var(--g4)) 78%, var(--yellow) 22%);
+  background: var(--desk-raised, var(--g4));
   color: var(--yellow);
 }
 
