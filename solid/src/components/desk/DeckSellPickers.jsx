@@ -9,6 +9,7 @@ import { flagSrc } from '@market/locale.js';
 import { expansionCode } from '@market/set-logos.js';
 import CardArt from '../CardArt.jsx';
 import ExpansionMark from '../ExpansionMark.jsx';
+import ThumbZoom from '../ThumbZoom.jsx';
 import { dismissWhileOpen } from './ListingLangPick.jsx';
 
 export const SELL_CONDITIONS = [
@@ -438,9 +439,16 @@ export function SellExpansionPick(props) {
                         onMouseEnter={() => setActiveIdx(idx())}
                         onClick={() => pickOption(cand)}
                       >
-                        <span class="dsp-exp-opt-thumb">
-                          <CardArt src={imageSrc(cand, 'grid') || cand.imageUrl || cand.gridImageUrl} alt="" />
-                        </span>
+                        <ThumbZoom
+                          src={imageSrc(cand, 'hero') || cand.heroImageUrl || cand.imageUrl || imageSrc(cand, 'grid') || cand.gridImageUrl}
+                          full
+                          alt={cand.name || cand.set || ''}
+                          maxHeight={420}
+                        >
+                          <span class="dsp-exp-opt-thumb">
+                            <CardArt src={imageSrc(cand, 'grid') || cand.imageUrl || cand.gridImageUrl} alt="" />
+                          </span>
+                        </ThumbZoom>
                         <span class="dsp-exp-mark-wrap">
                           <ExpansionMark setName={cand.set} number={cand.number} cardId={cand.id} />
                         </span>

@@ -9278,6 +9278,12 @@ dialog.zoom:not([open]) {
   color: #fff;
 }
 
+.dsp-exp-opt .thumb-zoom-host,
+.deck-sell-tbl-card .thumb-zoom-host {
+  display: inline-flex;
+  flex: none;
+}
+
 .dsp-exp-opt-thumb {
   width: 1.6rem;
   height: 2.24rem;
@@ -9286,6 +9292,14 @@ dialog.zoom:not([open]) {
   flex: none;
   background: var(--g2);
   display: block;
+  box-shadow: 0 0 0 1px transparent;
+  transition: transform 110ms ease, box-shadow 110ms ease;
+}
+
+.dsp-exp-opt .thumb-zoom-host:hover .dsp-exp-opt-thumb,
+.deck-sell-tbl-card .thumb-zoom-host:hover .deck-sell-tbl-thumb {
+  transform: scale(1.06);
+  box-shadow: 0 0 0 1.5px rgb(255 211 61 / 0.72);
 }
 
 .dsp-exp-opt-thumb img {
