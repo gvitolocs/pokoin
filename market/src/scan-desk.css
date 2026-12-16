@@ -1506,6 +1506,29 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   border-color: var(--g5);
   background: var(--surface);
 }
+.scan-pick-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  flex-shrink: 0;
+  cursor: pointer;
+  user-select: none;
+}
+.scan-pick-all.is-disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.scan-pick-all input[type="checkbox"] {
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  accent-color: var(--yellow);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.scan-pick-all.is-disabled input[type="checkbox"] {
+  cursor: not-allowed;
+}
 .scan-pick-bar strong,
 .scan-pick-count {
   color: var(--yellow);
