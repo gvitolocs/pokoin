@@ -348,12 +348,6 @@ export default function PromoCarousel() {
               return (
                 <div class="promo-slide">
                   <div class={['promo-copy', { 'is-logo-name': logoName() }]}>
-                    <Show when={slide.kicker || slide.series}>
-                      <p class="promo-kicker">
-                        <span class="promo-kicker-dot" aria-hidden="true" />
-                        <span>{slide.kicker || slide.series}</span>
-                      </p>
-                    </Show>
                     <Show when={logoFailed() !== slide.slug}>
                       <PromoWordmark banner={slide} pokemon={pokemon()} onFail={() => setLogoFailed(slide.slug)} />
                     </Show>
