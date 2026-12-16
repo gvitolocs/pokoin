@@ -31,8 +31,19 @@
   border-right: 1px solid rgb(255 211 61 / 0.35);
 }
 
+.search-input-wrap {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  align-items: center;
+  container-type: inline-size;
+  container-name: search-input;
+}
+
 .search-pill input {
-  flex: 1;
+  flex: 1 1 auto;
+  width: 100%;
   min-width: 0;
   border: 0;
   outline: none;
@@ -41,11 +52,29 @@
   color: #fff;
   font-size: 0.9375rem;
   height: 34px;
-  padding: 0 0.85rem;
+  padding: 0 0.85rem 0 2.25rem;
+}
+
+.search-kbd-hint {
+  position: absolute;
+  left: 0.65rem;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: rgb(255 211 61 / 0.58);
+  pointer-events: none;
+  transition: opacity 120ms ease, color 120ms ease;
+}
+
+.search-input-wrap:hover .search-kbd-hint,
+.search-input-wrap:has(> input:focus) .search-kbd-hint {
+  color: rgb(255 211 61 / 0.92);
 }
 
 /* Non-Pokemon TCGs omit PrintLangToggle; round the input so the yellow ring stays a pill. */
-.search-pill > input:nth-last-child(2) {
+.search-pill > .search-input-wrap:nth-last-child(2) > input {
   border-radius: 0 999px 999px 0;
 }
 
@@ -910,18 +939,39 @@ html.is-card-dragging .zoom::backdrop { display: none; }
 
 @media (max-width: 480px) {
   .search-pill input {
-    padding: 0 0.75rem;
+    padding: 0 0.75rem 0 2.2rem;
     font-size: 16px;
     min-width: 0;
   }
 
   /* At 375px the game and title-language buttons left the field 32px wide:
      while typing, they step aside so the query is readable. */
-  .search-pill:has(> input:focus) .search-lead { display: none; }
-  .search-pill:has(> input:focus) > input { border-radius: 999px 0 0 999px; }
+  .search-pill:has(.search-input-wrap > input:focus) .search-lead { display: none; }
+  .search-pill:has(.search-input-wrap > input:focus) .search-input-wrap > input { border-radius: 999px 0 0 999px; }
 
   .suggest {
     left: 0.75rem;
     right: 0.75rem;
+  }
+}
+
+/* When the typing area is narrow (mobile or narrow browser window), hide the
+   clipped text placeholder and center the keyboard icon so the typing space
+   clearly invites a tap/click. */
+@container search-input (max-width: 115px) {
+  .search-input-wrap input {
+    padding: 0 0.35rem;
+  }
+  .search-input-wrap input:placeholder-shown:not(:focus)::placeholder {
+    color: transparent;
+  }
+  .search-input-wrap .search-kbd-hint {
+    left: 50%;
+    transform: translate(-50%, -50%);
+    color: rgb(255 211 61 / 0.8);
+  }
+  .search-input-wrap:has(> input:focus) .search-kbd-hint,
+  .search-input-wrap:has(> input:not(:placeholder-shown)) .search-kbd-hint {
+    opacity: 0;
   }
 }
