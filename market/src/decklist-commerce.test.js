@@ -1,0 +1,101 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  allocateDeckOffers,
+  buildDeckSellRows,
+  computeSellPricePkn,
+  deckRowRefPkn,
+  formatDecklistText,
+  normalizeDeckSections,
+  summarizeDeck,
+} from './decklist-commerce.js';
+
+const SAMPLE_PAYLOAD = {
+  decklist: { id: '30015', deckName: 'Dragapult', priceUsd: 45.93, priceEur: 32.35 },
+  sections: [
+    {
+      key: 'pokemon',
+      label: 'Pokémon',
+      cards: [
+        { section: 'pokemon', count: 4, name: 'Drakloak', set: 'TWM', num: '129', marketplaceCardId: 575662, usdPrice: 0.21, eurPrice: 0.12 },
+        { section: 'pokemon', count: 1, name: 'Dudunsparce ex', set: 'JTG', num: '121', marketplaceCardId: null, usdPrice: 0.5, eurPrice: 0.3 },
+      ],
+    },
+    {
+      key: 'trainer',
+      label: 'Trainer',
+      cards: [
+        { section: 'trainer', count: 2, name: 'Buddy-Buddy Poffin', set: 'TEF', num: '144', marketplaceCardId: 562294, usdPrice: 0.25, eurPrice: 0.15 },
+      ],
+    },
+  ],
+};
+
+test('normalizeDeckSections computes section counts and stable keys', () => {
+  const sections = normalizeDeckSections(SAMPLE_PAYLOAD);
+  assert.equal(sections.length, 2);
+  assert.equal(sections[0].count, 5);
+  assert.equal(sections[1].count, 2);
+  assert.equal(sections[0].cards[0].marketplaceCardId, '575662');
+  assert.equal(sections[0].cards[1].marketplaceCardId, '');
+  assert.notEqual(sections[0].cards[0]._key, sections[0].cards[1]._key);
+});
+
+test('allocateDeckOffers skips reserve/cardtrader_live and spans multiple listings for qty', () => {
+  const listings = [
+    { id: 'ct-1', pricePkn: 10, quantityAvailable: 10, condition: 'NM', language: 'EN', source: 'cardtrader_live', reserveAvailable: true },
+    { id: 'jp-nm', pricePkn: 15, quantityAvailable: 4, condition: 'NM', language: 'JP', source: 'pokoin_user_listing' },
+    { id: 'en-sp', pricePkn: 18, quantityAvailable: 3, condition: 'SP', language: 'EN', source: 'pokoin_user_listing' },
+    { id: 'en-nm-1', pricePkn: 25, quantityAvailable: 2, condition: 'NM', language: 'EN', source: 'pokoin_user_listing' },
+    { id: 'en-nm-2', pricePkn: 30, quantityAvailable: 1, condition: 'NM', language: 'EN', source: 'pokoin_user_listing' },
+  ];
+  const plan = allocateDeckOffers(4, listings);
+  assert.equal(plan.filledQty, 4);
+  assert.equal(plan.missingQty, 0);
+  // Picks EN NM (2 @ 25), EN NM (1 @ 30), then EN SP (1 @ 18) = 98 PKN.
+  assert.deepEqual(
+    plan.allocations.map((a) => [a.offer.id, a.qty]),
+    [['en-nm-1', 2], ['en-nm-2', 1], ['en-sp', 1]],
+  );
+  assert.equal(plan.subtotalPkn, 98);
+});
+
+test('summarizeDeck combines live Pokoin prices with reference fallbacks', () => {
+  const sections = normalizeDeckSections(SAMPLE_PAYLOAD);
+  const cheapestMap = { '575662': 22 };
+  const directPlanMap = {
+    '562294': { filledQty: 2, missingQty: 0, subtotalPkn: 52, allocations: [] },
+  };
+  const summary = summarizeDeck(sections, cheapestMap, directPlanMap, SAMPLE_PAYLOAD.decklist);
+  assert.equal(summary.totalCopies, 7);
+  assert.equal(summary.uniqueCards, 3);
+  assert.equal(summary.linkedCards, 2);
+  assert.equal(summary.unlinkedCards, 1);
+  // 4*22 (live) + 1*60 (0.30 EUR / 0.005) + 2*26 (cart) = 88 + 60 + 52 = 200
+  assert.equal(summary.fullDeckPkn, 200);
+  assert.equal(summary.cartReadyCopies, 2);
+  assert.equal(summary.cartSubtotalPkn, 52);
+  assert.equal(summary.priceUsd, 45.93);
+  assert.equal(summary.priceEur, 32.35);
+});
+
+test('formatDecklistText produces clean PTCGL/Limitless output', () => {
+  const sections = normalizeDeckSections(SAMPLE_PAYLOAD);
+  const txt = formatDecklistText(sections);
+  assert.match(txt, /Pokémon: 5\n4 Drakloak TWM 129\n1 Dudunsparce ex JTG 121/);
+  assert.match(txt, /Trainer: 2\n2 Buddy-Buddy Poffin TEF 144/);
+});
+
+test('buildDeckSellRows and computeSellPricePkn pre-price matched cards and flag unmatched', () => {
+  const sections = normalizeDeckSections(SAMPLE_PAYLOAD);
+  const rows = buildDeckSellRows(sections, { '575662': 100 }, { condition: 'NM', language: 'EN', priceMode: 'undercut5' });
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0].matched, true);
+  assert.equal(rows[0].included, true);
+  assert.equal(rows[0].pricePkn, 95);
+  assert.equal(rows[1].matched, false);
+  assert.equal(rows[1].included, false);
+  assert.equal(deckRowRefPkn({ eurPrice: 0.3 }), 60);
+  assert.equal(computeSellPricePkn({ liveLowPkn: 100, refPkn: 80 }, 'market'), 80);
+  assert.equal(computeSellPricePkn({ liveLowPkn: 100, refPkn: 80 }, 'plus10'), 110);
+});
