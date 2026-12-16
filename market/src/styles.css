@@ -9000,9 +9000,11 @@ dialog.zoom:not([open]) {
   }
 
   .desk-band .deal-facet-row[aria-label="Condition"] {
-    grid-template-columns: repeat(auto-fit, minmax(3.4rem, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     width: 100%;
-    gap: 0.4rem;
+    max-width: 20rem;
+    margin-inline: auto;
+    gap: 0.3rem;
   }
 
   .desk-band .deal-facet-row[aria-label="Language"] {
@@ -9014,6 +9016,10 @@ dialog.zoom:not([open]) {
   .desk-band .deal-chip {
     padding: 0.4rem 0.6rem;
     font-size: 0.82rem;
+  }
+
+  .desk-band .deal-facet-row[aria-label="Condition"] .deal-chip {
+    padding: 2px;
   }
 
   .desk-band .band-actions {
