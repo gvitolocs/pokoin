@@ -2,6 +2,7 @@ import { createMemo, createSignal, createUniqueId, For, Match, onCleanup, onSett
 import { EUR_CONTEXT, localizeStrategyName, normalizeStrategy } from '@market/pricer.js';
 import { Alert } from '../Desk.jsx';
 import NewGroupForm from './NewGroupForm.jsx';
+import StrategyEditor, { createStrategyEditor } from './StrategyEditor.jsx';
 import {
   ActionIcon,
   BackIcon,
@@ -93,7 +94,8 @@ function GroupTile(props) {
  * mode 'rows' (Scan desk): pick a tile, "Batch default" or "No pricing" →
  *   `onChoose({ kind: 'strategy' | 'group' | 'batch' | 'none', id })`; no
  *   price is written. Props: current (the choice to mark), batchLabel,
- *   onChoose, onCreateGroup(input) → the new group's id.
+ *   onChoose, onCreateGroup(input) → the new group's id,
+ *   onCreateStrategy(draft) → the new strategy's id.
  * Both: count, strategies, groups, onClose(); `ctx` (or the shared store's)
  * is the seller's currency context for every money label.
  */
@@ -108,8 +110,38 @@ export default function PricerPopup(props) {
   const [busy, setBusy] = createSignal('');
   const [error, setError] = createSignal('');
   const [creating, setCreating] = createSignal(false);
+  const [creatingStrategy, setCreatingStrategy] = createSignal(false);
   let dialog;
   const opener = typeof document !== 'undefined' ? document.activeElement : null;
+
+  const canCreateStrategy = () => Boolean(rows() ? props.onCreateStrategy : props.pricing?.saveStrategy);
+  const strategyEditor = createStrategyEditor({
+    ctx,
+    strategies: () => props.strategies || [],
+    save: (draft) => (rows() ? props.onCreateStrategy(draft) : props.pricing.saveStrategy(draft)),
+    onSaved: (saved, meta) => {
+      setCreatingStrategy(false);
+      if (meta?.pick !== false && saved?.id) {
+        pick({ kind: 'strategy', id: saved.id });
+      } else {
+        queueMicrotask(focusFirst);
+      }
+    },
+  });
+
+  function openStrategyCreator() {
+    setError('');
+    setCreating(false);
+    strategyEditor.open(null);
+    setCreatingStrategy(true);
+    queueMicrotask(() => dialog?.querySelector('.pricer-name-field input')?.focus());
+  }
+
+  function closeStrategyCreator() {
+    setCreatingStrategy(false);
+    setError('');
+    queueMicrotask(focusFirst);
+  }
 
   const strategyName = (id) => localizeStrategyName(props.strategies.find((entry) => entry.id === id)?.name, ctx()) || 'No strategy';
   const chosenName = () => {
@@ -130,7 +162,9 @@ export default function PricerPopup(props) {
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        if (busy() !== 'apply') props.onClose();
+        if (creatingStrategy()) {
+          if (!strategyEditor.busy()) closeStrategyCreator();
+        } else if (busy() !== 'apply') props.onClose();
       } else if (event.key === 'Tab' && dialog && !dialog.contains(document.activeElement)) {
         event.preventDefault();
         focusFirst();
@@ -236,7 +270,7 @@ export default function PricerPopup(props) {
       class="pricer-modal-backdrop"
       role="presentation"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget && busy() !== 'apply') props.onClose();
+        if (event.target === event.currentTarget && busy() !== 'apply' && !strategyEditor.busy()) props.onClose();
       }}
     >
       <div
@@ -249,21 +283,28 @@ export default function PricerPopup(props) {
         data-testid="pricer-popup"
       >
         <header class="pricer-modal-head">
-          <Show when={step() && !rows()}>
-            <button type="button" class="pricer-icon-btn" aria-label="Back to the strategies" disabled={busy() === 'apply'}
-              onClick={back}>
+          <Show when={creatingStrategy() || (step() && !rows())}>
+            <button
+              type="button"
+              class="pricer-icon-btn"
+              aria-label="Back to the strategies"
+              disabled={busy() === 'apply' || Boolean(strategyEditor.busy())}
+              onClick={() => (creatingStrategy() ? closeStrategyCreator() : back())}
+            >
               <BackIcon />
             </button>
           </Show>
           <span class="pricer-modal-mark"><TagIcon size={22} /></span>
           <div class="pricer-modal-title">
-            <h2 id={titleId}>Price {cardsLabel(props.count)}</h2>
+            <h2 id={titleId}>{creatingStrategy() ? 'New strategy' : `Price ${cardsLabel(props.count)}`}</h2>
             <p class="pricer-modal-lede">
-              {step() && !rows()
-                ? `${chosenName()}: the new prices, before anything changes.`
-                : rows()
-                  ? 'Pick a strategy or a group for these rows. Prices are set when the batch loads.'
-                  : "Pick a strategy or a group. You'll see the new prices before anything changes."}
+              {creatingStrategy()
+                ? 'Pick a market, rule, and floor. Saved strategies also appear in MyPokoin → Pricer.'
+                : step() && !rows()
+                  ? `${chosenName()}: the new prices, before anything changes.`
+                  : rows()
+                    ? 'Pick a strategy or a group for these rows. Prices are set when the batch loads.'
+                    : "Pick a strategy or a group. You'll see the new prices before anything changes."}
             </p>
           </div>
           <button type="button" class="pricer-icon-btn" aria-label="Close" onClick={() => props.onClose()}><CloseIcon /></button>
@@ -272,6 +313,16 @@ export default function PricerPopup(props) {
         <div class="pricer-modal-body">
           <Alert>{error()}</Alert>
           <Switch>
+            <Match when={creatingStrategy()}>
+              <StrategyEditor
+                editor={strategyEditor}
+                heading={false}
+                compact
+                submitLabel={rows() ? 'Create and use' : 'Create and preview'}
+                saveOnlyLabel="Save to list"
+                onCancel={closeStrategyCreator}
+              />
+            </Match>
             <Match when={!step() || rows()}>
               <Show when={rows()}>
                 <div class="pricer-tile-grid is-compact">
@@ -292,7 +343,7 @@ export default function PricerPopup(props) {
 
               <h3 class="pricer-modal-section">Strategies</h3>
               <Show
-                when={props.strategies.length}
+                when={props.strategies.length || canCreateStrategy()}
                 fallback={<p class="pricer-note">No strategies yet. Make one in MyPokoin → Pricer → Strategies.</p>}
               >
                 <div class="pricer-tile-grid">
@@ -308,6 +359,18 @@ export default function PricerPopup(props) {
                       />
                     )}
                   </For>
+                  <Show when={canCreateStrategy()}>
+                    <button
+                      type="button"
+                      class="pricer-tile is-new"
+                      disabled={Boolean(busy())}
+                      onClick={openStrategyCreator}
+                    >
+                      <span class="pricer-tile-head"><span class="pricer-tile-icon"><PlusIcon size={18} /></span></span>
+                      <strong class="pricer-tile-name">New strategy…</strong>
+                      <span class="pricer-tile-meta">Pick a market, rule, and floor</span>
+                    </button>
+                  </Show>
                 </div>
               </Show>
 
@@ -334,7 +397,7 @@ export default function PricerPopup(props) {
                 >
                   <span class="pricer-tile-head"><span class="pricer-tile-icon"><PlusIcon size={18} /></span></span>
                   <strong class="pricer-tile-name">New group…</strong>
-                  <span class="pricer-tile-meta">Name it and pick its strategy</span>
+                  <span class="pricer-tile-meta">{props.strategies.length ? 'Name it and pick its strategy' : 'Create a strategy above first'}</span>
                 </button>
               </div>
               <Show when={creating()}>

@@ -5914,7 +5914,8 @@ html.is-pointer-dragging body {
   overscroll-behavior: contain;
 }
 
-.sell-drawer-step .pricer-panel {
+.sell-drawer-step .pricer-panel,
+.pricer-modal-body .pricer-panel {
   margin: 0;
   padding: 0;
   border: 0;
