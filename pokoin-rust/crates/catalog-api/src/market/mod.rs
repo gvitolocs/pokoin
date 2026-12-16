@@ -3,7 +3,6 @@
 
 pub mod common;
 pub mod competitive;
-pub mod competitive_sql;
 pub mod deal_scan;
 pub mod live;
 pub mod recommend;
