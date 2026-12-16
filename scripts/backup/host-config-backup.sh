@@ -253,10 +253,9 @@ tar -C "$STAGE" -cf - . \
 
 # Full round-trip decrypt verification when identity key is present locally
 if [[ -f "$IDENTITY" ]]; then
-  if ! POKOIN_BACKUP_AGE_IDENTITY="$IDENTITY" "$POKOIN_OPS" backup decrypt "$OUT_FILE" \
-      | zstd -q -d \
-      | tar -tf - \
-      | grep -qx './MANIFEST.json'; then
+  VERIFY_LIST=""
+  if ! VERIFY_LIST="$(POKOIN_BACKUP_AGE_IDENTITY="$IDENTITY" "$POKOIN_OPS" backup decrypt "$OUT_FILE" | zstd -q -d | tar -tf -)" \
+      || ! printf '%s\n' "$VERIFY_LIST" | grep -qx './MANIFEST.json'; then
     rm -f "$OUT_FILE" "${OUT_FILE}.sha256"
     die "round-trip decrypt verification failed for $OUT_FILE"
   fi
