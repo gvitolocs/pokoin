@@ -619,7 +619,7 @@ function ZeroDesk(props) {
               {(entry) => (
                 <button
                   type="button"
-                  class={['inv-chip', { on: view() === entry.id }]}
+                  class={['inv-chip', 'is-slate-chip', { on: view() === entry.id }]}
                   aria-pressed={view() === entry.id}
                   onClick={() => setView(entry.id)}
                 >

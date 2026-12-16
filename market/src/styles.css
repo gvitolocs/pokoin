@@ -913,9 +913,10 @@ button, input, select { font: inherit; color: inherit; }
 }
 
 .desktop-drop .cart-drop-empty p {
-  max-width: none;
-  white-space: nowrap;
-  text-wrap: nowrap;
+  max-width: 100%;
+  font-size: 0.92rem;
+  white-space: normal;
+  text-wrap: balance;
 }
 
 .cart-drop-grid {
@@ -1836,7 +1837,7 @@ html:has(.mobile-panel.on) .cookie-banner { display: none; }
    a darker inset line along the bottom, a tight contact shadow where the button
    meets the page, and a soft glow in the button's own colour. Pressing flips the
    gradient, drops the highlight and sinks the button one pixel. */
-.btn:not(.ghost):not(.stripe):not(.btn-stripe):not(.btn-cardtrader):not(.btn-telegram):not(.scan-bulk-apply):not(.scan-pick-price):not(.pricer-price-btn):not(:disabled),
+.btn:not(.ghost):not(.stripe):not(.btn-stripe):not(.btn-cardtrader):not(.btn-telegram):not(.scan-bulk-apply):not(.scan-pick-price):not(.pricer-price-btn):not(.sell-save):not(:disabled),
 .more:not(:disabled),
 .shop-icon.is-cart:not(.is-added) {
   background: linear-gradient(#ffe36b, #f2c21f);
@@ -1868,7 +1869,7 @@ html:has(.mobile-panel.on) .cookie-banner { display: none; }
 .btn:not(.ghost):not(:disabled):hover,
 .more:not(:disabled):hover,
 .shop-icon.is-cart:hover { filter: brightness(1.05); }
-.btn:not(.ghost):not(.stripe):not(.btn-stripe):not(.btn-cardtrader):not(.btn-telegram):not(.scan-bulk-apply):not(.scan-pick-price):not(.pricer-price-btn):not(:disabled):active,
+.btn:not(.ghost):not(.stripe):not(.btn-stripe):not(.btn-cardtrader):not(.btn-telegram):not(.scan-bulk-apply):not(.scan-pick-price):not(.pricer-price-btn):not(.sell-save):not(:disabled):active,
 .more:not(:disabled):active,
 .shop-icon.is-cart:not(.is-added):active {
   translate: 0 1px;
@@ -12286,7 +12287,7 @@ html:has(.wallet-page) .brand span {
   color:var(--muted);font:inherit;font-size:.85rem;font-weight:700;cursor:pointer;white-space:nowrap;
 }
 .seller-shop-tools .shop-toggle.on{
-  background:var(--yellow,#ffcc03);color:#111;border-color:var(--yellow,#ffcc03);
+  background:#2f3b56;color:#f5f7fc;border-color:#4f6490;
 }
 @media (max-width: 720px) {
   /* Phone toolbar: even 2-up grid — Condition|Language, Rarity|Sort, Reverse|1st Ed. */
