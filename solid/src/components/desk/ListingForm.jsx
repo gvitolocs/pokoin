@@ -13,6 +13,7 @@ import {
   updateListing,
 } from '@market/api.js';
 import { listingLanguageFlag } from '@market/listing-meta.js';
+import { isSingleKind } from '@market/identity.js';
 import { blankListingForm, listingFormFromOffer, MOOD_CONDS, nextBoxLocation, offerLanguage } from '@market/card-desk.js';
 import {
   ambiguousBoxName,
@@ -1489,7 +1490,7 @@ export default function ListingForm(props) {
       fallback={(
         <section class="panel sell-form is-collapsed">
           <div class="add-head">
-            <h2>Have this card?</h2>
+            <h2>{props.card?.id && !isSingleKind(props.card) ? 'Have this product?' : 'Have this card?'}</h2>
             <Show when={props.sellNowNote}>
               <span class="sell-strip-note">{props.sellNowNote}</span>
             </Show>
