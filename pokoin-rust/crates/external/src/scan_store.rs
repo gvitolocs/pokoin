@@ -6,6 +6,7 @@
 //! returned as `serde_json::Value` in snake_case so [`crate::scan_connect`]
 //! view builders can serialize them.
 
+#![allow(clippy::result_large_err)]
 use serde_json::{json, Value};
 use sqlx::{PgPool, Row};
 use time::OffsetDateTime;

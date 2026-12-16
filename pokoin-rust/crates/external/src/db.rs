@@ -3,6 +3,7 @@
 //! **writer routing** (writes must land on the writer pool; the Pi read pool
 //! is a hot standby where every write fails read-only).
 
+#![allow(clippy::result_large_err)]
 use std::collections::HashMap;
 
 use serde_json::Value;
