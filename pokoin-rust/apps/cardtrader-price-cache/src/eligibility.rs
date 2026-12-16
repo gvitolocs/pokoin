@@ -58,7 +58,7 @@ pub fn eligible_cardtrader(product: &Value, blueprint_key: &str, rate: Rat) -> O
         return None;
     }
     let price_eur = eur_price(product)?;
-    if !price_eur.is_positive() {
+    if !price_eur.is_positive() || is_placeholder_eur(price_eur) {
         return None;
     }
     let listing_id = first_text(
@@ -258,6 +258,42 @@ fn js_truthy(value: &Value) -> bool {
     }
 }
 
+/// Reject CardTrader €10,000 parked/placeholder listings (€9,999–€10,005 with
+/// Zero fees) and absurd >= €99,999 placeholders while keeping real €11k–€55k grails.
+pub fn is_placeholder_eur(price_eur: Rat) -> bool {
+    let ten_k_min = Rat::new(9_999, 1).expect("9999");
+    let ten_k_max = Rat::new(10_005, 1).expect("10005");
+    let absurd_min = Rat::new(99_999, 1).expect("99999");
+    (price_eur >= ten_k_min && price_eur <= ten_k_max) || price_eur >= absurd_min
+}
+
 fn truncate(text: &str, max: usize) -> String {
     text.chars().take(max).collect()
+}
+
+#[cfg(test)]
+mod placeholder_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn skips_cardtrader_10k_and_absurd_placeholders_keeps_grails() {
+        let rate = Rat::new(5, 1000).expect("0.005");
+        let make = |cents: i64| {
+            json!({
+                "id": 42,
+                "blueprint_id": 127838,
+                "quantity": 1,
+                "price_cents": cents,
+                "currency": "EUR",
+                "user": { "can_sell_via_hub": true, "country_code": "IT" }
+            })
+        };
+        assert!(eligible_cardtrader(&make(1_000_000), "127838", rate).is_none());
+        assert!(eligible_cardtrader(&make(1_000_064), "127838", rate).is_none());
+        assert!(eligible_cardtrader(&make(1_000_164), "127838", rate).is_none());
+        assert!(eligible_cardtrader(&make(10_000_064), "127838", rate).is_none());
+        assert!(eligible_cardtrader(&make(1_420), "127838", rate).is_some());
+        assert!(eligible_cardtrader(&make(1_500_000), "127838", rate).is_some());
+    }
 }

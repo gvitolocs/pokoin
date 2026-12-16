@@ -336,6 +336,9 @@ impl Rules {
             currency
         };
         let price_pkn = price_pkn(price, &currency, self.pkn_rate);
+        if price_pkn.is_some_and(is_placeholder_pkn) {
+            return None;
+        }
 
         let nationality = self
             .nationality
@@ -623,6 +626,12 @@ pub fn round_pkn(value: f64) -> f64 {
 }
 
 /// `marketplace_price_pkn_from_cardtrader`.
+/// CardTrader €10,000 parked/placeholder listings (1,999,800..=2,001,000 PKN
+/// including Zero hub fees) and absurd >= €99,999 listings (>= 19,999,800 PKN).
+pub fn is_placeholder_pkn(pkn: f64) -> bool {
+    pkn.is_finite() && ((1_999_800.0..=2_001_000.0).contains(&pkn) || pkn >= 19_999_800.0)
+}
+
 pub fn price_pkn(amount: Option<f64>, currency: &str, rate: f64) -> Option<f64> {
     let amount = amount.filter(|value| value.is_finite() && *value > 0.0)?;
     if matches!(currency.trim().to_uppercase().as_str(), "PKN" | "POKOIN") {
@@ -634,4 +643,32 @@ pub fn price_pkn(amount: Option<f64>, currency: &str, rate: f64) -> Option<f64> 
         0.005
     };
     Some(round_pkn(amount / rate))
+}
+
+#[cfg(test)]
+mod placeholder_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn decode_product_drops_10k_and_absurd_placeholders() {
+        let dec = Rules::new(0.005, HashMap::new());
+        let mk = |cents: i64| {
+            json!({
+                "id": 99,
+                "blueprint_id": 127838,
+                "quantity": 1,
+                "price_cents": cents,
+                "currency": "EUR",
+                "properties_hash": { "condition": "Moderately Played", "pokemon_language": "en" },
+                "user": { "id": 1, "username": "shop", "can_sell_via_hub": true }
+            })
+        };
+        assert!(dec.raw(&mk(1_000_000), None).is_none());
+        assert!(dec.raw(&mk(1_000_064), None).is_none());
+        assert!(dec.raw(&mk(1_000_164), None).is_none());
+        assert!(dec.raw(&mk(10_000_064), None).is_none());
+        assert!(dec.raw(&mk(1_420), None).is_some());
+        assert!(dec.raw(&mk(1_500_000), None).is_some());
+    }
 }
