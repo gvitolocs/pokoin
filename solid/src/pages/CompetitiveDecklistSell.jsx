@@ -4,10 +4,21 @@ import {
   createListing,
   fetchCheapestPricePknMap,
   fetchExactNameCards,
+  fetchPriceCheck,
+  fetchPricingStrategies,
   fetchSellerBoxSlots,
   fetchSellerSettings,
   imageSrc,
+  savePricingStrategies,
 } from '@market/api.js';
+import { priceCheckItem, priceCheckKey } from '@market/inventory-price.js';
+import {
+  currencyContext,
+  normalizeStrategy,
+  strategyComp,
+  strategyTarget,
+  strategyZeroOnly,
+} from '@market/pricer.js';
 import {
   cardImageSrc,
   fetchCompetitiveDecklist,
@@ -39,17 +50,17 @@ import {
   SellLangPick,
   SellLocationPick,
 } from '../components/desk/DeckSellPickers.jsx';
+import {
+  QUICK_PRICE_PRESETS,
+  SellPricingPick,
+  SellStrategyModal,
+} from '../components/desk/SellPricingControl.jsx';
 import { accountProfile } from '../stores/account.js';
 import { authUid, authUser, getBearer, signedIn } from '../stores/auth.js';
 import { sellerCurrency } from '../stores/buyer.js';
 
 const CONDITION_CODES = SELL_CONDITIONS.map((c) => c.value);
-const PRICE_MODES = [
-  { id: 'match', label: 'Pokoin lowest' },
-  { id: 'undercut5', label: 'Undercut -5%' },
-  { id: 'market', label: 'Market ref' },
-  { id: 'plus10', label: '+10% above low' },
-];
+
 const SHIP_COUNTRIES = [
   'DK', 'DE', 'FR', 'IT', 'ES', 'NL', 'BE', 'AT', 'SE', 'NO', 'FI', 'PL', 'PT', 'IE', 'CH', 'GB', 'US', 'CA', 'JP', 'AU',
 ];
@@ -106,9 +117,13 @@ export default function CompetitiveDecklistSell() {
   const [defLanguage, setDefLanguage] = createSignal('EN');
   const [defFinish, setDefFinish] = createSignal('standard');
   const [defLocation, setDefLocation] = createSignal('');
-  const [priceMode, setPriceMode] = createSignal('match');
+  const [priceChoice, setPriceChoice] = createSignal('preset:match');
   const [shipFrom, setShipFrom] = createSignal('DK');
   const [savedBoxes, setSavedBoxes] = createSignal([]);
+  const [pricingData, setPricingData] = createSignal(null);
+  const [localStrategies, setLocalStrategies] = createSignal([]);
+  const [pricingBusy, setPricingBusy] = createSignal(false);
+  const [strategyModal, setStrategyModal] = createSignal(null); // { mode: 'create'|'edit'|'inspect', strategy?, preset? }
 
   // Inline catalog matcher for unmatched rows
   const [matchingKey, setMatchingKey] = createSignal('');
@@ -123,27 +138,82 @@ export default function CompetitiveDecklistSell() {
   const [showRemoved, setShowRemoved] = createSignal(false);
 
   const cur = () => sellerCurrency() || 'EUR';
+  const pricingCtx = createMemo(() => currencyContext(pricingData()?.pricerSettings, pricingData()?.currencyRate));
+  const allStrategies = createMemo(() => [
+    ...(pricingData()?.strategies || []),
+    ...localStrategies(),
+  ]);
+  const allGroups = createMemo(() => pricingData()?.groups || []);
+
+  function presetModeOf(choice = priceChoice()) {
+    const raw = String(choice || 'preset:match');
+    const hit = QUICK_PRICE_PRESETS.find((p) => p.id === raw || p.mode === raw);
+    return hit ? hit.mode : 'match';
+  }
+
+  function resolveSelectedStrategy(choice = priceChoice()) {
+    const raw = String(choice || '');
+    if (raw.startsWith('strategy:')) {
+      const id = raw.slice('strategy:'.length);
+      return allStrategies().find((s) => String(s.id) === id) || null;
+    }
+    if (raw.startsWith('group:')) {
+      const gid = raw.slice('group:'.length);
+      const grp = allGroups().find((g) => String(g.id) === gid);
+      if (grp?.strategyId) {
+        return allStrategies().find((s) => String(s.id) === String(grp.strategyId)) || null;
+      }
+    }
+    return null;
+  }
+
+  function computeFallbackRowPrice(row, choice = priceChoice()) {
+    const strat = resolveSelectedStrategy(choice);
+    if (strat) {
+      const base = row.liveLowPkn || row.refPkn || 0;
+      const target = base > 0 ? strategyTarget(base, strat) : null;
+      if (target != null && target > 0) return Math.max(1, Math.round(target));
+    }
+    return computeSellPricePkn(row, presetModeOf(choice));
+  }
 
   createEffect(() => res.data()?.decklist?.deckName, (name) => {
     document.title = `Sell ${name || 'Decklist'} · Pokoin`;
   });
 
+  async function loadSellerPricing() {
+    if (!signedIn()) {
+      setPricingData(null);
+      return null;
+    }
+    try {
+      const data = await fetchPricingStrategies(await getBearer());
+      setPricingData(data);
+      return data;
+    } catch (_) {
+      return null;
+    }
+  }
+
   createEffect(() => [signedIn(), authUid()], ([isIn, uid]) => {
     if (!isIn) {
       setSavedBoxes([]);
+      setPricingData(null);
       return;
     }
     getBearer()
       .then(async (t) => {
-        const [s, boxData] = await Promise.all([
+        const [s, boxData, pricer] = await Promise.all([
           fetchSellerSettings(t).catch(() => null),
           uid ? fetchSellerBoxSlots(uid, t).catch(() => null) : Promise.resolve(null),
+          fetchPricingStrategies(t).catch(() => null),
         ]);
         const cc = String(s?.shipFromCountry || s?.country || '').trim().toUpperCase();
         if (/^[A-Z]{2}$/.test(cc) && cc !== 'EU') setShipFrom(cc);
         if (Array.isArray(boxData?.boxes)) {
           setSavedBoxes(boxData.boxes.filter((b) => String(b?.box || '').trim()));
         }
+        if (pricer) setPricingData(pricer);
       })
       .catch(() => {});
   });
@@ -170,7 +240,7 @@ export default function CompetitiveDecklistSell() {
         language: defLanguage(),
         foilState: defFinish(),
         location: defLocation(),
-        priceMode: priceMode(),
+        priceMode: presetModeOf(),
       });
 
       try {
@@ -201,7 +271,7 @@ export default function CompetitiveDecklistSell() {
               };
             });
             if (typeof saved.location === 'string') setDefLocation(saved.location);
-            if (saved.priceMode) setPriceMode(saved.priceMode);
+            if (saved.priceChoice) setPriceChoice(saved.priceChoice); else if (saved.priceMode) setPriceChoice(`preset:${saved.priceMode}`);
           }
         }
       } catch (_) {
@@ -223,7 +293,7 @@ export default function CompetitiveDecklistSell() {
             const liveLow = row.cardId && Number(map?.[row.cardId]) > 0 ? Math.round(Number(map[row.cardId])) : row.liveLowPkn;
             const next = { ...row, liveLowPkn: liveLow };
             if (!row.priceTouched) {
-              next.pricePkn = computeSellPricePkn(next, priceMode());
+              next.pricePkn = computeFallbackRowPrice(next);
             }
             return next;
           }));
@@ -278,7 +348,7 @@ export default function CompetitiveDecklistSell() {
     const lang = defLanguage();
     const foil = defFinish();
     const loc = defLocation();
-    const mode = priceMode();
+    const choice = priceChoice();
 
     setRows((list) => list.map((row) => {
       if (!row.matched || !row.included || row.status === 'listed') return row;
@@ -291,25 +361,122 @@ export default function CompetitiveDecklistSell() {
         location: loc,
         priceTouched: false,
       };
-      updated.pricePkn = computeSellPricePkn(updated, mode);
+      updated.pricePkn = computeFallbackRowPrice(updated, choice);
       return updated;
     }));
   }
 
-  function repriceScope(mode) {
-    setPriceMode(mode);
+  async function repriceScope(nextChoice = priceChoice()) {
+    setPriceChoice(nextChoice);
     const sel = picked();
     const targetKeys = sel.size > 0 ? sel : null;
+    const strat = resolveSelectedStrategy(nextChoice);
+
+    // Immediate local pass so prices update instantaneously
     setRows((list) => list.map((row) => {
       if (!row.matched || !row.included || row.status === 'listed') return row;
       if (targetKeys && !targetKeys.has(row.key)) return row;
       return {
         ...row,
         priceTouched: false,
-        pricePkn: computeSellPricePkn(row, mode),
+        pricePkn: computeFallbackRowPrice(row, nextChoice),
       };
     }));
+
+    // If a real Pokoin strategy is selected and the seller is signed in, evaluate live market comps via fetchPriceCheck
+    if (!strat || !signedIn()) return;
+    const targets = activeRows().filter((r) => r.status !== 'listed' && r.cardId && (!targetKeys || targetKeys.has(r.key)));
+    if (!targets.length) return;
+    setPricingBusy(true);
+    try {
+      const token = await getBearer();
+      const zeroOnly = strategyZeroOnly(strat);
+      const compMap = new Map();
+      for (let i = 0; i < targets.length; i += 40) {
+        const chunk = targets.slice(i, i + 40);
+        const items = chunk.map((r) => priceCheckItem({
+          cardId: r.cardId,
+          language: r.language,
+          condition: r.condition,
+          foilState: r.foilState,
+        }));
+        const resCheck = await fetchPriceCheck(items, token, { game: game().id, zeroOnly }).catch(() => null);
+        for (const entry of resCheck?.results || []) {
+          const k = priceCheckKey(entry);
+          if (k) compMap.set(k, entry);
+        }
+      }
+      if (compMap.size > 0) {
+        setRows((list) => list.map((row) => {
+          if (!row.matched || !row.included || row.status === 'listed' || row.priceTouched) return row;
+          if (targetKeys && !targetKeys.has(row.key)) return row;
+          const k = priceCheckKey({
+            cardId: row.cardId,
+            language: row.language,
+            condition: row.condition,
+            foilState: row.foilState,
+          });
+          const comp = compMap.get(k);
+          const target = comp ? strategyTarget(strategyComp(comp, strat), strat) : null;
+          if (target != null && target > 0) {
+            return { ...row, pricePkn: Math.max(1, Math.round(target)) };
+          }
+          return row;
+        }));
+      }
+    } finally {
+      setPricingBusy(false);
+    }
   }
+
+  function openInspectCurrent() {
+    const strat = resolveSelectedStrategy();
+    if (strat) {
+      setStrategyModal({ mode: 'edit', strategy: strat });
+      return;
+    }
+    const mode = presetModeOf();
+    const preset = QUICK_PRICE_PRESETS.find((p) => p.mode === mode) || QUICK_PRICE_PRESETS[0];
+    setStrategyModal({ mode: 'inspect', preset });
+  }
+
+  async function saveStrategyFromModal(draft) {
+    const normalized = normalizeStrategy(draft);
+    if (signedIn()) {
+      const data = await savePricingStrategies({ strategy: normalized }, await getBearer());
+      await loadSellerPricing();
+      return data?.savedId || normalized.id;
+    }
+    const id = normalized.id || `local-${Date.now().toString(36)}`;
+    const saved = { ...normalized, id, _local: true };
+    setLocalStrategies((prev) => {
+      const exists = prev.some((s) => String(s.id) === String(id));
+      return exists ? prev.map((s) => (String(s.id) === String(id) ? saved : s)) : [...prev, saved];
+    });
+    return id;
+  }
+
+  function handleStrategySaved(saved) {
+    setStrategyModal(null);
+    if (saved?.id) {
+      void repriceScope(`strategy:${saved.id}`);
+    }
+  }
+
+  const inspectSamples = createMemo(() => {
+    const modal = strategyModal();
+    if (!modal || modal.mode !== 'inspect') return [];
+    const mode = modal.preset?.mode || 'match';
+    return activeRows()
+      .slice()
+      .sort((a, b) => (b.liveLowPkn || b.refPkn || 0) - (a.liveLowPkn || a.refPkn || 0))
+      .slice(0, 4)
+      .map((r) => {
+        const basePkn = mode === 'market' ? (r.refPkn || r.liveLowPkn || 0) : (r.liveLowPkn || r.refPkn || 0);
+        const resultPkn = computeSellPricePkn(r, mode);
+        return { name: r.name, set: r.set, num: r.num, basePkn, resultPkn };
+      });
+  });
 
   function removeSelected() {
     const sel = picked();
@@ -341,7 +508,7 @@ export default function CompetitiveDecklistSell() {
     try {
       sessionStorage.setItem(draftStorageKey(game().id, deckId), JSON.stringify({
         location: defLocation(),
-        priceMode: priceMode(),
+        priceMode: presetModeOf(),
         rows: rows().map((r) => ({
           key: r.key,
           cardId: r.cardId,
@@ -375,7 +542,7 @@ export default function CompetitiveDecklistSell() {
     } catch (_) {
       // keep fallback
     }
-    const nextPrice = computeSellPricePkn({ ...row, liveLowPkn: liveLow }, priceMode());
+    const nextPrice = computeFallbackRowPrice({ ...row, liveLowPkn: liveLow });
     updateRow(row.key, {
       cardId: cid,
       matched: true,
@@ -593,12 +760,20 @@ export default function CompetitiveDecklistSell() {
                       onChange={setDefLocation}
                     />
                   </div>
-                  <label class="deck-sell-field">
+                  <div class="deck-sell-field">
                     <span>Pricing</span>
-                    <select value={priceMode()} onChange={(e) => repriceScope(e.currentTarget.value)}>
-                      <For each={PRICE_MODES}>{(m) => <option value={m.id}>{m.label}</option>}</For>
-                    </select>
-                  </label>
+                    <SellPricingPick
+                      value={priceChoice()}
+                      strategies={allStrategies()}
+                      groups={allGroups()}
+                      ctx={pricingCtx()}
+                      onChange={(val) => { void repriceScope(val); }}
+                      onInspectCurrent={openInspectCurrent}
+                      onInspectPreset={(preset) => setStrategyModal({ mode: 'inspect', preset })}
+                      onEditStrategy={(strat) => setStrategyModal({ mode: 'edit', strategy: strat })}
+                      onCreate={() => setStrategyModal({ mode: 'create', strategy: null })}
+                    />
+                  </div>
                   <label class="deck-sell-field">
                     <span>Ships from</span>
                     <select value={shipFrom()} onChange={(e) => setShipFrom(e.currentTarget.value)}>
@@ -628,7 +803,7 @@ export default function CompetitiveDecklistSell() {
                     <button
                       type="button"
                       class="btn ghost deck-sell-apply-btn"
-                      onClick={() => repriceScope(priceMode())}
+                      onClick={() => { void repriceScope(priceChoice()); }}
                     >
                       Reprice
                     </button>
@@ -667,8 +842,8 @@ export default function CompetitiveDecklistSell() {
                         {showRemoved() ? 'Hide' : 'Removed'} ({removedRows().length})
                       </button>
                     </Show>
-                    <Show when={!pricingLoaded()}>
-                      <span class="muted deck-sell-sync-note">Syncing prices…</span>
+                    <Show when={!pricingLoaded() || pricingBusy()}>
+                      <span class="muted deck-sell-sync-note">{pricingBusy() ? 'Applying strategy…' : 'Syncing prices…'}</span>
                     </Show>
                   </div>
 
@@ -1058,6 +1233,33 @@ export default function CompetitiveDecklistSell() {
                     </For>
                   </div>
                 </section>
+              </Show>
+
+              <Show when={strategyModal()}>
+                {(modal) => (
+                  <SellStrategyModal
+                    mode={modal().mode}
+                    strategy={modal().strategy}
+                    preset={modal().preset}
+                    strategies={allStrategies()}
+                    ctx={pricingCtx()}
+                    currency={cur()}
+                    signedIn={signedIn()}
+                    sampleRows={inspectSamples()}
+                    onSaveStrategy={saveStrategyFromModal}
+                    onSavedStrategy={handleStrategySaved}
+                    onCustomizePreset={(preset) => setStrategyModal({
+                      mode: 'create',
+                      strategy: normalizeStrategy(preset.seed),
+                    })}
+                    onSwitchToEdit={(strat) => setStrategyModal({ mode: 'edit', strategy: strat })}
+                    onApplyStrategy={(strat) => {
+                      setStrategyModal(null);
+                      void repriceScope(`strategy:${strat.id}`);
+                    }}
+                    onClose={() => setStrategyModal(null)}
+                  />
+                )}
               </Show>
 
               {/* Slim Floating Submit Dock */}

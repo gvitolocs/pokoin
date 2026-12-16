@@ -8926,6 +8926,286 @@ dialog.zoom:not([open]) {
   padding-left: 0.6rem;
 }
 
+/* Pricing Strategy Picker & Inspect/Create Modal */
+.dsp-pricing-row {
+  display: flex;
+  align-items: stretch;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.dsp-pricing-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.dsp-pricing-btn.is-custom {
+  border-color: rgb(255 211 61 / 0.5);
+  color: var(--yellow);
+}
+
+.dsp-pricing-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dsp-pricing-act {
+  flex: none;
+  width: 2.05rem;
+  min-height: 2.05rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+  border: 1px solid var(--g5);
+  background: var(--g2);
+  color: var(--muted);
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+.dsp-pricing-act:hover {
+  border-color: var(--yellow);
+  color: var(--yellow);
+  background: color-mix(in srgb, var(--g2) 84%, var(--g4));
+}
+
+.dsp-pricing-act.is-add {
+  color: var(--yellow);
+  border-color: rgb(255 211 61 / 0.42);
+}
+
+.dsp-menu-pricing {
+  width: min(19.5rem, calc(100vw - 2rem));
+  max-height: 21rem;
+  padding: 0.3rem;
+}
+
+.dsp-menu-sec {
+  font-size: 0.64rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--muted);
+  padding: 0.35rem 0.48rem 0.2rem;
+}
+
+.dsp-pricing-opt-row {
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+  border-radius: 7px;
+}
+
+.dsp-pricing-opt-row:hover {
+  background: var(--g4);
+}
+
+.dsp-pricing-opt-row.is-selected {
+  background: color-mix(in srgb, var(--g4) 85%, var(--yellow) 15%);
+}
+
+.dsp-pricing-opt-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0.36rem 0.48rem !important;
+  background: transparent !important;
+}
+
+.dsp-pricing-opt-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+  line-height: 1.25;
+}
+
+.dsp-pricing-opt-text strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.78rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dsp-pricing-opt-text small {
+  font-size: 0.68rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dsp-local-tag {
+  font-style: normal;
+  font-size: 0.6rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  padding: 0.06rem 0.32rem;
+  border-radius: 999px;
+  background: rgb(255 211 61 / 0.16);
+  border: 1px solid rgb(255 211 61 / 0.45);
+  color: var(--yellow);
+}
+
+.dsp-pricing-opt-edit {
+  flex: none;
+  width: 1.75rem !important;
+  height: 1.75rem;
+  padding: 0 !important;
+  justify-content: center;
+  border-radius: 6px;
+  color: var(--muted) !important;
+  background: transparent !important;
+}
+
+.dsp-pricing-opt-edit:hover {
+  color: var(--yellow) !important;
+  background: rgb(255 211 61 / 0.14) !important;
+}
+
+.dsp-pricing-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.35rem;
+  padding-top: 0.35rem;
+  border-top: 1px solid rgb(255 255 255 / 0.08);
+}
+
+.dsp-pricing-foot-btn {
+  width: auto !important;
+  padding: 0.34rem 0.6rem !important;
+  border-radius: 7px;
+  font-size: 0.74rem !important;
+  color: var(--yellow) !important;
+  background: rgb(255 211 61 / 0.12) !important;
+}
+
+.dsp-pricing-foot-btn:hover {
+  background: var(--yellow) !important;
+  color: #14121c !important;
+}
+
+.dsp-pricing-foot-link {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--muted);
+  padding: 0.25rem 0.45rem;
+}
+
+.dsp-pricing-foot-link:hover {
+  color: var(--yellow);
+}
+
+.dsp-strategy-modal {
+  max-width: 44rem;
+}
+
+.dsp-inspect-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.dsp-inspect-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.dsp-inspect-preview h4,
+.dsp-inspect-saved h4 {
+  margin: 0 0 0.5rem;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.dsp-inspect-rows,
+.dsp-inspect-saved-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.dsp-inspect-row,
+.dsp-inspect-saved-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 0.7rem;
+  border-radius: 10px;
+  background: var(--g3);
+  border: 1px solid var(--g5);
+}
+
+.dsp-inspect-card,
+.dsp-inspect-saved-row > div:first-child {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dsp-inspect-card strong,
+.dsp-inspect-saved-row strong {
+  font-size: 0.84rem;
+}
+
+.dsp-inspect-calc {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  white-space: nowrap;
+}
+
+.dsp-inspect-calc strong {
+  color: var(--yellow);
+  font-size: 0.88rem;
+}
+
+.dsp-inspect-arrow {
+  color: var(--muted);
+}
+
+.dsp-inspect-saved-acts {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex: none;
+}
+
+.deck-sell-chip-btn.is-gold {
+  border-color: rgb(255 211 61 / 0.5);
+  color: var(--yellow);
+}
+
+.dsp-inspect-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.55rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid rgb(255 255 255 / 0.08);
+}
+
+.dsp-inspect-actions .deck-btn-cart {
+  width: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.52rem 0.95rem;
+}
+
 .deck-sell-extra {
   margin-top: 1.25rem;
   background: var(--g3);
