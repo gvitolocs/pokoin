@@ -8859,6 +8859,73 @@ dialog.zoom:not([open]) {
   text-overflow: ellipsis;
 }
 
+.dsp-loc-wrap {
+  display: flex;
+  align-items: center;
+  min-height: 2.05rem;
+  background: var(--g2);
+  border: 1px solid var(--g5);
+  border-radius: 9px;
+  padding: 0 0.25rem 0 0.5rem;
+  transition: border-color 120ms ease;
+}
+
+.dsp-loc-wrap:focus-within,
+.dsp-loc.is-open .dsp-loc-wrap {
+  border-color: var(--yellow);
+}
+
+.dsp-loc-input {
+  width: 100%;
+  min-width: 0;
+  border: 0 !important;
+  background: transparent !important;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 0.28rem 0 !important;
+  min-height: 0 !important;
+  outline: none;
+}
+
+.dsp-loc-clear,
+.dsp-loc-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0.15rem 0.22rem;
+  flex: none;
+}
+
+.dsp-loc-clear {
+  font-size: 0.95rem;
+  line-height: 1;
+}
+
+.dsp-loc-clear:hover,
+.dsp-loc-toggle:hover {
+  color: var(--yellow);
+}
+
+.dsp-menu-loc {
+  min-width: 100%;
+}
+
+.dsp-menu-loc button.is-active {
+  background: var(--g4);
+}
+
+.dsp-loc-meta {
+  font-size: 0.68rem;
+  margin-left: auto;
+  padding-left: 0.6rem;
+}
+
 .deck-sell-extra {
   margin-top: 1.25rem;
   background: var(--g3);
