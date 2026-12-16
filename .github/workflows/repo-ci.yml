@@ -30,7 +30,7 @@ jobs:
       - name: deploy entry points refuse on red CI
         run: bash scripts/deploy-gate-callers.test.sh
       - name: Cloudflare credential loader tests
-        run: bash scripts/load-cf-env.test.sh
+        run: bash scripts/load-cf-env.test.sh scripts/cardtrader-daily-paths.sh scripts/cardtrader-daily-preflight.sh scripts/run-all-cardtrader-daily.sh scripts/run-all-cardtrader-daily.test.sh
       - name: site map job tests
         run: bash scripts/refresh-site-map.test.sh
       - name: gitleaks for the pre-push hook tests
@@ -111,6 +111,14 @@ jobs:
       - name: marketplace-home-purge tests
         # scripts/marketplace-home-purge.sh against a stub curl: no Cloudflare call, no token.
         run: bash scripts/marketplace-home-purge.test.sh
+      - name: catalogue import check tests
+        run: node --test scripts/catalogue-import-check.test.cjs
+      - name: cardtrader daily runner tests
+        run: bash scripts/run-all-cardtrader-daily.test.sh
+      - name: cardtrader daily notifier tests
+        run: python3 scripts/cardtrader-daily-notify.test.py
+      - name: marketplace rails sync tests
+        run: python3 scripts/sync-marketplace-rails.test.py
       - name: feature map is true and may only grow
         env:
           BASE_REF: ${{ github.base_ref }}

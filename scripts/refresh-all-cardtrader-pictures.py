@@ -61,6 +61,7 @@ preview_image_url=coalesce(b.preview_image_url,b.cdn_image_url)
 FROM {raw_table(t)} b WHERE c.ct_id=b.id AND b.cdn_image_url IS NOT NULL
 AND (c.cdn_image_url IS DISTINCT FROM b.cdn_image_url OR c.image_url IS DISTINCT FROM b.cdn_image_url);""")
     psql(db_for(t),f"""UPDATE public.marketplace_search_candidates c SET homepage_image_url=b.homepage_image_url FROM {raw_table(t)} b WHERE c.ct_id=b.id AND b.homepage_image_url IS NOT NULL AND c.homepage_image_url IS DISTINCT FROM b.homepage_image_url;""")
+    psql(db_for(t),"""SET lock_timeout='10s'; SELECT public.refresh_marketplace_set_catalog_counts(); DO $$ BEGIN IF to_regclass('public.page_snapshots') IS NOT NULL THEN DELETE FROM public.page_snapshots WHERE kind = 'set-index'; END IF; END $$;""")
 def refresh_image_sources(t,rows):
     updates=[]
     exports={}
