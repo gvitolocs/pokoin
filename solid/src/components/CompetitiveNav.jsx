@@ -1,6 +1,7 @@
 import { createEffect, createSignal, For, Show } from 'solid-js';
 import { useLocation } from '@solidjs/router';
 import {
+  COMPETITIVE_GAMES,
   COMP_NAV,
   FLAG,
   SPRITE,
@@ -9,7 +10,7 @@ import {
 } from '@market/competitive.js';
 import CardArt from './CardArt.jsx';
 import { PageHead } from './Desk.jsx';
-import { gameHref } from '@market/game.js';
+import { game, gameHref, isPokemonGame } from '@market/game.js';
 
 /** Solid 2.0 async helper: tracks `source()` and runs `fetcher(key)` with cancellation. */
 export function useAsync(source, fetcher) {
@@ -48,23 +49,37 @@ export function useAsync(source, fetcher) {
   return { data, loading, error };
 }
 
-/** Head and section tabs shared by the competitive pages. */
+/** Head, TCG switcher, and section tabs shared by the competitive pages. */
 export default function CompetitiveNav(props) {
   const location = useLocation();
-  const overview = useAsync(() => true, () => fetchCompetitiveOverview());
+  const activeGame = () => game();
+  const overview = useAsync(() => activeGame().id, () => fetchCompetitiveOverview());
   const title = () => {
     const active = COMP_NAV.find((row) => row.match(location.pathname));
-    return !active || active.label === 'Overview' ? 'Competitive' : active.label;
+    const base = !active || active.label === 'Overview' ? 'Competitive' : active.label;
+    return isPokemonGame() ? base : `${activeGame().name} ${base}`;
   };
   const lede = () => {
     if (props.lede) return props.lede;
     const ov = overview.data();
-    if (!ov) return 'Live Limitless TCG tournament database · Updated daily';
-    return `${ov.formatLabel || ov.format || 'Standard'} · ${formatUpdatedAt(ov.updatedAt)} from Limitless`;
+    if (!ov) return `${activeGame().name} tournament database · Updated daily from Limitless`;
+    return `${ov.formatLabel || ov.format || activeGame().name} · ${formatUpdatedAt(ov.updatedAt)} from Limitless`;
   };
   return (
     <>
       <PageHead kicker="Play" title={title()} lede={lede()} />
+      <nav class="comp-games" aria-label="Trading card games">
+        <For each={COMPETITIVE_GAMES}>
+          {(row) => (
+            <a
+              class={{ 'comp-game-pill': true, on: row.id === activeGame().id }}
+              href={row.href}
+            >
+              {row.name}
+            </a>
+          )}
+        </For>
+      </nav>
       <nav class="comp-tabs" aria-label="Competitive">
         <For each={COMP_NAV}>
           {(row) => (

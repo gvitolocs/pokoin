@@ -6,36 +6,38 @@ import {
   placeSuffix,
 } from '@market/competitive.js';
 import CompetitiveNav, { CompLoading, Flag, NotInSnapshot, useAsync } from '../components/CompetitiveNav.jsx';
-import { gameHref } from '@market/game.js';
+import { game, gameHref } from '@market/game.js';
 
 function Column(props) {
   const count = () => (props.rows || []).reduce((sum, row) => sum + Number(row.count || 0), 0);
   return (
-    <div class="deck-col">
-      <h3>{props.title} ({count()})</h3>
-      <For each={props.rows || []}>
-        {(row) => (
-          <div>
-            <span class="qty">{row.count}</span>
-            {' '}
-            <a href={gameHref(cardDestinationHref(row))}>
-              {row.name}
-              <Show when={row.set && row.num}>
-                {' '}
-                <span class="muted">{row.set} {row.num}</span>
-              </Show>
-            </a>
-          </div>
-        )}
-      </For>
-    </div>
+    <Show when={(props.rows || []).length > 0}>
+      <div class="deck-col">
+        <h3>{props.title} ({count()})</h3>
+        <For each={props.rows || []}>
+          {(row) => (
+            <div>
+              <span class="qty">{row.count}</span>
+              {' '}
+              <a href={gameHref(cardDestinationHref(row))}>
+                {row.name}
+                <Show when={row.set && row.num}>
+                  {' '}
+                  <span class="muted">{row.set} {row.num}</span>
+                </Show>
+              </a>
+            </div>
+          )}
+        </For>
+      </div>
+    </Show>
   );
 }
 
 /** /marketplace/competitive/decklists/:decklistId. */
 export default function CompetitiveDecklist() {
   const params = useParams();
-  const res = useAsync(() => params.decklistId, fetchCompetitiveDecklist);
+  const res = useAsync(() => [game().id, params.decklistId], ([, id]) => fetchCompetitiveDecklist(id));
 
   createEffect(() => res.data()?.decklist?.deckName, (name) => {
     document.title = `${name || 'Decklist'} · Pokoin`;
@@ -46,6 +48,7 @@ export default function CompetitiveDecklist() {
       <Show when={res.data()} fallback={<NotInSnapshot>That decklist was not found.</NotInSnapshot>}>
         {(payload) => {
           const list = () => payload().decklist;
+          const sections = () => payload().sections || [];
           return (
             <div class="page desk comp-page">
               <CompetitiveNav />
@@ -85,9 +88,20 @@ export default function CompetitiveDecklist() {
                 </p>
               </header>
               <div class="decklist-main">
-                <Column title="Pokémon" rows={payload().pokemon} />
-                <Column title="Trainer" rows={payload().trainer} />
-                <Column title="Energy" rows={payload().energy} />
+                <Show
+                  when={sections().length > 0}
+                  fallback={(
+                    <>
+                      <Column title="Pokémon" rows={payload().pokemon} />
+                      <Column title="Trainer" rows={payload().trainer} />
+                      <Column title="Energy" rows={payload().energy} />
+                    </>
+                  )}
+                >
+                  <For each={sections()}>
+                    {(sec) => <Column title={sec.label} rows={sec.cards} />}
+                  </For>
+                </Show>
               </div>
             </div>
           );

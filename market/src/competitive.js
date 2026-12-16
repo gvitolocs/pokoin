@@ -1,6 +1,19 @@
 import { FLAG, FORMAT, SET_ICON, SPRITE, scanUrl } from './competitive-assets.js';
+import { gameBasename, isPokemonGame, withGameQuery } from './game.js';
 
 export { FLAG, FORMAT, SET_ICON, SPRITE, scanUrl };
+
+export const COMPETITIVE_GAMES = [
+  { id: 'pokemon', slug: '', name: 'Pokémon', href: '/marketplace/competitive' },
+  { id: 'one_piece', slug: 'one-piece', name: 'One Piece', href: '/one-piece/marketplace/competitive' },
+  { id: 'digimon', slug: 'digimon', name: 'Digimon', href: '/digimon/marketplace/competitive' },
+  { id: 'gundam', slug: 'gundam', name: 'Gundam', href: '/gundam/marketplace/competitive' },
+  { id: 'dragon_ball_super', slug: 'dragon-ball-super', name: 'Dragon Ball Super', href: '/dragon-ball-super/marketplace/competitive' },
+  { id: 'lorcana', slug: 'lorcana', name: 'Lorcana', href: '/lorcana/marketplace/competitive' },
+  { id: 'star_wars', slug: 'star-wars', name: 'Star Wars', href: '/star-wars/marketplace/competitive' },
+  { id: 'battle_spirits_saga', slug: 'battle-spirits-saga', name: 'Battle Spirits Saga', href: '/battle-spirits-saga/marketplace/competitive' },
+  { id: 'riftbound', slug: 'riftbound', name: 'Riftbound', href: '/riftbound/marketplace/competitive' },
+];
 
 export const TYPE_LABEL = {
   worlds: 'Worlds',
@@ -9,6 +22,7 @@ export const TYPE_LABEL = {
   special: 'Special',
   national: 'National',
   cl: 'Champions League',
+  online: 'Online',
 };
 
 export const FORMAT_LABEL = {
@@ -31,12 +45,18 @@ export const ALL_TYPES = Object.keys(TYPE_LABEL);
 export const ALL_FORMATS = Object.keys(FORMAT_LABEL);
 export const ALL_REGIONS = Object.keys(REGION_LABEL);
 
+function stripGameBase(path) {
+  const raw = String(path || '');
+  const base = gameBasename(raw);
+  return base ? (raw.slice(base.length) || '/') : raw;
+}
+
 export const COMP_NAV = [
-  { to: '/marketplace/competitive', label: 'Overview', match: (path) => path === '/marketplace/competitive' || path === '/marketplace/competitive/' },
-  { to: '/marketplace/competitive/tournaments', label: 'Tournaments', match: (path) => path.includes('/tournaments') },
-  { to: '/marketplace/competitive/decks', label: 'Decks', match: (path) => path.includes('/decks') || path.includes('/decklists') },
-  { to: '/marketplace/competitive/cards', label: 'Cards', match: (path) => path.includes('/cards') },
-  { to: '/marketplace/competitive/players', label: 'Rankings', match: (path) => path.includes('/players') },
+  { to: '/marketplace/competitive', label: 'Overview', match: (path) => { const p = stripGameBase(path); return p === '/marketplace/competitive' || p === '/marketplace/competitive/'; } },
+  { to: '/marketplace/competitive/tournaments', label: 'Tournaments', match: (path) => stripGameBase(path).includes('/tournaments') },
+  { to: '/marketplace/competitive/decks', label: 'Decks', match: (path) => { const p = stripGameBase(path); return p.includes('/decks') || p.includes('/decklists'); } },
+  { to: '/marketplace/competitive/cards', label: 'Cards', match: (path) => stripGameBase(path).includes('/cards') },
+  { to: '/marketplace/competitive/players', label: 'Rankings', match: (path) => stripGameBase(path).includes('/players') },
 ];
 
 const API_BASE = '/api/marketplace-competitive';
@@ -54,7 +74,8 @@ export function buildCompetitiveUrl(params = {}) {
     }
   }
   const query = qs.toString();
-  return query ? `${API_BASE}?${query}` : API_BASE;
+  const baseUrl = query ? `${API_BASE}?${query}` : API_BASE;
+  return withGameQuery(baseUrl);
 }
 
 async function fetchJson(params, { ttlMs = CACHE_TTL_MS } = {}) {
@@ -148,6 +169,12 @@ export function formatUpdatedAt(iso) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return 'Updated daily';
   return `Updated ${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
+}
+
+export function cardImageSrc(card) {
+  if (!card) return '';
+  if (card.scanUrl) return card.scanUrl;
+  return isPokemonGame() ? scanUrl(card.set, card.num) : '';
 }
 
 export function cardDestinationHref(card) {

@@ -6,6 +6,11 @@ const SATELLITE = {
   homeHref: '/marketplace',
 };
 
+const SATELLITE_COMP = {
+  ...SATELLITE,
+  features: { competitive: true, promoCarousel: true },
+};
+
 const GAMES = {
   pokemon: {
     id: 'pokemon',
@@ -19,10 +24,10 @@ const GAMES = {
     promoBanners: null,
   },
   one_piece: {
-    id: 'one_piece', apiGame: 'one_piece', slug: 'one-piece', name: 'One Piece', brand: 'Pokoin', title: 'One Piece marketplace', ...SATELLITE,
+    id: 'one_piece', apiGame: 'one_piece', slug: 'one-piece', name: 'One Piece', brand: 'Pokoin', title: 'One Piece marketplace', ...SATELLITE_COMP,
   },
   riftbound: {
-    id: 'riftbound', apiGame: 'riftbound', slug: 'riftbound', name: 'Riftbound', brand: 'Pokoin', title: 'Riftbound marketplace', ...SATELLITE,
+    id: 'riftbound', apiGame: 'riftbound', slug: 'riftbound', name: 'Riftbound', brand: 'Pokoin', title: 'Riftbound marketplace', ...SATELLITE_COMP,
   },
   magic: {
     id: 'magic', apiGame: 'magic', slug: 'magic', name: 'Magic', brand: 'Pokoin', title: 'Magic marketplace', ...SATELLITE,
@@ -31,28 +36,28 @@ const GAMES = {
     id: 'yugioh', apiGame: 'yugioh', slug: 'yugioh', name: 'Yu-Gi-Oh!', brand: 'Pokoin', title: 'Yu-Gi-Oh! marketplace', ...SATELLITE,
   },
   lorcana: {
-    id: 'lorcana', apiGame: 'lorcana', slug: 'lorcana', name: 'Lorcana', brand: 'Pokoin', title: 'Lorcana marketplace', ...SATELLITE,
+    id: 'lorcana', apiGame: 'lorcana', slug: 'lorcana', name: 'Lorcana', brand: 'Pokoin', title: 'Lorcana marketplace', ...SATELLITE_COMP,
   },
   flesh_and_blood: {
     id: 'flesh_and_blood', apiGame: 'flesh_and_blood', slug: 'flesh-and-blood', name: 'Flesh and Blood', brand: 'Pokoin', title: 'Flesh and Blood marketplace', ...SATELLITE,
   },
   digimon: {
-    id: 'digimon', apiGame: 'digimon', slug: 'digimon', name: 'Digimon', brand: 'Pokoin', title: 'Digimon marketplace', ...SATELLITE,
+    id: 'digimon', apiGame: 'digimon', slug: 'digimon', name: 'Digimon', brand: 'Pokoin', title: 'Digimon marketplace', ...SATELLITE_COMP,
   },
   dragon_ball_super: {
-    id: 'dragon_ball_super', apiGame: 'dragon_ball_super', slug: 'dragon-ball-super', name: 'Dragon Ball Super', brand: 'Pokoin', title: 'Dragon Ball Super marketplace', ...SATELLITE,
+    id: 'dragon_ball_super', apiGame: 'dragon_ball_super', slug: 'dragon-ball-super', name: 'Dragon Ball Super', brand: 'Pokoin', title: 'Dragon Ball Super marketplace', ...SATELLITE_COMP,
   },
   vanguard: {
     id: 'vanguard', apiGame: 'vanguard', slug: 'vanguard', name: 'Vanguard', brand: 'Pokoin', title: 'Vanguard marketplace', ...SATELLITE,
   },
   star_wars: {
-    id: 'star_wars', apiGame: 'star_wars', slug: 'star-wars', name: 'Star Wars', brand: 'Pokoin', title: 'Star Wars marketplace', ...SATELLITE,
+    id: 'star_wars', apiGame: 'star_wars', slug: 'star-wars', name: 'Star Wars', brand: 'Pokoin', title: 'Star Wars marketplace', ...SATELLITE_COMP,
   },
   union_arena: {
     id: 'union_arena', apiGame: 'union_arena', slug: 'union-arena', name: 'Union Arena', brand: 'Pokoin', title: 'Union Arena marketplace', ...SATELLITE,
   },
   gundam: {
-    id: 'gundam', apiGame: 'gundam', slug: 'gundam', name: 'Gundam', brand: 'Pokoin', title: 'Gundam marketplace', ...SATELLITE,
+    id: 'gundam', apiGame: 'gundam', slug: 'gundam', name: 'Gundam', brand: 'Pokoin', title: 'Gundam marketplace', ...SATELLITE_COMP,
   },
   sorcery: {
     id: 'sorcery', apiGame: 'sorcery', slug: 'sorcery', name: 'Sorcery', brand: 'Pokoin', title: 'Sorcery marketplace', ...SATELLITE,
@@ -73,7 +78,7 @@ const GAMES = {
     id: 'world_of_warcraft', apiGame: 'world_of_warcraft', slug: 'world-of-warcraft', name: 'World of Warcraft TCG', brand: 'Pokoin', title: 'World of Warcraft TCG marketplace', ...SATELLITE,
   },
   battle_spirits_saga: {
-    id: 'battle_spirits_saga', apiGame: 'battle_spirits_saga', slug: 'battle-spirits-saga', name: 'Battle Spirits Saga', brand: 'Pokoin', title: 'Battle Spirits Saga marketplace', ...SATELLITE,
+    id: 'battle_spirits_saga', apiGame: 'battle_spirits_saga', slug: 'battle-spirits-saga', name: 'Battle Spirits Saga', brand: 'Pokoin', title: 'Battle Spirits Saga marketplace', ...SATELLITE_COMP,
   },
   final_fantasy: {
     id: 'final_fantasy', apiGame: 'final_fantasy', slug: 'final-fantasy', name: 'Final Fantasy TCG', brand: 'Pokoin', title: 'Final Fantasy TCG marketplace', ...SATELLITE,

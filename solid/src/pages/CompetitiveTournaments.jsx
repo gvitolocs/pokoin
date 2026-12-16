@@ -14,7 +14,7 @@ import {
 import CardArt from '../components/CardArt.jsx';
 import CompetitiveNav, { CompLoading, Flag, NotInSnapshot, Pager, Sprite, useAsync } from '../components/CompetitiveNav.jsx';
 import { DeskPanel, EmptyDesk } from '../components/Desk.jsx';
-import { gameHref } from '@market/game.js';
+import { game, gameHref, isPokemonGame } from '@market/game.js';
 
 const TABS = [
   { id: 'completed', label: 'Completed' },
@@ -62,7 +62,7 @@ function TournamentTable(props) {
                     </td>
                     <td>
                       <Show when={event.format}>
-                        <CardArt class="comp-format" src={FORMAT(event.format)} alt={event.format} fallback="hide" />
+                        <Show when={isPokemonGame()} fallback={<span class="comp-format-pill">{event.formatLabel || event.format}</span>}><CardArt class="comp-format" src={FORMAT(event.format)} alt={event.format} fallback="hide" /></Show>
                       </Show>
                     </td>
                     <td class="num">{event.players ? Number(event.players).toLocaleString('en-US') : '—'}</td>
@@ -126,7 +126,7 @@ function TournamentList() {
   document.title = 'Tournaments · Pokoin';
 
   const res = useAsync(
-    () => ({
+    () => ({ game: game().id,
       tab: tab(),
       q: String(search.q || ''),
       page: page(),
@@ -146,7 +146,7 @@ function TournamentList() {
     <div class="page desk comp-page">
       <CompetitiveNav />
       <nav class="comp-tabs" aria-label="Tournament lists">
-        <For each={TABS}>
+        <For each={isPokemonGame() ? TABS : TABS.filter((t) => t.id !== 'city')}>
           {(row) => (
             <button
               type="button"
@@ -218,7 +218,7 @@ function PlayerCell(props) {
 function TournamentDetail(props) {
   const [search, setSearch] = useSearchParams();
   const view = () => String(search.view || 'standings');
-  const res = useAsync(() => props.id, (id) => fetchCompetitiveTournament(id, 256));
+  const res = useAsync(() => [game().id, props.id], ([, id]) => fetchCompetitiveTournament(id, 256));
 
   createEffect(() => res.data()?.tournament?.name, (name) => {
     document.title = `${name || 'Tournament'} · Pokoin`;
