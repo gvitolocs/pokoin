@@ -1700,24 +1700,56 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 
 .scan-grid {
   display: grid;
-  --scan-tile-art: clamp(96px, calc(var(--grid-tile-min, 218px) * 0.54), 168px);
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(210px + var(--grid-tile-min, 218px) * 0.72)), 1fr));
-  /* 10px: the number grid.jsx works out a row count from when it cannot read the tracks. */
+  grid-template-columns: repeat(auto-fill, minmax(var(--grid-tile-min, 218px), 1fr));
   gap: 0.7rem;
+  align-items: start;
+}
+.scan-grid[data-zoom="1"] { gap: 0.45rem; }
+.scan-grid[data-zoom="2"] { gap: 0.52rem; }
+.scan-grid[data-zoom="3"] { gap: 0.6rem; }
+.scan-grid[data-zoom="5"] {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  gap: 0.7rem;
+  align-items: stretch;
+}
+.scan-grid[data-zoom="6"] {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
+  gap: 0.72rem;
+  align-items: stretch;
+}
+.scan-grid[data-zoom="7"] {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr));
+  gap: 0.76rem;
+  align-items: stretch;
+}
+.scan-grid[data-zoom="8"] {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr));
+  gap: 0.82rem;
+  align-items: stretch;
+}
+.scan-grid[data-zoom="9"] {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 520px), 1fr));
+  gap: 0.95rem;
   align-items: stretch;
 }
 .scan-grid > .scan-empty { grid-column: 1 / -1; }
 
 .scan-tile {
+  container-type: inline-size;
+  container-name: scan-tile;
   display: flex;
   flex-direction: column;
-  gap: 0.45rem;
+  gap: 0.38rem;
   min-width: 0;
-  padding: 0.55rem 0.6rem;
+  padding: 0.5rem;
   border: 1px solid var(--scan-line);
-  border-radius: 12px;
+  border-radius: 10px;
   background: var(--surface, #16141a);
   font-size: 0.82rem;
+  transition: border-color 120ms ease, box-shadow 120ms ease, background 120ms ease;
+}
+.scan-tile:hover {
+  border-color: rgb(255 211 61 / 0.45);
 }
 /* Same yellow as a focused, ranged and ticked table row, in the same order. */
 .scan-tile.focused {
@@ -1726,53 +1758,27 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   box-shadow: inset 3px 0 0 var(--yellow);
 }
 .scan-tile.selected { background: #17161f; }
-.scan-tile.picked {
-  border-color: rgb(255 211 61 / 0.65);
-  background: rgb(255 211 61 / 0.06);
-}
+.scan-tile.picked { background: rgb(255 211 61 / 0.05); }
 .scan-tile.done { opacity: 0.75; }
 
 .scan-tile-head {
   display: flex;
   align-items: center;
   gap: 0.35rem;
-  padding-bottom: 0.32rem;
-  border-bottom: 1px solid rgb(255 255 255 / 0.07);
+  min-width: 0;
 }
-.scan-tile-head .c-state { margin-left: auto; }
-.scan-tile-head .c-num { text-align: left; }
+.scan-tile-head .c-state {
+  margin-left: auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.scan-tile-head .c-num { text-align: left; flex: none; }
 .scan-tile-head .c-pick { justify-content: flex-start; min-height: 1.4rem; }
-.scan-tile-head .c-remove { justify-content: flex-end; }
+.scan-tile-head .c-remove { justify-content: flex-end; flex: none; }
 
-/* Balanced horizontal split: card art on the left, all metadata & controls on the right. */
-.scan-tile-body {
-  display: grid;
-  grid-template-columns: var(--scan-tile-art, 114px) minmax(0, 1fr);
-  gap: 0.65rem;
-  align-items: start;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.scan-tile-media {
-  min-width: 0;
-  align-self: start;
-}
-.scan-tile-info {
-  display: flex;
-  flex-direction: column;
-  gap: 0.36rem;
-  min-width: 0;
-  height: 100%;
-}
-
-/* The card picture, at the card's own ratio, in the left media column. */
-.scan-tile .c-art {
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: flex-start;
-  gap: 0.35rem;
-  width: 100%;
-}
+/* The card picture, at the card's own ratio. */
+.scan-tile .c-art { justify-content: center; width: 100%; }
 .scan-tile .c-art .thumb-zoom-host { justify-content: center; width: 100%; }
 .scan-tile .c-art img,
 .scan-tile .art-empty {
@@ -1780,51 +1786,331 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   max-width: 100%;
   height: auto;
   aspect-ratio: 63 / 88;
-  border-radius: 8px;
+  border-radius: 7px;
   align-self: auto;
+  display: block;
+}
+
+/* ── Zoom 1–2: Card-first poster shelf tiles ───────────────────────────── */
+.scan-tile.is-poster {
+  padding: 0.32rem;
+  gap: 0.32rem;
+  border-radius: 10px;
+}
+.scan-tile.is-poster[data-zoom="2"] {
+  padding: 0.38rem;
+  gap: 0.36rem;
+}
+.scan-tile-media {
+  position: relative;
+  width: 100%;
+  border-radius: 7px;
+  overflow: hidden;
+}
+.scan-tile-overlay-top {
+  position: absolute;
+  top: 0.25rem;
+  left: 0.25rem;
+  right: 0.25rem;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.2rem;
+  pointer-events: none;
+}
+.scan-tile-overlay-pick,
+.scan-tile-overlay-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  pointer-events: auto;
+}
+.scan-tile-overlay-pick {
+  padding: 0.06rem 0.26rem 0.06rem 0.16rem;
+  border-radius: 6px;
+  background: rgb(14 13 18 / 0.8);
+  border: 1px solid rgb(255 255 255 / 0.18);
+  backdrop-filter: blur(4px);
+}
+.scan-tile-overlay-pick .c-pick {
+  min-height: 1.05rem;
+  gap: 0.2rem;
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: #f5f2ea;
+}
+.scan-tile-overlay-pick .c-pick input {
+  width: 0.8rem;
+  height: 0.8rem;
+}
+.scan-tile-qty-pill {
+  padding: 0.08rem 0.3rem;
+  border-radius: 5px;
+  background: rgb(14 13 18 / 0.84);
+  border: 1px solid rgb(255 211 61 / 0.45);
+  color: var(--yellow, #ffd33d);
+  font-size: 0.68rem;
+  font-weight: 800;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+.scan-tile-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  box-shadow: 0 0 0 2px rgb(14 13 18 / 0.86);
+  flex: none;
+}
+.scan-tile-dot.tone-ok { background: var(--scan-ok, #4ade80); }
+.scan-tile-dot.tone-warn { background: var(--scan-warn, #ffad4d); }
+.scan-tile-dot.tone-bad { background: var(--scan-bad, #f87171); }
+.scan-tile-overlay-remove {
+  display: none;
+}
+.scan-tile.is-poster:hover .scan-tile-overlay-remove,
+.scan-tile.is-poster:focus-within .scan-tile-overlay-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.3rem;
+  height: 1.3rem;
+  border-radius: 5px;
+  background: rgb(14 13 18 / 0.88);
+  border: 1px solid rgb(255 255 255 / 0.2);
+}
+.scan-tile.is-poster:hover .scan-tile-dot,
+.scan-tile.is-poster:focus-within .scan-tile-dot {
+  display: none;
+}
+.scan-tile-poster-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.16rem;
+  min-width: 0;
+  padding: 0 0.1rem 0.05rem;
+}
+.scan-tile-title {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--ink, #f5f2ea);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.scan-tile[data-zoom="2"] .scan-tile-title,
+.scan-tile[data-zoom="3"] .scan-tile-title {
+  font-size: 0.82rem;
+}
+.scan-tile-sub {
+  display: block;
+  font-size: 0.68rem;
+  line-height: 1.2;
+  color: var(--muted, #a9a4b8);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.scan-tile-meta-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem;
+  min-width: 0;
+  margin-top: 0.08rem;
+}
+.scan-tile-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  flex: none;
+}
+.scan-tile.is-poster .scan-lang-flag {
+  width: 15px;
+  height: 15px;
+}
+.scan-tile.is-poster .scan-cond-chip {
+  width: 22px;
+  height: 16px;
+}
+.scan-tile-price-val {
+  min-width: 0;
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: var(--ink, #f5f2ea);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+}
+.scan-tile-price-val.muted {
+  color: var(--muted, #a9a4b8);
+  font-weight: 600;
+  font-style: italic;
+}
+.scan-tile-price-val.suggested {
+  color: var(--muted, #a9a4b8);
+  font-style: italic;
+}
+
+/* ── Zoom 3: Quick-edit strip with inline Qty + Price ──────────────────── */
+.scan-tile.is-quick {
+  padding: 0.42rem;
+  gap: 0.32rem;
+}
+.scan-tile-quick-ident {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+.scan-tile-quick-attrs {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.scan-tile-pill,
+.scan-tile-loc-pill {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 0.08rem 0.34rem;
+  border-radius: 5px;
+  background: rgb(255 255 255 / 0.06);
+  border: 1px solid rgb(255 255 255 / 0.1);
+  color: var(--muted, #b8b3c7);
+  font-size: 0.68rem;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.scan-tile-loc-pill {
+  color: var(--yellow, #ffd33d);
+  border-color: rgb(255 211 61 / 0.28);
+  background: rgb(255 211 61 / 0.07);
+  margin-left: auto;
+  max-width: 6.5rem;
+}
+
+/* ── Zoom 4–9: Full editable workbench & horizontal studio cards ───────── */
+.scan-tile-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.38rem;
+  min-width: 0;
+}
+.scan-tile-art-col {
+  min-width: 0;
+  width: 100%;
+}
+.scan-tile-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.36rem;
+  min-width: 0;
 }
 .scan-tile .c-card { flex: none; min-width: 0; }
-.scan-tile .c-card strong { white-space: normal; overflow-wrap: anywhere; }
-.scan-tile .c-card .c-version-wrap { flex-wrap: wrap; max-width: 100%; }
-.scan-tile .c-card .c-version-wrap select { max-width: 100%; min-width: 0; flex: 1 1 8rem; }
-.scan-tile .c-jump-pill { white-space: nowrap; flex-shrink: 0; }
+.scan-tile .c-card strong,
+.scan-tile .c-card .c-card-jump {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
+.scan-tile .c-card .c-version-wrap {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 0.3rem;
+  width: 100%;
+  min-width: 0;
+}
+.scan-tile .c-card select.c-version {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+}
+.scan-tile input,
+.scan-tile select {
+  background: rgb(255 255 255 / 0.04);
+  border-color: rgb(255 255 255 / 0.1);
+}
+.scan-tile .c-loc {
+  gap: 0.25rem;
+  min-width: 0;
+  width: 100%;
+}
+.scan-tile .c-loc input {
+  min-width: 0;
+  flex: 1 1 auto;
+  padding: 0.22rem 0.35rem;
+  font-size: 0.78rem;
+  text-overflow: ellipsis;
+}
+.scan-tile .c-loc .loc-slot {
+  flex: none;
+  padding: 0.12rem 0.32rem;
+  border-radius: 5px;
+  background: rgb(255 211 61 / 0.1);
+  font-size: 0.7rem;
+}
 
 .scan-tile-attrs {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.28rem;
+  gap: 0.3rem;
+  min-width: 0;
 }
-.scan-tile-attrs .c-cond,
-.scan-tile-attrs .c-lang { flex: 0 0 auto; min-width: 0; }
-.scan-tile-attrs .c-finish { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.scan-tile-attrs .c-lang,
+.scan-tile-attrs .c-cond { flex: none; }
+.scan-tile-attrs .c-finish {
+  flex: 1 1 5.5rem;
+  min-width: 0;
+}
 .scan-tile-attrs .c-finish select {
-  background: rgb(255 255 255 / 0.04);
-  border-color: rgb(255 255 255 / 0.12);
-}
-.scan-tile-attrs .c-flags { flex: 0 0 auto; }
-.scan-tile .c-loc { width: 100%; }
-.scan-tile .c-loc input {
   width: 100%;
-  background: rgb(255 255 255 / 0.04);
-  border-color: rgb(255 255 255 / 0.12);
+  min-width: 0;
+  padding: 0.2rem 0.32rem;
+  font-size: 0.78rem;
+}
+.scan-tile-attrs .c-flags {
+  flex: 0 0 auto;
+  justify-content: flex-start;
 }
 
 .scan-tile-foot {
   display: flex;
   align-items: flex-start;
-  gap: 0.45rem;
-  margin-top: auto;
-  padding-top: 0.15rem;
+  gap: 0.4rem;
+  min-width: 0;
 }
-.scan-tile-field { display: flex; flex-direction: column; gap: 0.18rem; flex: 1 1 0; min-width: 0; }
-.scan-tile-field.scan-tile-qty { flex: 0 0 3.8rem; }
-.scan-tile-field.scan-tile-price { flex: 1 1 0; min-width: 0; }
-.scan-tile .c-qty input,
-.scan-tile .c-price input {
-  text-align: left;
-  background: rgb(255 255 255 / 0.04);
-  border-color: rgb(255 255 255 / 0.12);
+.scan-tile-foot.is-quick {
+  align-items: center;
+  gap: 0.3rem;
+}
+.scan-tile-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+.scan-tile-field.is-qty {
+  flex: 0 0 3rem;
+}
+.scan-tile-foot.is-quick .scan-tile-field.is-qty {
+  flex: 0 0 2.55rem;
+}
+.scan-tile-field.is-price {
+  flex: 1 1 0;
+  min-width: 0;
 }
 .scan-tile-cap {
   color: var(--muted);
@@ -1837,19 +2123,238 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.scan-tile .c-price { display: flex; flex-direction: column; gap: 0.2rem; align-items: stretch; }
-.scan-tile .c-pricing-chip { align-self: flex-start; }
-.scan-tile .c-price-tools { justify-content: flex-start; }
+.scan-tile .c-qty input,
+.scan-tile .c-price input {
+  padding: 0.24rem 0.35rem;
+  font-size: 0.82rem;
+}
+.scan-tile .c-price { display: flex; flex-direction: column; gap: 0.22rem; align-items: stretch; min-width: 0; }
+.scan-tile .c-pricing-chip { align-self: flex-start; max-width: 100%; }
+.scan-tile .c-price-tools { justify-content: flex-start; flex-wrap: wrap; gap: 0.25rem; }
+
+/* ── Zoom 4: Compact vertical workbench (190px) ────────────────────────── */
+.scan-tile[data-zoom="4"] {
+  padding: 0.42rem;
+  gap: 0.3rem;
+  font-size: 0.78rem;
+}
+.scan-tile[data-zoom="4"] .scan-tile-main,
+.scan-tile[data-zoom="4"] .scan-tile-body {
+  gap: 0.28rem;
+}
+.scan-tile[data-zoom="4"] .c-card-jumps,
+.scan-tile[data-zoom="4"] .c-version-tag {
+  display: none;
+}
+.scan-tile[data-zoom="4"] .c-flags button {
+  min-width: 1.6rem;
+  min-height: 1.48rem;
+  padding: 0.1rem 0.28rem;
+  font-size: 0.7rem;
+}
+.scan-tile[data-zoom="4"] .scan-tile-field.is-qty {
+  flex: 0 0 2.65rem;
+}
+
+/* Shared horizontal split polish for Zoom 5–9 (art left, balanced controls right) */
+.scan-tile[data-zoom="5"] .scan-tile-head,
+.scan-tile[data-zoom="6"] .scan-tile-head,
+.scan-tile[data-zoom="7"] .scan-tile-head,
+.scan-tile[data-zoom="8"] .scan-tile-head,
+.scan-tile[data-zoom="9"] .scan-tile-head {
+  padding-bottom: 0.3rem;
+  border-bottom: 1px solid rgb(255 255 255 / 0.07);
+}
+.scan-tile[data-zoom="5"] .c-art,
+.scan-tile[data-zoom="6"] .c-art,
+.scan-tile[data-zoom="7"] .c-art,
+.scan-tile[data-zoom="8"] .c-art,
+.scan-tile[data-zoom="9"] .c-art {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.35rem;
+}
+.scan-tile[data-zoom="5"] .scan-tile-attrs .c-finish,
+.scan-tile[data-zoom="6"] .scan-tile-attrs .c-finish,
+.scan-tile[data-zoom="7"] .scan-tile-attrs .c-finish,
+.scan-tile[data-zoom="8"] .scan-tile-attrs .c-finish,
+.scan-tile[data-zoom="9"] .scan-tile-attrs .c-finish {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+.scan-tile[data-zoom="5"] .c-qty input,
+.scan-tile[data-zoom="6"] .c-qty input,
+.scan-tile[data-zoom="7"] .c-qty input,
+.scan-tile[data-zoom="8"] .c-qty input,
+.scan-tile[data-zoom="9"] .c-qty input,
+.scan-tile[data-zoom="5"] .c-price input,
+.scan-tile[data-zoom="6"] .c-price input,
+.scan-tile[data-zoom="7"] .c-price input,
+.scan-tile[data-zoom="8"] .c-price input,
+.scan-tile[data-zoom="9"] .c-price input {
+  text-align: left;
+}
+.scan-tile[data-zoom="5"] .scan-tile-main,
+.scan-tile[data-zoom="6"] .scan-tile-main,
+.scan-tile[data-zoom="7"] .scan-tile-main,
+.scan-tile[data-zoom="8"] .scan-tile-main,
+.scan-tile[data-zoom="9"] .scan-tile-main {
+  flex: 1 1 auto;
+}
+.scan-tile[data-zoom="5"] .scan-tile-body,
+.scan-tile[data-zoom="6"] .scan-tile-body,
+.scan-tile[data-zoom="7"] .scan-tile-body,
+.scan-tile[data-zoom="8"] .scan-tile-body,
+.scan-tile[data-zoom="9"] .scan-tile-body {
+  height: 100%;
+}
+.scan-tile[data-zoom="5"] .scan-tile-foot,
+.scan-tile[data-zoom="6"] .scan-tile-foot,
+.scan-tile[data-zoom="7"] .scan-tile-foot,
+.scan-tile[data-zoom="8"] .scan-tile-foot,
+.scan-tile[data-zoom="9"] .scan-tile-foot {
+  margin-top: auto;
+}
+
+/* ── Zoom 5: Default balanced horizontal split workbench (340px+) ──────── */
+.scan-tile[data-zoom="5"] {
+  padding: 0.52rem 0.58rem;
+  gap: 0.42rem;
+  font-size: 0.82rem;
+}
+@container scan-tile (min-width: 280px) {
+  .scan-tile[data-zoom="5"] .scan-tile-main {
+    display: grid;
+    grid-template-columns: 112px minmax(0, 1fr);
+    gap: 0.6rem;
+    align-items: start;
+  }
+  .scan-tile[data-zoom="5"] .c-version-tag {
+    display: none;
+  }
+  .scan-tile[data-zoom="5"] .scan-tile-body {
+    gap: 0.34rem;
+  }
+  .scan-tile[data-zoom="5"] .scan-tile-field.is-qty {
+    flex: 0 0 3.2rem;
+  }
+}
+
+/* ── Zoom 6: Roomy horizontal split workbench (380px+) ─────────────────── */
+.scan-tile[data-zoom="6"] {
+  padding: 0.58rem 0.64rem;
+  gap: 0.44rem;
+  font-size: 0.84rem;
+}
+@container scan-tile (min-width: 300px) {
+  .scan-tile[data-zoom="6"] .scan-tile-main {
+    display: grid;
+    grid-template-columns: 124px minmax(0, 1fr);
+    gap: 0.68rem;
+    align-items: start;
+  }
+  .scan-tile[data-zoom="6"] .c-version-tag {
+    display: none;
+  }
+  .scan-tile[data-zoom="6"] .c-card-head {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .scan-tile[data-zoom="6"] .scan-tile-body {
+    gap: 0.38rem;
+  }
+  .scan-tile[data-zoom="6"] .scan-tile-field.is-qty {
+    flex: 0 0 3.4rem;
+  }
+}
+
+/* ── Zoom 7: Spacious horizontal split workbench (420px+) ──────────────── */
+.scan-tile[data-zoom="7"] {
+  padding: 0.6rem 0.66rem;
+  gap: 0.46rem;
+  font-size: 0.84rem;
+}
+@container scan-tile (min-width: 310px) {
+  .scan-tile[data-zoom="7"] .scan-tile-main {
+    display: grid;
+    grid-template-columns: 136px minmax(0, 1fr);
+    gap: 0.72rem;
+    align-items: start;
+  }
+  .scan-tile[data-zoom="7"] .c-version-tag {
+    display: none;
+  }
+  .scan-tile[data-zoom="7"] .c-card-head {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .scan-tile[data-zoom="7"] .scan-tile-body {
+    gap: 0.4rem;
+  }
+  .scan-tile[data-zoom="7"] .scan-tile-field.is-qty {
+    flex: 0 0 3.4rem;
+  }
+}
+
+/* ── Zoom 8: Comfortable horizontal inspector (360px+) ─────────────────── */
+.scan-tile[data-zoom="8"] {
+  padding: 0.65rem;
+  gap: 0.48rem;
+  font-size: 0.85rem;
+}
+@container scan-tile (min-width: 315px) {
+  .scan-tile[data-zoom="8"] .scan-tile-main {
+    display: grid;
+    grid-template-columns: clamp(130px, 34%, 152px) minmax(0, 1fr);
+    gap: 0.72rem;
+    align-items: start;
+  }
+  .scan-tile[data-zoom="8"] .c-version-tag {
+    display: none;
+  }
+  .scan-tile[data-zoom="8"] .c-card-head {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .scan-tile[data-zoom="8"] .scan-tile-body {
+    gap: 0.42rem;
+  }
+}
+
+/* ── Zoom 9: Wide studio inspector (480px+) ────────────────────────────── */
+.scan-tile[data-zoom="9"] {
+  padding: 0.78rem;
+  gap: 0.56rem;
+  font-size: 0.88rem;
+}
+@container scan-tile (min-width: 400px) {
+  .scan-tile[data-zoom="9"] .scan-tile-main {
+    display: grid;
+    grid-template-columns: clamp(168px, 32%, 202px) minmax(0, 1fr);
+    gap: 0.9rem;
+    align-items: start;
+  }
+  .scan-tile[data-zoom="9"] .scan-tile-body {
+    gap: 0.52rem;
+  }
+  .scan-tile[data-zoom="9"] .c-card-head {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .scan-tile[data-zoom="9"] .scan-tile-attrs .c-flags {
+    margin-left: auto;
+  }
+  .scan-tile[data-zoom="9"] .scan-tile-field.is-qty {
+    flex: 0 0 3.4rem;
+  }
+}
 
 .scan-grid-more { grid-column: 1 / -1; justify-self: center; }
 
 @media (max-width: 640px) {
   .scan-toolbar { flex-wrap: wrap; }
   .scan-view-seg { margin-right: 0; }
-  .scan-grid {
-    --scan-tile-art: 90px;
-    grid-template-columns: 1fr;
-  }
+  .scan-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 /* Value pills (batch + selected side-by-side), view+zoom bar, and card CM/CT jump links */
@@ -1968,13 +2473,7 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 .c-jump-pill:hover {
   filter: brightness(1.12);
 }
-.scan-tile {
-  font-size: calc(0.82rem * var(--grid-font-scale, 1));
-  transition: border-color 120ms ease, box-shadow 120ms ease;
-}
-.scan-tile:hover {
-  border-color: rgb(255 211 61 / 0.45);
-}
+/* Zoom-level typography is controlled explicitly per data-zoom="1..9" above. */
 
 /* Canonical marketplace colors on strategy MarketLink pills */
 .c-market-link.is-cardmarket {
