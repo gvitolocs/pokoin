@@ -1,3 +1,8 @@
+-- scripts/sql/156_competitive_limitless_v2.sql
+-- db: writer
+-- phase: expand
+-- Undo: scripts/sql-reverts/156_competitive_limitless_v2.revert.sql
+
 -- Competitive Limitless v2: full normalized storage for Limitless TCG fullscrape
 -- (decklist headers, sets, competitive cards, blog posts, tools, site metadata)
 -- plus read-optimized indexes for pokoin-rust on the Pi replica.
