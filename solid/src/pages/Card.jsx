@@ -32,6 +32,7 @@ import {
   fetchExactNameCards,
   fetchListings,
   fetchPrintNationality,
+  fetchSearch,
   peekPrintNationality,
   fetchVersionSet,
   invalidateListings,
@@ -99,7 +100,7 @@ import { dealBookRows } from '@market/deal-book.js';
 import { offerPriceLabel, selectionBid, sellIntoProblem, sellableBid } from '@market/buy-orders.js';
 import { resolveDealLanguage, writeDealLanguage } from '@market/deal-pref.js';
 import { game, gameHref, publicGamePath } from '@market/game.js';
-import { cardDocumentTitle, displayName, printingIdentity } from '@market/identity.js';
+import { cardDocumentTitle, displayName, isSingleKind, printingIdentity } from '@market/identity.js';
 import { deskLanguageChips, deskLanguageChoice } from '@market/listing-languages.js';
 import { exclusivePrintLanguage, exclusivePrintLabel } from '@market/exclusive-print-language.js';
 import { applyListingLive, subscribeListingLive } from '@market/listing-live.js';
@@ -1160,17 +1161,52 @@ function CardDesk(props) {
   const serverRelated = createMemo(() => relatedFromPage(page(), cardId), {
     equals: (a, b) => a.length === b.length && a.every((row, index) => String(row.id) === String(b[index].id)),
   });
+  const [fallbackProducts, setFallbackProducts] = createSignal([]);
   createEffect(serverRelated, (rows) => {
     // Low priority, behind the desk scan; the tiles reuse these downloads.
     // Behind the desk scan: the thumbnails wait for it (market/src/hero-gate.js).
     if (rows.length) afterHero(() => preloadRelatedThumbs(rows));
   });
-  const related = createMemo(() => (serverRelated().length ? serverRelated() : pickRelatedCards(card(), [
-    clipPrintings(),
-    namePrintings(),
-    neighborWindow().prev,
-    neighborWindow().next,
-  ], 12)));
+  // Fallback when a sealed/non-single product arrives without server `related`
+  // (e.g. cached card-page snapshot or game without prebuilt related index).
+  createEffect(
+    () => {
+      const row = card();
+      if (!row?.id || isSingleKind(row) || serverRelated().length) return null;
+      const query = String(setName() || displayName(row) || '').trim();
+      return query ? { id: String(row.id), query, game: game().id } : null;
+    },
+    (req) => {
+      if (!req) {
+        setFallbackProducts([]);
+        return undefined;
+      }
+      let live = true;
+      fetchSearch({ query: req.query, productSearchOnly: true, limit: 16, game: req.game })
+        .then((res) => {
+          if (!live) return;
+          const rows = (res?.cards || [])
+            .map(cardFromCatalogRow)
+            .filter((row) => row?.id && String(row.id) !== req.id)
+            .slice(0, 12);
+          setFallbackProducts(rows);
+        })
+        .catch(() => {});
+      return () => {
+        live = false;
+      };
+    },
+  );
+  const related = createMemo(() => (serverRelated().length
+    ? serverRelated()
+    : fallbackProducts().length
+      ? fallbackProducts()
+      : pickRelatedCards(card(), [
+        clipPrintings(),
+        namePrintings(),
+        neighborWindow().prev,
+        neighborWindow().next,
+      ], 12)));
   const cardPath = createMemo(() => card().canonicalPath || cardHref(card()));
   const publicCardPath = createMemo(() => publicGamePath(cardPath(), game().id) || cardPath());
   const speciesHref = () => (species() ? pokemonHref(card(), lang) : '');
@@ -2190,6 +2226,8 @@ function CardDesk(props) {
                 related={related()}
                 speciesName={species()?.name}
                 speciesHref={speciesHref()}
+                setName={setName()}
+                setHref={setHref()}
                 embedded
               />
               <details class="catalog-fold">
