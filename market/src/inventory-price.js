@@ -199,13 +199,28 @@ export function inventoryMarketValue(prices, row, source) {
     const fee = entry.ctFee && Number.isFinite(Number(entry.ctFee.pct))
       ? ` Net of CardTrader's ${Number(entry.ctFee.pct)}% seller fee + ${Number(entry.ctFee.vatPct) || 0}% VAT${gross != null ? ` (ask ${formatPknNumber(gross, { maximumFractionDigits: 0 })} PKN)` : ''}.`
       : '';
+    const offers = positive(entry.ctMatch?.CLFE?.offers);
+    const cmTrendPkn = positive(entry.sources?.cardmarket?.trend?.[/[RH]/.test(finishFlags(row)) ? 'F' : '']?.pkn);
+    const cmpBase = ask ?? value;
+    const cmRatio = cmTrendPkn != null && cmpBase >= 50 ? (cmpBase / cmTrendPkn) : null;
+    const outlier = cmRatio != null && cmRatio >= 2.5
+      ? { ratio: Math.round(cmRatio * 10) / 10, refLabel: 'CM', refPkn: cmTrendPkn }
+      : null;
+    const depthNote = offers != null
+      ? ` ${offers} matching ${entry.ctBasis === 'zero' ? 'Zero' : 'pro'} ${offers === 1 ? 'offer' : 'offers'} seen.`
+      : '';
+    const outlierNote = outlier
+      ? ` Warning: ${outlier.ratio}× above Cardmarket guide trend (${formatPknNumber(cmTrendPkn, { maximumFractionDigits: 0 })} PKN) — thin-book CardTrader slice.`
+      : '';
     return {
       currency: 'PKN', value,
       // The CardTrader ask, shown under the net so the two are never confused.
       askPkn: ask != null && Math.round(ask) !== Math.round(value) ? ask : null,
+      offers,
+      outlier,
       title: (entry.ctBasis === 'zero'
         ? 'Cheapest CardTrader Zero seller with the same language and finish, in this condition or better (nightly price file).'
-        : 'Cheapest professional CardTrader seller with the same condition, language and finish (latest daily dump).') + fee + asOf,
+        : 'Cheapest professional CardTrader seller with the same condition, language and finish (latest daily dump).') + fee + depthNote + outlierNote + asOf,
     };
   }
   const native = positive(entry.pokoinCheapestPkn);
