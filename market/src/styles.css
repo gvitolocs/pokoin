@@ -8739,16 +8739,70 @@ dialog.zoom:not([open]) {
 }
 
 .deck-sell-table thead th {
-  padding: 0.48rem 0.42rem;
+  padding: 0.34rem 0.28rem;
   font-size: 0.66rem;
   font-weight: 800;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   color: var(--muted);
   background: color-mix(in srgb, var(--g3) 80%, var(--g2));
   border-bottom: 1px solid var(--g5);
   text-align: left;
   white-space: nowrap;
+}
+
+.deck-sell-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  width: 100%;
+  padding: 0.16rem 0.22rem;
+  margin: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+
+.deck-sell-sort-btn.is-right {
+  justify-content: flex-end;
+}
+
+.deck-sell-sort-btn:hover {
+  color: var(--text);
+  background: rgb(255 255 255 / 0.06);
+}
+
+.deck-sell-sort-btn.is-active {
+  color: var(--yellow);
+  background: rgb(255 211 61 / 0.09);
+}
+
+.deck-sell-sort-ico {
+  flex: none;
+  opacity: 0.45;
+  transition: opacity 120ms ease;
+}
+
+.deck-sell-sort-btn:hover .deck-sell-sort-ico,
+.deck-sell-sort-btn.is-active .deck-sell-sort-ico {
+  opacity: 1;
+}
+
+.deck-sell-sort-ico .sort-up,
+.deck-sell-sort-ico .sort-down {
+  opacity: 0.32;
+}
+
+.deck-sell-sort-ico .sort-up.is-on,
+.deck-sell-sort-ico .sort-down.is-on {
+  opacity: 1;
 }
 
 .deck-sell-table thead th:first-child { border-top-left-radius: 13px; }
@@ -8785,16 +8839,16 @@ dialog.zoom:not([open]) {
   border-bottom: 0;
 }
 
-.deck-sell-table .col-pick { width: 1.9rem; text-align: center; padding-left: 0.55rem; padding-right: 0.25rem; }
+.deck-sell-table .col-pick { width: 1.8rem; text-align: center; padding-left: 0.45rem; padding-right: 0.2rem; }
 .deck-sell-table .col-pick input { margin: 0; accent-color: var(--yellow); cursor: pointer; }
 .deck-sell-table .col-card { width: 100%; max-width: 0; }
-.deck-sell-table .col-qty { width: 4.9rem; white-space: nowrap; }
-.deck-sell-table .col-cond { width: 3.9rem; }
-.deck-sell-table .col-lang { width: 4.6rem; }
-.deck-sell-table .col-fin { width: 3.8rem; }
-.deck-sell-table .col-unit { width: 4.5rem; text-align: right; }
-.deck-sell-table .col-tot { width: 4.8rem; text-align: right; white-space: nowrap; }
-.deck-sell-table .col-act { width: 2rem; text-align: center; padding-right: 0.5rem; }
+.deck-sell-table .col-qty { width: 4.7rem; white-space: nowrap; }
+.deck-sell-table .col-cond { width: 3.8rem; }
+.deck-sell-table .col-lang { width: 4.45rem; }
+.deck-sell-table .col-fin { width: 3.7rem; }
+.deck-sell-table .col-unit { width: 4.4rem; text-align: right; }
+.deck-sell-table .col-tot { width: 4.9rem; text-align: right; white-space: nowrap; }
+.deck-sell-table .col-act { width: 1.8rem; text-align: center; padding-right: 0.4rem; }
 
 .deck-sell-tbl-stepper {
   height: 1.85rem;

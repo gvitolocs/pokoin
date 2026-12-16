@@ -280,3 +280,76 @@ export function buildDeckSellRows(sections, cheapestMap = {}, defaults = {}) {
   }
   return out;
 }
+
+const SELL_CONDITION_RANK = { NM: 0, SP: 1, MP: 2, PL: 3, PO: 4 };
+const SELL_FINISH_RANK = { standard: 0, reverse: 1, holo: 2 };
+const SELL_SORT_DEFAULT_DIR = {
+  card: 'asc',
+  qty: 'desc',
+  condition: 'asc',
+  language: 'asc',
+  finish: 'asc',
+  unit: 'desc',
+  total: 'desc',
+};
+
+/**
+ * Cycle table column sort state:
+ * 1st click -> natural default direction (desc for numeric columns, asc for text/grade)
+ * 2nd click -> opposite direction
+ * 3rd click -> reset to original decklist order ({ key: '', dir: 'asc' })
+ */
+export function nextDeckSellSort(current, col) {
+  const key = String(col || '');
+  const def = SELL_SORT_DEFAULT_DIR[key] || 'asc';
+  if (!key) return { key: '', dir: 'asc' };
+  if (current?.key !== key) return { key, dir: def };
+  if (current.dir === def) return { key, dir: def === 'asc' ? 'desc' : 'asc' };
+  return { key: '', dir: 'asc' };
+}
+
+/**
+ * Return a new sorted array of sell-desk rows without mutating the input.
+ * Empty sortKey preserves original decklist order.
+ */
+export function sortDeckSellRows(rows, sortKey, sortDir = 'asc') {
+  const list = Array.isArray(rows) ? rows : [];
+  if (!sortKey || list.length < 2) return list;
+  const mult = sortDir === 'desc' ? -1 : 1;
+  const decorated = list.map((row, index) => ({ row, index }));
+
+  decorated.sort((a, b) => {
+    const ra = a.row;
+    const rb = b.row;
+    let cmp = 0;
+
+    if (sortKey === 'card') {
+      cmp = String(ra.name || '').localeCompare(String(rb.name || ''), undefined, { sensitivity: 'base' });
+    } else if (sortKey === 'qty') {
+      cmp = (Number(ra.qty) || 0) - (Number(rb.qty) || 0);
+    } else if (sortKey === 'condition') {
+      const ca = SELL_CONDITION_RANK[String(ra.condition || '').toUpperCase()] ?? 99;
+      const cb = SELL_CONDITION_RANK[String(rb.condition || '').toUpperCase()] ?? 99;
+      cmp = ca - cb;
+    } else if (sortKey === 'language') {
+      cmp = String(ra.language || '').localeCompare(String(rb.language || ''), undefined, { sensitivity: 'base' });
+    } else if (sortKey === 'finish') {
+      const fa = SELL_FINISH_RANK[String(ra.foilState || 'standard').toLowerCase()] ?? 99;
+      const fb = SELL_FINISH_RANK[String(rb.foilState || 'standard').toLowerCase()] ?? 99;
+      cmp = fa - fb;
+    } else if (sortKey === 'unit') {
+      cmp = (Number(ra.pricePkn) || 0) - (Number(rb.pricePkn) || 0);
+    } else if (sortKey === 'total') {
+      const ta = (Number(ra.qty) || 0) * (Number(ra.pricePkn) || 0);
+      const tb = (Number(rb.qty) || 0) * (Number(rb.pricePkn) || 0);
+      cmp = ta - tb;
+    }
+
+    if (cmp !== 0) return cmp * mult;
+    const byName = String(ra.name || '').localeCompare(String(rb.name || ''), undefined, { sensitivity: 'base' });
+    if (byName !== 0) return byName;
+    return a.index - b.index;
+  });
+
+  return decorated.map((item) => item.row);
+}
