@@ -48,7 +48,7 @@ def resolve_state(value=None):
     return str(Path(DEFAULT_STATE).expanduser())
 
 
-def check_command(binary, state, write_state=True, recent_days=None, pokemon_only=False):
+def check_command(binary, state, write_state=True, recent_days=None, pokemon_only=False, db_host=None):
     """The check's own argv. `--json` alone is printed, so stdout is parseable."""
     argv = [binary, 'upstream', '--json', '--state', state]
     if write_state:
@@ -57,6 +57,8 @@ def check_command(binary, state, write_state=True, recent_days=None, pokemon_onl
         argv.append('--pokemon-only')
     if recent_days is not None:
         argv += ['--recent-days', str(int(recent_days))]
+    if db_host:
+        argv += ['--db-host', str(db_host)]
     return argv
 
 
@@ -253,6 +255,7 @@ def parse_args(argv=None):
                         help="do not let the check file its state: nothing it reports becomes 'already seen'")
     parser.add_argument('--recent-days', type=int, help="the check's own --recent-days")
     parser.add_argument('--pokemon-only', action='store_true', help="the check's own --pokemon-only")
+    parser.add_argument('--db-host', help="remote SSH host running the writer Postgres container (e.g. nes@192.168.178.47)")
     parser.add_argument('--dry-run', action='store_true', help='print the payload and post nothing')
     parser.add_argument('--no-decide', action='store_true',
                         help='send the facts without asking the secretary to open a workspace')
@@ -276,6 +279,7 @@ def main(argv=None):
         write_state=False,
         recent_days=args.recent_days,
         pokemon_only=args.pokemon_only,
+        db_host=args.db_host,
     )
     if problem:
         print(f'poko-expansions-watch: {problem}', file=sys.stderr)
