@@ -23,6 +23,7 @@ use axum::extract::{Query, State};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use serde_json::{json, Map, Value as Json};
+use sqlx::Row;
 
 use crate::domain::personal_context::{
     build_personal_context, format_personal_intent, with_turn_desk, Overlay,
@@ -33,6 +34,9 @@ use crate::domain::poko_chat::{
     photo_cards_from_identify, photo_search_context, resolve_hermes_chat_url, serialize_event,
     without_open_cards, EVENT_PAGE, HERMES_UNAVAILABLE, HERMES_UNAVAILABLE_ERROR,
     REPLY_CARDS_DIRECTIVE,
+};
+use crate::domain::scan_chat_context::{
+    format_scan_chat_context, is_scan_desk_path, ScanBatchSnapshot, ScanItemSnapshot,
 };
 use crate::error::{ApiError, Result};
 use crate::firestore::{
@@ -308,6 +312,172 @@ pub(crate) async fn load_personal_for_chat(
     }
 }
 
+/// Load the seller's live Scan Desk batch from Postgres when they are on a
+/// Scan Desk route. Strictly scoped to `seller_uid = uid`; best-effort so a DB
+/// hiccup never blocks Poko chat.
+async fn load_scan_context_for_chat(
+    state: &DomainState,
+    uid: &str,
+    page_context: &Json,
+    user_message: &str,
+) -> (String, Option<String>) {
+    let path = page_context
+        .get("path")
+        .and_then(Json::as_str)
+        .unwrap_or("");
+    if !is_scan_desk_path(path) {
+        return (String::new(), None);
+    }
+    let db = match state
+        .marketplace_writer_db()
+        .ok()
+        .or_else(|| state.marketplace_db().ok())
+    {
+        Some(db) => db,
+        None => return (String::new(), None),
+    };
+    let scan_ui = page_context.get("scan");
+    let requested_batch_id = scan_ui
+        .and_then(|s| s.get("batchId"))
+        .and_then(Json::as_str)
+        .and_then(|s| uuid::Uuid::parse_str(s.trim()).ok());
+
+    let batch_row = if let Some(batch_uuid) = requested_batch_id {
+        sqlx::query(
+            "select id::text as id, status, defaults
+             from public.scan_batches
+             where id = $1 and seller_uid = $2
+             limit 1",
+        )
+        .bind(batch_uuid)
+        .bind(uid)
+        .fetch_optional(db.pool())
+        .await
+    } else {
+        sqlx::query(
+            "select id::text as id, status, defaults
+             from public.scan_batches
+             where seller_uid = $1 and status = 'open'
+             order by updated_at desc
+             limit 1",
+        )
+        .bind(uid)
+        .fetch_optional(db.pool())
+        .await
+    };
+
+    let row = match batch_row {
+        Ok(Some(row)) => row,
+        Ok(None) => return (String::new(), None),
+        Err(error) => {
+            tracing::warn!(
+                message = %error.to_string().chars().take(160).collect::<String>(),
+                "poko-chat scan batch lookup skipped"
+            );
+            return (String::new(), None);
+        }
+    };
+
+    let batch_id: String = row.try_get("id").unwrap_or_default();
+    let Ok(batch_uuid) = uuid::Uuid::parse_str(&batch_id) else {
+        return (String::new(), None);
+    };
+    let status: String = row.try_get("status").unwrap_or_else(|_| "open".to_string());
+    let defaults: Json = row.try_get("defaults").unwrap_or_else(|_| json!({}));
+
+    let item_rows = match sqlx::query(
+        "select id::text as id,
+                coalesce(card_id, '') as card_id,
+                coalesce(card_name, '') as card_name,
+                coalesce(set_name, '') as set_name,
+                coalesce(collector_number, '') as collector_number,
+                coalesce(condition, 'NM') as condition,
+                coalesce(language, 'EN') as language,
+                coalesce(foil_state, 'standard') as foil_state,
+                first_edition,
+                signed,
+                altered,
+                coalesce(location, '') as location,
+                quantity::int4 as quantity,
+                round(price_pkn)::bigint as price_pkn,
+                price_suggested,
+                coalesce(recognition_state, 'matched') as recognition_state,
+                reviewed,
+                pricing
+         from public.scan_items
+         where batch_id = $1 and status = 'active'
+         order by position asc
+         limit 500",
+    )
+    .bind(batch_uuid)
+    .fetch_all(db.pool())
+    .await
+    {
+        Ok(rows) => rows,
+        Err(error) => {
+            tracing::warn!(
+                message = %error.to_string().chars().take(160).collect::<String>(),
+                "poko-chat scan items lookup skipped"
+            );
+            return (String::new(), None);
+        }
+    };
+
+    let items: Vec<ScanItemSnapshot> = item_rows
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            let pricing: Option<Json> = item.try_get("pricing").ok().flatten();
+            let pricing_kind = match pricing.as_ref().and_then(Json::as_object) {
+                Some(obj) if obj.get("none").and_then(Json::as_bool) == Some(true) => "none",
+                Some(obj) if obj.get("groupId").and_then(Json::as_str).is_some() => "group",
+                Some(obj) if obj.get("strategyId").and_then(Json::as_str).is_some() => "strategy",
+                _ => "",
+            }
+            .to_string();
+            ScanItemSnapshot {
+                id: item.try_get("id").unwrap_or_default(),
+                row_number: index + 1,
+                card_id: item.try_get("card_id").unwrap_or_default(),
+                card_name: item.try_get("card_name").unwrap_or_default(),
+                set_name: item.try_get("set_name").unwrap_or_default(),
+                collector_number: item.try_get("collector_number").unwrap_or_default(),
+                condition: item
+                    .try_get("condition")
+                    .unwrap_or_else(|_| "NM".to_string()),
+                language: item
+                    .try_get("language")
+                    .unwrap_or_else(|_| "EN".to_string()),
+                foil_state: item
+                    .try_get("foil_state")
+                    .unwrap_or_else(|_| "standard".to_string()),
+                first_edition: item.try_get("first_edition").unwrap_or(false),
+                signed: item.try_get("signed").unwrap_or(false),
+                altered: item.try_get("altered").unwrap_or(false),
+                location: item.try_get("location").unwrap_or_default(),
+                quantity: item.try_get("quantity").unwrap_or(1),
+                price_pkn: item.try_get("price_pkn").ok().flatten(),
+                price_suggested: item.try_get("price_suggested").unwrap_or(false),
+                recognition_state: item
+                    .try_get("recognition_state")
+                    .unwrap_or_else(|_| "matched".to_string()),
+                reviewed: item.try_get("reviewed").unwrap_or(false),
+                pricing_kind,
+            }
+        })
+        .collect();
+
+    let snapshot = ScanBatchSnapshot {
+        id: batch_id,
+        status,
+        defaults,
+        items,
+    };
+    let batch_game = snapshot.game();
+    let formatted = format_scan_chat_context(&snapshot, scan_ui, user_message);
+    (formatted, Some(batch_game))
+}
+
 /// A minimal `multipart/form-data` body for the scan upload.
 fn multipart_body(boundary: &str, bytes: &[u8]) -> Vec<u8> {
     let mut body = Vec::new();
@@ -458,10 +628,12 @@ fn context_blocks(
     photo_cards: &[Json],
     page_context: &Json,
     personal_intent: &str,
+    scan_context: &str,
 ) -> Vec<String> {
     [
         market_first_directive(cards, page_context, photo_cards),
         personal_intent.to_string(),
+        scan_context.to_string(),
         photo_search_context(photo_cards),
         cards_context(cards),
         images_context(images),
@@ -529,6 +701,7 @@ async fn hermes_reply(
     photo_cards: &[Json],
     page_context: &Json,
     personal_intent: &str,
+    scan_context: &str,
     personal: Option<&Json>,
     user_id: &str,
     display_name: &str,
@@ -550,6 +723,7 @@ async fn hermes_reply(
     let enriched = [
         market_first_directive(cards, page_context, photo_cards),
         personal_intent.to_string(),
+        scan_context.to_string(),
         message.to_string(),
         photo_search_context(photo_cards),
         cards_context(cards),
@@ -743,6 +917,8 @@ async fn poko_chat_inner(
 
     let (personal, personal_intent) =
         load_personal_for_chat(state, &claims.uid, &page_context).await;
+    let (scan_context, scan_game) =
+        load_scan_context_for_chat(state, &claims.uid, &page_context, &prompt).await;
     let display_name = clean_text(
         if claims.name.is_empty() {
             &claims.email
@@ -766,11 +942,21 @@ async fn poko_chat_inner(
                     .map(|text| (name.as_str().to_string(), text.to_string()))
             })
             .collect();
-        let game = crate::domain::marketplace_game::parse_game_from_request(
+        let requested_game = crate::domain::marketplace_game::parse_game_from_request(
             &header_pairs,
             body.get("game").and_then(Json::as_str),
             None,
         );
+        let game = match scan_game.as_deref() {
+            Some(batch_game)
+                if !batch_game.is_empty()
+                    && requested_game == "pokemon"
+                    && body.get("game").and_then(Json::as_str).is_none() =>
+            {
+                batch_game.to_string()
+            }
+            _ => requested_game,
+        };
         match crate::poko_brain::reply(
             &crate::poko_brain::BrainDeps::production(state),
             crate::poko_brain::BrainInput {
@@ -781,6 +967,7 @@ async fn poko_chat_inner(
                     &photo_cards,
                     &page_context,
                     &personal_intent,
+                    &scan_context,
                 ),
                 history: recent_history(&firestore, &claims.uid).await,
                 game,
@@ -829,6 +1016,7 @@ async fn poko_chat_inner(
             &photo_cards,
             &page_context,
             &personal_intent,
+            &scan_context,
             personal.as_ref(),
             &claims.uid,
             &display_name,
