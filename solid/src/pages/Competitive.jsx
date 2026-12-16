@@ -1,4 +1,4 @@
-import { For, Show } from 'solid-js';
+import { createEffect, For, Show } from 'solid-js';
 import {
   FORMAT,
   fetchCompetitiveOverview,
@@ -7,7 +7,20 @@ import {
 import CardArt from '../components/CardArt.jsx';
 import CompetitiveNav, { CompLoading, Flag, Sprite, useAsync } from '../components/CompetitiveNav.jsx';
 import { DeskPanel } from '../components/Desk.jsx';
-import { gameHref } from '@market/game.js';
+import { game, gameHref, isPokemonGame } from '@market/game.js';
+
+function FormatBadge(props) {
+  return (
+    <Show when={props.format}>
+      <Show
+        when={isPokemonGame()}
+        fallback={<span class="comp-format-pill">{props.formatLabel || props.format}</span>}
+      >
+        <CardArt class="comp-badge" src={FORMAT(props.format)} alt="" fallback="hide" />
+      </Show>
+    </Show>
+  );
+}
 
 function EventRow(props) {
   return (
@@ -27,9 +40,7 @@ function EventRow(props) {
       <Show when={props.event.winnerSprites?.length}>
         <Sprite sprites={props.event.winnerSprites} />
       </Show>
-      <Show when={props.event.format}>
-        <CardArt class="comp-badge" src={FORMAT(props.event.format)} alt="" fallback="hide" />
-      </Show>
+      <FormatBadge format={props.event.format} formatLabel={props.event.formatLabel} />
     </a>
   );
 }
@@ -46,11 +57,14 @@ function EventPanel(props) {
   );
 }
 
-/** /marketplace/competitive: live Limitless competitive overview. */
+/** /marketplace/competitive: live Limitless competitive overview for all supported TCGs. */
 export default function Competitive() {
-  const res = useAsync(() => true, () => fetchCompetitiveOverview());
+  const activeGame = () => game();
+  const res = useAsync(() => activeGame().id, () => fetchCompetitiveOverview());
 
-  document.title = 'Competitive · Pokoin';
+  createEffect(() => activeGame().name, (name) => {
+    document.title = isPokemonGame() ? 'Competitive · Pokoin' : `${name} Competitive · Pokoin`;
+  });
 
   const topDecks = () => (res.data()?.topDecks || []).slice(0, 6);
 
@@ -67,56 +81,74 @@ export default function Competitive() {
               <div class="shop-toolbar">
                 <p class="result-count">
                   <strong>{Number(ov().counts.tournaments || 0).toLocaleString('en-US')}</strong> tournaments
-                  {' · '}
-                  <strong>{Number(ov().counts.cityLeagues || 0).toLocaleString('en-US')}</strong> city leagues
+                  <Show when={Number(ov().counts.cityLeagues || 0) > 0}>
+                    {' · '}
+                    <strong>{Number(ov().counts.cityLeagues || 0).toLocaleString('en-US')}</strong> city leagues
+                  </Show>
                   {' · '}
                   <strong>{Number(ov().counts.decks || 0).toLocaleString('en-US')}</strong> archetypes
-                  {' · '}
-                  <strong>{Number(ov().counts.players || 0).toLocaleString('en-US')}</strong> ranked players
+                  <Show when={Number(ov().counts.players || 0) > 0}>
+                    {' · '}
+                    <strong>{Number(ov().counts.players || 0).toLocaleString('en-US')}</strong> ranked players
+                  </Show>
                   <Show when={Number(ov().counts.decklists || 0) > 0}>
                     {' · '}
                     <strong>{Number(ov().counts.decklists || 0).toLocaleString('en-US')}</strong> decklists
+                  </Show>
+                  <Show when={Number(ov().counts.cards || 0) > 0}>
+                    {' · '}
+                    <strong>{Number(ov().counts.cards || 0).toLocaleString('en-US')}</strong> cards
                   </Show>
                 </p>
               </div>
             </Show>
 
-            <section>
-              <div class="carousel-head">
-                <h2>Top decks ({ov().format || 'Standard'})</h2>
-                <a class="see-all" href={gameHref('/marketplace/competitive/decks')}>All decks</a>
-              </div>
-              <div class="comp-leaders">
-                <For each={topDecks()}>
-                  {(deck, index) => {
-                    const heroSrc = deck.heroScanUrl || scanUrl(deck.set, deck.num);
-                    const feat = deck.featured;
-                    const label = feat?.line
-                      ? `Featured · ${feat.line}`
-                      : (feat?.event ? `Featured · ${feat.place || ''} ${feat.event} — ${feat.player || ''}` : '');
-                    return (
-                      <article class="comp-leader">
-                        <a href={gameHref(`/marketplace/competitive/decks/${deck.id}`)}>
-                          <Show when={heroSrc} fallback={<Sprite deck={deck} />}>
-                            <CardArt src={heroSrc} alt={deck.name} />
+            <Show when={topDecks().length}>
+              <section>
+                <div class="carousel-head">
+                  <h2>Top decks ({ov().format || 'Standard'})</h2>
+                  <a class="see-all" href={gameHref('/marketplace/competitive/decks')}>All decks</a>
+                </div>
+                <div class="comp-leaders">
+                  <For each={topDecks()}>
+                    {(deck, index) => {
+                      const heroSrc = deck.heroScanUrl || (isPokemonGame() ? scanUrl(deck.set, deck.num) : '');
+                      const feat = deck.featured;
+                      const label = feat?.line
+                        ? `Featured · ${feat.line}`
+                        : (feat?.event ? `Featured · ${feat.place || ''} ${feat.event} — ${feat.player || ''}` : '');
+                      return (
+                        <article class="comp-leader">
+                          <a href={gameHref(`/marketplace/competitive/decks/${deck.id}`)}>
+                            <Show
+                              when={heroSrc}
+                              fallback={(
+                                <div class="comp-leader-fallback">
+                                  <Sprite deck={deck} />
+                                  <span>{deck.short || deck.name}</span>
+                                </div>
+                              )}
+                            >
+                              <CardArt src={heroSrc} alt={deck.name} />
+                            </Show>
+                            <strong>{index() + 1}. {deck.short || deck.name}</strong>
+                            <em>{Number(deck.share || 0).toFixed(2)}%</em>
+                          </a>
+                          <Show when={label}>
+                            <Show
+                              when={feat?.list}
+                              fallback={<span class="comp-feat">{label}</span>}
+                            >
+                              <a class="comp-feat" href={gameHref(`/marketplace/competitive/decklists/${feat.list}`)}>{label}</a>
+                            </Show>
                           </Show>
-                          <strong>{index() + 1}. {deck.short || deck.name}</strong>
-                          <em>{Number(deck.share || 0).toFixed(2)}%</em>
-                        </a>
-                        <Show when={label}>
-                          <Show
-                            when={feat?.list}
-                            fallback={<span class="comp-feat">{label}</span>}
-                          >
-                            <a class="comp-feat" href={gameHref(`/marketplace/competitive/decklists/${feat.list}`)}>{label}</a>
-                          </Show>
-                        </Show>
-                      </article>
-                    );
-                  }}
-                </For>
-              </div>
-            </section>
+                        </article>
+                      );
+                    }}
+                  </For>
+                </div>
+              </section>
+            </Show>
 
             <div class="comp-split">
               <EventPanel
@@ -133,12 +165,14 @@ export default function Competitive() {
               />
             </div>
 
-            <EventPanel
-              title="Japanese City Leagues"
-              more="All city leagues"
-              href="/marketplace/competitive/tournaments?tab=city"
-              events={ov().cityLeagues}
-            />
+            <Show when={(ov().cityLeagues || []).length > 0}>
+              <EventPanel
+                title="Japanese City Leagues"
+                more="All city leagues"
+                href="/marketplace/competitive/tournaments?tab=city"
+                events={ov().cityLeagues}
+              />
+            </Show>
           </>
         )}
       </Show>

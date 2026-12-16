@@ -1,6 +1,7 @@
 import { createEffect, createSignal, For, Show } from 'solid-js';
 import { useParams, useSearchParams } from '@solidjs/router';
 import {
+  cardImageSrc,
   fetchCompetitiveCard,
   fetchCompetitiveCards,
   fetchCompetitiveSets,
@@ -10,7 +11,7 @@ import {
 import CardArt from '../components/CardArt.jsx';
 import CompetitiveNav, { CompLoading, Flag, NotInSnapshot, Pager, Sprite, useAsync } from '../components/CompetitiveNav.jsx';
 import { EmptyDesk } from '../components/Desk.jsx';
-import { gameHref } from '@market/game.js';
+import { game, gameHref } from '@market/game.js';
 
 function CardsList() {
   const [search, setSearch] = useSearchParams();
@@ -20,9 +21,9 @@ function CardsList() {
 
   document.title = 'Competitive cards · Pokoin';
 
-  const setsRes = useAsync(() => true, () => fetchCompetitiveSets());
+  const setsRes = useAsync(() => game().id, () => fetchCompetitiveSets());
   const cardsRes = useAsync(
-    () => ({ set: selectedSet(), q: String(search.q || ''), page: page(), limit: 60 }),
+    () => ({ game: game().id, set: selectedSet(), q: String(search.q || ''), page: page(), limit: 60 }),
     fetchCompetitiveCards,
   );
 
@@ -66,7 +67,7 @@ function CardsList() {
                 <For each={data().items}>
                   {(card) => (
                     <a class="comp-card-tile" href={gameHref(`/marketplace/competitive/cards/${card.id}`)}>
-                      <CardArt src={card.scanUrl || scanUrl(card.set, card.num)} alt={card.name} />
+                      <CardArt src={cardImageSrc(card)} alt={card.name} />
                       <strong>{card.name}</strong>
                       <span class="muted">{card.set} {card.num} · {card.type || card.supertype}</span>
                     </a>
@@ -87,7 +88,7 @@ function CardsList() {
 }
 
 function CardDetail(props) {
-  const res = useAsync(() => props.cardId, fetchCompetitiveCard);
+  const res = useAsync(() => [game().id, props.cardId], ([, id]) => fetchCompetitiveCard(id));
 
   createEffect(() => res.data()?.card?.name, (name) => {
     document.title = `${name || 'Card'} · Pokoin`;
@@ -109,7 +110,7 @@ function CardDetail(props) {
                 <span>{card().name}</span>
               </nav>
               <div class="comp-card-hero">
-                <CardArt src={card().scanUrl || scanUrl(card().set, card().num)} alt={card().name} />
+                <CardArt src={cardImageSrc(card())} alt={card().name} />
                 <div>
                   <h1>{card().name}</h1>
                   <p class="muted">

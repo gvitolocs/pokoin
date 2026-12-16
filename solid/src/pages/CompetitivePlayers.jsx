@@ -10,7 +10,7 @@ import {
 } from '@market/competitive.js';
 import CompetitiveNav, { CompLoading, Flag, NotInSnapshot, Pager, Sprite, useAsync } from '../components/CompetitiveNav.jsx';
 import { DeskPanel } from '../components/Desk.jsx';
-import { gameHref } from '@market/game.js';
+import { game, gameHref } from '@market/game.js';
 
 const RANKS = [
   ['points', 'Points'],
@@ -30,7 +30,7 @@ function PlayersList() {
   document.title = 'Rankings · Pokoin';
 
   const res = useAsync(
-    () => ({ rank: rank(), region: region(), q: String(search.q || ''), page: page(), limit: 50 }),
+    () => ({ game: game().id, rank: rank(), region: region(), q: String(search.q || ''), page: page(), limit: 50 }),
     fetchCompetitivePlayers,
   );
 
@@ -125,7 +125,7 @@ function PlayersList() {
 }
 
 function PlayerDetail(props) {
-  const res = useAsync(() => props.playerId, fetchCompetitivePlayer);
+  const res = useAsync(() => [game().id, props.playerId], ([, id]) => fetchCompetitivePlayer(id));
 
   createEffect(() => res.data()?.player?.name, (name) => {
     document.title = `${name || 'Player'} · Pokoin`;

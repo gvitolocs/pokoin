@@ -2,6 +2,7 @@ import { createEffect, createSignal, For, Show } from 'solid-js';
 import { useParams, useSearchParams } from '@solidjs/router';
 import {
   cardDestinationHref,
+  cardImageSrc,
   fetchCompetitiveDeck,
   fetchCompetitiveDecks,
   placeSuffix,
@@ -10,7 +11,7 @@ import {
 import CardArt from '../components/CardArt.jsx';
 import CompetitiveNav, { CompLoading, Flag, NotInSnapshot, Pager, Sprite, useAsync } from '../components/CompetitiveNav.jsx';
 import { DeskPanel } from '../components/Desk.jsx';
-import { gameHref } from '@market/game.js';
+import { game, gameHref, isPokemonGame } from '@market/game.js';
 
 function DecksList() {
   const [search, setSearch] = useSearchParams();
@@ -22,7 +23,7 @@ function DecksList() {
   document.title = 'Decks · Pokoin';
 
   const res = useAsync(
-    () => ({ format: format(), rank: rank(), q: String(search.q || ''), page: page(), limit: 100 }),
+    () => ({ game: game().id, format: format(), rank: rank(), q: String(search.q || ''), page: page(), limit: 100 }),
     fetchCompetitiveDecks,
   );
 
@@ -116,7 +117,7 @@ function DecksList() {
 }
 
 function DeckDetail(props) {
-  const res = useAsync(() => props.deckId, fetchCompetitiveDeck);
+  const res = useAsync(() => [game().id, props.deckId], ([, id]) => fetchCompetitiveDeck(id));
 
   createEffect(() => res.data()?.deck?.name, (name) => {
     document.title = `${name || 'Deck'} · Pokoin`;
@@ -131,7 +132,7 @@ function DeckDetail(props) {
           const results = () => payload().results || [];
           const players = () => payload().players || [];
           const lists = () => payload().decklists || [];
-          const heroSrc = () => deck().heroScanUrl || scanUrl(deck().set, deck().num);
+          const heroSrc = () => deck().heroScanUrl || (isPokemonGame() ? scanUrl(deck().set, deck().num) : '');
           return (
             <div class="page desk comp-page">
               <CompetitiveNav />
@@ -165,7 +166,7 @@ function DeckDetail(props) {
                     <For each={coreCards()}>
                       {(card) => (
                         <a class="comp-card-tile" href={gameHref(cardDestinationHref(card))}>
-                          <CardArt src={card.scanUrl || scanUrl(card.set, card.num)} alt={card.name} />
+                          <CardArt src={cardImageSrc(card)} alt={card.name} />
                           <strong>{card.name}</strong>
                           <span class="muted">
                             {card.count ? `${card.count}×` : ''}
