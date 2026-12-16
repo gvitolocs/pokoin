@@ -955,7 +955,7 @@ export default function CompetitiveDecklistSell() {
                                           class="deck-sell-match-opt"
                                           onClick={() => pickCatalogMatch(row, cand)}
                                         >
-                                          <CardArt card={cand} size="grid" alt={cand.name} />
+                                          <CardArt src={imageSrc(cand, 'grid') || cand.imageUrl || cand.gridImageUrl} alt={cand.name} />
                                           <span>
                                             <strong>{cand.name}</strong>
                                             <em class="muted">{cand.set} {cand.number}</em>

@@ -7835,7 +7835,7 @@ dialog.zoom:not([open]) {
 .deck-sell-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 1rem;
   background: var(--g4);
@@ -7873,10 +7873,15 @@ dialog.zoom:not([open]) {
   font-size: clamp(1.35rem, 2.2vw, 1.85rem);
 }
 
+.deck-sell-head-main {
+  flex: 1 1 20rem;
+  min-width: 0;
+}
+
 .deck-sell-lede {
   margin: 0;
   font-size: 0.88rem;
-  max-width: 42rem;
+  max-width: 34rem;
 }
 
 .deck-sell-head-stats {
@@ -8298,6 +8303,7 @@ dialog.zoom:not([open]) {
 
 .deck-sell-tbl-card img {
   width: 2rem;
+  height: 2.8rem;
   aspect-ratio: 63 / 88;
   border-radius: 4px;
   object-fit: cover;
@@ -8379,6 +8385,7 @@ dialog.zoom:not([open]) {
 
 .deck-sell-match-opt img {
   width: 2.2rem;
+  height: 3.08rem;
   aspect-ratio: 63 / 88;
   border-radius: 4px;
   object-fit: cover;
