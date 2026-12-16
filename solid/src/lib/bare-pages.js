@@ -14,6 +14,8 @@ const BARE = new Set([
   '/poko',
   '/poko/archive',
   '/extension/auth-bridge',
+  '/maintenance',
+  '/offline',
 ]);
 
 export function isBarePath(pathname) {
