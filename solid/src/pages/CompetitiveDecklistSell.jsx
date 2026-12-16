@@ -43,6 +43,7 @@ import {
 import { formatSellerPrice } from '@market/seller-currency.js';
 import { recordSellerJob } from '@market/seller-power-tools.js';
 import CardArt from '../components/CardArt.jsx';
+import ThumbZoom from '../components/ThumbZoom.jsx';
 import { CompLoading, Flag, NotInSnapshot, PlaceBadge, useAsync } from '../components/CompetitiveNav.jsx';
 import {
   SELL_CONDITIONS,
@@ -1110,9 +1111,11 @@ export default function CompetitiveDecklistSell() {
                               </td>
                               <td class="col-card">
                                 <div class="deck-sell-tbl-card">
-                                  <span class="deck-sell-tbl-thumb">
-                                    <CardArt src={cardImageSrc(row)} alt={row.name} />
-                                  </span>
+                                  <ThumbZoom src={cardImageSrc(row)} full alt={row.name || ''} maxHeight={460}>
+                                    <span class="deck-sell-tbl-thumb">
+                                      <CardArt src={cardImageSrc(row)} alt={row.name} />
+                                    </span>
+                                  </ThumbZoom>
                                   <div class="deck-sell-tbl-ident">
                                     <strong title={row.name}>{row.name}</strong>
                                     <SellExpansionPick
@@ -1252,9 +1255,11 @@ export default function CompetitiveDecklistSell() {
                         <div class="deck-sell-unmatched-item">
                           <div class="deck-sell-unmatched-row">
                             <div class="deck-sell-tbl-card">
-                              <span class="deck-sell-tbl-thumb">
-                                <CardArt src={cardImageSrc(row)} alt={row.name} />
-                              </span>
+                              <ThumbZoom src={cardImageSrc(row)} full alt={row.name || ''} maxHeight={460}>
+                                <span class="deck-sell-tbl-thumb">
+                                  <CardArt src={cardImageSrc(row)} alt={row.name} />
+                                </span>
+                              </ThumbZoom>
                               <div>
                                 <strong>{row.qty}× {row.name}</strong>
                                 <span class="muted">{[row.set, row.num].filter(Boolean).join(' ')}</span>
