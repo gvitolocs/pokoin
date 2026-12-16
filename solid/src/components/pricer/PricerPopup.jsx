@@ -1,10 +1,11 @@
 import { createMemo, createSignal, createUniqueId, For, Match, onCleanup, onSettled, Show, Switch } from 'solid-js';
-import { EUR_CONTEXT, localizeStrategyName, normalizeStrategy } from '@market/pricer.js';
+import { EUR_CONTEXT, localizeStrategyName, normalizeStrategy, strategyColorHex, withStrategyVisual } from '@market/pricer.js';
 import { Alert } from '../Desk.jsx';
 import NewGroupForm from './NewGroupForm.jsx';
 import StrategyEditor, { createStrategyEditor } from './StrategyEditor.jsx';
 import {
   ActionIcon,
+  StrategyIcon,
   BackIcon,
   BatchIcon,
   CalendarIcon,
@@ -38,7 +39,12 @@ function StrategyTile(props) {
       onClick={() => props.onPick()}
     >
       <span class="pricer-tile-head">
-        <span class={`pricer-tile-icon is-${tile().icon}`}><ActionIcon action={tile().icon} size={18} /></span>
+        <span
+          class={`pricer-tile-icon is-${tile().icon} has-custom-color`}
+          style={{ '--strat-color': strategyColorHex(withStrategyVisual(props.strategy).color, tile().icon) }}
+        >
+          <StrategyIcon icon={withStrategyVisual(props.strategy).icon} action={tile().icon} size={18} />
+        </span>
         <span class="pricer-source">{tile().source}{basisText()}</span>
       </span>
       <strong class="pricer-tile-name">{localizeStrategyName(props.strategy.name, props.ctx)}</strong>

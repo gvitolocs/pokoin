@@ -134,3 +134,67 @@ export function ActionIcon(props) {
     </Switch>
   );
 }
+
+export function BoltIcon(props) {
+  return (
+    <Icon {...props}>
+      <path d="M13 2.5 5 13h6l-1 8.5L19 11h-6l0-8.5Z" />
+    </Icon>
+  );
+}
+
+export function TrendIcon(props) {
+  return (
+    <Icon {...props}>
+      <path d="M3.5 16.5 9 11l4 3.5 7.5-8" />
+      <path d="M15.5 6.5h5v5" />
+    </Icon>
+  );
+}
+
+export function ShieldIcon(props) {
+  return (
+    <Icon {...props}>
+      <path d="M12 3.5 5 6.5v5.2c0 4.5 3 7.6 7 8.8 4-1.2 7-4.3 7-8.8V6.5l-7-3Z" />
+    </Icon>
+  );
+}
+
+export function CrownIcon(props) {
+  return (
+    <Icon {...props}>
+      <path d="M3.5 17.5h17l-1.3-9-4.2 3.5L12 6l-3 6-4.2-3.5-1.3 9Z" />
+    </Icon>
+  );
+}
+
+export function FlameIcon(props) {
+  return (
+    <Icon {...props}>
+      <path d="M12 3.5c2.2 2.8 5.5 5 5.5 9.2a5.5 5.5 0 0 1-11 0c0-2.1 1-3.8 2.2-5.1.2 1.5 1 2.4 2.1 2.6-.4-2.4.1-4.8 1.2-6.7Z" />
+    </Icon>
+  );
+}
+
+export function SparkleIcon(props) {
+  return (
+    <Icon {...props}>
+      <path d="M12 3.5 14.1 9.9 20.5 12l-6.4 2.1L12 20.5l-2.1-6.4L3.5 12l6.4-2.1L12 3.5Z" />
+    </Icon>
+  );
+}
+
+/** Custom strategy icon (falls back to ActionIcon when icon is empty/'auto'). */
+export function StrategyIcon(props) {
+  return (
+    <Switch fallback={<ActionIcon action={props.action} size={props.size} class={props.class} />}>
+      <Match when={props.icon === 'bolt'}><BoltIcon size={props.size} class={props.class} /></Match>
+      <Match when={props.icon === 'tag'}><TagIcon size={props.size} class={props.class} /></Match>
+      <Match when={props.icon === 'trend'}><TrendIcon size={props.size} class={props.class} /></Match>
+      <Match when={props.icon === 'shield'}><ShieldIcon size={props.size} class={props.class} /></Match>
+      <Match when={props.icon === 'crown'}><CrownIcon size={props.size} class={props.class} /></Match>
+      <Match when={props.icon === 'flame'}><FlameIcon size={props.size} class={props.class} /></Match>
+      <Match when={props.icon === 'sparkle'}><SparkleIcon size={props.size} class={props.class} /></Match>
+    </Switch>
+  );
+}
