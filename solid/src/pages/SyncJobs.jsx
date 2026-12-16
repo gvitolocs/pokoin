@@ -214,7 +214,7 @@ function SyncJobsDesk(props) {
         <div class={['pt-stat', ptStatus()?.connected ? 'is-ok' : '']}>
           <strong>{ptStatus()?.connected ? 'Connected' : 'Standby'}</strong>
           <span>Power Tools Sync</span>
-          <small><a href="/sync/review" style={{ color: 'var(--yellow)' }}>Open mismatch review →</a></small>
+          <small><a href="/inventory/sync-review" style={{ color: 'var(--yellow)' }}>Open mismatch review →</a></small>
         </div>
         <div class="pt-stat is-gold">
           <strong>{autoGroups().length}</strong>
