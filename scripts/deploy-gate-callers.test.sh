@@ -51,6 +51,7 @@ for f in publish-web.sh deploy-web.sh deploy-pokoin-rust.sh build-pokoin-rust-re
 done
 mkdir -p "$t/clone/scripts/lib"
 cp "$here/lib/load-cf-env.sh" "$t/clone/scripts/lib/load-cf-env.sh"
+cp "$here/lib/require-api-synced.sh" "$t/clone/scripts/lib/require-api-synced.sh"
 # stubs for what the scripts run next
 cat > "$t/clone/scripts/build-web.sh" << 'STUB'
 #!/usr/bin/env bash
@@ -121,6 +122,8 @@ export POKOIN_CI_LOG="$t/ci.log" POKOIN_CI_POLL_S=0.2 POKOIN_CI_WAIT_S=2 POKOIN_
 export POKOIN_WEB_PUBLISH_LOCK="$t/publish.lock" POKOIN_WEB_DEPLOY_LOCK="$t/deploy.lock"
 export POKOIN_WEB_VERSIONS_LOG="$t/versions.tsv"
 export POKOIN_DEPLOY_DIR="$t/deploy" POKOIN_MIN_FREE_GB=0
+printf '{"ok":true,"release":"%s"}\n' "$SHA" > "$t/health.json"
+export POKOIN_API_HEALTH_URL="file://$t/health.json"
 export WRANGLER="$t/wrangler"
 unset POKOIN_CI_OVERRIDE LANE_WORKER POKOIN_OPS_RECORD_CMD || true
 
