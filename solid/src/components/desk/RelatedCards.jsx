@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createStore, For, reconcile, Show, untrack } from 'solid-js';
 import { overlayCatalogTilePrices } from '@market/api.js';
+import { isSingleKind } from '@market/identity.js';
 import CardSelectGrid from '../CardSelectGrid.jsx';
 import CardTile from '../CardTile.jsx';
 import { gameHref } from '@market/game.js';
@@ -50,12 +51,21 @@ export default function RelatedCards(props) {
     </For>
   );
 
+  const isProduct = () => Boolean(props.card?.id) && !isSingleKind(props.card);
+
   return (
     <Show when={tiles.list.length}>
       <section class="panel related-panel">
         <header class="panel-head">
-          <h2>Related cards</h2>
-          <Show when={props.speciesHref && props.speciesName}>
+          <h2>{isProduct() ? 'Related products' : 'Related cards'}</h2>
+          <Show
+            when={props.speciesHref && props.speciesName}
+            fallback={(
+              <Show when={isProduct() && props.setHref && props.setName}>
+                <a href={gameHref(props.setHref)}>All {props.setName}</a>
+              </Show>
+            )}
+          >
             <a href={gameHref(props.speciesHref)}>All {props.speciesName}</a>
           </Show>
         </header>
