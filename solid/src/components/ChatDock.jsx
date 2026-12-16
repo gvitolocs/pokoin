@@ -16,6 +16,7 @@ import {
   noteListingDrag,
   openChatList,
   openThread,
+  pinChatDock,
   removeChatTag,
   setChatTagQty,
   subscribeChatDock,
@@ -33,6 +34,7 @@ import {
   POKO_PEER,
   subscribeActiveDeskCard,
 } from '@market/poko-chat.js';
+import { APP } from '@market/punchouts.js';
 import { warmSellerFromChat } from '@market/seller-seed.js';
 import { acceptTrayDrop, messagesTrayId } from '@market/tray-drag.js';
 import { MAX_CHAT_PHOTOS, imageFilesFromClipboard, photoFileToJpeg } from '@market/user-photos.js';
@@ -120,10 +122,14 @@ function ConversationList(props) {
     <Show
       when={signedIn()}
       fallback={(
-        <p class="chat-dock-hint">
-          <AppLink to={signInHref()}>Sign in</AppLink>
-          {' '}to see your conversations.
-        </p>
+        <div class="chat-dock-empty">
+          <span class="chat-dock-empty-orb" aria-hidden="true">
+            <img src={mascotUrl} alt="" />
+          </span>
+          <strong>Collector messages &amp; Poko AI</strong>
+          <p>Chat with sellers, drag cards into threads, or ask Poko for instant card help.</p>
+          <AppLink class="chat-dock-cta" to={signInHref()}>Sign in to chat</AppLink>
+        </div>
       )}
     >
       <div class="chat-dock-list" role="list">
@@ -140,7 +146,7 @@ function ConversationList(props) {
                 <img src={mascotUrl} alt="" />
               </span>
               <span class="chat-dock-row-copy">
-                <strong>{POKO_DISPLAY}</strong>
+                <strong class="chat-dock-row-title">{POKO_DISPLAY} <span class="chat-dock-ai-pill">AI</span></strong>
                 <em>Ask about cards — drop one to attach</em>
               </span>
             </button>
@@ -196,7 +202,77 @@ export default function ChatDock() {
   // This Poko conversation's page-chip state: × turned it off, or these card ids were sent.
   const [chipOff, setChipOff] = createSignal(false);
   const [chipUsed, setChipUsed] = createSignal([]);
+  const [renderBody, setRenderBody] = createSignal(dock().open);
+  const [panelOpen, setPanelOpen] = createSignal(false);
   let textNow = '';
+  let openHoverTimer = null;
+  let closeHoverTimer = null;
+  let hideBodyTimer = null;
+  let suppressHoverUntil = 0;
+
+  const clearHoverTimers = () => {
+    if (openHoverTimer) { clearTimeout(openHoverTimer); openHoverTimer = null; }
+    if (closeHoverTimer) { clearTimeout(closeHoverTimer); closeHoverTimer = null; }
+  };
+
+  function closeNow() {
+    clearHoverTimers();
+    suppressHoverUntil = Date.now() + 450;
+    closeChatDock(textNow);
+  }
+
+  function onFabEnter(event) {
+    if (event.pointerType !== 'mouse' || dock().open || Date.now() < suppressHoverUntil) return;
+    clearHoverTimers();
+    openHoverTimer = setTimeout(() => {
+      openHoverTimer = null;
+      openChatList(undefined, { hover: true });
+    }, 90);
+  }
+
+  function onFabLeave() {
+    if (openHoverTimer) {
+      clearTimeout(openHoverTimer);
+      openHoverTimer = null;
+    }
+  }
+
+  function onDockEnter(event) {
+    if (event.pointerType !== 'mouse') return;
+    if (closeHoverTimer) {
+      clearTimeout(closeHoverTimer);
+      closeHoverTimer = null;
+    }
+  }
+
+  function onDockLeave(event) {
+    if (event.pointerType !== 'mouse') return;
+    if (!dock().open || !dock().hoverOpened) return;
+    clearHoverTimers();
+    closeHoverTimer = setTimeout(() => {
+      closeHoverTimer = null;
+      if (dock().open && dock().hoverOpened) closeChatDock(textNow);
+    }, 340);
+  }
+
+  // Smooth glide-in on open (including first lazy mount) & keep DOM alive for glide-out.
+  createEffect(
+    () => dock().open,
+    (open) => {
+      if (hideBodyTimer) { clearTimeout(hideBodyTimer); hideBodyTimer = null; }
+      if (open) {
+        setRenderBody(true);
+        const raf = requestAnimationFrame(() => setPanelOpen(true));
+        return () => cancelAnimationFrame(raf);
+      }
+      setPanelOpen(false);
+      hideBodyTimer = setTimeout(() => {
+        hideBodyTimer = null;
+        setRenderBody(false);
+      }, 260);
+      return undefined;
+    },
+  );
   const poko = () => isPokoPeer(dock().peer);
   const threadOpen = () => dock().open && dock().view === 'thread';
   const thread = createChatThread({
@@ -315,6 +391,8 @@ export default function ChatDock() {
     window.addEventListener('dragover', onDragOver);
     window.addEventListener('dragend', onDragEnd);
     return () => {
+      clearHoverTimers();
+      if (hideBodyTimer) { clearTimeout(hideBodyTimer); hideBodyTimer = null; }
       window.removeEventListener(MESSAGES_UNREAD_EVENT, onUnread);
       window.removeEventListener('dragstart', onDragStart);
       window.removeEventListener('dragover', onDragOver);
@@ -388,34 +466,58 @@ export default function ChatDock() {
   }
 
   return (
-    <Show
-      when={dock().open}
-      fallback={(
-        <button
-          type="button"
-          class="chat-fab"
-          aria-label={unread() > 0 ? `Open messages, ${unread()} unread` : 'Open messages'}
-          onClick={() => openChatList()}
-        >
-          <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
-            <path
-              fill="currentColor"
-              d="M12 3C6.48 3 2 6.92 2 11.75c0 2.68 1.35 5.08 3.48 6.74V21l3.2-1.76c1.05.3 2.17.46 3.32.46 5.52 0 10-3.92 10-8.75S17.52 3 12 3zm-1.1 10.5H7.8v-1.5h3.1v1.5zm5.3 0h-3.1v-1.5h3.1v1.5zm0-3.25H7.8V8.75h8.4v1.5z"
-            />
-          </svg>
-          <Show when={unread() > 0}>
-            <span class="chat-fab-badge" aria-hidden="true">{unread() > 9 ? '9+' : unread()}</span>
-          </Show>
-        </button>
-      )}
-    >
+    <div class="chat-dock-shell">
+      <button
+        type="button"
+        class={['chat-fab', { 'is-hidden': dock().open }]}
+        aria-label={unread() > 0 ? `Open messages, ${unread()} unread` : 'Open messages'}
+        aria-expanded={dock().open}
+        tabIndex={dock().open ? -1 : 0}
+        onPointerEnter={onFabEnter}
+        onPointerLeave={onFabLeave}
+        onClick={() => {
+          clearHoverTimers();
+          suppressHoverUntil = 0;
+          openChatList();
+        }}
+      >
+        <svg class="chat-fab-ico" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
+          <path
+            fill="currentColor"
+            d="M12 3C6.75 3 2.5 6.8 2.5 11.5c0 2.48 1.18 4.72 3.08 6.27-.14 1.12-.58 2.26-1.26 3.1a.45.45 0 0 0 .42.72c1.82-.2 3.44-.83 4.68-1.63.82.19 1.68.29 2.58.29 5.25 0 9.5-3.8 9.5-8.5S17.25 3 12 3Z"
+          />
+          <circle cx="8.5" cy="11.5" r="1.25" fill="#14121d" />
+          <circle cx="12" cy="11.5" r="1.25" fill="#14121d" />
+          <circle cx="15.5" cy="11.5" r="1.25" fill="#14121d" />
+        </svg>
+        <Show when={unread() > 0}>
+          <span class="chat-fab-badge" aria-hidden="true">{unread() > 9 ? '9+' : unread()}</span>
+        </Show>
+      </button>
+
       <section
-        class={['chat-dock', { 'is-over': over() }]}
+        class={['chat-dock', { 'is-open': panelOpen(), 'is-over': over() }]}
         aria-label={dock().view === 'list' ? 'Messages' : `Chat with ${label()}`}
+        aria-hidden={!dock().open}
+        inert={!dock().open ? '' : undefined}
+        onPointerEnter={onDockEnter}
+        onPointerLeave={onDockLeave}
+        onPointerDown={(event) => {
+          if (event.target.closest('[data-chat-close]')) return;
+          pinChatDock();
+        }}
+        onFocusIn={() => pinChatDock()}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && dock().open) {
+            event.stopPropagation();
+            closeNow();
+          }
+        }}
         onDragOver={(event) => {
           if (!carriesListing(event)) return;
           event.preventDefault();
           event.stopPropagation();
+          pinChatDock();
           if (dock().view === 'thread') setOver(true);
         }}
         onDragLeave={(event) => {
@@ -428,6 +530,7 @@ export default function ChatDock() {
           event.stopPropagation();
           setOver(false);
           markChatDrop();
+          pinChatDock();
           if (dock().view !== 'thread') return;
           const reference = readListingDrag(event);
           if (reference) {
@@ -436,173 +539,209 @@ export default function ChatDock() {
           }
         }}
       >
-        <header class="chat-dock-head">
-          <Show when={dock().view === 'thread'} fallback={<span />}>
-            <button type="button" aria-label="Conversations" onClick={() => openChatList(text())}>‹</button>
-          </Show>
-          <strong class={['chat-dock-person', { 'is-poko': poko() }]}>
+        <Show when={renderBody()}>
+          <header class="chat-dock-head">
             <Show
-              when={poko()}
+              when={dock().view === 'thread'}
               fallback={(
-                <Show when={dock().view === 'thread' && handle()} fallback={dock().view === 'thread' ? label() : 'Messages'}>
-                  <AppLink to={`/marketplace/${searchLang()}/users/${encodeURIComponent(handle())}`}>
-                    <Avatar src={personPhoto()} seed={dock().peer} name={label()} size={30} />
-                    {label()}
-                  </AppLink>
-                </Show>
+                <AppLink class="chat-dock-icon-btn" to={APP.messages} aria-label="Open full messages" title="Open full messages" onClick={() => closeNow()}>
+                  <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
+                    <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M11.5 3.5h5v5M16.5 3.5l-6.5 6.5M8.5 5H5.2A1.7 1.7 0 0 0 3.5 6.7v8.1A1.7 1.7 0 0 0 5.2 16.5h8.1a1.7 1.7 0 0 0 1.7-1.7v-3.3" />
+                  </svg>
+                </AppLink>
               )}
             >
-              <span class="chat-dock-avatar is-poko poko-avatar" aria-hidden="true">
-                <img src={mascotUrl} alt="" />
-              </span>
-              {POKO_DISPLAY}
+              <button type="button" class="chat-dock-icon-btn" aria-label="Conversations" onClick={() => openChatList(text())}>
+                <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+                  <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12.5 4.5 7 10l5.5 5.5" />
+                </svg>
+              </button>
             </Show>
-          </strong>
-          <button type="button" aria-label="Close chat" onClick={() => closeChatDock(text())}>×</button>
-        </header>
-        <Show
-          when={dock().view !== 'list'}
-          fallback={(
-            <ConversationList
-              onPoko={() => openThread(POKO_PEER, POKO_DISPLAY, text())}
-              onOpen={(row) => openThread(row.peerUid, row.peerUsername, text(), {
-                displayName: row.peerDisplayName,
-                photoUrl: row.peerPhotoUrl,
-              })}
-            />
-          )}
-        >
-          <div
-            class="chat-dock-log"
-            ref={(el) => {
-              // One log element; whichever thread is active pins and pages it.
-              thread.setLog(el);
-              pokoThread.setLog(el);
-            }}
-            onScroll={(event) => (poko() ? pokoThread.onScroll(event) : thread.onScroll(event))}
-          >
-            <For each={events()} keyed={(event) => event.id}>
-              {(event) => (
-                <div
-                  class={[
-                    'chat-bubble',
-                    { mine: event().mine, 'is-unavailable': event().source === 'unavailable' || event().source === 'send_failed' },
-                  ]}
-                >
-                  <Show when={event().text}><ChatText text={event().text} /></Show>
-                  <Show when={event().source === 'unavailable'}><p class="chat-dock-hint">Could not reply — try again.</p></Show>
-                  <Show when={event().source === 'send_failed'}><p class="chat-dock-hint">Not delivered — try again.</p></Show>
-                  <ChatPhotos urls={event().images || []} />
-                  <Show when={(event().listings || event().cards || []).length}>
-                    <span class="chat-tags">
-                      <For each={event().listings || event().cards || []}>
-                        {(row) => <ChatListingTag row={row} peer={peerRef()} me={me()} defaultGame={poko() ? 'pokemon' : ''} />}
-                      </For>
-                    </span>
-                  </Show>
-                  <Show when={!event().text && !(event().listings || event().cards || []).length && !(event().images || []).length}>
-                    <p>…</p>
-                  </Show>
-                </div>
-              )}
-            </For>
-            <Show when={poko() && pokoThread.busy()}><p class="chat-dock-hint">…</p></Show>
-          </div>
-          <Show when={threadError()}><p class="chat-dock-error" role="alert">{threadError()}</p></Show>
-          <Show
-            when={signedIn() && dock().peer}
-            fallback={(
-              <p class="chat-dock-hint">
-                <AppLink to={signInHref()}>Sign in</AppLink>
-                {' '}to message {poko() ? 'Poko' : 'this seller'}.
-              </p>
-            )}
-          >
-            <form class="chat-dock-compose" onSubmit={send}>
+            <strong class={['chat-dock-person', { 'is-poko': poko() }]}>
               <Show
-                when={dock().tags.length}
+                when={poko()}
                 fallback={(
-                  <Show when={showDropHint()}>
-                    <p class="chat-dock-hint chat-dock-hint-row">
-                      <span>Drop a card here to attach it.</span>
-                      <button
-                        type="button"
-                        class="chat-hint-x"
-                        aria-label="Hide hint"
-                        onClick={() => {
-                          dismissChatDropHint();
-                          setShowDropHint(false);
-                        }}
-                      >×</button>
-                    </p>
+                  <Show
+                    when={dock().view === 'thread' && handle()}
+                    fallback={dock().view === 'thread' ? label() : <span class="chat-dock-title"><span class="chat-dock-live-dot" aria-hidden="true" />Messages</span>}
+                  >
+                    <AppLink to={`/marketplace/${searchLang()}/users/${encodeURIComponent(handle())}`}>
+                      <Avatar src={personPhoto()} seed={dock().peer} name={label()} size={28} />
+                      <span>{label()}</span>
+                    </AppLink>
                   </Show>
                 )}
               >
-                <div class="chat-dock-tags">
-                  <For each={dock().tags} keyed={(row) => tagKey(row)}>
-                    {(row) => (
-                      <ChatListingTag
-                        row={row()}
-                        trayId={messagesTrayId(dock().peer || POKO_PEER)}
-                        onRemove={removeTag}
-                        onQty={setChatTagQty}
-                        peer={peerRef()}
-                        me={me()}
-                        defaultGame={poko() ? 'pokemon' : ''}
-                      />
-                    )}
-                  </For>
+                <span class="chat-dock-avatar is-poko poko-avatar" aria-hidden="true">
+                  <img src={mascotUrl} alt="" />
+                </span>
+                <span>{POKO_DISPLAY}</span>
+                <span class="chat-dock-ai-pill">AI</span>
+              </Show>
+            </strong>
+            <button type="button" class="chat-dock-icon-btn" data-chat-close="1" aria-label="Close chat" onClick={closeNow}>
+              <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
+                <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M5 5l10 10M15 5 5 15" />
+              </svg>
+            </button>
+          </header>
+          <Show
+            when={dock().view !== 'list'}
+            fallback={(
+              <ConversationList
+                onPoko={() => openThread(POKO_PEER, POKO_DISPLAY, text())}
+                onOpen={(row) => openThread(row.peerUid, row.peerUsername, text(), {
+                  displayName: row.peerDisplayName,
+                  photoUrl: row.peerPhotoUrl,
+                })}
+              />
+            )}
+          >
+            <div
+              class="chat-dock-log"
+              ref={(el) => {
+                // One log element; whichever thread is active pins and pages it.
+                thread.setLog(el);
+                pokoThread.setLog(el);
+              }}
+              onScroll={(event) => (poko() ? pokoThread.onScroll(event) : thread.onScroll(event))}
+            >
+              <For each={events()} keyed={(event) => event.id}>
+                {(event) => (
+                  <div
+                    class={[
+                      'chat-bubble',
+                      { mine: event().mine, 'is-unavailable': event().source === 'unavailable' || event().source === 'send_failed' },
+                    ]}
+                  >
+                    <Show when={event().text}><ChatText text={event().text} /></Show>
+                    <Show when={event().source === 'unavailable'}><p class="chat-dock-hint">Could not reply — try again.</p></Show>
+                    <Show when={event().source === 'send_failed'}><p class="chat-dock-hint">Not delivered — try again.</p></Show>
+                    <ChatPhotos urls={event().images || []} />
+                    <Show when={(event().listings || event().cards || []).length}>
+                      <span class="chat-tags">
+                        <For each={event().listings || event().cards || []}>
+                          {(row) => <ChatListingTag row={row} peer={peerRef()} me={me()} defaultGame={poko() ? 'pokemon' : ''} />}
+                        </For>
+                      </span>
+                    </Show>
+                    <Show when={!event().text && !(event().listings || event().cards || []).length && !(event().images || []).length}>
+                      <p>…</p>
+                    </Show>
+                  </div>
+                )}
+              </For>
+              <Show when={poko() && pokoThread.busy()}>
+                <div class="chat-typing" aria-label="Poko is typing">
+                  <span /><span /><span />
                 </div>
               </Show>
-              <Show when={photos().length}>
-                <div class="chat-photo-draft">
-                  <ChatPhotos urls={photos()} />
-                  <button type="button" onClick={() => setPhotos([])}>Clear photos</button>
+            </div>
+            <Show when={threadError()}><p class="chat-dock-error" role="alert">{threadError()}</p></Show>
+            <Show
+              when={signedIn() && dock().peer}
+              fallback={(
+                <div class="chat-dock-signin-bar">
+                  <span>Sign in to message {poko() ? 'Poko' : 'this seller'}.</span>
+                  <AppLink class="chat-dock-cta-sm" to={signInHref()}>Sign in</AppLink>
                 </div>
-              </Show>
-              <div class="chat-dock-field">
-                <label class="chat-photo-add" aria-label="Add photos">
-                  +
-                  <input
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    hidden
-                    onChange={(event) => {
-                      const files = [...(event.target.files || [])];
-                      event.target.value = '';
+              )}
+            >
+              <form class="chat-dock-compose" onSubmit={send}>
+                <Show
+                  when={dock().tags.length}
+                  fallback={(
+                    <Show when={showDropHint()}>
+                      <p class="chat-dock-hint chat-dock-hint-row">
+                        <span>Drop a card here to attach it.</span>
+                        <button
+                          type="button"
+                          class="chat-hint-x"
+                          aria-label="Hide hint"
+                          onClick={() => {
+                            dismissChatDropHint();
+                            setShowDropHint(false);
+                          }}
+                        >×</button>
+                      </p>
+                    </Show>
+                  )}
+                >
+                  <div class="chat-dock-tags">
+                    <For each={dock().tags} keyed={(row) => tagKey(row)}>
+                      {(row) => (
+                        <ChatListingTag
+                          row={row()}
+                          trayId={messagesTrayId(dock().peer || POKO_PEER)}
+                          onRemove={removeTag}
+                          onQty={setChatTagQty}
+                          peer={peerRef()}
+                          me={me()}
+                          defaultGame={poko() ? 'pokemon' : ''}
+                        />
+                      )}
+                    </For>
+                  </div>
+                </Show>
+                <Show when={photos().length}>
+                  <div class="chat-photo-draft">
+                    <ChatPhotos urls={photos()} />
+                    <button type="button" onClick={() => setPhotos([])}>Clear photos</button>
+                  </div>
+                </Show>
+                <div class="chat-dock-field">
+                  <label class="chat-photo-add" aria-label="Add photos" title="Add photos">
+                    <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true">
+                      <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M10 4.5v11M4.5 10h11" />
+                    </svg>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      hidden
+                      onChange={(event) => {
+                        const files = [...(event.target.files || [])];
+                        event.target.value = '';
+                        addPhotoFiles(files);
+                      }}
+                      disabled={busy() || photos().length >= MAX_CHAT_PHOTOS}
+                    />
+                  </label>
+                  <label class="sr-only" for="chat-dock-input">Message</label>
+                  <textarea
+                    id="chat-dock-input"
+                    rows="1"
+                    maxlength={1000}
+                    value={text()}
+                    placeholder={poko() ? 'Ask Poko anything…' : (handle() ? `Message @${handle()}…` : 'Write a message…')}
+                    onInput={(event) => {
+                      pinChatDock();
+                      updateText(event.target.value);
+                    }}
+                    onPaste={(event) => {
+                      const files = imageFilesFromClipboard(event.clipboardData);
+                      if (!files.length) return;
+                      event.preventDefault();
                       addPhotoFiles(files);
                     }}
-                    disabled={busy() || photos().length >= MAX_CHAT_PHOTOS}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && !event.shiftKey) {
+                        event.preventDefault();
+                        send(event);
+                      }
+                    }}
                   />
-                </label>
-                <label class="sr-only" for="chat-dock-input">Message</label>
-                <textarea
-                  id="chat-dock-input"
-                  rows="2"
-                  maxlength={1000}
-                  value={text()}
-                  placeholder={poko() ? 'Message Poko' : (handle() ? `Message @${handle()}` : 'Message')}
-                  onInput={(event) => updateText(event.target.value)}
-                  onPaste={(event) => {
-                    const files = imageFilesFromClipboard(event.clipboardData);
-                    if (!files.length) return;
-                    event.preventDefault();
-                    addPhotoFiles(files);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' && !event.shiftKey) {
-                      event.preventDefault();
-                      send(event);
-                    }
-                  }}
-                />
-                <button type="submit" disabled={sending() || (!text().trim() && !dock().tags.length && !photos().length)} aria-label="Send">↑</button>
-              </div>
-            </form>
+                  <button type="submit" class="chat-send-btn" disabled={sending() || (!text().trim() && !dock().tags.length && !photos().length)} aria-label="Send">
+                    <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true">
+                      <path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M10 15.5v-11M5.5 9 10 4.5 14.5 9" />
+                    </svg>
+                  </button>
+                </div>
+              </form>
+            </Show>
           </Show>
         </Show>
       </section>
-    </Show>
+    </div>
   );
 }
