@@ -143,6 +143,7 @@ import CheapestListings from '../components/deal/CheapestListings.jsx';
 import ReverseSparkles from '../components/desk/ReverseSparkles.jsx';
 import { REVERSE_SCAN_LABEL, reverseScanUrl } from '@market/reverse-scans.js';
 import OfferBar from '../components/desk/OfferBar.jsx';
+import VersionPick from '../components/desk/VersionPick.jsx';
 import QuickSellDialog from '../components/buysell/QuickSellDialog.jsx';
 import ListingForm from '../components/desk/ListingForm.jsx';
 import NativeSales from '../components/desk/NativeSales.jsx';
@@ -1464,9 +1465,7 @@ function CardDesk(props) {
     track(Action.watchlist, row, { type: on ? 'watchlist_add' : 'watchlist_remove' });
   }
 
-  function goVersion(event) {
-    const value = event.currentTarget.value;
-    const row = versionRows().find((item) => String(item.id) === value);
+  function goVersion(row) {
     if (!row || String(row.id) === String(card().id)) return;
     track(Action.clickVersion, row);
     handOffCard(row);
@@ -1704,21 +1703,13 @@ function CardDesk(props) {
                     </Show>
                     <Switch fallback={<span />}>
                       <Match when={versionRows().length > 1}>
-                        <select
-                          class="collector-badge version-badge"
+                        <VersionPick
+                          rows={versionRows()}
                           value={String(card().id)}
-                          onChange={goVersion}
-                          aria-label="Version"
-                        >
-                          {/* Keyed by card id: a revalidated list of equal rows keeps its options. */}
-                          <For each={versionRows()} keyed={(row) => String(row.id)}>
-                            {(row) => (
-                              <option value={String(row().id)} selected={String(row().id) === String(card().id)}>
-                                {versionOptionLabel(row())}
-                              </option>
-                            )}
-                          </For>
-                        </select>
+                          fallbackLabel={versionLabel()}
+                          onWarm={warm}
+                          onPick={goVersion}
+                        />
                       </Match>
                       <Match when={versionLabel()}>
                         <span class="collector-badge">{versionLabel()}</span>
