@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
+import { createMemo, createSignal, For, onSettled, Show } from 'solid-js';
 import { EUR_CONTEXT, localizeStrategyName, normalizeStrategy } from '@market/pricer.js';
 import { formatSellerPrice } from '@market/seller-currency.js';
 import StrategyEditor, { createStrategyEditor } from '../pricer/StrategyEditor.jsx';
@@ -324,17 +324,7 @@ export function SellPricingPick(props) {
  * Modal for Creating, Inspecting, or Revising a pricing strategy directly from
  * the Sell Desk — uses Pokoin's real <StrategyEditor /> component.
  */
-export function SellStrategyModal(props) {
-  createEffect(() => {
-    const onKey = (e) => {
-      if (e.key === 'Escape') props.onClose?.();
-    };
-    window.addEventListener('keydown', onKey);
-    onCleanup(() => window.removeEventListener('keydown', onKey));
-  });
-
-  const isEditorMode = () => props.mode === 'create' || props.mode === 'edit';
-
+function SellStrategyEditorBody(props) {
   const editor = createStrategyEditor({
     strategy: props.strategy || null,
     ctx: () => props.ctx || EUR_CONTEXT,
@@ -345,6 +335,19 @@ export function SellStrategyModal(props) {
     },
     onBack: () => props.onClose?.(),
   });
+  return <StrategyEditor editor={editor} heading={false} />;
+}
+
+export function SellStrategyModal(props) {
+  onSettled(() => {
+    const onKey = (e) => {
+      if (e.key === 'Escape') props.onClose?.();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  const isEditorMode = () => props.mode === 'create' || props.mode === 'edit';
 
   const preset = () => props.preset || QUICK_PRICE_PRESETS[0];
   const sampleRows = () => (props.sampleRows || []).slice(0, 4);
@@ -468,7 +471,14 @@ export function SellStrategyModal(props) {
               </div>
             )}
           >
-            <StrategyEditor editor={editor} heading={false} />
+            <SellStrategyEditorBody
+              strategy={props.strategy}
+              ctx={props.ctx}
+              strategies={props.strategies}
+              onSaveStrategy={props.onSaveStrategy}
+              onSavedStrategy={props.onSavedStrategy}
+              onClose={props.onClose}
+            />
           </Show>
         </div>
       </div>
