@@ -92,6 +92,8 @@ pub async fn rows_for_expansions(
       )
       select
         representative_cards.expansion_name as name,
+        coalesce(max(expansions.expansion_id), 0)::bigint as expansion_id,
+        coalesce(min(expansions.code), '') as code,
         min(expansions.symbol_image_url) as symbol_image_url,
         min(expansions.logo_image_url) as logo_image_url,
         coalesce(
@@ -122,6 +124,11 @@ pub async fn rows_for_expansions(
             serde_json::json!({
                 "name": name,
                 "slug": resolved_slug,
+                "expansionId": js::js_json_number({
+                    let n = js::number(js::get(row, "expansion_id"));
+                    if n.is_finite() { n } else { 0.0 }
+                }),
+                "code": js::string_or_empty(js::get(row, "code")).trim().to_string(),
                 "symbolImageUrl": js::string_or_empty(js::get(row, "symbol_image_url")),
                 "logoImageUrl": js::string_or_empty(js::get(row, "logo_image_url")),
                 "defaultSymbolUrl": if resolved_slug.is_empty() {

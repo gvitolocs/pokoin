@@ -63,6 +63,9 @@ async function project(pool,target,categories){
  }
  // Every game: a set without a count row has no set page and is missing from the set index.
  await pool.query('select refresh_marketplace_set_catalog_counts()');
+ // Drop the cached SET_INDEX snapshot so newly imported major expansions immediately appear
+ // at the front of every TCG hero carousel without waiting for the next 15-minute rebuild.
+ await pool.query("do $$ begin if to_regclass('public.page_snapshots') is not null then delete from public.page_snapshots where kind = 'set-index'; end if; end $$");
 }
 // The exports this run already fetched for this game, from its own cache: the check
 // makes no CardTrader request of its own. The cache is shared by the whole run, so

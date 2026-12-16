@@ -42,6 +42,7 @@ pub mod card_rarity;
 pub mod card_versions;
 pub mod card_visual_theme;
 pub mod expansions;
+pub mod hero_expansions;
 pub mod home_recent;
 pub mod image_log;
 pub mod js;
