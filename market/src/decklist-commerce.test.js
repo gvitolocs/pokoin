@@ -150,3 +150,24 @@ test('filterExpansionPrintings matches set name, accents, resolved set code, num
   assert.deepEqual(filterExpansionPrintings(printings, 'sv61', codeOf).map((c) => c.id), ['4']);
   assert.deepEqual(filterExpansionPrintings(printings, 'nonexistent', codeOf), []);
 });
+
+test('filterExpansionPrintings expands TCG collector aliases like fa, full art, sir, ir, ur, mb, pb', () => {
+  const printings = [
+    { id: 'reg', set: 'Mega Evolution', number: '119/132', rarity: 'Card' },
+    { id: 'ur', set: 'Mega Evolution', number: 'Ultra Rare | 169/132', rarity: 'Card' },
+    { id: 'sir', set: 'Mega Evolution', number: 'Special Illustration Rare | 184/132', rarity: 'Card' },
+    { id: 'mb', set: 'Prismatic Evolutions - Master Ball', number: 'Master Ball Reverse Holo | 072/131', rarity: 'Card' },
+    { id: 'pb', set: 'Prismatic Evolutions - Poké Ball', number: 'Poké Ball Reverse Holo | 072/131', rarity: 'Card' },
+    { id: 'ir', set: 'Shrouded Fable', number: 'Illustration Rare | 072/064', rarity: 'Card' },
+    { id: 'sfa-reg', set: 'Shrouded Fable', number: '045/064', rarity: 'Common' },
+  ];
+  const codeOf = (c) => ({ 'Mega Evolution': 'MEG', 'Shrouded Fable': 'SFA' }[c.set] || 'PRE');
+  assert.deepEqual(filterExpansionPrintings(printings, 'fa', codeOf).map((c) => c.id), ['ur', 'sir', 'ir']);
+  assert.deepEqual(filterExpansionPrintings(printings, 'full art', codeOf).map((c) => c.id), ['ur', 'sir', 'ir']);
+  assert.deepEqual(filterExpansionPrintings(printings, 'meg fa', codeOf).map((c) => c.id), ['ur', 'sir']);
+  assert.deepEqual(filterExpansionPrintings(printings, 'sir', codeOf).map((c) => c.id), ['sir']);
+  assert.deepEqual(filterExpansionPrintings(printings, 'ur', codeOf).map((c) => c.id), ['ur']);
+  assert.deepEqual(filterExpansionPrintings(printings, 'mb', codeOf).map((c) => c.id), ['mb']);
+  assert.deepEqual(filterExpansionPrintings(printings, 'pb', codeOf).map((c) => c.id), ['pb']);
+  assert.deepEqual(filterExpansionPrintings(printings, 'fable', codeOf).map((c) => c.id), ['ir', 'sfa-reg']);
+});

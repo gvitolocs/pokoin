@@ -9187,6 +9187,11 @@ dialog.zoom:not([open]) {
   overflow: hidden;
 }
 
+.dsp-menu-exp.is-align-right {
+  left: auto;
+  right: 0;
+}
+
 .dsp-exp-search {
   display: flex;
   align-items: center;

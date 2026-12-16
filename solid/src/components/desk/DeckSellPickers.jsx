@@ -240,6 +240,7 @@ export function SellExpansionPick(props) {
   const [loadedFor, setLoadedFor] = createSignal('');
   const [query, setQuery] = createSignal('');
   const [activeIdx, setActiveIdx] = createSignal(0);
+  const [alignRight, setAlignRight] = createSignal(false);
   let root;
   let triggerBtn;
   let searchInput;
@@ -278,6 +279,9 @@ export function SellExpansionPick(props) {
 
   function openMenu(initialQuery = '') {
     if (props.disabled) return;
+    const rect = triggerBtn?.getBoundingClientRect?.();
+    const menuW = Math.min(312, window.innerWidth - 32);
+    setAlignRight(Boolean(rect && rect.left + menuW > window.innerWidth - 12 && rect.right - menuW >= 12));
     setQuery(initialQuery);
     setActiveIdx(0);
     setOpen(true);
@@ -381,7 +385,7 @@ export function SellExpansionPick(props) {
       </button>
 
       <Show when={open()}>
-        <div class="dsp-menu dsp-menu-exp" role="dialog" aria-label={`Expansions for ${props.row?.name || 'card'}`} ref={(el) => { menuEl = el; }}>
+        <div class={['dsp-menu', 'dsp-menu-exp', { 'is-align-right': alignRight() }]} role="dialog" aria-label={`Expansions for ${props.row?.name || 'card'}`} ref={(el) => { menuEl = el; }}>
           <div class="dsp-exp-search">
             <svg class="dsp-exp-search-ico" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
               <circle cx="7" cy="7" r="4.8" fill="none" stroke="currentColor" stroke-width="1.5" />
@@ -392,7 +396,7 @@ export function SellExpansionPick(props) {
               type="text"
               class="dsp-exp-search-input"
               value={query()}
-              placeholder="Type set, code, or #…"
+              placeholder="Set, code, #, fa, sir, mb…"
               aria-label={`Filter expansions for ${props.row?.name || 'card'}`}
               onInput={(e) => {
                 setQuery(e.currentTarget.value);
