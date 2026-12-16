@@ -723,7 +723,168 @@ async fn fetch_overview(pool: &PgPool, game: &str) -> Res<Value> {
         .or_else(|| c.get("updated_at").cloned())
         .unwrap_or(Value::Null);
 
-    let top_decks_json: Vec<Value> = top_decks.iter().map(|r| deck_json(r, game)).collect();
+    // Enrich top decks' featured finishes with player & event country flags and structured fields.
+    let top_deck_ids: Vec<String> = top_decks
+        .iter()
+        .map(|r| str_field(r, "deck_id").to_owned())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let feat_list_ids: Vec<String> = top_decks
+        .iter()
+        .filter_map(|r| {
+            raw_obj(r)
+                .get("featured")
+                .and_then(|f| f.get("list"))
+                .and_then(Value::as_str)
+        })
+        .map(|s| db_key(game, s))
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    let feat_by_list_rows = if feat_list_ids.is_empty() {
+        Vec::new()
+    } else {
+        rows_or_empty(
+            pool,
+            r#"
+            SELECT dl.decklist_id, dl."placing",
+                   coalesce(nullif(dl.player_name, ''), p.display_name, '') AS player_name,
+                   coalesce(nullif(dl.country, ''), nullif(p.country, ''), '') AS player_country,
+                   coalesce(nullif(dl.tournament_name, ''), t.name, '') AS tournament_name,
+                   coalesce(t.country, '') AS event_country
+            FROM public.limitless_public_decklists dl
+            LEFT JOIN public.limitless_players p ON p.player_id = dl.player_id
+            LEFT JOIN public.limitless_public_tournaments t ON t.tournament_id = dl.tournament_id
+            WHERE dl.game_id = $1 AND dl.decklist_id = ANY($2)
+            "#,
+            &[Bind::Text(game.to_owned()), Bind::TextArray(feat_list_ids)],
+        )
+        .await?
+    };
+
+    let feat_by_deck_rows = if top_deck_ids.is_empty() {
+        Vec::new()
+    } else {
+        rows_or_empty(
+            pool,
+            r#"
+            SELECT DISTINCT ON (r.deck_id)
+                   r.deck_id, r.decklist_id, r."placing", r.placing_label,
+                   coalesce(nullif(r.player_name, ''), p.display_name, '') AS player_name,
+                   coalesce(nullif(p.country, ''), nullif(s.country, ''), '') AS player_country,
+                   coalesce(nullif(r.tournament_name, ''), t.name, '') AS tournament_name,
+                   coalesce(t.country, '') AS event_country
+            FROM public.limitless_public_deck_results r
+            LEFT JOIN public.limitless_players p ON p.player_id = r.player_id
+            LEFT JOIN public.limitless_public_tournaments t ON t.tournament_id = r.tournament_id
+            LEFT JOIN public.limitless_public_tournament_standings s
+              ON s.tournament_id = r.tournament_id AND s."placing" = r."placing" AND s.player_name = r.player_name
+            WHERE r.game_id = $1 AND r.deck_id = ANY($2)
+            ORDER BY r.deck_id, r.tournament_date DESC NULLS LAST, r."placing" ASC
+            "#,
+            &[Bind::Text(game.to_owned()), Bind::TextArray(top_deck_ids.clone())],
+        )
+        .await?
+    };
+
+    let feat_from_standings_rows = if top_deck_ids.is_empty() {
+        Vec::new()
+    } else {
+        rows_or_empty(
+            pool,
+            r#"
+            SELECT DISTINCT ON (s.deck_id)
+                   s.deck_id, s.decklist_id, s."placing",
+                   coalesce(nullif(s.player_name, ''), p.display_name, '') AS player_name,
+                   coalesce(nullif(s.country, ''), nullif(p.country, ''), '') AS player_country,
+                   coalesce(t.name, '') AS tournament_name,
+                   coalesce(t.country, '') AS event_country
+            FROM public.limitless_public_tournament_standings s
+            LEFT JOIN public.limitless_players p ON p.player_id = s.player_id
+            LEFT JOIN public.limitless_public_tournaments t ON t.tournament_id = s.tournament_id
+            WHERE s.game_id = $1 AND s.deck_id = ANY($2)
+            ORDER BY s.deck_id, t.tournament_date DESC NULLS LAST, s."placing" ASC
+            "#,
+            &[Bind::Text(game.to_owned()), Bind::TextArray(top_deck_ids)],
+        )
+        .await?
+    };
+
+    let feat_list_map: HashMap<String, &Value> = feat_by_list_rows
+        .iter()
+        .map(|r| (pub_id(game, str_field(r, "decklist_id")), r))
+        .collect();
+    let feat_deck_map: HashMap<String, &Value> = feat_by_deck_rows
+        .iter()
+        .map(|r| (pub_id(game, str_field(r, "deck_id")), r))
+        .collect();
+    let feat_standings_map: HashMap<String, &Value> = feat_from_standings_rows
+        .iter()
+        .map(|r| (pub_id(game, str_field(r, "deck_id")), r))
+        .collect();
+
+    let top_decks_json: Vec<Value> = top_decks
+        .iter()
+        .map(|r| {
+            let mut obj = deck_json(r, game);
+            let did = obj
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            let existing_feat = obj.get("featured").cloned().unwrap_or(Value::Null);
+            let existing_list = existing_feat
+                .get("list")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            let enriched = if let Some(fr) = feat_list_map.get(&existing_list) {
+                let mut m = existing_feat.as_object().cloned().unwrap_or_default();
+                if let Some(pl) = i64_field(fr, "placing") {
+                    m.insert("place".to_owned(), json!(pl));
+                }
+                let ev = str_field(fr, "tournament_name");
+                if !ev.is_empty() {
+                    m.insert("event".to_owned(), json!(ev));
+                }
+                let pl_name = str_field(fr, "player_name");
+                if !pl_name.is_empty() {
+                    m.insert("player".to_owned(), json!(pl_name));
+                }
+                let pcc = str_field(fr, "player_country");
+                let ecc = str_field(fr, "event_country");
+                let flag = if !pcc.is_empty() { pcc } else { ecc };
+                if !flag.is_empty() {
+                    m.insert("flag".to_owned(), json!(flag));
+                }
+                if !ecc.is_empty() {
+                    m.insert("eventCountry".to_owned(), json!(ecc));
+                }
+                Value::Object(m)
+            } else if let Some(fr) = feat_deck_map
+                .get(&did)
+                .or_else(|| feat_standings_map.get(&did))
+            {
+                let pcc = str_field(fr, "player_country");
+                let ecc = str_field(fr, "event_country");
+                let flag = if !pcc.is_empty() { pcc } else { ecc };
+                json!({
+                    "list": pub_id(game, str_field(fr, "decklist_id")),
+                    "place": i64_field(fr, "placing"),
+                    "event": str_field(fr, "tournament_name"),
+                    "eventCountry": ecc,
+                    "player": str_field(fr, "player_name"),
+                    "flag": flag,
+                })
+            } else {
+                existing_feat
+            };
+            if let Some(m) = obj.as_object_mut() {
+                m.insert("featured".to_owned(), enriched);
+            }
+            obj
+        })
+        .collect();
     let recent_json: Vec<Value> = recent.iter().map(|r| tournament_json(r, game)).collect();
     let upcoming_json: Vec<Value> = upcoming.iter().map(|r| tournament_json(r, game)).collect();
     let city_json: Vec<Value> = city.iter().map(|r| tournament_json(r, game)).collect();
@@ -1292,8 +1453,10 @@ async fn fetch_deck_detail(pool: &PgPool, game: &str, id: &str) -> Res<Option<Va
         .iter()
         .map(|r| {
             let iso = str_field(r, "tournament_date_iso");
+            let tid_pub = pub_id(game, str_field(r, "tournament_id"));
             json!({
-                "tid": pub_id(game, str_field(r, "tournament_id")),
+                "tid": tid_pub,
+                "tournamentId": tid_pub,
                 "tournamentName": str_field(r, "tournament_name"),
                 "date": format_short_date(iso, ""),
                 "iso": iso,

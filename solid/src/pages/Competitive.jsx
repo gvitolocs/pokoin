@@ -2,10 +2,12 @@ import { createEffect, For, Show } from 'solid-js';
 import {
   FORMAT,
   fetchCompetitiveOverview,
+  parseFeaturedResult,
   scanUrl,
+  shareTierClass,
 } from '@market/competitive.js';
 import CardArt from '../components/CardArt.jsx';
-import CompetitiveNav, { CompLoading, Flag, Sprite, useAsync } from '../components/CompetitiveNav.jsx';
+import CompetitiveNav, { CompLoading, Flag, PlaceBadge, Sprite, useAsync } from '../components/CompetitiveNav.jsx';
 import { DeskPanel } from '../components/Desk.jsx';
 import { game, gameHref, isPokemonGame } from '@market/game.js';
 
@@ -34,7 +36,11 @@ function EventRow(props) {
         <small>
           {props.event.date}
           {props.event.players ? ` · ${props.event.players.toLocaleString('en-US')} players` : ''}
-          {props.event.winner ? ` · ${props.event.winner}` : ''}
+          <Show when={props.event.winner}>
+            {' · '}
+            <Flag cc={props.event.winnerFlag} />
+            <span class="comp-winner-name">{props.event.winner}</span>
+          </Show>
         </small>
       </span>
       <Show when={props.event.winnerSprites?.length}>
@@ -54,6 +60,26 @@ function EventPanel(props) {
         </Show>
       </div>
     </DeskPanel>
+  );
+}
+
+function FeaturedLine(props) {
+  const info = () => props.info;
+  return (
+    <>
+      <span class="comp-feat-meta">
+        <Show when={info().place}>
+          <PlaceBadge place={info().place} label={`${info().placeLabel} Place`} />
+        </Show>
+        <Flag cc={info().flag} />
+      </span>
+      <Show when={info().event}>
+        <span class="comp-feat-event">{info().event}</span>
+      </Show>
+      <Show when={info().player}>
+        <span class="comp-feat-player">{info().player}</span>
+      </Show>
+    </>
   );
 }
 
@@ -112,11 +138,9 @@ export default function Competitive() {
                 <div class="comp-leaders">
                   <For each={topDecks()}>
                     {(deck, index) => {
+                      const rank = () => index() + 1;
                       const heroSrc = deck.heroScanUrl || (isPokemonGame() ? scanUrl(deck.set, deck.num) : '');
-                      const feat = deck.featured;
-                      const label = feat?.line
-                        ? `Featured · ${feat.line}`
-                        : (feat?.event ? `Featured · ${feat.place || ''} ${feat.event} — ${feat.player || ''}` : '');
+                      const feat = parseFeaturedResult(deck.featured);
                       return (
                         <article class="comp-leader">
                           <a href={gameHref(`/marketplace/competitive/decks/${deck.id}`)}>
@@ -131,15 +155,22 @@ export default function Competitive() {
                             >
                               <CardArt src={heroSrc} alt={deck.name} />
                             </Show>
-                            <strong>{index() + 1}. {deck.short || deck.name}</strong>
-                            <em>{Number(deck.share || 0).toFixed(2)}%</em>
+                            <strong class="comp-leader-title">
+                              <PlaceBadge place={rank()} label={String(rank())} compact />
+                              <span>{deck.short || deck.name}</span>
+                            </strong>
+                            <em class={`comp-leader-share ${shareTierClass(deck.share)}`}>
+                              {Number(deck.share || 0).toFixed(2)}%
+                            </em>
                           </a>
-                          <Show when={label}>
+                          <Show when={feat}>
                             <Show
-                              when={feat?.list}
-                              fallback={<span class="comp-feat">{label}</span>}
+                              when={feat.list}
+                              fallback={<div class="comp-feat"><FeaturedLine info={feat} /></div>}
                             >
-                              <a class="comp-feat" href={gameHref(`/marketplace/competitive/decklists/${feat.list}`)}>{label}</a>
+                              <a class="comp-feat" href={gameHref(`/marketplace/competitive/decklists/${feat.list}`)}>
+                                <FeaturedLine info={feat} />
+                              </a>
                             </Show>
                           </Show>
                         </article>

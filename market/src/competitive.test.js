@@ -8,7 +8,10 @@ import {
   buildCompetitiveUrl,
   cardDestinationHref,
   money,
+  parseFeaturedResult,
   placeSuffix,
+  placeTierClass,
+  shareTierClass,
   scanUrl,
 } from './competitive.js';
 
@@ -50,4 +53,31 @@ test('formatting and card destination helpers', () => {
     cardDestinationHref({ cardId: 'twm-130', name: 'Dragapult ex' }),
     '/marketplace/competitive/cards/twm-130',
   );
+});
+
+test('share tier, placement medal, and featured result helpers', () => {
+  assert.equal(shareTierClass(33.02), 'comp-share-t5');
+  assert.equal(shareTierClass(11.83), 'comp-share-t4');
+  assert.equal(shareTierClass(7.41), 'comp-share-t3');
+  assert.equal(shareTierClass(2.44), 'comp-share-t2');
+  assert.equal(shareTierClass(0.8), 'comp-share-t1');
+
+  assert.equal(placeTierClass(1), 'comp-place-gold');
+  assert.equal(placeTierClass(2), 'comp-place-silver');
+  assert.equal(placeTierClass(3), 'comp-place-bronze');
+  assert.equal(placeTierClass(9), 'comp-place-other');
+
+  const parsed = parseFeaturedResult({
+    line: '2nd Place Regional Stuttgart - Ye Wang Chen',
+    list: '29519',
+    flag: 'DE',
+  });
+  assert.deepEqual(parsed, {
+    place: 2,
+    placeLabel: '2nd',
+    event: 'Regional Stuttgart',
+    player: 'Ye Wang Chen',
+    flag: 'DE',
+    list: '29519',
+  });
 });
