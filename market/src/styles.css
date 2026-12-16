@@ -1507,23 +1507,53 @@ html:has(.mobile-panel.on) .cookie-banner { display: none; }
   animation: promo-rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.promo-copy > .promo-wordmark-slot { animation-delay: 0.21s; }
-.promo-copy > h1 { animation-delay: 0.42s; }
-.promo-copy > .promo-lede { animation-delay: 0.84s; }
-.promo-copy > .btn { animation-delay: 1.26s; }
+.promo-copy > .promo-kicker { animation-delay: 0.12s; }
+.promo-copy > .promo-wordmark-slot { animation-delay: 0.22s; }
+.promo-copy > h1 { animation-delay: 0.34s; }
+.promo-copy > .promo-lede { animation-delay: 0.56s; }
+.promo-copy > .btn { animation-delay: 0.78s; }
+
+.promo-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  margin: 0 0 0.5rem;
+  padding: 0.22rem 0.68rem;
+  border-radius: 999px;
+  border: 1px solid rgb(255 211 61 / 0.24);
+  background: linear-gradient(180deg, rgb(255 211 61 / 0.12), rgb(255 211 61 / 0.04));
+  color: #ffe07a;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  line-height: 1;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.promo-kicker-dot {
+  width: 0.34rem;
+  height: 0.34rem;
+  border-radius: 1px;
+  background: var(--yellow);
+  box-shadow: 0 0 8px rgb(255 211 61 / 0.85);
+  transform: rotate(45deg);
+  flex: none;
+}
 
 .promo-wordmark-slot {
   display: flex;
   align-items: center;
   box-sizing: border-box;
   width: min(100%, 26rem);
-  height: 4.6rem;
+  height: 4.4rem;
   margin: 0 0 0.55rem;
 }
 
 .promo-copy.is-logo-name .promo-wordmark-slot {
   width: min(100%, 34rem);
-  height: 8.75rem;
+  height: 7.75rem;
+  margin-bottom: 0.65rem;
 }
 
 .promo-wordmark {
@@ -1534,34 +1564,74 @@ html:has(.mobile-panel.on) .cookie-banner { display: none; }
   margin: 0;
   object-fit: contain;
   object-position: left center;
+  filter: drop-shadow(0 8px 22px rgb(0 0 0 / 0.45));
 }
 
 .promo h1 {
-  font-size: clamp(1.8rem, 4vw, 3rem);
-  margin-bottom: 0.65rem;
-  line-height: 1.08;
+  margin: 0 0 0.55rem;
+  font-size: clamp(1.9rem, 4.1vw, 3.05rem);
+  font-weight: 800;
+  letter-spacing: -0.032em;
+  line-height: 1.04;
+  text-wrap: balance;
+  background: linear-gradient(180deg, #ffffff 20%, #f3e2b3 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 6px 22px rgb(0 0 0 / 0.5));
 }
 
 .promo-lede {
   max-width: 28rem;
-  min-height: calc(1.05rem * 1.45 * 3);
-  margin: 0 0 1.15rem;
-  color: #c8c6ce;
-  font-size: 1.05rem;
-  line-height: 1.45;
+  min-height: calc(1.14rem * 1.44 * 2);
+  margin: 0 0 1.05rem;
+  color: #d6d2e0;
+  font-size: clamp(1.06rem, 1.38vw, 1.2rem);
+  font-weight: 500;
+  letter-spacing: -0.012em;
+  line-height: 1.44;
+  text-wrap: balance;
+  text-shadow: 0 2px 14px rgb(0 0 0 / 0.55);
+}
+
+.promo-lede-hi {
+  font-weight: 700;
+  color: #fff2be;
+  background: linear-gradient(180deg, #fffef8 0%, #ffdf73 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
 }
 
 .promo .btn {
   position: relative;
-  top: -15px;
-  margin-top: 0.15rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.48rem;
+  margin-top: 0.1rem;
   box-sizing: border-box;
   min-height: 44px;
   min-width: 0;
   max-width: 100%;
   width: auto;
-  padding: 0.65rem 1.35rem;
+  padding: 0.68rem 1.4rem;
+  font-weight: 800;
+  letter-spacing: -0.012em;
   white-space: nowrap;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.45), 0 8px 24px rgb(255 211 61 / 0.24);
+}
+
+.promo-cta-arrow {
+  display: inline-block;
+  font-size: 1.05em;
+  line-height: 1;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.promo .btn:hover .promo-cta-arrow,
+.promo .btn:focus-visible .promo-cta-arrow {
+  transform: translateX(3px);
 }
 
 .promo-fan {
@@ -11919,13 +11989,19 @@ dialog.zoom:not([open]) {
   }
 
   .promo-lede {
-    font-size: 0.92rem;
-    line-height: 1.45;
-    min-height: calc(0.92rem * 1.45 * 3);
-    margin-bottom: 0.85rem;
+    font-size: 0.98rem;
+    line-height: 1.42;
+    min-height: calc(0.98rem * 1.42 * 2);
+    margin-bottom: 0.9rem;
     margin-left: auto;
     margin-right: auto;
     text-align: center;
+  }
+
+  .promo-kicker {
+    font-size: 0.63rem;
+    padding: 0.2rem 0.58rem;
+    margin-bottom: 0.45rem;
   }
 
   .promo .btn {
