@@ -399,8 +399,14 @@ pub fn pick_matched_ct(
     reverse: bool,
     first_edition: bool,
 ) -> (Option<f64>, Option<f64>) {
-    let (cheapest, matched) =
-        matched_ct(groups, condition, language, reverse, first_edition, FloorKind::Pro);
+    let (cheapest, matched) = matched_ct(
+        groups,
+        condition,
+        language,
+        reverse,
+        first_edition,
+        FloorKind::Pro,
+    );
     (cheapest.map(|(pkn, _)| pkn), matched.map(|(pkn, _)| pkn))
 }
 
@@ -506,7 +512,15 @@ pub fn pick_ct_zero_by(
     first_edition: bool,
     m: Match,
 ) -> Option<Floor> {
-    ct_floor_by(groups, condition, language, reverse, first_edition, m, FloorKind::ZeroPro)
+    ct_floor_by(
+        groups,
+        condition,
+        language,
+        reverse,
+        first_edition,
+        m,
+        FloorKind::ZeroPro,
+    )
 }
 
 /// [`pick_ct_by`] over the normal (non-pro) offers that ship through CardTrader Zero:
@@ -519,7 +533,15 @@ pub fn pick_ct_zero_normal_by(
     first_edition: bool,
     m: Match,
 ) -> Option<Floor> {
-    ct_floor_by(groups, condition, language, reverse, first_edition, m, FloorKind::ZeroNormal)
+    ct_floor_by(
+        groups,
+        condition,
+        language,
+        reverse,
+        first_edition,
+        m,
+        FloorKind::ZeroNormal,
+    )
 }
 
 fn ct_floor_by(
@@ -1521,12 +1543,30 @@ mod tests {
                 "zeroNormalMinPkn": 120.0, "zeroNormalOffers": 1
             }),
         ];
-        assert_eq!(pick_ct_floor_by(&groups, "NM", "IT", false, false, Match::EXACT), Some((436.0, 3)));
-        assert_eq!(pick_ct_zero_by(&groups, "NM", "IT", false, false, Match::EXACT), Some((436.0, 2)));
-        assert_eq!(pick_ct_zero_normal_by(&groups, "NM", "IT", false, false, Match::EXACT), Some((378.0, 3)));
-        assert_eq!(pick_ct_floor_by(&groups, "SP", "IT", false, false, Match::EXACT), None);
-        assert_eq!(pick_ct_zero_by(&groups, "SP", "IT", false, false, Match::EXACT), None);
-        assert_eq!(pick_ct_zero_normal_by(&groups, "SP", "IT", false, false, Match::EXACT), Some((120.0, 1)));
+        assert_eq!(
+            pick_ct_floor_by(&groups, "NM", "IT", false, false, Match::EXACT),
+            Some((436.0, 3))
+        );
+        assert_eq!(
+            pick_ct_zero_by(&groups, "NM", "IT", false, false, Match::EXACT),
+            Some((436.0, 2))
+        );
+        assert_eq!(
+            pick_ct_zero_normal_by(&groups, "NM", "IT", false, false, Match::EXACT),
+            Some((378.0, 3))
+        );
+        assert_eq!(
+            pick_ct_floor_by(&groups, "SP", "IT", false, false, Match::EXACT),
+            None
+        );
+        assert_eq!(
+            pick_ct_zero_by(&groups, "SP", "IT", false, false, Match::EXACT),
+            None
+        );
+        assert_eq!(
+            pick_ct_zero_normal_by(&groups, "SP", "IT", false, false, Match::EXACT),
+            Some((120.0, 1))
+        );
     }
 
     #[test]
