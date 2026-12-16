@@ -177,159 +177,95 @@ const OPS_ITEMS = [
   },
 ];
 
-const MISSING_POWERTOOLS = [
+const POWERTOOLS_ITEMS = [
   {
-    id: 'bulk-expansion',
+    to: '/mypokoin/expansion-bulk',
     label: 'By-Expansion Bulk',
-    shortTag: 'Soon',
-    summary: 'Add sorted piles by expansion, list an entire set in bulk, or import CSV/Excel with failed-row recovery and an "already in stock" badge.',
-    bullets: [
-      'By-Expansion fast intake with instant card-number jump',
-      'Bulk expansion listing + multi-tab open batches',
-      'CSV / Excel file importer with per-row validation',
-      'Inline badge showing copies already live in your stock',
-    ],
-    closestLabel: 'Open Scan & List',
-    closestHref: '/dashboard/scan',
+    end: true,
+    accent: 'gold',
     svg: () => (
       <>
-        <rect x="4" y="6" width="12" height="14" rx="2" class="rail-icon-fill" />
-        <path d="M8 4h10a2 2 0 0 1 2 2v12" />
-        <path d="M10 10.5v5M7.5 13h5" />
+        <rect x="4" y="4" width="13" height="16" rx="2" class="rail-icon-fill" />
+        <path d="M9 12h4M11 10v4" />
+        <path d="M17 7h1.5A1.5 1.5 0 0 1 20 8.5v10a1.5 1.5 0 0 1-1.5 1.5H10" />
       </>
     ),
   },
   {
-    id: 'bulk-edit-stock',
+    to: '/mypokoin/bulk-edit',
     label: 'Bulk Edit Stock',
-    shortTag: 'Soon',
-    summary: 'Edit condition, location, comments, quantity, status, or delete across dozens of selected MyPokoin listings in one pass.',
-    bullets: [
-      'Bulk set condition, language, and storage location',
-      'Bulk set, append, or clear seller comments + comment search',
-      'Bulk quantity adjustment, pause/resume, and safe delete',
-      'Condition range filter & expansion filter on live stock',
-    ],
-    closestLabel: 'Open Listings',
-    closestHref: '/mypokoin',
+    end: true,
     svg: () => (
       <>
-        <path d="M4 7h10M18 7h2M4 12h4M12 12h8M4 17h12M20 17h0" />
-        <circle cx="16" cy="7" r="2" class="rail-icon-fill" />
-        <circle cx="10" cy="12" r="2" class="rail-icon-fill" />
-        <circle cx="18" cy="17" r="2" class="rail-icon-fill" />
+        <path d="M4 6h16M4 12h16M4 18h16" />
+        <circle cx="9" cy="6" r="2" fill="var(--bg, #0d0c11)" />
+        <circle cx="15" cy="12" r="2" fill="var(--bg, #0d0c11)" />
+        <circle cx="11" cy="18" r="2" fill="var(--bg, #0d0c11)" />
       </>
     ),
   },
   {
-    id: 'rarity-floors',
+    to: '/mypokoin/rarity-floors',
     label: 'Rarity Floors',
-    shortTag: 'Soon',
-    summary: 'Per-rarity minimum price matrix and named competitor filter profiles so auto-pricing stays sharp and protected.',
-    bullets: [
-      'Minimum price floor per rarity (Common, Holo, Ultra, Secret…)',
-      'Named competitor profiles (country, rating, pro/private, min qty)',
-      'Nightly pricing run history & failed-pricing diagnostics',
-      'One-shot stock repricing without creating a group first',
-    ],
-    closestLabel: 'Open Pricer & Bot',
-    closestHref: '/mypokoin/pricer',
+    end: true,
+    accent: 'indigo',
     svg: () => (
       <>
-        <path d="M12 3.5 5 6.3v5.4c0 4.5 3 7.8 7 9.3 4-1.5 7-4.8 7-9.3V6.3z" class="rail-icon-fill" />
-        <path d="M8.5 13.8h7M12 9.5v4.3" />
+        <path d="M12 3l7 3v5c0 4.5-3 8.2-7 9.7-4-1.5-7-5.2-7-9.7V6l7-3z" class="rail-icon-fill" />
+        <path d="M9 14h6M12 9v5" />
       </>
     ),
   },
   {
-    id: 'fulfilment-flow',
+    to: '/mypokoin/fulfilment',
     label: 'Fulfilment Pipeline',
-    shortTag: 'Soon',
-    summary: 'Unified 4-stage order handling (Fulfilment Center → Manage Picking Lists → Pick Articles → Package, Label, Ship) across every channel.',
-    bullets: [
-      'Batch multi-order picking lists sorted by box/binder slot',
-      'Dedicated Pick Articles view with missing/issue tracking',
-      'Packing, label printing, and batch mark-shipped workflow',
-    ],
-    closestLabel: 'Open CardTrader Zero',
-    closestHref: '/mypokoin/zero',
+    end: true,
+    accent: 'cyan',
     svg: () => (
       <>
-        <path d="M3.5 7h11v9.5h-11z" class="rail-icon-fill" />
-        <path d="M14.5 10h3.8l2.2 2.8v3.7h-6" />
+        <rect x="3" y="6" width="11" height="9" rx="1.5" class="rail-icon-fill" />
+        <path d="M14 9h4l3 3v3h-7V9z" />
         <circle cx="7.5" cy="17.5" r="1.8" />
         <circle cx="17.5" cy="17.5" r="1.8" />
       </>
     ),
   },
   {
-    id: 'cancelled-relist',
+    to: '/mypokoin/relist',
     label: 'Cancelled Relisting',
-    shortTag: 'Soon',
-    summary: 'Dedicated queue of items from cancelled orders to restock back to their default location across all connected channels in one click.',
-    bullets: [
-      'Automatic intake of items from cancelled orders',
-      'One-click Relist Selected back to default box/location',
-      'Cross-channel sync or permanent discard for damaged cards',
-    ],
-    closestLabel: 'Open Sold History',
-    closestHref: '/sales',
+    end: true,
     svg: () => (
       <>
-        <path d="M4.5 11.5a7.5 7.5 0 1 1 2.2 5.4" />
-        <path d="M4.5 7v4.5H9" />
-        <rect x="9.5" y="9" width="5" height="6.5" rx="1" class="rail-icon-fill" />
+        <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+        <path d="M3 3v5h5" />
+        <path d="M12 8v4l2.5 1.5" />
       </>
     ),
   },
   {
-    id: 'sync-transactions',
+    to: '/mypokoin/jobs',
     label: 'Sync & Jobs',
-    shortTag: 'Soon',
-    summary: 'Live channel sync ledger (Quantity, Price, and Reservation events) with an "Only failed" filter and background job monitor.',
-    bullets: [
-      'Separate Quantity, Price, and Reservation sync tables',
-      'Filter by date range, expansion, channel, and "Only failed"',
-      'Live progress queue for ongoing syncs, exports, and reprices',
-    ],
-    closestLabel: 'Open CT ↔ Power Tools',
-    closestHref: '/inventory/sync-review',
+    end: true,
     svg: () => (
       <>
         <rect x="3.5" y="4.5" width="17" height="15" rx="2.2" class="rail-icon-fill" />
-        <path d="M6.5 13h2.8l1.7-4 2.2 6 1.6-2h2.7" />
+        <path d="M6.5 12h2.5l1.8-3.5 2.4 7 1.8-3.5h2.5" />
       </>
     ),
   },
   {
-    id: 'purchases-tax',
+    to: '/mypokoin/tax',
     label: 'Purchases & Tax',
-    shortTag: 'Soon',
-    summary: 'Record shop purchases with cost basis, enable VAT / Margin Taxation Scheme, and export accountant-ready tax & order spreadsheets.',
-    bullets: [
-      'Purchase ledger with seller details, cost basis, and item allocation',
-      'Margin Taxation Scheme tracking for resold singles',
-      'One-click Orders, Inventory, Catalog, and Tax CSV exports',
-    ],
-    closestLabel: 'Open Exports',
-    closestHref: '/mypokoin/import',
+    end: true,
     svg: () => (
       <>
-        <path d="M4 9.5 12 4.5l8 5" />
-        <path d="M5.5 10v8M10 10v8M14 10v8M18.5 10v8M3.5 19.5h17" />
-        <rect x="5.5" y="10" width="13" height="8" class="rail-icon-fill" stroke="none" />
+        <path d="M4 10h16M6 10v7M10 10v7M14 10v7M18 10v7M3 19h18M12 4l8 4H4l8-4z" />
       </>
     ),
   },
 ];
 
 let cachedOneDayReady;
-
-function accountIsOneDayReady(data) {
-  const meta = data?.status?.metadata;
-  const mode = data?.sync?.summary?.mode;
-  return meta?.oneDayReady === true || mode === 'one_day_ready';
-}
 
 function RailSvg(props) {
   return (
@@ -508,31 +444,32 @@ export default function StockNav(props) {
               class="seller-rail-cap-btn"
               aria-expanded={String(roadmapOpen())}
               onClick={toggleRoadmap}
-              title="PowerTools roadmap modules"
+              title="Power Tools seller suite"
             >
-              <span>Power Tools · Missing</span>
-              <span class="seller-rail-count">{MISSING_POWERTOOLS.length}</span>
+              <span>Power Tools</span>
+              <span class="seller-rail-count">{POWERTOOLS_ITEMS.length}</span>
               <svg class="seller-rail-acc-chev" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="m6 9 6 6 6-6" />
               </svg>
             </button>
             <div class="seller-rail-acc-body">
               <div class="seller-rail-acc-inner">
-                <For each={MISSING_POWERTOOLS}>
-                  {(feat) => (
-                    <button
-                      type="button"
-                      class={['seller-rail-item', 'is-soon', { on: previewItem()?.id === feat.id }]}
-                      onClick={() => {
-                        if (inDrawer) setDrawerOpen(false);
-                        setPreviewItem(feat);
-                      }}
+                <For each={POWERTOOLS_ITEMS}>
+                  {(item) => (
+                    <a
+                      href={hrefFor(item.to)}
+                      class={[
+                        'seller-rail-item',
+                        item.accent ? `is-${item.accent}` : '',
+                        { on: isItemActive(item) },
+                      ]}
+                      aria-current={isItemActive(item) ? 'page' : undefined}
+                      onClick={() => { if (inDrawer) setDrawerOpen(false); }}
                     >
-                      <span class="seller-rail-icon"><RailSvg>{feat.svg()}</RailSvg></span>
-                      <span class="seller-rail-label">{feat.label}</span>
-                      <span class="seller-rail-badge">{feat.shortTag}</span>
-                      <span class="seller-rail-tip" role="tooltip">{feat.label} · {feat.shortTag}</span>
-                    </button>
+                      <span class="seller-rail-icon"><RailSvg>{item.svg()}</RailSvg></span>
+                      <span class="seller-rail-label">{item.label}</span>
+                      <span class="seller-rail-tip" role="tooltip">{item.label}</span>
+                    </a>
                   )}
                 </For>
               </div>
@@ -556,7 +493,7 @@ export default function StockNav(props) {
         <path d="M9 4v16" />
       </svg>
       <span>Menu</span>
-      <span class="seller-drawer-pill">+{MISSING_POWERTOOLS.length}</span>
+      <span class="seller-drawer-pill">+{POWERTOOLS_ITEMS.length}</span>
     </button>
   );
 
