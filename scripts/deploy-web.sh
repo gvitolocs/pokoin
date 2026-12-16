@@ -38,8 +38,11 @@ git -C "$REPO" merge-base --is-ancestor "$COMMIT" origin/main \
 # Ships only a commit whose required GitHub checks are green (docs/CI.md, "Deploy gate"), and only from a checkout
 # whose own scripts are origin/main's.
 POKOIN_CI_CALLER=deploy-web bash "$REPO/scripts/require-ci-green.sh" --repo-dir "$REPO" \
-  --caller-script "$REPO/scripts/deploy-web.sh" "$COMMIT" \
+  --caller-script "$REPO/scripts/deploy-web.sh" \
+  --caller-script "$REPO/scripts/lib/require-api-synced.sh" "$COMMIT" \
   || die "the required CI checks are not green for this commit"
+bash "$REPO/scripts/lib/require-api-synced.sh" --repo-dir "$REPO" "$COMMIT" \
+  || die "live Rust API is behind pokoin-rust/ changes in this commit"
 
 # `vercel inspect --format=json` omits meta; the REST API has it.
 prod_state() {

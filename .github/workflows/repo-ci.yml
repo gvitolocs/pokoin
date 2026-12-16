@@ -29,8 +29,10 @@ jobs:
         run: bash scripts/require-ci-green.test.sh
       - name: deploy entry points refuse on red CI
         run: bash scripts/deploy-gate-callers.test.sh
+      - name: web deploy refuses undeployed pokoin-rust API skew
+        run: bash scripts/lib/require-api-synced.test.sh
       - name: Cloudflare credential loader tests
-        run: bash scripts/load-cf-env.test.sh scripts/cardtrader-daily-paths.sh scripts/cardtrader-daily-preflight.sh scripts/run-all-cardtrader-daily.sh scripts/run-all-cardtrader-daily.test.sh
+        run: bash scripts/load-cf-env.test.sh scripts/lib/require-api-synced.sh scripts/lib/require-api-synced.test.sh scripts/cardtrader-daily-paths.sh scripts/cardtrader-daily-preflight.sh scripts/run-all-cardtrader-daily.sh scripts/run-all-cardtrader-daily.test.sh
       - name: site map job tests
         run: bash scripts/refresh-site-map.test.sh
       - name: gitleaks for the pre-push hook tests
