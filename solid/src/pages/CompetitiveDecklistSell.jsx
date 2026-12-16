@@ -28,7 +28,7 @@ import {
 import { formatSellerPrice } from '@market/seller-currency.js';
 import { recordSellerJob } from '@market/seller-power-tools.js';
 import CardArt from '../components/CardArt.jsx';
-import CompetitiveNav, { CompLoading, Flag, NotInSnapshot, PlaceBadge, useAsync } from '../components/CompetitiveNav.jsx';
+import { CompLoading, Flag, NotInSnapshot, PlaceBadge, useAsync } from '../components/CompetitiveNav.jsx';
 import {
   SELL_CONDITIONS,
   SELL_LANGUAGES,
@@ -72,7 +72,23 @@ function inputValueToPkn(raw, cur) {
   return Number.isFinite(pkn) && pkn > 0 ? Math.max(1, Math.round(pkn)) : 0;
 }
 
-/** /marketplace/competitive/decklists/:decklistId/sell — ScanDesk-style finalize-before-listing workspace. */
+function pickHeroCards(list, deckName = '') {
+  if (!list.length) return [];
+  const needle = String(deckName || '').trim().toLowerCase().split(/\s+/)[0] || '';
+  return list
+    .map((row, idx) => {
+      const lower = String(row.name || '').toLowerCase();
+      const nameMatch = needle.length >= 3 && lower.includes(needle) ? 500 : 0;
+      const isLead = /pok|leader/i.test(String(row.section || '')) ? 80 : 0;
+      const isEx = /\b(ex|vstar|vmax|gx)\b/i.test(row.name || '') ? 25 : 0;
+      return { row, score: nameMatch + isLead + isEx + (Number(row.pricePkn) || 0) * 0.05 - idx * 0.1 };
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3)
+    .map((x) => x.row);
+}
+
+/** /marketplace/competitive/decklists/:decklistId/sell — Compact, visual ScanDesk-style finalize workspace. */
 export default function CompetitiveDecklistSell() {
   const params = useParams();
   const location = useLocation();
@@ -83,7 +99,7 @@ export default function CompetitiveDecklistSell() {
   const [picked, setPicked] = createSignal(new Set());
   const [pricingLoaded, setPricingLoaded] = createSignal(false);
 
-  // Batch defaults (ScanDesk DefaultsBar style)
+  // Batch defaults
   const [defCondition, setDefCondition] = createSignal('NM');
   const [defLanguage, setDefLanguage] = createSignal('EN');
   const [defFinish, setDefFinish] = createSignal('standard');
@@ -109,7 +125,6 @@ export default function CompetitiveDecklistSell() {
     document.title = `Sell ${name || 'Decklist'} · Pokoin`;
   });
 
-  // Load seller ship-from country when signed in.
   createEffect(() => signedIn(), (isIn) => {
     if (!isIn) return;
     getBearer()
@@ -121,7 +136,6 @@ export default function CompetitiveDecklistSell() {
       .catch(() => {});
   });
 
-  // Build sell rows whenever decklist loads, restoring any unsaved draft from sessionStorage (e.g. after sign-in).
   createEffect(
     () => res.data()?.decklist?.id,
     (deckId) => {
@@ -147,7 +161,6 @@ export default function CompetitiveDecklistSell() {
         priceMode: priceMode(),
       });
 
-      // Restore draft edits if returning from sign-in.
       try {
         const raw = sessionStorage.getItem(draftStorageKey(game().id, deckId));
         if (raw) {
@@ -180,12 +193,11 @@ export default function CompetitiveDecklistSell() {
           }
         }
       } catch (_) {
-        // ignore storage errors
+        // ignore
       }
 
       setRows(initial);
 
-      // Fetch live Pokoin cheapest prices for all linked cards and pre-price untouched rows.
       const ids = [...new Set(initial.map((r) => r.cardId).filter(Boolean))];
       if (!ids.length) {
         setPricingLoaded(true);
@@ -228,6 +240,7 @@ export default function CompetitiveDecklistSell() {
 
   const totalCopies = createMemo(() => readyRows().reduce((sum, r) => sum + r.qty, 0));
   const totalPkn = createMemo(() => readyRows().reduce((sum, r) => sum + r.qty * r.pricePkn, 0));
+  const heroCards = createMemo(() => pickHeroCards(rows(), res.data()?.decklist?.deckName));
 
   function updateRow(key, patch) {
     setRows((list) => list.map((row) => (row.key === key ? { ...row, ...patch } : row)));
@@ -469,75 +482,64 @@ export default function CompetitiveDecklistSell() {
   const signInHref = () => `/auth?from=${encodeURIComponent(location.pathname + location.search)}`;
 
   return (
-    <Show when={!res.loading()} fallback={<div class="page desk comp-page"><CompetitiveNav /><CompLoading /></div>}>
+    <Show when={!res.loading()} fallback={<div class="page desk deck-sell-page"><CompLoading /></div>}>
       <Show when={res.data()} fallback={<NotInSnapshot>That decklist was not found.</NotInSnapshot>}>
         {(payload) => {
           const list = () => payload().decklist;
           const backHref = () => gameHref(`/marketplace/competitive/decklists/${list().id}`);
           const scopeLabel = () => (picked().size > 0 ? `selected (${picked().size})` : `all (${activeRows().length})`);
+          const leadArt = () => (heroCards()[0] ? cardImageSrc(heroCards()[0]) : '');
 
           return (
-            <div class="page desk comp-page deck-sell-page">
-              <CompetitiveNav />
-
-              <nav class="crumbs">
-                <a href={gameHref('/marketplace/competitive/decks')}>Decks</a>
-                <span>/</span>
-                <a href={backHref()}>{list().deckName || `List ${list().id}`}</a>
-                <span>/</span>
-                <span>Sell list</span>
-              </nav>
-
-              <header class="deck-sell-head">
-                <div class="deck-sell-head-main">
-                  <div class="deck-sell-kicker-row">
-                    <span class="deck-sell-badge">Batch Sell Desk</span>
-                    <Show when={list().place}>
-                      <PlaceBadge place={list().place} label={`${list().place}${placeSuffix(list().place)} Place`} />
-                    </Show>
-                    <Flag cc={list().flag} />
-                    <span class="muted">{list().player}{list().eventName ? ` · ${list().eventName}` : ''}</span>
+            <div class="page desk deck-sell-page">
+              {/* Modern Visual Sell Hero — compact, artwork-backed, zero redundant CompetitiveNav bloat */}
+              <header
+                class="deck-sell-hero"
+                style={leadArt() ? { '--sell-hero-art': `url("${leadArt()}")` } : undefined}
+              >
+                <div class="deck-sell-hero-left">
+                  <Show when={heroCards().length > 0}>
+                    <div class="deck-sell-mini-fan" aria-hidden="true">
+                      <For each={heroCards()}>
+                        {(c, idx) => (
+                          <div class={`deck-sell-fan-card is-pos-${idx()}`}>
+                            <CardArt src={cardImageSrc(c)} alt="" />
+                          </div>
+                        )}
+                      </For>
+                    </div>
+                  </Show>
+                  <div class="deck-sell-hero-copy">
+                    <div class="deck-sell-hero-top">
+                      <a class="deck-sell-back-pill" href={backHref()}>← Decklist</a>
+                      <span class="deck-sell-badge">Batch Sell</span>
+                      <Show when={list().place}>
+                        <PlaceBadge place={list().place} label={`${list().place}${placeSuffix(list().place)}`} />
+                      </Show>
+                      <Flag cc={list().flag} />
+                      <span class="deck-sell-player">{list().player}{list().eventName ? ` · ${list().eventName}` : ''}</span>
+                    </div>
+                    <h1 class="deck-sell-title">Sell {list().deckName || 'Decklist'}</h1>
                   </div>
-                  <h2 class="deck-sell-title">Sell {list().deckName || 'Decklist'}</h2>
-                  <p class="muted deck-sell-lede">
-                    Review quantities, condition, language, expansion, finish, and prices below—just like Scan Desk—then list every card in one batch.
-                  </p>
                 </div>
 
-                <div class="deck-sell-head-stats">
-                  <div class="deck-sell-stat">
-                    <strong>{readyRows().length}</strong>
-                    <span>Listings ready</span>
+                <div class="deck-sell-hero-right">
+                  <div class="deck-sell-metrics">
+                    <div class="deck-sell-metric">
+                      <strong>{readyRows().length}</strong>
+                      <span>cards</span>
+                    </div>
+                    <i class="deck-sell-sep" aria-hidden="true" />
+                    <div class="deck-sell-metric">
+                      <strong>{totalCopies()}</strong>
+                      <span>copies</span>
+                    </div>
+                    <i class="deck-sell-sep" aria-hidden="true" />
+                    <div class="deck-sell-metric is-gold">
+                      <strong>{totalPkn() > 0 ? formatSellerPrice(totalPkn(), cur()) : '—'}</strong>
+                      <span>{totalPkn() > 0 ? formatPkn(totalPkn()) : 'total'}</span>
+                    </div>
                   </div>
-                  <div class="deck-sell-stat">
-                    <strong>{totalCopies()}</strong>
-                    <span>Total copies</span>
-                  </div>
-                  <div class="deck-sell-stat is-gold">
-                    <strong>{totalPkn() > 0 ? formatSellerPrice(totalPkn(), cur()) : '—'}</strong>
-                    <span>{totalPkn() > 0 ? formatPkn(totalPkn()) : 'Batch value'}</span>
-                  </div>
-                  <Show
-                    when={signedIn()}
-                    fallback={(
-                      <a
-                        class="btn deck-btn-cart deck-sell-head-cta"
-                        href={signInHref()}
-                        onClick={persistDraftForAuth}
-                      >
-                        Sign in to list {totalCopies()}
-                      </a>
-                    )}
-                  >
-                    <button
-                      type="button"
-                      class="btn deck-btn-cart deck-sell-head-cta"
-                      disabled={submitting() || readyRows().length === 0}
-                      onClick={submitListings}
-                    >
-                      {submitting() ? `Listing ${progress().done}/${progress().total}…` : `List ${totalCopies()} cards`}
-                    </button>
-                  </Show>
                 </div>
               </header>
 
@@ -554,8 +556,8 @@ export default function CompetitiveDecklistSell() {
                 </div>
               </Show>
 
-              {/* ScanDesk-style Batch Defaults Bar */}
-              <section class="deck-sell-defaults" aria-label="Batch defaults">
+              {/* Unified Compact Command Bar: Batch Defaults + Quick Actions + Selection + Grid/Table */}
+              <section class="deck-sell-command" aria-label="Batch defaults and controls">
                 <div class="deck-sell-defaults-grid">
                   <div class="deck-sell-field">
                     <span>Condition</span>
@@ -573,13 +575,13 @@ export default function CompetitiveDecklistSell() {
                     <span>Box / location</span>
                     <input
                       type="text"
-                      placeholder="e.g. Box-A / Deck"
+                      placeholder="Box-A / Deck"
                       value={defLocation()}
                       onInput={(e) => setDefLocation(e.currentTarget.value)}
                     />
                   </label>
                   <label class="deck-sell-field">
-                    <span>Auto-pricing</span>
+                    <span>Pricing</span>
                     <select value={priceMode()} onChange={(e) => repriceScope(e.currentTarget.value)}>
                       <For each={PRICE_MODES}>{(m) => <option value={m.id}>{m.label}</option>}</For>
                     </select>
@@ -592,77 +594,71 @@ export default function CompetitiveDecklistSell() {
                   </label>
                 </div>
 
-                <div class="deck-sell-defaults-actions">
-                  <button
-                    type="button"
-                    class="btn ghost deck-sell-apply-btn"
-                    onClick={() => applyDefaultsToScope('auto')}
-                  >
-                    Apply defaults to {scopeLabel()}
-                  </button>
-                  <button
-                    type="button"
-                    class="btn ghost deck-sell-apply-btn"
-                    onClick={() => repriceScope(priceMode())}
-                  >
-                    Reprice {scopeLabel()}
-                  </button>
-                  <Show when={activeEnergyRows().length > 0}>
+                <div class="deck-sell-command-foot">
+                  <div class="deck-sell-command-left">
+                    <label class="deck-sell-pick-all">
+                      <input
+                        type="checkbox"
+                        checked={activeRows().length > 0 && activeRows().every((r) => picked().has(r.key))}
+                        prop:indeterminate={picked().size > 0 && !activeRows().every((r) => picked().has(r.key))}
+                        onChange={(e) => toggleAllPicked(e.currentTarget.checked)}
+                      />
+                      <span>{picked().size > 0 ? `${picked().size} sel` : `All (${activeRows().length})`}</span>
+                    </label>
                     <button
                       type="button"
-                      class="btn ghost deck-sell-apply-btn deck-sell-energy-btn"
-                      onClick={removeEnergy}
+                      class="btn ghost deck-sell-apply-btn"
+                      onClick={() => applyDefaultsToScope('auto')}
                     >
-                      Remove energy ({activeEnergyCopies()})
+                      Apply {scopeLabel()}
                     </button>
-                  </Show>
-                  <Show when={activeEnergyRows().length === 0 && removedEnergyRows().length > 0}>
                     <button
                       type="button"
-                      class="btn ghost deck-sell-apply-btn deck-sell-energy-restore"
-                      onClick={restoreEnergy}
+                      class="btn ghost deck-sell-apply-btn"
+                      onClick={() => repriceScope(priceMode())}
                     >
-                      Restore energy ({removedEnergyCopies()})
+                      Reprice
                     </button>
-                  </Show>
-                  <Show when={!pricingLoaded()}>
-                    <span class="muted deck-sell-sync-note">Loading live Pokoin prices…</span>
-                  </Show>
-                </div>
-              </section>
+                    <Show when={activeEnergyRows().length > 0}>
+                      <button
+                        type="button"
+                        class="btn ghost deck-sell-apply-btn deck-sell-energy-btn"
+                        onClick={removeEnergy}
+                      >
+                        Remove energy ({activeEnergyCopies()})
+                      </button>
+                    </Show>
+                    <Show when={activeEnergyRows().length === 0 && removedEnergyRows().length > 0}>
+                      <button
+                        type="button"
+                        class="btn ghost deck-sell-apply-btn deck-sell-energy-restore"
+                        onClick={restoreEnergy}
+                      >
+                        Restore energy ({removedEnergyCopies()})
+                      </button>
+                    </Show>
+                    <Show when={picked().size > 0}>
+                      <button type="button" class="deck-sell-chip-btn is-danger" onClick={removeSelected}>
+                        Remove ({picked().size})
+                      </button>
+                      <button type="button" class="deck-sell-chip-btn" onClick={() => setPicked(new Set())}>
+                        Clear
+                      </button>
+                    </Show>
+                    <Show when={removedRows().length > 0}>
+                      <button
+                        type="button"
+                        class="deck-sell-chip-btn"
+                        onClick={() => setShowRemoved((v) => !v)}
+                      >
+                        {showRemoved() ? 'Hide' : 'Removed'} ({removedRows().length})
+                      </button>
+                    </Show>
+                    <Show when={!pricingLoaded()}>
+                      <span class="muted deck-sell-sync-note">Syncing prices…</span>
+                    </Show>
+                  </div>
 
-              {/* ScanDesk-style Selection & View Toolbar */}
-              <div class="deck-sell-pickbar">
-                <div class="deck-sell-pick-left">
-                  <label class="deck-sell-pick-all">
-                    <input
-                      type="checkbox"
-                      checked={activeRows().length > 0 && activeRows().every((r) => picked().has(r.key))}
-                      prop:indeterminate={picked().size > 0 && !activeRows().every((r) => picked().has(r.key))}
-                      onChange={(e) => toggleAllPicked(e.currentTarget.checked)}
-                    />
-                    <strong>{picked().size > 0 ? `${picked().size} selected` : `Select all (${activeRows().length})`}</strong>
-                  </label>
-                  <Show when={picked().size > 0}>
-                    <button type="button" class="deck-sell-chip-btn is-danger" onClick={removeSelected}>
-                      Remove selected
-                    </button>
-                    <button type="button" class="deck-sell-chip-btn" onClick={() => setPicked(new Set())}>
-                      Clear
-                    </button>
-                  </Show>
-                  <Show when={removedRows().length > 0}>
-                    <button
-                      type="button"
-                      class="deck-sell-chip-btn"
-                      onClick={() => setShowRemoved((v) => !v)}
-                    >
-                      {showRemoved() ? 'Hide' : 'Show'} removed ({removedRows().length})
-                    </button>
-                  </Show>
-                </div>
-
-                <div class="deck-sell-pick-right">
                   <div class="deck-view-switch" role="group" aria-label="Finalize view">
                     <button
                       type="button"
@@ -680,9 +676,9 @@ export default function CompetitiveDecklistSell() {
                     </button>
                   </div>
                 </div>
-              </div>
+              </section>
 
-              {/* Cards Workspace: Grid or Table */}
+              {/* Cards Workspace: Tight Grid or Table */}
               <Show
                 when={view() === 'table'}
                 fallback={(
@@ -700,8 +696,9 @@ export default function CompetitiveDecklistSell() {
                               { 'is-picked': isPicked(), 'is-listed': isListed(), 'is-invalid': isInvalid() },
                             ]}
                           >
-                            <div class="deck-sell-card-top">
-                              <label class="deck-sell-check">
+                            <div class="deck-sell-card-art">
+                              <CardArt src={cardImageSrc(row)} alt={row.name} />
+                              <label class="deck-sell-art-check" title={`Select ${row.name}`}>
                                 <input
                                   type="checkbox"
                                   disabled={isListed()}
@@ -709,15 +706,15 @@ export default function CompetitiveDecklistSell() {
                                   onChange={() => togglePick(row.key)}
                                   aria-label={`Select ${row.name}`}
                                 />
-                                <span class="deck-sell-sec-tag">{row.section}</span>
                               </label>
+                              <span class="deck-sell-qty-badge">×{row.qty}</span>
                               <Show
                                 when={!isListed()}
-                                fallback={<span class="deck-sell-status is-ok">Listed ✓</span>}
+                                fallback={<span class="deck-sell-art-listed">✓</span>}
                               >
                                 <button
                                   type="button"
-                                  class="deck-sell-remove"
+                                  class="deck-sell-art-remove"
                                   title="Exclude card from batch"
                                   onClick={() => updateRow(row.key, { included: false })}
                                 >
@@ -726,24 +723,10 @@ export default function CompetitiveDecklistSell() {
                               </Show>
                             </div>
 
-                            <div class="deck-sell-card-art">
-                              <CardArt src={cardImageSrc(row)} alt={row.name} />
-                              <span class="deck-qty-pill">×{row.qty}</span>
-                            </div>
-
-                            <div class="deck-sell-card-ident">
-                              <strong title={row.name}>{row.name}</strong>
-                              <SellExpansionPick
-                                row={row}
-                                disabled={isListed()}
-                                onPickPrinting={(cand) => applyPrintingPick(row, cand)}
-                              />
-                            </div>
-
-                            <div class="deck-sell-controls">
-                              <div class="deck-sell-qty-row">
-                                <span class="muted">Qty</span>
-                                <div class="deck-sell-stepper">
+                            <div class="deck-sell-card-body">
+                              <div class="deck-sell-title-row">
+                                <strong title={row.name}>{row.name}</strong>
+                                <div class="deck-sell-stepper" aria-label={`Quantity for ${row.name}`}>
                                   <button
                                     type="button"
                                     disabled={isListed() || row.qty <= 1}
@@ -771,6 +754,12 @@ export default function CompetitiveDecklistSell() {
                                   </button>
                                 </div>
                               </div>
+
+                              <SellExpansionPick
+                                row={row}
+                                disabled={isListed()}
+                                onPickPrinting={(cand) => applyPrintingPick(row, cand)}
+                              />
 
                               <div class="deck-sell-mini-grid">
                                 <SellConditionPick
@@ -1035,7 +1024,7 @@ export default function CompetitiveDecklistSell() {
                 </section>
               </Show>
 
-              {/* Sticky Submit Dock */}
+              {/* Slim Floating Submit Dock */}
               <div class="deck-sell-dock">
                 <div class="deck-sell-dock-meta">
                   <strong>
@@ -1049,7 +1038,7 @@ export default function CompetitiveDecklistSell() {
                     </Show>
                     <Show when={listedCount() > 0}>
                       {' · '}
-                      <span class="deck-sell-ok">{listedCount()} already listed</span>
+                      <span class="deck-sell-ok">{listedCount()} listed</span>
                     </Show>
                   </span>
                 </div>
@@ -1060,7 +1049,6 @@ export default function CompetitiveDecklistSell() {
                       Listing {progress().done} / {progress().total}…
                     </span>
                   </Show>
-                  <a class="btn ghost" href={backHref()}>Back</a>
                   <Show
                     when={signedIn()}
                     fallback={(

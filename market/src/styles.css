@@ -7829,113 +7829,209 @@ dialog.zoom:not([open]) {
 /* -------------------------------------------------------------------------- */
 
 .deck-sell-page {
-  padding-bottom: 6.5rem;
+  padding-top: 0.75rem;
+  padding-bottom: 5.5rem;
 }
 
-.deck-sell-head {
+.deck-sell-hero {
+  position: relative;
+  overflow: hidden;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
-  background: var(--g4);
-  border: 1px solid var(--g5);
+  gap: 0.9rem;
+  padding: 0.85rem 1.1rem;
+  margin-bottom: 0.7rem;
   border-radius: 16px;
-  padding: 1.1rem 1.25rem;
-  margin-bottom: 1rem;
+  border: 1px solid rgb(255 211 61 / 0.24);
+  background: linear-gradient(125deg, color-mix(in srgb, var(--g3) 82%, #1d1a30), var(--g4));
 }
 
-.deck-sell-kicker-row {
+.deck-sell-hero::before {
+  content: '';
+  position: absolute;
+  inset: -25%;
+  background-image: var(--sell-hero-art);
+  background-size: cover;
+  background-position: 20% 35%;
+  filter: blur(34px) saturate(1.25);
+  opacity: 0.16;
+  pointer-events: none;
+}
+
+.deck-sell-hero > * {
+  position: relative;
+  z-index: 1;
+}
+
+.deck-sell-hero-left {
+  display: flex;
+  align-items: center;
+  gap: 0.95rem;
+  min-width: 0;
+  flex: 1 1 20rem;
+}
+
+.deck-sell-mini-fan {
+  position: relative;
+  width: 4.9rem;
+  height: 4.5rem;
+  flex: none;
+}
+
+.deck-sell-fan-card {
+  position: absolute;
+  top: 0.1rem;
+  left: 0.85rem;
+  width: 3.1rem;
+  aspect-ratio: 63 / 88;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 0.22);
+  box-shadow: 0 8px 18px rgb(0 0 0 / 0.55);
+  background: var(--g2);
+}
+
+.deck-sell-fan-card img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.deck-sell-fan-card.is-pos-0 { z-index: 3; }
+.deck-sell-fan-card.is-pos-1 { z-index: 2; transform: translate(-0.75rem, 0.2rem) rotate(-11deg); opacity: 0.9; }
+.deck-sell-fan-card.is-pos-2 { z-index: 1; transform: translate(0.75rem, 0.22rem) rotate(11deg); opacity: 0.85; }
+
+.deck-sell-hero-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+}
+
+.deck-sell-hero-top {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.45rem;
-  margin-bottom: 0.35rem;
-  font-size: 0.84rem;
+  gap: 0.4rem;
+  font-size: 0.76rem;
+}
+
+.deck-sell-back-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.52rem;
+  border-radius: 999px;
+  background: rgb(20 18 28 / 0.75);
+  border: 1px solid var(--g5);
+  color: var(--text);
+  font-weight: 700;
+  font-size: 0.72rem;
+}
+
+.deck-sell-back-pill:hover {
+  border-color: var(--yellow);
+  color: var(--yellow);
+  text-decoration: none;
 }
 
 .deck-sell-badge {
   display: inline-flex;
   align-items: center;
-  padding: 0.16rem 0.55rem;
+  padding: 0.14rem 0.48rem;
   border-radius: 999px;
   background: rgb(255 211 61 / 0.16);
-  border: 1px solid rgb(255 211 61 / 0.5);
+  border: 1px solid rgb(255 211 61 / 0.45);
   color: var(--yellow);
-  font-size: 0.72rem;
+  font-size: 0.68rem;
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
 
+.deck-sell-player {
+  color: var(--muted);
+  font-weight: 600;
+}
+
 .deck-sell-title {
-  margin: 0 0 0.25rem;
-  font-size: clamp(1.35rem, 2.2vw, 1.85rem);
-}
-
-.deck-sell-head-main {
-  flex: 1 1 20rem;
-  min-width: 0;
-}
-
-.deck-sell-lede {
   margin: 0;
-  font-size: 0.88rem;
-  max-width: 34rem;
+  font-size: clamp(1.25rem, 2.1vw, 1.65rem);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
 }
 
-.deck-sell-head-stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.6rem;
+.deck-sell-hero-right {
+  flex: none;
 }
 
-.deck-sell-stat {
-  min-width: 6.8rem;
-  padding: 0.55rem 0.85rem;
+.deck-sell-metrics {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.48rem 0.9rem;
   border-radius: 12px;
-  background: var(--g2);
-  border: 1px solid var(--g5);
+  background: rgb(16 14 24 / 0.72);
+  border: 1px solid rgb(255 255 255 / 0.1);
+  backdrop-filter: blur(8px);
+}
+
+.deck-sell-metric {
   display: flex;
   flex-direction: column;
+  line-height: 1.15;
 }
 
-.deck-sell-stat strong {
-  font-size: 1.15rem;
-  line-height: 1.2;
+.deck-sell-metric strong {
+  font-size: 1.05rem;
+  font-weight: 800;
 }
 
-.deck-sell-stat span {
-  font-size: 0.72rem;
+.deck-sell-metric span {
+  font-size: 0.68rem;
   color: var(--muted);
 }
 
-.deck-sell-stat.is-gold strong {
+.deck-sell-metric.is-gold strong {
   color: var(--yellow);
 }
 
-.deck-sell-defaults {
-  background: var(--g3);
+.deck-sell-sep {
+  width: 1px;
+  height: 1.8rem;
+  background: rgb(255 255 255 / 0.1);
+}
+
+/* Unified Command Bar */
+.deck-sell-command {
+  position: relative;
+  background: color-mix(in srgb, var(--g3) 90%, var(--g4));
   border: 1px solid var(--g5);
   border-radius: 14px;
-  padding: 0.85rem 1rem;
-  margin-bottom: 0.85rem;
+  padding: 0.65rem 0.85rem;
+  margin-bottom: 0.8rem;
+}
+
+.deck-sell-command:has(.dsp-pick.is-open) {
+  z-index: 35;
 }
 
 .deck-sell-defaults-grid {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 0.65rem;
+  gap: 0.5rem;
 }
 
 .deck-sell-field {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: 0.2rem;
 }
 
 .deck-sell-field span {
-  font-size: 0.7rem;
+  font-size: 0.65rem;
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -7946,30 +8042,52 @@ dialog.zoom:not([open]) {
 .deck-sell-field input {
   width: 100%;
   min-width: 0;
+  min-height: 2.05rem;
   background: var(--g2);
   color: var(--text);
   border: 1px solid var(--g5);
   border-radius: 9px;
-  padding: 0.42rem 0.55rem;
+  padding: 0.34rem 0.5rem;
   font-family: inherit;
-  font-size: 0.82rem;
+  font-size: 0.78rem;
   font-weight: 700;
 }
 
-.deck-sell-defaults-actions {
+.deck-sell-command-foot {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.55rem;
-  margin-top: 0.75rem;
-  padding-top: 0.65rem;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.6rem;
+  padding-top: 0.55rem;
   border-top: 1px solid rgb(255 255 255 / 0.06);
 }
 
+.deck-sell-command-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.42rem;
+}
+
+.deck-sell-pick-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.3rem 0.55rem;
+  border-radius: 8px;
+  background: var(--g2);
+  border: 1px solid var(--g5);
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
 .deck-sell-apply-btn {
-  padding: 0.38rem 0.75rem;
-  font-size: 0.78rem;
-  border-radius: 9px;
+  padding: 0.3rem 0.62rem;
+  font-size: 0.75rem;
+  border-radius: 8px;
 }
 
 .deck-sell-energy-btn:hover {
@@ -7983,42 +8101,17 @@ dialog.zoom:not([open]) {
 }
 
 .deck-sell-sync-note {
-  font-size: 0.78rem;
-  margin-left: auto;
-}
-
-.deck-sell-pickbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  margin-bottom: 0.9rem;
-}
-
-.deck-sell-pick-left {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.6rem;
-}
-
-.deck-sell-pick-all {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  font-size: 0.84rem;
-  cursor: pointer;
+  font-size: 0.74rem;
 }
 
 .deck-sell-chip-btn {
   border: 1px solid var(--g5);
-  background: var(--g3);
+  background: var(--g2);
   color: var(--text);
   border-radius: 8px;
-  padding: 0.3rem 0.65rem;
+  padding: 0.28rem 0.55rem;
   font-family: inherit;
-  font-size: 0.76rem;
+  font-size: 0.74rem;
   font-weight: 700;
   cursor: pointer;
 }
@@ -8033,21 +8126,31 @@ dialog.zoom:not([open]) {
   color: #f87171;
 }
 
+/* Compact Dense Card Grid */
 .deck-sell-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(12.2rem, 1fr));
-  gap: 0.85rem;
+  grid-template-columns: repeat(auto-fill, minmax(11.1rem, 1fr));
+  gap: 0.65rem;
 }
 
 .deck-sell-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   background: var(--g4);
   border: 1px solid var(--g5);
-  border-radius: 14px;
-  padding: 0.65rem;
-  gap: 0.5rem;
-  transition: border-color 120ms ease;
+  border-radius: 13px;
+  padding: 0.42rem;
+  gap: 0.42rem;
+  transition: border-color 120ms ease, transform 120ms ease;
+}
+
+.deck-sell-card:hover {
+  border-color: rgb(255 255 255 / 0.2);
+}
+
+.deck-sell-card:has(.dsp-pick.is-open) {
+  z-index: 30;
 }
 
 .deck-sell-card.is-picked {
@@ -8064,26 +8167,217 @@ dialog.zoom:not([open]) {
   border-color: rgb(251 191 36 / 0.6);
 }
 
-.deck-sell-card-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.4rem;
+.deck-sell-card-art {
+  position: relative;
+  aspect-ratio: 63 / 88;
+  border-radius: 9px;
+  overflow: hidden;
+  background: var(--g2);
 }
 
-.deck-sell-check {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
+.deck-sell-card-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.deck-sell-art-check {
+  position: absolute;
+  top: 0.35rem;
+  left: 0.35rem;
+  width: 1.55rem;
+  height: 1.55rem;
+  border-radius: 7px;
+  background: rgb(16 14 24 / 0.82);
+  border: 1px solid rgb(255 255 255 / 0.22);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+}
+
+.deck-sell-art-check input {
+  margin: 0;
+  accent-color: var(--yellow);
   cursor: pointer;
 }
 
-.deck-sell-sec-tag {
+.deck-sell-qty-badge {
+  position: absolute;
+  bottom: 0.35rem;
+  left: 0.35rem;
+  padding: 0.12rem 0.44rem;
+  border-radius: 7px;
+  background: rgb(16 14 24 / 0.88);
+  border: 1px solid var(--yellow);
+  color: var(--yellow);
+  font-size: 0.74rem;
+  font-weight: 900;
+  line-height: 1.15;
+}
+
+.deck-sell-art-remove,
+.deck-sell-art-listed {
+  position: absolute;
+  top: 0.35rem;
+  right: 0.35rem;
+  width: 1.55rem;
+  height: 1.55rem;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  font-size: 1rem;
+  font-weight: 800;
+  line-height: 1;
+  background: rgb(16 14 24 / 0.82);
+  border: 1px solid rgb(255 255 255 / 0.2);
+  color: var(--text);
+  backdrop-filter: blur(4px);
+}
+
+.deck-sell-art-remove {
+  cursor: pointer;
+}
+
+.deck-sell-art-remove:hover {
+  background: rgb(220 38 38 / 0.88);
+  border-color: #f87171;
+  color: #fff;
+}
+
+.deck-sell-art-listed {
+  color: #4ade80;
+  border-color: rgb(74 222 128 / 0.6);
+  font-size: 0.82rem;
+}
+
+.deck-sell-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.34rem;
+  flex: 1 1 auto;
+}
+
+.deck-sell-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.deck-sell-title-row strong {
+  font-size: 0.82rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.deck-sell-stepper {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  background: var(--g2);
+  border: 1px solid var(--g5);
+  border-radius: 7px;
+  overflow: hidden;
+}
+
+.deck-sell-stepper button {
+  width: 1.45rem;
+  height: 1.5rem;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.85rem;
+  font-weight: 800;
+  cursor: pointer;
+  padding: 0;
+}
+
+.deck-sell-stepper button:hover:not(:disabled) {
+  background: var(--g4);
+  color: var(--yellow);
+}
+
+.deck-sell-stepper input {
+  width: 1.65rem;
+  border: 0;
+  background: transparent;
+  color: var(--yellow);
+  text-align: center;
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 800;
+  padding: 0;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.deck-sell-stepper input::-webkit-outer-spin-button,
+.deck-sell-stepper input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.deck-sell-mini-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.15fr) minmax(0, 0.95fr);
+  gap: 0.24rem;
+}
+
+.deck-sell-price-box {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  background: var(--g2);
+  border: 1px solid var(--g5);
+  border-radius: 8px;
+  padding: 0.26rem 0.45rem;
+}
+
+.deck-sell-price-box:focus-within {
+  border-color: var(--yellow);
+}
+
+.deck-sell-cur {
   font-size: 0.68rem;
   font-weight: 800;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
   color: var(--muted);
+}
+
+.deck-sell-price-box input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--yellow);
+  font-family: inherit;
+  font-size: 0.84rem;
+  font-weight: 800;
+  text-align: right;
+  outline: none;
+}
+
+.deck-sell-price-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.68rem;
+  margin-top: 0.16rem;
+}
+
+.deck-sell-line-tot {
+  color: var(--text);
+}
+
+.deck-sell-row-err {
+  margin: 0;
+  font-size: 0.7rem;
+  color: #f87171;
 }
 
 .deck-sell-remove {
@@ -8108,174 +8402,6 @@ dialog.zoom:not([open]) {
   color: #4ade80;
 }
 
-.deck-sell-card-art {
-  position: relative;
-  aspect-ratio: 63 / 88;
-  border-radius: 9px;
-  overflow: hidden;
-  background: var(--g2);
-}
-
-.deck-sell-card-art img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.deck-sell-card-ident {
-  display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
-  min-width: 0;
-}
-
-.deck-sell-card-ident strong {
-  font-size: 0.85rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.deck-sell-card-ident span {
-  font-size: 0.72rem;
-}
-
-.deck-sell-controls {
-  display: flex;
-  flex-direction: column;
-  gap: 0.45rem;
-  margin-top: auto;
-}
-
-.deck-sell-qty-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 0.74rem;
-}
-
-.deck-sell-stepper {
-  display: inline-flex;
-  align-items: center;
-  background: var(--g2);
-  border: 1px solid var(--g5);
-  border-radius: 8px;
-  overflow: hidden;
-}
-
-.deck-sell-stepper button {
-  width: 1.65rem;
-  height: 1.65rem;
-  border: 0;
-  background: transparent;
-  color: var(--text);
-  font-weight: 800;
-  cursor: pointer;
-}
-
-.deck-sell-stepper button:hover:not(:disabled) {
-  background: var(--g4);
-  color: var(--yellow);
-}
-
-.deck-sell-stepper input {
-  width: 2.2rem;
-  border: 0;
-  background: transparent;
-  color: var(--yellow);
-  text-align: center;
-  font-family: inherit;
-  font-size: 0.8rem;
-  font-weight: 800;
-}
-
-.deck-sell-card {
-  position: relative;
-}
-
-.deck-sell-card:has(.dsp-pick.is-open) {
-  z-index: 30;
-}
-
-.deck-sell-defaults {
-  position: relative;
-}
-
-.deck-sell-defaults:has(.dsp-pick.is-open) {
-  z-index: 35;
-}
-
-.deck-sell-mini-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.15fr) minmax(0, 0.95fr);
-  gap: 0.28rem;
-}
-
-.deck-sell-mini-grid select {
-  width: 100%;
-  min-width: 0;
-  background: var(--g2);
-  color: var(--text);
-  border: 1px solid var(--g5);
-  border-radius: 7px;
-  padding: 0.28rem 0.25rem;
-  font-family: inherit;
-  font-size: 0.72rem;
-  font-weight: 700;
-}
-
-.deck-sell-price-box {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-  background: var(--g2);
-  border: 1px solid var(--g5);
-  border-radius: 8px;
-  padding: 0.32rem 0.5rem;
-}
-
-.deck-sell-price-box:focus-within {
-  border-color: var(--yellow);
-}
-
-.deck-sell-cur {
-  font-size: 0.7rem;
-  font-weight: 800;
-  color: var(--muted);
-}
-
-.deck-sell-price-box input {
-  width: 100%;
-  min-width: 0;
-  border: 0;
-  background: transparent;
-  color: var(--yellow);
-  font-family: inherit;
-  font-size: 0.86rem;
-  font-weight: 800;
-  text-align: right;
-  outline: none;
-}
-
-.deck-sell-price-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 0.7rem;
-  margin-top: 0.22rem;
-}
-
-.deck-sell-line-tot {
-  color: var(--text);
-}
-
-.deck-sell-row-err {
-  margin: 0;
-  font-size: 0.72rem;
-  color: #f87171;
-}
-
 .deck-sell-table-wrap {
   overflow-x: auto;
   background: var(--g4);
@@ -8291,34 +8417,33 @@ dialog.zoom:not([open]) {
 
 .deck-sell-table th,
 .deck-sell-table td {
-  padding: 0.55rem 0.65rem;
+  padding: 0.5rem 0.6rem;
   border-bottom: 1px solid rgb(255 255 255 / 0.06);
   text-align: left;
   vertical-align: middle;
 }
 
 .deck-sell-table th {
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--muted);
 }
 
-.deck-sell-table select,
 .deck-sell-tbl-qty,
 .deck-sell-tbl-price {
   background: var(--g2);
-  color: var(--text);
+  color: var(--yellow);
   border: 1px solid var(--g5);
   border-radius: 7px;
-  padding: 0.3rem 0.45rem;
+  padding: 0.28rem 0.42rem;
   font-family: inherit;
   font-size: 0.8rem;
   font-weight: 700;
 }
 
-.deck-sell-tbl-qty { width: 3.4rem; text-align: center; color: var(--yellow); }
-.deck-sell-tbl-price { width: 5.2rem; text-align: right; color: var(--yellow); }
+.deck-sell-tbl-qty { width: 3.4rem; text-align: center; }
+.deck-sell-tbl-price { width: 5.2rem; text-align: right; }
 .deck-sell-tbl-total { font-weight: 800; white-space: nowrap; }
 
 .deck-sell-tbl-card {
@@ -8458,7 +8583,7 @@ dialog.zoom:not([open]) {
   min-height: 1.78rem;
   padding: 0.2rem 0.42rem;
   border-radius: 8px;
-  margin-top: 0.18rem;
+  margin-top: 0;
   background: color-mix(in srgb, var(--g2) 85%, var(--g3));
 }
 
@@ -8723,27 +8848,18 @@ dialog.zoom:not([open]) {
   font-size: 0.7rem;
 }
 
-.deck-sell-head-cta {
-  width: auto;
-  align-self: stretch;
-  display: inline-flex;
-  align-items: center;
-  padding: 0.55rem 1.05rem;
-  white-space: nowrap;
-}
-
 .deck-sell-dock {
   position: sticky;
-  bottom: 0.85rem;
+  bottom: 0.75rem;
   z-index: 25;
-  margin-top: 1.5rem;
+  margin-top: 1.1rem;
   margin-right: 4.5rem;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.85rem;
-  padding: 0.85rem 1.15rem;
+  gap: 0.75rem;
+  padding: 0.62rem 0.95rem;
   border-radius: 14px;
   background: color-mix(in srgb, var(--g2) 92%, #000);
   border: 1px solid rgb(255 211 61 / 0.45);
