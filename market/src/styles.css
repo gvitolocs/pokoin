@@ -8403,72 +8403,172 @@ dialog.zoom:not([open]) {
 }
 
 .deck-sell-table-wrap {
-  overflow-x: auto;
   background: var(--g4);
   border: 1px solid var(--g5);
   border-radius: 14px;
+  overflow: visible;
 }
 
 .deck-sell-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.84rem;
+  font-size: 0.82rem;
 }
 
-.deck-sell-table th,
-.deck-sell-table td {
-  padding: 0.5rem 0.6rem;
-  border-bottom: 1px solid rgb(255 255 255 / 0.06);
-  text-align: left;
-  vertical-align: middle;
-}
-
-.deck-sell-table th {
-  font-size: 0.7rem;
+.deck-sell-table thead th {
+  padding: 0.48rem 0.42rem;
+  font-size: 0.66rem;
+  font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--muted);
+  background: color-mix(in srgb, var(--g3) 80%, var(--g2));
+  border-bottom: 1px solid var(--g5);
+  text-align: left;
+  white-space: nowrap;
 }
 
-.deck-sell-tbl-qty,
+.deck-sell-table thead th:first-child { border-top-left-radius: 13px; }
+.deck-sell-table thead th:last-child { border-top-right-radius: 13px; }
+
+.deck-sell-table tbody tr {
+  position: relative;
+  transition: background-color 110ms ease;
+}
+
+.deck-sell-table tbody tr:hover {
+  background: rgb(255 255 255 / 0.03);
+}
+
+.deck-sell-table tbody tr.is-picked {
+  background: rgb(255 211 61 / 0.07);
+}
+
+.deck-sell-table tbody tr.is-listed {
+  opacity: 0.72;
+}
+
+.deck-sell-table tbody tr:has(.dsp-pick.is-open) {
+  z-index: 30;
+}
+
+.deck-sell-table tbody td {
+  padding: 0.36rem 0.42rem;
+  border-bottom: 1px solid rgb(255 255 255 / 0.055);
+  vertical-align: middle;
+}
+
+.deck-sell-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.deck-sell-table .col-pick { width: 1.9rem; text-align: center; padding-left: 0.55rem; padding-right: 0.25rem; }
+.deck-sell-table .col-pick input { margin: 0; accent-color: var(--yellow); cursor: pointer; }
+.deck-sell-table .col-card { width: 100%; max-width: 0; }
+.deck-sell-table .col-qty { width: 4.9rem; white-space: nowrap; }
+.deck-sell-table .col-cond { width: 3.9rem; }
+.deck-sell-table .col-lang { width: 4.6rem; }
+.deck-sell-table .col-fin { width: 3.8rem; }
+.deck-sell-table .col-unit { width: 4.5rem; text-align: right; }
+.deck-sell-table .col-tot { width: 4.8rem; text-align: right; white-space: nowrap; }
+.deck-sell-table .col-act { width: 2rem; text-align: center; padding-right: 0.5rem; }
+
+.deck-sell-tbl-stepper {
+  height: 1.85rem;
+}
+
+.deck-sell-tbl-stepper button {
+  width: 1.35rem;
+  height: 1.8rem;
+}
+
+.deck-sell-tbl-stepper input {
+  width: 1.65rem;
+}
+
 .deck-sell-tbl-price {
+  width: 4.3rem;
+  height: 1.85rem;
   background: var(--g2);
   color: var(--yellow);
   border: 1px solid var(--g5);
   border-radius: 7px;
-  padding: 0.28rem 0.42rem;
+  padding: 0.2rem 0.4rem;
   font-family: inherit;
-  font-size: 0.8rem;
-  font-weight: 700;
+  font-size: 0.78rem;
+  font-weight: 800;
+  text-align: right;
+  outline: none;
 }
 
-.deck-sell-tbl-qty { width: 3.4rem; text-align: center; }
-.deck-sell-tbl-price { width: 5.2rem; text-align: right; }
-.deck-sell-tbl-total { font-weight: 800; white-space: nowrap; }
+.deck-sell-tbl-price:focus {
+  border-color: var(--yellow);
+}
+
+.deck-sell-tbl-total {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--text);
+}
 
 .deck-sell-tbl-card {
   display: flex;
   align-items: center;
   gap: 0.55rem;
+  min-width: 0;
 }
 
-.deck-sell-tbl-card img {
+.deck-sell-tbl-thumb {
   width: 2rem;
   height: 2.8rem;
-  aspect-ratio: 63 / 88;
   border-radius: 4px;
-  object-fit: cover;
+  overflow: hidden;
   flex: none;
+  background: var(--g2);
+  display: block;
 }
 
-.deck-sell-tbl-card div {
-  display: flex;
-  flex-direction: column;
+.deck-sell-tbl-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .deck-sell-tbl-ident {
-  gap: 0.22rem;
-  min-width: 10.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.deck-sell-tbl-ident > strong {
+  font-size: 0.84rem;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.deck-sell-tbl-ident .dsp-exp {
+  max-width: 13.5rem;
+}
+
+.deck-sell-tbl-ident .dsp-exp-btn {
+  min-height: 1.55rem;
+  padding: 0.14rem 0.36rem;
+  border-radius: 6px;
+}
+
+@media (max-width: 720px) {
+  .deck-sell-table-wrap {
+    overflow-x: auto;
+  }
+  .deck-sell-table .col-card {
+    max-width: none;
+    min-width: 11rem;
+  }
 }
 
 /* Rich sell-desk dropdown pickers (Condition colors, Language flags, Finish, Expansion icon) */
