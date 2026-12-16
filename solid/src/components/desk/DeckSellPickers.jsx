@@ -321,3 +321,130 @@ export function SellExpansionPick(props) {
     </div>
   );
 }
+
+/**
+ * ScanDesk-style Location combobox: lets the seller pick from their existing
+ * inventory locations (`fetchSellerBoxSlots`), pick the suggested deck name,
+ * or type a new box/binder/location name.
+ */
+export function SellLocationPick(props) {
+  const [open, setOpen] = createSignal(false);
+  const [active, setActive] = createSignal(0);
+  let root;
+  dismissWhileOpen(open, setOpen, () => root);
+
+  const suggestions = () => {
+    const q = String(props.value || '').trim().toLowerCase();
+    const seen = new Set();
+    const out = [];
+    for (const box of props.boxes || []) {
+      const name = String(box?.box ?? box ?? '').trim();
+      if (!name) continue;
+      const key = name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (!q || key.includes(q)) {
+        out.push({
+          name,
+          meta: Number(box?.count || box?.cards || 0) > 0 ? `${Number(box.count || box.cards)} cards` : 'Existing',
+        });
+      }
+    }
+    const preset = String(props.deckSuggestion || '').trim();
+    if (preset && !seen.has(preset.toLowerCase()) && (!q || preset.toLowerCase().includes(q))) {
+      out.push({ name: preset, meta: 'New for deck' });
+    }
+    return out.slice(0, 10);
+  };
+
+  function choose(val) {
+    props.onChange?.(val);
+    setOpen(false);
+  }
+
+  return (
+    <div class={['dsp-pick', 'dsp-loc', { 'is-open': open() }]} ref={(el) => { root = el; }}>
+      <div class="dsp-loc-wrap">
+        <input
+          type="text"
+          class="dsp-loc-input"
+          maxlength={64}
+          autocomplete="off"
+          role="combobox"
+          aria-expanded={open() ? 'true' : 'false'}
+          aria-autocomplete="list"
+          placeholder={props.placeholder || 'Box A, Binder 1…'}
+          value={props.value || ''}
+          onFocus={() => { setOpen(true); setActive(0); }}
+          onInput={(e) => {
+            props.onChange?.(e.currentTarget.value);
+            setOpen(true);
+            setActive(0);
+          }}
+          onKeyDown={(e) => {
+            const list = suggestions();
+            if (open() && list.length) {
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                setActive((i) => Math.min(list.length - 1, i + 1));
+                return;
+              }
+              if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                setActive((i) => Math.max(0, i - 1));
+                return;
+              }
+              if (e.key === 'Enter' && list[active()]) {
+                e.preventDefault();
+                choose(list[active()].name);
+                return;
+              }
+            }
+            if (e.key === 'Escape') setOpen(false);
+          }}
+        />
+        <Show when={Boolean(String(props.value || '').trim())}>
+          <button
+            type="button"
+            class="dsp-loc-clear"
+            aria-label="Clear location"
+            onClick={() => props.onChange?.('')}
+          >
+            ×
+          </button>
+        </Show>
+        <button
+          type="button"
+          class="dsp-loc-toggle"
+          tabindex={-1}
+          aria-label="Toggle saved locations"
+          onClick={() => setOpen((v) => !v)}
+        >
+          <Caret />
+        </button>
+      </div>
+
+      <Show when={open() && suggestions().length > 0}>
+        <ul class="dsp-menu dsp-menu-loc" role="listbox" aria-label="Locations">
+          <For each={suggestions()}>
+            {(item, idx) => (
+              <li>
+                <button
+                  type="button"
+                  role="option"
+                  class={{ 'is-active': idx() === active() }}
+                  aria-selected={String(props.value || '').trim().toLowerCase() === item.name.toLowerCase() ? 'true' : 'false'}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => choose(item.name)}
+                >
+                  <span class="dsp-opt-label">{item.name}</span>
+                  <span class="dsp-loc-meta muted">{item.meta}</span>
+                </button>
+              </li>
+            )}
+          </For>
+        </ul>
+      </Show>
+    </div>
+  );
+}
