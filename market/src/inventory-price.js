@@ -180,26 +180,29 @@ export function inventoryMarketValue(prices, row, source) {
       title: `Cheapest scanned Cardmarket offer with this card's condition, language, finish and 1st edition, as listed.${seen}${asOf}`,
     };
   }
-  if (source === 'cardtrader') {
-    // Only the cheapest professional seller with the same condition,
-    // language and finishes counts: another condition, a private one-off
-    // ask, or the plain copy of a reverse card is not this card's price.
-    // The other games read the extension's price file: CardTrader Zero
-    // sellers, this condition or better.
-    const value = positive(entry.ctMatchedPkn);
+  if (source === 'cardtrader' || source === 'cardtraderzeropro' || source === 'cardtraderzeronormal') {
+    const zeroTier = source === 'cardtraderzeropro' ? 'pro' : source === 'cardtraderzeronormal' ? 'normal' : '';
+    const mapKey = zeroTier === 'normal' ? 'ctMatchZeroNormal' : zeroTier === 'pro' ? 'ctMatchZero' : 'ctMatch';
+    const facetKey = /[GSA]/.test(finishFlags(row)) ? '' : 'CLFE';
+    const matchedEntry = entry[mapKey]?.[facetKey];
+    const value = zeroTier ? positive(matchedEntry?.pkn) : positive(entry.ctMatchedPkn);
     if (value == null) return null;
-    const ask = positive(entry.ctMatchedGrossPkn);
+    const ask = zeroTier ? positive(matchedEntry?.grossPkn) : positive(entry.ctMatchedGrossPkn);
     // `ctAsOf`: when the price store was refilled (docs/PRICING.md "Price store").
-    const asOf = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(String(entry.ctAsOf || ''))
+    const asOf = !zeroTier && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(String(entry.ctAsOf || ''))
       ? ` Prices of ${String(entry.ctAsOf).slice(0, 16).replace('T', ' ')} UTC.`
       : '';
-    // `ctMatchedPkn` is what a seller nets at that ask, after CardTrader's
-    // commission and its VAT (server: ct_fees); `ctMatchedGrossPkn` is the ask.
-    const gross = positive(entry.ctMatchedGrossPkn);
-    const fee = entry.ctFee && Number.isFinite(Number(entry.ctFee.pct))
-      ? ` Net of CardTrader's ${Number(entry.ctFee.pct)}% seller fee + ${Number(entry.ctFee.vatPct) || 0}% VAT${gross != null ? ` (ask ${formatPknNumber(gross, { maximumFractionDigits: 0 })} PKN)` : ''}.`
-      : '';
-    const offers = positive(entry.ctMatch?.CLFE?.offers);
+    const fee = zeroTier
+      ? (ask != null ? ` Net of CardTrader Zero seller fee (ask ${formatPknNumber(ask, { maximumFractionDigits: 0 })} PKN).` : '')
+      : (entry.ctFee && Number.isFinite(Number(entry.ctFee.pct))
+        ? ` Net of CardTrader's ${Number(entry.ctFee.pct)}% seller fee + ${Number(entry.ctFee.vatPct) || 0}% VAT${ask != null ? ` (ask ${formatPknNumber(ask, { maximumFractionDigits: 0 })} PKN)` : ''}.`
+        : '');
+    const offers = positive(matchedEntry?.offers);
+    const offersLabel = zeroTier === 'normal'
+      ? 'normal'
+      : entry.ctBasis === 'zero'
+        ? 'Zero'
+        : 'pro';
     const cmTrendPkn = positive(entry.sources?.cardmarket?.trend?.[/[RH]/.test(finishFlags(row)) ? 'F' : '']?.pkn);
     const cmpBase = ask ?? value;
     const cmRatio = cmTrendPkn != null && cmpBase >= 50 ? (cmpBase / cmTrendPkn) : null;
@@ -207,20 +210,26 @@ export function inventoryMarketValue(prices, row, source) {
       ? { ratio: Math.round(cmRatio * 10) / 10, refLabel: 'CM', refPkn: cmTrendPkn }
       : null;
     const depthNote = offers != null
-      ? ` ${offers} matching ${entry.ctBasis === 'zero' ? 'Zero' : 'pro'} ${offers === 1 ? 'offer' : 'offers'} seen.`
+      ? ` ${offers} matching ${offersLabel} ${offers === 1 ? 'offer' : 'offers'} seen.`
       : '';
     const outlierNote = outlier
       ? ` Warning: ${outlier.ratio}× above Cardmarket guide trend (${formatPknNumber(cmTrendPkn, { maximumFractionDigits: 0 })} PKN) — thin-book CardTrader slice.`
       : '';
+    const baseTitle = zeroTier === 'normal'
+      ? 'Cheapest normal (private) CardTrader Zero seller with the same condition, language and finish (latest daily dump).'
+      : zeroTier === 'pro'
+        ? 'Cheapest professional CardTrader Zero seller with the same condition, language and finish (latest daily dump).'
+        : entry.ctBasis === 'zero'
+          ? 'Cheapest CardTrader Zero seller with the same language and finish, in this condition or better (nightly price file).'
+          : 'Cheapest professional CardTrader seller with the same condition, language and finish (latest daily dump).';
     return {
       currency: 'PKN', value,
       // The CardTrader ask, shown under the net so the two are never confused.
       askPkn: ask != null && Math.round(ask) !== Math.round(value) ? ask : null,
       offers,
+      offersLabel,
       outlier,
-      title: (entry.ctBasis === 'zero'
-        ? 'Cheapest CardTrader Zero seller with the same language and finish, in this condition or better (nightly price file).'
-        : 'Cheapest professional CardTrader seller with the same condition, language and finish (latest daily dump).') + fee + depthNote + outlierNote + asOf,
+      title: baseTitle + fee + depthNote + outlierNote + asOf,
     };
   }
   const native = positive(entry.pokoinCheapestPkn);

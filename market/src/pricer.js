@@ -274,6 +274,7 @@ export const DEFAULT_STRATEGY = {
   source: 'cardtrader',
   basis: 'offers',
   zeroOnly: false,
+  zeroSeller: 'pro',
   match: { ...MATCH_EXACT },
   feeExclusive: true,
   action: 'match',
@@ -313,7 +314,12 @@ export function normalizeStrategy(input = {}) {
     basis,
     // The setting exists on a CardTrader 'offers' strategy: anywhere else a
     // stored true reads as false (server: `pricing::sanitize_strategy`).
+    // `zeroSeller` separates professional Zero ('pro') from normal Zero ('normal').
     zeroOnly: source === 'cardtrader' && basis === 'offers' && raw.zeroOnly === true,
+    zeroSeller: source === 'cardtrader' && basis === 'offers' && raw.zeroOnly === true
+      && String(raw.zeroSeller || '').toLowerCase() === 'normal'
+      ? 'normal'
+      : 'pro',
     match: matchOf(raw),
     feeExclusive: raw.feeExclusive !== false,
     action: pick(String(raw.action || '').toLowerCase(), PRICER_ACTIONS, 'match'),
@@ -354,6 +360,11 @@ export function strategyZeroOnly(input) {
   return normalizeStrategy(input).zeroOnly === true;
 }
 
+/** Which CardTrader Zero seller tier a `zeroOnly` strategy uses: `'pro'` or `'normal'`. */
+export function strategyZeroSeller(input) {
+  return normalizeStrategy(input).zeroSeller;
+}
+
 /**
  * The market number a strategy starts from, in PKN, or null (server:
  * `pricing::strategy_comp`). CardTrader numbers are fee-exclusive unless the
@@ -381,9 +392,10 @@ export function strategyComp(comp, input) {
   if (source === 'cardtrader' && basis === 'sold') return fromSources() ?? (comp.sources ? null : sold());
   if (source !== 'cardtrader') return fromSources() ?? null;
   const key = matchKey(strategy.match);
-  // Zero sellers only: no `ctMatchZero` entry, no price — never the general offer.
+  // Zero sellers only: no matching Zero map entry, no price — never the general offer.
   if (strategy.zeroOnly) {
-    const zero = comp.ctMatchZero && typeof comp.ctMatchZero === 'object' ? comp.ctMatchZero[key] : null;
+    const map = strategy.zeroSeller === 'normal' ? comp.ctMatchZeroNormal : comp.ctMatchZero;
+    const zero = map && typeof map === 'object' ? map[key] : null;
     return zero ? choose(zero.pkn, zero.grossPkn) : null;
   }
   // The offer of the strategy's toggles; no entry: no such offer.
@@ -490,8 +502,11 @@ export function strategySummary(input, ctx = EUR_CONTEXT) {
   const strategy = normalizeStrategy(input);
   const { source, basis } = strategy;
   const parts = [PRICER_SOURCES.find((entry) => entry.id === source).label];
-  // CardTrader's offers read as before: "CardTrader · all exact · …".
-  if (!(source === 'cardtrader' && basis === 'offers')) {
+  // CardTrader's offers read as before: "CardTrader · all exact · …",
+  // naming the Zero seller tier when Zero-only is on.
+  if (source === 'cardtrader' && basis === 'offers') {
+    if (strategy.zeroOnly) parts.push(strategy.zeroSeller === 'normal' ? 'Zero · normal' : 'Zero · pro');
+  } else {
     parts.push(pricerBases(source).find((entry) => entry.id === basis).words);
   }
   if (!(source === 'pokoin' && basis === 'offers')) parts.push(matchSummary(effectiveMatch(strategy)));

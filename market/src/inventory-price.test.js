@@ -257,3 +257,32 @@ test('CardTrader thin-book outlier flags asks >= 2.5x above Cardmarket guide tre
   assert.equal(liquid.offers, 26);
   assert.equal(liquid.outlier, null);
 });
+
+test('CardTrader Zero pro and Zero normal stay strictly separate', () => {
+  const zeraora = { cardId: '261054', condition: 'NM', language: 'IT' };
+  const book = {
+    '261054:NM:IT:': {
+      ctMatchedPkn: 400,
+      ctMatchedGrossPkn: 436,
+      ctMatch: { CLFE: { pkn: 400, grossPkn: 436, offers: 3 } },
+      ctMatchZero: { CLFE: { pkn: 399, grossPkn: 436, offers: 2 } },
+      ctMatchZeroNormal: { CLFE: { pkn: 346, grossPkn: 378, offers: 3 } },
+      sources: { cardmarket: { trend: { '': { pkn: 256, eur: 1.28 } } } },
+    },
+  };
+  const proZero = inventoryMarketValue(book, zeraora, 'cardtraderzeropro');
+  assert.equal(proZero.value, 399);
+  assert.equal(proZero.askPkn, 436);
+  assert.equal(proZero.offers, 2);
+  assert.equal(proZero.offersLabel, 'pro');
+
+  const normalZero = inventoryMarketValue(book, zeraora, 'cardtraderzeronormal');
+  assert.equal(normalZero.value, 346);
+  assert.equal(normalZero.askPkn, 378);
+  assert.equal(normalZero.offers, 3);
+  assert.equal(normalZero.offersLabel, 'normal');
+
+  // No normal Zero offer returns null rather than falling back to pro Zero.
+  const proOnly = { '261054:NM:IT:': { ctMatchZero: { CLFE: { pkn: 399, grossPkn: 436, offers: 2 } } } };
+  assert.equal(inventoryMarketValue(proOnly, zeraora, 'cardtraderzeronormal'), null);
+});

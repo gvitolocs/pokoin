@@ -223,9 +223,15 @@ async fn a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero() 
     assert_eq!(
         comp["ctMatchZero"]["CLFE"]["grossPkn"],
         json!(360.0),
-        "stale, private and graded offers are not an offer"
+        "stale, private and graded offers are not a pro Zero offer"
     );
     assert_eq!(comp["ctMatchZero"]["CLFE"]["offers"], json!(2));
+    assert_eq!(
+        comp["ctMatchZeroNormal"]["CLFE"]["grossPkn"],
+        json!(140.0),
+        "private Zero offer n3 prices normal Zero while ignoring stale, graded and pro offers"
+    );
+    assert_eq!(comp["ctMatchZeroNormal"]["CLFE"]["offers"], json!(1));
     assert_eq!(
         comp["ctMatch"]["CLFE"]["grossPkn"],
         json!(100.0),
