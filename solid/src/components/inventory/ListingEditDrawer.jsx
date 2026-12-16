@@ -9,10 +9,15 @@ import {
   listingPresets,
   offerFromInventoryRow,
 } from '@market/listing-row-edit.js';
+import { inventoryListingHref } from '@market/inventory-listings.js';
+import { game } from '@market/game.js';
+import { accountSilver } from '../../stores/account.js';
 import { getBearer } from '../../stores/auth.js';
 import { sellerCurrency } from '../../stores/buyer.js';
+import { openCardMarketSource } from '../../pages/scan-desk/market-link.js';
 import { useDialogFocus } from '../../lib/dialog-focus.js';
 import ListingForm from '../desk/ListingForm.jsx';
+import RowThumb from './RowThumb.jsx';
 
 /**
  * "Edit listing" as a drawer: the card desk's ListingForm in its `drawer`
@@ -84,10 +89,49 @@ export default function ListingEditDrawer(props) {
         ref={(el) => { box = el; }}
       >
         <header class="listing-drawer-head">
+          <a
+            class="listing-drawer-thumb"
+            href={inventoryListingHref(row())}
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Open card page in a new tab"
+          >
+            <RowThumb row={row()} />
+          </a>
           <span class="listing-drawer-id">
-            <strong id="listing-drawer-title" class="thread-title">{card().name || 'Listing'}</strong>
-            <span class="thread-meta">
-              {[identity().set, identity().number ? `#${identity().number}` : ''].filter(Boolean).join(' · ')}
+            <a
+              id="listing-drawer-title"
+              class="thread-title listing-drawer-title-link"
+              href={inventoryListingHref(row())}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {card().name || 'Listing'}
+            </a>
+            <span class="listing-drawer-subrow">
+              <span class="thread-meta">
+                {[identity().set, identity().number ? `#${identity().number}` : ''].filter(Boolean).join(' · ')}
+              </span>
+              <Show when={accountSilver()}>
+                <span class="listing-drawer-jumps">
+                  <button
+                    type="button"
+                    class="c-jump-pill is-cm"
+                    title="Open on Cardmarket"
+                    onClick={() => void openCardMarketSource(row(), 'cardmarket', props.game || game().id)}
+                  >
+                    CM ↗
+                  </button>
+                  <button
+                    type="button"
+                    class="c-jump-pill is-ct"
+                    title="Open on CardTrader"
+                    onClick={() => void openCardMarketSource(row(), 'cardtrader', props.game || game().id)}
+                  >
+                    CT ↗
+                  </button>
+                </span>
+              </Show>
             </span>
           </span>
           <button type="button" class="listing-drawer-close" aria-label="Close" onClick={() => props.onClose()}>
@@ -96,7 +140,9 @@ export default function ListingEditDrawer(props) {
         </header>
         <div class="listing-drawer-main">
           <Show when={syncNote()}>
-            <p class="thread-meta listing-drawer-note">{syncNote()}</p>
+            <p class={['thread-meta', 'listing-drawer-note', cardtraderLinked(row()) ? 'is-ct' : 'is-cr']}>
+              {syncNote()}
+            </p>
           </Show>
           <ListingForm
             variant="drawer"
