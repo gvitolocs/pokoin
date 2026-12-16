@@ -3,6 +3,7 @@ import { cardHref, fetchExpansion, fetchPromoFanPool, getJson, imageSrc, peekPro
 import { game, gameHref, isPokemonGame } from '@market/game.js';
 import {
   PROMO_BANNERS,
+  promoLedeSegments,
   promoLogoIsName,
   promoLogoSrc,
   readStoredPromoBanners,
@@ -347,18 +348,33 @@ export default function PromoCarousel() {
               return (
                 <div class="promo-slide">
                   <div class={['promo-copy', { 'is-logo-name': logoName() }]}>
+                    <Show when={slide.kicker || slide.series}>
+                      <p class="promo-kicker">
+                        <span class="promo-kicker-dot" aria-hidden="true" />
+                        <span>{slide.kicker || slide.series}</span>
+                      </p>
+                    </Show>
                     <Show when={logoFailed() !== slide.slug}>
                       <PromoWordmark banner={slide} pokemon={pokemon()} onFail={() => setLogoFailed(slide.slug)} />
                     </Show>
                     <h1 class={logoName() ? 'sr-only' : undefined}>{slide.title}</h1>
-                    <p class="promo-lede">{slide.lede}</p>
+                    <p class="promo-lede">
+                      <For each={promoLedeSegments(slide.lede, slide.highlights)}>
+                        {(segment) => (
+                          segment.accent
+                            ? <strong class="promo-lede-hi">{segment.text}</strong>
+                            : segment.text
+                        )}
+                      </For>
+                    </p>
                     <a
-                      class="btn"
+                      class="btn promo-cta"
                       href={gameHref(`/marketplace/sets/${slide.slug}`)}
                       onPointerEnter={() => prefetchExpansionPage(slide.slug)}
                       onClick={() => track(Action.clickBanner, untrack(fanCards)[0] || { id: slide.slug, name: slide.title })}
                     >
-                      {slide.cta}
+                      <span>{slide.cta}</span>
+                      <span class="promo-cta-arrow" aria-hidden="true">→</span>
                     </a>
                   </div>
                   <PromoFan cards={fanCards()} loading={!pool()?.length} />
