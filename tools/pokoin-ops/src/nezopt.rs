@@ -25,10 +25,9 @@ struct LogSignal {
     window_s: Option<u64>,
 }
 
-const LOG_SIGNALS: [LogSignal; 3] = [
+const LOG_SIGNALS: [LogSignal; 2] = [
     LogSignal { unit: "marketplace-rails-sync.service", needle: "no CARDTRADER_AUTH_TOKEN", window_s: None },
     LogSignal { unit: "poko-shorts.service", needle: "invalid_grant", window_s: None },
-    LogSignal { unit: "pokoin-newsroom.service", needle: "moderation_failed", window_s: Some(3600) },
 ];
 
 pub struct NezCfg {
@@ -39,11 +38,12 @@ pub struct NezCfg {
     pub forwards: Vec<(String, String)>,
     pub k3s_container: String,
     pub k3s_namespace: String,
+    pub cdn_health_url: String,
 }
 
 impl NezCfg {
     pub fn from_env() -> NezCfg {
-        let forwards = env::get_or("POKOIN_SENTINEL_FORWARDS", "infisical=127.0.0.1:8088")
+        let forwards = env::get_or("POKOIN_SENTINEL_FORWARDS", "")
             .split(',')
             .filter_map(|s| s.split_once('='))
             .map(|(n, a)| (n.trim().to_string(), a.trim().to_string()))
@@ -58,6 +58,7 @@ impl NezCfg {
             forwards,
             k3s_container: env::get_or("POKOIN_K3S_CONTAINER", "pokoin-k3s"),
             k3s_namespace: env::get_or("POKOIN_K3S_NAMESPACE", "pokoin-overflow"),
+            cdn_health_url: env::get_or("POKOIN_SENTINEL_CDN_HEALTH_URL", "http://127.0.0.1:18088/health"),
         }
     }
 }
@@ -305,6 +306,29 @@ pub fn checks(cfg: &Cfg, nz: &NezCfg, state: &mut State, now: i64) -> Vec<CheckO
 
     // (d2) the live API pods: no ready replica, a restart, memory at its limit, Failed leftovers.
     outs.push(crate::sentinel::check("pods", 1, || pods::findings(nz, state, now)));
+    if !nz.cdn_health_url.trim().is_empty() {
+        let url = nz.cdn_health_url.clone();
+        outs.push(crate::sentinel::check("cdn", 2, || {
+            let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(5)).build();
+            let v: serde_json::Value = agent.get(&url).call()?.into_json()?;
+            let ok = v["ok"].as_bool().unwrap_or(false);
+            let host = v["host"].as_str().unwrap_or("leftover-cdn");
+            let indexed = v["indexed"].as_u64().unwrap_or(0);
+            let meta = Meta::new("cdn", "leftover-cdn").group("Pokoin");
+            let f = if ok && indexed > 0 {
+                found("cdn.local".into(), Sev::Ok, format!("{host} healthy ({indexed} indexed)"), 2, meta)
+            } else {
+                found(
+                    "cdn.local".into(),
+                    Sev::Crit,
+                    format!("{host} unhealthy (ok={ok}, indexed={indexed}). next: docker logs --tail 30 pokoin-leftover-cdn"),
+                    2,
+                    meta,
+                )
+            };
+            Ok(vec![f])
+        }));
+    }
 
     // (e) forwards: the local target of every active `ssh -R` unit, plus extras.
     outs.push(crate::sentinel::check("forward", 1, || {
@@ -342,8 +366,11 @@ pub fn checks(cfg: &Cfg, nz: &NezCfg, state: &mut State, now: i64) -> Vec<CheckO
     outs.push(crate::sentinel::check("log", 1, || {
         let mut out = Vec::new();
         for s in &LOG_SIGNALS {
-            let props = show(true, &[s.unit.to_string()], &["Id", "LoadState", "InvocationID"])?;
-            let Some(p) = props.first().filter(|p| p.get("LoadState").map(String::as_str) == Some("loaded")) else { continue };
+            let props = show(true, &[s.unit.to_string()], &["Id", "LoadState", "UnitFileState", "InvocationID"])?;
+            let Some(p) = props.first().filter(|p| {
+                p.get("LoadState").map(String::as_str) == Some("loaded")
+                    && !matches!(p.get("UnitFileState").map(String::as_str), Some("disabled" | "masked"))
+            }) else { continue };
             let text = match (s.window_s, p.get("InvocationID").filter(|i| !i.is_empty())) {
                 (Some(w), _) => sys::output("journalctl", &["--user", "-u", s.unit, "--since", &format!("-{w}s"), "-o", "cat", "--no-pager"])?,
                 (None, Some(inv)) => sys::output("journalctl", &["--user", &format!("_SYSTEMD_INVOCATION_ID={inv}"), "-o", "cat", "--no-pager"])?,
@@ -412,12 +439,16 @@ pub fn disks() -> Result<Vec<health::DiskMetric>> {
 }
 
 /// k10temp Tctl, in °C.
+/// CPU package temperature in °C: prefers AMD `k10temp`, then Intel `coretemp`, then `acpitz`.
 pub fn cpu_temp() -> Option<f64> {
-    for entry in std::fs::read_dir("/sys/class/hwmon").ok()?.flatten() {
-        let dir = entry.path();
-        if std::fs::read_to_string(dir.join("name")).is_ok_and(|n| n.trim() == "k10temp") {
-            let milli: f64 = std::fs::read_to_string(dir.join("temp1_input")).ok()?.trim().parse().ok()?;
-            return Some(health::round1(milli / 1000.0));
+    let dirs: Vec<PathBuf> = std::fs::read_dir("/sys/class/hwmon").ok()?.flatten().map(|e| e.path()).collect();
+    for want in ["k10temp", "coretemp", "acpitz"] {
+        for dir in &dirs {
+            if std::fs::read_to_string(dir.join("name")).is_ok_and(|n| n.trim() == want) {
+                if let Some(milli) = std::fs::read_to_string(dir.join("temp1_input")).ok().and_then(|s| s.trim().parse::<f64>().ok()) {
+                    return Some(health::round1(milli / 1000.0));
+                }
+            }
         }
     }
     None

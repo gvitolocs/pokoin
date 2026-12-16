@@ -145,7 +145,21 @@ fn mail_and_ping(unit: &str, user: bool, pushed: &mut Option<(String, String)>) 
             body.push_str(&show);
             body.push_str("\n--- journal ---\n");
             body.push_str(&journal);
-            let sent = mail::send(&mail::subject(&format!("{unit} failed ({result})")), &body);
+            let html = crate::mail_html::render_unit_failure_html(
+                unit,
+                &result,
+                folded,
+                cooldown / 3600,
+                &show,
+                &journal,
+                &env::hostname(),
+                now,
+            );
+            let sent = mail::send_html(
+                &mail::subject_icon("💥", &format!("{unit} failed ({result})")),
+                &body,
+                &html,
+            );
             match sent {
                 Ok(()) => {
                     state = UnitState { last_mail: now, suppressed: 0 };
