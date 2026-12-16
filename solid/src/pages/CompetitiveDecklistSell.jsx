@@ -45,6 +45,7 @@ import {
   SELL_CONDITIONS,
   SELL_LANGUAGES,
   SellConditionPick,
+  SellCountryPick,
   SellExpansionPick,
   SellFinishPick,
   SellLangPick,
@@ -61,9 +62,6 @@ import { sellerCurrency } from '../stores/buyer.js';
 
 const CONDITION_CODES = SELL_CONDITIONS.map((c) => c.value);
 
-const SHIP_COUNTRIES = [
-  'DK', 'DE', 'FR', 'IT', 'ES', 'NL', 'BE', 'AT', 'SE', 'NO', 'FI', 'PL', 'PT', 'IE', 'CH', 'GB', 'US', 'CA', 'JP', 'AU',
-];
 
 function draftStorageKey(gameId, decklistId) {
   return `pokoin.decklistSell.${gameId || 'pokemon'}.${decklistId || ''}`;
@@ -102,6 +100,34 @@ function pickHeroCards(list, deckName = '') {
 }
 
 /** /marketplace/competitive/decklists/:decklistId/sell — Compact, visual ScanDesk-style finalize workspace. */
+function sectionToneClass(section) {
+  const k = String(section || '').trim().toLowerCase();
+  if (k.includes('pok') || k.includes('leader')) return 'sec-pokemon';
+  if (k.includes('train') || k.includes('event') || k.includes('char')) return 'sec-trainer';
+  if (k.includes('energ') || k.includes('stage')) return 'sec-energy';
+  return 'sec-other';
+}
+
+function BoltIcon() {
+  return <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M9.3 1.5 3.5 9h4.1l-1 5.5L12.5 7H8.4l.9-5.5Z" /></svg>;
+}
+
+function CheckIcon() {
+  return <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 8.5 6.5 12 13 4.5" /></svg>;
+}
+
+function RefreshIcon() {
+  return <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M13 8a5 5 0 1 1-1.4-3.5M13 2.5v3h-3" /></svg>;
+}
+
+function GridIcon() {
+  return <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1.2" fill="currentColor" /><rect x="9" y="2" width="5" height="5" rx="1.2" fill="currentColor" /><rect x="2" y="9" width="5" height="5" rx="1.2" fill="currentColor" /><rect x="9" y="9" width="5" height="5" rx="1.2" fill="currentColor" /></svg>;
+}
+
+function TableIcon() {
+  return <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M2.5 4h11M2.5 8h11M2.5 12h11" /></svg>;
+}
+
 export default function CompetitiveDecklistSell() {
   const params = useParams();
   const location = useLocation();
@@ -474,7 +500,7 @@ export default function CompetitiveDecklistSell() {
       .map((r) => {
         const basePkn = mode === 'market' ? (r.refPkn || r.liveLowPkn || 0) : (r.liveLowPkn || r.refPkn || 0);
         const resultPkn = computeSellPricePkn(r, mode);
-        return { name: r.name, set: r.set, num: r.num, basePkn, resultPkn };
+        return { name: r.name, set: r.set, num: r.num, scanUrl: r.scanUrl, basePkn, resultPkn };
       });
   });
 
@@ -704,12 +730,12 @@ export default function CompetitiveDecklistSell() {
 
                 <div class="deck-sell-hero-right">
                   <div class="deck-sell-metrics">
-                    <div class="deck-sell-metric">
+                    <div class="deck-sell-metric is-sky">
                       <strong>{readyRows().length}</strong>
                       <span>cards</span>
                     </div>
                     <i class="deck-sell-sep" aria-hidden="true" />
-                    <div class="deck-sell-metric">
+                    <div class="deck-sell-metric is-violet">
                       <strong>{totalCopies()}</strong>
                       <span>copies</span>
                     </div>
@@ -774,12 +800,10 @@ export default function CompetitiveDecklistSell() {
                       onCreate={() => setStrategyModal({ mode: 'create', strategy: null })}
                     />
                   </div>
-                  <label class="deck-sell-field">
+                  <div class="deck-sell-field">
                     <span>Ships from</span>
-                    <select value={shipFrom()} onChange={(e) => setShipFrom(e.currentTarget.value)}>
-                      <For each={SHIP_COUNTRIES}>{(cc) => <option value={cc}>{cc}</option>}</For>
-                    </select>
-                  </label>
+                    <SellCountryPick value={shipFrom()} onChange={setShipFrom} />
+                  </div>
                 </div>
 
                 <div class="deck-sell-command-foot">
@@ -795,17 +819,17 @@ export default function CompetitiveDecklistSell() {
                     </label>
                     <button
                       type="button"
-                      class="btn ghost deck-sell-apply-btn"
+                      class="btn ghost deck-sell-apply-btn is-apply"
                       onClick={() => applyDefaultsToScope('auto')}
                     >
-                      Apply {scopeLabel()}
+                      <CheckIcon /> Apply {picked().size > 0 ? `(${picked().size})` : ''}
                     </button>
                     <button
                       type="button"
-                      class="btn ghost deck-sell-apply-btn"
+                      class="btn ghost deck-sell-apply-btn is-reprice"
                       onClick={() => { void repriceScope(priceChoice()); }}
                     >
-                      Reprice
+                      <RefreshIcon /> Reprice
                     </button>
                     <Show when={activeEnergyRows().length > 0}>
                       <button
@@ -813,7 +837,7 @@ export default function CompetitiveDecklistSell() {
                         class="btn ghost deck-sell-apply-btn deck-sell-energy-btn"
                         onClick={removeEnergy}
                       >
-                        Remove energy ({activeEnergyCopies()})
+                        <BoltIcon /> − Energy ({activeEnergyCopies()})
                       </button>
                     </Show>
                     <Show when={activeEnergyRows().length === 0 && removedEnergyRows().length > 0}>
@@ -822,7 +846,7 @@ export default function CompetitiveDecklistSell() {
                         class="btn ghost deck-sell-apply-btn deck-sell-energy-restore"
                         onClick={restoreEnergy}
                       >
-                        Restore energy ({removedEnergyCopies()})
+                        <BoltIcon /> + Energy ({removedEnergyCopies()})
                       </button>
                     </Show>
                     <Show when={picked().size > 0}>
@@ -853,14 +877,14 @@ export default function CompetitiveDecklistSell() {
                       class={['deck-view-btn', { on: view() === 'grid' }]}
                       onClick={() => setView('grid')}
                     >
-                      Grid
+                      <GridIcon /> Grid
                     </button>
                     <button
                       type="button"
                       class={['deck-view-btn', { on: view() === 'table' }]}
                       onClick={() => setView('table')}
                     >
-                      Table
+                      <TableIcon /> Table
                     </button>
                   </div>
                 </div>
@@ -881,6 +905,7 @@ export default function CompetitiveDecklistSell() {
                           <article
                             class={[
                               'deck-sell-card',
+                              sectionToneClass(row.section),
                               { 'is-picked': isPicked(), 'is-listed': isListed(), 'is-invalid': isInvalid() },
                             ]}
                           >
@@ -986,9 +1011,10 @@ export default function CompetitiveDecklistSell() {
                                   />
                                 </label>
                                 <div class="deck-sell-price-meta">
-                                  <span class="muted">
+                                  <span class={['deck-sell-ref-hint', row.liveLowPkn > 0 ? (row.pricePkn <= row.liveLowPkn ? 'is-comp' : 'is-above') : 'is-ref']}>
+                                    <i class="deck-sell-ref-dot" aria-hidden="true" />
                                     {row.liveLowPkn > 0
-                                      ? `Low ${formatSellerPrice(row.liveLowPkn, cur())}`
+                                      ? formatSellerPrice(row.liveLowPkn, cur())
                                       : (row.refPkn > 0 ? `Ref ${formatSellerPrice(row.refPkn, cur())}` : 'Set price')}
                                   </span>
                                   <Show when={linePkn() > 0 && row.qty > 1}>
@@ -1029,7 +1055,7 @@ export default function CompetitiveDecklistSell() {
                           const isListed = () => row.status === 'listed';
                           const isPicked = () => picked().has(row.key);
                           return (
-                            <tr class={{ 'is-picked': isPicked(), 'is-listed': isListed(), 'is-invalid': !isListed() && row.pricePkn <= 0 }}>
+                            <tr class={[sectionToneClass(row.section), { 'is-picked': isPicked(), 'is-listed': isListed(), 'is-invalid': !isListed() && row.pricePkn <= 0 }]}>
                               <td class="col-pick">
                                 <input
                                   type="checkbox"
