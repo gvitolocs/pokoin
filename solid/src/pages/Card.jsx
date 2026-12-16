@@ -1566,6 +1566,17 @@ function CardDesk(props) {
                   >{displayName(card())}</span>
                   <Show when={identityEmoji()}><span class="asset-emoji"> {identityEmoji()}</span></Show>
                 </h1>
+                <OfferBar
+                  buy={buy}
+                  card={card()}
+                  cardId={cardId}
+                  condition={shownCond()}
+                  language={shownLang()}
+                  languages={allDealLangs()}
+                  pinned={pinnedCurrency()}
+                  askFor={(cond, lang) => matchDeal(nativeLive(), lang, cond, card())?.pricePkn}
+                  onBuyNow={() => document.querySelector('.desk-band .buy-btn')?.scrollIntoView({ block: 'center', behavior: 'smooth' })}
+                />
                 <div class="asset-title-tools">
                   <button
                     type="button"
@@ -2026,21 +2037,9 @@ function CardDesk(props) {
                       </div>
                     </Show>
                   </div>
-                  <div class="band-actions">
-                    <OfferBar
-                      buy={buy}
-                      card={card()}
-                      cardId={cardId}
-                      above={canBuy()}
-                      condition={shownCond()}
-                      language={shownLang()}
-                      languages={allDealLangs()}
-                      pinned={pinnedCurrency()}
-                      askFor={(cond, lang) => matchDeal(nativeLive(), lang, cond, card())?.pricePkn}
-                      onBuyNow={() => document.querySelector('.desk-band .buy-btn')?.scrollIntoView({ block: 'center', behavior: 'smooth' })}
-                    />
-                    {/* With nothing to buy the price slot already says so: no dead button beside it. */}
-                    <Show when={!offersReady() || canBuy()}>
+                  {/* With nothing to buy the price slot already says so: no dead button beside it. */}
+                  <Show when={!offersReady() || canBuy()}>
+                    <div class="band-actions">
                       <Show
                         when={canBuy()}
                         fallback={<span class="btn ghost buy-btn" aria-hidden="true">Add to cart</span>}
@@ -2058,8 +2057,8 @@ function CardDesk(props) {
                           Add to cart
                         </button>
                       </Show>
-                    </Show>
-                  </div>
+                    </div>
+                  </Show>
                 </div>
               </section>
 
