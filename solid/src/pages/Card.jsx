@@ -166,6 +166,7 @@ import { authUid, authUser, getBearer, signedIn } from '../stores/auth.js';
 import { buyerCurrency, buyerFormat, buyerParts, buyerPending, sellerSettings } from '../stores/buyer.js';
 import { addCartItem } from '../stores/cart.js';
 import { authSession } from '../stores/session.js';
+import { invalidateVaultOwned, ownsCardInVault } from '../stores/vault-owned.js';
 import { listingSelected } from '../lib/select-band.js';
 import { afterPaint } from '../lib/yield-nav.js';
 import { BUYSELL_PREVIEW_BANNER, previewListings, previewScale } from './buysell-preview-fixture.js';
@@ -1254,6 +1255,9 @@ function CardDesk(props) {
   // chips picked (PH-C072). A card nobody offered has no such row: nothing could
   // be filled and nobody would pay, so the strip sells when a buyer's own offer
   // stands, and says why it cannot otherwise.
+  // Sell now is only shown when the visitor owns an active copy of this card
+  // in the Pokoin Vault (digital/NFT custody); preview mode keeps it visible.
+  const ownsInVault = () => Boolean(deskPreview) || ownsCardInVault(card()?.id || cardId);
   const sellNowBid = () => selectionBid(buy.book(), { condition: shownCond(), language: shownLang() });
   // A book that has not answered is no offer, and also no claim that nobody
   // offered: until it does the strip keeps Sell now disabled and says nothing.
@@ -1278,12 +1282,12 @@ function CardDesk(props) {
   // the book has answered (`known`), then fire once. PH-C072: with no buyer offer
   // for the carried facet nothing opens at all — a Sell that is disabled on the
   // desk is disabled through this link too, because a Sell needs an offer of a
-  // buyer.
+  // buyer. Only opens when the visitor owns the card in the Pokoin Vault.
   let sellDeepLinkFired = false;
   createEffect(
-    () => [String(searchParams.sell), buy.known()],
-    ([sell, bookKnown]) => {
-      if (sellDeepLinkFired || sell !== '1' || !bookKnown) return;
+    () => [String(searchParams.sell), buy.known(), ownsInVault()],
+    ([sell, bookKnown, inVault]) => {
+      if (sellDeepLinkFired || sell !== '1' || !bookKnown || !inVault) return undefined;
       // PH-C051 N5: the URL facet is mapped to a CANONICAL desk code by exact,
       // trimmed, case-insensitive match against the desk's own condition / language
       // codes. "NM ZZZ" / "ENXYZ" are not codes, so they are ignored (never fed raw).
@@ -1301,9 +1305,10 @@ function CardDesk(props) {
         }
         return untrack(sellNowTarget);
       });
-      if (!target) return;
+      if (!target) return undefined;
       sellDeepLinkFired = true;
       untrack(() => buy.pickSell(target));
+      return undefined;
     },
   );
   // PH-C051: a CardTrader-cheapest Ask tile links here with `?buy=1` (and that
@@ -1878,10 +1883,10 @@ function CardDesk(props) {
                   editing={editingOffer()}
                   onCancelEdit={() => setEditingOffer(null)}
                   onListed={onListed}
-                  sellNowNote={sellNowNote()}
-                  sellNowProblem={sellNowProblem()}
-                  sellNowPending={sellNowPending()}
-                  onSellNow={sellNowTarget() ? () => buy.pickSell(sellNowTarget()) : undefined}
+                  sellNowNote={ownsInVault() ? sellNowNote() : ''}
+                  sellNowProblem={ownsInVault() ? sellNowProblem() : ''}
+                  sellNowPending={ownsInVault() ? sellNowPending() : false}
+                  onSellNow={ownsInVault() && sellNowTarget() ? () => buy.pickSell(sellNowTarget()) : undefined}
                 />
               </div>
 
@@ -2082,6 +2087,7 @@ function CardDesk(props) {
                 language={shownLang()}
                 pinned={pinnedCurrency()}
                 max={deskRows()}
+                canSell={ownsInVault()}
                 onCondition={pickOfferCondition}
               />
 
@@ -2228,7 +2234,10 @@ function CardDesk(props) {
                   preview={buy.preview}
                   fromPath={fromPath()}
                   onClose={buy.closeSell}
-                  onDone={() => buy.reload({ fresh: true })}
+                  onDone={() => {
+                    invalidateVaultOwned();
+                    buy.reload({ fresh: true });
+                  }}
                 />
               )}
             </Show>

@@ -18,6 +18,31 @@ export function isNftHolding(row = {}) {
     || row.nftStatus === 'owned';
 }
 
+/**
+ * True when a collection row is an active Pokoin Vault (digital/NFT custody)
+ * holding with positive quantity that has not been requested for physical shipping.
+ */
+export function isVaultCustodyHolding(row = {}) {
+  if (!isNftHolding(row)) return false;
+  const qty = Number(row?.quantity);
+  if (!Number.isFinite(qty) || qty <= 0) return false;
+  const status = String(row?.physicalShippingStatus || '').trim().toLowerCase();
+  return !status || status === 'not_requested';
+}
+
+/** Set of card IDs (and blueprint IDs) currently held in the Pokoin Vault. */
+export function vaultOwnedCardIds(rows = []) {
+  const ids = new Set();
+  for (const row of rows || []) {
+    if (!isVaultCustodyHolding(row)) continue;
+    const cardId = String(row?.cardId || '').trim();
+    const blueprintId = String(row?.blueprintId || '').trim();
+    if (cardId) ids.add(cardId);
+    if (blueprintId) ids.add(blueprintId);
+  }
+  return ids;
+}
+
 export function partitionHoldings(rows = []) {
   const physical = [];
   const nft = [];

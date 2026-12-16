@@ -42,6 +42,7 @@ import {
 import { dismissWhileOpen } from '../lib/dismiss.js';
 import { getBearer, signedIn } from '../stores/auth.js';
 import { buyerCurrency } from '../stores/buyer.js';
+import { invalidateVaultOwned, ownsCardInVault } from '../stores/vault-owned.js';
 import { allowMypokoinPreview } from './mypokoin-preview.js';
 import { BUYSELL_PREVIEW_BANNER, previewBoard, previewForMyListings, previewMine, previewOwnIds } from './buysell-preview-fixture.js';
 
@@ -350,9 +351,16 @@ function Seek(props) {
                 <span class="buysell-side">
                   <strong>{priceLabel(item.price_pkn)}</strong>
                   <span class="buysell-acts">
-                    {/* Sell now is somebody else's offer to take; yours gets Edit and Delete. */}
-                    <Show when={!isOwn(item)}>
-                      <SellNowForm order={item} preview={props.preview} onDone={() => load(true)} />
+                    {/* Sell now is somebody else's offer to take when you own the card in the Pokoin Vault; yours gets Edit and Delete. */}
+                    <Show when={!isOwn(item) && (props.preview || ownsCardInVault(item.card_id))}>
+                      <SellNowForm
+                        order={item}
+                        preview={props.preview}
+                        onDone={() => {
+                          invalidateVaultOwned();
+                          load(true);
+                        }}
+                      />
                     </Show>
                     <Show when={isOwn(item)}>
                       <OwnOfferButtons order={item} actions={own} />
