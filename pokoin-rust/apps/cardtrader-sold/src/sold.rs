@@ -330,10 +330,12 @@ pub const REFERENCE_ZERO_ONLY: bool = true;
 /// (for example a missed dump night or a 1-day Zero stockout).
 const NEARBY_FLOOR_DAYS: Day = 7;
 
-/// Minimum ratio a vanished clean Zero listing must meet relative to the remaining
-/// Zero floor on that night to count as the true cheapest Zero copy rather than a
-/// typo/misprice.
-const MIN_ZERO_UNDERFLOOR_RATIO: f64 = 0.5;
+/// Maximum upward adjustment allowed when raising a non-Zero sale to a remaining Zero
+/// floor: normal Zero vs direct-shipping spreads on bulk cards stay within +100 PKN
+/// (€0.50) or 3×; anything far above both is a lone placeholder Zero listing (e.g.
+/// €100.64 / €1,000.64 / €10,001.64) and must be skipped rather than inflating the row.
+const MAX_NON_ZERO_RAISE_RATIO: f64 = 3.0;
+const MAX_NON_ZERO_RAISE_DELTA_PKN: f64 = 100.0;
 
 /// Normalized facet key matching `SoldKey`'s condition, language, finish, first edition
 /// and grading dimensions so every sale on a green-line slice looks up the exact same
@@ -546,8 +548,14 @@ pub(crate) fn price_against_reference(
     seller: u32,
 ) -> SalePrice {
     if let Some(cheapest) = cheapest {
-        if zero && clean && price < cheapest && price >= cheapest * MIN_ZERO_UNDERFLOOR_RATIO {
+        if zero && clean && price < cheapest {
             return SalePrice::Own(price);
+        }
+        if !zero
+            && cheapest > price * MAX_NON_ZERO_RAISE_RATIO
+            && cheapest > price + MAX_NON_ZERO_RAISE_DELTA_PKN
+        {
+            return SalePrice::Skipped;
         }
         return SalePrice::Capped(cheapest);
     }
@@ -827,8 +835,9 @@ pub fn sold_rows_guarded(
 
     // Precompute the day-level cheapest clean Zero price per (facet, day): the minimum of
     // that night's remaining Zero asks (or nearby/live Zero floor) and any clean Zero copy
-    // that itself vanished on that day (within MIN_ZERO_UNDERFLOOR_RATIO of the remaining
-    // floor so a typo listing cannot drag the whole day down).
+    // that itself vanished on that day. A clean Zero listing that sold out below a lone
+    // placeholder remaining Zero ask (e.g. €1,000.64) WAS the true cheapest Zero listing
+    // that day.
     let mut day_zero_floor: FxMap<(FacetKey, Day), f64> = FxMap::default();
     for sale in &sales {
         let key = (sale.facet, sale.key.day);
@@ -838,15 +847,7 @@ pub fn sold_rows_guarded(
                 .or_else(|| book.live_zero_floor())
         });
         let candidate = if sale.zero && sale.clean {
-            match base {
-                Some(floor)
-                    if sale.price < floor && sale.price >= floor * MIN_ZERO_UNDERFLOOR_RATIO =>
-                {
-                    Some(sale.price)
-                }
-                Some(floor) => Some(floor),
-                None => None,
-            }
+            base.map(|floor| sale.price.min(floor))
         } else {
             base
         };
@@ -1111,10 +1112,42 @@ mod tests {
             price_against_reference(false, true, true, 500.0, None, None, None, 104, &[], 1),
             SalePrice::Own(500.0)
         );
-        // Non-Zero below Zero floor is raised to the Zero floor.
+        // Non-Zero below Zero floor is raised to the Zero floor within normal spread.
         assert_eq!(
             price_against_reference(false, true, false, 8.0, Some(22.0), None, None, 104, &[], 1),
             SalePrice::Capped(22.0)
+        );
+        // Clean Zero sold out below a €10,000 placeholder remaining Zero ask keeps its own price.
+        assert_eq!(
+            price_against_reference(
+                true,
+                true,
+                false,
+                660.0,
+                Some(2_000_328.0),
+                None,
+                None,
+                104,
+                &[],
+                1,
+            ),
+            SalePrice::Own(660.0)
+        );
+        // Non-Zero sale is skipped rather than inflated up to a lone €1,000 placeholder Zero ask.
+        assert_eq!(
+            price_against_reference(
+                false,
+                true,
+                false,
+                38.0,
+                Some(200_128.0),
+                None,
+                None,
+                104,
+                &[],
+                1,
+            ),
+            SalePrice::Skipped
         );
     }
 }
