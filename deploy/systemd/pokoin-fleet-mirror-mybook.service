@@ -1,0 +1,11 @@
+[Unit]
+Description=Nightly 3-2-1 Pokoin fleet backup mirror to MyBook (configs + DB dumps + decrypt verify)
+After=network-online.target
+OnFailure=pokoin-notify@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/lib/pokoin-backup/fleet-mirror-mybook.sh
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=2h

@@ -39,6 +39,8 @@ pub struct NezCfg {
     pub k3s_container: String,
     pub k3s_namespace: String,
     pub cdn_health_url: String,
+    pub host_backup_dir: PathBuf,
+    pub host_backup_hosts: Vec<String>,
 }
 
 impl NezCfg {
@@ -59,6 +61,14 @@ impl NezCfg {
             k3s_container: env::get_or("POKOIN_K3S_CONTAINER", "pokoin-k3s"),
             k3s_namespace: env::get_or("POKOIN_K3S_NAMESPACE", "pokoin-overflow"),
             cdn_health_url: env::get_or("POKOIN_SENTINEL_CDN_HEALTH_URL", "http://127.0.0.1:18088/health"),
+            host_backup_dir: env::get("POKOIN_SENTINEL_HOST_BACKUP_DIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| env::home().join("data/host-config-backups")),
+            host_backup_hosts: env::get_or("POKOIN_SENTINEL_HOST_BACKUP_HOSTS", "nespc,pi-home")
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect(),
         }
     }
 }
@@ -361,6 +371,75 @@ pub fn checks(cfg: &Cfg, nz: &NezCfg, state: &mut State, now: i64) -> Vec<CheckO
         }
         Ok(out)
     }));
+
+    // (e2) encrypted host-config backup freshness (when host_backup_dir exists).
+    if nz.host_backup_dir.is_dir() && !nz.host_backup_hosts.is_empty() {
+        let dir = nz.host_backup_dir.clone();
+        let hosts = nz.host_backup_hosts.clone();
+        outs.push(crate::sentinel::check("host-backup", 2, move || {
+            let mut out = Vec::new();
+            for h in &hosts {
+                let sub = dir.join(h);
+                let mut newest: Option<(i64, u64, String)> = None;
+                if let Ok(rd) = std::fs::read_dir(&sub) {
+                    for e in rd.flatten() {
+                        let name = e.file_name().to_string_lossy().to_string();
+                        if !name.ends_with(".tar.zst.age") { continue; }
+                        if let Ok(meta) = e.metadata() {
+                            let mtime = meta.modified().ok()
+                                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                                .map(|d| d.as_secs() as i64)
+                                .unwrap_or(0);
+                            if newest.as_ref().is_none_or(|(t, _, _)| mtime > *t) {
+                                newest = Some((mtime, meta.len(), name));
+                            }
+                        }
+                    }
+                }
+                let meta = Meta::new("backup", &format!("host-config:{h}")).group("Pokoin");
+                let f = match newest {
+                    None => found(
+                        format!("host-backup.{h}"),
+                        Sev::Crit,
+                        format!("no encrypted host-config backup found in {}. next: systemctl --user start pokoin-host-config-backup.service", sub.display()),
+                        2,
+                        meta,
+                    ),
+                    Some((mtime, bytes, name)) => {
+                        let age_h = ((now - mtime).max(0) as f64) / 3600.0;
+                        let kb = bytes.div_ceil(1024);
+                        if age_h >= 72.0 {
+                            found(
+                                format!("host-backup.{h}"),
+                                Sev::Crit,
+                                format!("latest {name} is {age_h:.1}h old (crit ≥72h). next: systemctl --user start pokoin-host-config-backup.service"),
+                                2,
+                                meta,
+                            )
+                        } else if age_h >= 36.0 {
+                            found(
+                                format!("host-backup.{h}"),
+                                Sev::Warn,
+                                format!("latest {name} is {age_h:.1}h old (warn ≥36h). next: systemctl --user start pokoin-host-config-backup.service"),
+                                2,
+                                meta,
+                            )
+                        } else {
+                            found(
+                                format!("host-backup.{h}"),
+                                Sev::Ok,
+                                format!("latest {name} ({age_h:.1}h old, {kb} KB)"),
+                                2,
+                                meta,
+                            )
+                        }
+                    }
+                };
+                out.push(f);
+            }
+            Ok(out)
+        }));
+    }
 
     // (f) silent degradation.
     outs.push(crate::sentinel::check("log", 1, || {

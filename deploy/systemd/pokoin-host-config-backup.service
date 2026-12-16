@@ -1,0 +1,12 @@
+[Unit]
+Description=Daily encrypted host-config snapshot for nespc and pi-home (local + Oracle off-site)
+After=network-online.target docker.service
+OnFailure=pokoin-notify@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/lib/pokoin-backup/host-config-backup.sh --host nespc --out-dir %h/data/host-config-backups --rclone-remote oracle-backups:/home/ubuntu/host-config-backups
+ExecStart=%h/.local/lib/pokoin-backup/host-config-backup.sh --host pi-home --ssh-host pi-home --out-dir %h/data/host-config-backups --rclone-remote oracle-backups:/home/ubuntu/host-config-backups
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=15m
