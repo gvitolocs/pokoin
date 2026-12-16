@@ -1746,14 +1746,30 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 .scan-grid[data-zoom="1"] { gap: 0.45rem; }
 .scan-grid[data-zoom="2"] { gap: 0.52rem; }
 .scan-grid[data-zoom="3"] { gap: 0.6rem; }
-.scan-grid[data-zoom="7"] { gap: 0.72rem; }
+.scan-grid[data-zoom="5"] {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  gap: 0.7rem;
+  align-items: stretch;
+}
+.scan-grid[data-zoom="6"] {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
+  gap: 0.72rem;
+  align-items: stretch;
+}
+.scan-grid[data-zoom="7"] {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr));
+  gap: 0.76rem;
+  align-items: stretch;
+}
 .scan-grid[data-zoom="8"] {
-  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr));
   gap: 0.82rem;
+  align-items: stretch;
 }
 .scan-grid[data-zoom="9"] {
-  grid-template-columns: repeat(auto-fill, minmax(480px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 520px), 1fr));
   gap: 0.95rem;
+  align-items: stretch;
 }
 .scan-grid > .scan-empty { grid-column: 1 / -1; }
 
@@ -2179,64 +2195,143 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   flex: 0 0 2.65rem;
 }
 
-/* ── Zoom 5: Default balanced workbench (218px) ────────────────────────── */
-.scan-tile[data-zoom="5"] .c-version-tag {
-  display: none;
+/* Shared horizontal split polish for Zoom 5–9 (art left, balanced controls right) */
+.scan-tile[data-zoom="5"] .scan-tile-head,
+.scan-tile[data-zoom="6"] .scan-tile-head,
+.scan-tile[data-zoom="7"] .scan-tile-head,
+.scan-tile[data-zoom="8"] .scan-tile-head,
+.scan-tile[data-zoom="9"] .scan-tile-head {
+  padding-bottom: 0.3rem;
+  border-bottom: 1px solid rgb(255 255 255 / 0.07);
 }
-.scan-tile[data-zoom="5"] .c-art img,
-.scan-tile[data-zoom="5"] .art-empty {
-  width: auto;
+.scan-tile[data-zoom="5"] .c-art,
+.scan-tile[data-zoom="6"] .c-art,
+.scan-tile[data-zoom="7"] .c-art,
+.scan-tile[data-zoom="8"] .c-art,
+.scan-tile[data-zoom="9"] .c-art {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.35rem;
+}
+.scan-tile[data-zoom="5"] .scan-tile-attrs .c-finish,
+.scan-tile[data-zoom="6"] .scan-tile-attrs .c-finish,
+.scan-tile[data-zoom="7"] .scan-tile-attrs .c-finish,
+.scan-tile[data-zoom="8"] .scan-tile-attrs .c-finish,
+.scan-tile[data-zoom="9"] .scan-tile-attrs .c-finish {
+  flex: 0 1 auto;
   max-width: 100%;
-  max-height: 245px;
-  margin-inline: auto;
 }
-
-/* ── Zoom 6: Large vertical showcase (248px) ───────────────────────────── */
-.scan-tile[data-zoom="6"] {
-  padding: 0.58rem;
-  gap: 0.42rem;
-  font-size: 0.84rem;
+.scan-tile[data-zoom="5"] .c-qty input,
+.scan-tile[data-zoom="6"] .c-qty input,
+.scan-tile[data-zoom="7"] .c-qty input,
+.scan-tile[data-zoom="8"] .c-qty input,
+.scan-tile[data-zoom="9"] .c-qty input,
+.scan-tile[data-zoom="5"] .c-price input,
+.scan-tile[data-zoom="6"] .c-price input,
+.scan-tile[data-zoom="7"] .c-price input,
+.scan-tile[data-zoom="8"] .c-price input,
+.scan-tile[data-zoom="9"] .c-price input {
+  text-align: left;
 }
+.scan-tile[data-zoom="5"] .scan-tile-main,
 .scan-tile[data-zoom="6"] .scan-tile-main,
-.scan-tile[data-zoom="6"] .scan-tile-body {
-  gap: 0.42rem;
+.scan-tile[data-zoom="7"] .scan-tile-main,
+.scan-tile[data-zoom="8"] .scan-tile-main,
+.scan-tile[data-zoom="9"] .scan-tile-main {
+  flex: 1 1 auto;
 }
-.scan-tile[data-zoom="6"] .c-art img,
-.scan-tile[data-zoom="6"] .art-empty {
-  width: auto;
-  max-width: 100%;
-  max-height: 270px;
-  margin-inline: auto;
+.scan-tile[data-zoom="5"] .scan-tile-body,
+.scan-tile[data-zoom="6"] .scan-tile-body,
+.scan-tile[data-zoom="7"] .scan-tile-body,
+.scan-tile[data-zoom="8"] .scan-tile-body,
+.scan-tile[data-zoom="9"] .scan-tile-body {
+  height: 100%;
 }
-.scan-tile[data-zoom="6"] .c-card-head {
-  width: 100%;
-  justify-content: space-between;
-}
-.scan-tile[data-zoom="6"] .scan-tile-attrs .c-flags {
-  margin-left: auto;
+.scan-tile[data-zoom="5"] .scan-tile-foot,
+.scan-tile[data-zoom="6"] .scan-tile-foot,
+.scan-tile[data-zoom="7"] .scan-tile-foot,
+.scan-tile[data-zoom="8"] .scan-tile-foot,
+.scan-tile[data-zoom="9"] .scan-tile-foot {
+  margin-top: auto;
 }
 
-/* ── Zoom 7: Compact horizontal split workbench (278px+) ───────────────── */
-.scan-tile[data-zoom="7"] {
-  padding: 0.55rem;
+/* ── Zoom 5: Default balanced horizontal split workbench (340px+) ──────── */
+.scan-tile[data-zoom="5"] {
+  padding: 0.52rem 0.58rem;
   gap: 0.42rem;
   font-size: 0.82rem;
 }
-@container scan-tile (min-width: 268px) {
+@container scan-tile (min-width: 280px) {
+  .scan-tile[data-zoom="5"] .scan-tile-main {
+    display: grid;
+    grid-template-columns: 112px minmax(0, 1fr);
+    gap: 0.6rem;
+    align-items: start;
+  }
+  .scan-tile[data-zoom="5"] .c-version-tag {
+    display: none;
+  }
+  .scan-tile[data-zoom="5"] .scan-tile-body {
+    gap: 0.34rem;
+  }
+  .scan-tile[data-zoom="5"] .scan-tile-field.is-qty {
+    flex: 0 0 3.2rem;
+  }
+}
+
+/* ── Zoom 6: Roomy horizontal split workbench (380px+) ─────────────────── */
+.scan-tile[data-zoom="6"] {
+  padding: 0.58rem 0.64rem;
+  gap: 0.44rem;
+  font-size: 0.84rem;
+}
+@container scan-tile (min-width: 300px) {
+  .scan-tile[data-zoom="6"] .scan-tile-main {
+    display: grid;
+    grid-template-columns: 124px minmax(0, 1fr);
+    gap: 0.68rem;
+    align-items: start;
+  }
+  .scan-tile[data-zoom="6"] .c-version-tag {
+    display: none;
+  }
+  .scan-tile[data-zoom="6"] .c-card-head {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .scan-tile[data-zoom="6"] .scan-tile-body {
+    gap: 0.38rem;
+  }
+  .scan-tile[data-zoom="6"] .scan-tile-field.is-qty {
+    flex: 0 0 3.4rem;
+  }
+}
+
+/* ── Zoom 7: Spacious horizontal split workbench (420px+) ──────────────── */
+.scan-tile[data-zoom="7"] {
+  padding: 0.6rem 0.66rem;
+  gap: 0.46rem;
+  font-size: 0.84rem;
+}
+@container scan-tile (min-width: 310px) {
   .scan-tile[data-zoom="7"] .scan-tile-main {
     display: grid;
-    grid-template-columns: 104px minmax(0, 1fr);
-    gap: 0.56rem;
+    grid-template-columns: 136px minmax(0, 1fr);
+    gap: 0.72rem;
     align-items: start;
   }
   .scan-tile[data-zoom="7"] .c-version-tag {
     display: none;
   }
+  .scan-tile[data-zoom="7"] .c-card-head {
+    width: 100%;
+    justify-content: space-between;
+  }
   .scan-tile[data-zoom="7"] .scan-tile-body {
-    gap: 0.34rem;
+    gap: 0.4rem;
   }
   .scan-tile[data-zoom="7"] .scan-tile-field.is-qty {
-    flex: 0 0 2.75rem;
+    flex: 0 0 3.4rem;
   }
 }
 
