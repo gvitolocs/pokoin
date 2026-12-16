@@ -10,9 +10,10 @@ import {
   TYPE_LABEL,
   fetchCompetitiveTournament,
   fetchCompetitiveTournaments,
+  shareTierClass,
 } from '@market/competitive.js';
 import CardArt from '../components/CardArt.jsx';
-import CompetitiveNav, { CompLoading, Flag, NotInSnapshot, Pager, Sprite, useAsync } from '../components/CompetitiveNav.jsx';
+import CompetitiveNav, { CompLoading, Flag, NotInSnapshot, Pager, PlaceBadge, Sprite, useAsync } from '../components/CompetitiveNav.jsx';
 import { DeskPanel, EmptyDesk } from '../components/Desk.jsx';
 import { game, gameHref, isPokemonGame } from '@market/game.js';
 
@@ -327,8 +328,8 @@ function TournamentDetail(props) {
                                 </td>
                                 <td class="num">{row.count}</td>
                                 <td>
-                                  <span class="comp-share">
-                                    {Number(row.share || 0).toFixed(1)}%
+                                  <span class={`comp-share ${shareTierClass(row.share)}`}>
+                                    <span class="comp-share-num">{Number(row.share || 0).toFixed(1)}%</span>
                                     <span class="share-bar"><i style={{ width: `${Math.min(100, Number(row.share || 0))}%` }} /></span>
                                   </span>
                                 </td>
@@ -359,7 +360,7 @@ function TournamentDetail(props) {
                           <For each={standings()}>
                             {(row) => (
                               <tr>
-                                <td>{row.place}</td>
+                                <td><PlaceBadge place={row.place} compact /></td>
                                 <td><PlayerCell row={row} /></td>
                                 <td>
                                   <Show

@@ -8,7 +8,7 @@ import {
   money,
   placeSuffix,
 } from '@market/competitive.js';
-import CompetitiveNav, { CompLoading, Flag, NotInSnapshot, Pager, Sprite, useAsync } from '../components/CompetitiveNav.jsx';
+import CompetitiveNav, { CompLoading, Flag, NotInSnapshot, Pager, PlaceBadge, Sprite, useAsync } from '../components/CompetitiveNav.jsx';
 import { DeskPanel } from '../components/Desk.jsx';
 import { game, gameHref } from '@market/game.js';
 
@@ -93,7 +93,7 @@ function PlayersList() {
                     <For each={data().items || []}>
                       {(player, index) => (
                         <tr>
-                          <td>{((data().page - 1) * data().limit) + index() + 1}</td>
+                          <td><PlaceBadge place={((data().page - 1) * data().limit) + index() + 1} compact /></td>
                           <td>
                             <a href={gameHref(`/marketplace/competitive/players/${player.id}`)}>
                               <Flag cc={player.flag} />

@@ -7,6 +7,8 @@ import {
   SPRITE,
   fetchCompetitiveOverview,
   formatUpdatedAt,
+  placeSuffix,
+  placeTierClass,
 } from '@market/competitive.js';
 import CardArt from './CardArt.jsx';
 import { PageHead } from './Desk.jsx';
@@ -160,5 +162,23 @@ export function NotInSnapshot(props) {
       <CompetitiveNav />
       <p class="status error">{props.children}</p>
     </div>
+  );
+}
+
+/** Gold / Silver / Bronze placement badge for 1st, 2nd, 3rd (and clean pill for 4th+). */
+export function PlaceBadge(props) {
+  const num = () => parseInt(String(props.place ?? ''), 10);
+  const text = () => {
+    if (props.label) return props.label;
+    const n = num();
+    if (!Number.isFinite(n) || n <= 0) return '—';
+    return props.compact ? String(n) : `${n}${placeSuffix(n)}`;
+  };
+  return (
+    <Show when={props.place != null && props.place !== ''} fallback={<span class="muted">—</span>}>
+      <span class={`comp-place-badge ${placeTierClass(num())}${props.compact ? ' is-compact' : ''}`}>
+        {text()}
+      </span>
+    </Show>
   );
 }

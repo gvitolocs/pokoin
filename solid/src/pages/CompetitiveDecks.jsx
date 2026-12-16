@@ -7,9 +7,10 @@ import {
   fetchCompetitiveDecks,
   placeSuffix,
   scanUrl,
+  shareTierClass,
 } from '@market/competitive.js';
 import CardArt from '../components/CardArt.jsx';
-import CompetitiveNav, { CompLoading, Flag, NotInSnapshot, Pager, Sprite, useAsync } from '../components/CompetitiveNav.jsx';
+import CompetitiveNav, { CompLoading, Flag, NotInSnapshot, Pager, PlaceBadge, Sprite, useAsync } from '../components/CompetitiveNav.jsx';
 import { DeskPanel } from '../components/Desk.jsx';
 import { game, gameHref, isPokemonGame } from '@market/game.js';
 
@@ -83,7 +84,7 @@ function DecksList() {
                     <For each={data().items || []}>
                       {(deck, index) => (
                         <tr>
-                          <td>{((data().page - 1) * data().limit) + index() + 1}</td>
+                          <td><PlaceBadge place={((data().page - 1) * data().limit) + index() + 1} compact /></td>
                           <td>
                             <a href={gameHref(`/marketplace/competitive/decks/${deck.id}`)}>
                               <Sprite deck={deck} />
@@ -92,8 +93,8 @@ function DecksList() {
                           </td>
                           <td class="num">{Number(deck.points || 0).toLocaleString('en-US')}</td>
                           <td>
-                            <span class="comp-share">
-                              {Number(deck.share || 0).toFixed(2)}%
+                            <span class={`comp-share ${shareTierClass(deck.share)}`}>
+                              <span class="comp-share-num">{Number(deck.share || 0).toFixed(2)}%</span>
                               <span class="share-bar"><i style={{ width: `${Math.min(100, Number(deck.share || 0) * 2.5)}%` }} /></span>
                             </span>
                           </td>
@@ -196,15 +197,15 @@ function DeckDetail(props) {
                         <For each={results()}>
                           {(row) => (
                             <tr>
-                              <td>{row.placeLabel || `${row.place}${placeSuffix(row.place)}`}</td>
+                              <td><PlaceBadge place={row.place} label={row.placeLabel || `${row.place}${placeSuffix(row.place)}`} /></td>
                               <td>
-                                <Show when={row.playerId} fallback={row.player}>
-                                  <a href={gameHref(`/marketplace/competitive/players/${row.playerId}`)}>{row.player}</a>
+                                <Show when={row.playerId} fallback={<strong class="comp-player-bold">{row.player}</strong>}>
+                                  <a class="comp-player-bold" href={gameHref(`/marketplace/competitive/players/${row.playerId}`)}>{row.player}</a>
                                 </Show>
                               </td>
                               <td>
-                                <a href={gameHref(`/marketplace/competitive/tournaments/${row.tournamentId}`)}>
-                                  {row.tournamentName || row.tournamentId}
+                                <a href={gameHref(`/marketplace/competitive/tournaments/${row.tid || row.tournamentId}`)}>
+                                  {row.tournamentName || row.tid || row.tournamentId}
                                 </a>
                               </td>
                               <td>

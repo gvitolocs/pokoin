@@ -184,3 +184,52 @@ export function cardDestinationHref(card) {
   const query = String(card.name || '').replace(/\s+\w{2,4}\s+\d+.*$/, '').trim();
   return `/marketplace/search?q=${encodeURIComponent(query || card.name || '')}`;
 }
+
+export function shareTierClass(share) {
+  const n = Number(share || 0);
+  if (n >= 20) return 'comp-share-t5';
+  if (n >= 10) return 'comp-share-t4';
+  if (n >= 5) return 'comp-share-t3';
+  if (n >= 2) return 'comp-share-t2';
+  return 'comp-share-t1';
+}
+
+export function placeTierClass(place) {
+  const n = parseInt(String(place || ''), 10);
+  if (n === 1) return 'comp-place-gold';
+  if (n === 2) return 'comp-place-silver';
+  if (n === 3) return 'comp-place-bronze';
+  return 'comp-place-other';
+}
+
+export function parseFeaturedResult(feat) {
+  if (!feat) return null;
+  let place = feat.place != null && feat.place !== '' ? parseInt(String(feat.place), 10) || null : null;
+  let event = String(feat.event || '').trim();
+  let player = String(feat.player || '').trim();
+  const flag = String(feat.flag || feat.eventCountry || '').trim();
+  const list = String(feat.list || '').trim();
+
+  if ((!place || !event || !player) && feat.line) {
+    const raw = String(feat.line).replace(/^Featured\s*[·•-]\s*/i, '').trim();
+    const pm = raw.match(/^(\d+)(?:st|nd|rd|th)?\s*(?:Place)?\s+(.+)$/i);
+    let rest = raw;
+    if (pm) {
+      if (!place) place = parseInt(pm[1], 10) || null;
+      rest = pm[2].trim();
+    }
+    const dashIdx = rest.lastIndexOf(' - ');
+    const emDashIdx = rest.lastIndexOf(' — ');
+    const splitAt = Math.max(dashIdx, emDashIdx);
+    if (splitAt > 0) {
+      if (!event) event = rest.slice(0, splitAt).trim();
+      if (!player) player = rest.slice(splitAt + 3).trim();
+    } else if (!event) {
+      event = rest;
+    }
+  }
+
+  if (!place && !event && !player) return null;
+  const placeLabel = place ? `${place}${placeSuffix(place)}` : '';
+  return { place, placeLabel, event, player, flag, list };
+}
