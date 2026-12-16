@@ -128,7 +128,7 @@ export default function BuyOffers(props) {
                   </Show>
                   <span class="deal-offer-want">{isMine(row) ? `Your offer · ${row.quantity} wanted` : `${row.quantity} ${conditionLabel(row.condition).toLowerCase()} wanted`}</span>
                   <span class="deal-offer-px">{wantPrice(row)}</span>
-                  <Show when={buyOfferSellable(row, props.buy.mine())}>
+                  <Show when={(props.canSell ?? true) && buyOfferSellable(row, props.buy.mine())}>
                     <button
                       type="button"
                       class="deal-offer-sell"
