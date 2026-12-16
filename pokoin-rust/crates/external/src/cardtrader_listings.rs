@@ -312,7 +312,11 @@ pub fn listing_row(row: &Value) -> Value {
 /// `readCardTraderBlueprintListings` — snapshot page + cursor/next-page paging.
 pub async fn read_blueprint_listings(db: &DbPools, request: &BlueprintListingsRequest) -> ApiResult<Value> {
     let mut values: Vec<Value> = Vec::new();
-    let mut filters: Vec<String> = vec!["provider = $1".into(), "quantity > 0".into()];
+    let mut filters: Vec<String> = vec![
+        "provider = $1".into(),
+        "quantity > 0".into(),
+        crate::ct_fees::sql_not_placeholder_eur("coalesce(price, price_cents::numeric / 100.0)"),
+    ];
     values.push(json!(PROVIDER));
 
     let mut match_conditions: Vec<String> = Vec::new();

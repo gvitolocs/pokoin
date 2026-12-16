@@ -666,3 +666,98 @@ pub fn rule() -> FeeRule {
     static RULE: LazyLock<FeeRule> = LazyLock::new(FeeRule::from_env);
     *RULE
 }
+
+/// CardTrader sellers park unavailable/draft listings at €10,000.00 (which lands
+/// around €10,000.64–€10,001.64 with CardTrader Zero hub fees) or at absurd
+/// values at or above €99,999 (€100,000.64, €250k+, €1,000,000.64). Legitimate
+/// high-end grails sit between €11,000 and €55,000, so filter the €10k
+/// placeholder band and values at or above €99,999 specifically rather than a
+/// flat €10,000 ceiling.
+pub const PLACEHOLDER_10K_MIN_EUR_CENTS: i64 = 999_900;
+pub const PLACEHOLDER_10K_MAX_EUR_CENTS: i64 = 1_000_500;
+pub const PLACEHOLDER_ABSURD_MIN_EUR_CENTS: i64 = 9_999_900;
+pub const PLACEHOLDER_10K_MIN_PKN: f64 = 1_999_800.0;
+pub const PLACEHOLDER_10K_MAX_PKN: f64 = 2_001_000.0;
+pub const PLACEHOLDER_ABSURD_MIN_PKN: f64 = 19_999_800.0;
+
+pub fn is_placeholder_eur_cents(eur_cents: i64) -> bool {
+    (PLACEHOLDER_10K_MIN_EUR_CENTS..=PLACEHOLDER_10K_MAX_EUR_CENTS).contains(&eur_cents)
+        || eur_cents >= PLACEHOLDER_ABSURD_MIN_EUR_CENTS
+}
+
+pub fn is_placeholder_eur(eur: f64) -> bool {
+    if !eur.is_finite() || eur <= 0.0 {
+        return false;
+    }
+    if eur >= 99_999.0 {
+        return true;
+    }
+    is_placeholder_eur_cents((eur * 100.0).round() as i64)
+}
+
+pub fn is_placeholder_pkn(pkn: f64) -> bool {
+    pkn.is_finite()
+        && ((PLACEHOLDER_10K_MIN_PKN..=PLACEHOLDER_10K_MAX_PKN).contains(&pkn)
+            || pkn >= PLACEHOLDER_ABSURD_MIN_PKN)
+}
+
+pub fn sql_not_placeholder_pkn(expr: &str) -> String {
+    format!("not ((({expr}) between 1999800 and 2001000) or ({expr}) >= 19999800)")
+}
+
+pub fn sql_not_placeholder_eur(expr: &str) -> String {
+    format!("not ((({expr}) between 9999 and 10005) or ({expr}) >= 99999)")
+}
+
+#[cfg(test)]
+mod placeholder_tests {
+    use super::*;
+
+    #[test]
+    fn filters_cardtrader_10k_and_absurd_placeholders_only() {
+        for cents in [
+            999_900,
+            999_964,
+            1_000_000,
+            1_000_061,
+            1_000_064,
+            1_000_164,
+            1_000_500,
+            9_999_900,
+            10_000_064,
+            100_000_064,
+        ] {
+            assert!(
+                is_placeholder_eur_cents(cents),
+                "expected placeholder for {cents} cents"
+            );
+            assert!(
+                is_placeholder_eur(cents as f64 / 100.0),
+                "expected placeholder for {cents} cents as eur"
+            );
+            assert!(
+                is_placeholder_pkn((cents * 2) as f64),
+                "expected placeholder for {} pkn",
+                cents * 2
+            );
+        }
+        // Legitimate cards & grails stay untouched.
+        for cents in [
+            10, 1_420, 99_900, 999_800, 1_054_900, 1_500_000, 2_500_000, 5_500_000,
+        ] {
+            assert!(
+                !is_placeholder_eur_cents(cents),
+                "unexpected placeholder for {cents} cents"
+            );
+            assert!(
+                !is_placeholder_eur(cents as f64 / 100.0),
+                "unexpected placeholder for {cents} cents as eur"
+            );
+            assert!(
+                !is_placeholder_pkn((cents * 2) as f64),
+                "unexpected placeholder for {} pkn",
+                cents * 2
+            );
+        }
+    }
+}
