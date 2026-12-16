@@ -30,6 +30,7 @@ import { registerBandTarget } from '../../lib/select-band.js';
 import { authUser, getBearer } from '../../stores/auth.js';
 import { authSession } from '../../stores/session.js';
 import ListingEditDrawer from './ListingEditDrawer.jsx';
+import LocationFilter from './LocationFilter.jsx';
 import { Alert } from '../Desk.jsx';
 import NewGroupForm from '../pricer/NewGroupForm.jsx';
 import PricerPopup from '../pricer/PricerPopup.jsx';
@@ -801,21 +802,12 @@ export default function InventoryBoard(props) {
           aria-label="Search listings"
           ref={(node) => { search = node; }}
         />
-        <input
-          class="inv-search inv-loc-filter"
-          type="search"
-          list="inv-location-options"
-          placeholder="Location (e.g. BOX-28, !BULK, &quot;&quot;)"
-          title='Filter by location box or slot. Use ; for OR, ! to exclude, or "" for empty location.'
+        <LocationFilter
           value={locationFilter()}
-          onInput={(event) => setLocationFilter(event.target.value)}
-          aria-label="Filter by location"
+          onChange={setLocationFilter}
+          boxes={facets().boxes}
+          unlocatedCount={facets().unlocatedCount}
         />
-        <Show when={facets().locations.length}>
-          <datalist id="inv-location-options">
-            <For each={facets().locations}>{(loc) => <option value={loc} />}</For>
-          </datalist>
-        </Show>
         <div class="inv-layout" role="group" aria-label="Listing view">
           <For each={BOARD_MODES}>
             {([id, label]) => (
