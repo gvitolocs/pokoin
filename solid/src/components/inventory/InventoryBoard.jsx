@@ -70,6 +70,7 @@ const STATUS_CHIPS = [
 const PRICER_SOURCES = [
   { id: 'pokoin', label: 'Pokoin', enabled: true },
   { id: 'cardtrader', label: 'CardTrader', enabled: true },
+  { id: 'cardmarket', label: 'Cardmarket · guide', enabled: true },
   { id: 'cardmarketpro', label: 'Cardmarket · pro', enabled: true },
   { id: 'cardmarketprivate', label: 'Cardmarket · private', enabled: true },
   { id: 'ebay', label: 'eBay', enabled: false },
@@ -133,11 +134,23 @@ function MarketCell(props) {
   return (
     <Switch
       fallback={(
-        <span class="inv-mkt" title={props.value.title}>
+        <span class={['inv-mkt', { 'is-outlier': Boolean(props.value.outlier) }]} title={props.value.title}>
           {inventoryMarketLabel(props.value, props.currency)}
           {/* The CardTrader ask beside the net: the net is what a seller keeps. */}
           <Show when={props.value.askPkn}>
-            <small class="inv-mkt-ask">ask {marketAmountLabel(props.value.askPkn, props.currency)}</small>
+            <small class="inv-mkt-ask">
+              ask {marketAmountLabel(props.value.askPkn, props.currency)}
+              <Show when={props.value.offers != null && props.value.offers <= 5}>
+                {' '}· {props.value.offers} pro
+              </Show>
+            </small>
+          </Show>
+          <Show when={props.value.outlier}>
+            {(out) => (
+              <small class="inv-mkt-warn">
+                ⚠ {out().ratio}× CM ({marketAmountLabel(out().refPkn, props.currency)})
+              </small>
+            )}
           </Show>
         </span>
       )}
