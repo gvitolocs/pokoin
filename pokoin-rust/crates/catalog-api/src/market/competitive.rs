@@ -104,6 +104,14 @@ async fn rows_or_empty(pool: &PgPool, sql: &str, binds: &[Bind]) -> Res<Vec<Valu
     }
 }
 
+fn i64_field(row: &Value, key: &str) -> Option<i64> {
+    match row.get(key) {
+        Some(Value::Number(n)) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)),
+        Some(Value::String(s)) => s.trim().parse::<i64>().ok(),
+        _ => None,
+    }
+}
+
 fn str_field<'a>(row: &'a Value, key: &str) -> &'a str {
     row.get(key).and_then(Value::as_str).unwrap_or("")
 }
@@ -305,7 +313,7 @@ fn player_json(row: &Value) -> Value {
 fn card_json(row: &Value) -> Value {
     let set_code = str_field(row, "set_code");
     let num = str_field(row, "collector_number");
-    let mcid = row.get("marketplace_card_id").and_then(Value::as_i64);
+    let mcid = i64_field(row, "marketplace_card_id");
     let mpath = mcid.map(|id| format!("/marketplace/en/cards/{id}"));
     json!({
         "id": str_field(row, "card_id"),
@@ -706,8 +714,7 @@ async fn fetch_tournaments_view(pool: &PgPool, qs: &http::Query) -> Res<Value> {
     )?;
     let total = count_rows
         .first()
-        .and_then(|r| r.get("total"))
-        .and_then(Value::as_i64)
+        .and_then(|r| i64_field(r, "total"))
         .unwrap_or(0);
     let total_pages = ((total + limit - 1) / limit).max(1);
     Ok(json!({
@@ -899,8 +906,7 @@ async fn fetch_decks_view(pool: &PgPool, qs: &http::Query) -> Res<Value> {
     )?;
     let total = count_rows
         .first()
-        .and_then(|r| r.get("total"))
-        .and_then(Value::as_i64)
+        .and_then(|r| i64_field(r, "total"))
         .unwrap_or(0);
     let total_pages = ((total + limit - 1) / limit).max(1);
     Ok(json!({
@@ -1015,7 +1021,7 @@ async fn fetch_deck_detail(pool: &PgPool, id: &str) -> Res<Option<Value>> {
                     String::new()
                 }
             };
-            let mcid = r.get("marketplace_card_id").and_then(Value::as_i64);
+            let mcid = i64_field(r, "marketplace_card_id");
             json!({
                 "cardKey": str_field(r, "card_key"),
                 "cardId": cid,
@@ -1148,7 +1154,7 @@ async fn fetch_decklist_detail(pool: &PgPool, id: &str) -> Res<Option<Value>> {
         let sc = str_field(r, "set_code");
         let cn = str_field(r, "collector_number");
         let section = str_field(r, "section");
-        let mcid = r.get("marketplace_card_id").and_then(Value::as_i64);
+        let mcid = i64_field(r, "marketplace_card_id");
         let cid = {
             let c = str_field(r, "card_id");
             if !c.is_empty() {
@@ -1272,8 +1278,7 @@ async fn fetch_players_view(pool: &PgPool, qs: &http::Query) -> Res<Value> {
     )?;
     let total = count_rows
         .first()
-        .and_then(|r| r.get("total"))
-        .and_then(Value::as_i64)
+        .and_then(|r| i64_field(r, "total"))
         .unwrap_or(0);
     let total_pages = ((total + limit - 1) / limit).max(1);
     Ok(json!({
@@ -1323,7 +1328,7 @@ async fn fetch_player_detail(pool: &PgPool, id: &str) -> Res<Option<Value>> {
 
     for r in &s_rows {
         let tid = str_field(r, "tournament_id").to_owned();
-        let place = r.get("placing").and_then(Value::as_i64).unwrap_or(0);
+        let place = i64_field(r, "placing").unwrap_or(0);
         seen.insert((tid.clone(), place));
         let iso = str_field(r, "tournament_date_iso");
         let sprites = raw_strings(r, "sprites");
@@ -1472,8 +1477,7 @@ async fn fetch_cards_view(pool: &PgPool, qs: &http::Query) -> Res<Value> {
     )?;
     let total = count_rows
         .first()
-        .and_then(|r| r.get("total"))
-        .and_then(Value::as_i64)
+        .and_then(|r| i64_field(r, "total"))
         .unwrap_or(0);
     let total_pages = ((total + limit - 1) / limit).max(1);
     Ok(json!({
@@ -1747,6 +1751,16 @@ mod tests {
         assert_eq!(meta[0]["share"], 66.67);
         assert_eq!(meta[1]["deckId"], "322");
         assert_eq!(meta[1]["share"], 33.33);
+    }
+
+    #[test]
+    fn i64_field_parses_numeric_and_postgres_bigint_strings() {
+        let row = json!({ "total": "5562", "n": 42, "marketplace_card_id": "550172", "empty": "" });
+        assert_eq!(i64_field(&row, "total"), Some(5562));
+        assert_eq!(i64_field(&row, "n"), Some(42));
+        assert_eq!(i64_field(&row, "marketplace_card_id"), Some(550172));
+        assert_eq!(i64_field(&row, "empty"), None);
+        assert_eq!(i64_field(&row, "missing"), None);
     }
 
     #[test]
