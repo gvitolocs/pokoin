@@ -50,8 +50,8 @@ export function FounderMedal(props) {
       <circle cx="100" cy="96" r="76" fill="none" stroke="#fff6c8" stroke-opacity="0.55" stroke-width="2" stroke-dasharray="3 5" />
       <circle cx="100" cy="96" r="68" fill="url(#founder-core)" />
       <path d="m100 40 6.5 13.2 14.5 2.1-10.5 10.2 2.5 14.5-13-6.8-13 6.8 2.5-14.5-10.5-10.2 14.5-2.1z" fill="#ffd33d" />
-      <text x="100" y="118" text-anchor="middle" font-size="38" font-weight="900" fill="#fff" font-family="Satoshi, system-ui, sans-serif" letter-spacing="1">001</text>
-      <text x="100" y="142" text-anchor="middle" font-size="12" font-weight="800" fill="#ffd33d" font-family="Satoshi, system-ui, sans-serif" letter-spacing="3">FOUNDER</text>
+      <text x="100" y="118" text-anchor="middle" font-size="38" font-weight="900" fill="#fff" font-family="Geist, system-ui, sans-serif" letter-spacing="1">001</text>
+      <text x="100" y="142" text-anchor="middle" font-size="12" font-weight="800" fill="#ffd33d" font-family="Geist, system-ui, sans-serif" letter-spacing="3">FOUNDER</text>
     </svg>
   );
 }

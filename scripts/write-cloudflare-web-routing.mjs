@@ -116,7 +116,7 @@ export function redirectLines() {
 
 // Unhashed /home assets that hardly ever change, so a refresh needs no round trip for them.
 // A font is immutable: give a changed one a new file name. CSS and JS stay revalidated.
-const HOME_FONTS = ['satoshi.woff2', 'fredoka-wordmark.ttf'];
+const HOME_FONTS = ['geist.woff2', 'geist-mono.woff2', 'satoshi.woff2', 'fredoka-wordmark.ttf'];
 const HOME_IMAGES = [
   'apple-touch-icon.png', 'bimi.svg', 'favicon-32x32.png', 'favicon-48x48.png', 'favicon-96x96.png',
   'favicon.ico', 'logo.png', 'missing-card.webp', 'pokoin-192.png', 'pokoin-logo.svg', 'pokoin-mascot.png',

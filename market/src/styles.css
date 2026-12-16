@@ -1,9 +1,17 @@
 @import "./search-box.css";
 
 @font-face {
-  font-family: Satoshi;
-  src: url("/home/satoshi.woff2") format("woff2");
-  font-weight: 300 900;
+  font-family: Geist;
+  src: url("/home/geist.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Geist Mono";
+  src: url("/home/geist-mono.woff2") format("woff2");
+  font-weight: 100 900;
   font-style: normal;
   font-display: swap;
 }
@@ -34,7 +42,8 @@
   --buysell-buy: var(--yellow);
   --buysell-sell: var(--ct-blue);
   --border: #5c5c5c;
-  --font: Satoshi, ui-sans-serif, system-ui, sans-serif;
+  --font: Geist, ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --max: 80rem;
   --tcg-corner: 5% / 3.571%;
   /* Pokemon illustration window. Keep in sync with market/src/art-cut.js */
@@ -60,7 +69,12 @@ html, body, #root {
   color: var(--text);
   font-family: var(--font);
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   color-scheme: dark;
+}
+
+table, td, th, input[type="number"] {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Horizontal rubber-band only. Do not clip html/body — that trapped Arita. */
@@ -12634,7 +12648,7 @@ dialog.zoom:not([open]) {
 }
 
 .artwork-test-id {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-mono);
   font-size: 0.75rem;
 }
 
@@ -13009,7 +13023,7 @@ dialog.zoom:not([open]) {
   color: #ddd;
   background: #111;
   border: 1px solid rgb(255 255 255 / 0.08);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.82rem;
   line-height: 1.4;
 }
@@ -13388,7 +13402,7 @@ html.is-extension-desk select.collector-badge.version-badge {
   color: var(--muted);
 }
 .tests-card-path {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-mono);
   font-size: 0.72rem;
   color: var(--muted);
   opacity: 0.8;
@@ -14369,7 +14383,7 @@ html:has(.wallet-page) .brand span {
   white-space: nowrap;
 }
 
-.wallet-copy-value.mono { font-family: ui-monospace, monospace; font-size: 0.78rem; }
+.wallet-copy-value.mono { font-family: var(--font-mono); font-size: 0.78rem; }
 
 .wallet-copy-action {
   color: var(--muted);
@@ -14447,7 +14461,7 @@ html:has(.wallet-page) .brand span {
   color: var(--muted);
 }
 
-.mono { font-family: ui-monospace, monospace; }
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 
 @media (min-width: 720px) {
   .wallet-sheet-backdrop { align-items: center; }
@@ -16949,3 +16963,25 @@ button.sold-graph-key.is-source:hover { color: var(--text); }
 .comp-feat-event { color: var(--muted, #a1a1aa); font-size: 0.78rem; }
 .comp-feat-player { color: var(--ink, #fff); font-weight: 800; font-size: 0.84rem; }
 .comp-player-bold, .comp-winner-name { color: var(--ink, #fff); font-weight: 700; }
+
+/* Geist numeric alignment — crisp tabular figures on prices, quantities, KPIs, and set codes */
+.price,
+.deck-price-main,
+.deck-price-pkn,
+.deck-card-price,
+.deck-list-price,
+.deck-sell-metric strong,
+.deck-sell-metric span,
+.deck-sell-stepper input,
+.deck-sell-price-box input,
+.deck-sell-price-meta,
+.deck-sell-tbl-price,
+.deck-sell-tbl-total,
+.deck-sell-foot-title,
+.deck-sell-foot-sub,
+.deck-sell-exp-code,
+.deck-card-set,
+.strat-preview-price,
+.strat-preview-diff {
+  font-variant-numeric: tabular-nums;
+}

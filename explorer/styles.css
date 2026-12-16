@@ -1,7 +1,15 @@
 @font-face {
-  font-family: Satoshi;
-  src: url("./satoshi.woff2") format("woff2");
-  font-weight: 300 900;
+  font-family: Geist;
+  src: url("./geist.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Geist Mono";
+  src: url("./geist-mono.woff2") format("woff2");
+  font-weight: 100 900;
   font-style: normal;
   font-display: swap;
 }
@@ -17,7 +25,8 @@
   --gold: #ffd33d;
   --blue: #4452d8;
   --focus: #4d65ff;
-  --font: Satoshi, Arial, sans-serif;
+  --font: Geist, ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 *,

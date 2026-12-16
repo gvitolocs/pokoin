@@ -1,7 +1,14 @@
 @font-face {
-  font-family: Satoshi;
-  src: url("satoshi.woff2") format("woff2");
-  font-weight: 300 900;
+  font-family: Geist;
+  src: url("geist.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist Mono";
+  src: url("geist-mono.woff2") format("woff2");
+  font-weight: 100 900;
   font-style: normal;
   font-display: swap;
 }
@@ -13,7 +20,8 @@
   --yellow: #ffd33d;
   --blue: #4452d8;
   --border: #2b2b32;
-  --font: Satoshi, Arial, sans-serif;
+  --font: Geist, ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --container: 1240px;
 }
 *,
@@ -33,6 +41,7 @@ body {
   font-size: 16px;
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   overflow-x: clip;
 }
 img {
