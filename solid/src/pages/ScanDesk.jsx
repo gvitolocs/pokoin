@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, flush, For, onSettled, Show, untrack } from 'solid-js';
 import { useLocation, useSearchParams } from '@solidjs/router';
+import StockNav from '../components/StockNav.jsx';
 import {
   applyPricing,
   fetchCardSales,
@@ -2335,7 +2336,10 @@ function ScanDeskDesk(props) {
       </Show>
       <header class="scan-head">
         <div class="scan-head-title">
-          <p class="page-kicker">Seller · Scan</p>
+          <div class="mypokoin-kicker-row">
+            <p class="page-kicker">Seller · Scan</p>
+            <StockNav railOnly />
+          </div>
           <h1 class="page-title">Scan cards</h1>
         </div>
         <div class={`scan-status tone-${phaseInfo().tone}`} role="status" aria-live="polite">
