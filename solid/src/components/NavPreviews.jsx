@@ -2,6 +2,8 @@ import { createEffect, createSignal, For, Show, untrack } from 'solid-js';
 import { fetchPortfolioHistory } from '@market/api.js';
 import { listConversations } from '@market/chat-client.js';
 import { openThread } from '@market/chat-dock-store.js';
+import { POKO_DISPLAY, POKO_PEER } from '@market/poko-chat.js';
+import mascotUrl from '@market/assets/pokoin-mascot@8x.png';
 import { chatPersonName } from '@market/chat-format.js';
 import { GAMES, game, gamePreviewHref } from '@market/game.js';
 import {
@@ -94,10 +96,28 @@ export function MessagesPreview() {
   });
 
   return (
-    <div class="nav-preview" role="region" aria-label="Recent messages">
-      <strong>Recent messages</strong>
+    <div class="nav-preview nav-preview-messages" role="region" aria-label="Recent messages">
+      <strong>Messages</strong>
+      <Show when={signedIn()}>
+        <button
+          type="button"
+          class="nav-preview-poko"
+          onClick={() => {
+            openThread(POKO_PEER, POKO_DISPLAY);
+            chatDock.warm();
+          }}
+        >
+          <span class="nav-preview-poko-orb" aria-hidden="true">
+            <img src={mascotUrl} alt="" />
+          </span>
+          <span class="nav-preview-poko-copy">
+            <strong>{POKO_DISPLAY} <span class="chat-dock-ai-pill">AI</span></strong>
+            <span>Ask about cards or prices</span>
+          </span>
+        </button>
+      </Show>
       <Show when={!signedIn()}><p>Sign in to see your messages.</p></Show>
-      <Show when={signedIn() && ready() && !rows().length}><p>No messages yet.</p></Show>
+      <Show when={signedIn() && ready() && !rows().length}><p>No conversations yet.</p></Show>
       <Show when={rows().length}>
         <ul>
           <For each={rows()}>

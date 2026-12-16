@@ -4,7 +4,7 @@ import { isPokoPeer, reconcilePokoPageChip } from './poko-chat.js';
 const DRAFT_KEY = 'pokoin.chatDrafts';
 const DROP_HINT_KEY = 'pokoin.chatDropHint';
 
-let snapshot = { open: false, view: 'list', peer: '', peerLabel: '', peerName: '', peerPhotoUrl: '', tags: [], text: '' };
+let snapshot = { open: false, hoverOpened: false, view: 'list', peer: '', peerLabel: '', peerName: '', peerPhotoUrl: '', tags: [], text: '' };
 const listeners = new Set();
 
 function emit() {
@@ -83,11 +83,24 @@ export function subscribeChatDock(listener) {
   return () => listeners.delete(listener);
 }
 
-export function openChatList(text) {
-  if (snapshot.open && snapshot.view === 'list') return;
+export function openChatList(text, { hover = false } = {}) {
+  if (snapshot.open && snapshot.view === 'list') {
+    if (!hover && snapshot.hoverOpened) {
+      snapshot = { ...snapshot, hoverOpened: false };
+      emit();
+    }
+    return;
+  }
+  const wasOpen = snapshot.open;
   if (text !== undefined) snapshot = { ...snapshot, text };
   persistCurrent();
-  snapshot = { ...snapshot, open: true, view: 'list' };
+  snapshot = { ...snapshot, open: true, hoverOpened: !wasOpen && Boolean(hover), view: 'list' };
+  emit();
+}
+
+export function pinChatDock() {
+  if (!snapshot.open || !snapshot.hoverOpened) return;
+  snapshot = { ...snapshot, hoverOpened: false };
   emit();
 }
 
@@ -160,6 +173,7 @@ export function openThread(peer, label = '', text, profile = null) {
   const person = profile && typeof profile === 'object' ? profile : {};
   snapshot = {
     open: true,
+    hoverOpened: false,
     view: 'thread',
     peer: uid,
     peerLabel: label || draft.label || 'Seller',
@@ -184,6 +198,7 @@ export function dropOnConversation(peer, label, reference) {
   remember(uid, { tags, text: prior.text || '', label: label || prior.label || '' });
   snapshot = {
     open: true,
+    hoverOpened: false,
     view: 'thread',
     peer: uid,
     peerLabel: label || prior.label || 'Seller',
@@ -270,7 +285,7 @@ export function closeChatDock(text) {
   stagedCards = [];
   if (text !== undefined) snapshot = { ...snapshot, text };
   persistCurrent();
-  snapshot = { ...snapshot, open: false, view: 'list' };
+  snapshot = { ...snapshot, open: false, hoverOpened: false, view: 'list' };
   emit();
 }
 
