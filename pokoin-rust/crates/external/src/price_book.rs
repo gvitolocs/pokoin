@@ -1,5 +1,5 @@
 //! CardTrader asks of the games other than Pokémon, from the CardRails PKP3
-//! price files (`GET {origin}/v1/prices/{game}`, built nightly on nezopt by
+//! price files (`GET {origin}/v1/prices/{game}`, built nightly on nespc by
 //! pokoin-scanner `native/price_book`): the file the Pokoin extension's side
 //! panel prices from.
 //!

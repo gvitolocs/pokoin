@@ -1,9 +1,13 @@
 # CardTrader daily listing dump
 
-`pokoin-all-cardtrader-daily` (nezopt user unit, 23:00 UTC) runs
-`scripts/run-all-cardtrader-daily.sh`: catalogues, pictures, artwork, and in
-parallel the raw listing books of every live game, one book per expansion,
-into `/home/nez/data/pokoin-catalog-refresh/daily/<UTC date>/listing-books/`.
+`pokoin-all-cardtrader-daily` (nespc user unit, 23:00 UTC) runs
+`scripts/run-all-cardtrader-daily.sh`: catalogues, raw listing books of every live
+game (one book per expansion), price cache, and daily sold graph into
+`~/data/pokoin-catalog-refresh/daily/<UTC date>/listing-books/` (`/home/nes/...`
+on `nespc` internal NVMe). Local GPU picture/artwork stages can be skipped on
+GPU-less hosts with `POKOIN_DAILY_GPU_STAGES=off`, and per-stage swap headroom is
+configured with `POKOIN_DAILY_SWAP_MAX` (e.g. `6G` on `nespc`'s 15 GB RAM + 15 GB
+swap host).
 
 ## Local preflight and path fixes
 
@@ -37,17 +41,17 @@ binaries default to `~/services/pokoin-cardtrader/current/…`.
 
 | Where | What |
 |---|---|
-| nezopt | `pokoin-cardtrader-listing-dump` (`pokoin-rust/apps/cardtrader-listing-dump`): order, resume, deadline, status, storage |
-| nezopt | `pokoin-cardtrader-price-cache` (`pokoin-rust/apps/cardtrader-price-cache`): those books → each game's price cache |
-| nezopt | `pokoin-cardtrader-sold` (`pokoin-rust/apps/cardtrader-sold`): those books → the sold graph of every game, Pokémon included once something names the day |
-| nezopt | `daily-card-refresh.sh` (BattleScan `server-rs`, `~/.local/lib/card-refresh/current`), the `cards` stage after artwork: CDN faces that are a placeholder get the real picture under the same key (same-card file, CardTrader full size, TCGdex, pokemontcg.io, Scryfall); new and recovered cards are embedded into the scan index, cards with no picture stay as rows that never match; the index is swapped after a health check; an app catalog revision is staged and published only with `CARDRAILS_CATALOG_AUTOPUBLISH=1` |
+| nespc | `pokoin-cardtrader-listing-dump` (`pokoin-rust/apps/cardtrader-listing-dump`): order, resume, deadline, status, storage |
+| nespc | `pokoin-cardtrader-price-cache` (`pokoin-rust/apps/cardtrader-price-cache`): those books → each game's price cache |
+| nespc | `pokoin-cardtrader-sold` (`pokoin-rust/apps/cardtrader-sold`): those books → the sold graph of every game, Pokémon included once something names the day |
+| nespc | `daily-card-refresh.sh` (BattleScan `server-rs`, `~/.local/lib/card-refresh/current`), the `cards` stage after artwork: CDN faces that are a placeholder get the real picture under the same key (same-card file, CardTrader full size, TCGdex, pokemontcg.io, Scryfall); new and recovered cards are embedded into the scan index, cards with no picture stay as rows that never match; the index is swapped after a health check; an app catalog revision is staged and published only with `CARDRAILS_CATALOG_AUTOPUBLISH=1` |
 | Oracle `pokoin-marketplace` | `pokoin-cardtrader-bridge` (`pokoin-rust/apps/cardtrader-bridge`): CardTrader GETs; the token never leaves Oracle |
 | both | `ctbook` (`pokoin-rust/crates/ctbook`): the `.ctb` book format and a CLI |
 
 The dump starts the bridge over ssh and talks one JSON line per request and
 reply (the protocol of the Python originals, `scripts/dump-all-cardtrader-listings.py`
 and `scripts/cardtrader-fetch-bridge.py`, which stay as the fallback: the run
-script uses the Python dump when `/home/nez/services/pokoin-cardtrader/current` is missing).
+script uses the Python dump when `~/services/pokoin-cardtrader/current` is missing).
 
 ## Behaviour
 
@@ -63,7 +67,7 @@ script uses the Python dump when `/home/nez/services/pokoin-cardtrader/current` 
 - Wire compression: the dump asks for `"encoding":"zstd"`; the bridge
   compresses each book on the fly (level 3, a 32 MB book becomes ~1.2 MB in
   ~0.5 s) and answers `{"id":N,"encoding":"zstd","bytes":L}` + L bytes. The
-  Oracle → nezopt link only moves ~4-5 MB/s, so this removes most of the
+  Oracle → nespc link only moves ~4-5 MB/s, so this removes most of the
   transfer time. `POKOIN_CT_ENCODING=none` turns it off; plain line replies
   (the Python bridge) are always understood.
 - Resume: books already in the folder (`.ctb`, or `.json.gz` from the Python
@@ -236,11 +240,11 @@ trend there.
 ## Deploy
 
 ```bash
-scripts/deploy-cardtrader-dump.sh   # clean origin/main checkout on nezopt
+scripts/deploy-cardtrader-dump.sh   # clean origin/main checkout on nespc
 ```
 
 It builds the binaries, installs the bridge on Oracle (checks glibc ≤ 2.35
-and a dry start), and switches `/home/nez/services/pokoin-cardtrader/current`. Rollback:
+and a dry start), and switches `~/services/pokoin-cardtrader/current`. Rollback:
 point `current` at the previous release, or remove it to fall back to Python.
 
 ### Job code (the scripts)

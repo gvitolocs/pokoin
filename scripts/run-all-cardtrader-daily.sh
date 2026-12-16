@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs all supported catalogues, JPEG backfill and raw listing books on nezopt.
+# Runs all supported catalogues, JPEG backfill and raw listing books on nespc.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 # shellcheck source=scripts/cardtrader-daily-paths.sh
@@ -22,6 +22,10 @@ result=0
 # from the environment; an override set to empty stays empty, and run_stage refuses that stage
 # instead of starting it uncapped.
 POKOIN_DAILY_SLICE="${POKOIN_DAILY_SLICE:-pokoin-daily.slice}"
+# Per-stage MemorySwapMax (default 0; nespc 15 GB host overrides via drop-in, e.g. 6G).
+POKOIN_DAILY_SWAP_MAX="${POKOIN_DAILY_SWAP_MAX-0}"
+# Set to `off` on GPU-less hosts (nespc) to skip the local GPU/CLIP picture & artwork stages.
+POKOIN_DAILY_GPU_STAGES="${POKOIN_DAILY_GPU_STAGES:-on}"
 POKOIN_DAILY_MEM_PREFLIGHT="${POKOIN_DAILY_MEM_PREFLIGHT-512M}"
 POKOIN_DAILY_MEM_CATALOG="${POKOIN_DAILY_MEM_CATALOG-3G}"
 POKOIN_DAILY_MEM_DUMP="${POKOIN_DAILY_MEM_DUMP-5G}"
@@ -269,7 +273,7 @@ run_stage() {
     "$@" &
   else
     systemd-run --user --scope --quiet --collect --slice="$POKOIN_DAILY_SLICE" \
-      --unit="$unit" -p MemoryMax="$cap" -p MemorySwapMax=0 "${cpu_args[@]}" -- \
+      --unit="$unit" -p MemoryMax="$cap" -p MemorySwapMax="$POKOIN_DAILY_SWAP_MAX" "${cpu_args[@]}" -- \
       bash -c "$scope_marker_script" _ "$marker" "$@" &
   fi
   running_pid=$!
@@ -409,12 +413,16 @@ else
   run_stage dump "$POKOIN_DAILY_MEM_DUMP" -- python3 scripts/dump-all-cardtrader-listings.py &
 fi
 dump_pid=$!
-# GPU stages hold a VRAM lease (/home/nez/bin/gpu-lease): an unguarded GPU job
-# racing a Qwen load panicked amdgpu on 2026-10-06. They queue (up to 4 h) and
-# llama-server-qwen-watch yields Qwen while they wait.
-GPU_LEASE=("$GPU_LEASE_BIN" run --mb "${CATALOG_GPU_MB:-4000}" --wait 14400)
 pictures_result=0
-run_stage pictures "$POKOIN_DAILY_MEM_PICTURES" -- "${GPU_LEASE[@]}" --name catalog-pictures -- "$AI_PYTHON" scripts/refresh-all-cardtrader-pictures.py || pictures_result=$?
+if [[ "$POKOIN_DAILY_GPU_STAGES" == off ]]; then
+  echo "run-all-cardtrader-daily: pictures: skipped (POKOIN_DAILY_GPU_STAGES=off)" >&2
+else
+  # GPU stages hold a VRAM lease ($HOME/bin/gpu-lease): an unguarded GPU job
+  # racing a Qwen load panicked amdgpu on 2026-10-06. They queue (up to 4 h) and
+  # llama-server-qwen-watch yields Qwen while they wait.
+  GPU_LEASE=("$GPU_LEASE_BIN" run --mb "${CATALOG_GPU_MB:-4000}" --wait 14400)
+  run_stage pictures "$POKOIN_DAILY_MEM_PICTURES" -- "${GPU_LEASE[@]}" --name catalog-pictures -- "$AI_PYTHON" scripts/refresh-all-cardtrader-pictures.py || pictures_result=$?
+fi
 (( pictures_result == 0 )) || result=1
 stage_args+=(--stage-result "pictures=$pictures_result")
 picture_sync_result=0
@@ -424,7 +432,9 @@ stage_args+=(--stage-result "picture-sync=$picture_sync_result")
 artwork_result=0
 # The artwork stage runs CLIP on the CPU by default (POKOIN_ARTWORK_DEVICE=gpu opts in):
 # on the GPU it segfaulted in libamdhip64 every night from 2026-11-08, with Qwen holding the card.
-if [[ "${POKOIN_ARTWORK_DEVICE:-cpu}" == gpu ]]; then
+if [[ "$POKOIN_DAILY_GPU_STAGES" == off ]]; then
+  echo "run-all-cardtrader-daily: artwork: skipped (POKOIN_DAILY_GPU_STAGES=off)" >&2
+elif [[ "${POKOIN_ARTWORK_DEVICE:-cpu}" == gpu ]]; then
   run_stage artwork "$POKOIN_DAILY_MEM_ARTWORK" -- "${GPU_LEASE[@]}" --name catalog-artwork -- "$AI_PYTHON" scripts/match-refreshed-pokemon-artwork.py || artwork_result=$?
 else
   run_stage artwork "$POKOIN_DAILY_MEM_ARTWORK" -- "$AI_PYTHON" scripts/match-refreshed-pokemon-artwork.py || artwork_result=$?

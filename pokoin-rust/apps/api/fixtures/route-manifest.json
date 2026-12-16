@@ -675,7 +675,7 @@
    "OPTIONS"
   ],
   "file": "marketplace-recents.js",
-  "purpose": "Signed-in recently seen public card ids. Writer is nezopt 15T. Tile JSON is not stored."
+  "purpose": "Signed-in recently seen public card ids. Writer is nespc 15T. Tile JSON is not stored."
  },
  {
   "path": "/api/marketplace-watchlist",

@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// Runs on nezopt. Oracle only supplies GET responses; all SQL and raw dumps stay here.
-const fs=require('node:fs'), path=require('node:path'), cp=require('node:child_process'), readline=require('node:readline');
-const sibling='/home/nez/Projects/Startup/Pokoin/cardvault/pokemon_card_vault';
+// Runs on nespc. Oracle only supplies GET responses; all SQL and raw dumps stay here.
+const fs=require('node:fs'), os=require('node:os'), path=require('node:path'), cp=require('node:child_process'), readline=require('node:readline');
+const sibling=process.env.POKOIN_CARDVAULT_DIR||path.join(os.homedir(),'Projects/Startup/Pokoin/cardvault/pokemon_card_vault');
 const importer=require(sibling+'/scripts/cardtrader-multigame-import.js');
 const {drift,gameExports,coverage,readRawRows}=require('./catalogue-import-check.cjs');
 const {Pool}=require(sibling+'/node_modules/pg');
 const apply=process.argv.includes('--apply');
-const root=process.env.POKOIN_CATALOG_RUN_ROOT||'/home/nez/data/pokoin-catalog-refresh/'+new Date().toISOString().slice(0,10);
+const root=process.env.POKOIN_CATALOG_RUN_ROOT||path.join(os.homedir(),'data/pokoin-catalog-refresh/daily',new Date().toISOString().slice(0,10));
 fs.mkdirSync(root,{recursive:true});
 const env=Object.fromEntries(JSON.parse(cp.execFileSync('docker',['inspect','pokoin-marketplace-postgres-15t','--format','{{json .Config.Env}}'],{encoding:'utf8'})).map(x=>{const i=x.indexOf('=');return [x.slice(0,i),x.slice(i+1)]}));
 const poolFor=db=>new Pool({host:'127.0.0.1',port:25433,user:env.POSTGRES_USER,password:env.POSTGRES_PASSWORD,database:db,max:4,connectionTimeoutMillis:15000,options:'-c statement_timeout=300000 -c lock_timeout=60000'});
