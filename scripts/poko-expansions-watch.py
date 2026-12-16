@@ -194,11 +194,17 @@ def token_path(value=None):
 
 def read_token(value=None):
     """The bearer token, trimmed. Returns (token, problem) and never echoes the secret."""
+    if not value and not any(
+        os.environ.get(k) for k in ('LUCINA_TOKEN_FILE', 'LUCINA_SECRETARY_SERVICE_TOKEN_FILE', 'SECRETARY_TOKEN_FILE')
+    ):
+        direct = (os.environ.get('SECRETARY_API_TOKEN') or '').strip()
+        if direct:
+            return direct, None
     path = token_path(value)
     try:
         token = Path(path).read_text().strip()
     except OSError:
-        return None, f'no Lucina token at {path}: set LUCINA_TOKEN_FILE or pass --token-file'
+        return None, f'no Lucina token at {path}: set LUCINA_TOKEN_FILE, SECRETARY_API_TOKEN or pass --token-file'
     if not token:
         return None, f'the Lucina token file {path} is empty'
     return token, None
