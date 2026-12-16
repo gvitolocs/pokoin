@@ -2296,6 +2296,19 @@ html.is-card-banding * {
   object-position: center;
 }
 
+/* Sealed product cutouts sit transparently inside the tile without cropping their edges. */
+.tile-product:not(.tile-row) > .tile-art {
+  padding: 12px 10px 8px;
+  box-sizing: border-box;
+  background: radial-gradient(75% 65% at 50% 48%, rgb(255 255 255 / 0.055), transparent 74%);
+}
+
+.tile-product > .tile-art > img {
+  object-fit: contain;
+  object-position: center;
+  filter: drop-shadow(0 10px 18px rgb(0 0 0 / 0.52));
+}
+
 /* The loading shimmer fills the same flush slot, not a smaller card inside it. */
 .tile:not(.tile-album):not(.tile-row) .tile-art > .tile-ph {
   border-radius: 16px 16px 0 0;
@@ -3991,6 +4004,12 @@ button.quote-pill { font: inherit; font-size: 0.72rem; font-weight: 800; cursor:
 
 /* LEGEND / BREAK leftovers are portrait with the name bar on the left;
  * rotate into a landscape desk frame (same convention as suggest/album). */
+.art-frame.is-product,
+.art-frame.is-product img,
+.art-frame.is-product .tile-ph {
+  aspect-ratio: 1 / 1;
+}
+
 .art-frame.is-landscape {
   aspect-ratio: 88 / 63;
   container-type: size;

@@ -395,6 +395,7 @@ export default function CardTile(props) {
             'tile-cut tile-album': cut(),
             'tile-tall': tall(),
             'tile-item': item(),
+            'tile-product': !isSingleKind(card()) && !cut(),
             'is-landscape': landscape(),
             'is-selected': picked(),
           },
