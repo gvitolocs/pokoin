@@ -89,10 +89,61 @@ export function normalizeLocationToken(value) {
   return String(value || '').toLowerCase().replace(/[\s·•.,_/\\-]+/g, '');
 }
 
+/** Parse a stack segment like `7` or `7-9` into an inclusive `[lo, hi]` range. */
+function stackSpanOf(raw) {
+  const sepIndex = String(raw || '').search(/[·•]/);
+  if (sepIndex === -1) return null;
+  const first = String(raw || '').slice(sepIndex + 1).split(/[·•]/)[0]?.trim() || '';
+  const range = first.match(/^(\d+)\s*[-–—]\s*(\d+)$/);
+  if (range) {
+    const lo = parseInt(range[1], 10);
+    const hi = parseInt(range[2], 10);
+    if (Number.isFinite(lo) && Number.isFinite(hi) && lo > 0 && hi >= lo) return [lo, hi];
+  }
+  const single = parseInt(first, 10);
+  return Number.isFinite(single) && single > 0 ? [single, single] : null;
+}
+
+/**
+ * Split a `;`-separated location filter expression into `{ prefix, neg, token }`
+ * for the trailing active clause so autocomplete can edit just the active clause.
+ */
+export function splitLocationClause(expr) {
+  const raw = String(expr || '');
+  const idx = raw.lastIndexOf(';');
+  const prefix = idx === -1 ? '' : `${raw.slice(0, idx + 1)} `;
+  const tail = (idx === -1 ? raw : raw.slice(idx + 1)).trimStart();
+  const neg = tail.startsWith('!');
+  const token = (neg ? tail.slice(1) : tail).trim();
+  return { prefix, neg, token };
+}
+
+/**
+ * Scan-Desk-consistent box suggestions for the MyPokoin Location combobox.
+ * Matches only Box names (never dumping hundreds of individual card positions).
+ */
+export function locationBoxSuggestions(boxes, expr, limit = 16) {
+  const list = Array.isArray(boxes) ? boxes : [];
+  const { token } = splitLocationClause(expr);
+  if (!token || token === '""' || token === "''") return list.slice(0, limit);
+  const parsed = parseListingLocation(token);
+  const q = (parsed.box || token).trim().toLowerCase();
+  const qFold = normalizeLocationToken(q);
+  if (!q) return list.slice(0, limit);
+  return list
+    .filter((entry) => {
+      const name = String(entry?.name || '');
+      const low = name.toLowerCase();
+      return low.includes(q) || (qFold.length > 0 && normalizeLocationToken(name).includes(qFold));
+    })
+    .slice(0, limit);
+}
+
 /**
  * PowerTools-style location filter: plain substring or separator-folded match
- * (`FUOCOBOME-28` matches `FUOCOBOME · 28`), `;` for OR clauses, `!` prefix for
- * exclusion, and `""` to find listings with no location set.
+ * (`FUOCOBOME-28` matches `FUOCOBOME · 28`), exact stack match when using
+ * `box·stack` (so `box·1` does not match `box·10·5`), `;` for OR clauses,
+ * `!` prefix for exclusion, and `""` to find listings with no location set.
  */
 export function matchesLocationFilter(row, expr) {
   const raw = String(expr || '').trim();
@@ -107,9 +158,29 @@ export function matchesLocationFilter(row, expr) {
     const neg = clause.startsWith('!');
     const term = (neg ? clause.slice(1) : clause).trim();
     if (!term) return true;
-    const termLow = term.toLowerCase();
-    const termFold = normalizeLocationToken(term);
-    const hit = locLow.includes(termLow) || (termFold.length > 0 && locFold.includes(termFold));
+    let hit = false;
+    if (/[·•]/.test(term)) {
+      const tp = parseListingLocation(term);
+      const rp = parseListingLocation(loc);
+      if (tp.box && tp.stack != null) {
+        if (rp.box && rp.box.toLowerCase() === tp.box.toLowerCase()) {
+          if (tp.position != null) {
+            hit = rp.stack === tp.stack && (rp.position === tp.position || locLow.includes(term.toLowerCase()));
+          } else {
+            const span = stackSpanOf(loc);
+            hit = span ? (tp.stack >= span[0] && tp.stack <= span[1]) : rp.stack === tp.stack;
+          }
+        }
+      } else {
+        const termLow = term.toLowerCase();
+        const termFold = normalizeLocationToken(term);
+        hit = locLow.includes(termLow) || (termFold.length > 0 && locFold.includes(termFold));
+      }
+    } else {
+      const termLow = term.toLowerCase();
+      const termFold = normalizeLocationToken(term);
+      hit = locLow.includes(termLow) || (termFold.length > 0 && locFold.includes(termFold));
+    }
     return neg ? !hit : hit;
   });
 }
@@ -238,26 +309,57 @@ export function groupInventoryTitles(rows) {
   return order.map((group) => ({ ...group, printings: group.printings.size }));
 }
 
-/** Distinct condition/language keys present in the rows, for the filter selects. */
+/** Distinct condition/language/box facets present in the rows, for the filter controls. */
 export function inventoryFacets(rows) {
   const list = Array.isArray(rows) ? rows : [];
   const conditions = new Set();
   const languages = new Set();
   const locations = new Set();
+  const boxMap = new Map();
+  let unlocatedCount = 0;
   for (const row of list) {
     const condition = String(row?.condition || 'NM').trim().toUpperCase();
     if (condition) conditions.add(condition);
     const language = String(row?.language || '').trim().toUpperCase();
     if (language) languages.add(language);
     const loc = rowLocationText(row);
-    const box = listingBox(loc);
-    if (box) locations.add(box);
+    if (!loc) {
+      unlocatedCount += 1;
+      continue;
+    }
+    const parsed = parseListingLocation(loc);
+    const box = parsed.box;
+    if (box) {
+      locations.add(box);
+      const key = box.toLowerCase();
+      let entry = boxMap.get(key);
+      if (!entry) {
+        entry = { name: box, count: 0, stacks: new Map() };
+        boxMap.set(key, entry);
+      }
+      entry.count += 1;
+      // Only 3-part locations (`box·stack·pos`) prove divider stacks exist, matching groupBoxStacks.
+      if (parsed.position != null && parsed.stack != null) {
+        entry.stacks.set(parsed.stack, (entry.stacks.get(parsed.stack) || 0) + 1);
+      }
+    }
     if (loc && loc !== box) locations.add(loc);
   }
+  const boxes = [...boxMap.values()]
+    .map((entry) => ({
+      name: entry.name,
+      count: entry.count,
+      stacks: [...entry.stacks.entries()]
+        .sort((a, b) => a[0] - b[0])
+        .map(([stack, count]) => ({ stack, count })),
+    }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   return {
     conditions: [...conditions].sort(),
     languages: [...languages].sort(),
     locations: [...locations].sort((a, b) => a.localeCompare(b)),
+    boxes,
+    unlocatedCount,
   };
 }
 
