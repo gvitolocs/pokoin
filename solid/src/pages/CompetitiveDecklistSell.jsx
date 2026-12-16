@@ -28,7 +28,9 @@ import {
 import {
   buildDeckSellRows,
   computeSellPricePkn,
+  nextDeckSellSort,
   normalizeDeckSections,
+  sortDeckSellRows,
 } from '@market/decklist-commerce.js';
 import { game, gameHref } from '@market/game.js';
 import { inventoryBooks } from '@market/inventory-book.js';
@@ -163,6 +165,7 @@ export default function CompetitiveDecklistSell() {
   const [error, setError] = createSignal('');
   const [notice, setNotice] = createSignal('');
   const [showRemoved, setShowRemoved] = createSignal(false);
+  const [tableSort, setTableSort] = createSignal({ key: '', dir: 'asc' });
 
   const cur = () => sellerCurrency() || 'EUR';
   const pricingCtx = createMemo(() => currencyContext(pricingData()?.pricerSettings, pricingData()?.currencyRate));
@@ -336,6 +339,42 @@ export default function CompetitiveDecklistSell() {
 
   const isEnergyRow = (r) => String(r?.section || '').trim().toLowerCase() === 'energy';
   const activeRows = createMemo(() => rows().filter((r) => r.matched && r.included));
+  const sortedActiveRows = createMemo(() => sortDeckSellRows(activeRows(), tableSort().key, tableSort().dir));
+
+  function toggleTableSort(col) {
+    setTableSort((curSort) => nextDeckSellSort(curSort, col));
+  }
+
+  function sortHeader(col, label, alignRight = false) {
+    const active = () => tableSort().key === col;
+    const dir = () => (active() ? tableSort().dir : '');
+    const ariaSort = () => (!active() ? 'none' : dir() === 'asc' ? 'ascending' : 'descending');
+    const colClass = col === 'condition' ? 'col-cond' : col === 'language' ? 'col-lang' : col === 'finish' ? 'col-fin' : col === 'total' ? 'col-tot' : `col-${col}`;
+    return (
+      <th class={colClass} aria-sort={ariaSort()}>
+        <button
+          type="button"
+          class={['deck-sell-sort-btn', { 'is-active': active(), 'is-right': alignRight }]}
+          onClick={() => toggleTableSort(col)}
+          title={active() ? `Sorted by ${label} (${dir()}); click to flip or reset` : `Sort by ${label}`}
+        >
+          <span>{label}</span>
+          <svg class="deck-sell-sort-ico" viewBox="0 0 12 12" width="10" height="10" aria-hidden="true">
+            <path
+              class={['sort-up', { 'is-on': active() && dir() === 'asc' }]}
+              d="M6 2.1 9.1 5.2H2.9L6 2.1Z"
+              fill="currentColor"
+            />
+            <path
+              class={['sort-down', { 'is-on': active() && dir() === 'desc' }]}
+              d="M6 9.9 2.9 6.8h6.2L6 9.9Z"
+              fill="currentColor"
+            />
+          </svg>
+        </button>
+      </th>
+    );
+  }
   const removedRows = createMemo(() => rows().filter((r) => r.matched && !r.included));
   const unmatchedRows = createMemo(() => rows().filter((r) => !r.matched));
   const activeEnergyRows = createMemo(() => activeRows().filter((r) => isEnergyRow(r) && r.status !== 'listed'));
@@ -899,7 +938,7 @@ export default function CompetitiveDecklistSell() {
                 when={view() === 'table'}
                 fallback={(
                   <div class="deck-sell-grid">
-                    <For each={activeRows()}>
+                    <For each={sortedActiveRows()}>
                       {(row) => {
                         const isPicked = () => picked().has(row.key);
                         const isListed = () => row.status === 'listed';
@@ -1043,18 +1082,18 @@ export default function CompetitiveDecklistSell() {
                     <thead>
                       <tr>
                         <th class="col-pick" />
-                        <th class="col-card">Card</th>
-                        <th class="col-qty">Qty</th>
-                        <th class="col-cond">Cond</th>
-                        <th class="col-lang">Lang</th>
-                        <th class="col-fin">Finish</th>
-                        <th class="col-unit">{cur()}</th>
-                        <th class="col-tot">Total</th>
+                        {sortHeader('card', 'Card')}
+                        {sortHeader('qty', 'Qty')}
+                        {sortHeader('condition', 'Cond')}
+                        {sortHeader('language', 'Lang')}
+                        {sortHeader('finish', 'Finish')}
+                        {sortHeader('unit', cur(), true)}
+                        {sortHeader('total', 'Total', true)}
                         <th class="col-act" />
                       </tr>
                     </thead>
                     <tbody>
-                      <For each={activeRows()}>
+                      <For each={sortedActiveRows()}>
                         {(row) => {
                           const isListed = () => row.status === 'listed';
                           const isPicked = () => picked().has(row.key);
