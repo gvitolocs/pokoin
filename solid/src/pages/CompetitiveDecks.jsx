@@ -1,161 +1,297 @@
-import { createMemo, createSignal, For, Show } from 'solid-js';
-import { useParams } from '@solidjs/router';
-import { competitiveData, deckById, placeSuffix, scanUrl, tournamentById } from '@market/competitive.js';
+import { createEffect, createSignal, For, Show } from 'solid-js';
+import { useParams, useSearchParams } from '@solidjs/router';
+import {
+  cardDestinationHref,
+  fetchCompetitiveDeck,
+  fetchCompetitiveDecks,
+  placeSuffix,
+  scanUrl,
+} from '@market/competitive.js';
 import CardArt from '../components/CardArt.jsx';
-import CompetitiveNav, { NotInSnapshot, Sprite } from '../components/CompetitiveNav.jsx';
+import CompetitiveNav, { CompLoading, Flag, NotInSnapshot, Pager, Sprite, useAsync } from '../components/CompetitiveNav.jsx';
 import { DeskPanel } from '../components/Desk.jsx';
 import { gameHref } from '@market/game.js';
 
 function DecksList() {
-  const data = competitiveData();
-  const [rank, setRank] = createSignal('points');
-  const rows = createMemo(() => (
-    [...data.decks].sort((a, b) => (rank() === 'share' ? b.share - a.share : b.points - a.points))
-  ));
+  const [search, setSearch] = useSearchParams();
+  const format = () => String(search.format || 'standard');
+  const rank = () => String(search.rank || 'points');
+  const page = () => Math.max(1, parseInt(search.page || '1', 10) || 1);
+  const [queryInput, setQueryInput] = createSignal(String(search.q || ''));
 
   document.title = 'Decks · Pokoin';
+
+  const res = useAsync(
+    () => ({ format: format(), rank: rank(), q: String(search.q || ''), page: page(), limit: 100 }),
+    fetchCompetitiveDecks,
+  );
 
   return (
     <div class="page desk comp-page">
       <CompetitiveNav />
-      <div class="shop-toolbar">
-        <p class="result-count"><strong>{rows().length}</strong> decks · {data.format}</p>
-        <select value={rank()} onChange={(event) => setRank(event.currentTarget.value)} aria-label="Rank by">
-          <option value="points">Points</option>
-          <option value="share">Share</option>
+      <form
+        class="shop-toolbar"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setSearch({ q: queryInput().trim() || undefined, page: undefined });
+        }}
+      >
+        <p class="result-count"><strong>{Number(res.data()?.total || 0).toLocaleString('en-US')}</strong> archetypes</p>
+        <input
+          class="shop-search"
+          value={queryInput()}
+          onInput={(event) => setQueryInput(event.currentTarget.value)}
+          placeholder="Search decks"
+          aria-label="Search decks"
+        />
+        <select
+          value={format()}
+          onChange={(event) => setSearch({ format: event.currentTarget.value === 'standard' ? undefined : event.currentTarget.value, page: undefined })}
+          aria-label="Format"
+        >
+          <option value="standard">Standard</option>
+          <option value="expanded">Expanded</option>
+          <option value="all">All formats</option>
         </select>
-      </div>
-      <DeskPanel flush>
-        <div class="comp-table-wrap">
-          <table class="comp-table">
-            <thead>
-              <tr>
-                <th>#</th>
-                <th> </th>
-                <th>Deck</th>
-                <th class="num">Points</th>
-                <th>Share</th>
-              </tr>
-            </thead>
-            <tbody>
-              <For each={rows()}>
-                {(deck, index) => (
-                  <tr>
-                    <td>{index() + 1}</td>
-                    <td><Sprite deck={deck} /></td>
-                    <td>
-                      <a href={gameHref(`/marketplace/competitive/decks/${deck.id}`)}>{deck.name}</a>
-                    </td>
-                    <td class="num">{deck.points}</td>
-                    <td>
-                      <span class="comp-share">
-                        {deck.share.toFixed(2)}%
-                        <span class="share-bar"><i style={{ width: `${Math.min(100, deck.share * 2.2)}%` }} /></span>
-                      </span>
-                    </td>
-                  </tr>
-                )}
-              </For>
-            </tbody>
-          </table>
-        </div>
-      </DeskPanel>
+        <select
+          value={rank()}
+          onChange={(event) => setSearch({ rank: event.currentTarget.value === 'points' ? undefined : event.currentTarget.value, page: undefined })}
+          aria-label="Sort decks"
+        >
+          <option value="points">Rank by points</option>
+          <option value="share">Rank by share</option>
+          <option value="wins">Rank by wins</option>
+          <option value="name">Sort by name</option>
+        </select>
+      </form>
+      <Show when={res.data()} fallback={<CompLoading />}>
+        {(data) => (
+          <>
+            <DeskPanel flush>
+              <div class="comp-table-wrap">
+                <table class="comp-table">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>Deck</th>
+                      <th class="num">Points</th>
+                      <th>Share</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <For each={data().items || []}>
+                      {(deck, index) => (
+                        <tr>
+                          <td>{((data().page - 1) * data().limit) + index() + 1}</td>
+                          <td>
+                            <a href={gameHref(`/marketplace/competitive/decks/${deck.id}`)}>
+                              <Sprite deck={deck} />
+                              {deck.name}
+                            </a>
+                          </td>
+                          <td class="num">{Number(deck.points || 0).toLocaleString('en-US')}</td>
+                          <td>
+                            <span class="comp-share">
+                              {Number(deck.share || 0).toFixed(2)}%
+                              <span class="share-bar"><i style={{ width: `${Math.min(100, Number(deck.share || 0) * 2.5)}%` }} /></span>
+                            </span>
+                          </td>
+                        </tr>
+                      )}
+                    </For>
+                  </tbody>
+                </table>
+              </div>
+            </DeskPanel>
+            <Pager
+              page={data().page}
+              totalPages={data().totalPages}
+              onPage={(next) => setSearch({ page: next > 1 ? String(next) : undefined })}
+            />
+          </>
+        )}
+      </Show>
     </div>
   );
 }
 
 function DeckDetail(props) {
-  const data = competitiveData();
-  const deck = props.deck;
-  const lists = Object.values(data.lists).filter((row) => row.deck === deck.id);
-  const results = Object.entries(data.standings).flatMap(([tid, rows]) => (
-    rows.filter((row) => row.deck === deck.id).map((row) => ({ ...row, tid }))
-  ));
+  const res = useAsync(() => props.deckId, fetchCompetitiveDeck);
 
-  document.title = `${deck.name || 'Deck'} · Pokoin`;
+  createEffect(() => res.data()?.deck?.name, (name) => {
+    document.title = `${name || 'Deck'} · Pokoin`;
+  });
 
   return (
-    <div class="page desk comp-page">
-      <CompetitiveNav />
-      <nav class="crumbs">
-        <a href={gameHref('/marketplace/competitive/decks')}>Decks</a>
-        <span>/</span>
-        <span>{deck.name}</span>
-      </nav>
-      <header class="comp-infobox">
-        <div class="comp-deck-hero">
-          <CardArt src={scanUrl(deck.set, deck.num)} alt={deck.name} />
-          <div>
-            <h1>{deck.name}</h1>
-            <p class="muted">{deck.points} points · {deck.share.toFixed(2)}% share · {data.format}</p>
-          </div>
-        </div>
-      </header>
-      <section>
-        <h2>Recent results</h2>
-        <Show when={results.length} fallback={<p class="muted">No results in this snapshot.</p>}>
-          <div class="comp-table-wrap">
-            <table class="comp-table">
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>Player</th>
-                  <th>Tournament</th>
-                </tr>
-              </thead>
-              <tbody>
-                <For each={results}>
-                  {(row) => (
-                    <tr>
-                      <td>{row.place}</td>
-                      <td>
-                        <a href={gameHref(`/marketplace/competitive/players/${row.playerId}`)}>{row.player}</a>
-                      </td>
-                      <td>
-                        <a href={gameHref(`/marketplace/competitive/tournaments/${row.tid}`)}>{tournamentById(row.tid)?.name || row.tid}</a>
-                      </td>
-                    </tr>
-                  )}
-                </For>
-              </tbody>
-            </table>
-          </div>
-        </Show>
-      </section>
-      <section>
-        <h2>Featured lists</h2>
-        <Show when={lists.length} fallback={<p class="muted">Open a Worlds list from standings.</p>}>
-          <div class="comp-table-wrap">
-            <table class="comp-table">
-              <thead>
-                <tr>
-                  <th>Player</th>
-                  <th>Event</th>
-                </tr>
-              </thead>
-              <tbody>
-                <For each={lists}>
-                  {(row) => (
-                    <tr>
-                      <td>
-                        <a href={gameHref(`/marketplace/competitive/decklists/${row.id}`)}>{row.player}</a>
-                      </td>
-                      <td>{tournamentById(row.event)?.name || ''} · {row.place}{placeSuffix(row.place)}</td>
-                    </tr>
-                  )}
-                </For>
-              </tbody>
-            </table>
-          </div>
-        </Show>
-      </section>
-    </div>
-  );
-}
+    <Show when={!res.loading()} fallback={<div class="page desk comp-page"><CompetitiveNav /><CompLoading /></div>}>
+      <Show when={res.data()} fallback={<NotInSnapshot>That deck was not found.</NotInSnapshot>}>
+        {(payload) => {
+          const deck = () => payload().deck;
+          const coreCards = () => payload().coreCards || [];
+          const results = () => payload().results || [];
+          const players = () => payload().players || [];
+          const lists = () => payload().decklists || [];
+          const heroSrc = () => deck().heroScanUrl || scanUrl(deck().set, deck().num);
+          return (
+            <div class="page desk comp-page">
+              <CompetitiveNav />
+              <nav class="crumbs">
+                <a href={gameHref('/marketplace/competitive/decks')}>Decks</a>
+                <span>/</span>
+                <span>{deck().name}</span>
+              </nav>
+              <header class="comp-card-hero">
+                <Show when={heroSrc()}>
+                  <CardArt src={heroSrc()} alt={deck().name} />
+                </Show>
+                <div>
+                  <h1>
+                    <Sprite deck={deck()} />
+                    {deck().name}
+                  </h1>
+                  <p class="muted">
+                    {Number(deck().points || 0).toLocaleString('en-US')} pts · {Number(deck().share || 0).toFixed(2)}% share
+                    <Show when={deck().earningsText}> · {deck().earningsText} lifetime</Show>
+                    <Show when={deck().regionalTop8}> · {deck().regionalTop8} Regional Top 8s ({deck().regionalWins || 0} wins)</Show>
+                    <Show when={deck().internationalTop8}> · {deck().internationalTop8} IC Top 8s ({deck().internationalWins || 0} wins)</Show>
+                  </p>
+                </div>
+              </header>
 
-function Missing() {
-  document.title = 'Deck · Pokoin';
-  return <NotInSnapshot>That deck is not in the snapshot.</NotInSnapshot>;
+              <Show when={coreCards().length}>
+                <section>
+                  <h2>Core cards</h2>
+                  <div class="comp-card-grid">
+                    <For each={coreCards()}>
+                      {(card) => (
+                        <a class="comp-card-tile" href={gameHref(cardDestinationHref(card))}>
+                          <CardArt src={card.scanUrl || scanUrl(card.set, card.num)} alt={card.name} />
+                          <strong>{card.name}</strong>
+                          <span class="muted">
+                            {card.count ? `${card.count}×` : ''}
+                            {card.inclusionShare ? ` in ${Number(card.inclusionShare).toFixed(1)}%` : ''}
+                          </span>
+                        </a>
+                      )}
+                    </For>
+                  </div>
+                </section>
+              </Show>
+
+              <section>
+                <h2>Recent results</h2>
+                <Show when={results().length} fallback={<p class="muted">Results are syncing for this archetype.</p>}>
+                  <div class="comp-table-wrap">
+                    <table class="comp-table">
+                      <thead>
+                        <tr>
+                          <th>#</th>
+                          <th>Player</th>
+                          <th>Tournament</th>
+                          <th>List</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <For each={results()}>
+                          {(row) => (
+                            <tr>
+                              <td>{row.placeLabel || `${row.place}${placeSuffix(row.place)}`}</td>
+                              <td>
+                                <Show when={row.playerId} fallback={row.player}>
+                                  <a href={gameHref(`/marketplace/competitive/players/${row.playerId}`)}>{row.player}</a>
+                                </Show>
+                              </td>
+                              <td>
+                                <a href={gameHref(`/marketplace/competitive/tournaments/${row.tournamentId}`)}>
+                                  {row.tournamentName || row.tournamentId}
+                                </a>
+                              </td>
+                              <td>
+                                <Show when={row.list && row.hasList} fallback="—">
+                                  <a href={gameHref(`/marketplace/competitive/decklists/${row.list}`)}>View list</a>
+                                </Show>
+                              </td>
+                            </tr>
+                          )}
+                        </For>
+                      </tbody>
+                    </table>
+                  </div>
+                </Show>
+              </section>
+
+              <Show when={players().length}>
+                <section>
+                  <h2>Top players</h2>
+                  <div class="comp-table-wrap">
+                    <table class="comp-table">
+                      <thead>
+                        <tr>
+                          <th>#</th>
+                          <th>Player</th>
+                          <th class="num">Points</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <For each={players()}>
+                          {(pl, idx) => (
+                            <tr>
+                              <td>{pl.rank || idx() + 1}</td>
+                              <td>
+                                <a href={gameHref(`/marketplace/competitive/players/${pl.id}`)}>
+                                  <Flag cc={pl.flag} />
+                                  {pl.name}
+                                </a>
+                              </td>
+                              <td class="num">{Number(pl.points || 0).toLocaleString('en-US')}</td>
+                            </tr>
+                          )}
+                        </For>
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              </Show>
+
+              <Show when={lists().length}>
+                <section>
+                  <h2>Decklists</h2>
+                  <div class="comp-table-wrap">
+                    <table class="comp-table">
+                      <thead>
+                        <tr>
+                          <th>Player</th>
+                          <th>Event</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <For each={lists()}>
+                          {(row) => (
+                            <tr>
+                              <td>
+                                <a href={gameHref(`/marketplace/competitive/decklists/${row.id}`)}>
+                                  <Flag cc={row.flag} />
+                                  {row.player || `List ${row.id}`}
+                                </a>
+                              </td>
+                              <td>
+                                {row.eventName || row.event}
+                                {row.place ? ` · ${row.place}${placeSuffix(row.place)}` : ''}
+                              </td>
+                            </tr>
+                          )}
+                        </For>
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              </Show>
+            </div>
+          );
+        }}
+      </Show>
+    </Show>
+  );
 }
 
 /** /marketplace/competitive/decks[/:deckId]. */
@@ -163,9 +299,7 @@ export default function CompetitiveDecks() {
   const params = useParams();
   return (
     <Show when={params.deckId} fallback={<DecksList />}>
-      <Show when={deckById(params.deckId)} keyed fallback={<Missing />}>
-        {(deck) => <DeckDetail deck={deck} />}
-      </Show>
+      <DeckDetail deckId={params.deckId} />
     </Show>
   );
 }

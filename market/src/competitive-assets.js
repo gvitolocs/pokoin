@@ -6,7 +6,7 @@ export const FLAG = (cc) => {
 };
 
 export const SPRITE = (name) => {
-  const id = String(name || '').trim();
+  const id = String(name || '').trim().toLowerCase();
   return id ? `${COMP_CDN}/sprites/${id}.png` : '';
 };
 
@@ -15,11 +15,18 @@ export const FORMAT = (id) => {
   return key ? `${COMP_CDN}/formats/${key}.png` : '';
 };
 
+export const SET_ICON = (code) => {
+  const key = String(code || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+  return key ? `${COMP_CDN}/sets/${key}.png` : '';
+};
+
 export function scanUrl(set, num) {
-  const code = String(set || '').toUpperCase();
-  const n = String(num || '').replace(/^0+/, '') || '0';
-  if (!code) {
+  const code = String(set || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+  const raw = String(num || '').trim();
+  if (!code || !raw) {
     return '';
   }
-  return `${COMP_CDN}/scans/${code}_${n.padStart(3, '0')}_R_EN.png`;
+  const n = raw.replace(/^0+/, '') || '0';
+  const padded = /^\d+$/.test(n) ? n.padStart(3, '0') : n;
+  return `${COMP_CDN}/scans/${code}_${padded}_R_EN.png`;
 }

@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Match, Show, Switch } from 'solid-js';
+import { createEffect, createSignal, For, Match, Show, Switch } from 'solid-js';
 import { useParams, useSearchParams } from '@solidjs/router';
 import {
   ALL_FORMATS,
@@ -8,18 +8,11 @@ import {
   FORMAT_LABEL,
   REGION_LABEL,
   TYPE_LABEL,
-  competitiveData,
-  deckById,
-  filterCompleted,
-  listById,
-  listsForEvent,
-  metaFromStandings,
-  standingsFor,
-  tournamentById,
-  upcomingTournaments,
+  fetchCompetitiveTournament,
+  fetchCompetitiveTournaments,
 } from '@market/competitive.js';
 import CardArt from '../components/CardArt.jsx';
-import CompetitiveNav, { Flag, NotInSnapshot, Sprite } from '../components/CompetitiveNav.jsx';
+import CompetitiveNav, { CompLoading, Flag, NotInSnapshot, Pager, Sprite, useAsync } from '../components/CompetitiveNav.jsx';
 import { DeskPanel, EmptyDesk } from '../components/Desk.jsx';
 import { gameHref } from '@market/game.js';
 
@@ -27,7 +20,6 @@ const TABS = [
   { id: 'completed', label: 'Completed' },
   { id: 'upcoming', label: 'Upcoming' },
   { id: 'city', label: 'City Leagues' },
-  { id: 'online', label: 'Online' },
 ];
 
 const VIEWS = [
@@ -45,7 +37,7 @@ function toggleIn(set, value) {
 
 function TournamentTable(props) {
   return (
-    <Show when={props.rows.length} fallback={<EmptyDesk title="No events" lede="Nothing in this snapshot tab." />}>
+    <Show when={(props.rows || []).length} fallback={<EmptyDesk title="No events" lede="Try adjusting your filters or search." />}>
       <DeskPanel flush>
         <div class="comp-table-wrap">
           <table class="comp-table">
@@ -73,13 +65,17 @@ function TournamentTable(props) {
                         <CardArt class="comp-format" src={FORMAT(event.format)} alt={event.format} fallback="hide" />
                       </Show>
                     </td>
-                    <td class="num">{event.players || '—'}</td>
+                    <td class="num">{event.players ? Number(event.players).toLocaleString('en-US') : '—'}</td>
                     <Show when={props.winner}>
                       <td>
-                        <Show when={event.winner} fallback="—">
+                        <Show
+                          when={event.winner || event.winnerSprites?.length}
+                          fallback="—"
+                        >
                           <span class="comp-winner">
                             <Flag cc={event.winnerFlag} />
-                            <Show when={event.winnerId} fallback={event.winner}>
+                            <Sprite sprites={event.winnerSprites} />
+                            <Show when={event.winnerId} fallback={event.winner || ''}>
                               <a href={gameHref(`/marketplace/competitive/players/${event.winnerId}`)}>{event.winner}</a>
                             </Show>
                           </span>
@@ -118,22 +114,30 @@ function FilterSet(props) {
 }
 
 function TournamentList() {
-  const data = competitiveData();
   const [search, setSearch] = useSearchParams();
   const tab = () => String(search.tab || 'completed');
+  const page = () => Math.max(1, parseInt(search.page || '1', 10) || 1);
   const [open, setOpen] = createSignal(false);
+  const [queryInput, setQueryInput] = createSignal(String(search.q || ''));
   const [types, setTypes] = createSignal(new Set(ALL_TYPES));
   const [formats, setFormats] = createSignal(new Set(ALL_FORMATS));
   const [regions, setRegions] = createSignal(new Set(ALL_REGIONS));
 
   document.title = 'Tournaments · Pokoin';
 
-  const rows = createMemo(() => {
-    if (tab() === 'upcoming') return upcomingTournaments();
-    if (tab() === 'city') return data.cityLeagues;
-    if (tab() === 'online') return [];
-    return filterCompleted({ types: types(), formats: formats(), regions: regions() });
-  });
+  const res = useAsync(
+    () => ({
+      tab: tab(),
+      q: String(search.q || ''),
+      page: page(),
+      types: tab() === 'completed' ? [...types()] : undefined,
+      formats: tab() === 'completed' ? [...formats()] : undefined,
+      regions: tab() === 'completed' ? [...regions()] : undefined,
+      limit: 50,
+    }),
+    fetchCompetitiveTournaments,
+  );
+
   const filtered = () => types().size < ALL_TYPES.length
     || formats().size < ALL_FORMATS.length
     || regions().size < ALL_REGIONS.length;
@@ -147,45 +151,54 @@ function TournamentList() {
             <button
               type="button"
               class={{ on: tab() === row.id }}
-              onClick={() => setSearch({ tab: row.id === 'completed' ? undefined : row.id, view: undefined })}
+              onClick={() => setSearch({ tab: row.id === 'completed' ? undefined : row.id, page: undefined })}
             >
               {row.label}
             </button>
           )}
         </For>
       </nav>
-      <Show when={tab() === 'completed'}>
-        <div class="comp-filter-box">
-          <button class="more" type="button" style={{ margin: '0 0 0.75rem' }} onClick={() => setOpen((value) => !value)}>
-            {open() ? 'Hide tournament filter' : 'Edit tournament filter'}
+      <form
+        class="shop-toolbar"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setSearch({ q: queryInput().trim() || undefined, page: undefined });
+        }}
+      >
+        <p class="result-count">
+          <strong>{Number(res.data()?.total || 0).toLocaleString('en-US')}</strong> events
+        </p>
+        <input
+          class="shop-search"
+          value={queryInput()}
+          onInput={(event) => setQueryInput(event.currentTarget.value)}
+          placeholder="Search tournaments, cities, winners"
+          aria-label="Search tournaments"
+        />
+        <Show when={tab() === 'completed'}>
+          <button type="button" class="btn" onClick={() => setOpen((v) => !v)}>
+            {open() ? 'Hide filters' : (filtered() ? 'Filters (active)' : 'Filter')}
           </button>
-          <Show
-            when={open()}
-            fallback={(
-              <p class="muted">
-                Showing {rows().length} completed events
-                {filtered() ? ' (filtered from snapshot)' : ' from snapshot'}
-                .
-              </p>
-            )}
-          >
-            <form
-              class="comp-filter-grid"
-              onSubmit={(event) => {
-                event.preventDefault();
-                setOpen(false);
-              }}
-            >
-              <FilterSet legend="Type" all={ALL_TYPES} labels={TYPE_LABEL} picked={types()} onPick={setTypes} />
-              <FilterSet legend="Format" all={ALL_FORMATS} labels={FORMAT_LABEL} picked={formats()} onPick={setFormats} />
-              <FilterSet legend="Region" all={ALL_REGIONS} labels={REGION_LABEL} picked={regions()} onPick={setRegions} />
-              <button class="more" type="submit" style={{ margin: 0 }}>Apply selection</button>
-            </form>
-          </Show>
+        </Show>
+      </form>
+      <Show when={tab() === 'completed' && open()}>
+        <div class="comp-filters">
+          <FilterSet legend="Type" all={ALL_TYPES} picked={types()} onPick={(v) => { setTypes(v); setSearch({ page: undefined }); }} labels={TYPE_LABEL} />
+          <FilterSet legend="Format" all={ALL_FORMATS} picked={formats()} onPick={(v) => { setFormats(v); setSearch({ page: undefined }); }} labels={FORMAT_LABEL} />
+          <FilterSet legend="Region" all={ALL_REGIONS} picked={regions()} onPick={(v) => { setRegions(v); setSearch({ page: undefined }); }} labels={REGION_LABEL} />
         </div>
       </Show>
-      <Show when={tab() !== 'online'} fallback={<p class="muted">No online events in this snapshot.</p>}>
-        <TournamentTable rows={rows()} winner={tab() !== 'upcoming'} />
+      <Show when={res.data()} fallback={<CompLoading />}>
+        {(data) => (
+          <>
+            <TournamentTable rows={data().items} winner={tab() !== 'upcoming'} />
+            <Pager
+              page={data().page}
+              totalPages={data().totalPages}
+              onPage={(next) => setSearch({ page: next > 1 ? String(next) : undefined })}
+            />
+          </>
+        )}
       </Show>
     </div>
   );
@@ -193,202 +206,192 @@ function TournamentList() {
 
 function PlayerCell(props) {
   return (
-    <a href={gameHref(`/marketplace/competitive/players/${props.row.playerId}`)}>
+    <span class="comp-winner">
       <Flag cc={props.row.flag} />
-      {props.row.player}
-    </a>
+      <Show when={props.row.playerId && !String(props.row.playerId).startsWith('jp-')} fallback={props.row.player}>
+        <a href={gameHref(`/marketplace/competitive/players/${props.row.playerId}`)}>{props.row.player}</a>
+      </Show>
+    </span>
   );
 }
 
 function TournamentDetail(props) {
-  const event = props.event;
   const [search, setSearch] = useSearchParams();
-  const standings = standingsFor(event.id);
-  const lists = listsForEvent(event.id);
-  const meta = metaFromStandings(standings);
-  const data = competitiveData();
   const view = () => String(search.view || 'standings');
-  const notStarted = event.status === 'upcoming';
+  const res = useAsync(() => props.id, (id) => fetchCompetitiveTournament(id, 256));
 
-  document.title = `${event.name || 'Tournament'} · Pokoin`;
+  createEffect(() => res.data()?.tournament?.name, (name) => {
+    document.title = `${name || 'Tournament'} · Pokoin`;
+  });
 
   return (
-    <div class="page desk comp-page">
-      <CompetitiveNav />
-      <nav class="crumbs">
-        <a href={gameHref('/marketplace/competitive/tournaments')}>Tournaments</a>
-        <span>/</span>
-        <span>{event.name}</span>
-      </nav>
-      <header class="comp-infobox">
-        <h1>
-          <Flag cc={event.country} />
-          {event.name}
-        </h1>
-        <p class="muted">
-          {event.date}
-          {event.players ? ` · ${event.players} players` : ' · Upcoming'}
-          {event.type ? ` · ${TYPE_LABEL[event.type] || event.type}` : ''}
-          {event.format ? ` · ${FORMAT_LABEL[event.format] || event.format}` : ''}
-          {event.region ? ` · ${REGION_LABEL[event.region] || event.region}` : ''}
-          {' · '}
-          {data.formatLabel}
-        </p>
-        <p class="comp-subnav">
-          <For each={VIEWS}>
-            {(row) => (
-              <button
-                type="button"
-                class={{ on: view() === row.id }}
-                onClick={() => setSearch({ view: row.id === 'standings' ? undefined : row.id, tab: undefined })}
-              >
-                {row.label}
-              </button>
-            )}
-          </For>
-        </p>
-      </header>
-      <Switch>
-        <Match when={view() === 'decklists'}>
-          <Show
-            when={lists.length}
-            fallback={<p class="muted">No full lists for this event in the snapshot. Worlds 2026 has the representative Standard lists.</p>}
-          >
-            <div class="comp-table-wrap">
-              <table class="comp-table">
-                <thead>
-                  <tr>
-                    <th>#</th>
-                    <th>Player</th>
-                    <th>Deck</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <For each={lists}>
-                    {(row) => {
-                      const deck = deckById(row.deck);
-                      return (
-                        <tr>
-                          <td>{row.place}</td>
-                          <td><PlayerCell row={row} /></td>
-                          <td>
-                            <a href={gameHref(`/marketplace/competitive/decklists/${row.id}`)}>
-                              <Sprite deck={deck} />
-                              {deck?.name || 'Deck'}
-                            </a>
-                          </td>
-                        </tr>
-                      );
-                    }}
-                  </For>
-                </tbody>
-              </table>
+    <Show when={!res.loading()} fallback={<div class="page desk comp-page"><CompetitiveNav /><CompLoading /></div>}>
+      <Show when={res.data()} fallback={<NotInSnapshot>That tournament was not found.</NotInSnapshot>}>
+        {(payload) => {
+          const event = () => payload().tournament;
+          const standings = () => payload().standings || [];
+          const decklists = () => payload().decklists || [];
+          const meta = () => payload().meta || [];
+          const notStarted = () => event().status === 'upcoming';
+          return (
+            <div class="page desk comp-page">
+              <CompetitiveNav />
+              <nav class="crumbs">
+                <a href={gameHref('/marketplace/competitive/tournaments')}>Tournaments</a>
+                <span>/</span>
+                <span>{event().name}</span>
+              </nav>
+              <header class="comp-infobox">
+                <h1>
+                  <Flag cc={event().country} />
+                  {' '}
+                  {event().name}
+                </h1>
+                <p class="muted">
+                  {event().date}
+                  {event().players ? ` · ${Number(event().players).toLocaleString('en-US')} players` : ''}
+                  {event().formatLabel ? ` · ${event().formatLabel}` : (event().format ? ` · ${event().format}` : '')}
+                  {event().shop ? ` · ${event().shop}` : ''}
+                </p>
+              </header>
+              <nav class="comp-tabs" aria-label="Tournament views">
+                <For each={VIEWS}>
+                  {(row) => (
+                    <button
+                      type="button"
+                      class={{ on: view() === row.id }}
+                      onClick={() => setSearch({ view: row.id === 'standings' ? undefined : row.id })}
+                    >
+                      {row.label}
+                    </button>
+                  )}
+                </For>
+              </nav>
+              <Switch>
+                <Match when={view() === 'decklists'}>
+                  <Show when={decklists().length} fallback={<p class="muted">Decklists for this event are still syncing from Limitless.</p>}>
+                    <div class="comp-table-wrap">
+                      <table class="comp-table">
+                        <thead>
+                          <tr>
+                            <th>#</th>
+                            <th>Player</th>
+                            <th>Deck</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <For each={decklists()}>
+                            {(row) => (
+                              <tr>
+                                <td>{row.place || '—'}</td>
+                                <td><PlayerCell row={row} /></td>
+                                <td>
+                                  <a href={gameHref(`/marketplace/competitive/decklists/${row.id}`)}>
+                                    <Sprite sprites={row.sprites} sprite={row.sprite} />
+                                    {row.deckName || 'Decklist'}
+                                  </a>
+                                </td>
+                              </tr>
+                            )}
+                          </For>
+                        </tbody>
+                      </table>
+                    </div>
+                  </Show>
+                </Match>
+                <Match when={view() === 'meta'}>
+                  <Show
+                    when={meta().length}
+                    fallback={<p class="muted">{notStarted() ? 'This tournament has not started yet.' : 'Standings are still syncing for this event.'}</p>}
+                  >
+                    <div class="comp-table-wrap">
+                      <table class="comp-table">
+                        <thead>
+                          <tr>
+                            <th>Deck</th>
+                            <th class="num">Count</th>
+                            <th>Share</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <For each={meta()}>
+                            {(row) => (
+                              <tr>
+                                <td>
+                                  <Show when={row.deckId} fallback={<span><Sprite sprites={row.sprites} sprite={row.sprite} />{row.deckName || 'Other'}</span>}>
+                                    <a href={gameHref(`/marketplace/competitive/decks/${row.deckId}`)}>
+                                      <Sprite sprites={row.sprites} sprite={row.sprite} />
+                                      {row.deckName || row.deckId}
+                                    </a>
+                                  </Show>
+                                </td>
+                                <td class="num">{row.count}</td>
+                                <td>
+                                  <span class="comp-share">
+                                    {Number(row.share || 0).toFixed(1)}%
+                                    <span class="share-bar"><i style={{ width: `${Math.min(100, Number(row.share || 0))}%` }} /></span>
+                                  </span>
+                                </td>
+                              </tr>
+                            )}
+                          </For>
+                        </tbody>
+                      </table>
+                    </div>
+                  </Show>
+                </Match>
+                <Match when={view() === 'standings'}>
+                  <Show
+                    when={standings().length}
+                    fallback={<p class="muted">{notStarted() ? 'This tournament has not started yet.' : 'Standings are still syncing for this event.'}</p>}
+                  >
+                    <div class="comp-table-wrap">
+                      <table class="comp-table">
+                        <thead>
+                          <tr>
+                            <th>#</th>
+                            <th>Player</th>
+                            <th>Deck</th>
+                            <th>List</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <For each={standings()}>
+                            {(row) => (
+                              <tr>
+                                <td>{row.place}</td>
+                                <td><PlayerCell row={row} /></td>
+                                <td>
+                                  <Show
+                                    when={row.deck}
+                                    fallback={<span><Sprite sprites={row.sprites} sprite={row.sprite} />{row.deckName || '—'}</span>}
+                                  >
+                                    <a href={gameHref(`/marketplace/competitive/decks/${row.deck}`)}>
+                                      <Sprite sprites={row.sprites} sprite={row.sprite} />
+                                      {row.deckName || row.deck}
+                                    </a>
+                                  </Show>
+                                </td>
+                                <td>
+                                  <Show when={row.list && row.hasList} fallback="—">
+                                    <a href={gameHref(`/marketplace/competitive/decklists/${row.list}`)}>View list</a>
+                                  </Show>
+                                </td>
+                              </tr>
+                            )}
+                          </For>
+                        </tbody>
+                      </table>
+                    </div>
+                  </Show>
+                </Match>
+              </Switch>
             </div>
-          </Show>
-        </Match>
-        <Match when={view() === 'meta'}>
-          <Show
-            when={standings.length}
-            fallback={(
-              <p class="muted">
-                {notStarted
-                  ? 'This tournament has not started yet.'
-                  : 'Standings for this event are not in the snapshot, so there is no event metagame here. See all decks for the format share.'}
-              </p>
-            )}
-          >
-            <div class="comp-table-wrap">
-              <table class="comp-table">
-                <thead>
-                  <tr>
-                    <th>Deck</th>
-                    <th class="num">Count</th>
-                    <th>Share of snapshot standings</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <For each={meta}>
-                    {(row) => (
-                      <tr>
-                        <td>
-                          <Show when={row.deck} fallback={row.deckId}>
-                            <a href={gameHref(`/marketplace/competitive/decks/${row.deck.id}`)}>
-                              <Sprite deck={row.deck} />
-                              {row.deck.name}
-                            </a>
-                          </Show>
-                        </td>
-                        <td class="num">{row.count}</td>
-                        <td>
-                          <span class="comp-share">
-                            {row.share.toFixed(1)}%
-                            <span class="share-bar"><i style={{ width: `${Math.min(100, row.share)}%` }} /></span>
-                          </span>
-                        </td>
-                      </tr>
-                    )}
-                  </For>
-                </tbody>
-              </table>
-            </div>
-          </Show>
-        </Match>
-        <Match when={view() === 'standings'}>
-          <Show
-            when={standings.length}
-            fallback={(
-              <p class="muted">
-                {notStarted
-                  ? 'This tournament has not started yet.'
-                  : 'Standings for this event are not in the snapshot. The dump includes Worlds 2026 (id 515) standings and three representative lists.'}
-              </p>
-            )}
-          >
-            <div class="comp-table-wrap">
-              <table class="comp-table">
-                <thead>
-                  <tr>
-                    <th>#</th>
-                    <th>Player</th>
-                    <th>Deck</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <For each={standings}>
-                    {(row) => {
-                      const deck = deckById(row.deck);
-                      return (
-                        <tr>
-                          <td>{row.place}</td>
-                          <td><PlayerCell row={row} /></td>
-                          <td>
-                            <Show
-                              when={row.list && listById(row.list)}
-                              fallback={<span><Sprite deck={deck} />{deck?.name || '—'}</span>}
-                            >
-                              <a href={gameHref(`/marketplace/competitive/decklists/${row.list}`)}>
-                                <Sprite deck={deck} />
-                                {deck?.name || 'Deck'}
-                              </a>
-                            </Show>
-                          </td>
-                        </tr>
-                      );
-                    }}
-                  </For>
-                </tbody>
-              </table>
-            </div>
-          </Show>
-        </Match>
-      </Switch>
-    </div>
+          );
+        }}
+      </Show>
+    </Show>
   );
-}
-
-function Missing() {
-  document.title = 'Tournament · Pokoin';
-  return <NotInSnapshot>That tournament is not in the snapshot.</NotInSnapshot>;
 }
 
 /** /marketplace/competitive/tournaments[/:id]. */
@@ -396,9 +399,7 @@ export default function CompetitiveTournaments() {
   const params = useParams();
   return (
     <Show when={params.id} fallback={<TournamentList />}>
-      <Show when={tournamentById(params.id)} keyed fallback={<Missing />}>
-        {(event) => <TournamentDetail event={event} />}
-      </Show>
+      <TournamentDetail id={params.id} />
     </Show>
   );
 }
