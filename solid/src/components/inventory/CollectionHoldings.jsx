@@ -20,6 +20,7 @@ import { createPointerDrag } from '../../lib/pointer-drag.js';
 import { accountProfile } from '../../stores/account.js';
 import { authUid, authUser, getBearer, signedIn } from '../../stores/auth.js';
 import { sellerCurrency, sellerSettings } from '../../stores/buyer.js';
+import { seedVaultOwned } from '../../stores/vault-owned.js';
 import { previewCollection } from '../../pages/mypokoin-preview.js';
 import { createTabCache } from '../../lib/tab-cache.js';
 import { memoizeByRows, memoizePair } from '../../lib/derived-cache.js';
@@ -261,6 +262,7 @@ export default function CollectionHoldings(props) {
       ]);
       const items = Array.isArray(owned.items) ? owned.items : [];
       holdingsCache.set(seller, items);
+      seedVaultOwned(seller, items);
       setRows(items);
     } catch (err) {
       console.error('collection load failed', err);
