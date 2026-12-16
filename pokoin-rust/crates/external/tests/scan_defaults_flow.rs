@@ -397,3 +397,71 @@ async fn bulk_patch_refuses_rows_of_another_batch_or_closed_batch() {
         vec![("NM".to_string(), "EN".to_string()); 2]
     );
 }
+
+#[tokio::test]
+async fn patch_item_handles_mixed_null_int_and_float_prices_and_bytea_image() {
+    let Ok(url) = std::env::var("POKOIN_TEST_DATABASE_URL") else {
+        eprintln!("skipped: POKOIN_TEST_DATABASE_URL is not set");
+        return;
+    };
+    let _lock = SCHEMA_LOCK.lock().await;
+    // Single-connection pool guarantees every patch_item hits the same PG backend
+    // so prepared-statement OID confusion would surface immediately.
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&url)
+        .await
+        .expect("single-conn pool");
+    let _ = fresh_pool(&url).await;
+    let db = DbPools::lazy(pool.clone(), pool.clone());
+    let batch = batch_with_rows(&pool, json!({}), 2, "NM", "EN").await;
+    let ids = row_ids(&pool, &batch).await;
+
+    // Store raw non-UTF8 JPEG-like BYTEA on row 0; snapshot must expose hasImage=true.
+    let jpeg_bytes: &[u8] = &[0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xa0, 0xb0];
+    sqlx::query("update public.scan_items set image = $2 where id = $1::uuid")
+        .bind(&ids[0])
+        .bind(jpeg_bytes)
+        .execute(&pool)
+        .await
+        .expect("set bytea");
+    let snap = scan_store::read_batch_snapshot(&db, SELLER, &batch)
+        .await
+        .expect("snapshot");
+    let items = snap["items"].as_array().expect("items");
+    assert_eq!(items[0]["hasImage"], json!(true));
+    assert_eq!(items[1]["hasImage"], json!(false));
+
+    // Alternate null (TEXT), integer (INT4), and float (FLOAT8) on the same SQL shape.
+    for price in [
+        Value::Null,
+        json!(191),
+        json!(12.34),
+        Value::Null,
+        json!(3065),
+        json!(0.5),
+    ] {
+        let out = scan_store::patch_item(
+            &db,
+            SELLER,
+            &ids[0],
+            &json!({ "pricePkn": price, "priceSuggested": true }),
+            false,
+        )
+        .await
+        .expect("patch_item price sequence");
+        let got = &out["items"][0]["pricePkn"];
+        if price.is_null() {
+            assert!(got.is_null(), "expected null price, got {got}");
+        } else {
+            let expected = price.as_f64().unwrap();
+            let actual = got
+                .as_f64()
+                .unwrap_or_else(|| got.as_str().unwrap().parse().unwrap());
+            assert!(
+                (actual - expected).abs() < 1e-6,
+                "expected {expected}, got {got}"
+            );
+        }
+    }
+}
