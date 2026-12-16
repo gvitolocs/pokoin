@@ -1,9 +1,12 @@
-import { createSignal, For, Show } from 'solid-js';
-import { fetchExactNameCards, imageSrc } from '@market/api.js';
+import { createMemo, createSignal, For, Show } from 'solid-js';
+import { fetchExactNameCards, imageSrc, setSlug } from '@market/api.js';
 import { FLAG, SET_ICON } from '@market/competitive.js';
+import { filterExpansionPrintings } from '@market/decklist-commerce.js';
+import { setAbbrev } from '@market/identity.js';
 import { cdnFetchUrl } from '@market/image-urls.js';
 import { conditionChipSrc } from '@market/listing-meta.js';
 import { flagSrc } from '@market/locale.js';
+import { expansionCode } from '@market/set-logos.js';
 import CardArt from '../CardArt.jsx';
 import ExpansionMark from '../ExpansionMark.jsx';
 import { dismissWhileOpen } from './ListingLangPick.jsx';
@@ -234,14 +237,34 @@ export function SellExpansionPick(props) {
   const [loading, setLoading] = createSignal(false);
   const [options, setOptions] = createSignal([]);
   const [loadedFor, setLoadedFor] = createSignal('');
+  const [query, setQuery] = createSignal('');
+  const [activeIdx, setActiveIdx] = createSignal(0);
   let root;
-  dismissWhileOpen(open, setOpen, () => root);
+  let triggerBtn;
+  let searchInput;
+  let listEl;
 
-  async function toggle() {
-    if (props.disabled) return;
-    const next = !open();
-    setOpen(next);
-    if (!next) return;
+  function closeMenu(refocusTrigger = false) {
+    setOpen(false);
+    setQuery('');
+    setActiveIdx(0);
+    if (refocusTrigger) queueMicrotask(() => triggerBtn?.focus());
+  }
+
+  dismissWhileOpen(open, (val) => {
+    if (!val) closeMenu(false);
+    else setOpen(true);
+  }, () => root);
+
+  const resolveCode = (cand) => {
+    const setName = cand?.set || '';
+    const slug = setSlug(setName);
+    return expansionCode({ slug, name: setName }) || setAbbrev(setName) || '';
+  };
+
+  const filtered = createMemo(() => filterExpansionPrintings(options(), query(), resolveCode));
+
+  async function ensureLoaded() {
     const name = props.row?.name || '';
     if (loadedFor() === name && options().length) return;
     setLoading(true);
@@ -249,6 +272,81 @@ export function SellExpansionPick(props) {
     setOptions(list);
     setLoadedFor(name);
     setLoading(false);
+  }
+
+  function openMenu(initialQuery = '') {
+    if (props.disabled) return;
+    setQuery(initialQuery);
+    setActiveIdx(0);
+    setOpen(true);
+    queueMicrotask(() => {
+      searchInput?.focus();
+      if (initialQuery && searchInput) {
+        const len = searchInput.value.length;
+        searchInput.setSelectionRange(len, len);
+      }
+    });
+    void ensureLoaded();
+  }
+
+  function toggle() {
+    if (props.disabled) return;
+    if (open()) closeMenu(false);
+    else openMenu('');
+  }
+
+  function pickOption(cand) {
+    if (!cand) return;
+    closeMenu(false);
+    props.onPickPrinting?.(cand);
+  }
+
+  function scrollActiveIntoView(idx) {
+    queueMicrotask(() => {
+      const btn = listEl?.querySelectorAll('.dsp-exp-opt')?.[idx];
+      btn?.scrollIntoView({ block: 'nearest' });
+    });
+  }
+
+  function onTriggerKeyDown(e) {
+    if (props.disabled) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!open()) openMenu('');
+      return;
+    }
+    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      openMenu(e.key);
+    }
+  }
+
+  function onSearchKeyDown(e) {
+    const list = filtered();
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (!list.length) return;
+      const next = (activeIdx() + 1) % list.length;
+      setActiveIdx(next);
+      scrollActiveIntoView(next);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!list.length) return;
+      const next = (activeIdx() - 1 + list.length) % list.length;
+      setActiveIdx(next);
+      scrollActiveIntoView(next);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (list.length) pickOption(list[Math.min(activeIdx(), list.length - 1)]);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      if (query()) {
+        setQuery('');
+        setActiveIdx(0);
+      } else {
+        closeMenu(true);
+      }
+    }
   }
 
   const labelText = () => {
@@ -260,13 +358,15 @@ export function SellExpansionPick(props) {
   return (
     <div class={['dsp-pick', 'dsp-exp', { 'is-open': open() }]} ref={(el) => { root = el; }}>
       <button
+        ref={(el) => { triggerBtn = el; }}
         type="button"
         class="dsp-btn dsp-exp-btn"
         disabled={props.disabled}
         aria-haspopup="listbox"
         aria-expanded={open() ? 'true' : 'false'}
-        title={`Change expansion for ${props.row?.name || 'card'} (${labelText()})`}
+        title={`Change expansion for ${props.row?.name || 'card'} (${labelText()}) — click or start typing`}
         onClick={toggle}
+        onKeyDown={onTriggerKeyDown}
       >
         <SetBadgeIcon
           setCode={props.row?.set}
@@ -279,43 +379,83 @@ export function SellExpansionPick(props) {
       </button>
 
       <Show when={open()}>
-        <div class="dsp-menu dsp-menu-exp" role="listbox" aria-label={`Expansions for ${props.row?.name || 'card'}`}>
-          <Show when={!loading()} fallback={<p class="dsp-exp-empty muted">Loading expansions…</p>}>
-            <Show
-              when={options().length > 0}
-              fallback={<p class="dsp-exp-empty muted">No other printings found.</p>}
-            >
-              <For each={options()}>
-                {(cand) => {
-                  const selected = () => String(cand.id) === String(props.row?.cardId || '');
-                  return (
-                    <button
-                      type="button"
-                      role="option"
-                      class={['dsp-exp-opt', { 'is-selected': selected() }]}
-                      aria-selected={selected() ? 'true' : 'false'}
-                      onClick={() => {
-                        setOpen(false);
-                        props.onPickPrinting?.(cand);
-                      }}
-                    >
-                      <span class="dsp-exp-opt-thumb">
-                        <CardArt src={imageSrc(cand, 'grid') || cand.imageUrl || cand.gridImageUrl} alt="" />
-                      </span>
-                      <span class="dsp-exp-mark-wrap">
-                        <ExpansionMark setName={cand.set} number={cand.number} cardId={cand.id} />
-                      </span>
-                      <span class="dsp-exp-opt-text">
-                        <strong>{cand.set || 'Set'}</strong>
-                        <em class="muted">{cand.number || ''}{cand.rarity ? ` · ${cand.rarity}` : ''}</em>
-                      </span>
-                      <Show when={selected()}><em class="dsp-check" aria-hidden="true">✓</em></Show>
-                    </button>
-                  );
+        <div class="dsp-menu dsp-menu-exp" role="dialog" aria-label={`Expansions for ${props.row?.name || 'card'}`}>
+          <div class="dsp-exp-search">
+            <svg class="dsp-exp-search-ico" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+              <circle cx="7" cy="7" r="4.8" fill="none" stroke="currentColor" stroke-width="1.5" />
+              <path d="m10.7 10.7 3.1 3.1" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            </svg>
+            <input
+              ref={(el) => { searchInput = el; }}
+              type="text"
+              class="dsp-exp-search-input"
+              value={query()}
+              placeholder="Type set, code, or #…"
+              aria-label={`Filter expansions for ${props.row?.name || 'card'}`}
+              onInput={(e) => {
+                setQuery(e.currentTarget.value);
+                setActiveIdx(0);
+              }}
+              onKeyDown={onSearchKeyDown}
+            />
+            <Show when={query().trim().length > 0}>
+              <span class="dsp-exp-search-count">{filtered().length}</span>
+              <button
+                type="button"
+                class="dsp-exp-search-clear"
+                title="Clear filter"
+                aria-label="Clear filter"
+                onClick={() => {
+                  setQuery('');
+                  setActiveIdx(0);
+                  searchInput?.focus();
                 }}
-              </For>
+              >
+                ×
+              </button>
             </Show>
-          </Show>
+          </div>
+          <div class="dsp-exp-list" role="listbox" ref={(el) => { listEl = el; }}>
+            <Show when={!loading()} fallback={<p class="dsp-exp-empty muted">Loading expansions…</p>}>
+              <Show
+                when={filtered().length > 0}
+                fallback={
+                  <p class="dsp-exp-empty muted">
+                    {options().length > 0 ? `No printings matching “${query().trim()}”.` : 'No other printings found.'}
+                  </p>
+                }
+              >
+                <For each={filtered()}>
+                  {(cand, idx) => {
+                    const selected = () => String(cand.id) === String(props.row?.cardId || '');
+                    const highlighted = () => idx() === activeIdx();
+                    return (
+                      <button
+                        type="button"
+                        role="option"
+                        class={['dsp-exp-opt', { 'is-selected': selected(), 'is-active': highlighted() }]}
+                        aria-selected={selected() ? 'true' : 'false'}
+                        onMouseEnter={() => setActiveIdx(idx())}
+                        onClick={() => pickOption(cand)}
+                      >
+                        <span class="dsp-exp-opt-thumb">
+                          <CardArt src={imageSrc(cand, 'grid') || cand.imageUrl || cand.gridImageUrl} alt="" />
+                        </span>
+                        <span class="dsp-exp-mark-wrap">
+                          <ExpansionMark setName={cand.set} number={cand.number} cardId={cand.id} />
+                        </span>
+                        <span class="dsp-exp-opt-text">
+                          <strong>{cand.set || 'Set'}</strong>
+                          <em class="muted">{cand.number || ''}{cand.rarity ? ` · ${cand.rarity}` : ''}</em>
+                        </span>
+                        <Show when={selected()}><em class="dsp-check" aria-hidden="true">✓</em></Show>
+                      </button>
+                    );
+                  }}
+                </For>
+              </Show>
+            </Show>
+          </div>
         </div>
       </Show>
     </div>

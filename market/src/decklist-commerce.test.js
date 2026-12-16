@@ -5,6 +5,7 @@ import {
   buildDeckSellRows,
   computeSellPricePkn,
   deckRowRefPkn,
+  filterExpansionPrintings,
   formatDecklistText,
   nextDeckSellSort,
   normalizeDeckSections,
@@ -132,4 +133,20 @@ test('sortDeckSellRows orders by card, qty, condition, language, finish, unit, a
   assert.deepEqual(sortDeckSellRows(rows, 'unit', 'desc').map((r) => r.key), ['c', 'b', 'a']);
   assert.deepEqual(sortDeckSellRows(rows, 'total', 'desc').map((r) => r.key), ['c', 'b', 'a']);
   assert.deepEqual(sortDeckSellRows(rows, 'total', 'asc').map((r) => r.key), ['a', 'b', 'c']);
+});
+
+test('filterExpansionPrintings matches set name, accents, resolved set code, number, and multi-token queries', () => {
+  const printings = [
+    { id: '1', set: 'Twilight Masquerade', number: '129/167', rarity: 'Uncommon' },
+    { id: '2', set: 'Prismatic Evolutions - Poké Ball', number: '072/131', rarity: 'Poké Ball Reverse Holo' },
+    { id: '3', set: 'Prismatic Evolutions - Master Ball', number: '072/131', rarity: 'Master Ball Reverse Holo' },
+    { id: '4', set: 'Shining Fates', number: 'SV61', rarity: 'Shiny Rare' },
+  ];
+  const codeOf = (c) => ({ 'Twilight Masquerade': 'TWM', 'Shining Fates': 'SHF' }[c.set] || 'PRE');
+  assert.equal(filterExpansionPrintings(printings, '', codeOf).length, 4);
+  assert.deepEqual(filterExpansionPrintings(printings, 'twm', codeOf).map((c) => c.id), ['1']);
+  assert.deepEqual(filterExpansionPrintings(printings, 'pre master', codeOf).map((c) => c.id), ['3']);
+  assert.deepEqual(filterExpansionPrintings(printings, 'poke ball', codeOf).map((c) => c.id), ['2']);
+  assert.deepEqual(filterExpansionPrintings(printings, 'sv61', codeOf).map((c) => c.id), ['4']);
+  assert.deepEqual(filterExpansionPrintings(printings, 'nonexistent', codeOf), []);
 });

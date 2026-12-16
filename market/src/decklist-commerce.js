@@ -353,3 +353,33 @@ export function sortDeckSellRows(rows, sortKey, sortDir = 'asc') {
 
   return decorated.map((item) => item.row);
 }
+
+function normalizeSearchFold(value) {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+/**
+ * Filter printing options by space-separated tokens across expansion name,
+ * resolved set code, card number, rarity/variant, and card name.
+ */
+export function filterExpansionPrintings(options, query, resolveCode = null) {
+  const list = Array.isArray(options) ? options : [];
+  const raw = normalizeSearchFold(query).trim();
+  if (!raw) return list;
+  const tokens = raw.split(/\s+/).filter(Boolean);
+  if (!tokens.length) return list;
+  return list.filter((cand) => {
+    const code = typeof resolveCode === 'function' ? resolveCode(cand) : (cand?.setCode || cand?.code || '');
+    const haystack = normalizeSearchFold([
+      code,
+      cand?.set,
+      cand?.number,
+      cand?.rarity,
+      cand?.name,
+    ].filter(Boolean).join(' '));
+    return tokens.every((tok) => haystack.includes(tok));
+  });
+}
