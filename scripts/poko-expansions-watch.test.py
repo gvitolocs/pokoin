@@ -358,7 +358,7 @@ class ServerTest(unittest.TestCase):
             ServerTest.body = json.loads(self.rfile.read(length))
             ServerTest.headers = dict(self.headers)
             ServerTest.path = self.path
-            self.send_response(202)
+            self.send_response(getattr(ServerTest, "status_code", 202))
             self.send_header("Content-Type", "application/json")
             self.end_headers()
             self.wfile.write(b'{"ok":true,"messageId":"m-1"}')
@@ -378,6 +378,7 @@ class ServerTest(unittest.TestCase):
         self.token.write_text(TOKEN)
         self.report = pathlib.Path(self.folder.name) / "report.json"
         self.report.write_text(json.dumps(REPORT))
+        ServerTest.status_code = 202
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
 
     def test_the_message_is_posted_to_the_inbound_route(self):
@@ -433,14 +434,14 @@ class ServerTest(unittest.TestCase):
         )
         fake_bin.chmod(0o755)
         # Failing POST must NOT write state
-        self.status = 500
+        ServerTest.status_code = 500
         code, _out, _err = silence(lambda: watch.main([
             "--bin", str(fake_bin), "--state", str(state_path),
             "--token-file", str(self.token), "--url", self.url]))
         self.assertEqual(code, 1)
         self.assertFalse(state_path.exists())
         # Confirmed POST persists state atomically
-        self.status = 200
+        ServerTest.status_code = 200
         code, _out, err = silence(lambda: watch.main([
             "--bin", str(fake_bin), "--state", str(state_path),
             "--token-file", str(self.token), "--url", self.url]))
