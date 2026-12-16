@@ -213,9 +213,14 @@ export default function CompetitiveDecklistSell() {
     },
   );
 
+  const isEnergyRow = (r) => String(r?.section || '').trim().toLowerCase() === 'energy';
   const activeRows = createMemo(() => rows().filter((r) => r.matched && r.included));
   const removedRows = createMemo(() => rows().filter((r) => r.matched && !r.included));
   const unmatchedRows = createMemo(() => rows().filter((r) => !r.matched));
+  const activeEnergyRows = createMemo(() => activeRows().filter((r) => isEnergyRow(r) && r.status !== 'listed'));
+  const removedEnergyRows = createMemo(() => removedRows().filter(isEnergyRow));
+  const activeEnergyCopies = createMemo(() => activeEnergyRows().reduce((sum, r) => sum + r.qty, 0));
+  const removedEnergyCopies = createMemo(() => removedEnergyRows().reduce((sum, r) => sum + r.qty, 0));
 
   const readyRows = createMemo(() => activeRows().filter((r) => r.status !== 'listed' && r.qty > 0 && r.pricePkn > 0));
   const invalidRows = createMemo(() => activeRows().filter((r) => r.status !== 'listed' && (r.qty <= 0 || r.pricePkn <= 0)));
@@ -286,6 +291,23 @@ export default function CompetitiveDecklistSell() {
     if (!sel.size) return;
     setRows((list) => list.map((row) => (sel.has(row.key) && row.status !== 'listed' ? { ...row, included: false } : row)));
     setPicked(new Set());
+  }
+
+  function removeEnergy() {
+    const keys = new Set(activeEnergyRows().map((r) => r.key));
+    if (!keys.size) return;
+    setRows((list) => list.map((row) => (keys.has(row.key) ? { ...row, included: false } : row)));
+    setPicked((prev) => {
+      const next = new Set(prev);
+      for (const k of keys) next.delete(k);
+      return next;
+    });
+  }
+
+  function restoreEnergy() {
+    const keys = new Set(removedEnergyRows().map((r) => r.key));
+    if (!keys.size) return;
+    setRows((list) => list.map((row) => (keys.has(row.key) ? { ...row, included: true } : row)));
   }
 
   function persistDraftForAuth() {
@@ -585,6 +607,24 @@ export default function CompetitiveDecklistSell() {
                   >
                     Reprice {scopeLabel()}
                   </button>
+                  <Show when={activeEnergyRows().length > 0}>
+                    <button
+                      type="button"
+                      class="btn ghost deck-sell-apply-btn deck-sell-energy-btn"
+                      onClick={removeEnergy}
+                    >
+                      Remove energy ({activeEnergyCopies()})
+                    </button>
+                  </Show>
+                  <Show when={activeEnergyRows().length === 0 && removedEnergyRows().length > 0}>
+                    <button
+                      type="button"
+                      class="btn ghost deck-sell-apply-btn deck-sell-energy-restore"
+                      onClick={restoreEnergy}
+                    >
+                      Restore energy ({removedEnergyCopies()})
+                    </button>
+                  </Show>
                   <Show when={!pricingLoaded()}>
                     <span class="muted deck-sell-sync-note">Loading live Pokoin prices…</span>
                   </Show>
