@@ -5,7 +5,7 @@ import {
   fetchCompetitiveDecklist,
   placeSuffix,
 } from '@market/competitive.js';
-import CompetitiveNav, { CompLoading, Flag, NotInSnapshot, useAsync } from '../components/CompetitiveNav.jsx';
+import CompetitiveNav, { CompLoading, Flag, NotInSnapshot, PlaceBadge, useAsync } from '../components/CompetitiveNav.jsx';
 import { game, gameHref } from '@market/game.js';
 
 function Column(props) {
@@ -65,15 +65,15 @@ export default function CompetitiveDecklist() {
                 <h1>{list().deckName || 'Decklist'}</h1>
                 <p class="muted">
                   <Show when={list().place}>
-                    {list().place}{placeSuffix(list().place)}
-                    {' · '}
+                    <PlaceBadge place={list().place} label={`${list().place}${placeSuffix(list().place)} Place`} />
+                    {' '}
                   </Show>
                   <Flag cc={list().flag} />
                   <Show
                     when={list().playerId && !String(list().playerId).startsWith('jp-')}
-                    fallback={<span>{list().player || 'Player'}</span>}
+                    fallback={<strong class="comp-player-bold">{list().player || 'Player'}</strong>}
                   >
-                    <a href={gameHref(`/marketplace/competitive/players/${list().playerId}`)}>{list().player}</a>
+                    <a class="comp-player-bold" href={gameHref(`/marketplace/competitive/players/${list().playerId}`)}>{list().player}</a>
                   </Show>
                   <Show when={list().event}>
                     {' · '}

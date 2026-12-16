@@ -14280,3 +14280,35 @@ button.sold-graph-key.is-source:hover { color: var(--text); }
 .comp-game-pill.on { color: #111; background: var(--accent, #facc15); border-color: var(--accent, #facc15); }
 .comp-format-pill { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 6px; font-size: 11px; font-weight: 700; letter-spacing: .02em; background: rgba(255,255,255,.08); color: var(--ink, #e4e4e7); white-space: nowrap; }
 .comp-leader-fallback { aspect-ratio: 5 / 7; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 14px; text-align: center; border-radius: 10px; background: linear-gradient(160deg, rgba(250,204,21,.12), rgba(255,255,255,.04)); border: 1px solid rgba(255,255,255,.1); font-weight: 700; font-size: 14px; color: var(--ink, #fff); }
+
+/* Placement medals (Gold / Silver / Bronze) */
+.comp-place-badge { display: inline-flex; align-items: center; justify-content: center; padding: 1px 7px; border-radius: 6px; font-size: 11px; font-weight: 800; letter-spacing: .01em; line-height: 1.45; white-space: nowrap; }
+.comp-place-badge.is-compact { min-width: 22px; padding: 1px 6px; }
+.comp-place-gold { color: #ffd447; background: rgba(245, 197, 66, .16); border: 1px solid rgba(245, 197, 66, .48); }
+.comp-place-silver { color: #e2e8f0; background: rgba(203, 213, 225, .15); border: 1px solid rgba(203, 213, 225, .42); }
+.comp-place-bronze { color: #e89b62; background: rgba(205, 127, 50, .18); border: 1px solid rgba(205, 127, 50, .48); }
+.comp-place-other { color: var(--muted, #a1a1aa); background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .1); font-weight: 700; }
+
+/* Metagame share color scale (dominant -> niche) */
+.comp-share-t5 { color: #ff7043 !important; }
+.comp-share-t4 { color: #facc15 !important; }
+.comp-share-t3 { color: #34d399 !important; }
+.comp-share-t2 { color: #38bdf8 !important; }
+.comp-share-t1 { color: #a78bfa !important; }
+.comp-share-t5 .share-bar i { background: #ff7043; }
+.comp-share-t4 .share-bar i { background: #facc15; }
+.comp-share-t3 .share-bar i { background: #34d399; }
+.comp-share-t2 .share-bar i { background: #38bdf8; }
+.comp-share-t1 .share-bar i { background: #a78bfa; }
+.comp-share-num { font-weight: 800; font-variant-numeric: tabular-nums; min-width: 3.6rem; display: inline-block; }
+
+/* Top deck cards: medal rank, colored share, flag + bold player subtitle */
+.comp-leader-title { display: flex !important; align-items: center; gap: 6px; padding: 0.45rem 0.65rem 0 !important; font-size: 0.98rem; }
+.comp-leader-title > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.comp-leader-share { font-size: 1.02rem; font-variant-numeric: tabular-nums; padding-bottom: 0.4rem !important; }
+.comp-feat { display: flex !important; flex-direction: column; gap: 4px; padding: 0.45rem 0.65rem 0.7rem !important; font-size: 0.8rem; line-height: 1.35; border-top: 1px solid rgba(255,255,255,.06); }
+.comp-feat-meta { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.comp-feat-meta .comp-flag { margin-right: 0; border-radius: 2px; }
+.comp-feat-event { color: var(--muted, #a1a1aa); font-size: 0.78rem; }
+.comp-feat-player { color: var(--ink, #fff); font-weight: 800; font-size: 0.84rem; }
+.comp-player-bold, .comp-winner-name { color: var(--ink, #fff); font-weight: 700; }
