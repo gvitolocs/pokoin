@@ -4,6 +4,7 @@ import {
   createListing,
   fetchCheapestPricePknMap,
   fetchExactNameCards,
+  fetchSellerBoxSlots,
   fetchSellerSettings,
   imageSrc,
 } from '@market/api.js';
@@ -36,9 +37,10 @@ import {
   SellExpansionPick,
   SellFinishPick,
   SellLangPick,
+  SellLocationPick,
 } from '../components/desk/DeckSellPickers.jsx';
 import { accountProfile } from '../stores/account.js';
-import { authUser, getBearer, signedIn } from '../stores/auth.js';
+import { authUid, authUser, getBearer, signedIn } from '../stores/auth.js';
 import { sellerCurrency } from '../stores/buyer.js';
 
 const CONDITION_CODES = SELL_CONDITIONS.map((c) => c.value);
@@ -106,6 +108,7 @@ export default function CompetitiveDecklistSell() {
   const [defLocation, setDefLocation] = createSignal('');
   const [priceMode, setPriceMode] = createSignal('match');
   const [shipFrom, setShipFrom] = createSignal('DK');
+  const [savedBoxes, setSavedBoxes] = createSignal([]);
 
   // Inline catalog matcher for unmatched rows
   const [matchingKey, setMatchingKey] = createSignal('');
@@ -125,13 +128,22 @@ export default function CompetitiveDecklistSell() {
     document.title = `Sell ${name || 'Decklist'} · Pokoin`;
   });
 
-  createEffect(() => signedIn(), (isIn) => {
-    if (!isIn) return;
+  createEffect(() => [signedIn(), authUid()], ([isIn, uid]) => {
+    if (!isIn) {
+      setSavedBoxes([]);
+      return;
+    }
     getBearer()
-      .then((t) => fetchSellerSettings(t))
-      .then((s) => {
+      .then(async (t) => {
+        const [s, boxData] = await Promise.all([
+          fetchSellerSettings(t).catch(() => null),
+          uid ? fetchSellerBoxSlots(uid, t).catch(() => null) : Promise.resolve(null),
+        ]);
         const cc = String(s?.shipFromCountry || s?.country || '').trim().toUpperCase();
         if (/^[A-Z]{2}$/.test(cc) && cc !== 'EU') setShipFrom(cc);
+        if (Array.isArray(boxData?.boxes)) {
+          setSavedBoxes(boxData.boxes.filter((b) => String(b?.box || '').trim()));
+        }
       })
       .catch(() => {});
   });
@@ -571,15 +583,16 @@ export default function CompetitiveDecklistSell() {
                     <span>Finish</span>
                     <SellFinishPick value={defFinish()} onChange={setDefFinish} />
                   </div>
-                  <label class="deck-sell-field">
-                    <span>Box / location</span>
-                    <input
-                      type="text"
-                      placeholder="Box-A / Deck"
+                  <div class="deck-sell-field">
+                    <span>Location</span>
+                    <SellLocationPick
                       value={defLocation()}
-                      onInput={(e) => setDefLocation(e.currentTarget.value)}
+                      boxes={savedBoxes()}
+                      deckSuggestion={list().deckName ? `Deck · ${list().deckName}` : ''}
+                      placeholder="Box A, Binder 1…"
+                      onChange={setDefLocation}
                     />
-                  </label>
+                  </div>
                   <label class="deck-sell-field">
                     <span>Pricing</span>
                     <select value={priceMode()} onChange={(e) => repriceScope(e.currentTarget.value)}>
