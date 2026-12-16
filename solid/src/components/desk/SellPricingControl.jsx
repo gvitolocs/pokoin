@@ -1,10 +1,10 @@
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js';
 import { cardImageSrc } from '@market/competitive.js';
-import { EUR_CONTEXT, localizeStrategyName, normalizeStrategy } from '@market/pricer.js';
+import { EUR_CONTEXT, localizeStrategyName, normalizeStrategy, strategyColorHex, withStrategyVisual } from '@market/pricer.js';
 import { formatSellerPrice } from '@market/seller-currency.js';
 import CardArt from '../CardArt.jsx';
 import StrategyEditor, { createStrategyEditor } from '../pricer/StrategyEditor.jsx';
-import { ActionIcon, CloseIcon, PlusIcon, TagIcon } from '../pricer/icons.jsx';
+import { ActionIcon, CloseIcon, PlusIcon, StrategyIcon, TagIcon } from '../pricer/icons.jsx';
 import { strategyTile } from '../pricer/pricer-ui.js';
 import { dismissWhileOpen } from './ListingLangPick.jsx';
 
@@ -112,15 +112,24 @@ function EditIcon() {
 
 function RuleToneIcon(props) {
   const tone = () => props.tone || 'match';
+  const hex = () => (props.color ? strategyColorHex(props.color, tone()) : '');
+  const style = () => (hex() ? { '--strat-color': hex() } : undefined);
   return (
-    <span class={`dsp-tone-ico is-${tone()}`} aria-hidden="true">
+    <span class={['dsp-tone-ico', `is-${tone()}`, { 'has-custom-color': Boolean(hex()) }]} style={style()} aria-hidden="true">
       <Show
-        when={tone() === 'market'}
-        fallback={<ActionIcon action={tone() === 'undercut' ? 'undercut' : (tone() === 'premium' ? 'premium' : 'match')} size={12} />}
+        when={props.icon && props.icon !== 'auto'}
+        fallback={(
+          <Show
+            when={tone() === 'market'}
+            fallback={<ActionIcon action={tone() === 'undercut' ? 'undercut' : (tone() === 'premium' ? 'premium' : 'match')} size={12} />}
+          >
+            <svg viewBox="0 0 16 16" width="12" height="12">
+              <path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M2 11.5 6 7.5l3 2.5 5-6" />
+            </svg>
+          </Show>
+        )}
       >
-        <svg viewBox="0 0 16 16" width="12" height="12">
-          <path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M2 11.5 6 7.5l3 2.5 5-6" />
-        </svg>
+        <StrategyIcon icon={props.icon} action={tone()} size={12} />
       </Show>
     </span>
   );
@@ -144,8 +153,16 @@ export function SellPricingPick(props) {
       const id = val.slice('strategy:'.length);
       const hit = strategies().find((s) => String(s.id) === id);
       if (hit) {
-        const tile = strategyTile(hit, ctx());
-        return { label: localizeStrategyName(hit.name, ctx()), tone: tile.icon || 'match', custom: true };
+        const vis = withStrategyVisual(hit);
+        const tile = strategyTile(vis, ctx());
+        return {
+          label: localizeStrategyName(vis.name, ctx()),
+          tone: tile.icon || 'match',
+          icon: vis.icon || 'auto',
+          color: vis.color || '',
+          hex: vis.color ? strategyColorHex(vis.color, tile.icon) : '',
+          custom: true,
+        };
       }
     }
     if (val.startsWith('group:')) {
@@ -162,13 +179,14 @@ export function SellPricingPick(props) {
       <div class="dsp-pricing-row">
         <button
           type="button"
-          class={['dsp-btn', 'dsp-pricing-btn', `is-tone-${activeInfo().tone}`, { 'is-custom': activeInfo().custom }]}
+          class={['dsp-btn', 'dsp-pricing-btn', `is-tone-${activeInfo().tone}`, { 'is-custom': activeInfo().custom, 'has-custom-color': Boolean(activeInfo().hex) }]}
+          style={activeInfo().hex ? { '--strat-color': activeInfo().hex } : undefined}
           aria-haspopup="listbox"
           aria-expanded={open() ? 'true' : 'false'}
           title={`Pricing: ${activeInfo().label}`}
           onClick={() => setOpen((v) => !v)}
         >
-          <RuleToneIcon tone={activeInfo().tone} />
+          <RuleToneIcon tone={activeInfo().tone} icon={activeInfo().icon} color={activeInfo().color} />
           <span class="dsp-pricing-label">{activeInfo().label}</span>
           <Caret />
         </button>
@@ -208,7 +226,8 @@ export function SellPricingPick(props) {
               {(strat) => {
                 const choiceId = () => `strategy:${strat.id}`;
                 const selected = () => props.value === choiceId();
-                const tile = createMemo(() => strategyTile(strat, ctx()));
+                const vis = () => withStrategyVisual(strat);
+                const tile = createMemo(() => strategyTile(vis(), ctx()));
                 return (
                   <div class={['dsp-pricing-opt-row', { 'is-selected': selected() }]}>
                     <button
@@ -221,7 +240,7 @@ export function SellPricingPick(props) {
                         props.onChange?.(choiceId());
                       }}
                     >
-                      <RuleToneIcon tone={tile().icon} />
+                      <RuleToneIcon tone={tile().icon} icon={vis().icon} color={vis().color} />
                       <span class="dsp-pricing-opt-text">
                         <strong>
                           {localizeStrategyName(strat.name, ctx())}
@@ -405,8 +424,14 @@ export function SellStrategyModal(props) {
     >
       <div class="pricer-modal dsp-strategy-modal" role="dialog" aria-modal="true" aria-label="Pricing strategy">
         <header class="pricer-modal-head">
-          <div class="pricer-modal-mark" aria-hidden="true">
-            <TagIcon size={18} />
+          <div
+            class={['pricer-modal-mark', { 'has-custom-color': Boolean(props.strategy && withStrategyVisual(props.strategy).color) }]}
+            style={props.strategy ? { '--strat-color': strategyColorHex(withStrategyVisual(props.strategy).color, props.strategy.action) } : undefined}
+            aria-hidden="true"
+          >
+            <Show when={props.strategy} fallback={<TagIcon size={18} />}>
+              {(st) => <StrategyIcon icon={withStrategyVisual(st()).icon} action={st().action} size={18} />}
+            </Show>
           </div>
           <div class="pricer-modal-title">
             <div class="dsp-modal-title-row">
@@ -479,11 +504,12 @@ export function SellStrategyModal(props) {
                     <div class="dsp-inspect-saved-list">
                       <For each={props.strategies}>
                         {(s) => {
-                          const tile = createMemo(() => strategyTile(s, props.ctx || EUR_CONTEXT));
+                          const vis = () => withStrategyVisual(s);
+                          const tile = createMemo(() => strategyTile(vis(), props.ctx || EUR_CONTEXT));
                           return (
                             <div class="dsp-inspect-saved-row">
                               <span class="dsp-inspect-saved-left">
-                                <RuleToneIcon tone={tile().icon} />
+                                <RuleToneIcon tone={tile().icon} icon={vis().icon} color={vis().color} />
                                 <div>
                                   <strong>{localizeStrategyName(s.name, props.ctx || EUR_CONTEXT)}</strong>
                                   <small class="muted">

@@ -1,7 +1,8 @@
 import { createEffect, For, Show, untrack } from 'solid-js';
-import { localizeStrategyName, strategySummary } from '@market/pricer.js';
+import { localizeStrategyName, strategyColorHex, strategySummary, withStrategyVisual } from '@market/pricer.js';
 import { Alert } from '../Desk.jsx';
 import StrategyEditor, { createStrategyEditor } from './StrategyEditor.jsx';
+import { StrategyIcon } from './icons.jsx';
 import { usedByLine } from './pricer-ui.js';
 
 /**
@@ -56,7 +57,15 @@ export default function StrategiesPanel(props) {
                       aria-pressed={String(entry().id === editor.selectedId() && entry().id === editor.draft().id)}
                       onClick={() => (entry().id === editor.draft().id ? undefined : editor.leaveTo(entry()))}
                     >
-                      <strong>{localizeStrategyName(entry().name, ctx())}</strong>
+                      <strong class="pricer-side-title">
+                        <span
+                          class="pricer-side-ico"
+                          style={{ '--strat-color': strategyColorHex(withStrategyVisual(entry()).color, entry().action) }}
+                        >
+                          <StrategyIcon icon={withStrategyVisual(entry()).icon} action={entry().action} size={13} />
+                        </span>
+                        <span>{localizeStrategyName(entry().name, ctx())}</span>
+                      </strong>
                       {/* The server's `summary` stays in PKN; the seller reads their own currency. */}
                       <span class="pricer-group-sub">{strategySummary(entry(), ctx())}</span>
                       <span class="pricer-group-sub">{usedByLine(entry().groupNames)}</span>
