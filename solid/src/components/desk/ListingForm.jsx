@@ -12,6 +12,7 @@ import {
   saveSellerSettings,
   updateListing,
 } from '@market/api.js';
+import { listingLanguageFlag } from '@market/listing-meta.js';
 import { blankListingForm, listingFormFromOffer, MOOD_CONDS, nextBoxLocation, offerLanguage } from '@market/card-desk.js';
 import {
   ambiguousBoxName,
@@ -1072,13 +1073,21 @@ export default function ListingForm(props) {
         <div class="sell-market-quotes" role="group" aria-label="From the market">
           <span class="sell-quote-label">From the market</span>
           <For each={presets()}>
-            {(row) => (row.reference ? (
-              <span class="sell-quote is-reference" title={row.title}>{row.label} {inventoryMarketLabel({ currency: 'USD', low: row.usdLow, high: row.usdHigh })}</span>
-            ) : (
-              <button type="button" class="sell-quote" title={row.title} onClick={() => takePreset(row)}>
-                {row.label} <b>{presetPrice(row.pkn)}</b>
-              </button>
-            ))}
+            {(row) => {
+              const lbl = String(row.label || '').toLowerCase();
+              const tone = lbl.includes('cardtrader') ? 'is-src-cardtrader'
+                : lbl.includes('cardmarket') ? 'is-src-cardmarket'
+                : lbl.includes('tcgplayer') ? 'is-src-tcgplayer'
+                : lbl.includes('pokoin') ? 'is-src-pokoin'
+                : '';
+              return row.reference ? (
+                <span class={['sell-quote', 'is-reference', tone]} title={row.title}>{row.label} {inventoryMarketLabel({ currency: 'USD', low: row.usdLow, high: row.usdHigh })}</span>
+              ) : (
+                <button type="button" class={['sell-quote', tone]} title={row.title} onClick={() => takePreset(row)}>
+                  {row.label} <b>{presetPrice(row.pkn)}</b>
+                </button>
+              );
+            }}
           </For>
         </div>
       </Show>
@@ -1174,7 +1183,7 @@ export default function ListingForm(props) {
           {(code) => (
             <button
               type="button"
-              class={['inv-chip', { on: code === currency() }]}
+              class={['inv-chip', code === 'PKN' ? 'is-cur-pkn' : 'is-slate-chip', { on: code === currency() }]}
               aria-pressed={String(code === currency())}
               onClick={() => switchUnit(code)}
             >
@@ -1269,10 +1278,11 @@ export default function ListingForm(props) {
           const isFoil = String(chip.key).startsWith('foil:');
           const value = isFoil ? chip.key.slice(5) : '';
           const on = () => (isFoil ? foil() === value : chips()[chip.key] === true);
+          const propClass = isFoil ? 'is-prop-foil' : `is-prop-${chip.key}`;
           return (
             <button
               type="button"
-              class={['inv-chip', { on: on() }]}
+              class={['inv-chip', propClass, { on: on() }]}
               aria-pressed={String(on())}
               onClick={() => (isFoil ? setFoil(foil() === value ? 'standard' : value) : toggleChip(chip.key))}
             >
@@ -1320,7 +1330,7 @@ export default function ListingForm(props) {
                 {(row) => (
                   <button
                     type="button"
-                    class={['inv-chip', { on: condition() === row.value }]}
+                    class={['inv-chip', `is-cond-${String(row.value || '').toLowerCase()}`, { on: condition() === row.value }]}
                     aria-pressed={String(condition() === row.value)}
                     title={row.label}
                     onClick={() => setCondition(row.value)}
@@ -1335,16 +1345,22 @@ export default function ListingForm(props) {
             <span class="sell-drawer-label">Language</span>
             <div class="sell-chip-row" role="group" aria-label="Language">
               <For each={listLangs()}>
-                {(code) => (
-                  <button
-                    type="button"
-                    class={['inv-chip', { on: code === language() }]}
-                    aria-pressed={String(code === language())}
-                    onClick={() => setLanguage(code)}
-                  >
-                    {code}
-                  </button>
-                )}
+                {(code) => {
+                  const flag = listingLanguageFlag(code);
+                  return (
+                    <button
+                      type="button"
+                      class={['inv-chip', 'is-lang-chip', 'is-slate-chip', { on: code === language() }]}
+                      aria-pressed={String(code === language())}
+                      onClick={() => setLanguage(code)}
+                    >
+                      <Show when={flag}>
+                        {(fl) => <img class="sell-lang-flag" src={fl().src} alt="" width="16" height="16" draggable="false" />}
+                      </Show>
+                      <span>{code}</span>
+                    </button>
+                  );
+                }}
               </For>
             </div>
           </div>

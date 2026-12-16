@@ -296,7 +296,7 @@ export default function StrategyEditor(props) {
             {(entry) => (
               <button
                 type="button"
-                class={['inv-chip', { on: editor.selectedSource() === entry.id }]}
+                class={['inv-chip', 'inv-src', `is-src-${entry.id}`, { on: editor.selectedSource() === entry.id }]}
                 aria-pressed={String(editor.selectedSource() === entry.id)}
                 title={entry.hint}
                 onClick={() => { if (editor.selectedSource() !== entry.id) editor.edit(withSource(editor.draft(), entry.id)); }}
@@ -408,7 +408,7 @@ export default function StrategyEditor(props) {
             {(entry) => (
               <button
                 type="button"
-                class={['inv-chip', { on: editor.draft().action === entry.id }]}
+                class={['inv-chip', 'is-slate-chip', { on: editor.draft().action === entry.id }]}
                 aria-pressed={String(editor.draft().action === entry.id)}
                 onClick={() => editor.edit({ action: entry.id })}
               >
