@@ -10,10 +10,13 @@ import { framedByChromeExtension } from './extension-auth-bridge.js';
 export { onAuthStateChanged, onIdTokenChanged } from 'firebase/auth';
 
 /**
- * Sign-in stays on pokoin.firebaseapp.com. pokoin.com is static files and does
- * not proxy /__/auth. The app origin remains an authorized Firebase domain.
+ * pokoin.com and www.pokoin.com proxy /__/auth/* and /__/firebase/* to
+ * pokoin.firebaseapp.com (workers/pokoin-web-assets.js), so sign-in stays on
+ * first-party pokoin.com and never shows firebaseapp.com in the popup. Hosts
+ * without that proxy — localhost and preview deploys — fall back to
+ * pokoin.firebaseapp.com.
  */
-const FIRST_PARTY_AUTH_HOSTS = new Set();
+const FIRST_PARTY_AUTH_HOSTS = new Set(['pokoin.com', 'www.pokoin.com']);
 
 function firebaseAuthDomain() {
   const host = typeof window === 'undefined' ? '' : String(window.location.hostname || '').toLowerCase();
