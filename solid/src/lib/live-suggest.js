@@ -42,6 +42,7 @@ function flattenPickable(groups, isLiveStub) {
         set: printing.set_name || printing.set || '',
         number: printing.collector_number || printing.number || '',
         image: printing.image || printing.cdn_image_url || printing.image_url || '',
+        symbolUrl: printing.expansionSymbolUrl || printing.expansion_symbol_url || printing.symbolImageUrl || '',
         nationality: printing.nationality || '',
         expansion_nationality: printing.expansion_nationality || printing.expansionNationality || '',
       };
