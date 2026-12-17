@@ -3010,3 +3010,34 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   font-weight: 800;
   flex: none;
 }
+
+
+/* Header remove-all × button & danger confirmation CTA */
+.scan-row-head .scan-remove.scan-remove-all {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.55rem;
+  height: 1.55rem;
+  border-radius: 6px;
+  border: 1px solid rgb(255 93 93 / 0.35);
+  background: rgb(255 93 93 / 0.12);
+  color: var(--scan-bad, #ff5d5d);
+  font-size: 1rem;
+  font-weight: 800;
+  line-height: 1;
+  transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+.scan-row-head .scan-remove.scan-remove-all:hover:not(:disabled) {
+  background: rgb(255 93 93 / 0.28);
+  border-color: rgb(255 93 93 / 0.75);
+  color: #fff;
+}
+.btn.scan-danger {
+  background: linear-gradient(#e04343, #b92828);
+  border: 1px solid #f87171;
+  color: #fff;
+}
+.btn.scan-danger:hover:not(:disabled) {
+  filter: brightness(1.08);
+}

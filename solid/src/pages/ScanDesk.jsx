@@ -220,6 +220,8 @@ function ScanDeskDesk(props) {
   let stackFullTimer = null;
   const [helpOpen, setHelpOpen] = createSignal(false);
   const [confirmOpen, setConfirmOpen] = createSignal(false);
+  const [confirmRemoveAll, setConfirmRemoveAll] = createSignal(false);
+  const [removingAll, setRemovingAll] = createSignal(false);
   /** A defaults change held for the seller's choice: `{ patch, stackOff }`. */
   const [pendingDefaults, setPendingDefaults] = createSignal(null);
   const [replaceFor, setReplaceFor] = createSignal('');
@@ -1605,9 +1607,11 @@ function ScanDeskDesk(props) {
   }
 
   async function removeRows(ids) {
+    if (!ids.length) return;
     try {
-      for (const id of ids) {
-        await runApi((t) => scanApi.remove(t, id, batch()?.id));
+      for (let i = 0; i < ids.length; i += 8) {
+        const chunk = ids.slice(i, i + 8);
+        await Promise.all(chunk.map((id) => runApi((t) => scanApi.remove(t, id, batch()?.id))));
       }
     } catch (err) {
       setError(err.message || 'Row not removed.');
@@ -1623,6 +1627,23 @@ function ScanDeskDesk(props) {
       action: 'Undo',
       run: () => Promise.all(ids.map((id) => runApi((t) => scanApi.restore(t, id, batch()?.id)))),
     });
+  }
+
+  async function removeAllVisible() {
+    const ids = list().map((row) => row.id);
+    if (!ids.length || removingAll()) {
+      setConfirmRemoveAll(false);
+      return;
+    }
+    setRemovingAll(true);
+    try {
+      await removeRows(ids);
+      setPicked(new Set());
+      setSelection(new Set());
+      setConfirmRemoveAll(false);
+    } finally {
+      setRemovingAll(false);
+    }
   }
 
   async function duplicate(row) {
@@ -1843,6 +1864,7 @@ function ScanDeskDesk(props) {
     switch (cmd.command) {
       case 'cancel':
         if (pendingDefaults()) cancelDefaults();
+        else if (confirmRemoveAll()) setConfirmRemoveAll(false);
         else if (confirmOpen()) setConfirmOpen(false);
         else if (replaceFor()) setReplaceFor('');
         else if (helpOpen()) setHelpOpen(false);
@@ -1962,7 +1984,7 @@ function ScanDeskDesk(props) {
       // The confirm dialog's button has focus, so Enter there is a native click.
       const cmd = shortcutFor(event, {
         helpOpen: helpOpen(),
-        modalOpen: confirmOpen() || Boolean(pendingDefaults()) || Boolean(replaceFor()) || Boolean(pricingFor()),
+        modalOpen: confirmOpen() || confirmRemoveAll() || Boolean(pendingDefaults()) || Boolean(replaceFor()) || Boolean(pricingFor()),
         draftActive: Boolean(draft()),
         gridView: view() === 'grid',
       });
@@ -3235,7 +3257,25 @@ function ScanDeskDesk(props) {
                 </Show>
               </button>
             </span>
-            <span role="columnheader" class="c-remove" aria-label="Remove" />
+            <span role="columnheader" class="c-remove" aria-label="Remove all">
+              <Show when={!closed() && list().length > 0}>
+                <button
+                  type="button"
+                  class="scan-remove scan-remove-all"
+                  tabindex={-1}
+                  disabled={removingAll()}
+                  title={conditionFilterOn()
+                    ? `Remove all ${list().length} filtered rows`
+                    : `Remove all ${list().length} rows`}
+                  aria-label={conditionFilterOn()
+                    ? `Remove all ${list().length} filtered rows`
+                    : `Remove all ${list().length} rows`}
+                  onClick={() => setConfirmRemoveAll(true)}
+                >
+                  ×
+                </button>
+              </Show>
+            </span>
           </div>
           <Show when={list().length === 0}>
             <p class="scan-empty">
@@ -3309,6 +3349,27 @@ function ScanDeskDesk(props) {
           )}
         </For>
       </div>
+
+      <Show when={confirmRemoveAll()}>
+        <div class="scan-modal" role="dialog" aria-modal="true" aria-label="Remove all cards">
+          <div class="scan-modal-box">
+            <h2>
+              Remove all {list().length} {conditionFilterOn() ? 'filtered ' : ''}{list().length === 1 ? 'row' : 'rows'}?
+            </h2>
+            <p>
+              This removes {list().reduce((sum, r) => sum + (Number(r.quantity) || 1), 0)} {list().reduce((sum, r) => sum + (Number(r.quantity) || 1), 0) === 1 ? 'card' : 'cards'} from this batch. You can undo this right away.
+            </p>
+            <div class="scan-modal-actions">
+              <button type="button" class="btn ghost" onClick={() => setConfirmRemoveAll(false)} disabled={removingAll()}>
+                Cancel (Esc)
+              </button>
+              <AutoFocusButton class="btn scan-danger" onClick={removeAllVisible} disabled={removingAll()}>
+                {removingAll() ? 'Removing…' : `Remove all (${list().length})`}
+              </AutoFocusButton>
+            </div>
+          </div>
+        </div>
+      </Show>
 
       <Show when={confirmOpen()}>
         <div class="scan-modal" role="dialog" aria-modal="true" aria-label="Add to inventory">
