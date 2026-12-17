@@ -3,6 +3,7 @@ import { applyCardSelect, bandHits, cardsForDragFromCatalog, selectionFromBand }
 import { cardReference, cardsReference } from '@market/chat-listing.js';
 import {
   clearShopSelectionOnPointer,
+  listingSelectId,
   marqueeRectForScroll,
   marqueeStartAllowed,
   mixedDeskDragReference,
@@ -269,6 +270,23 @@ function onOutsideDown(event) {
   }
 }
 
+function onOutsideCardDown(event) {
+  if (event.button !== 0) return;
+  if (!selectBandAllowed(event)) return;
+  if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (!bandState.cards.size) return;
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  const cardId = target.closest?.('[data-card-id]')?.getAttribute('data-card-id') || '';
+  if (!cardId || bandState.cards.has(cardId)) return;
+  const listingId = target.closest?.('.shop-row[data-listing-id]')?.dataset?.listingId || '';
+  if (listingId && bandState.listings.has(listingId)) return;
+  // Plain press/drag on an unselected tile clears the prior card selection
+  // (Windows Explorer / Finder behavior) so it drags only itself.
+  setCards(new Set());
+  bandState.cardAnchor = '';
+}
+
 function onKey(event) {
   if (event.key !== 'Escape') return;
   clearAll();
@@ -298,6 +316,14 @@ export function startGestures() {
       if (!active) return undefined;
       document.addEventListener('pointerdown', onOutsideDown, true);
       return () => document.removeEventListener('pointerdown', onOutsideDown, true);
+    },
+  );
+  createEffect(
+    () => cardSelected().size > 0,
+    (active) => {
+      if (!active) return undefined;
+      document.addEventListener('pointerdown', onOutsideCardDown, true);
+      return () => document.removeEventListener('pointerdown', onOutsideCardDown, true);
     },
   );
 }
@@ -347,6 +373,15 @@ function cardsForDrag(card) {
 export function dragReference({ heldCard = null, heldOffer = null } = {}) {
   const { cards, listings } = bandState;
   if (cards.size + listings.size < 2) return null;
+  // Pure card-tile selections belong to cardsForDrag (DOM order + cardsReference).
+  if (!listings.size) return null;
+  if (heldOffer) {
+    const id = listingSelectId(heldOffer);
+    if (!id || !listings.has(id)) return null;
+  } else if (heldCard) {
+    const id = String(heldCard?.id || heldCard?.cardId || '');
+    if (!id || !cards.has(id)) return null;
+  }
   return mixedDeskDragReference({
     heldOffer,
     heldCard,
