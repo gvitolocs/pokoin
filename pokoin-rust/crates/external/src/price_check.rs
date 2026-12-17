@@ -230,10 +230,12 @@ fn pro_floor_select(
     let extra_cols = if include_all_sellers {
         ",
            min(case when coalesce(offer.seller_type, '') <> 'pro'
+                     and coalesce(offer.raw_metadata->'user'->>'one_day_ready', '') <> 'true'
                      and offer.raw_metadata->'user'->>'can_sell_via_hub' = 'true'
                     then public.marketplace_price_pkn_from_cardtrader(offer.price, offer.price_cents, offer.currency)
                end)::float8 as zero_normal_min_pkn,
            count(*) filter (where coalesce(offer.seller_type, '') <> 'pro'
+                              and coalesce(offer.raw_metadata->'user'->>'one_day_ready', '') <> 'true'
                               and offer.raw_metadata->'user'->>'can_sell_via_hub' = 'true')::int as zero_normal_offers,
            min(public.marketplace_price_pkn_from_cardtrader(offer.price, offer.price_cents, offer.currency))::float8 as all_min_pkn,
            count(*)::int as all_offers"
@@ -252,14 +254,16 @@ fn pro_floor_select(
                end)::float8 as min_pkn,
            count(*) filter (where offer.seller_type = 'pro')::int as offers,
            -- The same floor over the sellers that ship through CardTrader Zero
-           -- (`user.can_sell_via_hub`, as in `ct_fees`): pro Zero and normal
-           -- (private) Zero stay separate; null and 0 when none.
-           min(case when offer.seller_type = 'pro'
-                     and offer.raw_metadata->'user'->>'can_sell_via_hub' = 'true'
+           -- (`user.can_sell_via_hub` / `user.one_day_ready`, as in `ct_fees`):
+           -- Zero pro / 1-Day-Ready and Zero normal (private) stay separate; null and 0 when none.
+           min(case when (offer.seller_type = 'pro'
+                          and offer.raw_metadata->'user'->>'can_sell_via_hub' = 'true')
+                      or offer.raw_metadata->'user'->>'one_day_ready' = 'true'
                     then public.marketplace_price_pkn_from_cardtrader(offer.price, offer.price_cents, offer.currency)
                end)::float8 as zero_min_pkn,
-           count(*) filter (where offer.seller_type = 'pro'
-                              and offer.raw_metadata->'user'->>'can_sell_via_hub' = 'true')::int as zero_offers{extra_cols}
+           count(*) filter (where (offer.seller_type = 'pro'
+                                   and offer.raw_metadata->'user'->>'can_sell_via_hub' = 'true')
+                               or offer.raw_metadata->'user'->>'one_day_ready' = 'true')::int as zero_offers{extra_cols}
          from (
            select
              coalesce(blueprint_id, cardtrader_blueprint_id) as ct_id,
@@ -1510,13 +1514,39 @@ pub fn game_comp(
             .map(crate::price_book::pkn_from_cents),
         _ => None,
     });
-    // The file already prices all CardTrader Zero copies (pro + normal,
-    // condition-or-better), so its map answers both `Zero · all` and `Zero · pro`.
+    // Source 7 = all CardTrader Zero (`ctMatchZeroAll`);
+    // Source 10 = CardTrader Zero pro / 1-Day-Ready (`ctMatchZero`, fallback to source 7 on legacy files);
+    // Source 11 = CardTrader Zero normal / private (`ctMatchZeroNormal`);
+    // Source 9 = all active CardTrader sellers, Zero + non-Zero, pro + normal (`ctMatchAll`, fallback to source 7).
     comp["ctMatchZeroAll"] = comp["ctMatch"].clone();
-    comp["ctMatchZero"] = comp["ctMatch"].clone();
-    // Source 9 (all active CardTrader sellers: Zero + non-Zero, pro + normal),
-    // net of the Direct channel fee; falls back to source 7 if source 9 is not
-    // in the PKP3 file yet.
+    comp["ctMatchZero"] = ct_match_map(item, crate::ct_fees::Channel::Zero, |m| {
+        match (asks, card) {
+            (Some(asks), Some(card)) => crate::price_book::facet_cents_by(
+                asks.card_zero_pro(card),
+                &item.language,
+                &item.condition,
+                item.foil || item.reverse,
+                m,
+            )
+            .map(|cents| (crate::price_book::pkn_from_cents(cents), None)),
+            _ => None,
+        }
+    });
+    if asks.is_some_and(|a| a.has_zero_tiers()) {
+        comp["ctMatchZeroNormal"] = ct_match_map(item, crate::ct_fees::Channel::Zero, |m| {
+            match (asks, card) {
+                (Some(asks), Some(card)) => crate::price_book::facet_cents_by(
+                    asks.card_zero_normal(card),
+                    &item.language,
+                    &item.condition,
+                    item.foil || item.reverse,
+                    m,
+                )
+                .map(|cents| (crate::price_book::pkn_from_cents(cents), None)),
+                _ => None,
+            }
+        });
+    }
     comp["ctMatchAll"] = ct_match_map(item, crate::ct_fees::Channel::Direct, |m| {
         match (asks, card) {
             (Some(asks), Some(card)) => crate::price_book::facet_cents_by(
@@ -1563,7 +1593,7 @@ async fn read_game_prices(
     let mapping_params = [json!(numeric_ids)];
     let (pokoin_rows, store, mapping, cm_run) = tokio::join!(
         db.query("pokemon", POKOIN_CHEAPEST_SQL, &pokoin_params),
-        store_lookup(db, game, &numeric_ids, opts.all_sellers),
+        store_lookup(db, game, &numeric_ids, opts.all_sellers || opts.zero_only),
         db.query(
             game,
             "select card_id, ct_id from public.marketplace_search_candidates where card_id = any($1::bigint[])",
@@ -2102,19 +2132,26 @@ mod tests {
     }
 
     #[test]
-    fn other_games_price_ct_match_all_from_pkp3_source_9_below_zero_source_7() {
-        use crate::price_book::{Ask, CtAsks, SOURCE_CT_ALL_ASK, SOURCE_CT_ASK};
+    fn other_games_price_distinct_zero_zero_pro_1dr_zero_normal_and_all_from_pkp3() {
+        use crate::price_book::{
+            Ask, CtAsks, SOURCE_CT_ALL_ASK, SOURCE_CT_ASK, SOURCE_CT_ZERO_NORMAL_ASK,
+            SOURCE_CT_ZERO_PRO_ASK,
+        };
         let mut bytes = Vec::new();
         bytes.extend_from_slice(b"PKP3");
         bytes.extend_from_slice(&2u16.to_le_bytes());
         bytes.extend_from_slice(&6u16.to_le_bytes());
         bytes.extend_from_slice(&0u64.to_le_bytes());
-        let rows: [(u8, Ask); 3] = [
-            // Source 7 (CardTrader Zero): EN NM €14.11
+        let rows: [(u8, Ask); 5] = [
+            // Source 7 (all CardTrader Zero: pro/1DR + normal Zero): EN NM €14.11
             (SOURCE_CT_ASK, Ask { card_id: 801148, variant: 1, cents: 1411 }),
-            // Source 9 (all CardTrader sellers): EN NM €8.48 (non-Zero normal seller), EN SP €11.21
+            // Source 9 (all CardTrader sellers, incl. non-Zero normal): EN NM €8.48, EN SP €11.21
             (SOURCE_CT_ALL_ASK, Ask { card_id: 801148, variant: 1, cents: 848 }),
             (SOURCE_CT_ALL_ASK, Ask { card_id: 801148, variant: 1 + 16, cents: 1121 }),
+            // Source 10 (Zero pro / 1-Day-Ready): EN NM €18.50
+            (SOURCE_CT_ZERO_PRO_ASK, Ask { card_id: 801148, variant: 1, cents: 1850 }),
+            // Source 11 (Zero normal / private): EN NM €14.11
+            (SOURCE_CT_ZERO_NORMAL_ASK, Ask { card_id: 801148, variant: 1, cents: 1411 }),
         ];
         bytes.extend_from_slice(&(rows.len() as u32).to_le_bytes());
         bytes.extend_from_slice(&0u32.to_le_bytes());
@@ -2127,6 +2164,7 @@ mod tests {
         }
         let asks = CtAsks::parse(&bytes).unwrap();
         assert!(asks.has_all_asks());
+        assert!(asks.has_zero_tiers());
         let comp = |raw: &str| {
             game_comp(
                 &parse_items(raw)[0],
@@ -2136,9 +2174,11 @@ mod tests {
             )
         };
         let nm = comp("801148:NM:EN");
-        assert_eq!(nm["ctMatchZeroAll"]["CLFE"]["grossPkn"], json!(2822.0));
         assert_eq!(nm["ctMatchAll"]["CLFE"]["grossPkn"], json!(1696.0));
         assert!(nm["ctMatchAll"]["CLFE"]["pkn"].as_f64().unwrap() < 1696.0, "net of CT seller fee");
+        assert_eq!(nm["ctMatchZeroAll"]["CLFE"]["grossPkn"], json!(2822.0));
+        assert_eq!(nm["ctMatchZero"]["CLFE"]["grossPkn"], json!(3700.0));
+        assert_eq!(nm["ctMatchZeroNormal"]["CLFE"]["grossPkn"], json!(2822.0));
         // SP takes condition-or-better (NM €8.48 < SP €11.21).
         assert_eq!(comp("801148:SP:EN")["ctMatchAll"]["CLFE"]["grossPkn"], json!(1696.0));
     }
