@@ -177,3 +177,83 @@ test('artworkCleanFullArtSrc resolves only for bleed full-art cards with valid v
   );
   assert.equal(artworkCleanFullArtSrc({ name: 'Victini V', version: '../bad' }), '');
 });
+
+test('groupArtworkRows prefers colored printing over rainbow/secret/gold variants for pile cover', () => {
+  const silvallyRainbow = {
+    id: '226632',
+    name: 'Silvally GX',
+    set: 'Cosmic Eclipse',
+    number: 'Rainbow Secret Rare | 262/236',
+    rarity: 'Rainbow Secret Rare',
+    rarityKind: 'rainbow',
+    version: 'v226562',
+    art_layout: 'bleed',
+  };
+  const silvallyColored = {
+    id: '226562',
+    name: 'Silvally GX',
+    set: 'Cosmic Eclipse',
+    number: 'Full-Art | 227/236',
+    rarity: 'Full-Art',
+    rarityKind: '',
+    version: 'v226562',
+    art_layout: 'bleed',
+  };
+  const [group] = groupArtworkRows([silvallyRainbow, silvallyColored]);
+  assert.equal(group.cards.length, 2);
+  assert.equal(group.cards[0].id, '226562');
+  assert.equal(group.cards[1].id, '226632');
+
+  // Sword & Shield Rainbow Secret Rare without "Rainbow" in rarity text still loses to colored Ultra Rare.
+  const furisodeRainbow = {
+    id: '455562',
+    name: 'Furisode Girl',
+    set: 'Silver Tempest',
+    number: 'Secret Rare | 205/195',
+    rarity: 'Secret Rare',
+    version: 'v455560',
+    art_layout: 'bleed',
+  };
+  const furisodeColored = {
+    id: '455560',
+    name: 'Furisode Girl',
+    set: 'Silver Tempest',
+    number: 'Ultra Rare | 190/195',
+    rarity: 'Ultra Rare',
+    version: 'v455560',
+    art_layout: 'bleed',
+  };
+  const [furisodeGroup] = groupArtworkRows([furisodeRainbow, furisodeColored]);
+  assert.equal(furisodeGroup.cards[0].id, '455560');
+
+  // Standalone rainbow (e.g. when user filters by Rainbow rarity) stays intact.
+  const [soloRainbow] = groupArtworkRows([silvallyRainbow]);
+  assert.equal(soloRainbow.cards.length, 1);
+  assert.equal(soloRainbow.cards[0].id, '226632');
+});
+
+test('artworkCleanFullArtSrc skips rainbow and gold variants sharing a colored version', () => {
+  assert.equal(
+    artworkCleanFullArtSrc({
+      name: 'Silvally GX',
+      set: 'Cosmic Eclipse',
+      number: 'Rainbow Secret Rare | 262/236',
+      rarity: 'Rainbow Secret Rare',
+      rarityKind: 'rainbow',
+      version: 'v226562',
+      art_layout: 'bleed',
+    }),
+    '',
+  );
+  assert.match(
+    artworkCleanFullArtSrc({
+      name: 'Silvally GX',
+      set: 'Cosmic Eclipse',
+      number: 'Full-Art | 227/236',
+      rarity: 'Full-Art',
+      version: 'v226562',
+      art_layout: 'bleed',
+    }),
+    /^\/card-images\/fullart-clean\/v226562\.webp\?v=clean-\d+$/,
+  );
+});
