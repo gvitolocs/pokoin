@@ -461,6 +461,449 @@ fn featured_set_name(config: &str) -> String {
         .to_owned()
 }
 
+/// Normalized card name key for rail deduplication (mirrors Pokémon's `name_key`).
+pub fn normalized_card_name(row: &Value) -> String {
+    let raw = js::string_or_empty(js::get(row, "name"));
+    raw.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase()
+}
+
+/// Filter out basic resource/energy/land/DON!! spam from home carousels (same
+/// spirit as Pokémon's `is_energy_card` filter).
+const EXCLUDE_RESOURCE_SQL: &str = "
+  and lower(btrim(c.name)) not in (
+    'don!!', 'don', 'plains', 'island', 'swamp', 'mountain', 'forest',
+    'wastes', 'basic energy'
+  )
+  and lower(btrim(c.name)) not like '% energy'
+";
+
+async fn read_live_set_cards_for_home(
+    pool: &PgPool,
+    set_name: &str,
+    has_cheapest: bool,
+    limit: i64,
+) -> Result<Vec<Value>, sqlx::Error> {
+    let cap = limit.clamp(1, 120);
+    let sql = if has_cheapest {
+        format!(
+            "
+        select {},
+          (coalesce(ch.eligible_listing_count, 0) > 0) as _live_offer
+        from public.marketplace_search_candidates c
+        left join public.cheapest_homepage_cache_blueprint ch
+          on ch.blueprint_id = c.ct_id
+        where c.item_kind = 'single'
+          and c.product_type = 'card'
+          and c.set_name = $1
+          and coalesce(c.cdn_image_url, c.image_url) is not null
+          {EXCLUDE_RESOURCE_SQL}
+        order by
+          case when coalesce(ch.eligible_listing_count, 0) > 0 then 0 else 1 end,
+          coalesce(ch.cheapest_price_pkn, 0) desc,
+          coalesce(ch.eligible_listing_count, 0) desc,
+          c.card_id desc
+        limit $2
+      ",
+            candidate_columns(false)
+        )
+    } else {
+        format!(
+            "
+        select {},
+          false as _live_offer
+        from public.marketplace_search_candidates c
+        where c.item_kind = 'single'
+          and c.product_type = 'card'
+          and c.set_name = $1
+          and coalesce(c.cdn_image_url, c.image_url) is not null
+          {EXCLUDE_RESOURCE_SQL}
+        order by c.card_id desc
+        limit $2
+      ",
+            candidate_columns(false)
+        )
+    };
+    super::sql_json::rows_json(
+        pool,
+        &sql,
+        &[
+            super::sql_json::SqlBind::Text(set_name.to_string()),
+            super::sql_json::SqlBind::Int(cap),
+        ],
+    )
+    .await
+}
+
+/// `readNewestCardsForGame(game, limit)` — latest major expansion(s) with live
+/// offers across every TCG (same logic as Pokémon's `new_cards` rail).
+pub async fn read_newest_cards_for_game(
+    pool: &PgPool,
+    is_pokemon: bool,
+    game: &str,
+    limit: i64,
+) -> Result<Vec<Value>, sqlx::Error> {
+    if is_pokemon {
+        return read_newest_english_cards(pool, true, limit).await;
+    }
+    let cap = (if limit == 0 { 20 } else { limit }).clamp(1, 48) as usize;
+    let has_cheapest =
+        super::table_presence::presence(pool, "public.cheapest_homepage_cache_blueprint").await
+            == super::table_presence::Presence::Present;
+    let major_sets: Vec<String> = read_expansions_from_set_counts_for_game(pool, game, 2000)
+        .await
+        .ok()
+        .map(|rows| {
+            super::hero_expansions::select_latest_major(&rows, false, 6)
+                .into_iter()
+                .map(|row| {
+                    js::string_or_empty(js::get(&row, "name"))
+                        .trim()
+                        .to_string()
+                })
+                .filter(|name| !name.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    if !major_sets.is_empty() {
+        let mut live_out: Vec<Value> = Vec::with_capacity(cap);
+        let mut live_ids = std::collections::HashSet::new();
+        let mut live_names = std::collections::HashSet::new();
+        let mut fallback_first: Vec<Value> = Vec::new();
+
+        for set_name in &major_sets {
+            let rows = read_live_set_cards_for_home(pool, set_name, has_cheapest, 80).await?;
+            let live_in_set: Vec<Value> = rows
+                .iter()
+                .filter(|row| js::truthy(js::get(row, "_live_offer")))
+                .cloned()
+                .collect();
+            if fallback_first.is_empty() && !rows.is_empty() {
+                fallback_first = rows;
+            }
+            if live_in_set.is_empty() {
+                continue;
+            }
+            for row in live_in_set {
+                let id = js::string_or_empty(js::get(&row, "card_id"));
+                let nk = normalized_card_name(&row);
+                if id.is_empty() || !live_ids.insert(id) {
+                    continue;
+                }
+                if !nk.is_empty() && !live_names.insert(nk) {
+                    continue;
+                }
+                live_out.push(row);
+                if live_out.len() >= cap {
+                    return Ok(live_out);
+                }
+            }
+            // Prefer filling New cards from the single newest live major set
+            // when it already has a healthy rail (>= 12 distinct live cards),
+            // matching Pokémon's New cards header link to that expansion.
+            if live_out.len() >= 12 {
+                return Ok(live_out);
+            }
+        }
+        if !live_out.is_empty() {
+            return Ok(live_out);
+        }
+        if !fallback_first.is_empty() {
+            let mut seen_names = std::collections::HashSet::new();
+            let mut deduped = Vec::with_capacity(cap);
+            for row in fallback_first {
+                let nk = normalized_card_name(&row);
+                if !nk.is_empty() && !seen_names.insert(nk) {
+                    continue;
+                }
+                deduped.push(row);
+                if deduped.len() >= cap {
+                    break;
+                }
+            }
+            return Ok(deduped);
+        }
+    }
+
+    // Legacy fallback when expansion metadata is unavailable: prefer live offers.
+    let sql = if has_cheapest {
+        format!(
+            "
+        select {}
+        from public.marketplace_search_candidates c
+        left join public.cheapest_homepage_cache_blueprint ch
+          on ch.blueprint_id = c.ct_id
+        where c.item_kind = 'single'
+          and c.product_type = 'card'
+          and coalesce(c.cdn_image_url, c.image_url) is not null
+          {EXCLUDE_RESOURCE_SQL}
+        order by
+          case when coalesce(ch.eligible_listing_count, 0) > 0 then 0 else 1 end,
+          c.imported_at desc nulls last,
+          c.card_id desc
+        limit $1
+      ",
+            candidate_columns(false)
+        )
+    } else {
+        format!(
+            "
+        select {}
+        from public.marketplace_search_candidates c
+        where c.item_kind = 'single'
+          and c.product_type = 'card'
+          and coalesce(c.cdn_image_url, c.image_url) is not null
+          {EXCLUDE_RESOURCE_SQL}
+        order by c.imported_at desc nulls last, c.card_id desc
+        limit $1
+      ",
+            candidate_columns(false)
+        )
+    };
+    super::sql_json::rows_json(pool, &sql, &[super::sql_json::SqlBind::Int(cap as i64)]).await
+}
+
+/// Trailing 7-day Best sellers for satellite TCGs — exact same `cardtrader_sold_daily`
+/// ranking as Pokémon's `psql_best_sellers_cards`, with graceful market-supply
+/// fallback for legacy DBs without sales history.
+pub async fn read_best_seller_cards(pool: &PgPool, limit: i64) -> Result<Vec<Value>, sqlx::Error> {
+    let cap = (if limit == 0 { 12 } else { limit }).clamp(1, 24) as usize;
+    let fetch_cap = (cap * 4).min(96) as i64;
+    let has_sold = super::table_presence::presence(pool, "public.cardtrader_sold_daily").await
+        == super::table_presence::Presence::Present;
+    let has_cheapest =
+        super::table_presence::presence(pool, "public.cheapest_homepage_cache_blueprint").await
+            == super::table_presence::Presence::Present;
+
+    let mut rows: Vec<Value> = Vec::new();
+    if has_sold {
+        let sql = if has_cheapest {
+            format!(
+                "
+          with latest as (
+            select max(observed_day) as day
+            from public.cardtrader_sold_daily
+          ),
+          sales as (
+            select
+              d.blueprint_id,
+              max(d.observed_day)::text as sales_day,
+              sum(d.sample_count)::bigint as sample_count,
+              sum(d.sold_qty)::bigint as sold_qty
+            from public.cardtrader_sold_daily d
+            join latest l on d.observed_day between l.day - 6 and l.day
+            group by d.blueprint_id
+          )
+          select {},
+            s.sales_day as sales_day,
+            s.sample_count as daily_sale_samples,
+            s.sold_qty as daily_sold_qty
+          from sales s
+          join public.marketplace_search_candidates c
+            on c.ct_id = s.blueprint_id
+          left join public.cheapest_homepage_cache_blueprint ch
+            on ch.blueprint_id = c.ct_id
+          where c.item_kind = 'single'
+            and c.product_type = 'card'
+            and coalesce(c.cdn_image_url, c.image_url) is not null
+            {EXCLUDE_RESOURCE_SQL}
+          order by
+            case when coalesce(ch.eligible_listing_count, 0) > 0 then 0 else 1 end,
+            s.sample_count desc,
+            s.sold_qty desc,
+            c.card_id desc
+          limit $1
+        ",
+                candidate_columns(false)
+            )
+        } else {
+            format!(
+                "
+          with latest as (
+            select max(observed_day) as day
+            from public.cardtrader_sold_daily
+          ),
+          sales as (
+            select
+              d.blueprint_id,
+              max(d.observed_day)::text as sales_day,
+              sum(d.sample_count)::bigint as sample_count,
+              sum(d.sold_qty)::bigint as sold_qty
+            from public.cardtrader_sold_daily d
+            join latest l on d.observed_day between l.day - 6 and l.day
+            group by d.blueprint_id
+          )
+          select {},
+            s.sales_day as sales_day,
+            s.sample_count as daily_sale_samples,
+            s.sold_qty as daily_sold_qty
+          from sales s
+          join public.marketplace_search_candidates c
+            on c.ct_id = s.blueprint_id
+          where c.item_kind = 'single'
+            and c.product_type = 'card'
+            and coalesce(c.cdn_image_url, c.image_url) is not null
+            {EXCLUDE_RESOURCE_SQL}
+          order by s.sample_count desc, s.sold_qty desc, c.card_id desc
+          limit $1
+        ",
+                candidate_columns(false)
+            )
+        };
+        rows = super::sql_json::rows_json(pool, &sql, &[super::sql_json::SqlBind::Int(fetch_cap)])
+            .await?;
+    }
+
+    if rows.is_empty() && has_cheapest {
+        let sql = format!(
+            "
+        select {}
+        from public.marketplace_search_candidates c
+        join public.cheapest_homepage_cache_blueprint ch
+          on ch.blueprint_id = c.ct_id
+        where c.item_kind = 'single'
+          and c.product_type = 'card'
+          and coalesce(c.cdn_image_url, c.image_url) is not null
+          and ch.eligible_listing_count > 0
+          {EXCLUDE_RESOURCE_SQL}
+        order by
+          ch.eligible_listing_count desc,
+          coalesce(ch.eligible_quantity, 0) desc,
+          coalesce(ch.cheapest_price_pkn, 0) desc,
+          c.card_id desc
+        limit $1
+      ",
+            candidate_columns(false)
+        );
+        rows = super::sql_json::rows_json(pool, &sql, &[super::sql_json::SqlBind::Int(fetch_cap)])
+            .await?;
+    }
+
+    if rows.is_empty() {
+        return read_hot_cards(pool, false, cap as i64).await;
+    }
+
+    let mut out = Vec::with_capacity(cap);
+    let mut seen_ids = std::collections::HashSet::new();
+    let mut seen_names = std::collections::HashSet::new();
+    for row in rows {
+        let id = js::string_or_empty(js::get(&row, "card_id"));
+        let nk = normalized_card_name(&row);
+        if id.is_empty() || !seen_ids.insert(id) {
+            continue;
+        }
+        if !nk.is_empty() && !seen_names.insert(nk) {
+            continue;
+        }
+        out.push(row);
+        if out.len() >= cap {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// Spotlight (`featuredIds`) pool for satellite TCGs: active chase cards ranked
+/// by trailing 14-day sales velocity weighted by live market value, distinct
+/// from `Best sellers` and spread across expansions.
+pub async fn read_spotlight_cards(pool: &PgPool, limit: i64) -> Result<Vec<Value>, sqlx::Error> {
+    let cap = (if limit == 0 { 30 } else { limit }).clamp(1, 60);
+    let fetch_cap = (cap * 3).min(120);
+    let has_sold = super::table_presence::presence(pool, "public.cardtrader_sold_daily").await
+        == super::table_presence::Presence::Present;
+    let has_cheapest =
+        super::table_presence::presence(pool, "public.cheapest_homepage_cache_blueprint").await
+            == super::table_presence::Presence::Present;
+
+    let mut rows: Vec<Value> = Vec::new();
+    if has_sold && has_cheapest {
+        let sql = format!(
+            "
+        with latest as (
+          select max(observed_day) as day
+          from public.cardtrader_sold_daily
+        ),
+        active as (
+          select
+            d.blueprint_id,
+            count(distinct d.observed_day)::int as sale_days,
+            sum(d.sample_count)::bigint as samples
+          from public.cardtrader_sold_daily d
+          join latest l on d.observed_day >= l.day - 13
+          where coalesce(d.graded, false) = false
+            and coalesce(d.reverse, false) = false
+            and coalesce(d.first_edition, false) = false
+            and d.median_pkn > 0
+          group by d.blueprint_id
+          having count(distinct d.observed_day) >= 2
+        )
+        select {}
+        from active a
+        join public.marketplace_search_candidates c
+          on c.ct_id = a.blueprint_id
+        join public.cheapest_homepage_cache_blueprint ch
+          on ch.blueprint_id = c.ct_id
+        where c.item_kind = 'single'
+          and c.product_type = 'card'
+          and coalesce(c.cdn_image_url, c.image_url) is not null
+          and ch.eligible_listing_count > 0
+          {EXCLUDE_RESOURCE_SQL}
+        order by
+          case when coalesce(ch.cheapest_price_pkn, 0) >= 100 then 0 else 1 end,
+          (a.samples::double precision * ln(greatest(coalesce(ch.cheapest_price_pkn, 1)::double precision, 2.0))) desc,
+          c.card_id desc
+        limit $1
+      ",
+            candidate_columns(false)
+        );
+        rows = super::sql_json::rows_json(pool, &sql, &[super::sql_json::SqlBind::Int(fetch_cap)])
+            .await?;
+    }
+
+    if rows.len() < cap as usize && has_cheapest {
+        let sql = format!(
+            "
+        select {}
+        from public.marketplace_search_candidates c
+        join public.cheapest_homepage_cache_blueprint ch
+          on ch.blueprint_id = c.ct_id
+        where c.item_kind = 'single'
+          and c.product_type = 'card'
+          and coalesce(c.cdn_image_url, c.image_url) is not null
+          and ch.eligible_listing_count > 0
+          {EXCLUDE_RESOURCE_SQL}
+        order by
+          coalesce(ch.cheapest_price_pkn, 0) desc,
+          ch.eligible_listing_count desc,
+          c.card_id desc
+        limit $1
+      ",
+            candidate_columns(false)
+        );
+        let top_up =
+            super::sql_json::rows_json(pool, &sql, &[super::sql_json::SqlBind::Int(fetch_cap)])
+                .await?;
+        let mut seen: std::collections::HashSet<String> = rows
+            .iter()
+            .map(|row| js::string_or_empty(js::get(row, "card_id")))
+            .collect();
+        for row in top_up {
+            let id = js::string_or_empty(js::get(&row, "card_id"));
+            if !id.is_empty() && seen.insert(id) {
+                rows.push(row);
+            }
+        }
+    }
+
+    if rows.is_empty() {
+        return read_hot_cards(pool, false, cap).await;
+    }
+    Ok(rows)
+}
+
 /// `readNewestEnglishCards(limit)`.
 pub async fn read_newest_english_cards(
     pool: &PgPool,
