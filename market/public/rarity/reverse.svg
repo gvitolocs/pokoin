@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none">
+  <defs>
+    <linearGradient id="rev-foil" x1="3" y1="2" x2="21" y2="22" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="50%" stop-color="#818cf8"/>
+      <stop offset="100%" stop-color="#c084fc"/>
+    </linearGradient>
+    <linearGradient id="rev-shine" x1="5" y1="3" x2="19" y2="21" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.72"/>
+      <stop offset="50%" stop-color="#38bdf8" stop-opacity="0.1"/>
+      <stop offset="100%" stop-color="#f0abfc" stop-opacity="0.7"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="2.5" width="16" height="19" rx="3" fill="url(#rev-foil)"/>
+  <path d="M7 2.5L19.5 15V18.5C19.5 20.15 18.15 21.5 16.5 21.5H13.5L4 12V5.5C4 3.85 5.35 2.5 7 2.5Z" fill="url(#rev-shine)"/>
+  <rect x="6.6" y="5.6" width="10.8" height="6.8" rx="1.4" fill="#0f172a" fill-opacity="0.88" stroke="#e0f2fe" stroke-opacity="0.55" stroke-width="0.9"/>
+  <path d="M12 14.3L13.05 16.65L15.4 17.7L13.05 18.75L12 21.1L10.95 18.75L8.6 17.7L10.95 16.65L12 14.3Z" fill="#fff"/>
+</svg>

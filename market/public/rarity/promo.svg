@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none">
+  <defs>
+    <linearGradient id="prm-ring" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fb7185"/>
+      <stop offset="50%" stop-color="#ec4899"/>
+      <stop offset="100%" stop-color="#ffd33d"/>
+    </linearGradient>
+  </defs>
+  <circle cx="12" cy="12" r="9.8" fill="#121018" stroke="url(#prm-ring)" stroke-width="2.1"/>
+  <path d="M12 5.2L14.05 9.45L18.7 10.1L15.3 13.35L16.15 18L12 15.75L7.85 18L8.7 13.35L5.3 10.1L9.95 9.45L12 5.2Z" fill="url(#prm-ring)"/>
+  <circle cx="12" cy="12" r="1.4" fill="#121018"/>
+</svg>

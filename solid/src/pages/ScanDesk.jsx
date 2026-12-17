@@ -559,7 +559,7 @@ function ScanDeskDesk(props) {
       set: 'Set / #',
       language: 'Language',
       condition: 'Condition',
-      finish: 'Finish',
+      finish: 'Rarity',
       flags: 'Flags',
       location: 'Location',
       quantity: 'Qty',
@@ -1800,7 +1800,7 @@ function ScanDeskDesk(props) {
       }
       return patchRows(ids, { [cmd.field]: !row[cmd.field] }, { label: FIELD_LABEL[cmd.field] });
     }
-    if (cmd.command === 'cycleFinish') return patchRows(ids, { foilState: cycleFinish(row.foilState) }, { label: 'Finish' });
+    if (cmd.command === 'cycleFinish') return patchRows(ids, { foilState: cycleFinish(row.foilState) }, { label: 'Rarity' });
     return null;
   }
 
@@ -3147,7 +3147,7 @@ function ScanDeskDesk(props) {
                 onClick={() => toggleColumnSort('finish')}
                 title="Sort by finish"
               >
-                <span>Finish</span>
+                <span>Rarity</span>
                 <Show when={effectiveSort().field === 'finish'}>
                   <span class="scan-sort-arrow" aria-hidden="true">{effectiveSort().dir === 'asc' ? '▲' : '▼'}</span>
                 </Show>
