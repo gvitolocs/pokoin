@@ -85,7 +85,8 @@ case "${1:-}" in
     if ! git fetch -q origin main 2> /dev/null; then
       echo "publish-web: WARNING git fetch origin main failed; this checkout's deploy scripts were not compared with origin/main" >&2
     elif ! self_note="$(bash "$ROOT/scripts/require-ci-green.sh" --self-check-only --repo-dir "$ROOT" \
-      --caller-script "$ROOT/scripts/publish-web.sh" 2>&1)"; then
+      --caller-script "$ROOT/scripts/publish-web.sh" \
+      --caller-script "$ROOT/scripts/lib/require-api-synced.sh" 2>&1)"; then
       if [ "$all_through_gate" = 1 ]; then
         printf '%s\n' "$self_note" >&2
         exit 1
@@ -103,6 +104,9 @@ case "${1:-}" in
       echo "publish-web: WARNING version $VERSION_ID was not uploaded through this script on this host; its commit's CI state is unknown" >&2
       PROMOTE_SHA=-
       PROMOTE_KIND=promoted-unrecorded
+    fi
+    if [ -n "$PROMOTE_SHA" ] && [ "$PROMOTE_SHA" != "-" ]; then
+      bash "$ROOT/scripts/lib/require-api-synced.sh" --repo-dir "$ROOT" "$PROMOTE_SHA"
     fi
     "${WRANGLER_CMD[@]}" versions deploy "$VERSION_ID@100%" --name pokoin-web -y
     record_version "$VERSION_ID" "$PROMOTE_SHA" "$PROMOTE_KIND"
@@ -129,7 +133,9 @@ if [ "$mode" = upload ]; then
   # Uploads only a commit whose required GitHub checks are green, and only from a checkout whose own scripts are
   # origin/main's (docs/CI.md, "Deploy gate").
   POKOIN_CI_CALLER=publish-web bash "$ROOT/scripts/require-ci-green.sh" --repo-dir "$ROOT" \
-    --caller-script "$ROOT/scripts/publish-web.sh" "$SHA"
+    --caller-script "$ROOT/scripts/publish-web.sh" \
+    --caller-script "$ROOT/scripts/lib/require-api-synced.sh" "$SHA"
+  bash "$ROOT/scripts/lib/require-api-synced.sh" --repo-dir "$ROOT" "$SHA"
   CI_RESULT=green
   if [ -n "${POKOIN_CI_OVERRIDE:-}" ]; then CI_RESULT=override; fi
 fi
