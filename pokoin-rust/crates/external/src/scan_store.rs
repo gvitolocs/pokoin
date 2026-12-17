@@ -2441,7 +2441,7 @@ pub async fn submit_batch(
                    source_listing_id, card_name, card_image_url, set_name, collector_number, location, altered,
                    marketplace_game, status
                  ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'pokoin_scan_batch',$17,$18,$19,$20,$21,$22,$23,$24,'inactive')
-                 on conflict (source_listing_id) where source = 'pokoin_scan_batch' and source_listing_id not like 'ct:%'
+                 on conflict (source_listing_id) where source = 'pokoin_scan_batch' and source_listing_id <> '' and source_listing_id not like 'ct:%'
                  do update set
                    card_id = excluded.card_id, seller_name = excluded.seller_name, condition = excluded.condition,
                    language = excluded.language, price_pkn = excluded.price_pkn, quantity_available = excluded.quantity_available,

@@ -6,7 +6,7 @@
 //!
 //! - Pokémon (`basis = 'pro'`): the professional-seller floor of
 //!   `price_check::pro_floor_sql` over the whole daily book, computed on the
-//!   writer in one statement. A listing is priced by its own condition only.
+//!   writer in one statement. A listing is priced by its condition or a better one.
 //! - Every other game (`basis = 'zero'`): source 7 of the game's CardRails
 //!   PKP3 price file, the cheapest CardTrader Zero ask per language,
 //!   condition and finish. A listing is priced by its condition or a better
@@ -41,7 +41,7 @@ pub const BATCH: usize = 20_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Basis {
-    /// Same condition only (Pokémon professional floor).
+    /// This condition or a better one (Pokémon professional floor).
     Pro,
     /// This condition or a better one (CardTrader Zero asks of the price file).
     Zero,

@@ -38,7 +38,7 @@ create table public.marketplace_user_listings (
   status text not null default 'active', marketplace_game text not null default 'pokemon',
   updated_at timestamptz not null default now());
 create unique index marketplace_user_listings_scan_source_uidx on public.marketplace_user_listings (source_listing_id)
-  where source = 'pokoin_scan_batch' and source_listing_id not like 'ct:%';";
+  where source = 'pokoin_scan_batch' and source_listing_id <> '' and source_listing_id not like 'ct:%';";
 
 struct Owned;
 

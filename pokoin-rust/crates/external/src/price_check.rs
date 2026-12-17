@@ -420,11 +420,13 @@ enum FloorKind {
 }
 
 impl FloorKind {
+    /// Every CardTrader offer tier (Pro, All, ZeroAll, ZeroPro, ZeroNormal) uses
+    /// condition-or-better (NM <= SP <= MP <= PL <= Poor): a worse condition can
+    /// never price above a cheaper better-condition offer or return NoComp when a
+    /// better-condition offer exists, while a worse offer never leaks upward.
     fn condition_or_better(self) -> bool {
-        matches!(
-            self,
-            FloorKind::All | FloorKind::ZeroAll | FloorKind::ZeroPro | FloorKind::ZeroNormal
-        )
+        let _ = self;
+        true
     }
 }
 
@@ -587,7 +589,7 @@ pub fn pick_matched_ct(
 
 /// Which of a listing's attributes a CardTrader offer must share to price it
 /// (a pricer strategy's toggles, `pricing::Strategy` `match`): its condition
-/// (Pokémon: that condition; other games: that condition or better), its
+/// (that condition or better: NM > SP > MP > PL > Poor), its
 /// language, its finish (reverse / foil) and its first edition (Pokémon
 /// only). All on is the exact copy (`ctMatchedPkn`); all off, the cheapest
 /// copy of the card (`ctCheapestPkn`).
@@ -1362,7 +1364,10 @@ pub async fn read_prices_with(
     Ok(Value::Object(prices))
 }
 
-/// Lowest gross PKN across the PKP3 tiers that `opts` might read for one Pokémon item.
+/// Conservative upper-bound gross PKN across the PKP3 tiers that `opts` might
+/// read for one Pokémon item. Uses `Match::EXACT` (the highest floor any toggle
+/// combination can pick for this facet) so a seller whose own offer sits at the
+/// `IT NM` floor still triggers `seller_threat` even when `EN NM` is cheaper.
 fn pkp3_min_tier_pkn(
     asks: &crate::price_book::CtAsks,
     card: u32,
@@ -1370,16 +1375,16 @@ fn pkp3_min_tier_pkn(
     opts: &ReadOpts,
 ) -> Option<f64> {
     let finish = item.reverse;
-    let mut best: Option<u32> = None;
+    let mut highest: Option<u32> = None;
     let mut consider = |slice: &[crate::price_book::Ask]| {
         if let Some(cents) = crate::price_book::facet_cents_by(
             slice,
             &item.language,
             &item.condition,
             finish,
-            Match::ANY,
+            Match::EXACT,
         ) {
-            best = Some(best.map_or(cents, |prev| prev.min(cents)));
+            highest = Some(highest.map_or(cents, |prev| prev.max(cents)));
         }
     };
     if opts.zero_only {
@@ -1390,7 +1395,7 @@ fn pkp3_min_tier_pkn(
     if opts.all_sellers {
         consider(asks.card_all(card));
     }
-    best.map(crate::price_book::pkn_from_cents)
+    highest.map(crate::price_book::pkn_from_cents)
 }
 
 fn pkp3_has_card(asks: &crate::price_book::CtAsks, card: u32) -> bool {
@@ -2539,7 +2544,8 @@ mod tests {
         );
         assert_eq!(
             pick_ct_floor_by(&groups, "SP", "IT", false, false, Match::EXACT),
-            None
+            Some((436.0, 3)),
+            "SP pro floor falls back to better-condition NM pro floor instead of returning NoComp"
         );
         // Zero floors use condition-or-better (matching all other TCGs):
         // NM (436 pro / 378 normal) can price SP when no cheaper SP exists,
@@ -2588,6 +2594,123 @@ mod tests {
             pick_ct_zero_by(&inverted, "SP", "IT", false, false, Match::EXACT),
             Some((100.0, 1)),
             "cheaper NM pro Zero caps SP pro Zero"
+        );
+        assert_eq!(
+            pick_ct_floor_by(&inverted, "SP", "IT", false, false, Match::EXACT),
+            Some((100.0, 1)),
+            "cheaper NM pro caps SP pro so SP listings never price above NM"
+        );
+        assert_eq!(
+            pick_ct_floor_by(&inverted, "MP", "IT", false, false, Match::EXACT),
+            Some((100.0, 1)),
+            "MP pro falls back to cheaper NM pro instead of returning NoComp"
+        );
+        assert_eq!(
+            pick_ct_floor_by(&inverted, "Poor", "IT", false, false, Match::EXACT),
+            Some((100.0, 1)),
+            "Poor pro falls back to cheaper NM pro instead of returning NoComp"
+        );
+        // Cheaper worse-condition pro offer prices itself without leaking upward into NM.
+        let normal_slope = vec![
+            json!({"condition": "NM", "language": "IT", "reverse": false, "firstEdition": false, "minPkn": 100.0, "offers": 2}),
+            json!({"condition": "SP", "language": "IT", "reverse": false, "firstEdition": false, "minPkn": 60.0, "offers": 1}),
+            json!({"condition": "MP", "language": "IT", "reverse": false, "firstEdition": false, "minPkn": 120.0, "offers": 1}),
+        ];
+        assert_eq!(
+            pick_matched_ct(&normal_slope, "NM", "IT", false, false).1,
+            Some(100.0)
+        );
+        assert_eq!(
+            pick_matched_ct(&normal_slope, "SP", "IT", false, false).1,
+            Some(60.0)
+        );
+        assert_eq!(
+            pick_matched_ct(&normal_slope, "MP", "IT", false, false).1,
+            Some(60.0)
+        );
+        assert_eq!(
+            pick_matched_ct(&normal_slope, "PL", "IT", false, false).1,
+            Some(60.0)
+        );
+        assert_eq!(
+            pick_matched_ct(&normal_slope, "Poor", "IT", false, false).1,
+            Some(60.0)
+        );
+    }
+
+    #[test]
+    fn pkp3_min_tier_pkn_uses_exact_facet_for_non_en_seller_exclusion() {
+        use crate::price_book::{Ask, CtAsks, SOURCE_CT_ASK, SOURCE_CT_ZERO_PRO_ASK};
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"PKP3");
+        bytes.extend_from_slice(&2u16.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&0u64.to_le_bytes());
+        // EN NM (variant 1) = €0.10 (20 PKN), IT NM (variant 2) = €0.50 (100 PKN).
+        let rows: [(u8, Ask); 4] = [
+            (
+                SOURCE_CT_ASK,
+                Ask {
+                    card_id: 596808,
+                    variant: 1,
+                    cents: 10,
+                },
+            ),
+            (
+                SOURCE_CT_ASK,
+                Ask {
+                    card_id: 596808,
+                    variant: 2,
+                    cents: 50,
+                },
+            ),
+            (
+                SOURCE_CT_ZERO_PRO_ASK,
+                Ask {
+                    card_id: 596808,
+                    variant: 1,
+                    cents: 10,
+                },
+            ),
+            (
+                SOURCE_CT_ZERO_PRO_ASK,
+                Ask {
+                    card_id: 596808,
+                    variant: 2,
+                    cents: 50,
+                },
+            ),
+        ];
+        bytes.extend_from_slice(&(rows.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        for (src, ask) in rows {
+            bytes.extend_from_slice(&ask.card_id.to_le_bytes());
+            bytes.push(src);
+            bytes.push(ask.variant);
+            bytes.extend_from_slice(&1u16.to_le_bytes());
+            bytes.extend_from_slice(&ask.cents.to_le_bytes());
+        }
+        let asks = CtAsks::parse(&bytes).expect("valid PKP3");
+        let item = PriceItem {
+            card_id: "596808".into(),
+            condition: "NM".into(),
+            language: "IT".into(),
+            reverse: false,
+            first_edition: false,
+            foil: false,
+            graded: false,
+            signed: false,
+            altered: false,
+            game: Some("pokemon".into()),
+        };
+        let opts = ReadOpts {
+            zero_only: true,
+            ..ReadOpts::default()
+        };
+        assert_eq!(
+            pkp3_min_tier_pkn(&asks, 596808, &item, &opts),
+            Some(100.0),
+            "IT NM seller at 100 PKN must see 100 PKN floor (not EN 20 PKN) so self-exclusion triggers"
         );
     }
 
