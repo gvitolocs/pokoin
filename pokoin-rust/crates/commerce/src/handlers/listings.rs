@@ -1568,6 +1568,164 @@ pub(crate) async fn update_listing_guarded(
     }
     Ok((listing, outcome))
 }
+
+/// Fast batch variant of [`update_listing_guarded`] for pricer runs (`run_plan`):
+/// runs the exact same transactional row lock, `GroupGuard`, sibling handover,
+/// and outbox enqueue, but skips the unused `live::enrich_sellers` Firestore
+/// round-trip and returns `Ok(Some(queued))` so the caller can `sync::kick`
+/// once for the whole batch (`Ok(None)` when `pricing_group_left`).
+pub(crate) fn kick_sync(state: &DomainState) {
+    sync::kick(state);
+}
+
+pub(crate) async fn update_listing_run_price(
+    state: &DomainState,
+    claims: &crate::Claims,
+    id: &str,
+    body: &Value,
+    guard: &super::pricer::GroupGuard,
+) -> Result<Option<bool>, Box<ApiError>> {
+    update_listing_run_price_inner(state, claims, id, body, guard)
+        .await
+        .map_err(Box::new)
+}
+
+#[allow(clippy::result_large_err)]
+async fn update_listing_run_price_inner(
+    state: &DomainState,
+    claims: &crate::Claims,
+    id: &str,
+    body: &Value,
+    guard: &super::pricer::GroupGuard,
+) -> Result<Option<bool>, ApiError> {
+    let uuid = uuid::Uuid::parse_str(id)
+        .map_err(|_| ApiError::not_found("Listing not found for this seller."))?;
+    let existing = sqlx::query_scalar::<_, Value>(
+        "select to_jsonb(v) from (select seller_uid, card_id, quantity_available, reserve_available, source, source_listing_id from public.marketplace_user_listings where id = $1 limit 1) v",
+    )
+    .bind(uuid)
+    .fetch_optional(state.read_db())
+    .await?
+    .ok_or_else(|| ApiError::not_found("Listing not found for this seller."))?;
+    if existing["seller_uid"] != claims.uid {
+        return Err(ApiError::not_found("Listing not found for this seller."));
+    }
+    let (sets, values) = update_values(id, &claims.uid, body, state.now_ms())?;
+    let status = live::field(body, "status", 20);
+    let inactive = status == "inactive"
+        || status == "sold_out"
+        || (body.get("quantityAvailable").is_some()
+            && live::number(&body["quantityAvailable"]) == 0.0);
+    let sql = format!(
+        "with written as (update public.marketplace_user_listings set {} where id = $1::uuid and seller_uid = ${} returning *) select to_jsonb(written) as listing from written",
+        sets.join(", "),
+        values.len()
+    );
+    let mut tx = state.write_db().begin().await?;
+    let before = sqlx::query_scalar::<_, Value>(
+        "select to_jsonb(v) from (select source_listing_id, price_pkn, quantity_available, status,            card_id, marketplace_game, condition, language, foil_state, reverse, first_edition, signed, altered, graded          from public.marketplace_user_listings where id = $1 and seller_uid = $2 for update) v",
+    )
+    .bind(uuid)
+    .bind(&claims.uid)
+    .fetch_optional(&mut *tx)
+    .await?
+    .unwrap_or_else(|| json!({}));
+    match super::pricer::apply_guard(
+        &mut tx,
+        &claims.uid,
+        uuid,
+        live::number(&before["price_pkn"]),
+        body,
+        guard,
+    )
+    .await
+    {
+        Ok(_) => {}
+        Err(error) if error.code.as_deref() == Some("pricing_group_left") => return Ok(None),
+        Err(error) => return Err(error),
+    }
+    let source = live::field(&before, "source_listing_id", 160);
+    let siblings: i64 =
+        if pokoin_external::cardtrader::sync_core::parse_ct_product_id(&source).is_empty() {
+            0
+        } else {
+            sqlx::query_scalar(sync::SIBLINGS_SQL)
+                .bind(&claims.uid)
+                .bind(&source)
+                .bind(uuid)
+                .fetch_one(&mut *tx)
+                .await?
+        };
+    let mut builder = sqlx::query(&sql);
+    for value in &values {
+        builder = bind_json(builder, value);
+    }
+    let row = builder
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| ApiError::not_found("Listing not found for this seller."))?;
+    let row: Value = row.try_get("listing")?;
+    let leave = sync::group_leave(&before, &row, siblings);
+    let leaving = leave.is_some();
+    if leaving {
+        sqlx::query(sync::LEAVE_GROUP_SQL)
+            .bind(uuid)
+            .bind(&source)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(sync::HAND_OVER_LINK_SQL)
+            .bind(uuid)
+            .bind(&source)
+            .bind(&claims.uid)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(sync::DROP_LEFT_LINK_SQL)
+            .bind(uuid)
+            .bind(&source)
+            .execute(&mut *tx)
+            .await?;
+    }
+    let destroy = inactive && !source.is_empty() && !leaving;
+    let edit = leave.or_else(|| sync::cardtrader_edit(&before, &row));
+    let queued = sync::enqueue(
+        &mut tx,
+        sync::event(
+            &row,
+            &json!({
+                "sellerUid": claims.uid,
+                "mutation": sync::mutation(&existing, body, &status),
+                "destroyCardtrader": destroy,
+                "sourceListingId": source,
+                "cardtraderEdit": edit,
+            }),
+            state.now_ms(),
+        ),
+    )
+    .await?;
+    tx.commit().await?;
+    let game = live::field(&row, "marketplace_game", 40);
+    let card_id = live::field(&row, "card_id", 80);
+    sync::invalidate(
+        state,
+        if game.is_empty() { "pokemon" } else { &game },
+        &card_id,
+        &claims.uid,
+    )
+    .await;
+    if !queued {
+        sync::refresh_price(state, &card_id).await?;
+    }
+    if !queued && destroy {
+        let _ = sync::destroy_product(
+            state,
+            &claims.uid,
+            &source,
+            live::number(&existing["quantity_available"]),
+        )
+        .await;
+    }
+    Ok(Some(queued))
+}
 pub async fn marketplace_listings_other(
     State(state): State<DomainState>,
     headers: HeaderMap,

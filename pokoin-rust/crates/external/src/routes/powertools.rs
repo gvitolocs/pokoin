@@ -357,6 +357,8 @@ pub async fn price_check(
             query_first(&uri, "allSellers").as_deref(),
         ),
         exclude_ct_sellers,
+        use_price_book: true,
+        ..Default::default()
     };
     let payload = crate::price_check::handle_for_with(
         &state.db,

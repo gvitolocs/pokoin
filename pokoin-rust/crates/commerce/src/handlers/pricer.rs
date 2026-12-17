@@ -10,7 +10,9 @@
 //! dry run and Apply), the daily job (`job pricing-groups-daily`) and a batch
 //! that arrives with a group or strategy (Card Rails `list`, the Scan desk).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
+use futures_util::stream::{self, StreamExt};
 
 use axum::body::Bytes;
 use axum::extract::State;
@@ -27,8 +29,12 @@ use pokoin_external::{facet_store, price_check, pricing_store};
 use crate::error::ApiError;
 use crate::state::DomainState;
 
-/// The price check reads at most this many items a call.
-const CHUNK: usize = 100;
+/// Chunk size when the live DB path runs (the PKP3 fast-path processes a whole game in one call).
+const CHUNK: usize = 400;
+/// Bounded DB concurrency for chunked comp reads.
+const COMP_CONCURRENCY: usize = 4;
+/// Bounded DB concurrency for independent listing price writes on Apply.
+const APPLY_CONCURRENCY: usize = 12;
 /// One apply prices at most this many listings.
 pub const MAX_APPLY: usize = 5_000;
 
@@ -129,49 +135,155 @@ pub async fn comps_for(
     rows: &[Value],
     zero_only: bool,
 ) -> Result<HashMap<String, Value>, Box<ApiError>> {
+    comps_for_opts(
+        state,
+        uid,
+        rows,
+        price_check::ReadOpts {
+            zero_only,
+            all_sellers: false,
+            exclude_ct_sellers: Vec::new(),
+            use_price_book: true,
+            sources: price_check::ReadSources::ALL,
+        },
+    )
+    .await
+}
+
+/// Strategy-scoped comp reader: only fetches the external source(s) `strategy`
+/// actually needs (skipping Firestore sold feeds, Cardmarket, TCGplayer, etc.
+/// for CardTrader offer strategies) and uses the in-memory PKP3 price book
+/// fast-path with seller self-exclusion.
+pub async fn comps_for_strategy(
+    state: &DomainState,
+    uid: &str,
+    rows: &[Value],
+    strategy: &Value,
+) -> Result<HashMap<String, Value>, Box<ApiError>> {
+    let (source, basis) = pricing::source_and_basis(strategy);
+    let sources = price_check::ReadSources::for_strategy(source, basis);
+    let zero_only = pricing::zero_only(strategy);
+    comps_for_opts(
+        state,
+        uid,
+        rows,
+        price_check::ReadOpts {
+            zero_only,
+            all_sellers: false,
+            exclude_ct_sellers: Vec::new(),
+            use_price_book: true,
+            sources,
+        },
+    )
+    .await
+}
+
+async fn comps_for_opts(
+    state: &DomainState,
+    uid: &str,
+    rows: &[Value],
+    base_opts: price_check::ReadOpts,
+) -> Result<HashMap<String, Value>, Box<ApiError>> {
     let pools = external_pools(state);
-    let (channel, exclude_ct_sellers) = seller_ct_profile(state, uid).await;
-    let sales = pokoin_sales(state).await;
-    let mut by_game: HashMap<String, Vec<(&Value, price_check::PriceItem)>> = HashMap::new();
+    let need_ct = base_opts.sources.ct_offers || base_opts.sources.ct_sold;
+    let (ct_profile, sales) = tokio::join!(
+        async {
+            if need_ct {
+                seller_ct_profile(state, uid).await
+            } else {
+                (None, Vec::new())
+            }
+        },
+        async {
+            if base_opts.sources.pokoin_sold {
+                pokoin_sales(state).await
+            } else {
+                SoldFeed::Unavailable
+            }
+        }
+    );
+    let (channel, exclude_ct_sellers) = ct_profile;
+
+    // Group rows by game and deduplicate PriceItems by `price_check_key` so
+    // multiple copies of the same card/condition/language/finish are only
+    // priced once.
+    let mut by_game: HashMap<String, Vec<(&Value, price_check::PriceItem, String)>> =
+        HashMap::new();
     for row in rows {
         let item = facet_store::item_from_listing(row);
         if item.card_id.is_empty() || !item.card_id.chars().all(|c| c.is_ascii_digit()) {
             continue;
         }
         let game = row["marketplace_game"].as_str().unwrap_or("pokemon").to_string();
-        by_game.entry(game).or_default().push((row, item));
+        let key = price_check::price_check_key(&item);
+        by_game.entry(game).or_default().push((row, item, key));
     }
-    let mut out = HashMap::new();
+
+    let one_shot_fast = base_opts.use_price_book
+        && base_opts.sources.ct_offers
+        && !base_opts.sources.cardmarket
+        && !base_opts.sources.ct_listed
+        && !base_opts.sources.ct_sold;
+
+    let mut out = HashMap::with_capacity(rows.len());
     for (game, entries) in by_game {
-        for chunk in entries.chunks(CHUNK) {
-            let items: Vec<price_check::PriceItem> = chunk.iter().map(|(_, item)| item.clone()).collect();
-            let mut prices = price_check::read_prices_with(
-                &pools,
-                &game,
-                &items,
-                uid,
-                sales.as_slice(),
-                price_check::ReadOpts {
-                    zero_only,
-                    all_sellers: false,
-                    exclude_ct_sellers: exclude_ct_sellers.clone(),
-                },
-            )
-            .await
-            .map_err(|error| from_external(*error))?;
+        let mut seen: HashSet<&str> = HashSet::with_capacity(entries.len());
+        let mut unique_items: Vec<price_check::PriceItem> = Vec::with_capacity(entries.len());
+        for (_, item, key) in &entries {
+            if seen.insert(key.as_str()) {
+                unique_items.push(item.clone());
+            }
+        }
+        let chunk_size = if one_shot_fast {
+            unique_items.len().max(1)
+        } else {
+            CHUNK
+        };
+        let chunks: Vec<Vec<price_check::PriceItem>> = unique_items
+            .chunks(chunk_size)
+            .map(|c| c.to_vec())
+            .collect();
+        let sales_slice = sales.as_slice();
+        let mut game_prices: serde_json::Map<String, Value> =
+            serde_json::Map::with_capacity(unique_items.len() * 2);
+
+        let mut results = stream::iter(chunks.into_iter().map(|items| {
+            let pools_ref = &pools;
+            let game_ref = &game;
+            let excl = exclude_ct_sellers.clone();
+            let opts = price_check::ReadOpts {
+                exclude_ct_sellers: excl,
+                ..base_opts.clone()
+            };
+            async move {
+                price_check::read_prices_with(pools_ref, game_ref, &items, uid, sales_slice, opts)
+                    .await
+                    .map_err(|error| Box::new(from_external(*error)))
+            }
+        }))
+        .buffer_unordered(COMP_CONCURRENCY);
+
+        while let Some(res) = results.next().await {
+            let mut prices = res?;
             if let (Some(channel), Some(map)) = (channel, prices.as_object_mut()) {
                 for comp in map.values_mut() {
                     price_check::renet(comp, channel);
                 }
             }
-            for (row, item) in chunk {
-                let comp = prices
-                    .get(price_check::price_check_key(item))
-                    .or_else(|| prices.get(&item.card_id))
-                    .filter(|comp| comp.is_object());
-                if let (Some(comp), Some(id)) = (comp, row["id"].as_str()) {
-                    out.insert(id.to_string(), comp.clone());
+            if let Some(map) = prices.as_object() {
+                for (k, v) in map {
+                    game_prices.insert(k.clone(), v.clone());
                 }
+            }
+        }
+
+        for (row, item, key) in entries {
+            let comp = game_prices
+                .get(&key)
+                .or_else(|| game_prices.get(&item.card_id))
+                .filter(|comp| comp.is_object());
+            if let (Some(comp), Some(id)) = (comp, row["id"].as_str()) {
+                out.insert(id.to_string(), comp.clone());
             }
         }
     }
@@ -186,7 +298,7 @@ pub async fn comps_for(
 /// listing is still in it (a manual price that took it out meanwhile wins:
 /// PO2 ManualPriceKept); such a listing is counted in `left`.
 pub async fn run_plan(state: &DomainState, uid: &str, rows: &[Value], strategy: &Value, apply: bool, group: Option<&str>) -> Result<Value, ApiError> {
-    let comps = comps_for(state, uid, rows, pricing::zero_only(strategy))
+    let comps = comps_for_strategy(state, uid, rows, strategy)
         .await
         .map_err(|error| *error)?;
     let mut plan = Vec::new();
@@ -218,15 +330,80 @@ pub async fn run_plan(state: &DomainState, uid: &str, rows: &[Value], strategy: 
     let mut applied = 0;
     let mut left = 0;
     let mut failed = Vec::new();
-    if apply {
+    if apply && !plan.is_empty() {
+        // Group plan entries by CardTrader `source_listing_id` so siblings sharing
+        // one CardTrader product stay strictly serialized for link handover, while
+        // independent listings execute concurrently across the DB pool.
+        let source_by_id: HashMap<&str, &str> = rows
+            .iter()
+            .filter_map(|row| {
+                let id = row["id"].as_str()?;
+                let src = row["source_listing_id"].as_str().unwrap_or("").trim();
+                Some((id, src))
+            })
+            .collect();
+        let mut buckets: Vec<Vec<(String, Value)>> = Vec::with_capacity(plan.len());
+        let mut shared_bucket: HashMap<&str, usize> = HashMap::new();
         for entry in &plan {
-            let id = entry["listingId"].as_str().unwrap_or("");
+            let id = entry["listingId"].as_str().unwrap_or("").to_string();
             let update = pricing::plan_update(entry["target"].as_f64().unwrap_or(0.0), entry["activate"] == true);
-            match write_run_price(state, uid, group, id, &update).await {
-                Ok(true) => applied += 1,
-                Ok(false) => left += 1,
-                Err(error) => failed.push(json!({ "listingId": id, "error": error.message })),
+            let src = source_by_id.get(id.as_str()).copied().unwrap_or("");
+            if src.is_empty() {
+                buckets.push(vec![(id, update)]);
+            } else if let Some(&idx) = shared_bucket.get(src) {
+                buckets[idx].push((id, update));
+            } else {
+                let idx = buckets.len();
+                shared_bucket.insert(src, idx);
+                buckets.push(vec![(id, update)]);
             }
+        }
+        let claims = crate::Claims {
+            uid: uid.to_string(),
+            ..Default::default()
+        };
+        let guard = group.map_or(GroupGuard::None, |g| GroupGuard::Run(g.to_string()));
+        let mut any_queued = false;
+        let mut results = stream::iter(buckets.into_iter().map(|bucket| {
+            let claims_ref = &claims;
+            let guard_ref = &guard;
+            async move {
+                let mut b_applied = 0usize;
+                let mut b_left = 0usize;
+                let mut b_queued = false;
+                let mut b_failed: Vec<Value> = Vec::new();
+                for (id, update) in bucket {
+                    match super::listings::update_listing_run_price(
+                        state, claims_ref, &id, &update, guard_ref,
+                    )
+                    .await
+                    {
+                        Ok(Some(queued)) => {
+                            b_applied += 1;
+                            if queued {
+                                b_queued = true;
+                            }
+                        }
+                        Ok(None) => b_left += 1,
+                        Err(error) => {
+                            b_failed.push(json!({ "listingId": id, "error": error.message }))
+                        }
+                    }
+                }
+                (b_applied, b_left, b_queued, b_failed)
+            }
+        }))
+        .buffer_unordered(APPLY_CONCURRENCY);
+        while let Some((b_applied, b_left, b_queued, b_failed)) = results.next().await {
+            applied += b_applied;
+            left += b_left;
+            if b_queued {
+                any_queued = true;
+            }
+            failed.extend(b_failed);
+        }
+        if any_queued {
+            super::listings::kick_sync(state);
         }
     }
     let activated = plan.iter().filter(|entry| entry["activate"] == true).count();

@@ -320,6 +320,7 @@ fn origin() -> String {
 struct Slot {
     asks: Option<Arc<CtAsks>>,
     at: Instant,
+    refreshing: bool,
 }
 
 type Slots = HashMap<String, Arc<Mutex<Option<Slot>>>>;
@@ -363,8 +364,9 @@ pub async fn download(game: &str) -> Result<CtAsks, String> {
 }
 
 /// One game's CardTrader asks: cached for an hour, one download at a time per
-/// game. `None` when the file cannot be read (the comp is then empty, never
-/// an error for the whole price check).
+/// game, with stale-while-revalidate so once warm in RAM a caller never blocks
+/// on a background refresh. `None` when the file cannot be read (the comp is
+/// then empty, never an error for the whole price check).
 pub async fn ct_asks(game: &str) -> Option<Arc<CtAsks>> {
     let slot = slots()
         .lock()
@@ -373,13 +375,43 @@ pub async fn ct_asks(game: &str) -> Option<Arc<CtAsks>> {
         .or_insert_with(|| Arc::new(Mutex::new(None)))
         .clone();
     let mut guard = slot.lock().await;
-    if let Some(cached) = guard.as_ref() {
+    if let Some(cached) = guard.as_mut() {
         let fresh = match cached.asks {
             Some(_) => cached.at.elapsed() < MAX_AGE,
             None => cached.at.elapsed() < RETRY_AFTER,
         };
         if fresh {
             return cached.asks.clone();
+        }
+        // Stale-while-revalidate: serve the warm in-memory book immediately
+        // while one background task refreshes it.
+        if let Some(stale) = cached.asks.clone() {
+            if !cached.refreshing {
+                cached.refreshing = true;
+                let slot_bg = slot.clone();
+                let game_bg = game.to_string();
+                tokio::spawn(async move {
+                    let next = download(&game_bg).await;
+                    let mut bg_guard = slot_bg.lock().await;
+                    match next {
+                        Ok(asks) => {
+                            *bg_guard = Some(Slot {
+                                asks: Some(Arc::new(asks)),
+                                at: Instant::now(),
+                                refreshing: false,
+                            });
+                        }
+                        Err(error) => {
+                            tracing::warn!(game = %game_bg, %error, "price file background refresh failed");
+                            if let Some(existing) = bg_guard.as_mut() {
+                                existing.at = Instant::now() - MAX_AGE + RETRY_AFTER;
+                                existing.refreshing = false;
+                            }
+                        }
+                    }
+                });
+            }
+            return Some(stale);
         }
     }
     let asks = match download(game).await {
@@ -393,6 +425,7 @@ pub async fn ct_asks(game: &str) -> Option<Arc<CtAsks>> {
     *guard = Some(Slot {
         asks: asks.clone(),
         at: Instant::now(),
+        refreshing: false,
     });
     asks
 }

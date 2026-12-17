@@ -18,6 +18,7 @@ import {
 import { appliedLine, applyLabel, pkn, planCounts, strategyTile } from './pricer-ui.js';
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const PREVIEW_ROW_LIMIT = 150;
 const cardsLabel = (count) => `${count} ${count === 1 ? 'card' : 'cards'}`;
 const setLine = (entry) => [entry.setName, entry.collectorNumber ? `#${entry.collectorNumber}` : ''].filter(Boolean).join(' · ');
 
@@ -112,6 +113,7 @@ export default function PricerPopup(props) {
   const rows = () => props.mode === 'rows';
   const [step, setStep] = createSignal(null);
   const [plan, setPlan] = createSignal(null);
+  const [showAllPlan, setShowAllPlan] = createSignal(false);
   const [result, setResult] = createSignal(null);
   const [busy, setBusy] = createSignal('');
   const [error, setError] = createSignal('');
@@ -202,6 +204,7 @@ export default function PricerPopup(props) {
   function back() {
     setStep(null);
     setPlan(null);
+    setShowAllPlan(false);
     setResult(null);
     setError('');
     queueMicrotask(focusFirst);
@@ -216,6 +219,7 @@ export default function PricerPopup(props) {
     }
     setStep(choice);
     setPlan(null);
+    setShowAllPlan(false);
     setResult(null);
     setBusy('plan');
     try {
@@ -444,7 +448,7 @@ export default function PricerPopup(props) {
                               <tr><th>Card</th><th class="num">Now → new</th><th class="num">Market</th></tr>
                             </thead>
                             <tbody>
-                              <For each={answer().plan}>
+                              <For each={showAllPlan() ? answer().plan : answer().plan.slice(0, PREVIEW_ROW_LIMIT)}>
                                 {(entry) => (
                                   <tr>
                                     <td><strong>{entry.cardName || 'Listing'}</strong><small>{setLine(entry)}</small></td>
@@ -461,6 +465,13 @@ export default function PricerPopup(props) {
                               </For>
                             </tbody>
                           </table>
+                          <Show when={!showAllPlan() && answer().plan.length > PREVIEW_ROW_LIMIT}>
+                            <div class="pricer-plan-more">
+                              <button type="button" class="btn ghost" onClick={() => setShowAllPlan(true)}>
+                                Show all {answer().plan.length} changes (showing first {PREVIEW_ROW_LIMIT})
+                              </button>
+                            </div>
+                          </Show>
                         </div>
                       </Show>
                     </>
