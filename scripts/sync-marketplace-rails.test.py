@@ -990,5 +990,24 @@ class DatabaseGuardTests(unittest.TestCase):
         self.assertIn("reached the database", str(ctx.exception))
 
 
+
+class HeroRowsValidationTests(unittest.TestCase):
+    def test_rejects_stale_api_rows_without_expansion_id_or_non_western(self):
+        stale = [
+            {"expansionId": None, "slug": "10th-movie-commemoration-set", "name": "10th Movie Commemoration Set", "nationality": "japanese"},
+            {"expansionId": None, "slug": "151", "name": "151", "nationality": "western"},
+        ]
+        self.assertEqual(rails.filter_valid_hero_rows(stale), [])
+
+    def test_accepts_western_rows_with_positive_expansion_id(self):
+        live = [
+            {"expansionId": 4799, "slug": "delta-reign", "name": "Delta Reign", "nationality": "western"},
+            {"expansionId": 4943, "slug": "smf", "name": "Ultra Sun Box", "nationality": "japanese"},
+            {"expansionId": 4679, "slug": "30th-celebration", "name": "30th Celebration", "nationality": "western"},
+        ]
+        got = rails.filter_valid_hero_rows(live)
+        self.assertEqual([r["slug"] for r in got], ["delta-reign", "30th-celebration"])
+
+
 if __name__ == "__main__":
     unittest.main()
