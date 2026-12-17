@@ -347,7 +347,7 @@ export default function Chrome(props) {
                 </button>
               )}
             >
-              <AppLink class={showAvatar() ? 'topbar-avatar' : undefined} to="/profile" title="Profile" aria-label="Profile">
+              <AppLink class={showAvatar() ? 'topbar-avatar' : undefined} to="/mypokoin" title="MyPokoin" aria-label="MyPokoin">
                 <Show when={showAvatar()} fallback={<Svg d={ICO.profile} />}>
                   <Avatar
                     src={profile()?.photoUrl}
