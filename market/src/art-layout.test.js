@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { ART_CUT_BLEED_THUMB, POKEMON_ART_CUT, artCutFor } from './art-cut.js';
 import { isFeatureAlbumArt, resolveArtLayout } from './art-layout.js';
 import { groupArtworkRows } from './search-filters.js';
 
@@ -93,4 +94,28 @@ test('WCD reprints with false pixel-bleed stay window and group into their artwo
     }),
     'bleed',
   );
+});
+
+test('artist-thumb surface centers full-art covers below HP bar while keeping framed cards in window', () => {
+  const megumiPikachuEx = {
+    name: 'Pikachu EX',
+    set: 'Expansion Pack 20th Anniversary',
+    number: 'Secret Rare | 094/087',
+    artLayout: 'window',
+  };
+  const fiveBanTagTeam = {
+    name: 'Pikachu & Zekrom GX',
+    set: 'Tag Team GX: Tag All Stars',
+    number: 'Ultra Rare | 221/173',
+    artLayout: 'bleed',
+  };
+  const naokiFramed = {
+    name: 'Pikachu',
+    set: 'SM-P: Sun & Moon Promos',
+    number: '249/SM-P',
+    artLayout: 'window',
+  };
+  assert.deepEqual(artCutFor(megumiPikachuEx, 'artist-thumb'), ART_CUT_BLEED_THUMB);
+  assert.deepEqual(artCutFor(fiveBanTagTeam, 'artist-thumb'), ART_CUT_BLEED_THUMB);
+  assert.deepEqual(artCutFor(naokiFramed, 'artist-thumb'), POKEMON_ART_CUT);
 });

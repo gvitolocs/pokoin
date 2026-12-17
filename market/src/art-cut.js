@@ -91,6 +91,18 @@ export const ART_CUT_BLEED = {
   cardRatio: ART_CUT_CARD_RATIO,
 };
 
+/** Full-art / bleed painting framed inside a single-row 88:63 artist index tile:
+ * clears the top HP/name bar (0..15.7%) and centers the artwork subject
+ * (15.7%..61.3%, cy=38.5%) at an exact 88:63 aspect so faces aren't cut off
+ * under the artist label. */
+export const ART_CUT_BLEED_THUMB = {
+  left: 0.055,
+  top: 0.157,
+  width: 0.89,
+  height: 0.456,
+  cardRatio: ART_CUT_CARD_RATIO,
+};
+
 /** Amazing Rare half-art: illustration box above the attack sheet, not HP. */
 export const ART_CUT_HALFART = {
   left: 0.07,
@@ -150,6 +162,9 @@ export function artCutFor(card, surface) {
   }
   if (surface === 'album' && layout === 'bleed') {
     return albumBleedCut();
+  }
+  if (surface === 'artist-thumb' && layout === 'bleed') {
+    return ART_CUT_BLEED_THUMB;
   }
   return ART_CUT_LAYOUTS[artCutLayoutName(card)] || POKEMON_ART_CUT;
 }
