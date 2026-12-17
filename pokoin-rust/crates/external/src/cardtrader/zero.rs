@@ -502,6 +502,7 @@ pub fn linked_listing_ids(list: &Value, allocations: &HashMap<String, Vec<Alloca
 struct ListingIndex<'a> {
     by_id: HashMap<String, &'a Value>,
     members: HashMap<String, Vec<&'a Value>>,
+    by_card_id: HashMap<String, Vec<&'a Value>>,
 }
 
 fn listed_ms(row: &Value) -> Option<i64> {
@@ -517,6 +518,7 @@ impl<'a> ListingIndex<'a> {
     fn new(rows: &'a [Value]) -> Self {
         let mut by_id = HashMap::new();
         let mut members: HashMap<String, Vec<&'a Value>> = HashMap::new();
+        let mut by_card_id: HashMap<String, Vec<&'a Value>> = HashMap::new();
         for row in rows {
             let id = text(row.get("id"), 80);
             if !id.is_empty() {
@@ -526,26 +528,53 @@ impl<'a> ListingIndex<'a> {
             if !product.is_empty() {
                 members.entry(product).or_default().push(row);
             }
+            let card_id = text(row.get("card_id"), 80);
+            if !card_id.is_empty() {
+                by_card_id.entry(card_id).or_default().push(row);
+            }
         }
         for group in members.values_mut() {
             group.sort_by(oldest_first);
         }
-        Self { by_id, members }
+        for group in by_card_id.values_mut() {
+            group.sort_by(oldest_first);
+        }
+        Self {
+            by_id,
+            members,
+            by_card_id,
+        }
     }
 }
 
 /// One compared facet of a copy: trimmed, upper case, blank folded to empty.
+/// Normalizes condition synonyms (`LP` -> `SP`, `HP` -> `PL`) and plain finish
+/// markers (`STANDARD` / `NORMAL` / `NON_FOIL` / `NONE` -> `""`) so CardTrader
+/// imports and native Pokoin listings of the exact same card grade match cleanly.
 fn identity_facet(value: &Value, key: &str) -> String {
-    text(value.get(key), 40).trim().to_uppercase()
+    let raw = text(value.get(key), 40).trim().to_uppercase();
+    match key {
+        "condition" => match raw.as_str() {
+            "LP" | "SLIGHTLY PLAYED" => "SP".to_string(),
+            "HP" | "PLAYED" | "HEAVILY PLAYED" => "PL".to_string(),
+            _ => raw,
+        },
+        "foil_state" | "variant_state" => match raw.as_str() {
+            "STANDARD" | "NORMAL" | "NON_FOIL" | "NON-FOIL" | "NONE" => String::new(),
+            _ => raw,
+        },
+        _ => raw,
+    }
 }
 
 /// What makes two of the seller's rows the same copy for a Zero picking line:
 /// the card plus its finish and condition facets, compared exactly as the pick
 /// handler does (`pokoin-commerce` `zero_picks::identity`, which calls this).
 ///
-/// Condition and language ignore case and blanks; the flags read a JSON `true`.
-/// A row that carries no value for a facet has the empty one, so a list built
-/// from rows without the columns still matches itself.
+/// Condition and language ignore case and blanks (folding `LP`/`SP`, `HP`/`PL`,
+/// and plain `standard`/empty finish); the flags read a JSON `true`. A row that
+/// carries no value for a facet has the empty one, so a list built from rows
+/// without the columns still matches itself.
 pub fn listing_identity(row: &Value) -> [String; 9] {
     let facet = |key: &str| identity_facet(row, key);
     let flag = |key: &str| {
@@ -705,26 +734,91 @@ fn line_members<'i, 'a>(line: &Value, index: &'i ListingIndex<'a>) -> Option<&'i
     index.members.get(&product)
 }
 
-/// One CardTrader item → its picking lines (one per box it is taken from).
-/// Identical copies a line could also be picked from: the other members of
-/// its CardTrader product (members fallback, or a grouped product), the
-/// listing the item names first, then oldest; the line's own listing excluded;
-/// only rows still holding copies (`quantity_available > 0`, active or paused)
-/// and only copies of the line's own identity ([`listing_identity`]).
+/// All pool rows that could hold an alternate copy for `line`: same-product
+/// members first, plus any other located listings of the same `card_id`
+/// (e.g. separate CardTrader products at a different price or native Pokoin
+/// boxes). Deduped by listing id, preserving order.
+fn line_candidate_pool<'a>(
+    line: &Value,
+    index: &'a ListingIndex<'a>,
+) -> (Vec<&'a Value>, HashSet<String>) {
+    let own = text(line.get("listingId"), 80);
+    let mut member_ids = HashSet::new();
+    let mut seen = HashSet::new();
+    let mut pool = Vec::new();
+    if let Some(members) = line_members(line, index) {
+        for &row in members {
+            let id = text(row.get("id"), 80);
+            if !id.is_empty() && seen.insert(id.clone()) {
+                member_ids.insert(id);
+                pool.push(row);
+            }
+        }
+    }
+    let own_row = index.by_id.get(&own).copied();
+    let own_has_facets = own_row.is_some_and(|r| {
+        !identity_facet(r, "condition").is_empty() && !identity_facet(r, "language").is_empty()
+    });
+    let card_id = own_row
+        .map(|row| text(row.get("card_id"), 80))
+        .filter(|id| !id.is_empty())
+        .unwrap_or_else(|| text(line.get("cardId"), 80));
+    let line_is_foil = line.get("foil") == Some(&Value::Bool(true))
+        || line.get("reverse") == Some(&Value::Bool(true));
+    if !card_id.is_empty() && own_has_facets {
+        if let Some(by_card) = index.by_card_id.get(&card_id) {
+            for &row in by_card {
+                let id = text(row.get("id"), 80);
+                if id.is_empty() || seen.contains(&id) {
+                    continue;
+                }
+                // Cross-product candidates must name a real box/location and carry
+                // explicit condition/language facets; never cross foil/non-foil.
+                if text(row.get("location"), 120).is_empty()
+                    || identity_facet(row, "condition").is_empty()
+                    || identity_facet(row, "language").is_empty()
+                {
+                    continue;
+                }
+                let row_is_foil = row.get("reverse") == Some(&Value::Bool(true))
+                    || !identity_facet(row, "foil_state").is_empty();
+                if line_is_foil != row_is_foil {
+                    continue;
+                }
+                seen.insert(id);
+                pool.push(row);
+            }
+        }
+    }
+    (pool, member_ids)
+}
+
+/// Identical copies a line could also be picked from: other members of its
+/// CardTrader product plus any other located identical listings of the same
+/// `card_id` (separate CT products or native Pokoin boxes). Ordered: named
+/// listing first, then same-product members, then other located boxes oldest
+/// first; the line's own listing excluded; only rows still holding copies
+/// (`quantity_available > 0`, active or paused) of the line's own identity.
 fn line_candidates(line: &Value, index: &ListingIndex) -> Vec<Value> {
     let own = text(line.get("listingId"), 80);
     let named = text(line.get("namedListingId"), 80);
-    let Some(members) = line_members(line, index) else {
+    let (pool, member_ids) = line_candidate_pool(line, index);
+    if pool.is_empty() {
         return Vec::new();
-    };
-    let mut rows: Vec<&Value> = same_identity(members, index.by_id.get(&own).copied(), line)
+    }
+    let mut rows: Vec<&Value> = same_identity(&pool, index.by_id.get(&own).copied(), line)
         .into_iter()
         .filter(|row| text(row.get("id"), 80) != own)
         .filter(|row| i64_field(row, &["quantity_available"]).unwrap_or(0) > 0)
         .filter(|row| matches!(text(row.get("status"), 20).as_str(), "active" | "paused"))
         .collect();
-    // Stable: members are oldest first already.
-    rows.sort_by_key(|row| named.is_empty() || text(row.get("id"), 80) != named);
+    // Stable: named first, then same-product members, then other boxes oldest-first.
+    rows.sort_by_key(|row| {
+        let id = text(row.get("id"), 80);
+        let not_named = named.is_empty() || id != named;
+        let not_member = !member_ids.contains(&id);
+        (not_named, not_member)
+    });
     rows.into_iter()
         .map(|row| {
             json!({
@@ -2279,7 +2373,8 @@ pub fn annotate_claims(list: &mut Value, rows: Option<&[Value]>, pg: &PgPicks) {
                 .iter()
                 .map(|c| text(c.get("listingId"), 80))
                 .collect();
-            for row in line_members(line, &index).into_iter().flatten() {
+            let (pool, _) = line_candidate_pool(line, &index);
+            for row in same_identity(&pool, index.by_id.get(&own).copied(), line) {
                 let id = text(row.get("id"), 80);
                 if id == own
                     || offered.contains(&id)
@@ -2633,6 +2728,20 @@ const LISTINGS_SQL: &str = "select id::text as id, card_id, source_listing_id, l
        to_char(created_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') as created_at \
      from public.marketplace_user_listings \
      where seller_uid = $1 and (source_listing_id = any($2::text[]) or id::text = any($3::text[]))";
+
+/// Other located active/paused copies of the same cards across separate
+/// CardTrader products or native Pokoin listings, so sellers who keep each box
+/// as its own listing can still choose another box to pick from.
+const CARD_CANDIDATES_SQL: &str = "select id::text as id, card_id, source_listing_id, location, collector_number, card_image_url, \
+       marketplace_game, status, quantity_available, card_name, condition, language, reverse, first_edition, signed, \
+       graded, foil_state, variant_state, \
+       to_char(created_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') as created_at \
+     from public.marketplace_user_listings \
+     where seller_uid = $1 \
+       and card_id = any($2::text[]) \
+       and quantity_available > 0 \
+       and status in ('active', 'paused') \
+       and nullif(btrim(location), '') is not null";
 
 // ------------------------------------------------------------ speed
 
@@ -3108,13 +3217,47 @@ pub async fn zero_list(
         if source_ids.is_empty() && listing_ids.is_empty() {
             Some(Vec::new())
         } else {
-            db.query(
-                "pokemon",
-                LISTINGS_SQL,
-                &[json!(uid), json!(source_ids), json!(listing_ids)],
-            )
-            .await
-            .ok()
+            let mut base = db
+                .query(
+                    "pokemon",
+                    LISTINGS_SQL,
+                    &[json!(uid), json!(source_ids), json!(listing_ids)],
+                )
+                .await
+                .ok()?;
+            let mut seen_ids: HashSet<String> = base
+                .iter()
+                .map(|r| text(r.get("id"), 80))
+                .filter(|id| !id.is_empty())
+                .collect();
+            let card_ids: Vec<String> = {
+                let mut set = HashSet::new();
+                for r in &base {
+                    let cid = text(r.get("card_id"), 80);
+                    if !cid.is_empty() {
+                        set.insert(cid);
+                    }
+                }
+                set.into_iter().collect()
+            };
+            if !card_ids.is_empty() {
+                if let Ok(extra) = db
+                    .query(
+                        "pokemon",
+                        CARD_CANDIDATES_SQL,
+                        &[json!(uid), json!(card_ids)],
+                    )
+                    .await
+                {
+                    for row in extra {
+                        let id = text(row.get("id"), 80);
+                        if !id.is_empty() && seen_ids.insert(id) {
+                            base.push(row);
+                        }
+                    }
+                }
+            }
+            Some(base)
         }
     })
     .await;
@@ -5356,10 +5499,15 @@ mod tests {
         assert_eq!(listing_ids(&out), vec![N1, N2, N1]);
         assert_eq!(out[0]["ownTaken"], false, "its own pick");
         assert_eq!(
-            out[2]["ownTaken"], true,
-            "13 shares N1 with 11, whose finalize has the one copy"
+            out[2]["ownTaken"], false,
+            "13 shares multi-copy box N1 with 11: both lines may finalize their own sold copies"
+        );
+        assert_eq!(
+            out[2]["homeLocation"], "box1·1",
+            "13 still knows its cleared box"
         );
         assert_eq!(out[1]["ownTaken"], false, "N2's copy is still 12's");
+        // Line 12 (default N2) cannot SWAP into sold-out N1: N1 is taken for swaps.
         let n1 = candidate(&out[1], N1);
         assert_eq!(
             (n1["taken"].clone(), n1["location"].clone()),
@@ -5419,12 +5567,13 @@ mod tests {
     }
 
     #[test]
-    fn multi_copy_finalize_holds_its_quantity_on_the_list() {
+    fn multi_copy_finalize_does_not_double_subtract_unsold_stock_on_the_list() {
         let rows = vec![
             stocked(N1, 3, "active", "box1·1", "2026-09-01T00:00:00.000Z"),
             stocked(N2, 0, "sold_out", "box2·1", "2026-09-02T00:00:00.000Z"),
         ];
-        // 11 (q 3) finalized all of N1's copies; 12 (default N2) could only swap from N1.
+        // 11 (q 3) finalized its sold copies on N1; N1 STILL has 3 unsold copies
+        // in `quantity_available`, so 12 (default N2) can still swap from N1.
         let picks = [live_pick(
             "11",
             &format!("11@{N1}"),
@@ -5442,17 +5591,62 @@ mod tests {
             &HashMap::new(),
         );
         assert_eq!(listing_ids(&out), vec![N1, N2]);
-        assert_eq!(candidate(&out[1], N1)["taken"], true);
-        // Undone: no live pick, N1 is free again.
-        let out = annotated(
-            vec![item("11", "101", 3, 10), item("12", "101", 1, 10)],
-            &rows,
-            &rows,
-            &[],
-            &HashMap::new(),
-        );
         assert_eq!(candidate(&out[1], N1)["taken"], false);
         assert_eq!(out[1]["ownTaken"], false);
+    }
+
+    #[test]
+    fn cross_product_located_identical_boxes_are_offered_as_candidates() {
+        // Seller keeps each box as a separate CardTrader product (0 consolidations).
+        // Line 11 sold out ct:101 (LP IT standard); identical located copy in ct:202
+        // (SP IT, empty foil_state) MUST appear in candidates, while blank-location
+        // mirror ct:303 and different-condition ct:404 must not.
+        let mut sold = stocked(
+            N1,
+            0,
+            "sold_out",
+            "FUOCO 001·20",
+            "2026-09-01T00:00:00.000Z",
+        );
+        sold["card_id"] = json!("220494");
+        sold["condition"] = json!("LP");
+        sold["language"] = json!("IT");
+        sold["foil_state"] = json!("standard");
+
+        let mut other_box = stocked(N2, 2, "active", "FUOCO 007·04", "2026-09-02T00:00:00.000Z");
+        other_box["source_listing_id"] = json!("ct:202");
+        other_box["card_id"] = json!("220494");
+        other_box["condition"] = json!("SP");
+        other_box["language"] = json!("IT");
+        other_box["foil_state"] = json!("");
+
+        let mut blank_mirror = stocked(N3, 6, "active", "", "2026-09-03T00:00:00.000Z");
+        blank_mirror["source_listing_id"] = json!("");
+        blank_mirror["card_id"] = json!("220494");
+        blank_mirror["condition"] = json!("SP");
+        blank_mirror["language"] = json!("IT");
+
+        let mut other_cond = stocked(
+            "44444444-4444-4444-4444-444444444444",
+            1,
+            "active",
+            "FUOCO 002·10",
+            "2026-09-04T00:00:00.000Z",
+        );
+        other_cond["source_listing_id"] = json!("ct:404");
+        other_cond["card_id"] = json!("220494");
+        other_cond["condition"] = json!("PO");
+        other_cond["language"] = json!("IT");
+
+        let rows = vec![sold, other_box, blank_mirror, other_cond];
+        let mut list = build_zero_list(&[zero_order("1", "paid", vec![item("11", "101", 1, 10)])]);
+        split_lines(&mut list, &rows, &HashMap::new(), &HashMap::new());
+        let line = &list["weekly"][0]["items"][0];
+        let cands = line["candidates"].as_array().unwrap();
+        assert_eq!(cands.len(), 1, "{cands:?}");
+        assert_eq!(cands[0]["listingId"], N2);
+        assert_eq!(cands[0]["location"], "FUOCO 007·04");
+        assert_eq!(cands[0]["quantityAvailable"], 2);
     }
 
     #[test]

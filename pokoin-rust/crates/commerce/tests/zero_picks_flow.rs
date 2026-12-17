@@ -463,25 +463,30 @@ async fn one_copy_is_claimed_by_one_line_of_the_order() {
     assert_eq!(status, StatusCode::OK, "{finalized}");
     assert_eq!(finalized["pick"]["kind"], "finalize");
 
-    // --- the first finalize of a sold-out box blocks every other line until undone.
+    // --- multi-copy sold-out box (e.g. 2+ buyers bought from one box, stock 2 -> 0):
+    // both lines finalize cleanly and inherit location_from; a swap into that empty box is refused.
     let s = insert(&pool, 0, "sold_out", "box·S", "ct:702", "NM").await;
+    let s_other = insert(&pool, 0, "sold_out", "box·S2", "ct:702", "NM").await;
     let (status, first) = post(pick("51", &s, &s, 1, "pick")).await;
     assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first["pick"]["locationFrom"], "box·S");
     let (status, second) = post(pick("52", &s, &s, 1, "pick")).await;
-    assert_eq!(status, StatusCode::CONFLICT, "{second}");
-    assert_eq!(second["code"], "copy_already_picked");
+    assert_eq!(status, StatusCode::OK, "{second}");
+    assert_eq!(second["pick"]["lineKey"], format!("52@{s}"));
+    assert_eq!(second["pick"]["locationFrom"], "box·S");
+    // Swapping from another allocated box into sold-out S is still refused as copy_already_picked.
+    let (status, swap_refused) = post(pick("53", &s, &s_other, 1, "pick")).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{swap_refused}");
+    assert_eq!(swap_refused["code"], "copy_already_picked");
     // The same request again is a replay of the first line's row.
     let (status, replay) = post(pick("51", &s, &s, 1, "pick")).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(replay["inventory"], "unchanged");
     assert_eq!(replay["pick"]["id"], first["pick"]["id"]);
-    // Undo releases the copy (and its location) for the other line.
+    // Undo restores the cleared location on S.
     let (_, undone) = post(pick("51", &s, &s, 1, "undo")).await;
     assert_eq!(undone["pick"]["state"], "undone");
     assert_eq!(row(&pool, &s).await.2, "box·S");
-    let (status, taken_over) = post(pick("52", &s, &s, 1, "pick")).await;
-    assert_eq!(status, StatusCode::OK, "{taken_over}");
-    assert_eq!(taken_over["pick"]["lineKey"], format!("52@{s}"));
 
     // --- one item over two boxes (webhook allocation): its other line holding that copy is not a replay.
     let p = insert(&pool, 0, "sold_out", "box·P", "ct:703", "NM").await;
@@ -494,31 +499,29 @@ async fn one_copy_is_claimed_by_one_line_of_the_order() {
     assert_eq!(row(&pool, &q).await.0, 2, "no swap moved stock");
     assert_eq!(row(&pool, &p).await.0, 0);
 
-    // --- multi-copy: a line of 3 finalizes a sold-out box alone and holds all 3.
+    // --- multi-copy: finalizing a box does not double-subtract from unsold swap capacity.
     let m = insert(&pool, 0, "sold_out", "box·M", "ct:704", "NM").await;
     let n = insert(&pool, 3, "active", "box·N", "ct:704", "NM").await;
     let (status, three) = post(pick("71", &m, &m, 3, "pick")).await;
     assert_eq!(status, StatusCode::OK, "{three}");
     assert_eq!(three["pick"]["quantity"], 3);
-    let (status, refused) = post(pick("72", &m, &m, 1, "pick")).await;
-    assert_eq!(
-        (status, refused["code"].clone()),
-        (StatusCode::CONFLICT, json!("copy_already_picked"))
-    );
-    // A swap of 2 out of the 3-copy box nobody else claimed is legitimate.
+    // Sibling line allocated to M finalizes cleanly too.
+    let (status, sibling) = post(pick("72", &m, &m, 1, "pick")).await;
+    assert_eq!(status, StatusCode::OK, "{sibling}");
+    // A swap of 2 out of the 3-copy box N leaves 1 unsold copy in N and adds 2 to M.
     let (status, moved) = post(pick("73", &n, &m, 2, "pick")).await;
     assert_eq!(status, StatusCode::OK, "{moved}");
     assert_eq!(row(&pool, &n).await.0, 1);
     assert_eq!(row(&pool, &m).await.0, 2);
-    // M shows 2 now, but line 71 holds 3 of it: still refused.
-    let (status, refused) = post(pick("72", &m, &m, 1, "pick")).await;
+    // Swapping 1 more out of N succeeds (N -> 0), then a further swap into N is copy_already_picked.
+    let (status, last_n) = post(pick("74", &n, &m, 1, "pick")).await;
+    assert_eq!(status, StatusCode::OK, "{last_n}");
+    assert_eq!(row(&pool, &n).await.0, 0);
+    let (status, exhausted) = post(pick("75", &n, &m, 1, "pick")).await;
     assert_eq!(
-        (status, refused["code"].clone()),
+        (status, exhausted["code"].clone()),
         (StatusCode::CONFLICT, json!("copy_already_picked"))
     );
-    let (_, _) = post(pick("71", &m, &m, 3, "undo")).await;
-    let (status, freed) = post(pick("72", &m, &m, 1, "pick")).await;
-    assert_eq!(status, StatusCode::OK, "{freed}");
 }
 
 #[tokio::test]
@@ -526,13 +529,15 @@ async fn two_lines_racing_for_one_sold_copy_get_one_pick() {
     let Some((pool, app)) = claims_app("zero_picks_claims_race").await else {
         return;
     };
-    let x = insert(&pool, 0, "sold_out", "box·X", "ct:801", "NM").await;
+    // Four lines racing to SWAP into a 1-copy box X: exactly one wins, three get copy_already_picked.
+    let x = insert(&pool, 1, "active", "box·X", "ct:801", "NM").await;
+    let y = insert(&pool, 0, "sold_out", "box·Y", "ct:801", "NM").await;
     let clicks = ["81", "82", "83", "84"].map(|item| {
         send(
             &app,
             "POST",
             "/api/cardtrader-zero-pick",
-            Some(pick(item, &x, &x, 1, "pick")),
+            Some(pick(item, &x, &y, 1, "pick")),
         )
     });
     let answers = futures_util::future::join_all(clicks).await;
