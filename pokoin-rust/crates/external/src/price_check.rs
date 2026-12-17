@@ -95,6 +95,8 @@ pub struct PriceItem {
     pub graded: bool,
     pub signed: bool,
     pub altered: bool,
+    /// Optional per-item game override (`cardId:COND:LANG:FLAGS:GAME`).
+    pub game: Option<String>,
 }
 
 impl PriceItem {
@@ -158,6 +160,12 @@ pub fn parse_items(raw: &str) -> Vec<PriceItem> {
         let condition = condition_key(parts.next().unwrap_or(""));
         let language = parts.next().unwrap_or("").trim().to_uppercase();
         let flags = parts.next().unwrap_or("").trim().to_uppercase();
+        let raw_game = parts.next().unwrap_or("").trim();
+        let game = if raw_game.is_empty() {
+            None
+        } else {
+            Some(crate::db::normalize_game(raw_game))
+        };
         let card_id = raw_id.trim_start_matches('0').to_string();
         let valid = !card_id.is_empty()
             && card_id.len() <= 18
@@ -178,6 +186,7 @@ pub fn parse_items(raw: &str) -> Vec<PriceItem> {
             graded: flags.contains('G'),
             signed: flags.contains('S'),
             altered: flags.contains('A'),
+            game,
         });
         if items.len() >= MAX_ITEMS {
             break;
@@ -905,7 +914,129 @@ pub async fn read_prices(
     .map_err(|error| *error)
 }
 
+/// Resolve the true game of `card_ids` that were missing from their initially
+/// requested catalog. Checks the indexed multi-game `cardtrader_facet_prices`
+/// table first (1 query across all games), then falls back to the Pokémon and
+/// satellite `marketplace_search_candidates` tables for OOS cards.
+async fn resolve_unmatched_card_games(
+    db: &DbPools,
+    card_ids: &[String],
+    tried_by_card: &HashMap<String, String>,
+) -> HashMap<String, String> {
+    let mut resolved: HashMap<String, String> = HashMap::new();
+    let numeric: Vec<i64> = card_ids
+        .iter()
+        .filter_map(|id| id.parse::<i64>().ok())
+        .collect();
+    if numeric.is_empty() {
+        return resolved;
+    }
+    let params = [json!(numeric)];
+    if let Ok(rows) = db
+        .query(
+            "pokemon",
+            "select distinct card_id, game from public.cardtrader_facet_prices where card_id = any($1::bigint[])",
+            &params,
+        )
+        .await
+    {
+        for row in rows {
+            let cid = row.get("card_id").map(text_of).unwrap_or_default();
+            let g = row
+                .get("game")
+                .and_then(Value::as_str)
+                .map(crate::db::normalize_game)
+                .unwrap_or_default();
+            if !cid.is_empty() && !g.is_empty() {
+                resolved.entry(cid).or_insert(g);
+            }
+        }
+    }
+    let remaining = |res: &HashMap<String, String>| -> Vec<i64> {
+        card_ids
+            .iter()
+            .filter(|id| !res.contains_key(*id))
+            .filter_map(|id| id.parse::<i64>().ok())
+            .collect()
+    };
+    let rem = remaining(&resolved);
+    if rem.is_empty() {
+        return resolved;
+    }
+    let poke_candidates: Vec<i64> = rem
+        .iter()
+        .copied()
+        .filter(|id| tried_by_card.get(&id.to_string()).map(String::as_str) != Some("pokemon"))
+        .collect();
+    if !poke_candidates.is_empty() {
+        let p = [json!(poke_candidates)];
+        if let Ok(rows) = db
+            .query(
+                "pokemon",
+                "select card_id from public.marketplace_search_candidates where card_id = any($1::bigint[])",
+                &p,
+            )
+            .await
+        {
+            for row in rows {
+                let cid = row.get("card_id").map(text_of).unwrap_or_default();
+                if !cid.is_empty() {
+                    resolved.entry(cid).or_insert_with(|| "pokemon".to_string());
+                }
+            }
+        }
+    }
+    let rem = remaining(&resolved);
+    if rem.is_empty() {
+        return resolved;
+    }
+    let mut probes = tokio::task::JoinSet::new();
+    for (sat_game, _) in crate::powertools_games::catalogs() {
+        if sat_game == "pokemon" {
+            continue;
+        }
+        let sat_ids: Vec<i64> = rem
+            .iter()
+            .copied()
+            .filter(|id| {
+                tried_by_card.get(&id.to_string()).map(String::as_str) != Some(sat_game.as_str())
+            })
+            .collect();
+        if sat_ids.is_empty() {
+            continue;
+        }
+        let db = db.clone();
+        probes.spawn(async move {
+            let p = [json!(sat_ids)];
+            let rows = db
+                .query(
+                    &sat_game,
+                    "select card_id from public.marketplace_search_candidates where card_id = any($1::bigint[])",
+                    &p,
+                )
+                .await
+                .unwrap_or_default();
+            let hits: Vec<String> = rows
+                .into_iter()
+                .filter_map(|row| row.get("card_id").map(text_of).filter(|s| !s.is_empty()))
+                .collect();
+            (sat_game, hits)
+        });
+    }
+    while let Some(Ok((sat_game, hits))) = probes.join_next().await {
+        for cid in hits {
+            resolved.entry(cid).or_insert_with(|| sat_game.clone());
+        }
+    }
+    resolved
+}
+
 /// [`read_prices`] with the reading options.
+///
+/// Prices every item against its own TCG (`item.game` when provided, else the
+/// request's `game`), and automatically resolves any card whose `card_id` is
+/// absent from the requested catalog to its true TCG so mixed-game or
+/// wrong-game batches never lose prices.
 ///
 /// The error is boxed because an unboxed `ApiError` makes this signature result
 /// large enough for clippy's `result_large_err`; every call site unboxes it.
@@ -917,15 +1048,102 @@ pub async fn read_prices_with(
     pokoin_sales: Option<&[PokoinSale]>,
     opts: ReadOpts,
 ) -> Result<Value, Box<ApiError>> {
-    let game = crate::db::normalize_game(game);
-    if game != "pokemon" {
-        return read_game_prices(db, &game, items, exclude_seller_uid, pokoin_sales)
+    if items.is_empty() {
+        return Ok(json!({}));
+    }
+    let default_game = crate::db::normalize_game(game);
+    let mut by_game: Vec<(String, Vec<PriceItem>)> = Vec::new();
+    for item in items {
+        let g = item
+            .game
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(crate::db::normalize_game)
+            .unwrap_or_else(|| default_game.clone());
+        if let Some((_, bucket)) = by_game.iter_mut().find(|(k, _)| k == &g) {
+            bucket.push(item.clone());
+        } else {
+            by_game.push((g, vec![item.clone()]));
+        }
+    }
+
+    let mut prices = Map::new();
+    let mut unmatched: Vec<(String, PriceItem)> = Vec::new();
+    for (g, group_items) in &by_game {
+        let (group_prices, matched_ids) =
+            read_single_game_prices(db, g, group_items, exclude_seller_uid, pokoin_sales, &opts)
+                .await?;
+        for (k, v) in group_prices {
+            prices.insert(k, v);
+        }
+        for item in group_items {
+            if !matched_ids.contains(&item.card_id) {
+                unmatched.push((g.clone(), item.clone()));
+            }
+        }
+    }
+
+    if !unmatched.is_empty() {
+        let mut tried_by_card: HashMap<String, String> = HashMap::new();
+        let mut unmatched_ids: Vec<String> = Vec::new();
+        for (tried_game, item) in &unmatched {
+            tried_by_card
+                .entry(item.card_id.clone())
+                .or_insert_with(|| tried_game.clone());
+            if !unmatched_ids.contains(&item.card_id) {
+                unmatched_ids.push(item.card_id.clone());
+            }
+        }
+        let resolved = resolve_unmatched_card_games(db, &unmatched_ids, &tried_by_card).await;
+        let mut retry_by_game: Vec<(String, Vec<PriceItem>)> = Vec::new();
+        for (tried_game, item) in unmatched {
+            if let Some(actual_game) = resolved.get(&item.card_id) {
+                if actual_game != &tried_game {
+                    if let Some((_, bucket)) =
+                        retry_by_game.iter_mut().find(|(k, _)| k == actual_game)
+                    {
+                        bucket.push(item);
+                    } else {
+                        retry_by_game.push((actual_game.clone(), vec![item]));
+                    }
+                }
+            }
+        }
+        for (actual_game, retry_items) in &retry_by_game {
+            if let Ok((retry_prices, _)) = read_single_game_prices(
+                db,
+                actual_game,
+                retry_items,
+                exclude_seller_uid,
+                pokoin_sales,
+                &opts,
+            )
             .await
-            .map_err(Box::new);
+            {
+                for (k, v) in retry_prices {
+                    prices.insert(k, v);
+                }
+            }
+        }
+    }
+
+    Ok(Value::Object(prices))
+}
+
+async fn read_single_game_prices(
+    db: &DbPools,
+    game: &str,
+    items: &[PriceItem],
+    exclude_seller_uid: &str,
+    pokoin_sales: Option<&[PokoinSale]>,
+    opts: &ReadOpts,
+) -> Result<(Map<String, Value>, std::collections::HashSet<String>), Box<ApiError>> {
+    if game != "pokemon" {
+        return read_game_prices(db, game, items, exclude_seller_uid, pokoin_sales).await;
     }
     let ids = unique_card_ids(items);
     if ids.is_empty() {
-        return Ok(json!({}));
+        return Ok((Map::new(), std::collections::HashSet::new()));
     }
     let numeric_ids: Vec<i64> = ids.iter().filter_map(|id| id.parse::<i64>().ok()).collect();
     // The card → blueprint map, the page's own Pokoin asks, the price store
@@ -1144,7 +1362,11 @@ pub async fn read_prices_with(
         prices.insert(price_check_key(item), comp.clone());
         prices.insert(item.card_id.clone(), comp);
     }
-    Ok(Value::Object(prices))
+    let matched_ids: std::collections::HashSet<String> = blueprint_by_card
+        .into_iter()
+        .map(|(card_id, _)| card_id)
+        .collect();
+    Ok((prices, matched_ids))
 }
 
 /// The CardTrader fields of a comp. `ctMatchedPkn` / `ctCheapestPkn` are what
@@ -1222,10 +1444,10 @@ async fn read_game_prices(
     items: &[PriceItem],
     exclude_seller_uid: &str,
     pokoin_sales: Option<&[PokoinSale]>,
-) -> ApiResult<Value> {
+) -> Result<(Map<String, Value>, std::collections::HashSet<String>), Box<ApiError>> {
     let ids = unique_card_ids(items);
     if ids.is_empty() {
-        return Ok(json!({}));
+        return Ok((Map::new(), std::collections::HashSet::new()));
     }
     // Pokoin listings of every game live in the shared database; the card →
     // blueprint map lives in the game's own database.
@@ -1312,24 +1534,36 @@ async fn read_game_prices(
         cm_floors,
         tcg,
     };
+    let matched_ids: std::collections::HashSet<String> =
+        sources.blueprint_by_card.keys().cloned().collect();
     let mut prices = Map::new();
     if let Some(hit) = store {
         for item in items {
-            let comp = store_game_comp(item, &hit, pokoin_cheapest(&pokoin_rows, &item.card_id), &sources);
+            let comp = store_game_comp(
+                item,
+                &hit,
+                pokoin_cheapest(&pokoin_rows, &item.card_id),
+                &sources,
+            );
             prices.insert(price_check_key(item), comp.clone());
             prices.insert(item.card_id.clone(), comp);
         }
-        return Ok(Value::Object(prices));
+        return Ok((prices, matched_ids));
     }
     // No store for this game yet: the price file itself, downloaded and
     // cached per API process.
     let asks = crate::price_book::ct_asks(game).await;
     for item in items {
-        let comp = game_comp(item, asks.as_deref(), pokoin_cheapest(&pokoin_rows, &item.card_id), &sources);
+        let comp = game_comp(
+            item,
+            asks.as_deref(),
+            pokoin_cheapest(&pokoin_rows, &item.card_id),
+            &sources,
+        );
         prices.insert(price_check_key(item), comp.clone());
         prices.insert(item.card_id.clone(), comp);
     }
-    Ok(Value::Object(prices))
+    Ok((prices, matched_ids))
 }
 
 /// The price store's rows of a page, or `None` (the live path) when the store
@@ -2011,5 +2245,17 @@ mod tests {
         assert_eq!(comp["sources"]["tcgplayer"]["market"][""]["usd"], json!(0.75));
         assert_eq!(comp["sourceStatus"]["pokoinSold"], json!("unavailable"), "no sales feed threaded");
         assert_eq!(comp["tcgplayer"].as_array().unwrap().len(), 2, "the raw quotes array");
+    }
+
+    #[test]
+    fn parse_items_reads_optional_fifth_game_segment_without_changing_key() {
+        let items = parse_items("716646:NM:EN::pokemon,801148:NM:EN:H:riftbound,100:SP:IT:R");
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0].game.as_deref(), Some("pokemon"));
+        assert_eq!(items[1].game.as_deref(), Some("riftbound"));
+        assert_eq!(items[2].game, None);
+        assert_eq!(price_check_key(&items[0]), "716646:NM:EN:");
+        assert_eq!(price_check_key(&items[1]), "801148:NM:EN:H");
+        assert_eq!(price_check_key(&items[2]), "100:SP:IT:R");
     }
 }

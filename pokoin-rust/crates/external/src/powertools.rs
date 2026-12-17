@@ -19,6 +19,81 @@ pub const COLLECTION: &str = "seller_integrations";
 pub const PROVIDER: &str = "powertools";
 pub const MAX_FAILED_LOGINS: i64 = 5;
 const LOGIN_WINDOW_MS: i64 = 3_600_000;
+const MAX_INVENTORY_PAGES: u32 = 50;
+
+/// Pokoin marketplace game slug → Power Tools / Cardmarket `idGame`.
+pub fn pt_game_id(game: &str) -> Option<i64> {
+    match game.trim().to_lowercase().as_str() {
+        "magic" => Some(1),
+        "yugioh" => Some(3),
+        "pokemon" => Some(6),
+        "vanguard" => Some(8),
+        "dragon_ball_super" => Some(13),
+        "flesh_and_blood" => Some(16),
+        "digimon" => Some(17),
+        "one_piece" => Some(18),
+        "lorcana" => Some(19),
+        "star_wars" => Some(21),
+        "riftbound" => Some(22),
+        "cyberpunk" => Some(23),
+        _ => None,
+    }
+}
+
+/// Format a Power Tools location string into Pokoin's canonical box/stack form
+/// without guessing on ambiguous bare trailing numbers:
+/// - `box·stack` / `box·stack·pos` (or `•`) keeps its structured separators (`•` → `·`).
+/// - Explicit dash form `BOX 001 - 24` → `BOX 001·24` (same rule as `zero::pt_slot`).
+/// - Plain or ambiguous trailing numbers (`BOX 006`, `HYPERBEAM - BINDER`) stay as-is.
+pub fn format_unambiguous_pt_location(raw: &str) -> String {
+    let text = clean_text(Some(raw), 120);
+    if text.is_empty() {
+        return String::new();
+    }
+    if text.contains(['·', '•']) {
+        return text.replace('•', "·");
+    }
+    if let Some((box_name, stack)) = dash_stack_location(&text) {
+        if !box_name.is_empty() {
+            return format!("{box_name}·{stack}");
+        }
+    }
+    text
+}
+
+/// Extract the best unambiguous Pokoin location from one Power Tools
+/// `GET /api/user/inventory` product object (`articles[].locations[]`).
+/// Prefers positive-quantity locations (highest quantity wins, first seen on tie).
+pub fn extract_pt_product_location(product: &Value) -> Option<String> {
+    let articles = product.get("articles").and_then(Value::as_array)?;
+    let mut best_pos: Option<(i64, String)> = None;
+    let mut fallback: Option<String> = None;
+    for article in articles {
+        let Some(locations) = article.get("locations").and_then(Value::as_array) else {
+            continue;
+        };
+        for loc in locations {
+            let formatted = format_unambiguous_pt_location(
+                loc.get("name").and_then(Value::as_str).unwrap_or_default(),
+            );
+            if formatted.is_empty() {
+                continue;
+            }
+            let qty = loc.get("quantity").and_then(Value::as_i64).unwrap_or(0);
+            if qty > 0 {
+                if best_pos
+                    .as_ref()
+                    .is_none_or(|(best_qty, _)| qty > *best_qty)
+                {
+                    best_pos = Some((qty, formatted));
+                }
+            } else if fallback.is_none() {
+                fallback = Some(formatted);
+            }
+        }
+    }
+    best_pos.map(|(_, loc)| loc).or(fallback)
+}
 
 fn powertools_base_url() -> String {
     std::env::var("POWERTOOLS_BASE_URL")
@@ -274,6 +349,64 @@ impl PowerToolsClient {
             Value::Array(rows) => Ok(rows),
             _ => Ok(Vec::new()),
         }
+    }
+
+    /// One page of the seller's Power Tools inventory (`GET user/inventory?page={page}&idGame={id_game}`).
+    /// Read-only. Returns `(products, total_pages)`.
+    pub async fn fetch_inventory_page(
+        &self,
+        jwt: &str,
+        id_game: i64,
+        page: u32,
+    ) -> Result<(Vec<Value>, u32), Box<ApiError>> {
+        let payload = self
+            .get(jwt, &format!("user/inventory?page={page}&idGame={id_game}"))
+            .await
+            .map_err(Box::new)?;
+        let products = payload
+            .get("products")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let total_pages = payload
+            .get("totalPages")
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            .min(MAX_INVENTORY_PAGES as u64) as u32;
+        Ok((products, total_pages))
+    }
+
+    /// Read-only lookup of Power Tools `ptProduct._id` → formatted Pokoin
+    /// location across the requested Pokoin marketplace game slugs.
+    pub async fn fetch_inventory_locations_by_product_id(
+        &self,
+        jwt: &str,
+        games: &[String],
+    ) -> Result<HashMap<String, String>, Box<ApiError>> {
+        let mut game_ids: Vec<i64> = games.iter().filter_map(|g| pt_game_id(g)).collect();
+        game_ids.sort_unstable();
+        game_ids.dedup();
+        let mut by_product_id: HashMap<String, String> = HashMap::new();
+        for id_game in game_ids {
+            let mut page = 0u32;
+            loop {
+                let (products, total_pages) = self.fetch_inventory_page(jwt, id_game, page).await?;
+                for product in &products {
+                    let pt_id = clean_text_value(product.get("_id").unwrap_or(&Value::Null), 80);
+                    if pt_id.is_empty() {
+                        continue;
+                    }
+                    if let Some(location) = extract_pt_product_location(product) {
+                        by_product_id.entry(pt_id).or_insert(location);
+                    }
+                }
+                page += 1;
+                if page >= total_pages || page >= MAX_INVENTORY_PAGES || products.is_empty() {
+                    break;
+                }
+            }
+        }
+        Ok(by_product_id)
     }
 
     /// One picking list's pickings in Power Tools picking order
@@ -1515,5 +1648,100 @@ mod tests {
         assert_eq!(rows[0].0, "GET");
         assert_eq!(rows[0].1, "/api/user/order/getUserPickingLists?state=open");
         assert_eq!(rows[0].3, "");
+    }
+
+    #[test]
+    fn format_unambiguous_pt_location_converts_dash_and_preserves_ambiguous() {
+        assert_eq!(
+            format_unambiguous_pt_location("FUOCOBOMBA 004 - 68"),
+            "FUOCOBOMBA 004·68"
+        );
+        assert_eq!(
+            format_unambiguous_pt_location("FUOCOBOMBA 001 - 01"),
+            "FUOCOBOMBA 001·1"
+        );
+        assert_eq!(
+            format_unambiguous_pt_location("FUOCOBOMBA 002 - 012"),
+            "FUOCOBOMBA 002·12"
+        );
+        assert_eq!(format_unambiguous_pt_location("Box A•4•12"), "Box A·4·12");
+        assert_eq!(
+            format_unambiguous_pt_location("HYPERBEAM - BINDER"),
+            "HYPERBEAM - BINDER"
+        );
+        // Bare trailing numbers stay intact (never guessed into a stack).
+        assert_eq!(
+            format_unambiguous_pt_location("FUOCOBOMBA 006"),
+            "FUOCOBOMBA 006"
+        );
+        assert_eq!(format_unambiguous_pt_location("   "), "");
+    }
+
+    #[test]
+    fn extract_pt_product_location_prefers_highest_positive_quantity() {
+        let product = json!({
+            "_id": "5076892",
+            "articles": [
+                {
+                    "_id": "22361182",
+                    "locations": [
+                        { "name": "FUOCOBOMBA 001 - 03", "quantity": 0 },
+                        { "name": "FUOCOBOMBA 004 - 65", "quantity": 1 },
+                        { "name": "FUOCOBOMBA 007 - 26", "quantity": 3 }
+                    ]
+                }
+            ]
+        });
+        assert_eq!(
+            extract_pt_product_location(&product).as_deref(),
+            Some("FUOCOBOMBA 007·26")
+        );
+        let zero_only = json!({
+            "_id": "9",
+            "articles": [{ "locations": [{ "name": "FUOCOBOMBA 001 - 01", "quantity": 0 }] }]
+        });
+        assert_eq!(
+            extract_pt_product_location(&zero_only).as_deref(),
+            Some("FUOCOBOMBA 001·1")
+        );
+    }
+
+    #[tokio::test]
+    async fn inventory_locations_fetches_read_only_pages_by_game_id() {
+        let (base, seen) = fake_power_tools(json!({
+            "page": 0,
+            "totalPages": 1,
+            "products": [
+                {
+                    "_id": "5076892",
+                    "articles": [{ "locations": [{ "name": "FUOCOBOMBA 001 - 01", "quantity": 1 }] }]
+                },
+                {
+                    "_id": 17935539,
+                    "articles": [{ "locations": [{ "name": "FUOCOBOMBA 007 - 26", "quantity": 2 }] }]
+                }
+            ]
+        }))
+        .await;
+        let client = PowerToolsClient::new().with_base(base);
+        let map = client
+            .fetch_inventory_locations_by_product_id(
+                "a.b.c",
+                &["pokemon".into(), "pokemon".into(), "unknown_game".into()],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            map.get("5076892").map(String::as_str),
+            Some("FUOCOBOMBA 001·1")
+        );
+        assert_eq!(
+            map.get("17935539").map(String::as_str),
+            Some("FUOCOBOMBA 007·26")
+        );
+        let rows = seen.lock().unwrap().clone();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0, "GET");
+        assert_eq!(rows[0].1, "/api/user/inventory?page=0&idGame=6");
     }
 }

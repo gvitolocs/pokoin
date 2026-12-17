@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, Show } from 'solid-js';
 import { fetchPriceCheck, imageSrc } from '@market/api.js';
-import { priceCheckItem } from '@market/inventory-price.js';
+import { priceCheckItem, priceGame } from '@market/inventory-price.js';
 import { listingOrigin } from '@market/inventory-origin.js';
 import {
   cardFromInventoryRow,
@@ -61,14 +61,14 @@ export default function ListingEditDrawer(props) {
   // One price check for the row the drawer is on. The quotes are a
   // convenience, so a failure leaves the form without them, not blocked.
   createEffect(
-    () => (props.preview ? null : { id: row()?.id, game: props.game }),
+    () => (props.preview ? null : { id: row()?.id, game: priceGame(row(), props.game) }),
     (target) => {
       if (!target) return undefined;
       (async () => {
         try {
           const token = await getBearer();
           if (!token) return;
-          const data = await fetchPriceCheck([priceCheckItem(row())], token, { game: props.game });
+          const data = await fetchPriceCheck([priceCheckItem(row())], token, { game: target.game });
           setFetched(listingPresets(data?.prices, row()));
         } catch (_) {
           // The seller still types a price.

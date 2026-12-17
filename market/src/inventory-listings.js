@@ -153,6 +153,18 @@ export function locationBoxSuggestions(boxes, expr, limit = 16) {
     .slice(0, limit);
 }
 
+function positionSpanOf(raw) {
+  const parsed = parseListingLocation(raw);
+  if (!parsed.structured) return null;
+  const end = listingSlotEnd(raw);
+  if (parsed.position != null) {
+    const startPos = parsed.position;
+    const endPos = end.stack === parsed.stack && end.position != null ? end.position : startPos;
+    return [Math.min(startPos, endPos), Math.max(startPos, endPos)];
+  }
+  return null;
+}
+
 /**
  * PowerTools-style location filter: plain substring or separator-folded match
  * (`FUOCOBOME-28` matches `FUOCOBOME · 28`), exact stack match when using
@@ -179,7 +191,11 @@ export function matchesLocationFilter(row, expr) {
       if (tp.box && tp.stack != null) {
         if (rp.box && rp.box.toLowerCase() === tp.box.toLowerCase()) {
           if (tp.position != null) {
-            hit = rp.stack === tp.stack && (rp.position === tp.position || locLow.includes(term.toLowerCase()));
+            const pSpan = positionSpanOf(loc);
+            hit = rp.stack === tp.stack && (
+              (pSpan ? (tp.position >= pSpan[0] && tp.position <= pSpan[1]) : rp.position === tp.position)
+              || locLow.includes(term.toLowerCase())
+            );
           } else {
             const span = stackSpanOf(loc);
             hit = span ? (tp.stack >= span[0] && tp.stack <= span[1]) : rp.stack === tp.stack;
@@ -408,25 +424,37 @@ export function inventoryFacets(rows) {
       const key = box.toLowerCase();
       let entry = boxMap.get(key);
       if (!entry) {
-        entry = { name: box, count: 0, stacks: new Map() };
+        entry = { name: box, count: 0, stacks: new Map(), positions: new Map() };
         boxMap.set(key, entry);
       }
       entry.count += 1;
       // Only 3-part locations (`box·stack·pos`) prove divider stacks exist, matching groupBoxStacks.
       if (parsed.position != null && parsed.stack != null) {
         entry.stacks.set(parsed.stack, (entry.stacks.get(parsed.stack) || 0) + 1);
+      } else if (parsed.stack != null) {
+        entry.positions.set(parsed.stack, (entry.positions.get(parsed.stack) || 0) + 1);
       }
     }
     if (loc && loc !== box) locations.add(loc);
   }
   const boxes = [...boxMap.values()]
-    .map((entry) => ({
-      name: entry.name,
-      count: entry.count,
-      stacks: [...entry.stacks.entries()]
+    .map((entry) => {
+      const positions = [...entry.positions.entries()]
         .sort((a, b) => a[0] - b[0])
-        .map(([stack, count]) => ({ stack, count })),
-    }))
+        .map(([position, count]) => ({ position, count }));
+      const positionRange = positions.length
+        ? { min: positions[0].position, max: positions[positions.length - 1].position }
+        : null;
+      return {
+        name: entry.name,
+        count: entry.count,
+        stacks: [...entry.stacks.entries()]
+          .sort((a, b) => a[0] - b[0])
+          .map(([stack, count]) => ({ stack, count })),
+        positions,
+        positionRange,
+      };
+    })
     .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   return {
     conditions: [...conditions].sort(),
@@ -566,14 +594,23 @@ export function groupBoxStacks(rows, box) {
     const stack = stacks.get(stackNo) || { stack: stackNo, postings: [] };
     const fields = String(row?.location || '').trim().split(/[·•]/);
     const positionText = fields[parsed.position == null ? 1 : 2] || '';
-    stack.postings.push({ ...row, slotPosition: parsed.position ?? parsed.stack,
-      slotPositionText: /^\d+(?:[-–—]\d+)?$/.test(positionText) ? positionText : '' });
+    const slotPosition = parsed.position ?? parsed.stack;
+    const end = listingSlotEnd(row?.location);
+    const slotPositionEnd = parsed.position == null
+      ? (end.stack ?? slotPosition)
+      : (end.stack === parsed.stack ? (end.position ?? slotPosition) : slotPosition);
+    stack.postings.push({
+      ...row,
+      slotPosition,
+      slotPositionEnd,
+      slotPositionText: /^\d+(?:[-–—]\d+)?$/.test(positionText) ? positionText : '',
+    });
     stacks.set(stackNo, stack);
   }
   const order = (a, b) => {
-    if ((a.slotPosition ?? 9999) !== (b.slotPosition ?? 9999)) {
-      return (a.slotPosition ?? 9999) - (b.slotPosition ?? 9999);
-    }
+    const ap = a.slotPosition ?? Number.MAX_SAFE_INTEGER;
+    const bp = b.slotPosition ?? Number.MAX_SAFE_INTEGER;
+    if (ap !== bp) return ap - bp;
     return String(a.createdAt || a.created_at || '').localeCompare(String(b.createdAt || b.created_at || ''))
       || String(a.id || '').localeCompare(String(b.id || ''));
   };
@@ -735,4 +772,156 @@ export function maxOccupiedStack(rows, box) {
     if (parsed.stack != null && parsed.stack > max) max = parsed.stack;
   }
   return max;
+}
+
+/**
+ * Filter grouped box stacks by exact position (or inclusive `[min, max]` range),
+ * free-text card/set/location query, and optional marketplace game slug.
+ */
+export function filterBoxStacks(stacks, {
+  position = null,
+  range = null,
+  query = '',
+  game = '',
+} = {}) {
+  const wantPos = Number.isFinite(Number(position)) && Number(position) > 0 ? Math.trunc(Number(position)) : null;
+  const wantRange = Array.isArray(range) && range.length === 2
+    && Number.isFinite(Number(range[0])) && Number.isFinite(Number(range[1]))
+    ? [Math.trunc(Number(range[0])), Math.trunc(Number(range[1]))]
+    : null;
+  const needle = String(query || '').trim().toLowerCase();
+  const wantGame = String(game || '').trim().toLowerCase();
+  const out = [];
+  for (const stack of Array.isArray(stacks) ? stacks : []) {
+    const postings = (stack.postings || []).filter((row) => {
+      if (wantGame) {
+        const g = String(row?.marketplaceGame || row?.marketplace_game || 'pokemon').trim().toLowerCase();
+        if (g !== wantGame) return false;
+      }
+      if (wantPos != null) {
+        const start = row.slotPosition;
+        const end = row.slotPositionEnd ?? start;
+        if (start == null || wantPos < start || wantPos > end) return false;
+      } else if (wantRange) {
+        const start = row.slotPosition;
+        const end = row.slotPositionEnd ?? start;
+        if (start == null || end < wantRange[0] || start > wantRange[1]) return false;
+      }
+      if (needle) {
+        const hay = [
+          row?.cardName || row?.name,
+          row?.setName || row?.set_name,
+          row?.collectorNumber || row?.collector_number,
+          rowLocationText(row),
+        ].map((p) => String(p || '').toLowerCase()).join(' ');
+        if (!hay.includes(needle)) return false;
+      }
+      return true;
+    });
+    if (!postings.length) continue;
+    const copies = postings.reduce(
+      (sum, row) => sum + Math.max(0, Number(row?.quantityAvailable ?? row?.quantity_available ?? 0) || 0),
+      0,
+    );
+    out.push({
+      ...stack,
+      postings,
+      postingCount: postings.length,
+      copies,
+    });
+  }
+  return out;
+}
+
+/**
+ * Distinct positions (≤ maxChips) or compact numeric ranges (> maxChips) for
+ * quick navigation inside a physical box (`LocationBoard`).
+ */
+export function boxPositionBuckets(stacks, { maxChips = 24 } = {}) {
+  const counts = new Map();
+  for (const stack of Array.isArray(stacks) ? stacks : []) {
+    for (const row of stack.postings || []) {
+      const pos = row.slotPosition;
+      if (!Number.isFinite(pos) || pos <= 0) continue;
+      counts.set(pos, (counts.get(pos) || 0) + 1);
+    }
+  }
+  const sorted = [...counts.entries()].sort((a, b) => a[0] - b[0]);
+  if (!sorted.length) return { mode: 'chips', items: [], min: null, max: null };
+  const min = sorted[0][0];
+  const max = sorted[sorted.length - 1][0];
+  if (sorted.length <= maxChips) {
+    return {
+      mode: 'chips',
+      min,
+      max,
+      items: sorted.map(([pos, count]) => ({
+        key: String(pos),
+        label: String(pos),
+        min: pos,
+        max: pos,
+        count,
+      })),
+    };
+  }
+  // Bucket into ~10-12 clean ranges based on actual occupied positions.
+  const bucketCount = Math.min(12, Math.max(4, Math.ceil(sorted.length / 8)));
+  const perBucket = Math.ceil(sorted.length / bucketCount);
+  const items = [];
+  for (let i = 0; i < sorted.length; i += perBucket) {
+    const slice = sorted.slice(i, i + perBucket);
+    const lo = slice[0][0];
+    const hi = slice[slice.length - 1][0];
+    const count = slice.reduce((sum, [, c]) => sum + c, 0);
+    items.push({
+      key: `${lo}-${hi}`,
+      label: lo === hi ? String(lo) : `${lo}–${hi}`,
+      min: lo,
+      max: hi,
+      count,
+    });
+  }
+  return { mode: 'ranges', min, max, items };
+}
+
+/**
+ * Other TCG slugs stored in the same physical box (from `fetchSellerBoxSlots`),
+ * excluding `primaryGame`.
+ */
+export function extractBoxExtraGames(slotRows, primaryGame = 'pokemon') {
+  const primary = String(primaryGame || 'pokemon').trim().toLowerCase();
+  const seen = new Set();
+  for (const row of Array.isArray(slotRows) ? slotRows : []) {
+    const g = String(row?.game || row?.marketplaceGame || row?.marketplace_game || '').trim().toLowerCase();
+    if (!g || g === primary) continue;
+    seen.add(g);
+  }
+  return [...seen].sort();
+}
+
+/**
+ * Merge a physical box's listings across `primaryRows` and `extraByGame`
+ * (`{ [gameId]: rows }`), keeping only rows belonging to `boxName` and deduping
+ * by listing id while stamping `marketplaceGame` onto each row.
+ */
+export function mergeBoxRows(primaryRows, extraByGame, boxName, primaryGame = 'pokemon') {
+  const wanted = listingBox(boxName);
+  if (!wanted) return [];
+  const seen = new Set();
+  const out = [];
+  const push = (rows, fallbackGame) => {
+    for (const row of Array.isArray(rows) ? rows : []) {
+      if (!sameListingBox(row?.location, wanted)) continue;
+      const id = String(row?.id || row?.listingId || '');
+      if (id && seen.has(id)) continue;
+      if (id) seen.add(id);
+      const g = row?.marketplaceGame || row?.marketplace_game || fallbackGame;
+      out.push(g && !row?.marketplaceGame ? { ...row, marketplaceGame: g } : row);
+    }
+  };
+  push(primaryRows, primaryGame);
+  for (const [gameId, list] of Object.entries(extraByGame || {})) {
+    push(list, gameId);
+  }
+  return out;
 }

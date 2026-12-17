@@ -180,6 +180,15 @@ export function catalogSlugMatchesCard(url, card) {
   if (got === want || got.startsWith(`${want}-`) || want.startsWith(`${got}-`)) {
     return true;
   }
+  const gotCompact = got.replace(/-/g, '');
+  const wantCompact = want.replace(/-/g, '');
+  if (
+    gotCompact
+    && wantCompact
+    && (gotCompact === wantCompact || gotCompact.startsWith(wantCompact) || wantCompact.startsWith(gotCompact))
+  ) {
+    return true;
+  }
   const gotHead = catalogSlugHead(got);
   const wantHead = catalogSlugHead(want);
   return Boolean(gotHead && gotHead === wantHead);

@@ -21,6 +21,7 @@ function replaceActiveClause(raw, nextValue) {
 export default function LocationFilter(props) {
   const [open, setOpen] = createSignal(false);
   const [activeIndex, setActiveIndex] = createSignal(0);
+  const [posJump, setPosJump] = createSignal('');
   let rootRef = null;
   let inputRef = null;
 
@@ -68,15 +69,23 @@ export default function LocationFilter(props) {
     }
     props.onChange(replaceActiveClause(props.value || '', entry.name));
     setActiveIndex(0);
-    // Boxes with divider stacks stay open one step so the seller can optionally
-    // pick a stack chip right away; flat boxes close immediately like Scan Desk.
-    if (!entry.stacks?.length) setOpen(false);
+    setPosJump('');
+    // Boxes with divider stacks or numbered positions stay open one step so
+    // the seller can jump to a stack/position right away; flat boxes close immediately.
+    if (!entry.stacks?.length && !entry.positions?.length) setOpen(false);
   };
 
   const pickStack = (boxName, stackNum) => {
     const next = stackNum == null ? boxName : `${boxName}·${stackNum}`;
     props.onChange(replaceActiveClause(props.value || '', next));
+    setPosJump('');
     setOpen(false);
+  };
+
+  const submitPosJump = (boxName) => {
+    const n = Number.parseInt(posJump().trim(), 10);
+    if (!Number.isFinite(n) || n <= 0) return;
+    pickStack(boxName, n);
   };
 
   const pickUnlocated = () => {
@@ -231,7 +240,18 @@ export default function LocationFilter(props) {
                       >
                         <span class="inv-loc-opt-name">{entry.name}</span>
                         <span class="inv-loc-opt-meta">
-                          <Show when={entry.stacks?.length}>
+                          <Show
+                            when={entry.stacks?.length}
+                            fallback={(
+                              <Show when={entry.positionRange}>
+                                {(range) => (
+                                  <span class="inv-loc-opt-stacks">
+                                    pos {range().min === range().max ? range().min : `${range().min}–${range().max}`}
+                                  </span>
+                                )}
+                              </Show>
+                            )}
+                          >
                             <span class="inv-loc-opt-stacks">{entry.stacks.length} {entry.stacks.length === 1 ? 'stack' : 'stacks'}</span>
                           </Show>
                           <span class="inv-loc-opt-count">{entry.count.toLocaleString('en-US')}</span>
@@ -278,6 +298,74 @@ export default function LocationFilter(props) {
                 </div>
               </div>
             )}
+          </Show>
+
+          <Show when={!activeBoxEntry()?.entry.stacks?.length && activeBoxEntry()?.entry.positions?.length}>
+            {(posLen) => {
+              const entry = () => activeBoxEntry().entry;
+              const range = () => entry().positionRange;
+              return (
+                <div class="inv-loc-stacks">
+                  <div class="inv-loc-sec-head">
+                    <span>Positions in {entry().name}</span>
+                    <span class="inv-loc-sec-meta">
+                      {range() && range().min !== range().max ? `${range().min}–${range().max} (${posLen()})` : posLen()}
+                    </span>
+                  </div>
+                  <form
+                    class="inv-loc-jump"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      submitPosJump(entry().name);
+                    }}
+                  >
+                    <input
+                      type="text"
+                      inputmode="numeric"
+                      pattern="[0-9]*"
+                      class="inv-loc-jump-input"
+                      placeholder={range() ? `Go to pos (${range().min}–${range().max})…` : 'Go to pos…'}
+                      aria-label={`Jump to position in ${entry().name}`}
+                      value={posJump()}
+                      onInput={(event) => setPosJump(event.currentTarget.value.replace(/\D/g, '').slice(0, 5))}
+                    />
+                    <button
+                      type="submit"
+                      class="inv-loc-stack-chip"
+                      disabled={!posJump().trim()}
+                      onMouseDown={(event) => event.preventDefault()}
+                    >
+                      Go
+                    </button>
+                  </form>
+                  <div class="inv-loc-stack-chips" role="group" aria-label={`Positions in ${entry().name}`}>
+                    <button
+                      type="button"
+                      class={['inv-loc-stack-chip', { on: activeBoxEntry().stack == null }]}
+                      aria-pressed={String(activeBoxEntry().stack == null)}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => pickStack(entry().name, null)}
+                    >
+                      All
+                    </button>
+                    <For each={entry().positions.slice(0, 24)}>
+                      {(p) => (
+                        <button
+                          type="button"
+                          class={['inv-loc-stack-chip', { on: activeBoxEntry().stack === p.position }]}
+                          aria-pressed={String(activeBoxEntry().stack === p.position)}
+                          title={`Position ${p.position} (${p.count} ${p.count === 1 ? 'listing' : 'listings'})`}
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => pickStack(entry().name, p.position)}
+                        >
+                          {p.position}
+                        </button>
+                      )}
+                    </For>
+                  </div>
+                </div>
+              );
+            }}
           </Show>
 
           <div class="inv-loc-foot">

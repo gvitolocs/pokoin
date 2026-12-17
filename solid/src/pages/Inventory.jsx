@@ -1,7 +1,12 @@
 import { createEffect, createMemo, createSignal, For, Match, Show, Switch, untrack } from 'solid-js';
 import { useLocation, useSearchParams } from '@solidjs/router';
-import { exportStockCsv } from '@market/api.js';
-import { inventoryRowsForLocation, summarizeLiveInventory } from '@market/inventory-listings.js';
+import { exportStockCsv, fetchSellerBoxSlots } from '@market/api.js';
+import {
+  extractBoxExtraGames,
+  listingBox,
+  mergeBoxRows,
+  summarizeLiveInventory,
+} from '@market/inventory-listings.js';
 import { applyEditedRow, removeListingRow } from '@market/listing-row-edit.js';
 import { game } from '@market/game.js';
 import { hasStoredBooks, inventoryBooks, readCachedPricerSettings, writeCachedPricerSettings } from '@market/inventory-book.js';
@@ -128,6 +133,10 @@ function InventoryDesk(props) {
   const [previewBlob, setPreviewBlob] = createSignal(null);
   const [busy, setBusy] = createSignal('');
   const [collectionStats, setCollectionStats] = createSignal(null);
+  // Cross-game rows for the active physical box (`/mypokoin/location/<box>`),
+  // keyed by extra game slug (everything besides `selectedGame`).
+  const [boxExtraByGame, setBoxExtraByGame] = createSignal({});
+  const [boxExtraLoading, setBoxExtraLoading] = createSignal(false);
   // Read once: the desk keeps the game it opened with.
   const selectedGame = untrack(() => game().id);
   let paintedKey = '';
@@ -264,8 +273,46 @@ function InventoryDesk(props) {
     downloadBlob(previewBlob(), `pokoin-stock-${previewFormat()}.csv`);
   }
 
+  // When viewing a physical storage box (`/mypokoin/location/<box>`), ask
+  // `box-slots` which other TCGs also live in that box and load their owner
+  // books so mixed-TCG boxes (e.g. Pokémon pos 23 + Magic pos 24) show together.
+  createEffect(
+    () => ({ uid: listingsUid(), box: listingBox(tab().locationName) }),
+    ({ uid, box }) => {
+      setBoxExtraByGame({});
+      setBoxExtraLoading(false);
+      if (props.preview || !uid || !box) return undefined;
+      let cancelled = false;
+      setBoxExtraLoading(true);
+      (async () => {
+        try {
+          const token = await getBearer();
+          if (cancelled || !token) return;
+          const data = await fetchSellerBoxSlots(uid, token, { box });
+          if (cancelled) return;
+          const extras = extractBoxExtraGames(data?.rows, selectedGame);
+          if (!extras.length) return;
+          await Promise.all(extras.map((extraGame) => loadOwnerBook(uid, extraGame, (next) => {
+            if (cancelled) return;
+            setBoxExtraByGame((prev) => ({ ...prev, [extraGame]: next }));
+          }).catch(() => {})));
+        } catch (_) {
+          // Primary game's box view still renders cleanly if box-slots fails.
+        } finally {
+          if (!cancelled) setBoxExtraLoading(false);
+        }
+      })();
+      return () => { cancelled = true; };
+    },
+  );
+
   const onListings = () => !tab().importTab && !tab().settingsTab && !tab().pricerTab && !tab().collectionTab;
   const locationName = () => tab().locationName;
+  const boxRows = createMemo(() => {
+    const loc = locationName();
+    if (!loc) return [];
+    return mergeBoxRows(rows() || [], boxExtraByGame(), loc, selectedGame);
+  });
   const metrics = () => {
     if (tab().collectionTab) {
       const stats = collectionStats();
@@ -280,7 +327,7 @@ function InventoryDesk(props) {
     if (!onListings()) return [];
     // Hold the tiles' row while the first book loads, so it does not push the page.
     if (!live || partial()) return LISTING_METRICS.map((label) => ({ value: '—', label }));
-    const scoped = locationName() ? inventoryRowsForLocation(live, locationName()) : live;
+    const scoped = locationName() ? boxRows() : live;
     const summary = summarizeLiveInventory(scoped);
     const paused = scoped.filter((row) => String(row.status || '').toLowerCase() === 'paused').length;
     return [
@@ -436,19 +483,24 @@ function InventoryDesk(props) {
         />
       </Show>
       <Switch>
-        <Match when={onListings() && rows() && !rows().length}>
+        <Match when={onListings() && locationName() && (rows() != null || boxRows().length > 0)}>
+          <LocationBoard
+            rows={boxRows()}
+            location={locationName()}
+            formatPrice={formatPrice}
+            extraGamesLoading={boxExtraLoading()}
+          />
+        </Match>
+        <Match when={onListings() && !locationName() && rows() && !rows().length}>
           <EmptyDesk
-            title={locationName() ? `Nothing stored in ${locationName()}` : 'No live listings'}
-            lede={locationName() ? 'Move a listing into this location from its card desk, or scan a new pile.' : 'Scan a pile with your phone, or import a spreadsheet.'}
+            title="No live listings"
+            lede="Scan a pile with your phone, or import a spreadsheet."
           >
             <a class="btn" href="/inventory/scan">Scan cards</a>
             <a class="btn ghost" href="/mypokoin/spreadsheet">Sell via spreadsheet</a>
             <a class="btn ghost" href="/mypokoin/import">Export CSV</a>
             <a class="btn ghost" href="/marketplace">Find a card</a>
           </EmptyDesk>
-        </Match>
-        <Match when={onListings() && locationName() && rows()?.length}>
-          <LocationBoard rows={inventoryRowsForLocation(rows(), locationName())} location={locationName()} formatPrice={formatPrice} />
         </Match>
         <Match when={onListings() && !locationName() && rows()?.length}>
           <InventoryBoard

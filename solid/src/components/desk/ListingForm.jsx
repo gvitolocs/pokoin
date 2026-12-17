@@ -50,7 +50,7 @@ import { localizeStrategyName } from '@market/pricer.js';
 import { saveListingPhotos, uploadChatPhoto } from '@market/chat-client.js';
 import { game as currentGame } from '@market/game.js';
 import { listingBox } from '@market/inventory-listings.js';
-import { inventoryMarketLabel, priceCheckItem, priceCheckKey } from '@market/inventory-price.js';
+import { inventoryMarketLabel, priceCheckItem, priceCheckKey, priceGame } from '@market/inventory-price.js';
 import { deskLanguageChips, versionRedirects } from '@market/listing-languages.js';
 import { listingExtraChips, listingFoilOptions } from '@market/listing-faces.js';
 import { conditionChipSrc } from '@market/listing-meta.js';
@@ -606,7 +606,7 @@ export default function ListingForm(props) {
     let cancelled = false;
     (async () => {
       try {
-        const data = await fetchPriceCheck([item], await getBearer());
+        const data = await fetchPriceCheck([item], await getBearer(), { game: priceGame(card(), currentGame().id) });
         const value = Number(data?.prices?.[key]?.ctMatchedPkn);
         if (!cancelled) setProFloorPkn(Number.isFinite(value) && value > 0 ? value : null);
       } catch (_) {

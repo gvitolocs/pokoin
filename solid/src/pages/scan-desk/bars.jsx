@@ -1,5 +1,4 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js';
-import { GAMES, gameBasename, gameIdFromHost, setScanGameOverride } from '@market/game.js';
 import { encodeQr, qrLogoLayout, qrPath } from '@market/qr.js';
 import { phoneConnectUrl } from '@market/scan-api.js';
 import { CONDITIONS, FINISHES, LANGUAGES, STACK_SIZES } from '@market/scan-model.js';
@@ -305,28 +304,6 @@ export function DefaultsBar(props) {
     <section class={['scan-defaults', { 'is-stack-full': props.stackFull }]} aria-labelledby="scan-defaults-title">
       <h2 id="scan-defaults-title" class="scan-defaults-label" title="Changing these applies to the next cards you add. You choose whether cards already in the batch change too. Shift + a row key changes them.">Batch defaults</h2>
       <div class="scan-defaults-row">
-        {/* The TCG is the pokoin.com/{slug} prefix. Pokemon has no prefix. */}
-        <label class="sd-field sd-game" title="Switch TCG — phone catalog follows this">
-          <span>Game</span>
-          <select
-            value={d().game || gameIdFromHost()}
-            onChange={async (e) => {
-              const next = e.currentTarget.value;
-              const current = d().game || gameIdFromHost();
-              if (next === current && next === gameIdFromHost()) return;
-              await props.onChange({ game: next });
-              setScanGameOverride(next);
-              const base = gameBasename();
-              const path = window.location.pathname;
-              const rest = base && path.startsWith(base) ? (path.slice(base.length) || '/') : path;
-              const slug = GAMES[next]?.slug || '';
-              const tail = rest.startsWith('/') ? rest : `/${rest}`;
-              window.location.assign(`${slug ? `/${slug}` : ''}${tail}`);
-            }}
-          >
-            <For each={Object.values(GAMES)}>{(g) => <option value={g.id}>{g.name}</option>}</For>
-          </select>
-        </label>
         <label class="sd-field">
           <span>Language</span>
           <select value={d().language} onChange={(e) => props.onChange({ language: e.currentTarget.value })}>

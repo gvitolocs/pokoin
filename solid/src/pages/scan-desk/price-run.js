@@ -179,16 +179,29 @@ export function startPriceRun(rows, deps) {
   const claimed = [...rows];
 
   const run = async () => {
-    // Sold comps are read once per printing, four at a time.
+    const gameOf = typeof deps.gameOf === 'function' ? deps.gameOf : () => '';
+    const sliceKey = (row) => {
+      const g = gameOf(row);
+      const id = String(row.cardId);
+      return g ? `${g}:${id}` : id;
+    };
+    // Sold comps are read once per (game, printing), four at a time.
     const slices = new Map();
-    const todo = [...new Set(claimed.map((row) => String(row.cardId)))];
+    const todo = [];
+    const seenSlice = new Set();
+    for (const row of claimed) {
+      const k = sliceKey(row);
+      if (seenSlice.has(k)) continue;
+      seenSlice.add(k);
+      todo.push({ key: k, id: String(row.cardId), row });
+    }
     await Promise.all(Array.from({ length: Math.min(SLICES_CONCURRENCY, todo.length) }, async () => {
       while (todo.length) {
-        const id = todo.shift();
+        const one = todo.shift();
         try {
-          slices.set(id, await deps.loadSlices(id));
+          slices.set(one.key, await deps.loadSlices(one.id, one.row));
         } catch (_) {
-          slices.set(id, { ok: false, slices: [] });
+          slices.set(one.key, { ok: false, slices: [] });
         }
       }
     }));
@@ -197,7 +210,7 @@ export function startPriceRun(rows, deps) {
     const noComps = [];
     for (const row of claimed) {
       if (decided.has(row.id)) continue;
-      const entry = slices.get(String(row.cardId));
+      const entry = slices.get(sliceKey(row));
       if (!entry || entry.ok !== true || !Array.isArray(entry.slices)) {
         // A failed comps read is not "no comps": the row is asked again.
         settle(row, false);
@@ -209,21 +222,27 @@ export function startPriceRun(rows, deps) {
     }
 
     if (!noComps.length) return Promise.all(writes);
-    // No sold comps: the cheapest listed price, then the €10,000 fallback. One
-    // request for the printings that need it, cached per printing by the caller.
-    // A printing missing from the answer — nobody lists it, or the query failed
-    // — is priced from the fallback, so a transport error never strands the
-    // group at "Needs a price" and one dead printing prices only itself.
-    let listed = {};
-    try {
-      listed = (await deps.loadCheapest([...new Set(noComps.map((row) => String(row.cardId)))])) || {};
-    } catch (_) {
-      listed = {};
-    }
+    // No sold comps: the cheapest listed price, then the €10,000 fallback.
+    // Group by game so each TCG queries its own catalog.
+    const byGame = new Map();
     for (const row of noComps) {
-      if (decided.has(row.id)) continue;
-      const value = Number(listed[String(row.cardId)]);
-      writes.push(write(row, value > 0 ? value : scanFallbackPricePkn()));
+      const g = gameOf(row) || '';
+      if (!byGame.has(g)) byGame.set(g, []);
+      byGame.get(g).push(row);
+    }
+    for (const [g, groupRows] of byGame.entries()) {
+      let listed = {};
+      try {
+        const ids = [...new Set(groupRows.map((row) => String(row.cardId)))];
+        listed = (await (g ? deps.loadCheapest(ids, g) : deps.loadCheapest(ids))) || {};
+      } catch (_) {
+        listed = {};
+      }
+      for (const row of groupRows) {
+        if (decided.has(row.id)) continue;
+        const value = Number(listed[String(row.cardId)]);
+        writes.push(write(row, value > 0 ? value : scanFallbackPricePkn()));
+      }
     }
     return Promise.all(writes);
   };
