@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ART_CUT_BLEED_THUMB, POKEMON_ART_CUT, artCutFor } from './art-cut.js';
+import { artworkCleanFullArtSrc } from './art-figure-mask.js';
 import { isFeatureAlbumArt, resolveArtLayout } from './art-layout.js';
 import { groupArtworkRows } from './search-filters.js';
 
@@ -163,4 +164,16 @@ test('Mega Evolution 2-card Legendary Stadium halves resolve to full-tile bleed'
     resolveArtLayout({ name: 'Area Zero Underdepths', set: 'Stellar Crown', number: 'Uncommon | 131/142', art_layout: 'window' }),
     'window',
   );
+});
+
+test('artworkCleanFullArtSrc resolves only for bleed full-art cards with valid version', () => {
+  assert.match(
+    artworkCleanFullArtSrc({ name: 'Victini V', set: 'Battle Styles', number: '144/163', version: 'v308018' }),
+    /^\/card-images\/fullart-clean\/v308018\.webp\?v=clean-\d+$/,
+  );
+  assert.equal(
+    artworkCleanFullArtSrc({ name: 'Typhlosion', set: 'BREAKthrough', number: 'Holo Rare | 20/162', version: 'v221308', art_layout: 'window' }),
+    '',
+  );
+  assert.equal(artworkCleanFullArtSrc({ name: 'Victini V', version: '../bad' }), '');
 });
