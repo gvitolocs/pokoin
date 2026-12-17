@@ -57,7 +57,11 @@ import { conditionChipSrc } from '@market/listing-meta.js';
 import { defaultCardLanguage, getSearchLang } from '@market/locale.js';
 import { fiatFromPkn, LIST_CURRENCIES, listingPriceToPkn } from '@market/pkn.js';
 import { authAnchorRel, authFrom } from '@market/punchouts.js';
-import { suggestPriceFromSlices } from '@market/scan-pricing.js';
+import {
+  suggestPriceFromActiveMarket,
+  suggestPriceFromSlices,
+  suggestTrendFallbackFromComp,
+} from '@market/scan-pricing.js';
 import { priceInputFromPkn } from '@market/seller-currency.js';
 import { Action, track } from '@market/track.js';
 import { MAX_LISTING_PHOTOS, photoFileToJpeg } from '@market/user-photos.js';
@@ -587,30 +591,38 @@ export default function ListingForm(props) {
     firstEdition: chips().firstEd,
   }));
 
-  // The suggested price is the cheapest professional CardTrader seller of this
-  // printing with the same condition, language and finish; the sold graph
-  // only fills in when no such offer exists.
-  const [proFloorPkn, setProFloorPkn] = createSignal(null);
+  // The suggested price comes first from cards currently for sale in the latest
+  // day's CardTrader daily dump for the same condition, language and finish;
+  // Pokoin trends (the card's facet trend graph, then Cardmarket guide trend /
+  // TCGplayer market) fill in only when no such active offer exists.
+  const [marketComp, setMarketComp] = createSignal(null);
   const floorItem = createMemo(() => priceCheckItem({
     cardId: card().id,
     condition: condition(),
     language: language(),
+    foilState: foil(),
     reverse: foil() === 'reverse',
     firstEdition: chips().firstEd === true,
+    graded: Boolean(company() || grade()),
+    signed: chips().signed === true,
+    altered: chips().altered === true,
   }));
   const floorKey = createMemo(() => (signedIn() && /^\d+$/.test(floorItem().cardId) ? priceCheckKey(floorItem()) : ''));
   createEffect(floorKey, (key) => {
-    setProFloorPkn(null);
+    setMarketComp(null);
     if (!key) return undefined;
     const item = untrack(floorItem);
     let cancelled = false;
     (async () => {
       try {
-        const data = await fetchPriceCheck([item], await getBearer(), { game: priceGame(card(), currentGame().id) });
-        const value = Number(data?.prices?.[key]?.ctMatchedPkn);
-        if (!cancelled) setProFloorPkn(Number.isFinite(value) && value > 0 ? value : null);
+        const data = await fetchPriceCheck([item], await getBearer(), {
+          game: priceGame(card(), currentGame().id),
+          zeroOnly: true,
+        });
+        const comp = data?.prices?.[key] || data?.prices?.[item.cardId] || null;
+        if (!cancelled) setMarketComp(comp);
       } catch (_) {
-        // The sold graph stays the suggestion.
+        // The Pokoin trend graph stays the suggestion.
       }
     })();
     return () => {
@@ -619,7 +631,20 @@ export default function ListingForm(props) {
   });
 
   const graphPrice = createMemo(() => {
-    const pkn = proFloorPkn() ?? graphPkn();
+    const facets = {
+      condition: condition(),
+      language: language(),
+      reverse: foil() === 'reverse',
+      foil: foil() === 'foil' || foil() === 'holo',
+      firstEdition: chips().firstEd === true,
+      graded: Boolean(company() || grade()),
+      signed: chips().signed === true,
+      altered: chips().altered === true,
+    };
+    const comp = marketComp();
+    const pkn = suggestPriceFromActiveMarket(comp, facets)
+      ?? graphPkn()
+      ?? suggestTrendFallbackFromComp(comp, facets);
     if (!(pkn > 0)) return '';
     return currency() === 'PKN'
       ? formatPknNumber(Math.round(pkn), { maximumFractionDigits: 0 })

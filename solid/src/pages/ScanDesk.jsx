@@ -256,6 +256,7 @@ function ScanDeskDesk(props) {
   // held for the whole mount: an in-flight read answers for its printing, so a
   // new scan never re-queries what a slow request already covers.
   const slicesCache = new Map();
+  const marketCompCache = new Map();
   const cheapestCache = new Map();
   const cheapestInFlight = new Map();
   // rowId → the shape whose price field the seller typed in (see rowNeedsPrice).
@@ -1976,6 +1977,53 @@ function ScanDeskDesk(props) {
   // ---------------------------------------------------------------- prices + images
 
   /**
+   * Live latest-day CardTrader active-market comps for a batch of Scan desk
+   * rows of one TCG, cached per (game, facet-key) for the mount so repeated
+   * scans of the same printing shape reuse one API round trip.
+   */
+  async function loadMarketPrices(groupRows, rowGame) {
+    const g = priceGame({ game: rowGame }, untrack(defaults).game || gameIdFromHost());
+    const prices = {};
+    const missing = [];
+    const seen = new Set();
+    for (const row of groupRows) {
+      const itemKey = priceCheckKey(row);
+      const cacheKey = `${g}:${itemKey}`;
+      if (marketCompCache.has(cacheKey)) {
+        const cached = marketCompCache.get(cacheKey);
+        if (cached) prices[itemKey] = cached;
+        continue;
+      }
+      if (seen.has(itemKey)) continue;
+      seen.add(itemKey);
+      missing.push({ itemKey, cacheKey, item: priceCheckItem(row) });
+    }
+    if (missing.length) {
+      try {
+        const bearer = await token();
+        for (let at = 0; at < missing.length; at += PRICE_CHECK_LIMIT) {
+          const chunk = missing.slice(at, at + PRICE_CHECK_LIMIT);
+          const answer = await fetchPriceCheck(chunk.map((entry) => entry.item), bearer, {
+            game: g,
+            zeroOnly: true,
+          });
+          if (!answer?.prices || typeof answer.prices !== 'object') {
+            return { ok: false, prices: null };
+          }
+          for (const entry of chunk) {
+            const comp = answer.prices[entry.itemKey] || answer.prices[String(entry.item.cardId)] || null;
+            marketCompCache.set(entry.cacheKey, comp);
+            if (comp) prices[entry.itemKey] = comp;
+          }
+        }
+      } catch (_) {
+        return { ok: false, prices: null };
+      }
+    }
+    return { ok: true, prices };
+  }
+
+  /**
    * Sold comps for one printing, once for the mount: the promise itself is
    * cached so every row of that printing shares the request, and a read that
    * failed is dropped instead of being kept as "no comps".
@@ -2068,6 +2116,8 @@ function ScanDeskDesk(props) {
       books,
       liveRow: (id) => untrack(displayRows)[id],
       gameOf: (row) => priceGame(row, picked.game || gameIdFromHost()),
+      compKeyOf: priceCheckKey,
+      loadMarket: loadMarketPrices,
       loadSlices: loadPriceSlices,
       loadCheapest: loadCheapestPrices,
       save: (row, patch) => patchRows([row.id], patch, { record: false }),
@@ -2524,6 +2574,7 @@ function ScanDeskDesk(props) {
     priceFailures = new Map();
     priceRetryAt = new Map();
     lastSuggested = new Map();
+    marketCompCache.clear();
     strategyWritten = new Map();
     strategyAsked = new Map();
     clearTimeout(strategyRetryTimer);

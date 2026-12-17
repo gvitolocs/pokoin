@@ -1,17 +1,20 @@
 /**
  * The Scan desk pricing run: one row at a time, never one run at a time.
  *
- * A row's price comes from sold comps, else the cheapest listed price, else the
- * documented fallback, so no active row reaches the upload without one. Each row
- * is claimed on its own (`scan-desk/price-requests.js`) and is asked for one
- * printing shape, so a new scan, another row's save or a batch change never
- * cancels a lookup that is already in flight.
+ * A row's default suggested price comes first from cards currently for sale in
+ * the latest day's CardTrader daily dump (`loadMarket`), then falls back to
+ * Pokoin trends (facet trend slices via `loadSlices`, Cardmarket guide trend,
+ * TCGplayer market, other sellers' cheapest Pokoin listing), else the
+ * documented €10,000 fallback, so no active row reaches the upload without one.
+ * Each row is claimed on its own (`scan-desk/price-requests.js`) and is asked
+ * for one printing shape, so a new scan, another row's save or a batch change
+ * never cancels a lookup that is already in flight.
  *
  * A suggestion is written only after the live row has been re-read: a row that
  * changed printing or facets, stopped being active, or got a manual price in the
  * meantime is not overwritten, and its claim is dropped rather than left behind.
  *
- * The desk hands this module the primitives it owns (`loadSlices`,
+ * The desk hands this module the primitives it owns (`loadMarket`, `loadSlices`,
  * `loadCheapest`, `save`, `retry`) and the row store; everything else — what to
  * ask for, when a row is stale, which rung of the price chain applies — lives
  * here and is tested without a browser.
@@ -23,7 +26,9 @@ import {
   priceFieldCommit,
   scanFacets,
   scanFallbackPricePkn,
+  suggestPriceFromActiveMarket,
   suggestPriceFromSlices,
+  suggestTrendFallbackFromComp,
 } from '../../../../market/src/scan-pricing.js';
 import { claimRows, dropRows, isAskable, markSettled } from './price-requests.js';
 
@@ -180,16 +185,60 @@ export function startPriceRun(rows, deps) {
 
   const run = async () => {
     const gameOf = typeof deps.gameOf === 'function' ? deps.gameOf : () => '';
+    const compKeyOf = typeof deps.compKeyOf === 'function' ? deps.compKeyOf : (row) => String(row.cardId);
     const sliceKey = (row) => {
       const g = gameOf(row);
       const id = String(row.cardId);
       return g ? `${g}:${id}` : id;
     };
-    // Sold comps are read once per (game, printing), four at a time.
+
+    const writes = [];
+    const marketComps = new Map();
+    let needTrendFallback = claimed;
+
+    // Step 1: Currently-for-sale active listings from the latest day's
+    // CardTrader daily dump (grouped per TCG so every game hits its own catalog).
+    if (typeof deps.loadMarket === 'function') {
+      needTrendFallback = [];
+      const marketByGame = new Map();
+      for (const row of claimed) {
+        const g = gameOf(row) || '';
+        if (!marketByGame.has(g)) marketByGame.set(g, []);
+        marketByGame.get(g).push(row);
+      }
+      for (const [g, groupRows] of marketByGame.entries()) {
+        let answer = null;
+        try {
+          answer = await deps.loadMarket(groupRows, g);
+        } catch (_) {
+          answer = { ok: false, prices: null };
+        }
+        if (!answer || answer.ok !== true || !answer.prices || typeof answer.prices !== 'object') {
+          for (const row of groupRows) {
+            if (!decided.has(row.id)) settle(row, false);
+          }
+          continue;
+        }
+        for (const row of groupRows) {
+          if (decided.has(row.id)) continue;
+          const comp = answer.prices[compKeyOf(row)] || answer.prices[String(row.cardId)] || null;
+          marketComps.set(row.id, comp);
+          const activePkn = suggestPriceFromActiveMarket(comp, facetsOf(row));
+          if (activePkn > 0) writes.push(write(row, activePkn));
+          else needTrendFallback.push(row);
+        }
+      }
+    }
+
+    if (!needTrendFallback.length) return Promise.all(writes);
+
+    // Step 2: Pokoin trend fallback — facet trend slices (read once per
+    // (game, printing), four at a time), then Cardmarket/TCGplayer trend and
+    // other sellers' cheapest Pokoin listing.
     const slices = new Map();
     const todo = [];
     const seenSlice = new Set();
-    for (const row of claimed) {
+    for (const row of needTrendFallback) {
       const k = sliceKey(row);
       if (seenSlice.has(k)) continue;
       seenSlice.add(k);
@@ -206,26 +255,49 @@ export function startPriceRun(rows, deps) {
       }
     }));
 
-    const writes = [];
-    const noComps = [];
-    for (const row of claimed) {
+    const noTrend = [];
+    const hadMarket = typeof deps.loadMarket === 'function';
+    for (const row of needTrendFallback) {
       if (decided.has(row.id)) continue;
       const entry = slices.get(sliceKey(row));
-      if (!entry || entry.ok !== true || !Array.isArray(entry.slices)) {
+      const facets = facetsOf(row);
+      const slicesOk = Boolean(entry && entry.ok === true && Array.isArray(entry.slices));
+      if (!slicesOk && !hadMarket) {
         // A failed comps read is not "no comps": the row is asked again.
         settle(row, false);
         continue;
       }
-      const pkn = suggestPriceFromSlices(entry.slices, facetsOf(row));
-      if (pkn > 0) writes.push(write(row, pkn));
-      else noComps.push(row);
+      const slicePkn = slicesOk ? suggestPriceFromSlices(entry.slices, facets) : null;
+      if (slicePkn > 0) {
+        writes.push(write(row, slicePkn));
+        continue;
+      }
+      const compTrendPkn = suggestTrendFallbackFromComp(marketComps.get(row.id), facets);
+      if (compTrendPkn > 0) {
+        writes.push(write(row, compTrendPkn));
+        continue;
+      }
+      if (!slicesOk) {
+        settle(row, false);
+        continue;
+      }
+      noTrend.push(row);
     }
 
-    if (!noComps.length) return Promise.all(writes);
-    // No sold comps: the cheapest listed price, then the €10,000 fallback.
-    // Group by game so each TCG queries its own catalog.
+    if (!noTrend.length) return Promise.all(writes);
+    // When `loadMarket` already checked `pokoinCheapestPkn` (excluding the
+    // seller's own listings), do not fall back to `marketplace-card-cheapest-price`
+    // which includes the seller's own listings across unrelated facets.
+    if (hadMarket) {
+      for (const row of noTrend) {
+        if (decided.has(row.id)) continue;
+        writes.push(write(row, scanFallbackPricePkn()));
+      }
+      return Promise.all(writes);
+    }
+    // Legacy callers without `loadMarket`: cheapest listed price, then €10,000.
     const byGame = new Map();
-    for (const row of noComps) {
+    for (const row of noTrend) {
       const g = gameOf(row) || '';
       if (!byGame.has(g)) byGame.set(g, []);
       byGame.get(g).push(row);

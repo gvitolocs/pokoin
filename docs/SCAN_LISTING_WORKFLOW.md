@@ -134,16 +134,18 @@ Dense table, newest at the bottom, auto-scroll while the last row is in view.
 | Price | Seller's local currency (stored in PKN); greyed "suggested" when prefilled | inline |
 | State | matched / check / unmatched / merged ×n | `Enter` confirm |
 
-Prices prefill once per row+facet signature, 4 printings at a time. The
-suggestion follows the row's facets from
-`GET /api/marketplace-card-sales?cardId=&slices=1` (per-day
-condition × language × reverse × 1st-edition medians): exact facets first,
-then relaxing the finish/1st flag, then the nearest condition in the same
-language, then other languages in tiers: KO → JP → European (IT, FR, DE,
-ES, PT, NL, PL, RU together) → EN → any other language, skipping the card’s
-own language. Within each tier, nearest condition wins, then freshness. When the printing has no sold comps at all, the cheapest listed PKN
-(`GET /api/marketplace-card-cheapest-price?cardIds=`) is the floor. With neither sold comps nor a listing the default is 10,000 EUR
-converted to PKN (`scanFallbackPricePkn` in `market/src/scan-pricing.js`), so a row never needs a price before upload. Nobody buys at
+Prices prefill once per row+facet signature. The suggestion comes first from
+**currently-for-sale listings in the latest day's CardTrader daily dump**
+(`GET /api/marketplace-price-check` per TCG, exact facets via
+`suggestPriceFromActiveMarket`: `ctMatchedPkn` / `ctMatchZeroAll.CLFE`). Only
+when no currently-for-sale offer exists for those exact facets does it fall back
+to **Pokoin trends**: facet-matched Pokoin trend slices
+(`GET /api/marketplace-card-sales?cardId=&slices=1`, relaxing finish/1st →
+nearest condition → language tiers KO → JP → European → EN → other), then
+Cardmarket guide trend / TCGplayer market / other sellers' cheapest Pokoin
+listing (`suggestTrendFallbackFromComp`). With neither active offers nor trend
+data the default is 10,000 EUR converted to PKN (`scanFallbackPricePkn` in
+`market/src/scan-pricing.js`), so a row never needs a price before upload. Nobody buys at
 that price, so `pokoin-api job price-fallback-listings` (05:30 UTC,
 `deploy/systemd/pokoin-rust-job-price-fallback-listings.timer`) reprices
 every listing still at it from the CardTrader price store once its facets
