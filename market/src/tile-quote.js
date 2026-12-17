@@ -118,31 +118,32 @@ export function bidFromCard(card) {
 /**
  * The trend chip (PH-C051): a real non-zero move measured over enough data.
  *
- * It measures ONE printing facet — near mint, in the card's own language — over a
- * 30-day month against the month before. A card with no near-mint market in those
- * languages falls back to the same month measured over every condition and language
- * together, and `trendFacet` says which of the two it is (`30d:NM:EN`, `30d:NM:JP`,
- * `30d:NM:ZH`, `30d:ALL`). The returned `label` is that facet in words, so the chip
- * never looks like a near-mint figure when it is the pooled one. A payload stamped by
- * the older all-conditions WEEKLY rule (no facet, or `blend` / `facet`) still draws no
- * chip: the tile shows a figure only when it can say what it was measured on.
+ * It measures ONE printing facet — near mint, in the card's own language — as a
+ * daily price diff (latest observed sale day against the immediately preceding
+ * observed sale day). A card with no qualifying near-mint pair in those languages
+ * falls back to the same daily diff over every condition and language together, and
+ * `trendFacet` says which of the two it is (`1d:NM:EN`, `1d:NM:JP`, `1d:NM:ZH`,
+ * `1d:ALL`). The returned `label` is that facet in words, so the chip never looks
+ * like a near-mint figure when it is the pooled one. A payload stamped by an older
+ * rule (no facet, `blend` / `facet`, or legacy `30d:...`) draws no chip: the tile
+ * shows a figure only when it can say what it was measured on.
  *
- * The figure is only shown with its own evidence: TREND_MIN_DAYS DISTINCT positive
- * sale days in EACH 30-day window, carried beside the percentage by the producer
- * (scripts/sync-marketplace-rails.py, the one place the rule is computed). Both counts
- * must be present and clear the bar, so a payload stamped by an older, looser rule — or
+ * The figure is only shown with its own evidence: TREND_MIN_DAYS (1) positive sale
+ * day on each side of the daily diff, carried beside the percentage by the producer
+ * (scripts/sync-marketplace-rails.py and pokoin-rust sold_trends.rs). Both counts
+ * must be present and clear the bar, so a payload stamped by an older rule — or
  * by a run whose trend read failed — draws no badge instead of a stale or thin
  * percentage.
  */
-export const TREND_MIN_DAYS = 2;
+export const TREND_MIN_DAYS = 1;
 
-const TREND_WINDOW_DAYS = 30;
+const TREND_WINDOW_DAYS = 1;
 const TREND_CONDITION = 'NM';
 const TREND_FALLBACK_CONDITION = 'ALL';
-/** The near-mint facets the producer stamps, mapped to the language they measured. */
-const TREND_NEAR_MINT_FACETS = { '30D:NM:EN': 'EN', '30D:NM:JP': 'JP', '30D:NM:ZH': 'ZH' };
-/** The pooled facet: every condition and every language, so no language is claimed. */
-const TREND_FALLBACK_FACET = '30D:ALL';
+/** The daily near-mint facets the producer stamps, mapped to the language they measured. */
+const TREND_NEAR_MINT_FACETS = { '1D:NM:EN': 'EN', '1D:NM:JP': 'JP', '1D:NM:ZH': 'ZH' };
+/** The daily pooled facet: every condition and every language, so no language is claimed. */
+const TREND_FALLBACK_FACET = '1D:ALL';
 
 export function trendFromCard(card) {
   const pct = Number(card?.trendPct);

@@ -541,9 +541,10 @@ proof = ["pokoin-rust/crates/commerce/tests/firestore_flow.rs::seller_sale_notif
 status = "partial"
 
 # PH-C051: a single-card grid/rail tile is the picture plus a compact red Buy pill, the Bid half and a trend chip.
-# The chip ships with its evidence: TREND_MIN_DAYS (2) distinct positive sale days in EACH 30-day window, measured
-# in one language (EN, JP or ZH) near mint and named by trendFacet (30d:NM:EN, 30d:NM:JP, 30d:NM:ZH). A card with
-# no near-mint month that qualifies falls back to the same month over every condition and language (30d:ALL),
+# The chip ships with its evidence: daily price diff (TREND_MIN_DAYS = 1 positive sale day on each side:
+# latest observed sale day vs immediately preceding observed sale day within a 30-day lookback), measured
+# in one language (EN, JP or ZH) near mint and named by trendFacet (1d:NM:EN, 1d:NM:JP, 1d:NM:ZH). A card with
+# no qualifying near-mint pair falls back to the same daily diff over every condition and language (1d:ALL),
 # which always loses to a near-mint figure however thin; the chip prints that facet beside the figure, so a
 # fallback never looks like a near-mint one. Counted by scripts/sync-marketplace-rails.py and re-checked by
 # market/src/tile-quote.js, which drops the chip rather than trusting a percentage with no known facet and no day

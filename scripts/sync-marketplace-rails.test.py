@@ -376,10 +376,11 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
         return [value] * n
 
     def test_trend_rule_constants_are_monthly_near_mint(self):
-        # The approved rule: TREND_MIN_DAYS distinct positive near-mint sale days in
-        # EACH 30-day window, measured per EN / JP / ZH printing.
-        self.assertEqual(rails.TREND_MIN_DAYS, 2)
-        self.assertEqual(rails.TREND_WINDOW_DAYS, 30)
+        # The approved rule: daily diff (latest observed sale day vs immediately
+        # preceding observed sale day within TREND_LOOKBACK_DAYS), measured per EN / JP / ZH printing.
+        self.assertEqual(rails.TREND_MIN_DAYS, 1)
+        self.assertEqual(rails.TREND_WINDOW_DAYS, 1)
+        self.assertEqual(rails.TREND_LOOKBACK_DAYS, 30)
         self.assertEqual(rails.TREND_CONDITION, "NM")
         self.assertEqual(rails.TREND_LANGUAGES, ("EN", "JP", "ZH"))
         # A card with no such market falls back to every condition and language, and
@@ -405,7 +406,7 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
         n = rails.TREND_MIN_DAYS
         self.assertIsNone(rails.sold_trend_pct(self.days(20, n - 1), self.days(10, n)))
         self.assertIsNone(rails.sold_trend_pct(self.days(20, n), self.days(10, n - 1)))
-        self.assertIsNone(rails.sold_trend_pct([20], [10, 10]))
+        self.assertIsNone(rails.sold_trend_pct([], [10, 10]))
         self.assertIsNone(rails.sold_trend_pct([], []))
 
     def test_sold_trend_pct_filters_nonpositive_and_junk(self):
@@ -414,7 +415,7 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
         self.assertEqual(
             rails.sold_trend_pct([0, "x", 20, 20, 21, 22, 22], [-5, 16, 16, 17, 18, 18]), 23.53
         )
-        self.assertIsNone(rails.sold_trend_pct([0, "x", 20], self.days(10)))
+        self.assertIsNone(rails.sold_trend_pct([0, "x", -1], self.days(10)))
 
     def test_sold_trend_pct_no_positive_baseline_is_none(self):
         self.assertIsNone(rails.sold_trend_pct(self.days(20), [0, 0, 0, 0, 0]))
@@ -424,7 +425,7 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
         # rule instead of trusting whoever stamped the payload.
         trend = rails.sold_trend(self.days(20, 6), self.days(10, 5))
         self.assertEqual(trend, {"pct": 100.0, "recentDays": 6, "baselineDays": 5})
-        self.assertIsNone(rails.sold_trend(self.days(20, 1), self.days(10, 9)))
+        self.assertIsNone(rails.sold_trend([], self.days(10, 9)))
 
     ANCHOR = datetime(2026, 1, 31, tzinfo=timezone.utc).date()
 
@@ -454,91 +455,92 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
     def all_rows(self, cid, offsets, value):
         return self.sale_rows(cid, offsets, value, language="ALL", scope=rails.TREND_FALLBACK_FACET)
 
-    # The recent month is offsets 0..29, the baseline month offsets 30..59.
-    RECENT = (0, 1, 2, 3, 4)
-    BASELINE = (30, 31, 32, 33, 34)
+    # Daily diff compares the latest observed sale day (offset 0) against the
+    # immediately preceding observed sale day (offset 1) within the 30-day lookback.
+    RECENT = (0,)
+    BASELINE = (1,)
 
     def test_sold_trend_map_buckets_by_window(self):
-        # A: 5 recent days against 5 baseline days; B: recent days and no baseline
-        # at all, so it is too thin and gets no entry.
+        # A: latest sale day vs prior sale day; B: only one sale day, no prior day,
+        # so it is too thin and gets no entry.
         rows = (
             self.sale_rows("A", self.RECENT, 20)
             + self.sale_rows("A", self.BASELINE, 10)
-            + self.sale_rows("B", (0, 1, 2, 3), 30)
+            + self.sale_rows("B", (0,), 30)
         )
         self.assertEqual(
             rails.sold_trend_map(rows, today=self.ANCHOR),
             {
                 "A": {
                     "pct": 100.0,
-                    "recentDays": 5,
-                    "baselineDays": 5,
+                    "recentDays": 1,
+                    "baselineDays": 1,
                     "language": "EN",
-                    "facet": "30d:NM:EN",
+                    "facet": "1d:NM:EN",
                 }
             },
         )
 
     def test_sold_trend_map_counts_distinct_days_not_rows(self):
-        # Six rows on one day are ONE sale day: they cannot reach the minimum alone.
-        thin = self.sale_rows("A", (0, 0, 0, 0, 0, 0), 20) + self.sale_rows("A", self.BASELINE, 10)
+        # Six rows on one day are ONE sale day: they cannot form a daily diff alone.
+        thin = self.sale_rows("A", (0, 0, 0, 0, 0, 0), 20)
         self.assertEqual(rails.sold_trend_map(thin, today=self.ANCHOR), {})
-        # Duplicates inside a qualifying window collapse, so the evidence stays honest.
-        rows = self.sale_rows("A", (0, 0, 1, 2, 2), 20) + self.sale_rows("A", (30, 31), 10)
+        # Duplicates on the same day collapse to one day observation.
+        rows = self.sale_rows("A", (0, 0), 20) + self.sale_rows("A", (1, 1), 10)
         self.assertEqual(
             rails.sold_trend_map(rows, today=self.ANCHOR)["A"],
-            {"pct": 100.0, "recentDays": 3, "baselineDays": 2, "language": "EN", "facet": "30d:NM:EN"},
+            {"pct": 100.0, "recentDays": 1, "baselineDays": 1, "language": "EN", "facet": "1d:NM:EN"},
         )
 
     def test_sold_trend_map_anchors_on_latest_day_when_today_absent(self):
-        # No explicit today: the latest observed sale day anchors the windows.
-        rows = self.sale_rows("A", (1, 2, 3, 4, 5, 6, 7), 20) + self.sale_rows("A", (31, 32, 33, 34, 35, 36), 10)
+        # No explicit today: the latest observed sale day anchors the lookback.
+        rows = self.sale_rows("A", (1,), 20) + self.sale_rows("A", (2, 3, 4), 10)
         self.assertEqual(
             rails.sold_trend_map(rows),
             {
                 "A": {
                     "pct": 100.0,
-                    "recentDays": 7,
-                    "baselineDays": 6,
+                    "recentDays": 1,
+                    "baselineDays": 1,
                     "language": "EN",
-                    "facet": "30d:NM:EN",
+                    "facet": "1d:NM:EN",
                 }
             },
         )
 
     def test_sold_trend_map_keeps_the_language_with_more_sale_days(self):
-        # JP is measured on 7 sale days, EN on 5: the chip carries JP.
+        # Both EN and JP traded on offset 0, JP has 4 sale days vs EN's 2: JP wins.
         rows = (
-            self.sale_rows("A", (0, 1, 2), 20)
-            + self.sale_rows("A", (30, 31), 10, language="EN")
-            + self.sale_rows("A", (0, 1, 2, 3), 30, language="JP")
-            + self.sale_rows("A", (30, 31, 32), 15, language="JP")
+            self.sale_rows("A", (0,), 20)
+            + self.sale_rows("A", (1,), 10, language="EN")
+            + self.sale_rows("A", (0,), 30, language="JP")
+            + self.sale_rows("A", (1, 2, 3), 15, language="JP")
         )
         self.assertEqual(
             rails.sold_trend_map(rows, today=self.ANCHOR),
             {
                 "A": {
                     "pct": 100.0,
-                    "recentDays": 4,
-                    "baselineDays": 3,
+                    "recentDays": 1,
+                    "baselineDays": 1,
                     "language": "JP",
-                    "facet": "30d:NM:JP",
+                    "facet": "1d:NM:JP",
                 }
             },
         )
 
     def test_sold_trend_map_breaks_a_language_tie_on_en(self):
-        # Equal evidence: EN wins even when the JP rows arrive first, so the chip
-        # does not flip between runs on row order.
+        # Equal freshness and day counts: EN wins even when JP rows arrive first,
+        # so the chip does not flip between runs on row order.
         rows = (
-            self.sale_rows("A", (0, 1), 30, language="JP")
-            + self.sale_rows("A", (30, 31), 15, language="JP")
-            + self.sale_rows("A", (0, 1), 20)
-            + self.sale_rows("A", (30, 31), 10)
+            self.sale_rows("A", (0,), 30, language="JP")
+            + self.sale_rows("A", (1,), 15, language="JP")
+            + self.sale_rows("A", (0,), 20)
+            + self.sale_rows("A", (1,), 10)
         )
         self.assertEqual(
             rails.sold_trend_map(rows, today=self.ANCHOR)["A"],
-            {"pct": 100.0, "recentDays": 2, "baselineDays": 2, "language": "EN", "facet": "30d:NM:EN"},
+            {"pct": 100.0, "recentDays": 1, "baselineDays": 1, "language": "EN", "facet": "1d:NM:EN"},
         )
 
     def test_sold_trend_map_ignores_other_languages_and_missing_language(self):
@@ -559,24 +561,23 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
             {
                 "C": {
                     "pct": 100.0,
-                    "recentDays": 5,
-                    "baselineDays": 5,
+                    "recentDays": 1,
+                    "baselineDays": 1,
                     "language": "ZH",
-                    "facet": "30d:NM:ZH",
+                    "facet": "1d:NM:ZH",
                 }
             },
         )
 
     def test_sold_trend_map_window_bounds(self):
-        # 31 to 60 days before the anchor is the baseline month; 61 is outside.
-        inside = self.sale_rows("A", (0, 1), 20) + self.sale_rows("A", (30, 59), 10)
+        # 0 to 29 days before the anchor is the 30-day lookback; offset 30 is outside.
+        inside = self.sale_rows("A", (0,), 20) + self.sale_rows("A", (29,), 10)
         self.assertEqual(
             rails.sold_trend_map(inside, today=self.ANCHOR)["A"],
-            {"pct": 100.0, "recentDays": 2, "baselineDays": 2, "language": "EN", "facet": "30d:NM:EN"},
+            {"pct": 100.0, "recentDays": 1, "baselineDays": 1, "language": "EN", "facet": "1d:NM:EN"},
         )
-        # Only the 61-day row remains once the in-window baseline day is dropped:
-        # a single baseline day is too thin, so no chip.
-        outside = self.sale_rows("B", (0, 1), 20) + self.sale_rows("B", (60,), 10)
+        # Offset 30 is dropped, leaving only 1 day in lookback: no chip.
+        outside = self.sale_rows("B", (0,), 20) + self.sale_rows("B", (30,), 10)
         self.assertEqual(rails.sold_trend_map(outside, today=self.ANCHOR), {})
 
     def test_sold_trend_map_empty_is_empty(self):
@@ -584,17 +585,17 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
 
     def test_sold_trend_map_falls_back_to_all_conditions(self):
         # A card that only ever traded in played conditions, in languages the chip
-        # does not measure: the pooled scope carries the month instead of no chip.
+        # does not measure: the pooled scope carries the daily diff instead of no chip.
         rows = self.all_rows("A", self.RECENT, 20) + self.all_rows("A", self.BASELINE, 10)
         self.assertEqual(
             rails.sold_trend_map(rows, today=self.ANCHOR),
             {
                 "A": {
                     "pct": 100.0,
-                    "recentDays": 5,
-                    "baselineDays": 5,
+                    "recentDays": 1,
+                    "baselineDays": 1,
                     "language": None,
-                    "facet": "30d:ALL",
+                    "facet": "1d:ALL",
                 }
             },
         )
@@ -604,59 +605,55 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
         # so a chip that can name the printing never claims the pooled one.
         rows = (
             self.all_rows("A", range(0, 9), 5)
-            + self.all_rows("A", range(30, 39), 5)
-            + self.sale_rows("A", (0, 1), 20)
-            + self.sale_rows("A", (30, 31), 10)
+            + self.sale_rows("A", (0,), 20)
+            + self.sale_rows("A", (1,), 10)
         )
         self.assertEqual(
             rails.sold_trend_map(rows, today=self.ANCHOR)["A"],
-            {"pct": 100.0, "recentDays": 2, "baselineDays": 2, "language": "EN", "facet": "30d:NM:EN"},
+            {"pct": 100.0, "recentDays": 1, "baselineDays": 1, "language": "EN", "facet": "1d:NM:EN"},
         )
 
     def test_sold_trend_map_falls_back_when_near_mint_is_too_thin(self):
-        # One near-mint day in the baseline month is not a measurement; the pooled
-        # scope is, so the tile still carries a chip.
+        # A single near-mint day has no prior day to diff; the pooled scope has two
+        # days, so the tile still carries a chip.
         rows = (
-            self.sale_rows("A", (0, 1), 20)
-            + self.sale_rows("A", (30,), 10)
-            + self.all_rows("A", (0, 1, 2), 20)
-            + self.all_rows("A", (30, 31, 32), 10)
+            self.sale_rows("A", (0,), 20)
+            + self.all_rows("A", (0,), 20)
+            + self.all_rows("A", (1, 2), 10)
         )
         self.assertEqual(
             rails.sold_trend_map(rows, today=self.ANCHOR),
             {
                 "A": {
                     "pct": 100.0,
-                    "recentDays": 3,
-                    "baselineDays": 3,
+                    "recentDays": 1,
+                    "baselineDays": 1,
                     "language": None,
-                    "facet": "30d:ALL",
+                    "facet": "1d:ALL",
                 }
             },
         )
 
     def test_sold_trend_map_too_thin_in_both_scopes_gets_no_entry(self):
         rows = (
-            self.sale_rows("A", (0, 1), 20)
-            + self.sale_rows("A", (30,), 10)
+            self.sale_rows("A", (0,), 20)
             + self.all_rows("A", (0,), 20)
-            + self.all_rows("A", (30, 31), 10)
         )
         self.assertEqual(rails.sold_trend_map(rows, today=self.ANCHOR), {})
 
     def test_sold_trend_map_scopes_are_not_pooled_with_near_mint(self):
-        # Two days near mint and two days pooled are two measurements of two
-        # different things: neither reaches TREND_MIN_DAYS by borrowing the other.
+        # Near mint and pooled are two different scopes: near mint wins on its own
+        # observations without borrowing from pooled rows.
         rows = (
-            self.sale_rows("A", (0, 1), 20, language="JP")
-            + self.sale_rows("A", (30, 31), 10, language="JP")
-            + self.all_rows("A", (0, 1), 20)
-            + self.all_rows("A", (30, 31), 10)
+            self.sale_rows("A", (0,), 20, language="JP")
+            + self.sale_rows("A", (1,), 10, language="JP")
+            + self.all_rows("A", (0,), 20)
+            + self.all_rows("A", (1,), 10)
         )
         measured = rails.sold_trend_map(rows, today=self.ANCHOR)
-        self.assertEqual(measured["A"]["facet"], "30d:NM:JP")
-        self.assertEqual(measured["A"]["recentDays"], 2)
-        self.assertEqual(measured["A"]["baselineDays"], 2)
+        self.assertEqual(measured["A"]["facet"], "1d:NM:JP")
+        self.assertEqual(measured["A"]["recentDays"], 1)
+        self.assertEqual(measured["A"]["baselineDays"], 1)
 
     def test_sold_trend_map_row_without_scope_is_near_mint(self):
         # The pre-fallback read sent no scope key at all: it keeps its old meaning,
@@ -676,24 +673,23 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
         self.assertEqual(rails.sold_trend_map(other, today=self.ANCHOR), {})
 
     def test_sold_trend_map_anchor_spans_both_scopes(self):
-        # The newest row of EITHER scope anchors the windows: here only the pooled
-        # sale happened on the anchor day, and the near-mint months are measured
-        # against it. Anchoring on the near-mint rows alone drops a day above it and
-        # leaves the chip unproven.
+        # The newest row of EITHER scope anchors the lookback: here only the pooled
+        # sale happened on the anchor day, and the near-mint pair falls inside the
+        # 30-day lookback against it.
         rows = (
             self.all_rows("A", (0,), 15)
-            + self.sale_rows("A", (2, 3), 20)
-            + self.sale_rows("A", (32, 33), 10)
+            + self.sale_rows("A", (2,), 20)
+            + self.sale_rows("A", (29,), 10)
         )
         self.assertEqual(
             rails.sold_trend_map(rows),
             {
                 "A": {
                     "pct": 100.0,
-                    "recentDays": 2,
-                    "baselineDays": 2,
+                    "recentDays": 1,
+                    "baselineDays": 1,
                     "language": "EN",
-                    "facet": "30d:NM:EN",
+                    "facet": "1d:NM:EN",
                 }
             },
         )
@@ -737,7 +733,7 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
         self.assertIn("d.median_pkn > 0", sql)
 
     def test_sold_median_windows_read_defaults_to_two_months(self):
-        # The read covers both 30-day windows and keeps its own statement budget.
+        # The read covers the 30-day lookback window and keeps its own statement budget.
         seen = []
         rails.psql_json_lines = lambda sql, timeout=45, required=False: (seen.append((sql, timeout)), [])[1]
         try:
@@ -746,8 +742,8 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
             rails.psql_json_lines = _refuse_database
         sql, timeout = seen[0]
         self.assertEqual(timeout, 60)
-        self.assertIn("- (60 - 1)", sql)
-        self.assertEqual(sql, rails.sold_median_windows_sql(60))
+        self.assertIn("- (30 - 1)", sql)
+        self.assertEqual(sql, rails.sold_median_windows_sql(30))
 
     def test_tile_sql_carries_the_offer_count_and_median(self):
         # The concrete ask/bid listing now comes from the shared view, not inline
@@ -902,7 +898,7 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
                 "recentDays": rails.TREND_MIN_DAYS,
                 "baselineDays": rails.TREND_MIN_DAYS,
                 "language": "EN",
-                "facet": "30d:NM:EN",
+                "facet": "1d:NM:EN",
             }
             for cid, pct in mapping.items()
         }
@@ -926,7 +922,7 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
             rails.stamp_trend(cards)
             self.assertEqual(cards[0]["trendRecentDays"], rails.TREND_MIN_DAYS)
             self.assertEqual(cards[0]["trendBaselineDays"], rails.TREND_MIN_DAYS)
-            self.assertEqual(cards[0]["trendFacet"], "30d:NM:EN")
+            self.assertEqual(cards[0]["trendFacet"], "1d:NM:EN")
         finally:
             rails._TREND_CACHE.clear()
 
@@ -937,19 +933,19 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
         rails._TREND_CACHE["map"] = {
             "42": {
                 "pct": 12.5,
-                "recentDays": 6,
-                "baselineDays": 5,
+                "recentDays": 1,
+                "baselineDays": 1,
                 "language": None,
-                "facet": "30d:ALL",
+                "facet": "1d:ALL",
             }
         }
         try:
             cards = [{"card_id": "42", "id": "42"}]
             rails.stamp_trend(cards)
-            self.assertEqual(cards[0]["trendFacet"], "30d:ALL")
+            self.assertEqual(cards[0]["trendFacet"], "1d:ALL")
             self.assertEqual(cards[0]["trendPct"], 12.5)
-            self.assertEqual(cards[0]["trendRecentDays"], 6)
-            self.assertEqual(cards[0]["trendBaselineDays"], 5)
+            self.assertEqual(cards[0]["trendRecentDays"], 1)
+            self.assertEqual(cards[0]["trendBaselineDays"], 1)
         finally:
             rails._TREND_CACHE.clear()
 

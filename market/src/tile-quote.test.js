@@ -131,13 +131,13 @@ test('PH-C051 bidFromCard needs bids and a price, keeps its facet', () => {
 });
 
 test('PH-C051 trendFromCard only reports a real move and says which facet', () => {
-  const enough = { trendRecentDays: 6, trendBaselineDays: 5, trendFacet: '30d:NM:JP' };
+  const enough = { trendRecentDays: 1, trendBaselineDays: 1, trendFacet: '1d:NM:JP' };
   assert.equal(trendFromCard({ trendPct: 0, ...enough }), null);
   assert.equal(trendFromCard({ trendPct: NaN, ...enough }), null);
   assert.equal(trendFromCard({ trendPct: 'x', ...enough }), null);
   assert.deepEqual(trendFromCard({ trendPct: -4.2, ...enough }), {
-    pct: -4.2, dir: 'down', windowDays: 30, condition: 'NM', language: 'JP',
-    label: 'NM JP', recentDays: 6, baselineDays: 5,
+    pct: -4.2, dir: 'down', windowDays: 1, condition: 'NM', language: 'JP',
+    label: 'NM JP', recentDays: 1, baselineDays: 1,
   });
 });
 
@@ -145,62 +145,57 @@ test('PH-C051 trendFromCard needs TREND_MIN_DAYS sold days in EACH window', () =
   // The producer applies the same rule (scripts/sync-marketplace-rails.py); the
   // tile re-checks it, so a thin or unverifiable figure draws no badge.
   const n = TREND_MIN_DAYS;
-  assert.equal(n, 2);
+  assert.equal(n, 1);
   assert.deepEqual(
-    trendFromCard({ trendPct: 4, trendFacet: '30d:NM:EN', trendRecentDays: n, trendBaselineDays: n }),
-    { pct: 4, dir: 'up', windowDays: 30, condition: 'NM', language: 'EN',
+    trendFromCard({ trendPct: 4, trendFacet: '1d:NM:EN', trendRecentDays: n, trendBaselineDays: n }),
+    { pct: 4, dir: 'up', windowDays: 1, condition: 'NM', language: 'EN',
       label: 'NM EN', recentDays: n, baselineDays: n },
-    'exactly the minimum in both windows is enough',
+    'exactly the minimum on both sides is enough',
   );
-  assert.equal(trendFromCard({ trendPct: 4, trendFacet: '30d:NM:EN', trendRecentDays: n - 1, trendBaselineDays: n }), null);
-  assert.equal(trendFromCard({ trendPct: 4, trendFacet: '30d:NM:EN', trendRecentDays: n, trendBaselineDays: n - 1 }), null);
-  assert.equal(trendFromCard({ trendPct: -4, trendFacet: '30d:NM:ZH', trendRecentDays: 40, trendBaselineDays: 40 }).dir, 'down');
+  assert.equal(trendFromCard({ trendPct: 4, trendFacet: '1d:NM:EN', trendRecentDays: n - 1, trendBaselineDays: n }), null);
+  assert.equal(trendFromCard({ trendPct: 4, trendFacet: '1d:NM:EN', trendRecentDays: n, trendBaselineDays: n - 1 }), null);
+  assert.equal(trendFromCard({ trendPct: -4, trendFacet: '1d:NM:ZH', trendRecentDays: 1, trendBaselineDays: 1 }).dir, 'down');
 });
 
-test('the chip labels the facet it measured: near mint by language, or all', () => {
-  const enough = { trendRecentDays: 6, trendBaselineDays: 5 };
-  const labels = { '30d:NM:EN': 'NM EN', '30d:NM:JP': 'NM JP', '30d:NM:ZH': 'NM ZH', '30d:ALL': 'All' };
+test('the chip labels the daily facet it measured: near mint by language, or all', () => {
+  const enough = { trendRecentDays: 1, trendBaselineDays: 1 };
+  const labels = { '1d:NM:EN': 'NM EN', '1d:NM:JP': 'NM JP', '1d:NM:ZH': 'NM ZH', '1d:ALL': 'All' };
   for (const [trendFacet, label] of Object.entries(labels)) {
     const trend = trendFromCard({ trendPct: 12.5, ...enough, trendFacet });
     assert.equal(trend.label, label, `${trendFacet} is shown as ${label}`);
     assert.equal(trend.condition, label === 'All' ? 'ALL' : 'NM');
-    // The pooled figure claims no language; a near-mint one names its own.
     assert.equal(trend.language, label === 'All' ? null : label.slice(3));
   }
-  // The all-conditions scope is still the last month, never a different window.
-  assert.equal(trendFromCard({ trendPct: 12.5, ...enough, trendFacet: '30d:ALL' }).windowDays, 30);
+  assert.equal(trendFromCard({ trendPct: 12.5, ...enough, trendFacet: '1d:ALL' }).windowDays, 1);
 });
 
-test('trendFromCard measures only a 30-day near-mint facet or the all-conditions one', () => {
-  const enough = { trendRecentDays: 6, trendBaselineDays: 5 };
-  // The old vocabulary, another window and any other scope say nothing about what
-  // was measured, so they draw no chip.
+test('trendFromCard measures only a 1-day near-mint facet or the all-conditions one', () => {
+  const enough = { trendRecentDays: 1, trendBaselineDays: 1 };
+  // Old monthly stamps (`30d:...`), old vocabulary, another window or any other
+  // scope say nothing about the daily price diff, so they draw no chip.
   for (const trendFacet of [
-    'blend', 'facet', '', undefined, '7d:NM:EN', '30d:SP:EN', '30d:NM:IT', '30d:NM:', 'x',
-    '7d:ALL', 'ALL', '30d:ALL:EN', '30D:NM', 'all',
+    'blend', 'facet', '', undefined, '7d:NM:EN', '30d:NM:EN', '30d:ALL', '1d:SP:EN', '1d:NM:IT', '1d:NM:', 'x',
+    '7d:ALL', 'ALL', '1d:ALL:EN', '1D:NM', 'all',
   ]) {
     assert.equal(
       trendFromCard({ trendPct: 12.5, ...enough, trendFacet }),
       null,
-      `${trendFacet} is not a monthly facet the producer stamps`,
+      `${trendFacet} is not a daily facet the producer stamps`,
     );
   }
-  // The stamped facet is lower case; case is not a reason to drop a chip.
-  assert.equal(trendFromCard({ trendPct: 2, ...enough, trendFacet: ' 30d:nm:jp ' }).language, 'JP');
-  assert.equal(trendFromCard({ trendPct: 2, ...enough, trendFacet: '30D:NM:zh' }).language, 'ZH');
-  assert.equal(trendFromCard({ trendPct: 2, ...enough, trendFacet: ' 30d:all ' }).label, 'All');
+  assert.equal(trendFromCard({ trendPct: 2, ...enough, trendFacet: ' 1d:nm:jp ' }).language, 'JP');
+  assert.equal(trendFromCard({ trendPct: 2, ...enough, trendFacet: '1D:NM:zh' }).language, 'ZH');
+  assert.equal(trendFromCard({ trendPct: 2, ...enough, trendFacet: ' 1d:all ' }).label, 'All');
 });
 
 test('PH-C051 trendFromCard fails closed when the evidence is absent', () => {
-  // A payload stamped before the day counts existed (or by a run whose trend read
-  // failed) carries a percentage and no proof: nothing is shown, never a stale %.
   assert.equal(trendFromCard({ trendPct: 12.5 }), null);
-  assert.equal(trendFromCard({ trendPct: 12.5, trendRecentDays: 9, trendBaselineDays: 9 }), null);
-  assert.equal(trendFromCard({ trendPct: 12.5, trendFacet: '30d:NM:EN', trendRecentDays: 9 }), null);
-  assert.equal(trendFromCard({ trendPct: 12.5, trendFacet: '30d:NM:EN', trendBaselineDays: 9 }), null);
-  assert.equal(trendFromCard({ trendPct: 12.5, trendFacet: '30d:NM:EN', trendRecentDays: 0, trendBaselineDays: 0 }), null);
-  assert.equal(trendFromCard({ trendPct: 12.5, trendFacet: '30d:NM:EN', trendRecentDays: 'x', trendBaselineDays: 6 }), null);
-  assert.equal(trendFromCard({ trendPct: 12.5, trendFacet: '30d:NM:EN', trendRecentDays: 5.5, trendBaselineDays: 6 }), null);
+  assert.equal(trendFromCard({ trendPct: 12.5, trendRecentDays: 1, trendBaselineDays: 1 }), null);
+  assert.equal(trendFromCard({ trendPct: 12.5, trendFacet: '1d:NM:EN', trendRecentDays: 1 }), null);
+  assert.equal(trendFromCard({ trendPct: 12.5, trendFacet: '1d:NM:EN', trendBaselineDays: 1 }), null);
+  assert.equal(trendFromCard({ trendPct: 12.5, trendFacet: '1d:NM:EN', trendRecentDays: 0, trendBaselineDays: 0 }), null);
+  assert.equal(trendFromCard({ trendPct: 12.5, trendFacet: '1d:NM:EN', trendRecentDays: 'x', trendBaselineDays: 1 }), null);
+  assert.equal(trendFromCard({ trendPct: 12.5, trendFacet: '1d:NM:EN', trendRecentDays: 1.5, trendBaselineDays: 1 }), null);
 });
 
 test('PH-C051 facetLabel + medianSoldPkn', () => {
@@ -351,12 +346,12 @@ test('PH-C051 buyQuery opens the desk buy flow with the facet when known', () =>
 });
 
 test('sortTopMoversFirst ranks evidenced movers by |pct| descending and preserves non-mover order', () => {
-  const evidenced = { trendFacet: '30d:NM:EN', trendRecentDays: 5, trendBaselineDays: 4 };
+  const evidenced = { trendFacet: '1d:NM:EN', trendRecentDays: 1, trendBaselineDays: 1 };
   const input = [
     { id: 'flat', trendPct: 0, ...evidenced },
     { id: 'none' },
     { id: 'up20', trendPct: 20.43, ...evidenced },
-    { id: 'thin', trendPct: 99, trendFacet: '30d:NM:EN', trendRecentDays: 1, trendBaselineDays: 4 },
+    { id: 'thin', trendPct: 99, trendFacet: '1d:NM:EN', trendRecentDays: 0, trendBaselineDays: 1 },
     { id: 'down60', trendPct: -60.71, ...evidenced },
     { id: 'tieA', trendPct: 15, ...evidenced },
     { id: 'tieB', trendPct: -15, ...evidenced },

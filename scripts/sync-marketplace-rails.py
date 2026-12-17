@@ -310,13 +310,14 @@ def has_tile_price(card: dict) -> bool:
     return amount > 0
 
 
-TREND_WINDOW_DAYS = 30
-# A chip needs this many DISTINCT positive near-mint sale days in EACH 30-day window
-# (the last month and the month before it). Five said almost nothing: a month of thin
-# data left most tiles blank, so the owner chose coverage over smoothness on
-# 2026-12-05. TREND_MIN_DAYS is the ONE definition — the tile re-checks the counts it
-# ships with, so a payload stamped by an older, looser rule cannot draw a badge either.
-TREND_MIN_DAYS = 2
+TREND_WINDOW_DAYS = 1
+# Trailing calendar days searched for a card's latest two distinct positive sale days.
+TREND_LOOKBACK_DAYS = 30
+# Daily price diff compares the latest positive sale day against the immediately
+# preceding positive sale day (1 day vs 1 day). TREND_MIN_DAYS is the ONE definition —
+# the tile re-checks the counts and `1d:` facet it ships with, so a payload stamped by
+# an older monthly rule cannot draw a badge as a daily diff.
+TREND_MIN_DAYS = 1
 # The chip measures one printing facet only: near mint, in the card's own language.
 TREND_CONDITION = "NM"
 # Order is the tie-break: a card equally well measured in EN and JP shows EN.
@@ -443,25 +444,22 @@ def sold_trend_map(rows, *, today=None):
     anchor = _as_date(today) if today is not None else latest
     if anchor is None:
         return {}
-    recent_from = anchor - timedelta(days=TREND_WINDOW_DAYS - 1)
-    baseline_to = recent_from - timedelta(days=1)
-    baseline_from = baseline_to - timedelta(days=TREND_WINDOW_DAYS - 1)
-    buckets: dict[tuple[str, str, str], dict[str, dict]] = {}
+    lookback_from = anchor - timedelta(days=TREND_LOOKBACK_DAYS - 1)
+    buckets: dict[tuple[str, str, str], dict] = {}
     for cid, scope, language, day, value in parsed:
-        if recent_from <= day <= anchor:
-            side = "recent"
-        elif baseline_from <= day <= baseline_to:
-            side = "baseline"
-        else:
+        if not (lookback_from <= day <= anchor):
             continue
         key = (cid, scope, language)
-        if key not in buckets:
-            buckets[key] = {"recent": {}, "baseline": {}}
-        buckets[key][side][day] = value
-    near_mint: dict[str, dict[str, dict]] = {}
+        buckets.setdefault(key, {})[day] = value
+    near_mint: dict[str, dict[str, tuple]] = {}
     fallback: dict[str, dict] = {}
-    for (cid, scope, language), bucket in buckets.items():
-        trend = sold_trend(list(bucket["recent"].values()), list(bucket["baseline"].values()))
+    for (cid, scope, language), day_map in buckets.items():
+        if len(day_map) < 2:
+            continue
+        ordered_days = sorted(day_map.items(), key=lambda pair: pair[0], reverse=True)
+        latest_day, latest_val = ordered_days[0]
+        _prev_day, prev_val = ordered_days[1]
+        trend = sold_trend([latest_val], [prev_val])
         if trend is None:
             continue
         if scope == TREND_FALLBACK_FACET:
@@ -471,22 +469,28 @@ def sold_trend_map(rows, *, today=None):
                 "facet": f"{TREND_WINDOW_DAYS}d:{TREND_FALLBACK_FACET}",
             }
             continue
-        near_mint.setdefault(cid, {})[language] = {
-            **trend,
-            "language": language,
-            "facet": f"{TREND_WINDOW_DAYS}d:{TREND_CONDITION}:{language}",
-        }
+        near_mint.setdefault(cid, {})[language] = (
+            latest_day,
+            len(day_map),
+            {
+                **trend,
+                "language": language,
+                "facet": f"{TREND_WINDOW_DAYS}d:{TREND_CONDITION}:{language}",
+            },
+        )
     out: dict[str, dict] = {}
     for cid, measured in near_mint.items():
-        # Most distinct sale days wins; a tie falls back to TREND_LANGUAGES order,
-        # so the chip is stable rather than dependent on the row order of the read.
-        out[cid] = max(
+        # Freshest latest sale day wins, then most distinct sale days in the lookback
+        # window, then TREND_LANGUAGES order so the chip stays deterministic.
+        _day, _count, best = max(
             measured.values(),
-            key=lambda entry: (
-                entry["recentDays"] + entry["baselineDays"],
-                -TREND_LANGUAGES.index(entry["language"]),
+            key=lambda item: (
+                item[0],
+                item[1],
+                -TREND_LANGUAGES.index(item[2]["language"]),
             ),
         )
+        out[cid] = best
     for cid, entry in fallback.items():
         out.setdefault(cid, entry)
     return out
@@ -559,7 +563,7 @@ FROM (
 """
 
 
-def psql_sold_median_windows(days: int = 60) -> list[dict]:
+def psql_sold_median_windows(days: int = TREND_LOOKBACK_DAYS) -> list[dict]:
     """Per single card, scope and sale day, the median sold PKN over `days`.
 
     Two TREND_WINDOW_DAYS windows (60 days by default), so the monthly trend and its
