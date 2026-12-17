@@ -9,19 +9,35 @@ use super::js;
 /// `READ_SQL` — verbatim.
 pub const READ_SQL: &str = "
 select
-  normalized_artist,
-  artist,
-  illustrator,
-  artist_slug,
-  artist_card_count,
-  visible_card_count,
-  profile_display_name,
-  profile_image_url,
-  image_url,
-  cover_name,
-  art_shade
-from public.marketplace_artist_summary
-order by artist_card_count desc, artist asc, artist_slug asc
+  s.normalized_artist,
+  s.artist,
+  s.illustrator,
+  s.artist_slug,
+  s.artist_card_count,
+  s.visible_card_count,
+  s.profile_display_name,
+  s.profile_image_url,
+  s.image_url,
+  s.cover_name,
+  s.art_shade,
+  coalesce(v.expansion_name, '') as cover_set,
+  coalesce(v.expansion_number, '') as cover_number,
+  coalesce(nullif(l.layout, ''), nullif(c.art_layout, ''), '') as art_layout
+from public.marketplace_artist_summary s
+left join lateral (
+  select nullif(substring(s.image_url from '/([0-9]+)_'), '')::bigint as ct_id
+) cid on true
+left join lateral (
+  select expansion_name, expansion_number, card_id
+  from public.marketplace_card_versions
+  where ct_id = cid.ct_id
+  limit 1
+) v on true
+left join public.marketplace_leftover_art_layouts l
+  on l.ct_id = cid.ct_id
+left join public.marketplace_search_candidates c
+  on c.card_id = v.card_id
+order by s.artist_card_count desc, s.artist asc, s.artist_slug asc
 limit $1
 ";
 
@@ -64,6 +80,9 @@ pub fn summary_row(row: &Value) -> Value {
         "profileImageUrl": js_str(row, "profile_image_url"),
         "imageUrl": js_str(row, "image_url"),
         "coverName": js_str(row, "cover_name"),
+        "coverSet": js_str(row, "cover_set"),
+        "coverNumber": js_str(row, "cover_number"),
+        "artLayout": js_str(row, "art_layout"),
         "artShade": js_str(row, "art_shade"),
     })
 }
