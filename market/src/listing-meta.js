@@ -245,6 +245,28 @@ export function conditionChipSrc(condition) {
   return `${base}conditions/${file}`;
 }
 
+/** Custom SVG rarity/finish icon (one file per ScanDesk rarity variant).
+ * Assets live in `market/public/rarity/`:
+ *   standard.svg · holo.svg · reverse.svg · stamped.svg · promo.svg · other.svg
+ */
+const RARITY_ICON_FILE = Object.freeze({
+  standard: 'standard.svg',
+  holo: 'holo.svg',
+  foil: 'holo.svg',
+  reverse: 'reverse.svg',
+  stamped: 'stamped.svg',
+  promo: 'promo.svg',
+  other: 'other.svg',
+});
+
+/** Public URL for the SVG icon matching this card finish / rarity variant. */
+export function rarityIconSrc(value) {
+  const key = String(value || '').trim().toLowerCase();
+  const file = RARITY_ICON_FILE[key] || 'standard.svg';
+  const base = (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.BASE_URL) || '/';
+  return `${base}rarity/${file}`;
+}
+
 export function listingLanguageCode(language) {
   const raw = String(language || '').trim().toLowerCase();
   if (!raw) return '';

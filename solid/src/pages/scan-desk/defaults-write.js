@@ -22,7 +22,7 @@ export const FIELD_NAME = {
   game: 'Game',
   language: 'Language',
   condition: 'Condition',
-  foilState: 'Finish',
+  foilState: 'Rarity',
   firstEdition: '1st Ed.',
   signed: 'Signed',
   altered: 'Altered',
