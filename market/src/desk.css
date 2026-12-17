@@ -3304,6 +3304,16 @@
   gap: 8px;
 }
 
+.inv-list-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.inv-list-btn svg {
+  flex: none;
+}
+
 /* Structured 2-tier toolbar for MyPokoin Live Listings */
 .inv-toolbar {
   display: flex;

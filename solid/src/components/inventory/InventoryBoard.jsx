@@ -891,7 +891,6 @@ export default function InventoryBoard(props) {
       <Show when={props.showHeader !== false}>
         <div class="mypokoin-panel-head">
           <h2>Live listings</h2>
-          <a class="btn" href="/inventory/scan">Scan cards</a>
         </div>
       </Show>
       <Show when={props.showSummary !== false}>
