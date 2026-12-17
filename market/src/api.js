@@ -3602,7 +3602,7 @@ export function deletePricingStrategy(id, token) {
 
 /** PowerTools-style pricer: batch market comps for the MyPokoin listings board. */
 /** Market comps of up to 100 items of one game (`game`: card ids are per game). */
-export async function fetchPriceCheck(items, token, { game: gameId, zeroOnly } = {}) {
+export async function fetchPriceCheck(items, token, { game: gameId, zeroOnly, allSellers } = {}) {
   const params = new URLSearchParams({
     items: (items || []).slice(0, 100).map((item) => (
       item.condition || item.language || item.reverse || item.firstEdition
@@ -3616,6 +3616,11 @@ export async function fetchPriceCheck(items, token, { game: gameId, zeroOnly } =
   if (zeroOnly === true) {
     params.set('zeroOnly', '1');
   }
+  // ScanDesk / ListingForm default suggestions price from the minimum across
+  // ALL CardTrader sellers (`ctMatchAll`: Zero + non-Zero, pro + normal).
+  if (allSellers === true) {
+    params.set('allSellers', '1');
+  }
   return getJson(`/api/marketplace-price-check?${params}`, {
     ...(gameId ? { game: gameId } : {}),
     headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -3626,8 +3631,8 @@ export async function fetchPriceCheck(items, token, { game: gameId, zeroOnly } =
  * One price check per `priceCheckGroups` group, in parallel:
  * `{ [game]: prices }`, a failed game `null` so only its rows lack a comp.
  */
-export async function fetchPriceChecksByGame(groups, token, { zeroOnly } = {}) {
-  const answers = await Promise.all((groups || []).map((group) => fetchPriceCheck(group.items, token, { game: group.game, zeroOnly })
+export async function fetchPriceChecksByGame(groups, token, { zeroOnly, allSellers } = {}) {
+  const answers = await Promise.all((groups || []).map((group) => fetchPriceCheck(group.items, token, { game: group.game, zeroOnly, allSellers })
     .then((data) => [group.game, data?.prices || {}], () => [group.game, null])));
   return Object.fromEntries(answers);
 }

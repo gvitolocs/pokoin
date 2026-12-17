@@ -2032,7 +2032,7 @@ function ScanDeskDesk(props) {
           const chunk = missing.slice(at, at + PRICE_CHECK_LIMIT);
           const answer = await fetchPriceCheck(chunk.map((entry) => entry.item), bearer, {
             game: g,
-            zeroOnly: true,
+            allSellers: true,
           });
           if (!answer?.prices || typeof answer.prices !== 'object') {
             return { ok: false, prices: null };

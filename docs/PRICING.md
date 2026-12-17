@@ -1,6 +1,6 @@
 # Pokoin Pricer — Architecture & Reference
 
-> **Last updated:** 2026-12-17 (reflects PR #886 Zero-all / condition-or-better / self-exclusion, PR #888 multi-TCG independent pricing & latest-day active daily-dump + Pokoin trend fallback, and strategy icon/color visuals).
+> **Last updated:** 2026-12-17 (reflects PR #886 Zero-all / condition-or-better / self-exclusion, PR #888 multi-TCG independent pricing & latest-day active daily-dump + Pokoin trend fallback, PKP3 source 9 all-CardTrader-sellers minimum, and ScanDesk all-seller default suggestions).
 
 ## How the Pricer Works End-to-End
 
@@ -17,15 +17,24 @@ Every card is priced independently in **its own TCG** — even inside a mixed-TC
 - **Client game detection** (`priceGame` in `market/src/inventory-price.js`): resolves each row's game from `marketplaceGame` → `game` → mobile scanner `recognition.catalog` prefix (`onepiece-en`, `riftbound`, `mtg`, `ygo`, `fab`, `dbs`, `swu`, etc.) → `/card-images/<game>/` URL prefix → batch default → host fallback.
 - **Per-item game key**: `GET /api/marketplace-price-check` accepts optional per-item game overrides (`cardId:COND:LANG:FLAGS:GAME`) and ScanDesk groups lookups per TCG so Pokémon, One Piece, Riftbound, Magic, Lorcana, etc. each hit their own catalog and price feed.
 - **Server auto-resolution** (`resolve_unmatched_card_games` in `price_check.rs`): if a card id is missing from the initially requested catalog, the API checks the indexed multi-game `cardtrader_facet_prices` table first (1 query across all games), then probes Pokémon and satellite `marketplace_search_candidates` tables in parallel so OOS or mis-tagged cards still resolve to their true TCG.
-- **Pokémon vs. Satellite TCGs**:
-  - **Pokémon** reads live offers from `cardtrader_market_listing_snapshots` (full per-offer daily dump book) or the `cardtrader_facet_prices` store (`basis = 'pro'`), supporting pro offers, Zero-pro, Zero-normal, and Zero-all.
-  - **All other TCGs** (One Piece, Riftbound, Magic, Yu-Gi-Oh!, Lorcana, Flesh and Blood, Digimon, Dragon Ball Super, Star Wars Unlimited, etc.) read their PKP3 price file (`GET https://cardrails-api.pokoin.com/v1/prices/{game}`, source 7, cached 1 h) and `cardtrader_facet_prices` (`basis = 'zero'`), mapped directly to `ctMatchZeroAll` / `ctMatchedPkn`.
+- **Pokémon vs. Satellite TCGs** (full tier parity across all TCGs):
+  - **Pokémon** reads live offers from `cardtrader_market_listing_snapshots` (full per-offer daily dump book) or the `cardtrader_facet_prices` store (`basis = 'pro'`), keeping every CardTrader tier distinct:
+    - `ctMatchAll` (**All active CardTrader sellers**: Zero + non-Zero, `pro` + `normal`; requested via `allSellers=1`)
+    - `ctMatchZeroAll` (**Zero · all**: all Zero / 1-Day-Ready sellers combined)
+    - `ctMatchZero` (**Zero · pro / 1DR**: `pro` Zero sellers + 1-Day-Ready sellers)
+    - `ctMatchZeroNormal` (**Zero · normal**: private Zero sellers, neither `pro` nor `1-Day-Ready`)
+    - `ctMatch` (**Pro sellers**: `pro` Zero + non-Zero)
+  - **All other TCGs** (One Piece, Riftbound, Magic, Yu-Gi-Oh!, Lorcana, Flesh and Blood, Digimon, Dragon Ball Super, Star Wars Unlimited, etc.) read their PKP3 price file (`GET https://cardrails-api.pokoin.com/v1/prices/{game}`, cached 1 h, bypassing `cardtrader_facet_prices` on `zeroOnly=1` or `allSellers=1`):
+    - **Source 7 (`SOURCE_CT_ASK`)** and `cardtrader_facet_prices` (`basis = 'zero'`) → `ctMatchZeroAll` (**Zero · all**: pro/1DR + normal Zero).
+    - **Source 9 (`SOURCE_CT_ALL_ASK`)** → `ctMatchAll` (**All active CardTrader sellers**: Zero + non-Zero, pro + normal; falls back to source 7 until rebuilt).
+    - **Source 10 (`SOURCE_CT_ZERO_PRO_ASK`)** → `ctMatchZero` (**Zero · pro / 1DR**: pro Zero + 1-Day-Ready; falls back to source 7 until rebuilt).
+    - **Source 11 (`SOURCE_CT_ZERO_NORMAL_ASK`)** → `ctMatchZeroNormal` (**Zero · normal**: private Zero sellers, neither pro nor 1-Day-Ready).
 
 ### ScanDesk Suggested-Price Chain (2026-12-17)
 
-When a ScanDesk batch uses **Suggested prices** (`solid/src/pages/scan-desk/price-run.js`, `market/src/scan-pricing.js`):
+When a ScanDesk batch uses **Suggested prices** (`solid/src/pages/scan-desk/price-run.js`, `market/src/scan-pricing.js`, no strategy selected) — and in the single-card `ListingForm` suggestion:
 
-1. **Active listings from the latest daily dump** (`suggestPriceFromActiveMarket`): grouped per TCG via `GET /api/marketplace-price-check`. Uses `ctMatchedPkn` → `ctMatch.CLFE.pkn` → `ctMatchZeroAll.CLFE.pkn` (exact facets, net of CardTrader commission). Graded, signed, or altered copies never auto-price from raw asks.
+1. **Active listings from the latest daily dump — ALL CardTrader sellers** (`suggestPriceFromActiveMarket`): grouped per TCG via `GET /api/marketplace-price-check?allSellers=1`. Uses **`ctMatchAll.CLFE.pkn`** first (minimum across **all** active CardTrader sellers — Zero and non-Zero, pro and normal, condition-or-better — net of CardTrader seller commission), falling back to `ctMatchZeroAll.CLFE.pkn` → `ctMatchedPkn` → `ctMatch.CLFE.pkn` only when `ctMatchAll` is absent. Graded, signed, or altered copies never auto-price from raw asks.
 2. **Pokoin trend fallback** (only when Step 1 returns no active offer for the card's facets):
    - Facet-matched Pokoin trend slices (`GET /api/marketplace-card-sales?cardId=&slices=1`, `suggestPriceFromSlices`), relaxing finish/1st → nearest condition → language tiers (`KO → JP → EU → EN → other`).
    - Non-sold comp trends (`suggestTrendFallbackFromComp`): Cardmarket guide `trend` (same finish `F` → any `""`) → TCGplayer `market` (`F` → `""`) → other sellers' cheapest active Pokoin listing (`pokoinCheapestPkn`).
@@ -427,13 +436,33 @@ The satellite game databases have no per-offer book (only the cheapest offer
 per blueprint in `cardtrader_blueprint_listing_cache`), so the price check
 prices them from the CardRails price file the Pokoin extension reads:
 `GET https://cardrails-api.pokoin.com/v1/prices/{game}` (PKP3, built twice a
-day on nezopt by `price-book.timer`, pokoin-scanner `native/price_book`).
-`pokoin-rust/crates/external/src/price_book.rs` keeps its source 7 and
-applies the extension's rule (`pricebook.rs` `grid`):
+day on `nespc` by `price-book.timer`, `pokoin-scanner/native/price_book`).
+`pokoin-rust/crates/external/src/price_book.rs` parses four distinct CardTrader
+ask sources and applies the extension's condition-or-better rule (`pricebook.rs`
+`grid`):
 
-> the cheapest current offer of a **CardTrader Zero / hub** (or "1 day
-> ready") seller of the same card, in the same **language** and **finish**
-> (foil), in the listing's **condition or a better one**.
+- **Source 7 (`SOURCE_CT_ASK` — Zero · all):** cheapest current offer of any
+  **CardTrader Zero / hub** or **1-Day-Ready** seller (`pro/1DR` + `normal`
+  Zero combined) in the same **language**, **finish** (foil), and **condition
+  or better** (feeds `ctMatchZeroAll`, default `ctMatch`, and `cardtrader_facet_prices`).
+- **Source 9 (`SOURCE_CT_ALL_ASK` — All CardTrader):** cheapest current offer
+  across **all active CardTrader sellers** (Zero + non-Zero, `pro` + `normal`;
+  excluding sellers on vacation, graded/signed/altered copies, and placeholder
+  asks) in the same **language**, **finish**, and **condition or better**
+  (feeds `ctMatchAll` when `allSellers=1` is requested by ScanDesk /
+  ListingForm default suggestions; falls back to source 7 on pre-source-9 files).
+- **Source 10 (`SOURCE_CT_ZERO_PRO_ASK` — Zero · pro / 1DR):** cheapest current
+  offer of **professional Zero or 1-Day-Ready** sellers (feeds `ctMatchZero`
+  for `Zero · pro` strategies; falls back to source 7 on pre-source-10 files).
+- **Source 11 (`SOURCE_CT_ZERO_NORMAL_ASK` — Zero · normal):** cheapest current
+  offer of **normal (private) Zero** sellers (neither `pro` nor `1-Day-Ready`;
+  feeds `ctMatchZeroNormal` for `Zero · normal` strategies).
+
+*(PKP3 source registry summary: `2` Pokoin cheapest ask, `3` Pokémon CT 30d NM
+sold median, `4` TCGplayer market/low, `5` CT Zero + Pokoin native facet ask,
+`6` Pokémon CT 30d SP–PO sold median, `7` CT Zero all-sellers facet ask, `8`
+Pokémon Cardmarket EUR offer minimums / guide, `9` CT all-sellers facet ask,
+`10` CT Zero pro/1DR facet ask, `11` CT Zero normal facet ask.)*
 
 - Graded, signed and altered offers are not in the file; such a listing has
   no CardTrader price. The file does not split first edition from unlimited.
