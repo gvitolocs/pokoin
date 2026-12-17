@@ -552,21 +552,47 @@ pub async fn read_newest_cards_for_game(
     let has_cheapest =
         super::table_presence::presence(pool, "public.cheapest_homepage_cache_blueprint").await
             == super::table_presence::Presence::Present;
-    let major_sets: Vec<String> = read_expansions_from_set_counts_for_game(pool, game, 2000)
-        .await
-        .ok()
-        .map(|rows| {
-            super::hero_expansions::select_latest_major(&rows, false, 6)
-                .into_iter()
-                .map(|row| {
-                    js::string_or_empty(js::get(&row, "name"))
-                        .trim()
-                        .to_string()
-                })
-                .filter(|name| !name.is_empty())
-                .collect()
-        })
-        .unwrap_or_default();
+    // Read the precomputed SET_INDEX snapshot first (1ms, same as
+    // expansion_page.rs) so huge catalogs like Magic (115k blueprints) never
+    // full-scan `marketplace_<game>.cardtrader_blueprints` on home load.
+    let expansion_rows: Vec<Value> = match super::page_snapshot::read(
+        pool,
+        super::page_snapshot::SET_INDEX,
+        "all",
+        0,
+        2000,
+        false,
+    )
+    .await
+    {
+        Some(page) => {
+            let parsed: Vec<Value> = page
+                .rows
+                .iter()
+                .filter_map(|raw| serde_json::from_str::<Value>(raw).ok())
+                .collect();
+            if super::hero_expansions::has_expansion_ids(&parsed) {
+                parsed
+            } else {
+                read_expansions_from_set_counts_for_game(pool, game, 2000)
+                    .await
+                    .unwrap_or_default()
+            }
+        }
+        None => read_expansions_from_set_counts_for_game(pool, game, 2000)
+            .await
+            .unwrap_or_default(),
+    };
+    let major_sets: Vec<String> =
+        super::hero_expansions::select_latest_major(&expansion_rows, false, 6)
+            .into_iter()
+            .map(|row| {
+                js::string_or_empty(js::get(&row, "name"))
+                    .trim()
+                    .to_string()
+            })
+            .filter(|name| !name.is_empty())
+            .collect();
 
     if !major_sets.is_empty() {
         let mut live_out: Vec<Value> = Vec::with_capacity(cap);
