@@ -21,13 +21,23 @@ export function artworkFigureMaskSrc(card = {}) {
 
 
 /** Text- and chrome-free inpainted full-art WebP for album hover pop-outs.
- * Only exists for full-art (bleed) cards; non-bleed cards return empty string. */
+ * Only exists for colored full-art (bleed) cards; non-bleed and rainbow/gold/ghost
+ * foil variants return empty string (rainbow/gold still pop out using the shared
+ * alpha figure mask without swapping their foil colors to the colored base). */
 export function artworkCleanFullArtSrc(card = {}) {
   const version = String(card.version || card.version_set || '').trim();
   if (!/^[A-Za-z0-9._-]+$/.test(version)) {
     return '';
   }
   if (resolveArtLayout(card) !== 'bleed') {
+    return '';
+  }
+  const kind = String(card.rarityKind || card.rarity_kind || '').trim().toLowerCase();
+  if (kind === 'rainbow' || kind === 'gold' || kind === 'ghost') {
+    return '';
+  }
+  const blob = `${card.rarity || ''} ${card.number || ''}`.toLowerCase();
+  if (/\brainbow\b|hyper\s*rare|\bgold\b|ghost\s*rare/.test(blob)) {
     return '';
   }
   return `/card-images/fullart-clean/${version}.webp?v=${CLEAN_FULLART_REV}`;

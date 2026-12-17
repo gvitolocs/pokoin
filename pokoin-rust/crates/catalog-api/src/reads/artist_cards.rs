@@ -221,6 +221,7 @@ async fn artist_summaries(state: &RouteState, limit_raw: Option<&str>) -> Result
           shades.shade as art_shade,
           coalesce(nullif(leftover_layouts.layout, ''), nullif(candidates.art_layout, ''), '') as art_layout,
           {} as cover_tier,
+          case when coalesce(candidates.rarity_kind, '') in ('rainbow', 'gold', 'ghost') then 1 else 0 end as cover_foil_rank,
           cheap.cheapest_price_pkn,
           count(*) over (partition by artist.normalized_artist)::integer as visible_card_count
         from public.marketplace_blueprint_artists artist
@@ -260,6 +261,7 @@ async fn artist_summaries(state: &RouteState, limit_raw: Option<&str>) -> Result
         order by
           artist_cards.normalized_artist asc,
           artist_cards.cover_tier asc,
+          artist_cards.cover_foil_rank asc,
           artist_cards.cheapest_price_pkn desc nulls last,
           artist_cards.projected_at desc nulls last,
           artist_cards.blueprint_id asc
@@ -408,6 +410,7 @@ async fn artist_cards_for_slug(state: &RouteState, artist_slug: Option<&str>, ar
         candidates.pokedex_sort,
         urls.canonical_path,
 {identity_columns}        {rarity_sql} as rarity,
+        coalesce(candidates.rarity_kind, '') as rarity_kind,
         candidates.card_type,
         versions.projected_at,
         expansions.symbol_image_url as expansion_symbol_url,
