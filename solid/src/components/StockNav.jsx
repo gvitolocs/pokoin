@@ -2,7 +2,12 @@ import { createEffect, createSignal, For, Show } from 'solid-js';
 import { Portal } from '@solidjs/web';
 import { useLocation } from '@solidjs/router';
 import { fetchCardTraderStatus } from '@market/api.js';
-import { getBearer, signedIn } from '../stores/auth.js';
+import { accountHeading } from '@market/auth-session.js';
+import { APP } from '@market/punchouts.js';
+import { accountProfile, accountSilver } from '../stores/account.js';
+import { authUser, getBearer, signedIn } from '../stores/auth.js';
+import { authSession } from '../stores/session.js';
+import Avatar from './Avatar.jsx';
 
 const RAIL_STORAGE_KEY = 'pokoin.sellerRailCollapsed';
 const ROADMAP_STORAGE_KEY = 'pokoin.sellerRailRoadmapOpen';
@@ -352,6 +357,27 @@ export default function StockNav(props) {
   const hrefFor = (to) => (location.search?.includes('mypokoinPreview') ? `${to}${location.search}` : to);
   const lede = () => props.lede || 'Your listings, collection, and sales.';
 
+  const profile = () => accountProfile();
+  const user = () => authUser();
+  const username = () => String(profile()?.username || authSession()?.username || '').trim().replace(/^@/, '');
+  const accountName = () => {
+    const raw = accountHeading(user(), profile());
+    if (raw && raw !== 'Collector') return raw;
+    return username() || (signedIn() ? 'Your account' : 'Seller Desk');
+  };
+  const accountHandle = () => {
+    const uname = username();
+    const silver = accountSilver();
+    if (uname) return silver ? `@${uname} · Silver` : `@${uname}`;
+    const email = String(user()?.email || '').trim();
+    if (email && email !== accountName()) return silver ? `${email} · Silver` : email;
+    return silver ? 'Profile & settings · Silver' : 'Profile & settings';
+  };
+  const isProfileActive = () => {
+    const path = location.pathname.replace(/\/+$/, '') || '/';
+    return path === APP.profile || path.startsWith(`${APP.profile}/`);
+  };
+
   function toggleCollapsed() {
     const next = !collapsed();
     setCollapsed(next);
@@ -369,13 +395,30 @@ export default function StockNav(props) {
     return (
       <>
         <div class="seller-rail-head">
-          <span class="seller-rail-brand">
-            <span class="seller-rail-dot" aria-hidden="true" />
+          <a
+            href={hrefFor(APP.profile)}
+            class={['seller-rail-brand', 'seller-rail-account', { on: isProfileActive() }]}
+            aria-current={isProfileActive() ? 'page' : undefined}
+            aria-label={`${accountName()} — Profile & account settings`}
+            title={`${accountName()} — Profile & account settings`}
+            onClick={() => { if (inDrawer) setDrawerOpen(false); }}
+          >
+            <Avatar
+              src={profile()?.photoUrl}
+              seed={profile()?.uid || user()?.uid}
+              name={accountName()}
+              size={36}
+              silver={accountSilver()}
+              variant="chip"
+            />
             <span class="seller-rail-brand-txt">
-              <strong>Seller Desk</strong>
-              <small>MyPokoin Suite</small>
+              <strong>{accountName()}</strong>
+              <small>{accountHandle()}</small>
             </span>
-          </span>
+            <span class="seller-rail-tip" role="tooltip">
+              {accountName()} · Profile &amp; settings
+            </span>
+          </a>
           <Show
             when={!inDrawer}
             fallback={(
