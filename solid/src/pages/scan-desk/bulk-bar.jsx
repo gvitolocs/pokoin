@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
-import { CONDITIONS, FINISHES, indexToStackPos, LANGUAGES, STACK_SIZES, stackPosToIndex } from '@market/scan-model.js';
+import { indexToStackPos, STACK_SIZES, stackPosToIndex } from '@market/scan-model.js';
+import { ScanConditionPicker, ScanFlagPicker, ScanRarityPicker } from './pickers.jsx';
 import { bulkEdits, UNCHANGED } from '@market/scan-artwork-versions.js';
 import { FIELD_LABEL } from './version-sets.js';
 import { pricingChoicePatch, pricingOptions } from './pricing.js';
@@ -84,27 +85,6 @@ function TriStateFlag(props) {
         )}
       </For>
     </div>
-  );
-}
-
-/** A label, its "Mixed" mark, and the select under it. */
-function BulkChoice(props) {
-  return (
-    <label class={['sd-field', 'scan-bulk-field', { 'is-staged': Boolean(props.value) }]}>
-      <span>
-        {props.label}
-        <Show when={props.mixed}><em class="scan-bulk-mixed" title="The selected cards do not all hold the same value">Mixed</em></Show>
-      </span>
-      <select
-        value={props.value}
-        aria-label={`${props.label} for the selected cards`}
-        disabled={props.disabled}
-        onChange={(event) => props.onChange(event.currentTarget.value)}
-      >
-        <option value="">{props.firstLabel}</option>
-        <For each={props.options}>{(option) => <option value={option.value}>{option.label}</option>}</For>
-      </select>
-    </label>
   );
 }
 
@@ -328,33 +308,48 @@ export function BulkEditBar(props) {
 
   return (
     <>
-      <BulkChoice
-        label="Cond"
-        firstLabel="Keep"
-        mixed={mixed('condition')}
-        disabled={disabled()}
-        value={fieldText('condition')}
-        options={CONDITIONS.map((code) => ({ value: code, label: code }))}
-        onChange={(next) => set('condition', next ? next : UNCHANGED)}
-      />
-      <BulkChoice
-        label="Lang"
-        firstLabel="Keep"
-        mixed={mixed('language')}
-        disabled={disabled()}
-        value={fieldText('language')}
-        options={LANGUAGES.map((code) => ({ value: code, label: code }))}
-        onChange={(next) => set('language', next ? next : UNCHANGED)}
-      />
-      <BulkChoice
-        label="Finish"
-        firstLabel="Keep"
-        mixed={mixed('foilState')}
-        disabled={disabled()}
-        value={fieldText('foilState')}
-        options={FINISHES}
-        onChange={(next) => set('foilState', next ? next : UNCHANGED)}
-      />
+      <div class={['sd-field', 'scan-bulk-field', { 'is-staged': Boolean(fieldText('condition')) }]}>
+        <span>
+          Cond
+          <Show when={mixed('condition')}><em class="scan-bulk-mixed" title="The selected cards do not all hold the same value">Mixed</em></Show>
+        </span>
+        <ScanConditionPicker
+          value={fieldText('condition')}
+          keepLabel="Keep"
+          disabled={disabled()}
+          triggerClass="scan-bulk-picker-btn"
+          ariaLabel="Cond for the selected cards"
+          onChange={(next) => set('condition', next ? next : UNCHANGED)}
+        />
+      </div>
+      <div class={['sd-field', 'scan-bulk-field', { 'is-staged': Boolean(fieldText('language')) }]}>
+        <span>
+          Lang
+          <Show when={mixed('language')}><em class="scan-bulk-mixed" title="The selected cards do not all hold the same value">Mixed</em></Show>
+        </span>
+        <ScanFlagPicker
+          value={fieldText('language')}
+          keepLabel="Keep"
+          disabled={disabled()}
+          triggerClass="scan-bulk-picker-btn"
+          ariaLabel="Lang for the selected cards"
+          onChange={(next) => set('language', next ? next : UNCHANGED)}
+        />
+      </div>
+      <div class={['sd-field', 'scan-bulk-field', { 'is-staged': Boolean(fieldText('foilState')) }]}>
+        <span>
+          Rarity
+          <Show when={mixed('foilState')}><em class="scan-bulk-mixed" title="The selected cards do not all hold the same value">Mixed</em></Show>
+        </span>
+        <ScanRarityPicker
+          value={fieldText('foilState')}
+          keepLabel="Keep"
+          disabled={disabled()}
+          triggerClass="scan-bulk-picker-btn"
+          ariaLabel="Rarity for the selected cards"
+          onChange={(next) => set('foilState', next ? next : UNCHANGED)}
+        />
+      </div>
       <div ref={(el) => { flagsMenu = el; }} class={['scan-bulk-flags', { 'is-staged': flagsHeld() > 0 }]}>
         <button
           type="button"

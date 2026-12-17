@@ -1,7 +1,8 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js';
 import { encodeQr, qrLogoLayout, qrPath } from '@market/qr.js';
 import { phoneConnectUrl } from '@market/scan-api.js';
-import { CONDITIONS, FINISHES, LANGUAGES, STACK_SIZES } from '@market/scan-model.js';
+import { CONDITIONS, STACK_SIZES } from '@market/scan-model.js';
+import { ScanFlagPicker, ScanRarityPicker } from './pickers.jsx';
 import { HELP_SECTIONS } from '@market/scan-shortcuts.js';
 import {
   ambiguousBoxName,
@@ -304,12 +305,15 @@ export function DefaultsBar(props) {
     <section class={['scan-defaults', { 'is-stack-full': props.stackFull }]} aria-labelledby="scan-defaults-title">
       <h2 id="scan-defaults-title" class="scan-defaults-label" title="Changing these applies to the next cards you add. You choose whether cards already in the batch change too. Shift + a row key changes them.">Batch defaults</h2>
       <div class="scan-defaults-row">
-        <label class="sd-field">
+        <div class="sd-field">
           <span>Language</span>
-          <select value={d().language} onChange={(e) => props.onChange({ language: e.currentTarget.value })}>
-            <For each={LANGUAGES}>{(code) => <option value={code}>{code}</option>}</For>
-          </select>
-        </label>
+          <ScanFlagPicker
+            value={d().language}
+            triggerClass="sd-picker-btn"
+            ariaLabel="Default language"
+            onChange={(language) => props.onChange({ language })}
+          />
+        </div>
         <div class="sd-seg" role="group" aria-label="Condition">
           <For each={CONDITIONS}>
             {(c) => (
@@ -324,12 +328,15 @@ export function DefaultsBar(props) {
             )}
           </For>
         </div>
-        <label class="sd-field">
-          <span>Finish</span>
-          <select value={d().foilState} onChange={(e) => props.onChange({ foilState: e.currentTarget.value })}>
-            <For each={FINISHES}>{(f) => <option value={f.value}>{f.label}</option>}</For>
-          </select>
-        </label>
+        <div class="sd-field">
+          <span>Rarity</span>
+          <ScanRarityPicker
+            value={d().foilState}
+            triggerClass="sd-picker-btn"
+            ariaLabel="Default rarity"
+            onChange={(foilState) => props.onChange({ foilState })}
+          />
+        </div>
         <div class="sd-seg" role="group" aria-label="Flags">
           <For each={['firstEdition', 'signed', 'altered']}>
             {(field) => (

@@ -133,7 +133,7 @@ export function scanSortOptions({ isCollection = false } = {}) {
     { value: 'set:asc', label: 'Set / #' },
     { value: 'condition:asc', label: 'Condition' },
     { value: 'language:asc', label: 'Language' },
-    { value: 'finish:asc', label: 'Finish' },
+    { value: 'finish:asc', label: 'Rarity' },
     { value: 'flags:desc', label: 'Flags' },
     { value: 'quantity:desc', label: 'Qty ↓' },
   );

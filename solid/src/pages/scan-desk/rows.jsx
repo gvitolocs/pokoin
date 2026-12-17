@@ -3,7 +3,7 @@ import { fetchExactNameCards, imageSrc, preferFullImage } from '@market/api.js';
 import { game, gameIdFromHost, publicGamePath } from '@market/game.js';
 import { priceGame } from '@market/inventory-price.js';
 import { cardReference, writeListingDrag } from '@market/chat-listing.js';
-import { conditionChipSrc } from '@market/listing-meta.js';
+import { conditionChipSrc, rarityIconSrc } from '@market/listing-meta.js';
 import { flagSrc } from '@market/locale.js';
 import {
   artworkVersionLabel,
@@ -19,7 +19,6 @@ import {
 } from '@market/scan-artwork-versions.js';
 import {
   candidateList,
-  CONDITIONS,
   FINISHES,
   LANGUAGES,
   PROBLEM_LABEL,
@@ -35,6 +34,7 @@ import { authUser } from '../../stores/auth.js';
 import { scanOwnerBook } from './duplicate-book.js';
 import { scanDuplicateNote } from './duplicates.js';
 import { priceFieldBlur } from './price-run.js';
+import { ScanConditionPicker, ScanFlagPicker, ScanRarityPicker } from './pickers.jsx';
 import { loadVersionSet } from './version-sets.js';
 import { watch } from './watch.js';
 
@@ -478,19 +478,13 @@ export function LanguageControl(props) {
       when={!props.closed}
       fallback={<img class="scan-lang-flag" src={flagSrc(langValue())} alt="" title={langValue()} width="18" height="18" />}
     >
-      <label class="scan-icon-select" title={langValue()}>
-        <img class="scan-lang-flag" src={flagSrc(langValue())} alt="" width="18" height="18" />
-        <select
-          value={langValue()}
-          aria-label={`Language ${langValue()}`}
-          onChange={(e) => props.onPatch({ language: e.currentTarget.value })}
-          tabindex={-1}
-        >
-          <For each={LANGUAGES.includes(langValue()) ? LANGUAGES : [langValue(), ...LANGUAGES]}>
-            {(code) => <option value={code}>{code}</option>}
-          </For>
-        </select>
-      </label>
+      <ScanFlagPicker
+        compact
+        value={langValue()}
+        tabIndex={-1}
+        triggerClass="scan-icon-select"
+        onChange={(language) => props.onPatch({ language })}
+      />
     </Show>
   );
 }
@@ -502,28 +496,36 @@ export function ConditionControl(props) {
       when={!props.closed}
       fallback={<img class="scan-cond-chip" src={conditionChipSrc(props.row.condition)} alt="" title={props.row.condition} width="28" height="20" />}
     >
-      <label class="scan-icon-select" title={props.row.condition}>
-        <img class="scan-cond-chip" src={conditionChipSrc(props.row.condition)} alt="" width="28" height="20" />
-        <select
-          value={props.row.condition}
-          aria-label={`Condition ${props.row.condition}`}
-          onChange={(e) => props.onPatch({ condition: e.currentTarget.value })}
-          tabindex={-1}
-        >
-          <For each={CONDITIONS}>{(c) => <option value={c}>{c}</option>}</For>
-        </select>
-      </label>
+      <ScanConditionPicker
+        compact
+        value={props.row.condition}
+        tabIndex={-1}
+        triggerClass="scan-icon-select"
+        onChange={(condition) => props.onPatch({ condition })}
+      />
     </Show>
   );
 }
 
-/** Finish: standard, holo, reverse… */
+/** Rarity / finish variant: standard, holo, reverse, stamped, promo, other. */
 export function FinishControl(props) {
+  const label = () => FINISHES.find((f) => f.value === props.row.foilState)?.label || props.row.foilState;
   return (
-    <Show when={!props.closed} fallback={props.row.foilState}>
-      <select value={props.row.foilState} onChange={(e) => props.onPatch({ foilState: e.currentTarget.value })} tabindex={-1}>
-        <For each={FINISHES}>{(f) => <option value={f.value}>{f.label}</option>}</For>
-      </select>
+    <Show
+      when={!props.closed}
+      fallback={(
+        <span class="scan-rarity-static">
+          <img class="scan-rarity-icon" src={rarityIconSrc(props.row.foilState)} alt="" width="16" height="16" />
+          <span>{label()}</span>
+        </span>
+      )}
+    >
+      <ScanRarityPicker
+        value={props.row.foilState}
+        tabIndex={-1}
+        triggerClass="scan-rarity-select"
+        onChange={(foilState) => props.onPatch({ foilState })}
+      />
     </Show>
   );
 }
@@ -1066,9 +1068,18 @@ export function ManualAddBar(props) {
           />
         </label>
         <div class="scan-draft-attrs" aria-live="polite">
-          <span>{draft().condition}</span>
-          <span>{draft().language}</span>
-          <span>{finishLabel()}</span>
+          <span class="scan-draft-attr-chip">
+            <img class="scan-cond-chip" src={conditionChipSrc(draft().condition)} alt="" width="24" height="17" />
+            {draft().condition}
+          </span>
+          <span class="scan-draft-attr-chip">
+            <img class="scan-lang-flag" src={flagSrc(draft().language)} alt="" width="16" height="16" />
+            {draft().language}
+          </span>
+          <span class="scan-draft-attr-chip">
+            <img class="scan-rarity-icon" src={rarityIconSrc(draft().foilState)} alt="" width="16" height="16" />
+            {finishLabel()}
+          </span>
           <Show when={flags()}><span>{flags()}</span></Show>
           <Show when={draft().location}><span>{draft().location}</span></Show>
         </div>
