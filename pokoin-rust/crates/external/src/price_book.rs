@@ -16,6 +16,7 @@
 //!   **pro / 1-Day-Ready** sellers (`Zero · pro`).
 //! - source 11 (`SOURCE_CT_ZERO_NORMAL_ASK`): cheapest CardTrader Zero ask of
 //!   **normal (private)** Zero sellers (`Zero · normal`).
+//!
 //! Pokémon keeps the live snapshot book of `price_check::pro_floor_sql`.
 //!
 //! The rule is the extension's (`rust-c1/crates/pokoin-c1/src/pricebook.rs`,
@@ -104,7 +105,7 @@ impl CtAsks {
         let mut all_out: Vec<Ask> = Vec::new();
         let mut zero_pro_out: Vec<Ask> = Vec::new();
         let mut zero_normal_out: Vec<Ask> = Vec::new();
-        for b in bytes[HEADER..HEADER + rows * ROW].chunks_exact(ROW) {
+        for b in bytes[HEADER..HEADER + rows * ROW].as_chunks::<ROW>().0 {
             let source = b[4];
             if !matches!(
                 source,
