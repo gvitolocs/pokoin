@@ -400,6 +400,17 @@ export function strategyTile(input, ctx = EUR_CONTEXT) {
   }
   if (ROUNDING_CHIP[strategy.rounding]) rules.push(ROUNDING_CHIP[strategy.rounding]);
   if (strategy.minPkn > 0) rules.push(`min ${money(strategy.minPkn)}`);
+  if (strategy.source === 'cardtrader' && strategy.basis === 'offers') {
+    rules.push(
+      strategy.zeroOnly
+        ? (strategy.zeroSeller === 'all'
+          ? 'Zero · all'
+          : strategy.zeroSeller === 'normal'
+            ? 'Zero · normal'
+            : 'Zero · pro')
+        : 'All pro',
+    );
+  }
   if (strategy.source === 'cardtrader') rules.push(strategy.feeExclusive ? 'net of fees' : 'CardTrader ask');
   if (strategy.source === 'tcgplayer') rules.push('USD → EUR');
   const sold = strategy.basis === 'sold';
