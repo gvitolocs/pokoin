@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, onCleanup, onSettled, Show } from 'solid-js';
 import { artCutFor, artCutVars } from '@market/art-cut.js';
-import { artworkFigureMaskSrc, figureOrigin, loadFigureBox } from '@market/art-figure-mask.js';
+import { artworkCleanFullArtSrc, artworkFigureMaskSrc, figureOrigin, loadFigureBox } from '@market/art-figure-mask.js';
 import { cardReference, writeListingDrag } from '@market/chat-listing.js';
 import { DEAD_IMAGE, rememberImageFallback, workingImage } from '@market/image-fallback-memo.js';
 import { cdnFetchUrl, rasterSiblings } from '@market/image-urls.js';
@@ -36,6 +36,35 @@ function logCardArt(event, detail) {
  */
 /** Masks confirmed empty/404 so hovering e.g. Energy or flat Stadiums never blurs the tile. */
 const emptyFigureMasks = new Set();
+/** Clean text-free full-art URLs confirmed present or 404 so hover crossfades stay instant. */
+const loadedCleanFullArt = new Set();
+const missingCleanFullArt = new Set();
+const loadingCleanFullArt = new Map();
+
+function preloadCleanFullArt(url) {
+  if (!url || typeof Image !== 'function') return Promise.resolve(false);
+  if (loadedCleanFullArt.has(url)) return Promise.resolve(true);
+  if (missingCleanFullArt.has(url)) return Promise.resolve(false);
+  const inflight = loadingCleanFullArt.get(url);
+  if (inflight) return inflight;
+  const p = new Promise((resolve) => {
+    const pre = new Image();
+    pre.decoding = 'async';
+    pre.onload = () => {
+      loadingCleanFullArt.delete(url);
+      loadedCleanFullArt.add(url);
+      resolve(true);
+    };
+    pre.onerror = () => {
+      loadingCleanFullArt.delete(url);
+      missingCleanFullArt.add(url);
+      resolve(false);
+    };
+    pre.src = url;
+  });
+  loadingCleanFullArt.set(url, p);
+  return p;
+}
 
 export default function CardArt(props) {
   const langSrc = () => (props.cut ? '' : langScanUrl(props.langScans, searchLang()));
@@ -134,9 +163,18 @@ export default function CardArt(props) {
   // reading a compiled prop getter there would.
   const figureMask = createMemo(() => props.figureMask
     ?? (props.cut && props.cutSurface === 'album' ? artworkFigureMaskSrc(props.card) : ''));
+  const cleanFullArt = createMemo(() => (props.cut && props.cutSurface === 'album' ? artworkCleanFullArtSrc(props.card) : ''));
   const [showFigure, setShowFigure] = createSignal(false);
   const [figurePhase, setFigurePhase] = createSignal('in');
   const [figureHit, setFigureHit] = createSignal(null);
+  const [cleanArtLoadedUrl, setCleanArtLoadedUrl] = createSignal('');
+  const activeCleanArt = createMemo(() => {
+    const raw = cleanFullArt();
+    if (!raw) return '';
+    const url = cdnFetchUrl(raw);
+    if (loadedCleanFullArt.has(url) || cleanArtLoadedUrl() === url) return url;
+    return '';
+  });
   const figureOriginStyle = createMemo(() => {
     const mask = figureMask();
     const hit = figureHit();
@@ -205,6 +243,17 @@ export default function CardArt(props) {
       if (!mask || emptyFigureMasks.has(mask)) return;
       exitGen += 1;
       const gen = exitGen;
+      const cleanRaw = cleanFullArt();
+      if (cleanRaw) {
+        const cleanUrl = cdnFetchUrl(cleanRaw);
+        if (loadedCleanFullArt.has(cleanUrl)) {
+          setCleanArtLoadedUrl(cleanUrl);
+        } else if (!missingCleanFullArt.has(cleanUrl)) {
+          preloadCleanFullArt(cleanUrl).then((ok) => {
+            if (ok && cleanFullArt() === cleanRaw) setCleanArtLoadedUrl(cleanUrl);
+          });
+        }
+      }
       window.clearTimeout(exitTimer);
       exitTimer = 0;
       const hit = figureHit();
@@ -319,6 +368,17 @@ export default function CardArt(props) {
       <Show when={props.cut} fallback={image()}>
         <span class="art-cut" style={artCutVars(props.card, props.cutSurface)}>
           {image()}
+          <Show when={activeCleanArt() && showFigure()}>
+            <img
+              class="art-clean-base"
+              data-figure={figurePhase()}
+              src={activeCleanArt()}
+              alt=""
+              aria-hidden="true"
+              draggable="false"
+              decoding="async"
+            />
+          </Show>
           <Show when={figureMask() && showFigure()}>
             <img
               class="art-figure-layer art-figure-shadow"
@@ -334,7 +394,7 @@ export default function CardArt(props) {
             <img
               class="art-figure-layer art-figure-hover"
               data-figure={figurePhase()}
-              src={shown()}
+              src={activeCleanArt() || shown()}
               alt=""
               aria-hidden="true"
               draggable="false"
