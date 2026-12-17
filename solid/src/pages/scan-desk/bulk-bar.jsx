@@ -357,7 +357,7 @@ export function BulkEditBar(props) {
           aria-haspopup="dialog"
           aria-expanded={String(flagsOpen())}
           disabled={disabled()}
-          title={flagsHeld() ? `${flagsHeld()} flag${flagsHeld() === 1 ? '' : 's'} set` : 'Set a flag on the selected cards'}
+          title={noPick() ? 'Select at least one card first' : (flagsHeld() ? `${flagsHeld()} flag${flagsHeld() === 1 ? '' : 's'} set` : 'Set a flag on the selected cards')}
           onClick={() => setFlagsOpen((open) => !open)}
         >
           Flags
@@ -385,16 +385,18 @@ export function BulkEditBar(props) {
           </div>
         </Show>
       </div>
-      <div ref={(el) => { locMenu = el; }} class="scan-bulk-loc">
+      <div ref={(el) => { locMenu = el; }} class={['scan-bulk-loc', { 'is-staged': locMode() !== 'keep' }]}>
         <button
           type="button"
           class={['btn ghost scan-bulk-loc-btn', { 'is-set': locMode() === 'set', 'is-clear': locMode() === 'clear', 'is-staged': locMode() !== 'keep' }]}
           aria-haspopup="dialog"
           aria-expanded={String(locOpen())}
           disabled={disabled()}
-          title={locMode() === 'set'
-            ? `Move selected cards to ${form().location}`
-            : (locMode() === 'clear' ? 'Clear location on selected cards' : 'Set box and stack/slot for selected cards')}
+          title={noPick()
+            ? 'Select at least one card first'
+            : (locMode() === 'set'
+              ? `Move selected cards to ${form().location}`
+              : (locMode() === 'clear' ? 'Clear location on selected cards' : 'Set box and stack/slot for selected cards'))}
           onClick={() => setLocOpen((open) => !open)}
         >
           <span>{locButtonLabel()}</span>

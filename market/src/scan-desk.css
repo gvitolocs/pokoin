@@ -2723,15 +2723,20 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   border-color: var(--scan-line);
   background: #121018;
 }
+.scan-pick-bar:has(.scan-bulk-menu) {
+  z-index: 45;
+}
 .scan-pick-bar.is-empty .scan-bulk-field select,
 .scan-pick-bar.is-empty .scan-bulk-field input,
-.scan-pick-bar.is-empty .scan-bulk-flags > button {
+.scan-pick-bar.is-empty .scan-bulk-flags > button,
+.scan-pick-bar.is-empty .scan-bulk-loc > button {
   opacity: 0.55;
   border-color: var(--g4);
 }
 .scan-bulk-field.is-staged select,
 .scan-bulk-field.is-staged input,
-.scan-bulk-flags.is-staged > button {
+.scan-bulk-flags.is-staged > button,
+.scan-bulk-loc.is-staged > button {
   border-color: #3ecf8e;
   background: rgb(37 135 76 / 0.16);
   color: #e8fff3;
@@ -3045,4 +3050,86 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 }
 .btn.scan-danger:hover:not(:disabled) {
   filter: brightness(1.08);
+}
+
+
+/* Interactive slot/position badge button + Portal popover (Table & Grid) */
+.c-loc .loc-slot-btn {
+  appearance: none;
+  border: 1px solid rgb(255 211 61 / 0.28);
+  border-radius: 5px;
+  padding: 0.08rem 0.34rem;
+  background: rgb(255 211 61 / 0.14);
+  color: var(--yellow, #ffd33d);
+  font: inherit;
+  font-size: 0.7rem;
+  font-weight: 800;
+  line-height: 1.25;
+  cursor: pointer;
+  flex: none;
+  transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease, box-shadow 110ms ease;
+}
+.c-loc .loc-slot-btn:hover:not(:disabled),
+.c-loc .loc-slot-btn.is-open {
+  background: rgb(255 211 61 / 0.26);
+  border-color: var(--yellow, #ffd33d);
+  color: #fff6cf;
+  box-shadow: 0 0 0 2px rgb(255 211 61 / 0.18);
+}
+.c-loc .loc-slot-btn:focus-visible {
+  outline: none;
+  border-color: var(--yellow, #ffd33d);
+  box-shadow: 0 0 0 2px rgb(255 211 61 / 0.28);
+}
+.scan-slot-pop {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.7rem;
+  color: var(--text, #f4f1ea);
+}
+.scan-slot-pop .scan-bulk-stack-head > span {
+  white-space: nowrap;
+}
+.scan-slot-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.scan-slot-pop-head strong {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted, #a9a4b8);
+}
+.scan-slot-pop-preview {
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: var(--yellow, #ffd33d);
+  max-width: 11rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scan-slot-pop-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.4rem;
+  padding-top: 0.2rem;
+}
+.scan-slot-pop-actions .btn {
+  height: 1.85rem;
+  min-height: 0;
+  padding: 0 0.7rem;
+  font-size: 0.76rem;
+}
+.scan-slot-pop-apply {
+  background: linear-gradient(#ffd33d, #e5b219);
+  border: 1px solid #ffe066;
+  color: #141219;
+  font-weight: 800;
+}
+.scan-slot-pop-apply:hover {
+  filter: brightness(1.06);
 }
