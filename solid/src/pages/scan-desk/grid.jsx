@@ -1,9 +1,5 @@
-import { createMemo, createSignal, For, Match, onSettled, Show, Switch } from 'solid-js';
+import { createMemo, createSignal, For, onSettled, Show } from 'solid-js';
 import { clampGridZoom, gridZoomSpec, gridZoomStyle } from '@market/grid-zoom.js';
-import { conditionChipSrc } from '@market/listing-meta.js';
-import { flagSrc } from '@market/locale.js';
-import { FINISHES, slotText } from '@market/scan-model.js';
-import { formatSellerPrice, priceInputFromPkn, sellerListCurrency } from '@market/seller-currency.js';
 import {
   CardIdentity,
   CardThumb,
@@ -28,35 +24,6 @@ const GRID_PAGE = 200;
 /** Default tile gap in pixels for fallback column math. */
 const GRID_GAP = 10;
 
-function finishShortLabel(foilState) {
-  if (!foilState || foilState === 'standard') return '';
-  return FINISHES.find((f) => f.value === foilState)?.label || foilState;
-}
-
-function compactSetLine(row) {
-  return [row?.setName, row?.collectorNumber].filter(Boolean).join(' · ');
-}
-
-function compactPriceText(row, { priceCurrency, priceOnLoad, reason = '', includeCurrency = false } = {}) {
-  const currency = priceCurrency || sellerListCurrency();
-  const hasPrice = Number(row?.pricePkn) > 0;
-  if (hasPrice) {
-    if (includeCurrency) {
-      const formatted = formatSellerPrice(row.pricePkn, currency);
-      if (formatted) return formatted;
-    }
-    const raw = priceInputFromPkn(row.pricePkn, currency);
-    if (currency !== 'PKN') {
-      const num = Number(raw);
-      if (Number.isFinite(num)) return includeCurrency ? `${num.toFixed(2)} ${currency}` : num.toFixed(2);
-    }
-    return includeCurrency ? `${raw} ${currency}` : raw;
-  }
-  if (reason) return 'no price';
-  if (priceOnLoad) return 'on load';
-  return '—';
-}
-
 /**
  * How many tiles fit in a row of a rendered grid: the tracks the browser laid
  * out, or the same count worked out from the width when they cannot be read.
@@ -76,54 +43,29 @@ export function gridColumnCount(el, zoom) {
 }
 
 /**
- * One card of the batch as a tile with zoom-appropriate information architecture:
- *   - Zoom 1..2: compact card-first poster shelves (no cramped form controls)
- *   - Zoom 3:    quick-edit strip with inline qty & price
- *   - Zoom 4..7: progressively roomier vertical workbench tiles
- *   - Zoom 8..9: horizontal 2-pane inspection cards (art left, controls right)
- * Unidentified or actively-replacing rows always render the full workbench so
- * the seller can pick a printing at any zoom level.
+ * One card of the batch as a visual tile with full Table-view control parity
+ * at every zoom level (1..9):
+ *   - Zoom 1..7: sleek card-first vertical tiles (6 columns dense → 3 columns showcase)
+ *   - Zoom 8..9: balanced horizontal 2-pane inspection cards (art left, controls right)
+ * Every tile exposes language, condition, finish, flags (1st/S/A), location +
+ * slot, quantity, price, pricing strategy chip, market links, version select,
+ * and full-size hover zoom.
  */
 export function QueueTile(props) {
   const row = () => props.row;
   const zoom = () => clampGridZoom(props.zoom);
   const state = () => recognitionState(row(), { problem: props.problem, hidePrice: props.hidePrice });
-  const canCompact = () => Boolean(row().cardId) && !props.replacing;
-  const mode = () => {
-    if (!canCompact()) return 'full';
-    const z = zoom();
-    if (z <= 2) return 'poster';
-    if (z === 3) return 'quick';
-    return 'full';
-  };
-  const cardTitle = () => row().cardName || (row().cardId ? `#${row().cardId}` : 'Not identified');
-  const setLine = () => compactSetLine(row());
-  const qty = () => Math.max(1, Number(row().quantity) || 1);
-  const lang = () => row().language || 'EN';
-  const finishLabel = () => finishShortLabel(row().foilState);
-  const locSummary = () => {
-    const base = String(row().location || '').trim();
-    if (!base) return '';
-    return `${base}${slotText(props.slot) || ''}`;
-  };
-  const hasPrice = () => Number(row().pricePkn) > 0;
-  const priceSummary = () => compactPriceText(row(), {
-    priceCurrency: props.priceCurrency,
-    priceOnLoad: props.priceOnLoad,
-    reason: props.priceReason,
-    includeCurrency: zoom() === 2,
-  });
 
   return (
     <div
       class={[
         'scan-tile',
-        `is-${mode()}`,
         {
           focused: props.focused,
           selected: props.selected,
           picked: props.picked,
           done: row().status === 'submitted',
+          'is-split': zoom() >= 8,
         },
       ]}
       data-zoom={zoom()}
@@ -135,84 +77,69 @@ export function QueueTile(props) {
         props.onFocus(event);
       }}
     >
-      <Switch>
-        <Match when={mode() === 'poster'}>
-          <div class="scan-tile-media">
-            <CardThumb row={row()} image={props.image} closed={props.closed} />
-            <div class="scan-tile-overlay-top">
-              <span class="c-num scan-tile-overlay-pick">
-                <PickBox row={row()} index={props.index} picked={props.picked} onTogglePick={props.onTogglePick} />
-              </span>
-              <span class="scan-tile-overlay-right">
-                <Show when={qty() > 1}>
-                  <span class="scan-tile-qty-pill" title={`${qty()} copies`}>×{qty()}</span>
-                </Show>
-                <span class={`scan-tile-dot tone-${state().tone}`} title={state().label} aria-label={state().label} />
-                <span class="c-remove scan-tile-overlay-remove">
-                  <RemoveButton row={row()} closed={props.closed} onRemove={props.onRemove} />
-                </span>
-              </span>
-            </div>
-          </div>
-          <div class="scan-tile-poster-info">
-            <strong class="scan-tile-title" title={cardTitle()}>{cardTitle()}</strong>
-            <Show when={zoom() >= 2 && setLine()}>
-              <span class="scan-tile-sub" title={setLine()}>{setLine()}</span>
-            </Show>
-            <div class="scan-tile-meta-bar">
-              <span class="scan-tile-badges">
-                <img class="scan-lang-flag" src={flagSrc(lang())} alt={lang()} title={lang()} width="16" height="16" />
-                <img class="scan-cond-chip" src={conditionChipSrc(row().condition)} alt={row().condition} title={row().condition} width="24" height="17" />
-              </span>
-              <Show
-                when={!props.hidePrice}
-                fallback={<span class="scan-tile-price-val muted">×{qty()}</span>}
-              >
-                <span
-                  class={['scan-tile-price-val', { muted: !hasPrice(), suggested: Boolean(row().priceSuggested), warn: !hasPrice() && Boolean(props.priceReason) }]}
-                  title={hasPrice()
-                    ? `${compactPriceText(row(), { priceCurrency: props.priceCurrency, includeCurrency: true })}`
-                    : (props.priceReason || priceSummary())}
-                >
-                  {priceSummary()}
-                </span>
-              </Show>
-            </div>
-          </div>
-        </Match>
+      <div class="scan-tile-head">
+        <span class="c-num">
+          <PickBox row={row()} index={props.index} picked={props.picked} onTogglePick={props.onTogglePick} />
+        </span>
+        <span class={`c-state tone-${state().tone}`}>{state().label}</span>
+        <span class="c-remove">
+          <RemoveButton row={row()} closed={props.closed} onRemove={props.onRemove} />
+        </span>
+      </div>
 
-        <Match when={mode() === 'quick'}>
-          <div class="scan-tile-head">
-            <span class="c-num">
-              <PickBox row={row()} index={props.index} picked={props.picked} onTogglePick={props.onTogglePick} />
-            </span>
-            <span class={`c-state tone-${state().tone}`}>{state().label}</span>
-            <span class="c-remove"><RemoveButton row={row()} closed={props.closed} onRemove={props.onRemove} /></span>
-          </div>
+      <div class="scan-tile-main">
+        <div class="scan-tile-art-col">
           <CardThumb row={row()} image={props.image} closed={props.closed} />
-          <div class="scan-tile-quick-ident">
-            <strong class="scan-tile-title" title={cardTitle()}>{cardTitle()}</strong>
-            <Show when={setLine()}>
-              <span class="scan-tile-sub" title={setLine()}>{setLine()}</span>
-            </Show>
+        </div>
+
+        <div class="scan-tile-body">
+          <CardIdentity
+            row={row()}
+            closed={props.closed}
+            replacing={props.replacing}
+            preferredLanguage={props.preferredLanguage}
+            remapTried={props.remapTried}
+            onPick={(cardId) => props.onPick(cardId)}
+            onReplaceDone={() => props.onReplaceDone()}
+            onOpenMarketSource={props.onOpenMarketSource}
+          />
+
+          <div class="scan-tile-controls">
+            <div class="scan-tile-attrs">
+              <span class="c-lang"><LanguageControl row={row()} closed={props.closed} onPatch={props.onPatch} /></span>
+              <span class="c-cond"><ConditionControl row={row()} closed={props.closed} onPatch={props.onPatch} /></span>
+              <span class="c-finish"><FinishControl row={row()} closed={props.closed} onPatch={props.onPatch} /></span>
+            </div>
+
+            <div class="scan-tile-meta-row">
+              <span class="c-flags"><FlagControls row={row()} closed={props.closed} onPatch={props.onPatch} /></span>
+              <span class="c-loc" title={slotTitle(props.slot)}>
+                <LocationControl row={row()} slot={props.slot} closed={props.closed} onPatch={props.onPatch} />
+              </span>
+            </div>
           </div>
-          <div class="scan-tile-quick-attrs">
-            <span class="c-lang"><LanguageControl row={row()} closed={props.closed} onPatch={props.onPatch} /></span>
-            <span class="c-cond"><ConditionControl row={row()} closed={props.closed} onPatch={props.onPatch} /></span>
-            <Show when={finishLabel()}>
-              <span class="scan-tile-pill" title={finishLabel()}>{finishLabel()}</span>
-            </Show>
-            <Show when={locSummary()}>
-              <span class="scan-tile-loc-pill" title={slotTitle(props.slot) || locSummary()}>{locSummary()}</span>
-            </Show>
-          </div>
-          <div class="scan-tile-foot is-quick">
-            <span class="scan-tile-field is-qty">
-              <span class="c-qty"><QuantityControl row={row()} index={props.index} closed={props.closed} onPatch={props.onPatch} /></span>
-            </span>
-            <Show when={!props.hidePrice}>
-              <span class="scan-tile-field is-price">
-                <span class={['c-price', { suggested: row().priceSuggested }]}>
+
+          <div class="scan-tile-foot">
+            <div class="scan-tile-price-bar">
+              <label class="scan-tile-qty-box" title="Cards in this row (1–99)">
+                <span class="scan-tile-qty-x" aria-hidden="true">×</span>
+                <span class="c-qty">
+                  <QuantityControl row={row()} index={props.index} closed={props.closed} onPatch={props.onPatch} />
+                </span>
+              </label>
+
+              <Show when={!props.hidePrice}>
+                <div
+                  class={[
+                    'scan-tile-price-box',
+                    'c-price',
+                    {
+                      suggested: row().priceSuggested,
+                      'has-reason': Boolean(props.priceReason) && !(Number(row().pricePkn) > 0),
+                    },
+                  ]}
+                >
+                  <span class="scan-tile-cur">{props.priceCurrency}</span>
                   <PriceControl
                     row={row()}
                     closed={props.closed}
@@ -223,83 +150,28 @@ export function QueueTile(props) {
                     onPriceEdited={props.onPriceEdited}
                     onPriceEmptied={props.onPriceEmptied}
                   />
-                </span>
-              </span>
+                </div>
+              </Show>
+            </div>
+
+            <Show when={!props.hidePrice && (props.pricingChip || props.marketRef)}>
+              <div class="c-price-tools scan-tile-price-tools">
+                <PricingChip
+                  chip={props.pricingChip}
+                  reason={props.priceReason}
+                  closed={props.closed}
+                  onClick={props.onPricingChip}
+                />
+                <MarketLink marketRef={props.marketRef} closed={props.closed} onOpen={props.onOpenMarket} />
+              </div>
+            </Show>
+
+            <Show when={!props.hidePrice && props.priceReason}>
+              <small class="c-price-reason scan-tile-price-reason" title={props.priceReason}>{props.priceReason}</small>
             </Show>
           </div>
-        </Match>
-
-        <Match when={mode() === 'full'}>
-          <div class="scan-tile-head">
-            <span class="c-num">
-              <PickBox row={row()} index={props.index} picked={props.picked} onTogglePick={props.onTogglePick} />
-            </span>
-            <span class={`c-state tone-${state().tone}`}>{state().label}</span>
-            <span class="c-remove"><RemoveButton row={row()} closed={props.closed} onRemove={props.onRemove} /></span>
-          </div>
-          <div class="scan-tile-main">
-            <div class="scan-tile-art-col">
-              <CardThumb row={row()} image={props.image} closed={props.closed} />
-            </div>
-            <div class="scan-tile-body">
-              <CardIdentity
-                row={row()}
-                closed={props.closed}
-                replacing={props.replacing}
-                preferredLanguage={props.preferredLanguage}
-                remapTried={props.remapTried}
-                onPick={(cardId) => props.onPick(cardId)}
-                onReplaceDone={() => props.onReplaceDone()}
-                onOpenMarketSource={props.onOpenMarketSource}
-              />
-              <div class="scan-tile-attrs">
-                <span class="c-lang"><LanguageControl row={row()} closed={props.closed} onPatch={props.onPatch} /></span>
-                <span class="c-cond"><ConditionControl row={row()} closed={props.closed} onPatch={props.onPatch} /></span>
-                <span class="c-finish"><FinishControl row={row()} closed={props.closed} onPatch={props.onPatch} /></span>
-                <span class="c-flags"><FlagControls row={row()} closed={props.closed} onPatch={props.onPatch} /></span>
-              </div>
-              <span class="c-loc" title={slotTitle(props.slot)}>
-                <LocationControl row={row()} slot={props.slot} closed={props.closed} onPatch={props.onPatch} />
-              </span>
-              <div class="scan-tile-foot">
-                <span class="scan-tile-field is-qty">
-                  <em class="scan-tile-cap">Qty</em>
-                  <span class="c-qty"><QuantityControl row={row()} index={props.index} closed={props.closed} onPatch={props.onPatch} /></span>
-                </span>
-                <Show when={!props.hidePrice}>
-                  <span class="scan-tile-field is-price">
-                    <em class="scan-tile-cap">Price · {props.priceCurrency}</em>
-                    <span class={['c-price', { suggested: row().priceSuggested }]}>
-                      <PriceControl
-                        row={row()}
-                        closed={props.closed}
-                        priceCurrency={props.priceCurrency}
-                        priceOnLoad={props.priceOnLoad}
-                        priceReason={props.priceReason}
-                        onPatch={props.onPatch}
-                        onPriceEdited={props.onPriceEdited}
-                        onPriceEmptied={props.onPriceEmptied}
-                      />
-                      <span class="c-price-tools">
-                        <PricingChip
-                          chip={props.pricingChip}
-                          reason={props.priceReason}
-                          closed={props.closed}
-                          onClick={props.onPricingChip}
-                        />
-                        <MarketLink marketRef={props.marketRef} closed={props.closed} onOpen={props.onOpenMarket} />
-                      </span>
-                      <Show when={props.priceReason}>
-                        <small class="c-price-reason" title={props.priceReason}>{props.priceReason}</small>
-                      </Show>
-                    </span>
-                  </span>
-                </Show>
-              </div>
-            </div>
-          </div>
-        </Match>
-      </Switch>
+        </div>
+      </div>
     </div>
   );
 }

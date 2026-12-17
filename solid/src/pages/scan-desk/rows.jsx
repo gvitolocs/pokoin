@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js';
-import { fetchExactNameCards, imageSrc } from '@market/api.js';
+import { fetchExactNameCards, imageSrc, preferFullImage } from '@market/api.js';
 import { game, gameIdFromHost, publicGamePath } from '@market/game.js';
 import { priceGame } from '@market/inventory-price.js';
 import { cardReference, writeListingDrag } from '@market/chat-listing.js';
@@ -50,6 +50,19 @@ function thumbFor(cardId, name, imageUrl, rowGame) {
   } catch (_) {
     return { thumb: '', hero: '' };
   }
+}
+
+function suggestHeroSrc(card) {
+  if (!card) return '';
+  const id = String(card.id || card.cardId || '').trim();
+  const raw = card.image || card.imageUrl || '';
+  if (id) {
+    try {
+      const hero = imageSrc({ id, card_id: id, name: card.name, imageUrl: raw }, 'hero', priceGame(card, gameIdFromHost()));
+      if (hero) return hero;
+    } catch (_) { /* fall back */ }
+  }
+  return preferFullImage(raw) || raw;
 }
 
 function handleThumbError(event, fallbackUrl) {
@@ -278,13 +291,22 @@ export function CardThumb(props) {
       }}
     >
       <Show when={showShot() && props.image && props.image !== 'none'}>
-        <img class="scan-shot" src={props.image} alt="Scanned card" />
+        <ThumbZoom src={props.image} full={false} alt="Scanned card" allowNarrow delayMs={60} maxHeight={540}>
+          <img class="scan-shot" src={props.image} alt="Scanned card" />
+        </ThumbZoom>
       </Show>
       <Show when={thumbArt().thumb || row().imageUrl} fallback={<span class="art-empty" />}>
         <Show
           when={cardHref()}
           fallback={(
-            <ThumbZoom src={zoomSrc()} full={Boolean(thumbArt().hero)} alt={row().cardName || ''}>
+            <ThumbZoom
+              src={zoomSrc()}
+              full={Boolean(thumbArt().hero || preferFullImage(row().imageUrl))}
+              alt={row().cardName || ''}
+              allowNarrow
+              delayMs={60}
+              maxHeight={560}
+            >
               <img
                 src={thumbArt().thumb || row().imageUrl}
                 alt=""
@@ -304,7 +326,14 @@ export function CardThumb(props) {
               title={`Open ${row().cardName || 'card'} page`}
               onClick={(event) => event.stopPropagation()}
             >
-              <ThumbZoom src={zoomSrc()} full={Boolean(thumbArt().hero)} alt={row().cardName || ''}>
+              <ThumbZoom
+                src={zoomSrc()}
+                full={Boolean(thumbArt().hero || preferFullImage(row().imageUrl))}
+                alt={row().cardName || ''}
+                allowNarrow
+                delayMs={60}
+                maxHeight={560}
+              >
                 <img
                   src={thumbArt().thumb || row().imageUrl}
                   alt={row().cardName || ''}
@@ -533,6 +562,7 @@ export function LocationControl(props) {
     >
       <input
         value={props.row.location ?? ''}
+        placeholder="Location"
         tabindex={-1}
         maxlength={64}
         onBlur={(e) => {
@@ -833,22 +863,34 @@ function PrintingSuggestList(props) {
     <Show when={props.results.length}>
       <span class="scan-replace-list" role="listbox">
         <For each={props.results}>
-          {(card, i) => (
-            <button
-              type="button"
-              role="option"
-              aria-selected={String(i() === props.active)}
-              class={i() === props.active ? 'on' : ''}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                props.onPick(card.id);
-              }}
-            >
-              <Show when={card.image}><img src={card.image} alt="" /></Show>
-              <span>{card.name}</span>
-              <em>{[card.set, card.number].filter(Boolean).join(' ')}</em>
-            </button>
-          )}
+          {(card, i) => {
+            const hero = () => suggestHeroSrc(card);
+            return (
+              <ThumbZoom
+                src={hero()}
+                full={Boolean(hero())}
+                alt={card.name || ''}
+                allowNarrow
+                delayMs={50}
+                maxHeight={520}
+              >
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={String(i() === props.active)}
+                  class={i() === props.active ? 'on' : ''}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    props.onPick(card.id);
+                  }}
+                >
+                  <Show when={card.image}><img src={card.image} alt="" /></Show>
+                  <span>{card.name}</span>
+                  <em>{[card.set, card.number].filter(Boolean).join(' ')}</em>
+                </button>
+              </ThumbZoom>
+            );
+          }}
         </For>
       </span>
     </Show>
@@ -987,7 +1029,18 @@ export function ManualAddBar(props) {
       <section class="scan-manual-add is-draft" aria-label="Article being added" data-testid="article-being-added">
         <span class="scan-manual-add-label">Adding</span>
         <div class="scan-draft-card">
-          <Show when={draft().image} fallback={<span class="art-empty" />}><img src={draft().image} alt="" /></Show>
+          <Show when={draft().image} fallback={<span class="art-empty" />}>
+            <ThumbZoom
+              src={suggestHeroSrc(draft())}
+              full={Boolean(suggestHeroSrc(draft()))}
+              alt={draft().name || ''}
+              allowNarrow
+              delayMs={50}
+              maxHeight={520}
+            >
+              <img src={draft().image} alt="" />
+            </ThumbZoom>
+          </Show>
           <div class="scan-draft-copy">
             <strong>{draft().name || `#${draft().cardId}`}</strong>
             <em>{[draft().set, draft().number].filter(Boolean).join(' · ')}</em>
