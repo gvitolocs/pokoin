@@ -79,14 +79,15 @@ export default function DeskArtFrame(props) {
           alt={cardImageAlt(props.card)}
           fetchPriority="high"
           full
-          // Only a painted scan opens the gate: the first stub card can name a
-          // guessed file that fails at once, and failures wait for HERO_WAIT_MS.
+          // Open the gate as soon as the hero scan paints or exhausts its retries,
+          // so missing scans never freeze thumbnails on this desk or the next page.
           onLoad={(node) => {
             setLangLabel(langScanLabel(node?.currentSrc || node?.src));
             releaseHero();
           }}
           onError={() => {
             setLangLabel('');
+            releaseHero();
             console.warn('[pokoin:desk-art] hero failed', {
               cardId: props.card?.id,
               art: props.art,

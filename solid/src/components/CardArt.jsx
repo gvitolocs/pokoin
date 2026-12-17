@@ -150,12 +150,15 @@ export default function CardArt(props) {
   }
 
   // A new sibling list starts its own first pass.
-  createEffect(urls, clearRetry);
+  createEffect(urls, () => {
+    clearRetry();
+    errorSent = false;
+  });
 
-  createEffect(() => urls().length, (length) => {
-    if (length || errorSent) return;
+  createEffect(() => ({ length: urls().length, isDead: dead() }), ({ length, isDead }) => {
+    if ((length && !isDead) || errorSent) return;
     errorSent = true;
-    logCardArt('dead', { full: props.full, cardId: cardId(), src: props.src, reason: 'empty-siblings' });
+    logCardArt('dead', { full: props.full, cardId: cardId(), src: props.src, reason: length ? 'memo-dead' : 'empty-siblings' });
     props.onError?.();
   });
 
@@ -331,27 +334,29 @@ export default function CardArt(props) {
   );
 
   const image = () => (
-    <img
-      ref={(node) => { img = node; }}
-      class={[props.class, { 'is-lang-scan': Boolean(langScanLanguage(current())) }]}
-      alt={props.alt || ''}
-      loading={props.loading}
-      fetchpriority={props.fetchPriority}
-      decoding={props.full ? 'sync' : 'async'}
-      // src last, like React DOM does for <img>: loading / decoding /
-      // fetchpriority must be on the element before the URL is.
-      src={props.full || gateOpen() ? shown() : undefined}
-      // Enumerated attribute, not boolean: "false" stops the native image ghost.
-      draggable={props.dragCard ? 'true' : 'false'}
-      onClick={(event) => props.onClick?.(event)}
-      onLoad={(event) => acceptIfScan(event.currentTarget)}
-      onError={() => failCurrent()}
-      onDragStart={(event) => {
-        const card = props.dragCard;
-        if (!card) return;
-        writeListingDrag(event, card.kind && card.cardName ? card : cardReference(card));
-      }}
-    />
+    <Show when={props.full || gateOpen()} fallback={<span ref={(node) => { img = node; }} class="tile-ph" aria-hidden="true" />}>
+      <img
+        ref={(node) => { img = node; }}
+        class={[props.class, { 'is-lang-scan': Boolean(langScanLanguage(current())) }]}
+        alt={props.alt || ''}
+        loading={props.loading}
+        fetchpriority={props.fetchPriority}
+        decoding={props.full ? 'sync' : 'async'}
+        // src last, like React DOM does for <img>: loading / decoding /
+        // fetchpriority must be on the element before the URL is.
+        src={shown()}
+        // Enumerated attribute, not boolean: "false" stops the native image ghost.
+        draggable={props.dragCard ? 'true' : 'false'}
+        onClick={(event) => props.onClick?.(event)}
+        onLoad={(event) => acceptIfScan(event.currentTarget)}
+        onError={() => failCurrent()}
+        onDragStart={(event) => {
+          const card = props.dragCard;
+          if (!card) return;
+          writeListingDrag(event, card.kind && card.cardName ? card : cardReference(card));
+        }}
+      />
+    </Show>
   );
 
   return (

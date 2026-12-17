@@ -1,5 +1,5 @@
 import { noteCardView } from '@market/interest-profile.js';
-import { afterHero, holdForHero } from '@market/hero-gate.js';
+import { afterHero, holdForHero, releaseHero } from '@market/hero-gate.js';
 import { warmRecentCard, warmRecentsRail } from '@market/recents-rail.js';
 import {
   createEffect,
@@ -8,6 +8,7 @@ import {
   createStore,
   For,
   Match,
+  onCleanup,
   onSettled,
   reconcile,
   Show,
@@ -930,10 +931,13 @@ function CardDesk(props) {
   const reverseOn = () => Boolean(reverseScan()) && reverseFor() === String(card().id);
   const toggleReverse = () => setReverseFor(reverseOn() ? '' : String(card().id));
   const heroArt = createMemo(() => (reverseOn() ? reverseScan() : art()));
-  // A new hero closes the gate until DeskArtFrame reports it loaded or failed.
+  // A new hero closes the gate until DeskArtFrame reports it loaded or failed,
+  // and leaving the card desk always releases the gate immediately.
   createEffect(art, (url) => {
     if (url) holdForHero();
+    else releaseHero();
   });
+  onCleanup(releaseHero);
   const heroShade = () => albumShade(card());
   const rarityKind = () => storedRarityKind(card());
   const setName = createMemo(() => identity().set || '');

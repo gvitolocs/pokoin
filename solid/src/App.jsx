@@ -18,7 +18,7 @@ import WorkingOnIt from './components/WorkingOnIt.jsx';
 import { isBarePath } from './lib/bare-pages.js';
 import { chatDock } from './lib/chat-dock-loader.js';
 import { whenIdle } from './lib/idle.js';
-import { afterHero } from '@market/hero-gate.js';
+import { afterHero, isDeskPath, releaseHero } from '@market/hero-gate.js';
 import { warmLikelyRoutes } from './lib/route-warmup.js';
 import { setLinkNavigator, setPublicLinkNavigator } from './lib/yield-nav.js';
 import { reportClientError } from './lib/client-error.js';
@@ -165,8 +165,10 @@ export default function App(props) {
   // marketplace home keeps today's full document load. Crossing into the
   // marketplace home stays in this shell.
   let seenPath = untrack(() => location.pathname);
+  if (!isDeskPath(seenPath)) releaseHero();
   trackPageView(seenPath);
   createEffect(() => location.pathname, (pathname) => {
+    if (!isDeskPath(pathname)) releaseHero();
     if (pathname === seenPath) return;
     const prev = seenPath;
     seenPath = pathname;
