@@ -1097,7 +1097,12 @@ function ScanDeskDesk(props) {
       return next;
     });
     if (record) {
-      const before = targets.map((row) => [row.id, Object.fromEntries(Object.keys(changes).filter((k) => k !== 'confirm').map((k) => [k, row[k]]))]);
+      const before = targets.map((row) => [row.id, Object.fromEntries(Object.keys(changes).filter((k) => k !== 'confirm').map((k) => [
+        k,
+        k === 'stackSize' || k === 'stack' || k === 'startPosition'
+          ? Math.max(1, Math.trunc(Number(row.defaultsSnapshot?.[k])) || 1)
+          : row[k],
+      ]))]);
       undoStack.push({
         label: label || 'Edit',
         undo: () => Promise.all(before.map(([id, prev]) => (Object.keys(prev).length ? patchRows([id], prev, { record: false }) : null))),
@@ -1114,7 +1119,7 @@ function ScanDeskDesk(props) {
           type: 'items',
           items: targets.map((row) => {
             const base = live[row.id] || row;
-            return { ...base, ...optimistic, ...fields, seq: Number(base.seq || 0) + 1 };
+            return { ...mergeRowPatch(base, { ...optimistic, ...fields }), seq: Number(base.seq || 0) + 1 };
           }),
         });
         return;
