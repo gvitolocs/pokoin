@@ -263,6 +263,20 @@ const XY_FULLART_PROMO_RE = /\bxy\s*(?:7[4-9]|8[0-3]|11\d|120)\b/i;
  * stamps) are not in this cohort. */
 export const SVP_FULLART_PROMO_RE = /\bsvp\s*17[4-6]\b/i;
 
+/** Mega Evolution 2-card Legendary Stadiums (Storm Emeralda / Delta Reign):
+ * full-bleed vertical panorama halves (Legendary Summit, Legendary Pyroduct /
+ * Lava Tube, Legendary Trench / Marine Trench). Printed at Uncommon rarity
+ * without a framed window, so they render as full-tile bleed. */
+const LEGENDARY_STADIUM_BLEED_RE = /^legendary\s+(?:summit|pyroduct|lava\s+tube|(?:marine\s+)?trench)\b/i;
+
+export function isLegendaryStadiumBleed(card) {
+  if (pokedexNumber(card) !== 0) return false;
+  const name = String(card?.name || card?.english_name || '').trim();
+  if (!name) return false;
+  if (LEGENDARY_STADIUM_BLEED_RE.test(name)) return true;
+  return /^legendary\s+/i.test(name) && /\b(?:left|right)\)?$/i.test(name);
+}
+
 export function isSvpFullArtPromoBleed(card) {
   return SVP_FULLART_PROMO_RE.test(catalogHay(card));
 }
@@ -371,7 +385,7 @@ export function catalogArtLayout(card) {
   if (ALTERNATE_ART_PROMO_WINDOW_RE.test(catalogHay(card))) {
     return 'window';
   }
-  if (isXyFullArtPromoBleed(card) || isXyAncientTraitFullArt(card) || isSvpFullArtPromoBleed(card)) {
+  if (isXyFullArtPromoBleed(card) || isXyAncientTraitFullArt(card) || isSvpFullArtPromoBleed(card) || isLegendaryStadiumBleed(card)) {
     return 'bleed';
   }
   if (isFramedTrainerStillLife(card)) {
@@ -445,7 +459,7 @@ export function resolveArtLayout(card) {
   if (ALTERNATE_ART_PROMO_WINDOW_RE.test(catalogHay(card))) {
     return 'window';
   }
-  if (isXyFullArtPromoBleed(card) || isXyAncientTraitFullArt(card) || isSvpFullArtPromoBleed(card)) {
+  if (isXyFullArtPromoBleed(card) || isXyAncientTraitFullArt(card) || isSvpFullArtPromoBleed(card) || isLegendaryStadiumBleed(card)) {
     return 'bleed';
   }
   if (isFramedTrainerStillLife(card)) {
