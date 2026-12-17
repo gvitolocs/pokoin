@@ -415,6 +415,24 @@ export function catalogArtLayout(card) {
   return 'window';
 }
 
+/** World Championship Decks reprints carry a silver border and player autograph
+ * that routinely trip pixel bleed detection on regular framed cards. Trust
+ * catalog layout (GX/V/VMAX/VSTAR/FA/SIR) instead of pixel-stored `bleed`. */
+const WORLD_CHAMPIONSHIP_RE = /\bworld\s+championship|\bwcd\s*20\d\d\b/i;
+
+function isWorldChampionshipCard(card) {
+  const hay = [
+    card?.set,
+    card?.set_name,
+    card?.expansion_name,
+    card?.rarity,
+    card?.number,
+    card?.card_number,
+    card?.expansion_number,
+  ].filter(Boolean).join(' ');
+  return WORLD_CHAMPIONSHIP_RE.test(hay);
+}
+
 export function resolveArtLayout(card) {
   if (isItemAlbumCard(card)) {
     return 'item';
@@ -463,6 +481,9 @@ export function resolveArtLayout(card) {
   }
   const stored = storedLayout(card);
   if (stored === 'item') {
+    return catalogArtLayout(card);
+  }
+  if (stored === 'bleed' && isWorldChampionshipCard(card)) {
     return catalogArtLayout(card);
   }
   return stored || catalogArtLayout(card);

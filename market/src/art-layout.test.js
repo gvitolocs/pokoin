@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { isFeatureAlbumArt, resolveArtLayout } from './art-layout.js';
+import { groupArtworkRows } from './search-filters.js';
 
 test('Pokemon V, VMAX, VSTAR, and V-UNION resolve to full-tile bleed even if stored as window', () => {
   const cases = [
@@ -33,5 +34,63 @@ test('non-Pokemon V names and pre-BW Unown V stay non-bleed', () => {
   assert.equal(
     resolveArtLayout({ name: 'Fire Starter Set V', set: 'V Starter Decks', art_layout: 'window' }),
     'window',
+  );
+});
+
+test('WCD reprints with false pixel-bleed stay window and group into their artwork pile', () => {
+  const genesectMain = {
+    card_id: '249482',
+    name: 'Genesect EX',
+    expansion_name: 'Plasma Blast',
+    expansion_number: 'Holo Rare | 11/101',
+    version: 'v249482',
+    art_layout: 'window',
+  };
+  const genesectWcd = {
+    card_id: '640472',
+    name: 'Genesect EX',
+    expansion_name: 'World Championship Decks 2014',
+    expansion_number: 'WCD 2014 | Andrew Estrada | 011/101',
+    version: 'v249482',
+    art_layout: 'bleed',
+  };
+  const deoxysMain = {
+    card_id: '250050',
+    name: 'Deoxys EX',
+    expansion_name: 'Plasma Freeze',
+    expansion_number: 'Holo Rare | 53/116',
+    version: 'v222116',
+    art_layout: 'window',
+  };
+  const deoxysWcd = {
+    card_id: '651730',
+    name: 'Deoxys EX',
+    expansion_name: 'World Championship Decks 2013',
+    expansion_number: 'WCD 2013 | Yugo Sato | 053/116',
+    version: 'v222116',
+    art_layout: 'bleed',
+  };
+  assert.equal(resolveArtLayout(genesectWcd), 'window');
+  assert.equal(resolveArtLayout(deoxysWcd), 'window');
+  assert.equal(groupArtworkRows([genesectMain, genesectWcd]).length, 1);
+  assert.equal(groupArtworkRows([deoxysMain, deoxysWcd]).length, 1);
+  // Genuine full-art WCD cards (GX/V/VSTAR) still remain bleed.
+  assert.equal(
+    resolveArtLayout({
+      name: 'Tapu Lele GX',
+      expansion_name: 'World Championship Decks 2017',
+      expansion_number: 'WCD 2017 | Diego Cassiraga | 060/145',
+      art_layout: 'bleed',
+    }),
+    'bleed',
+  );
+  assert.equal(
+    resolveArtLayout({
+      name: 'Regidrago VSTAR',
+      expansion_name: 'World Championship Decks 2024',
+      expansion_number: 'WCD 2024 | Evan Pavelski',
+      art_layout: 'bleed',
+    }),
+    'bleed',
   );
 });
