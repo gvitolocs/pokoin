@@ -1,6 +1,6 @@
 import { ARTOFPKM_FIGURE_MASK_REV, ARTOFPKM_FIGURE_MASK_VERSIONS } from './figure-masks-artofpkm.js';
 
-const FIGURE_MASK_REV = 'biref-7';
+const FIGURE_MASK_REV = 'biref-8';
 
 const figureBoxLoads = new Map();
 
