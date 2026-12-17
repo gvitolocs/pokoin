@@ -180,8 +180,15 @@ function ArtistsIndex(props) {
                             src={art}
                             alt=""
                             cut
+                            cutSurface="artist-thumb"
                             full
-                            card={row}
+                            card={{
+                              name: row.coverName || '',
+                              set: row.coverSet || '',
+                              number: row.coverNumber || '',
+                              artLayout: row.artLayout || row.art_layout || '',
+                              slug: art,
+                            }}
                             loading={index() < 8 ? 'eager' : 'lazy'}
                             fetchPriority={index() < 4 ? 'high' : undefined}
                           />
