@@ -69,7 +69,7 @@ export default function SearchToolbar(props) {
         <label class="sort">
           <FieldLabel compact={props.compact}>Type</FieldLabel>
           <select ref={typeRef} onChange={(event) => props.onType(event.target.value)}>
-            <option value="all">All</option>
+            <option value="all">All types</option>
             <option value="singles">Singles</option>
             <option value="sealed">Sealed</option>
           </select>
@@ -78,14 +78,14 @@ export default function SearchToolbar(props) {
       <label class="sort">
         <FieldLabel compact={props.compact}>Rarity</FieldLabel>
         <select ref={rarityRef} onChange={(event) => props.onRarity(event.target.value)}>
-          <option value="">All</option>
+          <option value="">All rarities</option>
           <For each={rarities()}>{(value) => <option value={value}>{value}</option>}</For>
         </select>
       </label>
       <label class="sort">
-        <FieldLabel compact={props.compact}>Set</FieldLabel>
+        <FieldLabel compact={props.compact}>Expansion</FieldLabel>
         <select ref={setRef} onChange={(event) => props.onSet(event.target.value)}>
-          <option value="">All</option>
+          <option value="">All expansions</option>
           <For each={sets()}>{(value) => <option value={value}>{value}</option>}</For>
         </select>
       </label>
