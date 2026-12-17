@@ -131,6 +131,7 @@ export default function Cart() {
     balancePkn: signedIn() ? availablePkn() : 0,
     items: items(),
     shippingCents: liveShip.shipping().cents,
+    insurance: cartInsurance(),
   }));
   // PKN purchases pause: undefined = not asked yet, null = the question
   // failed (behave as now), object = the API's answer. The buyer's saved
