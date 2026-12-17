@@ -421,6 +421,18 @@ export function CardIdentity(props) {
                 >
                   CT ↗
                 </button>
+                <button
+                  type="button"
+                  class="c-jump-pill is-tp"
+                  tabindex={-1}
+                  title="Open on TCGplayer"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    props.onOpenMarketSource('tcgplayer');
+                  }}
+                >
+                  TP ↗
+                </button>
               </span>
             </Show>
           </span>

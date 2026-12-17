@@ -2445,7 +2445,7 @@ function ScanDeskDesk(props) {
   }
 
   function openRowMarketSource(row, source) {
-    if (!accountSilver() || !row?.cardId) return;
+    if (!row?.cardId) return;
     if (!source) {
       openRowMarket(row);
       return;
@@ -3067,10 +3067,10 @@ function ScanDeskDesk(props) {
               const live = untrack(displayRows)[id];
               if (live) openRowMarket(live);
             }}
-            onOpenMarketSource={accountSilver() ? (id, source) => {
+            onOpenMarketSource={(id, source) => {
               const live = untrack(displayRows)[id];
               if (live) openRowMarketSource(live, source);
-            } : undefined}
+            }}
           />
         )}
       >
@@ -3302,7 +3302,7 @@ function ScanDeskDesk(props) {
                 priceReason={pricingReasons()[row().id] || ''}
                 onPricingChip={() => setPricingFor([row().id])}
                 onOpenMarket={() => openRowMarket(row())}
-                onOpenMarketSource={accountSilver() ? (source) => openRowMarketSource(row(), source) : undefined}
+                onOpenMarketSource={(source) => openRowMarketSource(row(), source)}
                 image={images()[row().id]}
                 closed={closed()}
                 hidePrice={submitIntent() === 'collection'}
