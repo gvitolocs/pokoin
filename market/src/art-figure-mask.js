@@ -1,11 +1,11 @@
 import { ARTOFPKM_FIGURE_MASK_REV, ARTOFPKM_FIGURE_MASK_VERSIONS } from './figure-masks-artofpkm.js';
 
-const FIGURE_MASK_REV = 'clean-2';
+const FIGURE_MASK_REV = 'biref-3';
 
 const figureBoxLoads = new Map();
 
-/** Transparent SAM silhouette for the CLIP painting, never a rectangular crop.
- * Served from the cleaned set: fill-holes + island removal + edge closing. */
+/** Transparent BiRefNet silhouette for the CLIP painting, never a rectangular crop.
+ * Served from figure-masks-clean/ (exact art-cut window, anti-aliased alpha, hole-filled). */
 export function artworkFigureMaskSrc(card = {}) {
   const version = String(card.version || card.version_set || '').trim();
   if (!/^[A-Za-z0-9._-]+$/.test(version)) {
