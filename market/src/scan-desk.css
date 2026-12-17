@@ -2625,6 +2625,11 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   border-color: #7cd0e6;
   color: #0b1c26;
 }
+.c-jump-pill.is-tp {
+  background: #237a43;
+  border-color: #4ade80;
+  color: #f0fdf4;
+}
 .c-jump-pill:hover {
   filter: brightness(1.12);
 }
