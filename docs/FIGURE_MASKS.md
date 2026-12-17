@@ -244,3 +244,31 @@ board has a "Clean-art silhouettes" section; in dev,
   printings of the version sit a median 1.2% of the card off that frame (p90
   3.8%, 46 of 1,297 over 5%, measured by registering the clean art on each
   printing). Per-printing masks would fix it.
+
+## BiRefNet full-catalog pass (`biref-3`) & 3D hover pop-out (2026-12-17)
+
+The SAM 2.1 small (`clean-2`) pass left systematic failures across ~63% of masks
+(chopped flames like Quilava, hollow interiors like Starmie's ruby core and
+Kabuto's underside, and jagged sky leaks like Quagsire GL).
+
+The GPU builder (`silhouette-audit/build-birefnet-figure-masks.py` on nezopt /
+MyBook) replaces all live non-trainer masks in `figure-masks-clean/` using
+`ZhengPeng7/BiRefNet` (1024×1024 fp16):
+
+1. Crops strictly to each card's exact per-era `artCutFor(card, 'album')` box so
+   card borders, `STAGE` bars, and captions never leak into the foreground mask.
+2. Runs an automatic Pass 2 padded-context retry (`+11%` bottom, `±2%` sides/top)
+   clipped strictly back to `art_box` whenever limbs touching the bottom border
+   lose recall vs the previous mask.
+3. Guards against shiny holo full-frame floods by falling back to a 25%-hole-filled,
+   anti-aliased SAM2 mask when BiRefNet floods the art window.
+4. Fills enclosed interior holes up to 22% of kept area while preserving smooth
+   8-bit alpha transitions on fur, flames, and aura edges.
+
+`market/src/art-figure-mask.js` bumps `FIGURE_MASK_REV` to `'biref-3'` (uploaded
+to both `pi-home` and `nespc` leftover CDN before publishing web). The album
+hover effect in `solid/src/components/CardArt.jsx` and `market/src/styles.css`
+upgrades to a dramatic 3D pop-out (`scale: 1.28`, `-20px` upward leap, live
+pointer-tracked 3D perspective tilt + parallax, counter-moving soft cast shadow,
+receding bokeh backdrop, and `z-index: 30` so popped figures clear the frame
+and neighboring tiles).
