@@ -245,7 +245,7 @@ board has a "Clean-art silhouettes" section; in dev,
   3.8%, 46 of 1,297 over 5%, measured by registering the clean art on each
   printing). Per-printing masks would fix it.
 
-## BiRefNet full-catalog pass (`biref-3`) & 3D hover pop-out (2026-12-17)
+## BiRefNet full-catalog pass (`biref-4`) & 3D hover pop-out (2026-12-17)
 
 The SAM 2.1 small (`clean-2`) pass left systematic failures across ~63% of masks
 (chopped flames like Quilava, hollow interiors like Starmie's ruby core and
@@ -265,7 +265,7 @@ MyBook) replaces all live non-trainer masks in `figure-masks-clean/` using
 4. Fills enclosed interior holes up to 22% of kept area while preserving smooth
    8-bit alpha transitions on fur, flames, and aura edges.
 
-`market/src/art-figure-mask.js` bumps `FIGURE_MASK_REV` to `'biref-3'` (uploaded
+`market/src/art-figure-mask.js` bumps `FIGURE_MASK_REV` to `'biref-4'` (uploaded
 to both `pi-home` and `nespc` leftover CDN before publishing web). The album
 hover effect in `solid/src/components/CardArt.jsx` and `market/src/styles.css`
 upgrades to a dramatic 3D pop-out (`scale: 1.28`, `-20px` upward leap, live
