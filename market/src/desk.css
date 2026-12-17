@@ -6911,52 +6911,81 @@ button.sell-quote.is-src-pokoin {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
-  padding: 0.75rem 0.72rem 0.65rem 0.85rem;
+  gap: 0.4rem;
+  padding: 0.55rem 0.65rem 0.55rem 0.6rem;
   border-bottom: 1px solid rgb(255 255 255 / 0.06);
-  min-height: 52px;
+  min-height: 56px;
   flex: none;
 }
 
 .seller-rail.is-collapsed .seller-rail-head {
+  flex-direction: column;
   justify-content: center;
-  padding-inline: 0.5rem;
+  gap: 0.45rem;
+  padding: 0.6rem 0.45rem;
 }
 
 .seller-rail-brand {
-  display: inline-flex;
+  position: relative;
+  display: flex;
   align-items: center;
   gap: 0.55rem;
+  flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  opacity: 1;
-  transition: opacity 180ms ease, max-width 240ms cubic-bezier(0.22, 1, 0.36, 1);
-  max-width: 175px;
+  padding: 0.28rem 0.42rem 0.28rem 0.28rem;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  color: inherit;
+  text-decoration: none;
+  transition: background 160ms ease, border-color 160ms ease, padding 200ms ease;
+}
+
+.seller-rail-account:hover,
+.seller-rail-account:focus-visible,
+.seller-rail-account.on {
+  background: rgb(255 255 255 / 0.055);
+  border-color: rgb(255 211 61 / 0.42);
+  text-decoration: none;
+}
+
+.seller-rail-account:hover .pk-avatar,
+.seller-rail-account:focus-visible .pk-avatar,
+.seller-rail-account.on .pk-avatar {
+  box-shadow: inset 0 0 0 2px var(--yellow, #ffd33d);
+}
+
+.seller-rail-account:hover .pk-avatar:not(.is-mascot),
+.seller-rail-account:focus-visible .pk-avatar:not(.is-mascot),
+.seller-rail-account.on .pk-avatar:not(.is-mascot) {
+  box-shadow: 0 0 0 2px var(--yellow, #ffd33d);
+}
+
+.seller-rail-account .pk-avatar {
+  flex: none;
 }
 
 .seller-rail.is-collapsed .seller-rail-brand {
-  opacity: 0;
-  max-width: 0;
-  pointer-events: none;
+  flex: none;
+  justify-content: center;
+  padding: 0.14rem;
+  border-radius: 999px;
 }
 
-.seller-rail-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex: none;
-  background: var(--yellow, #ffd33d);
-  box-shadow: 0 0 0 3px rgb(255 211 61 / 0.18), 0 0 12px rgb(255 211 61 / 0.7);
+.seller-rail.is-collapsed .seller-rail-brand-txt {
+  display: none;
 }
 
 .seller-rail-brand-txt {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  line-height: 1.15;
+  overflow: hidden;
+  line-height: 1.2;
 }
 
 .seller-rail-brand-txt strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 0.84rem;
   font-weight: 800;
   letter-spacing: -0.01em;
@@ -6965,7 +6994,9 @@ button.sell-quote.is-src-pokoin {
 }
 
 .seller-rail-brand-txt small {
-  font-size: 0.68rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 0.7rem;
   color: var(--muted, #a9a4b8);
   white-space: nowrap;
 }
@@ -7303,7 +7334,9 @@ button.sell-quote.is-src-pokoin {
 }
 
 .seller-rail.is-collapsed .seller-rail-item:hover .seller-rail-tip,
-.seller-rail.is-collapsed .seller-rail-item:focus-visible .seller-rail-tip {
+.seller-rail.is-collapsed .seller-rail-item:focus-visible .seller-rail-tip,
+.seller-rail.is-collapsed .seller-rail-account:hover .seller-rail-tip,
+.seller-rail.is-collapsed .seller-rail-account:focus-visible .seller-rail-tip {
   opacity: 1;
   transform: translateY(-50%) translateX(0);
 }
