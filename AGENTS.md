@@ -1,3 +1,8 @@
+## Deploy order & mandatory live visual inspection (Giuseppe, 2026-12-17)
+
+- **Deploy `pokoin-rust` to BOTH `pi-home` AND `nespc` overflow (`pokoin-k3s`) BEFORE publishing/promoting web.** Never ship a frontend commit ahead of undeployed `pokoin-rust/` changes on either origin (`scripts/lib/require-api-synced.sh` enforces this in `scripts/publish-web.sh` and `scripts/deploy-web.sh`). Never bypass with `POKOIN_ALLOW_API_SKEW=1` without explicit owner approval.
+- **Mandatory post-deploy live visual inspection:** After every live deploy affecting UI, hero banners, rails, or catalog data, capture and visually inspect a real live screenshot of `https://pokoin.com/marketplace` (and every changed page) before declaring done — verify the Hero carousel (5 latest Western sets, 5 dots, 3-card fan), `New cards` (latest major Western expansion, never old Japanese/promo sets), `Best sellers`, and affected components. Unit tests and local mocks alone do not satisfy this rule.
+
 ## Production runtime — Rust only (Giuseppe, 2026-10-08)
 
 - The entire shared Pokoin backend must run as native Rust in production: catalog/search, accounts/auth, collection/inventory, listings, cart, checkout/orders, payments, integrations, jobs, and the HTTP edge/CDN services.

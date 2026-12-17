@@ -909,6 +909,28 @@ def space_rarities(
     return [pool[position] for position in out]
 
 
+def filter_valid_hero_rows(rows):
+    """Accept only ?hero=1 rows carrying a positive expansionId and western nationality.
+
+    Prevents an un-upgraded API (which ignores ?hero=1 and returns alphabetical rows
+    without expansionId, e.g. 2007 Japanese 10th Movie Commemoration Set) from ever
+    corrupting the New cards rail or hero fan pools.
+    """
+    valid = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        try:
+            exp_id = int(row.get("expansionId") or row.get("expansion_id") or 0)
+        except (TypeError, ValueError):
+            exp_id = 0
+        nationality = str(row.get("nationality") or "").strip().lower()
+        name = str(row.get("name") or "").strip()
+        if exp_id > 0 and nationality == "western" and name:
+            valid.append(row)
+    return valid
+
+
 def pick_new_set_cards(
     cards: list[dict],
     limit: int = NEW_CARDS_LIMIT,
@@ -1730,7 +1752,8 @@ def main() -> None:
             max_per_set=2,
         )
     hero_resp = get_json(f"{API_ORIGIN}/api/marketplace-expansion-page?hero=1&limit=5")
-    hero_rows = (hero_resp.get("expansions") or []) if isinstance(hero_resp, dict) else []
+    raw_hero_rows = (hero_resp.get("expansions") or []) if isinstance(hero_resp, dict) else []
+    hero_rows = filter_valid_hero_rows(raw_hero_rows)
     hero_first_name = str(hero_rows[0].get("name") or "").strip() if hero_rows else ""
     active_new_set = hero_first_name or NEW_CARDS_SET
     active_new_aliases = (
