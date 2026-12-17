@@ -336,7 +336,7 @@ export function listingExtraTags(offer) {
   else if (foil === 'foil') tags.push('Foil');
   else if (foil === 'holo') tags.push('Holo');
   if (offer?.firstEdition) tags.push('1st Ed.');
-  if (offer?.sealed) tags.push('Sealed');
+  if (offer?.sealed) tags.push('Vault');
   if (offer?.graded) {
     tags.push([offer.gradingCompany, offer.grade].filter(Boolean).join(' ') || 'Graded');
   }
