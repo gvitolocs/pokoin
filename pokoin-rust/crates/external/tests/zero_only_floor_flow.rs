@@ -254,6 +254,7 @@ async fn a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero() 
         zero_only: true,
         all_sellers: false,
         exclude_ct_sellers: vec!["s3".into(), "s8".into()],
+        ..ReadOpts::default()
     };
     let without_self = price_check::read_prices_with(&db, "pokemon", &items, "", None, ex_self)
         .await
@@ -312,6 +313,7 @@ async fn a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero() 
         zero_only: false,
         all_sellers: false,
         exclude_ct_sellers: vec!["s6".into()],
+        ..ReadOpts::default()
     };
     let live_non_zero =
         price_check::read_prices_with(&db, "pokemon", &items, "", None, non_zero_ex_self)
