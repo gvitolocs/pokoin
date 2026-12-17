@@ -168,9 +168,16 @@ by one **named strategy**.
     the day's ECB rate). See "Price sources" below.
   - **Switches**: same condition, language, finish, 1st edition, and "All
     exact". Only the switches the source's data can honour count; the rest
-    are greyed out and stay saved. **Fee-exclusive** (on by default) prices
-    from what the seller nets on CardTrader; off, it prices from the
-    CardTrader ask. Only CardTrader numbers have fees.
+    are greyed out and stay saved. For CardTrader offers, **CardTrader Zero**
+    supports `Zero · all` (cheapest Zero offer across both pro and normal
+    sellers, working across all TCGs via `ctMatchZeroAll`), `Zero · pro`
+    (`ctMatchZero`), and `Zero · normal` (`ctMatchZeroNormal`). All CardTrader
+    Zero floors use **this condition or better** (`NM ≤ SP ≤ MP ≤ PL ≤ Poor`)
+    across every TCG so an LP/MP listing never prices above a cheaper NM Zero
+    offer, and exclude the connected seller's own CardTrader account id so an
+    undercut rule never undercuts the seller's own listings. **Fee-exclusive**
+    (on by default) prices from what the seller nets on CardTrader; off, it
+    prices from the CardTrader ask. Only CardTrader numbers have fees.
   - **Action**: match, undercut or above, by % and by a fixed PKN amount.
   - **Rounding**: exact (cents), nearest, down or up to whole PKN.
   - **Never below**: a minimum that rounding never goes under. A target at or

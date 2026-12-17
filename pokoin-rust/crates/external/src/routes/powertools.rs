@@ -335,12 +335,25 @@ pub async fn price_check(
         query_first(&uri, "game").as_deref(),
         query_first(&uri, "marketplaceGame").as_deref(),
     );
-    // Comps net of this seller's own CardTrader commission when connected.
-    let channel = crate::ct_fees::seller_channel_cached(state.firestore.as_ref(), &state.db, &identity.uid).await;
-    // A CardTrader Zero-only strategy reads the comp's `ctMatchZero`, which only
+    // Comps net of this seller's own CardTrader commission when connected,
+    // and excluding this seller's own CardTrader account from live floors so
+    // an undercut strategy never undercuts the seller's own listings.
+    let profile = crate::ct_fees::seller_ct_profile_cached(
+        state.firestore.as_ref(),
+        &state.db,
+        &identity.uid,
+    )
+    .await;
+    let channel = profile.as_ref().map(|entry| entry.channel);
+    let exclude_ct_sellers = profile
+        .and_then(|entry| entry.account_id)
+        .into_iter()
+        .collect();
+    // A CardTrader Zero-only strategy reads the comp's Zero maps, which only
     // a Zero read produces: the desk asks for it when the picked rule says so.
     let opts = crate::price_check::ReadOpts {
         zero_only: crate::price_check::parse_zero_only(query_first(&uri, "zeroOnly").as_deref()),
+        exclude_ct_sellers,
     };
     let payload = crate::price_check::handle_for_with(
         &state.db,

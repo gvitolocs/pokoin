@@ -391,12 +391,14 @@ export function normalizeStrategy(input = {}) {
     basis,
     // The setting exists on a CardTrader 'offers' strategy: anywhere else a
     // stored true reads as false (server: `pricing::sanitize_strategy`).
-    // `zeroSeller` separates professional Zero ('pro') from normal Zero ('normal').
+    // `zeroSeller` picks all Zero ('all'), professional Zero ('pro'), or normal Zero ('normal').
     zeroOnly: source === 'cardtrader' && basis === 'offers' && raw.zeroOnly === true,
-    zeroSeller: source === 'cardtrader' && basis === 'offers' && raw.zeroOnly === true
-      && String(raw.zeroSeller || '').toLowerCase() === 'normal'
-      ? 'normal'
-      : 'pro',
+    zeroSeller: (() => {
+      if (!(source === 'cardtrader' && basis === 'offers' && raw.zeroOnly === true)) return 'pro';
+      const tier = String(raw.zeroSeller || '').toLowerCase();
+      if (tier === 'all' || tier === 'normal') return tier;
+      return 'pro';
+    })(),
     match: matchOf(raw),
     feeExclusive: raw.feeExclusive !== false,
     action: pick(String(raw.action || '').toLowerCase(), PRICER_ACTIONS, 'match'),
@@ -441,7 +443,7 @@ export function strategyZeroOnly(input) {
   return normalizeStrategy(input).zeroOnly === true;
 }
 
-/** Which CardTrader Zero seller tier a `zeroOnly` strategy uses: `'pro'` or `'normal'`. */
+/** Which CardTrader Zero seller tier a `zeroOnly` strategy uses: `'all'`, `'pro'`, or `'normal'`. */
 export function strategyZeroSeller(input) {
   return normalizeStrategy(input).zeroSeller;
 }
@@ -475,7 +477,11 @@ export function strategyComp(comp, input) {
   const key = matchKey(strategy.match);
   // Zero sellers only: no matching Zero map entry, no price — never the general offer.
   if (strategy.zeroOnly) {
-    const map = strategy.zeroSeller === 'normal' ? comp.ctMatchZeroNormal : comp.ctMatchZero;
+    const map = strategy.zeroSeller === 'all'
+      ? comp.ctMatchZeroAll
+      : strategy.zeroSeller === 'normal'
+        ? comp.ctMatchZeroNormal
+        : comp.ctMatchZero;
     const zero = map && typeof map === 'object' ? map[key] : null;
     return zero ? choose(zero.pkn, zero.grossPkn) : null;
   }
@@ -586,7 +592,15 @@ export function strategySummary(input, ctx = EUR_CONTEXT) {
   // CardTrader's offers read as before: "CardTrader · all exact · …",
   // naming the Zero seller tier when Zero-only is on.
   if (source === 'cardtrader' && basis === 'offers') {
-    if (strategy.zeroOnly) parts.push(strategy.zeroSeller === 'normal' ? 'Zero · normal' : 'Zero · pro');
+    if (strategy.zeroOnly) {
+      parts.push(
+        strategy.zeroSeller === 'all'
+          ? 'Zero · all'
+          : strategy.zeroSeller === 'normal'
+            ? 'Zero · normal'
+            : 'Zero · pro',
+      );
+    }
   } else {
     parts.push(pricerBases(source).find((entry) => entry.id === basis).words);
   }
