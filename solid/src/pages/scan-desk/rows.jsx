@@ -27,6 +27,7 @@ import {
 } from '@market/scan-model.js';
 import { DRAFT_HOTKEY_LEGEND, dispatchDraftHotkey, draftLegendActive } from '@market/scan-shortcuts.js';
 import { formatSellerPrice, priceInputFromPkn, sellerListCurrency } from '@market/seller-currency.js';
+import ExpansionMark from '../../components/ExpansionMark.jsx';
 import ThumbZoom from '../../components/ThumbZoom.jsx';
 import { createLiveSuggest } from '../../lib/live-suggest.js';
 import { accountProfile } from '../../stores/account.js';
@@ -887,9 +888,21 @@ function PrintingSuggestList(props) {
                     props.onPick(card.id);
                   }}
                 >
-                  <Show when={card.image}><img src={card.image} alt="" /></Show>
-                  <span>{card.name}</span>
-                  <em>{[card.set, card.number].filter(Boolean).join(' ')}</em>
+                  <Show when={card.image}><img class="scan-replace-thumb" src={card.image} alt="" /></Show>
+                  <span class="scan-replace-name">{card.name}</span>
+                  <em class="scan-replace-meta">
+                    <span>{[card.set, card.number].filter(Boolean).join(' ')}</span>
+                    <Show when={card.set}>
+                      <span class="scan-replace-set-icon" aria-hidden="true">
+                        <ExpansionMark
+                          setName={card.set}
+                          number={card.number}
+                          cardId={card.id}
+                          symbolUrl={card.symbolUrl}
+                        />
+                      </span>
+                    </Show>
+                  </em>
                 </button>
               </ThumbZoom>
             );
@@ -1046,7 +1059,19 @@ export function ManualAddBar(props) {
           </Show>
           <div class="scan-draft-copy">
             <strong>{draft().name || `#${draft().cardId}`}</strong>
-            <em>{[draft().set, draft().number].filter(Boolean).join(' · ')}</em>
+            <em class="scan-draft-meta">
+              <Show when={draft().set}>
+                <span class="scan-replace-set-icon" aria-hidden="true">
+                  <ExpansionMark
+                    setName={draft().set}
+                    number={draft().number}
+                    cardId={draft().cardId}
+                    symbolUrl={draft().symbolUrl}
+                  />
+                </span>
+              </Show>
+              <span>{[draft().set, draft().number].filter(Boolean).join(' · ')}</span>
+            </em>
           </div>
         </div>
         <label class="scan-draft-qty">
