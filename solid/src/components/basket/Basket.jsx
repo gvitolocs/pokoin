@@ -342,10 +342,10 @@ export function BasketRow(props) {
           <BigPrice pricePkn={row().pricePkn} sellerAcceptsPkn={accepts()} />
         </div>
         <Show when={Number(row().pricePkn) > 0}>
-          <div class="bk-commission-incl" title="Includes 5% Pokoin commission">
+          <div class="bk-commission-incl" title="Includes 3% Pokoin commission">
             <ShieldIcon />
             <span>{buyerFormat(priceWithCommissionPkn(row().pricePkn), accepts())}</span>
-            <em>incl. 5% Pokoin</em>
+            <em>incl. 3% Pokoin</em>
           </div>
         </Show>
         <Show when={qty() > 1}>
@@ -543,7 +543,7 @@ export function BasketSummary(props) {
       <dl class="bk-sum-lines">
         <Show when={commissionCents() > 0}>
           <div class="bk-sum-commission">
-            <dt>Pokoin commission (5%)</dt>
+            <dt>Pokoin commission (3%)</dt>
             <dd>{formatLocalFromEurCents(commissionCents(), props.currency)}</dd>
           </div>
         </Show>
