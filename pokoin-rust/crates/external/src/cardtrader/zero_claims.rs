@@ -111,9 +111,7 @@ pub fn check_claim(
     match kind {
         // Another line's live swap physically emptied this box (stock == 0):
         // refuse finalizing it until that swap is undone.
-        ClaimKind::Finalize if claims.swaps > 0 && stock == 0 => {
-            Err(Refusal::CopyAlreadyPicked)
-        }
+        ClaimKind::Finalize if claims.swaps > 0 && stock == 0 => Err(Refusal::CopyAlreadyPicked),
         // Finalizing the line's own allocated box takes sold copies that were
         // already deducted from `stock` before picking began. Multiple lines
         // sold from the same multi-copy box all finalize cleanly.

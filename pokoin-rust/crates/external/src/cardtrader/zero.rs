@@ -539,7 +539,11 @@ impl<'a> ListingIndex<'a> {
         for group in by_card_id.values_mut() {
             group.sort_by(oldest_first);
         }
-        Self { by_id, members, by_card_id }
+        Self {
+            by_id,
+            members,
+            by_card_id,
+        }
     }
 }
 
@@ -734,7 +738,10 @@ fn line_members<'i, 'a>(line: &Value, index: &'i ListingIndex<'a>) -> Option<&'i
 /// members first, plus any other located listings of the same `card_id`
 /// (e.g. separate CardTrader products at a different price or native Pokoin
 /// boxes). Deduped by listing id, preserving order.
-fn line_candidate_pool<'a>(line: &Value, index: &'a ListingIndex<'a>) -> (Vec<&'a Value>, HashSet<String>) {
+fn line_candidate_pool<'a>(
+    line: &Value,
+    index: &'a ListingIndex<'a>,
+) -> (Vec<&'a Value>, HashSet<String>) {
     let own = text(line.get("listingId"), 80);
     let mut member_ids = HashSet::new();
     let mut seen = HashSet::new();
@@ -5495,7 +5502,10 @@ mod tests {
             out[2]["ownTaken"], false,
             "13 shares multi-copy box N1 with 11: both lines may finalize their own sold copies"
         );
-        assert_eq!(out[2]["homeLocation"], "box1·1", "13 still knows its cleared box");
+        assert_eq!(
+            out[2]["homeLocation"], "box1·1",
+            "13 still knows its cleared box"
+        );
         assert_eq!(out[1]["ownTaken"], false, "N2's copy is still 12's");
         // Line 12 (default N2) cannot SWAP into sold-out N1: N1 is taken for swaps.
         let n1 = candidate(&out[1], N1);
@@ -5591,7 +5601,13 @@ mod tests {
         // Line 11 sold out ct:101 (LP IT standard); identical located copy in ct:202
         // (SP IT, empty foil_state) MUST appear in candidates, while blank-location
         // mirror ct:303 and different-condition ct:404 must not.
-        let mut sold = stocked(N1, 0, "sold_out", "FUOCO 001·20", "2026-09-01T00:00:00.000Z");
+        let mut sold = stocked(
+            N1,
+            0,
+            "sold_out",
+            "FUOCO 001·20",
+            "2026-09-01T00:00:00.000Z",
+        );
         sold["card_id"] = json!("220494");
         sold["condition"] = json!("LP");
         sold["language"] = json!("IT");
@@ -5610,7 +5626,13 @@ mod tests {
         blank_mirror["condition"] = json!("SP");
         blank_mirror["language"] = json!("IT");
 
-        let mut other_cond = stocked("44444444-4444-4444-4444-444444444444", 1, "active", "FUOCO 002·10", "2026-09-04T00:00:00.000Z");
+        let mut other_cond = stocked(
+            "44444444-4444-4444-4444-444444444444",
+            1,
+            "active",
+            "FUOCO 002·10",
+            "2026-09-04T00:00:00.000Z",
+        );
         other_cond["source_listing_id"] = json!("ct:404");
         other_cond["card_id"] = json!("220494");
         other_cond["condition"] = json!("PO");
