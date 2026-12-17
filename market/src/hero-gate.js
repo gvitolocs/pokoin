@@ -75,9 +75,14 @@ export function onHeroGate(listener) {
   return () => listeners.delete(listener);
 }
 
+/** True when `pathname` is a card desk URL (the only page that paints a hero scan). */
+export function isDeskPath(pathname) {
+  return DESK_PATH.test(String(pathname || ''));
+}
+
 /** The first page load of a card desk closes the gate before anything else starts. */
 export function holdIfDeskPath(pathname, ms = HERO_WAIT_MS) {
-  if (!DESK_PATH.test(String(pathname || ''))) return false;
+  if (!isDeskPath(pathname)) return false;
   holdForHero(ms);
   return true;
 }
