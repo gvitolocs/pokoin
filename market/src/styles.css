@@ -6610,7 +6610,7 @@ html.is-shop-marquee * {
 .drag-stack {
   position: fixed;
   inset: 0;
-  z-index: 90;
+  z-index: 1600;
   pointer-events: none;
 }
 
