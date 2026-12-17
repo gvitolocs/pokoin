@@ -154,7 +154,7 @@ export default function ZeroTile(props) {
         <Show when={Number(item().itemQuantity) > quantity()}>
           <span class="zero-split" title="This CardTrader line is split over several places">{quantity()} of {item().itemQuantity}</span>
         </Show>
-        <Show when={also().length && !choose()}>
+        <Show when={also().length && chooser().choices.length === 0}>
           <span class="zero-also">also in: {also().join(', ')}</span>
         </Show>
         <Show when={props.pickedFrom}><span class="zero-picked-from">{props.pickedFrom}</span></Show>
@@ -178,7 +178,7 @@ export default function ZeroTile(props) {
               {blocked() ? ' · no copy left' : ' · taken'}
             </Show>
           </button>
-          <Show when={choose()}>
+          <Show when={chooser().choices.length > 0}>
             <div class="zero-box-choice" role="group" aria-label="Pick from another box">
               <span class="thread-meta">Other copies:</span>
               <For each={chooser().choices}>

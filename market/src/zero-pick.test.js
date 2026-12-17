@@ -235,6 +235,10 @@ test('a line location falls back to the ranked Power Tools location, tagged PT',
   // Older payloads without locationSource: only a Power Tools location is PT.
   assert.equal(lineLocationFromPt({ location: '', powerTools: { location: 'DANDANDECK' } }), true);
   assert.equal(lineLocation({ location: '', powerTools: { location: 'DANDANDECK' } }), 'DANDANDECK');
+  // A line whose box was cleared by an earlier sibling pick keeps homeLocation before falling back to PT.
+  const home = { location: '', homeLocation: 'FUOCOBOMBA 001-20', locationSource: 'powertools', sortLocation: 'FUOCOBOMBA 001-20', powerTools: { location: 'PT-OLD' } };
+  assert.equal(lineLocation(home), 'FUOCOBOMBA 001-20');
+  assert.equal(lineLocationFromPt(home), false);
   assert.match(zeroPickCsv({ items: [{ ...pt, itemId: 1, lineKey: '1', quantity: 1 }] }), /,FUOCOBOMBA 001 - 2,1,0\/1/);
   assert.equal(lineMatches(pt, 'fuocobomba'), true);
 });

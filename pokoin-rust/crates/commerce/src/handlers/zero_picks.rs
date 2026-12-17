@@ -554,6 +554,24 @@ async fn run_inventory_pick(
                 _ => return Err(ApiError::internal("Unexpected pick plan.")),
             };
             let location = live::field(&picked, "location", 120);
+            let location_from = if !clear {
+                String::new()
+            } else if !location.is_empty() {
+                location.clone()
+            } else {
+                // Sibling line finalizing a sold-out box whose location was already
+                // cleared by an earlier pick in the same order inherits its saved
+                // location_from so undo & homeLocation stay intact.
+                sqlx::query_scalar::<_, String>(
+                    "select location_from from public.cardtrader_zero_picks                      where seller_uid = $1 and order_id = $2 and listing_id = $3                        and state = 'picked' and nullif(btrim(location_from), '') is not null                      order by id asc limit 1",
+                )
+                .bind(seller)
+                .bind(&request.order_id)
+                .bind(request.listing_id)
+                .fetch_optional(&mut *tx)
+                .await?
+                .unwrap_or_default()
+            };
             let inserted: Option<Value> = sqlx::query_scalar(&insert_sql())
                 .bind(seller)
                 .bind(&request.order_id)
@@ -564,7 +582,7 @@ async fn run_inventory_pick(
                 .bind(request.allocated_listing_id)
                 .bind(request.quantity as i32)
                 .bind(kind)
-                .bind(if clear { location.as_str() } else { "" })
+                .bind(location_from.as_str())
                 .bind(live::field(&picked, "card_id", 80))
                 .bind(live::field(&picked, "marketplace_game", 40))
                 .bind(request.unit_cents.map(|c| c as i32))
@@ -1007,17 +1025,21 @@ mod tests {
                 clear_location: true
             }
         );
-        // No allocation at all is the same finalize.
+        // Another line's finalize on the same sold-out multi-copy box is allowed
+        // (e.g. 6 separate Zero items sold from one 6-copy box now at stock 0).
         assert_eq!(
-            code(plan_claimed_pick(
-                &request("pick", None, 1),
+            plan_claimed_pick(
+                &request("pick", Some(A), 1),
                 &x,
                 None,
                 None,
                 claims_of(&[("finalize", 1)]),
                 0
-            )),
-            "copy_already_picked"
+            )
+            .unwrap(),
+            Plan::Finalize {
+                clear_location: true
+            }
         );
     }
 
@@ -1063,17 +1085,22 @@ mod tests {
             )),
             "insufficient_quantity"
         );
-        // Two left, another line finalized one: a request of 2 is the claim's doing.
+        // Two unsold copies left, another line finalized its already-sold copy:
+        // finalize is NOT double-subtracted, so swapping 2 unsold copies succeeds.
         assert_eq!(
-            code(plan_claimed_pick(
+            plan_claimed_pick(
                 &request("pick", Some(B), 2),
                 &two,
                 Some(&allocated),
                 None,
                 claims_of(&[("finalize", 1)]),
                 0
-            )),
-            "copy_already_picked"
+            )
+            .unwrap(),
+            Plan::Swap {
+                quantity: 2,
+                clear_location: true
+            }
         );
         // Swaps are already out of stock: 2 left with a live swap of 1 elsewhere covers 2.
         assert_eq!(
@@ -1210,7 +1237,7 @@ mod tests {
     }
 
     #[test]
-    fn multi_copy_lines_finalize_alone_and_hold_their_quantity() {
+    fn multi_copy_lines_all_finalize_without_double_subtracting_unsold_stock() {
         let sold = listing(0, "sold_out", "box·1");
         assert_eq!(
             plan_claimed_pick(
@@ -1226,26 +1253,30 @@ mod tests {
                 clear_location: true
             }
         );
-        // Other lines finalized copies of a box still showing 3: they hold that many of the 3.
-        let three = listing(3, "active", "box·1");
+        // Sibling line sold out of the same box also finalizes cleanly at stock 0.
         assert_eq!(
-            code(plan_claimed_pick(
+            plan_claimed_pick(
                 &request("pick", Some(A), 1),
-                &three,
+                &sold,
                 None,
                 None,
                 claims_of(&[("finalize", 3)]),
                 0
-            )),
-            "copy_already_picked"
+            )
+            .unwrap(),
+            Plan::Finalize {
+                clear_location: true
+            }
         );
+        // Partially sold box (3 unsold copies left): finalizing does not double-subtract from stock.
+        let three = listing(3, "active", "box·1");
         assert_eq!(
             plan_claimed_pick(
                 &request("pick", Some(A), 1),
                 &three,
                 None,
                 None,
-                claims_of(&[("finalize", 2)]),
+                claims_of(&[("finalize", 3)]),
                 0
             )
             .unwrap(),

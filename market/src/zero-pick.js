@@ -638,15 +638,16 @@ export function lineTextFacets(line) {
   return lineFacets({ ...line, reverse: false, foil: false });
 }
 
-/** Where to pick: the Pokoin location, else the location the server ranked (a Power Tools name), else Power Tools'. */
+/** Where to pick: the Pokoin location (or saved homeLocation if a sibling pick emptied it), else sortLocation / Power Tools. */
 export function lineLocation(line) {
-  return line?.location || line?.sortLocation || line?.powerTools?.location || '';
+  return line?.location || line?.homeLocation || line?.sortLocation || line?.powerTools?.location || '';
 }
 
 /** The shown location came from Power Tools, not from MyPokoin. */
 export function lineLocationFromPt(line) {
+  if (line?.location || line?.homeLocation) return false;
   if (line?.locationSource) return line.locationSource === 'powertools';
-  return !line?.location && Boolean(line?.sortLocation || line?.powerTools?.location);
+  return Boolean(line?.sortLocation || line?.powerTools?.location);
 }
 
 /** Lowercase, accents stripped: "Pokémon" matches "pokemon". */

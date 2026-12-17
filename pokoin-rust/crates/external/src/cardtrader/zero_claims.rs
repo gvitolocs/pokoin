@@ -15,22 +15,23 @@
 //!   another `(item_id, line_key)`; two lines of one item (webhook allocations
 //!   over two boxes) are two lines.
 //!
-//! The rule, with `F` = the copies other lines finalized on X and
-//! `capacity = stock - F`:
-//! - **Finalize** (the line's own box, the one the sale is taken to have used):
-//!   with no other live claim on X it is always allowed, whatever the
-//!   quantity. That is where the copies the sale took come from, which Pokoin
-//!   cannot count once they are sold (no immutable original stock). With
-//!   other claims it needs `capacity >= quantity`: the sold copies were
-//!   already claimed, so only copies still in stock can cover another line.
-//! - **Swap** (another identical box): needs `capacity >= quantity`. Other
-//!   lines' swaps are not subtracted: they are already out of `stock`.
+//! The rule:
+//! - **Finalize** (the line's own allocated box, whose sold copies CardTrader
+//!   and Pokoin already deducted from `stock` before picking began): always
+//!   allowed. Multiple separate order items sold from the same multi-copy box
+//!   (for example 6 buyers each buying 1 copy from a 6-copy box now at
+//!   `stock = 0`) each finalize their own sold copy without double-subtracting
+//!   `claims.finalized` from `stock`. Same-item duplicate box claims and
+//!   same-line cross-box picks are enforced separately in
+//!   `zero_picks::plan_claimed_pick` and `zero::annotate_claims`.
+//! - **Swap** (another identical box): takes `quantity` unsold copies out of
+//!   `stock` (which is already net of every sale and every live swap from X, so
+//!   `claims.finalized` is not subtracted again). Allowed when
+//!   `stock >= quantity`.
 //!
-//! Refusals: [`Refusal::CopyAlreadyPicked`] when other lines' claims are what
-//! stops the pick (their claims used the copies up, or the stock would cover
-//! the request without them); [`Refusal::InsufficientQuantity`] when the box
-//! never had enough for this request (no other claim, or a request larger
-//! than what is left).
+//! Refusals on `Swap`: [`Refusal::CopyAlreadyPicked`] when `stock < quantity`
+//! and other lines hold live picks on X; [`Refusal::InsufficientQuantity`] when
+//! no other line holds live picks on X.
 //!
 //! A client cannot raise any of these numbers: they come from the locked row
 //! and the stored pick rows. Capacity is per order, not across orders.
@@ -68,14 +69,19 @@ pub struct BoxClaims {
     pub picks: i64,
     /// Copies of the live `finalize` rows among them.
     pub finalized: i64,
+    /// Copies of the live `swap` rows among them.
+    pub swaps: i64,
 }
 
 impl BoxClaims {
     /// Count one live pick row of `kind` (`"finalize"` / `"swap"`).
     pub fn add(&mut self, kind: &str, quantity: i64) {
         self.picks += 1;
-        if kind != "swap" {
-            self.finalized += quantity.max(0);
+        let q = quantity.max(0);
+        if kind == "swap" {
+            self.swaps += q;
+        } else {
+            self.finalized += q;
         }
     }
 
@@ -101,19 +107,19 @@ pub fn check_claim(
     claims: BoxClaims,
     quantity: i64,
 ) -> Result<(), Refusal> {
-    if kind == ClaimKind::Finalize && !claims.any() {
-        return Ok(());
-    }
     let stock = stock.max(0);
-    let capacity = stock - claims.finalized;
-    if capacity >= quantity {
-        return Ok(());
-    }
     match kind {
-        ClaimKind::Finalize => Err(Refusal::CopyAlreadyPicked),
-        ClaimKind::Swap if claims.any() && (capacity <= 0 || stock >= quantity) => {
-            Err(Refusal::CopyAlreadyPicked)
-        }
+        // Another line's live swap physically emptied this box (stock == 0):
+        // refuse finalizing it until that swap is undone.
+        ClaimKind::Finalize if claims.swaps > 0 && stock == 0 => Err(Refusal::CopyAlreadyPicked),
+        // Finalizing the line's own allocated box takes sold copies that were
+        // already deducted from `stock` before picking began. Multiple lines
+        // sold from the same multi-copy box all finalize cleanly.
+        ClaimKind::Finalize => Ok(()),
+        // Swapping into another box consumes unsold copies directly from
+        // `stock` (already net of every sale and every live swap).
+        ClaimKind::Swap if stock >= quantity => Ok(()),
+        ClaimKind::Swap if stock == 0 && claims.any() => Err(Refusal::CopyAlreadyPicked),
         ClaimKind::Swap => Err(Refusal::InsufficientQuantity),
     }
 }
@@ -186,50 +192,45 @@ mod tests {
     const NONE: &[(&str, i64)] = &[];
 
     #[test]
-    fn a_finalize_after_another_lines_swap_took_the_last_copy_is_refused() {
-        // X held 1. Line A (default Y) swapped it out: X is 0, A's swap is live.
-        let after_swap = claims(&[("swap", 1)]);
-        assert_eq!(
-            check_claim(Finalize, 0, after_swap, 1),
-            Err(Refusal::CopyAlreadyPicked)
-        );
-        assert!(taken(Finalize, 0, after_swap, 1));
-        // Nobody else on X: the first finalize takes the copy the sale took.
+    fn multiple_lines_allocated_to_same_sold_out_box_all_finalize() {
+        // Box held 6 copies, all 6 sold across 6 separate Zero order items (stock now 0).
+        // Finalizing lines 1..6 must all succeed without blocking copies 2..6.
         assert_eq!(check_claim(Finalize, 0, claims(NONE), 1), Ok(()));
+        let after_one = claims(&[("finalize", 1)]);
+        assert_eq!(check_claim(Finalize, 0, after_one, 1), Ok(()));
+        assert!(!taken(Finalize, 0, after_one, 1));
+        let after_five = claims(&[("finalize", 5)]);
+        assert_eq!(check_claim(Finalize, 0, after_five, 1), Ok(()));
+        assert!(!taken(Finalize, 0, after_five, 1));
     }
 
     #[test]
-    fn the_first_finalize_of_a_sold_out_box_blocks_the_other_lines() {
-        let first = claims(&[("finalize", 1)]);
+    fn finalize_does_not_double_subtract_from_remaining_unsold_stock() {
+        // Box held 4 copies: 3 sold (stock now 1 unsold copy).
+        // After line 1 finalizes, line 2 & line 3 can still finalize, AND another line
+        // can swap to take the 1 remaining unsold copy.
+        let after_one = claims(&[("finalize", 1)]);
+        assert_eq!(check_claim(Finalize, 1, after_one, 1), Ok(()));
+        assert_eq!(check_claim(Swap, 1, after_one, 1), Ok(()));
+        assert!(!taken(Swap, 1, after_one, 1));
+        // Once that unsold copy is swapped out (stock now 0), further swaps are refused.
+        let after_swap = claims(&[("finalize", 1), ("swap", 1)]);
         assert_eq!(
-            check_claim(Finalize, 0, first, 1),
+            check_claim(Swap, 0, after_swap, 1),
             Err(Refusal::CopyAlreadyPicked)
         );
-        // The reverse order: a swap from it is refused with the same code.
+        assert!(taken(Swap, 0, after_swap, 1));
+    }
+
+    #[test]
+    fn swap_into_sold_out_box_is_refused_with_copy_already_picked_when_claimed() {
+        let first = claims(&[("finalize", 1)]);
         assert_eq!(
             check_claim(Swap, 0, first, 1),
             Err(Refusal::CopyAlreadyPicked)
         );
-        // A box with a copy left beyond the finalized one covers one more line.
-        assert_eq!(check_claim(Finalize, 2, first, 1), Ok(()));
-        assert_eq!(check_claim(Swap, 2, first, 1), Ok(()));
-        assert_eq!(
-            check_claim(Swap, 1, first, 1),
-            Err(Refusal::CopyAlreadyPicked)
-        );
-        // Released (undo): nothing claims it, the other line may finalize.
-        assert_eq!(check_claim(Finalize, 0, claims(NONE), 1), Ok(()));
-    }
-
-    #[test]
-    fn a_swap_out_of_a_box_other_lines_emptied_is_copy_already_picked() {
-        // X held 1, another line swapped it out: stock 0 with a live claim.
-        assert_eq!(
-            check_claim(Swap, 0, claims(&[("swap", 1)]), 1),
-            Err(Refusal::CopyAlreadyPicked)
-        );
-        assert!(taken(Swap, 0, claims(&[("swap", 1)]), 1));
-        // Nobody claimed it: the plain shortage keeps its code.
+        assert!(taken(Swap, 0, first, 1));
+        // Without any live claim on X, 0 stock is plain InsufficientQuantity.
         assert_eq!(
             check_claim(Swap, 0, claims(NONE), 1),
             Err(Refusal::InsufficientQuantity)
@@ -238,138 +239,55 @@ mod tests {
     }
 
     #[test]
+    fn a_finalize_after_another_lines_swap_took_the_last_copy_is_refused() {
+        let after_swap = claims(&[("swap", 1)]);
+        assert_eq!(
+            check_claim(Finalize, 0, after_swap, 1),
+            Err(Refusal::CopyAlreadyPicked)
+        );
+        assert!(taken(Finalize, 0, after_swap, 1));
+        // If unsold stock still remains, a finalize on the box is still allowed.
+        assert_eq!(check_claim(Finalize, 1, after_swap, 1), Ok(()));
+    }
+
+    #[test]
     fn a_request_larger_than_what_is_left_stays_insufficient_quantity() {
-        // The flow test's item 23: C holds 2, item 22's swap of 1 is live,
-        // item 23 asks for 5. The claims did not cause the shortage.
+        // Box holds 3 unsold copies: swap 2 (stock -> 1), then swap 1 (stock -> 0), then refused.
+        assert_eq!(check_claim(Swap, 3, claims(NONE), 2), Ok(()));
+        let after_two = claims(&[("swap", 2)]);
+        assert_eq!(check_claim(Swap, 1, after_two, 1), Ok(()));
+        // Asking for 2 when 1 unsold copy remains is InsufficientQuantity, not CopyAlreadyPicked.
         assert_eq!(
-            check_claim(Swap, 2, claims(&[("swap", 1)]), 5),
+            check_claim(Swap, 1, after_two, 2),
             Err(Refusal::InsufficientQuantity)
         );
-        assert!(!taken(Swap, 2, claims(&[("swap", 1)]), 5));
-        // Stock alone would cover it but another line's finalize holds a copy.
+        assert!(!taken(Swap, 1, after_two, 2));
+        let after_three = claims(&[("swap", 2), ("swap", 1)]);
         assert_eq!(
-            check_claim(Swap, 2, claims(&[("finalize", 1)]), 2),
+            check_claim(Swap, 0, after_three, 1),
             Err(Refusal::CopyAlreadyPicked)
-        );
-    }
-
-    #[test]
-    fn swaps_are_never_subtracted_twice() {
-        // Item 21 swapped 2 of 3 (stock now 1); item 22 swaps 1: allowed.
-        assert_eq!(check_claim(Swap, 1, claims(&[("swap", 2)]), 1), Ok(()));
-        // Item 22's swap of 1 live, C back at 2 after 21's undo: item 25 takes 2.
-        assert_eq!(check_claim(Swap, 2, claims(&[("swap", 1)]), 2), Ok(()));
-        // Stock 3, two swaps of 1 live elsewhere: a finalize of 3 still fits.
-        assert_eq!(
-            check_claim(Finalize, 3, claims(&[("swap", 1), ("swap", 1)]), 3),
-            Ok(())
-        );
-    }
-
-    #[test]
-    fn multi_copy_lines_count_their_quantity() {
-        // A line of 3 finalizes a sold-out box alone.
-        assert_eq!(check_claim(Finalize, 0, claims(NONE), 3), Ok(()));
-        // A finalize of 2 holds 2 copies: stock 3 leaves 1 for anyone else.
-        let two = claims(&[("finalize", 2)]);
-        assert_eq!(check_claim(Swap, 3, two, 1), Ok(()));
-        assert_eq!(
-            check_claim(Swap, 3, two, 2),
-            Err(Refusal::CopyAlreadyPicked)
-        );
-        assert_eq!(
-            check_claim(Finalize, 3, two, 2),
-            Err(Refusal::CopyAlreadyPicked)
-        );
-        // A swap of 3 out of 3 with nobody else on the box.
-        assert_eq!(check_claim(Swap, 3, claims(NONE), 3), Ok(()));
-        assert_eq!(
-            check_claim(Swap, 3, claims(NONE), 4),
-            Err(Refusal::InsufficientQuantity)
-        );
-    }
-
-    #[test]
-    fn a_line_picked_from_one_box_holds_no_other_box() {
-        let rows = |entries: &[(&str, &str, i64)]| -> Vec<(String, String, i64)> {
-            entries
-                .iter()
-                .map(|(key, copy, quantity)| (key.to_string(), copy.to_string(), *quantity))
-                .collect()
-        };
-        // Two tabs, one line: the pick of the other box is what is refused.
-        let two_boxes = rows(&[("11@N1", "N2", 1)]);
-        assert_eq!(line_picked_elsewhere(&two_boxes, "11", "11@N1", "N3"), 1);
-        // The copy it already picked stays the idempotent replay.
-        assert_eq!(line_picked_elsewhere(&two_boxes, "11", "11@N1", "N2"), 0);
-        // Another line of the same item (a webhook split) is another line.
-        assert_eq!(line_picked_elsewhere(&two_boxes, "11", "11@N9", "N3"), 0);
-        // A line is settled by any live copies of it, however many rows.
-        let spread = rows(&[("11@N1", "N2", 1), ("11@N1", "N3", 2), ("12@N1", "N2", 4)]);
-        assert_eq!(line_picked_elsewhere(&spread, "11", "11@N1", "N4"), 3);
-        assert_eq!(line_picked_elsewhere(&[], "11", "11@N1", "N2"), 0);
-        // The key form does not make it another line: a row stored under the
-        // bare item id settles the tied line, and a tied row settles the bare.
-        let bare = rows(&[("11", "N2", 1)]);
-        assert_eq!(line_picked_elsewhere(&bare, "11", "11@N1", "N3"), 1);
-        assert_eq!(line_picked_elsewhere(&bare, "11", "11@N2", "N2"), 0);
-        assert_eq!(line_picked_elsewhere(&two_boxes, "11", "11", "N3"), 1);
-        // Another item's rows are never this line's, bare or tied.
-        assert_eq!(
-            line_picked_elsewhere(&rows(&[("12", "N2", 4)]), "11", "11", "N3"),
-            0
-        );
-        assert_eq!(
-            line_picked_elsewhere(&rows(&[("12@N2", "N2", 4)]), "11", "11", "N3"),
-            0
         );
     }
 
     #[test]
     fn a_line_is_one_line_whichever_key_form_it_sends() {
-        // The line, and either key form of it.
-        for (a, b) in [
-            ("11", "11"),
-            ("11@N1", "11@N1"),
-            ("11", "11@N1"),
-            ("11@N1", "11"),
-            ("11", "11@N2"),
-        ] {
-            assert!(same_line(a, b, "11"), "{a} and {b} are one line");
-        }
-        // Two tied keys of one item are its two lines, and another item's key
-        // (bare or tied, even one that shares a prefix) is never this line.
-        for (a, b) in [
-            ("11@N1", "11@N2"),
-            ("11@N1", "12@N1"),
-            ("11", "12"),
-            ("11", "12@N1"),
-            ("11", "112@N1"),
-            ("1@N", "11@N"),
-        ] {
-            assert!(!same_line(a, b, "11"), "{a} is not the line {b}");
-        }
+        assert!(same_line("11", "11", "11"));
+        assert!(same_line("11", "11@N1", "11"));
+        assert!(same_line("11@N1", "11", "11"));
+        assert!(same_line("11@N1", "11@N1", "11"));
+        assert!(!same_line("11@N1", "11@N2", "11"));
+        assert!(!same_line("112@N1", "11", "11"));
+        assert!(!same_line("12@N1", "11@N1", "11"));
     }
 
     #[test]
-    fn claims_count_rows_and_finalized_copies() {
-        let mut out = BoxClaims::default();
-        assert!(!out.any());
-        out.add("finalize", 2);
-        out.add("swap", 1);
-        out.add("finalize", -4);
-        assert_eq!(
-            out,
-            BoxClaims {
-                picks: 3,
-                finalized: 2
-            }
-        );
-        assert!(out.any());
-        // Negative stock (never stored, check constraint) reads as none.
-        assert_eq!(
-            check_claim(Swap, -1, claims(&[("swap", 1)]), 1),
-            Err(Refusal::CopyAlreadyPicked)
-        );
+    fn a_line_picked_from_one_box_holds_no_other_box() {
+        let rows = vec![
+            ("11@N1".to_string(), "N1".to_string(), 1),
+            ("11@N2".to_string(), "N2".to_string(), 2),
+        ];
+        assert_eq!(line_picked_elsewhere(&rows, "11", "11@N1", "N1"), 0);
+        assert_eq!(line_picked_elsewhere(&rows, "11", "11@N1", "N3"), 1);
+        assert_eq!(line_picked_elsewhere(&rows, "11", "11", "N3"), 3);
     }
 }

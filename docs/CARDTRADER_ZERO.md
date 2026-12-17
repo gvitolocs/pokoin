@@ -139,26 +139,36 @@ picks hold on it:
 
 | Pick | Allowed when | Else |
 |---|---|---|
-| finalize (own box), no other live pick on it | always, any quantity (it takes the copies the sale took, which Pokoin cannot count after the sale) | — |
-| finalize, other live picks on it | S − F ≥ quantity | `copy_already_picked` |
-| swap (another box) | S − F ≥ quantity (other swaps are already out of S) | `copy_already_picked` when other lines' picks are on it and either S − F ≤ 0 or S alone would cover the request; else `insufficient_quantity` |
+| finalize (own allocated box) | always unless another line's live `swap` physically emptied the box (`swaps > 0` and `S = 0`) — multiple lines allocated to the same multi-copy box all finalize their already-deducted sold copies without double-subtracting `F` from `S` | `copy_already_picked` when another line's live `swap` emptied `S` to `0` (same-item duplicate box claim is also refused as `copy_already_picked`, and picking the same line from a second box is refused as `line_already_picked`) |
+| swap (another identical box) | `S ≥ quantity` (`S` is already net of every sale and every live swap from that box; finalized copies on that box are NOT subtracted again) | `copy_already_picked` when `S = 0` and other lines hold live picks on that box; else `insufficient_quantity` |
 
-So a finalize after another line's swap took the box's last copy is refused, the first
-finalize of a sold-out box refuses every other line until it is undone, a box of 3 serves
-swaps of 2 and then 1, and a request larger than what is left stays
-`insufficient_quantity`. A live pick of the same item and copy on another line key is
-refused too, never answered as a replay. Known limits: capacity is per order, not across
-orders; a box restocked after a finalize still counts that finalize; orders picked only
-in Firestore have no claims.
+So multiple separate Zero order items sold out of the same multi-copy box (for example,
+2 copies of a card or 6 copies in one slot whose stock dropped `6 → 0`) all finalize
+cleanly from that box; a partially sold box (e.g. `4 → 1`, 3 sold + 1 unsold) lets all 3
+sold lines finalize AND still lets another line swap into the 1 remaining unsold copy; a
+box of 3 unsold copies serves swaps of 2 and then 1 before refusing the next swap with
+`copy_already_picked`; and an unclaimed box with too few copies stays
+`insufficient_quantity`.
 
-The guard is conservative, because Pokoin keeps no original stock or sold count per box:
-at 0 stock it cannot tell how many copies the sales took from that box. After the first
-finalize on a sold-out box, every other line of the order is refused on it, even when
-the box really sold one copy to each of those lines. That includes separate items with
-their own webhook allocations to the same box (their lines and allocations are unchanged;
-only the pick is refused). A single line of q copies is allowed as the first finalize.
-Such a line has to wait until the earlier pick is undone, or be picked from a box with
-stock. The remaining quantity says nothing exact about a box's physical history.
+When the first finalize on a sold-out box clears `marketplace_user_listings.location` to
+`""`, it saves the cleared location in `cardtrader_zero_picks.location_from`; sibling
+lines finalizing the same box inherit that `location_from`, and `GET /api/cardtrader-zero`
+(`effective_location` / `homeLocation`) keeps displaying and sorting those sibling lines
+by their Pokoin box location instead of falling back to blank or Power Tools.
+
+### Cross-product box candidates and normalized identity
+
+`GET /api/cardtrader-zero` builds each line's `candidates` from the union of:
+1. Other listings sharing the same CardTrader product (`source_listing_id = 'ct:<productId>'`), and
+2. Any other active/paused **located** (`location != ''`) listing of the seller with the
+   same `card_id` (separate CardTrader products at a different price, ungrouped CT
+   listings, or native Pokoin boxes), ordered with the named listing first, then
+   same-product members, then other located boxes oldest-first.
+
+Both `GET /api/cardtrader-zero` (`listing_identity`) and `POST /api/cardtrader-zero-pick`
+(`zero_picks::identity`) normalize condition synonyms (`LP` → `SP`, `HP` → `PL`) and plain
+finish markers (`standard` / `normal` / `non_foil` / `none` → `""`) so identical copies
+across CardTrader imports and Pokoin listings match cleanly for box swaps.
 
 ### One line, one box
 
