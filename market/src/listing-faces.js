@@ -47,7 +47,7 @@ export function listingFoilOptions(gameId = gameIdFromHost()) {
 /** Extra chips on the List form — 1st Ed. is Pokémon-only. */
 export function listingExtraChips(gameId = gameIdFromHost()) {
   const shared = [
-    { key: 'sealed', label: 'Sealed' },
+    { key: 'sealed', label: 'Vault' },
     { key: 'graded', label: 'Graded' },
     { key: 'shipping', label: 'Shipping' },
   ];

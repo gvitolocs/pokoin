@@ -166,7 +166,7 @@ then Best Deal.
    cheapest live listing of that same pick — and a pick with no live listing has
    no last point. A listing deleted on Pokoin is left out of the filtered line.
    **Inline List your card** form (Price, Currency PKN/EUR/USD/DKK, Qty, Condition, Language, Foil, chips
-   1st Ed. / Sealed / Graded / Shipping, seller comment). **List card**
+   1st Ed. / Vault / Graded / Shipping, seller comment). **List card**
    POSTs `POST /api/marketplace-listings` with the Firebase ID token when the
    user is signed in (same public web config as Android/iOS
    `DefaultFirebaseOptions.web`). Unsigned: button stays off, **Sign in**
@@ -251,7 +251,7 @@ SPA and `/api/marketplace-home?v=rising-month` (Worker strips `?v=`).
 | Art | Version select | Always in the art column between ‹ ›. Seeded with this printing. Options are **rarity** versions in this set. Singleton is a gold `<span>`, no chevron. |
 | Art | Set shortcuts | Circular set symbols **under the scan**, including a singleton expansion (`GET /api/marketplace-version-set`). Current highlighted. Switching the rarity `<select>` reloads that CLIP group. **More versions...** under the circles → rarity lineup + artwork (gold halo). **More than six** expansions → the row caps to six (current set + newest others) |
 | Center | Listing fields | Local form state only. Currency PKN / EUR / USD / DKK; EUR and USD convert at `1 PKN = 0.005 USDT` (`DKK` via 7.5 / EUR). POST is always `pricePkn`. |
-| Center | Extra chips | Toggle 1st Ed. / Sealed / Graded / Shipping |
+| Center | Extra chips | Toggle 1st Ed. / Vault / Graded / Shipping |
 | Center | Sign in / List card | Sign in → `/auth`; signed-in List card POSTs with Firebase bearer |
 | Best Deal | Language / condition | Always enabled (all langs / conditions). Filters Best Deal when listings exist; seeds List your card |
 | Best Deal | Add to cart / Unavailable | Native listing → local cart then `/cart` |
