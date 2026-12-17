@@ -344,12 +344,18 @@ function InventoryDesk(props) {
         <p class="seller-preview-banner" role="status">{MYPOKOIN_PREVIEW_BANNER}</p>
       </Show>
       <StockNav
-        lede="Live listings, the cards you hold, and what you export."
+        title={locationName() ? locationName() : (onListings() ? 'Listings' : undefined)}
+        lede={onListings() ? 'Manage stock, compare prices, and reprice.' : 'Live listings, the cards you hold, and what you export.'}
         metrics={metrics()}
         forceActive={locationName() ? 'Listings' : ''}
       >
-        <a class="btn" href="/inventory/scan">Scan cards</a>
-        <a class="btn ghost" href="/marketplace">List a card</a>
+        <a class="btn inv-list-btn" href="/inventory/scan">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14.5 4h-5L7.5 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3.5l-2-3z" />
+            <circle cx="12" cy="13" r="3.5" />
+          </svg>
+          <span>List</span>
+        </a>
       </StockNav>
       <Alert>{error()}</Alert>
 
@@ -507,6 +513,7 @@ function InventoryDesk(props) {
             rows={rows()}
             formatPrice={formatPrice}
             priceCurrency={sellerCurrency()}
+            showHeader={false}
             showSummary={false}
             defaultSource={props.preview ? '' : (pricerDefaults()?.defaultSource || '')}
             autoMarketColumn={pricerDefaults()?.autoMarketColumn === true}

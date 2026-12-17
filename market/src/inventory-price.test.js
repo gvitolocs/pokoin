@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { catalogSlugMatchesCard } from './image-urls.js';
 import {
-  gamePrices, inventoryMarketLabel, inventoryMarketValue, marketAmountLabel, priceCheckGroups, priceCheckItem, priceCheckKey, priceGame,
+  gamePrices, inventoryMarketLabel, inventoryMarketValue, inventoryStrategyValue, marketAmountLabel, priceCheckGroups, priceCheckItem, priceCheckKey, priceGame,
 } from './inventory-price.js';
 
 const row = { cardId: '824942' };
@@ -319,4 +319,43 @@ test('catalogSlugMatchesCard matches Farfetchd without hyphen mismatch', () => {
     ),
     false,
   );
+});
+
+test('inventoryStrategyValue evaluates a personal strategy against row price checks', () => {
+  const row = { cardId: '261054', condition: 'NM', language: 'IT' };
+  const book = {
+    '261054:NM:IT:': {
+      ctMatchZeroAll: { CLFE: { pkn: 400, grossPkn: 430, offers: 5 } },
+      ctMatchZero: { CLFE: { pkn: 450, grossPkn: 485, offers: 2 } },
+    },
+  };
+  const undercutZero = {
+    id: 'strat-1',
+    name: 'Undercut Zero 5%',
+    source: 'cardtrader',
+    basis: 'offers',
+    zeroOnly: true,
+    zeroSeller: 'all',
+    action: 'undercut',
+    amountPct: 5,
+    amountPkn: 0,
+    rounding: 'none',
+    minPkn: 10,
+    feeExclusive: true,
+    match: { condition: true, language: true, foil: true, firstEdition: true },
+  };
+  const val = inventoryStrategyValue(book, row, undercutZero);
+  assert.equal(val.currency, 'PKN');
+  assert.equal(val.value, 380);
+  assert.equal(val.askPkn, 400);
+  assert.equal(val.askPrefix, 'base');
+  assert.match(val.title, /Undercut Zero 5%/);
+
+  const exactMatch = { ...undercutZero, action: 'match', amountPct: 0 };
+  const matched = inventoryStrategyValue(book, row, exactMatch);
+  assert.equal(matched.value, 400);
+  assert.equal(matched.askPkn, null);
+
+  assert.equal(inventoryStrategyValue({}, row, undercutZero), null);
+  assert.equal(inventoryStrategyValue(book, row, null), null);
 });

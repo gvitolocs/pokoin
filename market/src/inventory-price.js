@@ -1,5 +1,6 @@
 import { knownGameId } from './game.js';
 import { formatFiatFromPkn, formatPknNumber } from './pkn.js';
+import { localizeStrategyName, strategyComp, strategySummary, strategyTarget } from './pricer.js';
 
 function positive(value) {
   const number = Number(value);
@@ -290,6 +291,30 @@ export function inventoryMarketValue(prices, row, source) {
   return value == null ? null : {
     currency: 'PKN', value,
     title: native != null ? 'Cheapest active Pokoin listing.' : 'CardTrader 30-day inferred-sale median; no active Pokoin listing.',
+  };
+}
+
+/**
+ * Target price of one personal user pricing strategy against the row's price-check entry.
+ * Uses the exact same `strategyComp` + `strategyTarget` rules as the server pricer.
+ */
+export function inventoryStrategyValue(prices, row, strategy, ctx) {
+  if (!strategy || typeof strategy !== 'object') return null;
+  const entry = prices?.[priceCheckKey(row)] || prices?.[String(row?.cardId || row?.card_id || '')];
+  if (!entry) return null;
+  const compPkn = strategyComp(entry, strategy);
+  if (compPkn == null) return null;
+  const targetPkn = strategyTarget(compPkn, strategy);
+  if (targetPkn == null) return null;
+  const name = localizeStrategyName(strategy.name, ctx) || 'Strategy';
+  const summary = strategySummary(strategy, ctx);
+  const baseLine = `Base comp: ${formatPknNumber(compPkn, { maximumFractionDigits: 2 })} PKN`;
+  return {
+    currency: 'PKN',
+    value: targetPkn,
+    askPkn: Math.round(compPkn * 100) !== Math.round(targetPkn * 100) ? compPkn : null,
+    askPrefix: 'base',
+    title: [name, summary, baseLine].filter(Boolean).join(' · '),
   };
 }
 
