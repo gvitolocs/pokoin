@@ -1,6 +1,8 @@
 import { ARTOFPKM_FIGURE_MASK_REV, ARTOFPKM_FIGURE_MASK_VERSIONS } from './figure-masks-artofpkm.js';
+import { resolveArtLayout } from './art-layout.js';
 
-const FIGURE_MASK_REV = 'biref-11';
+const FIGURE_MASK_REV = 'biref-12';
+const CLEAN_FULLART_REV = 'clean-1';
 
 const figureBoxLoads = new Map();
 
@@ -15,6 +17,20 @@ export function artworkFigureMaskSrc(card = {}) {
     return `/card-images/figure-masks-artofpkm/${version}.webp?v=${ARTOFPKM_FIGURE_MASK_REV}`;
   }
   return `/card-images/figure-masks-clean/${version}.webp?v=${FIGURE_MASK_REV}`;
+}
+
+
+/** Text- and chrome-free inpainted full-art WebP for album hover pop-outs.
+ * Only exists for full-art (bleed) cards; non-bleed cards return empty string. */
+export function artworkCleanFullArtSrc(card = {}) {
+  const version = String(card.version || card.version_set || '').trim();
+  if (!/^[A-Za-z0-9._-]+$/.test(version)) {
+    return '';
+  }
+  if (resolveArtLayout(card) !== 'bleed') {
+    return '';
+  }
+  return `/card-images/fullart-clean/${version}.webp?v=${CLEAN_FULLART_REV}`;
 }
 
 /** Alpha bounding box of a full-card mask as card fractions {left, top, right, bottom}, or null if empty.

@@ -3217,6 +3217,16 @@ html.is-card-banding * {
   to { scale: 1.18; translate: 0 24px; opacity: 0.8; }
 }
 
+@keyframes album-clean-base-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes album-clean-base-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
 @keyframes album-figure-shadow-out {
   from { scale: 1.18; translate: 0 24px; opacity: 0.8; }
   to { scale: 1; translate: 0 0; opacity: 0; }
@@ -3225,6 +3235,25 @@ html.is-card-banding * {
 /* Layers exist only while entering or leaving, so they are not kept in
  * the DOM for the scroll-back flicker the old content-visibility rule
  * was hiding. */
+
+/* Text- and chrome-free inpainted full art: fades in over the card scan on
+ * hover so attack text, HP bar, and rule boxes dissolve away while the clean
+ * figure leaps out in 3D, then fades back out cleanly on pointer leave. */
+.tile.tile-album .art-cut img.art-clean-base {
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.tile.tile-album .art-cut img.art-clean-base[data-figure="in"] {
+  opacity: 1;
+  animation: album-clean-base-in 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both !important;
+}
+
+.tile.tile-album .art-cut img.art-clean-base[data-figure="out"] {
+  opacity: 0;
+  animation: album-clean-base-out 0.22s cubic-bezier(0.4, 0, 1, 1) both !important;
+}
 
 .tile.tile-album .art-cut img.art-figure-hover {
   z-index: 6;
@@ -15953,6 +15982,8 @@ html:has(.wallet-page) .brand span {
   .tile.tile-album .art-cut img.art-figure-hover[data-figure="out"],
   .tile.tile-album .art-cut img.art-figure-shadow[data-figure="in"],
   .tile.tile-album .art-cut img.art-figure-shadow[data-figure="out"],
+  .tile.tile-album .art-cut img.art-clean-base[data-figure="in"],
+  .tile.tile-album .art-cut img.art-clean-base[data-figure="out"],
   .artwork-test-card:focus .art-cut img.art-figure-hover[data-figure="in"],
   .artwork-test-card:focus .art-cut img.art-figure-hover[data-figure="out"],
   .artwork-test-card:focus .art-cut img.art-figure-shadow[data-figure="in"],
