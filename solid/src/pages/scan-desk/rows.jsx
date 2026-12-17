@@ -35,7 +35,7 @@ import { authUser } from '../../stores/auth.js';
 import { scanOwnerBook } from './duplicate-book.js';
 import { scanDuplicateNote } from './duplicates.js';
 import { priceFieldBlur } from './price-run.js';
-import { ScanConditionPicker, ScanFlagPicker, ScanRarityPicker } from './pickers.jsx';
+import { ScanConditionPicker, ScanFlagPicker, ScanRarityPicker, ScanSlotPicker } from './pickers.jsx';
 import { loadVersionSet } from './version-sets.js';
 import { watch } from './watch.js';
 
@@ -587,7 +587,15 @@ export function LocationControl(props) {
           if (e.key === 'Enter') e.currentTarget.blur();
         }}
       />
-      <Show when={props.row.location}><b class="loc-slot">{slotText(props.slot)}</b></Show>
+      <Show when={props.row.location && slotText(props.slot)}>
+        <ScanSlotPicker
+          row={props.row}
+          slot={props.slot}
+          label={slotText(props.slot)}
+          title={slotTitle(props.slot) ? `${slotTitle(props.slot)} — click to edit` : 'Click to edit stack & position'}
+          onApply={(patch) => props.onPatch(patch)}
+        />
+      </Show>
     </Show>
   );
 }

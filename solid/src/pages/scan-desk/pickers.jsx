@@ -2,7 +2,7 @@ import { createEffect, createSignal, For, Show } from 'solid-js';
 import { Portal } from '@solidjs/web';
 import { conditionChipSrc, conditionLabel, rarityIconSrc } from '@market/listing-meta.js';
 import { flagSrc } from '@market/locale.js';
-import { CONDITIONS, FINISHES, LANGUAGES } from '@market/scan-model.js';
+import { CONDITIONS, FINISHES, LANGUAGES, STACK_SIZES } from '@market/scan-model.js';
 
 const LANGUAGE_NAME = Object.freeze({
   EN: 'English',
@@ -23,7 +23,7 @@ const LANGUAGE_NAME = Object.freeze({
   VI: 'Vietnamese',
 });
 
-function placeMenu(anchor, minWidth = 160, estHeight = 260) {
+export function placeMenu(anchor, minWidth = 160, estHeight = 260) {
   if (!anchor || typeof window === 'undefined') return { left: 8, top: 8, minWidth, maxHeight: 300 };
   const rect = anchor.getBoundingClientRect();
   const vw = window.innerWidth;
@@ -321,5 +321,219 @@ export function ScanRarityPicker(props) {
         </Show>
       )}
     />
+  );
+}
+
+
+const SLOT_STACK_CHIPS = [1, 10, 25, 50, 80, 100].filter((n) => STACK_SIZES.includes(n));
+
+function clampSlotInt(raw, max = 9999) {
+  const n = Math.trunc(Number(String(raw ?? '').replace(/[^0-9]/g, '')));
+  if (!Number.isFinite(n) || n < 1) return 1;
+  return Math.min(max, n);
+}
+
+/**
+ * Interactive position pill (`·41·43` / `·1`) on every Scan Desk table row and
+ * grid tile. Opens a Portal popover so the seller can adjust that card's stack
+ * size, stack number, and starting position directly without clipping inside
+ * `.scan-tile` container queries.
+ */
+export function ScanSlotPicker(props) {
+  const [open, setOpen] = createSignal(false);
+  const [pos, setPos] = createSignal(null);
+  const [sizeDraft, setSizeDraft] = createSignal('1');
+  const [stackDraft, setStackDraft] = createSignal('1');
+  const [posDraft, setPosDraft] = createSignal('1');
+  let trigger = null;
+  let menu = null;
+
+  const seedFromProps = () => {
+    const slot = props.slot;
+    const snap = props.row?.defaultsSnapshot || {};
+    const sz = clampSlotInt(slot?.stackSize ?? snap.stackSize ?? 1, 9999);
+    const st = clampSlotInt(slot?.stack ?? snap.stack ?? 1, 9999);
+    const sp = sz === 1 ? 1 : clampSlotInt(slot?.start ?? snap.startPosition ?? 1, sz);
+    setSizeDraft(String(sz));
+    setStackDraft(String(st));
+    setPosDraft(String(sp));
+  };
+
+  const openMenu = () => {
+    if (props.disabled) return;
+    seedFromProps();
+    setPos(placeMenu(trigger, 292, 220));
+    setOpen(true);
+  };
+  const closeMenu = () => setOpen(false);
+  const toggleMenu = (event) => {
+    event.stopPropagation();
+    if (props.disabled) return;
+    if (open()) closeMenu();
+    else openMenu();
+  };
+
+  createEffect(open, (isOpen) => {
+    if (!isOpen) return undefined;
+    const onDocDown = (event) => {
+      if (trigger?.contains(event.target) || menu?.contains(event.target)) return;
+      closeMenu();
+    };
+    const onKey = (event) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        closeMenu();
+        trigger?.focus();
+      }
+    };
+    const onScroll = (event) => {
+      if (menu && (event.target === menu || menu.contains(event.target))) return;
+      closeMenu();
+    };
+    const onResize = () => closeMenu();
+    document.addEventListener('mousedown', onDocDown, true);
+    document.addEventListener('keydown', onKey, true);
+    window.addEventListener('scroll', onScroll, true);
+    window.addEventListener('resize', onResize);
+    return () => {
+      document.removeEventListener('mousedown', onDocDown, true);
+      document.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', onResize);
+    };
+  });
+
+  const parsedSize = () => clampSlotInt(sizeDraft(), 9999);
+  const parsedStack = () => clampSlotInt(stackDraft(), 9999);
+  const parsedPos = () => (parsedSize() === 1 ? 1 : clampSlotInt(posDraft(), parsedSize()));
+
+  const previewLabel = () => {
+    const box = String(props.row?.location || '').trim();
+    const sz = parsedSize();
+    const st = parsedStack();
+    const sp = parsedPos();
+    const suffix = sz > 1 ? `·${st}·${sp}` : `·${st}`;
+    return box ? `${box}${suffix}` : suffix;
+  };
+
+  const chooseSize = (n) => {
+    const sz = clampSlotInt(n, 9999);
+    setSizeDraft(String(sz));
+    if (sz === 1) setPosDraft('1');
+    else setPosDraft(String(Math.min(sz, clampSlotInt(posDraft(), 9999))));
+  };
+
+  const commit = (event) => {
+    event?.preventDefault?.();
+    const stackSize = parsedSize();
+    const stack = parsedStack();
+    const startPosition = parsedPos();
+    closeMenu();
+    props.onApply?.({ stackSize, stack, startPosition });
+  };
+
+  const onInputKey = (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      commit();
+    }
+  };
+
+  return (
+    <>
+      <button
+        ref={(el) => { trigger = el; }}
+        type="button"
+        class={['loc-slot', 'loc-slot-btn', { 'is-open': open() }]}
+        tabindex={-1}
+        disabled={props.disabled}
+        aria-haspopup="dialog"
+        aria-expanded={String(open())}
+        aria-label={`Edit position ${props.label || ''}`.trim()}
+        title={props.title || 'Click to edit stack & position'}
+        onClick={toggleMenu}
+      >
+        {props.label}
+      </button>
+      <Show when={open() && pos()}>
+        {(box) => (
+          <Portal>
+            <form
+              ref={(el) => { menu = el; }}
+              class="scan-menu-pop scan-slot-pop"
+              role="dialog"
+              aria-label="Card position"
+              style={{
+                left: `${box().left}px`,
+                top: `${box().top}px`,
+                width: `${Math.max(292, box().minWidth)}px`,
+                'max-height': `${box().maxHeight}px`,
+              }}
+              onMouseDown={(event) => event.stopPropagation()}
+              onSubmit={commit}
+            >
+              <div class="scan-slot-pop-head">
+                <strong>Position</strong>
+                <span class="scan-slot-pop-preview" title={previewLabel()}>{previewLabel()}</span>
+              </div>
+              <div class="scan-bulk-stack-head">
+                <span>Cards / stack</span>
+                <div class="scan-bulk-stack-chips" role="group" aria-label="Common stack sizes">
+                  <For each={SLOT_STACK_CHIPS}>
+                    {(n) => (
+                      <button
+                        type="button"
+                        class={parsedSize() === n ? 'on' : ''}
+                        onClick={() => chooseSize(n)}
+                      >
+                        {n}
+                      </button>
+                    )}
+                  </For>
+                </div>
+              </div>
+              <div class="scan-bulk-stack-nums">
+                <label>
+                  <span>Size</span>
+                  <input
+                    inputmode="numeric"
+                    value={sizeDraft()}
+                    aria-label="Cards per stack"
+                    onInput={(e) => setSizeDraft(e.currentTarget.value.replace(/[^0-9]/g, ''))}
+                    onKeyDown={onInputKey}
+                  />
+                </label>
+                <label>
+                  <span>Stack</span>
+                  <input
+                    inputmode="numeric"
+                    value={stackDraft()}
+                    aria-label="Stack number"
+                    onInput={(e) => setStackDraft(e.currentTarget.value.replace(/[^0-9]/g, ''))}
+                    onKeyDown={onInputKey}
+                  />
+                </label>
+                <Show when={parsedSize() > 1}>
+                  <label>
+                    <span>Pos</span>
+                    <input
+                      inputmode="numeric"
+                      value={posDraft()}
+                      aria-label="Position in stack"
+                      onInput={(e) => setPosDraft(e.currentTarget.value.replace(/[^0-9]/g, ''))}
+                      onKeyDown={onInputKey}
+                    />
+                  </label>
+                </Show>
+              </div>
+              <div class="scan-slot-pop-actions">
+                <button type="button" class="btn ghost" onClick={closeMenu}>Cancel</button>
+                <button type="submit" class="btn scan-slot-pop-apply">Apply</button>
+              </div>
+            </form>
+          </Portal>
+        )}
+      </Show>
+    </>
   );
 }
