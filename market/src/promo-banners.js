@@ -117,7 +117,15 @@ export function heroPromoBanners(
       .filter((slide) => slide?.slug)
       .map((slide) => [String(slide.slug).trim().toLowerCase(), slide]),
   );
-  const selected = selectLatestMajorExpansions(rows, { pokemon, limit });
+  const cap = Math.max(1, Number(limit) || SATELLITE_PROMO_LIMIT);
+  const hasIds = (rows || []).some((row) => rowExpansionId(row) > 0);
+  if (pokemon && !hasIds && curated?.length) {
+    return curated.slice(0, cap);
+  }
+  const selected = selectLatestMajorExpansions(rows, { pokemon, limit: cap });
+  if (pokemon && selected.length === 0 && curated?.length) {
+    return curated.slice(0, cap);
+  }
   return selected.map((row) => {
     const slug = String(row?.slug || '').trim();
     const title = rowTitle(row);
@@ -147,7 +155,7 @@ export function satellitePromoBanners(rows, gameName, limit = SATELLITE_PROMO_LI
   return heroPromoBanners(rows, gameName, { pokemon: false, limit, curated: [] });
 }
 
-const STORED_BANNERS_PREFIX = 'pokoin.promoBanners.v2';
+const STORED_BANNERS_PREFIX = 'pokoin.promoBanners.v3';
 
 function localStore() {
   try {

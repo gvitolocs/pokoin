@@ -65,3 +65,15 @@ test('heroPromoBanners automatically promotes newly imported major Pokémon sets
   assert.equal(slides[0].lede, '192\u00a0cards in the catalog.');
   assert.match(slides[1].lede, /Mega Rayquaza ex/);
 });
+
+test('heroPromoBanners falls back to curated Pokémon slides when an older API omits expansionId', () => {
+  const slides = heroPromoBanners([
+    { slug: '10th-movie-commemoration-set', name: '10th Movie Commemoration Set', cardCount: 11, nationality: 'japanese' },
+    { slug: '11th-movie-commemoration-set', name: '11th Movie Commemoration Set', cardCount: 9, nationality: 'japanese' },
+    { slug: '151', name: '151', cardCount: 208, nationality: 'western' },
+    { slug: '25th-anniversary-collection', name: '25th Anniversary Collection', cardCount: 38, nationality: 'japanese' },
+    { slug: '25th-anniversary-edition', name: '25th Anniversary Edition', cardCount: 25, nationality: 'japanese' },
+  ], 'Pokémon', { pokemon: true, limit: 5 });
+  assert.equal(slides.length, 5);
+  assert.notEqual(slides[0].slug, '151');
+});
