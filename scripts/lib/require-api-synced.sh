@@ -3,15 +3,19 @@
 #
 #   scripts/lib/require-api-synced.sh [--repo-dir DIR] <target-commit>
 #
-# Reads live release SHA(s) from either:
-#   - JSON `{"release":"<sha>"}` when POKOIN_API_HEALTH_URL is a file:// URL or returns JSON with .release
-#   - HTTP `x-pokoin-release` header from cache-busted probes against POKOIN_API_HEALTH_URL
-#     (default: https://pokoin.com/api/marketplace-expansion-page?hero=1&limit=1, probed 4x to cover both
-#     pi-home and nespc overflow connectors behind Cloudflare Tunnel).
+# Modes:
+#   - When POKOIN_API_HEALTH_URL is set (e.g. file:// in tests or a custom HTTP endpoint):
+#     reads the release SHA from JSON `.release` or HTTP `x-pokoin-release` header.
+#   - Default (production deploys from nezopt): checks BOTH live origins directly so neither can lag behind:
+#     1. pi-home:        ssh pi-home 'curl -fsS http://127.0.0.1:18082/health' -> .release
+#     2. nespc overflow: ssh nes@192.168.178.47 'readlink ~/pokoin-overflow/data/rust/current' -> releases/<sha>
+#     Falls back to cache-busted HTTPS x-pokoin-release probes if SSH is unavailable (ignoring the
+#     intentional "nez-k3s" overflow label when a hex commit SHA is returned).
 #
 # Environment:
-#   POKOIN_API_HEALTH_URL   Endpoint to probe (default: https://pokoin.com/api/marketplace-expansion-page?hero=1&limit=1)
-#   POKOIN_API_PROBES       Number of cache-busted HTTP probes (default: 4; forced to 1 for file://)
+#   POKOIN_API_HEALTH_URL   Optional single endpoint override (accepts file:///... for tests).
+#   POKOIN_API_PI_SSH       SSH target for pi-home (default: pi-home)
+#   POKOIN_API_OVERFLOW_SSH SSH target for nespc overflow (default: nes@192.168.178.47)
 #   POKOIN_ALLOW_API_SKEW   Set to 1 only for an explicit emergency override.
 set -euo pipefail
 
@@ -52,14 +56,36 @@ if [ "${POKOIN_ALLOW_API_SKEW:-0}" = "1" ]; then
   exit 0
 fi
 
-DEFAULT_URL="https://pokoin.com/api/marketplace-expansion-page?hero=1&limit=1"
-HEALTH_URL="${POKOIN_API_HEALTH_URL:-$DEFAULT_URL}"
-PROBES="${POKOIN_API_PROBES:-4}"
-if [[ "$HEALTH_URL" == file://* ]]; then
-  PROBES=1
-fi
+check_origin_sha() {
+  local label="$1"
+  local live_sha="$2"
+  if ! [[ "$live_sha" =~ ^[0-9a-f]{7,40}$ ]]; then
+    echo "require-api-synced: REFUSED $label did not return a valid release SHA (got: ${live_sha:-<empty>})" >&2
+    exit 1
+  fi
+  if ! git -C "$REPO" cat-file -e "${live_sha}^{commit}" 2>/dev/null; then
+    git -C "$REPO" fetch -q origin 2>/dev/null || true
+  fi
+  if ! git -C "$REPO" cat-file -e "${live_sha}^{commit}" 2>/dev/null; then
+    echo "require-api-synced: REFUSED $label release $live_sha is not in git history" >&2
+    exit 1
+  fi
+  local live_full undeployed
+  live_full="$(git -C "$REPO" rev-parse "${live_sha}^{commit}")"
+  undeployed="$(git -C "$REPO" log --oneline "${live_full}..${TARGET_SHA}" -- pokoin-rust/)"
+  if [ -n "$undeployed" ]; then
+    echo "require-api-synced: REFUSED web commit ${TARGET_SHA:0:12} requires undeployed pokoin-rust/ commit(s) ahead of $label (${live_full:0:12}):" >&2
+    printf '%s\n' "$undeployed" | sed 's/^/  /' >&2
+    echo "Deploy the Rust API to BOTH pi-home and nespc overflow first:" >&2
+    echo "  scripts/build-pokoin-rust-release.sh && scripts/deploy-pokoin-rust.sh" >&2
+    echo "  ssh nes@192.168.178.47 'POKOIN_REPO=\$HOME/Projects/pokoin ~/Projects/pokoin/scripts/nezopt-k3s.sh release ${TARGET_SHA:0:12}'" >&2
+    echo "Emergency override: POKOIN_ALLOW_API_SKEW=1" >&2
+    exit 1
+  fi
+  echo "require-api-synced: OK $label (${live_full:0:12}) has all pokoin-rust/ changes through ${TARGET_SHA:0:12}"
+}
 
-read_release_once() {
+read_url_release() {
   local url="$1"
   local probe_idx="$2"
   if [[ "$url" == file://* ]]; then
@@ -68,10 +94,10 @@ read_release_once() {
     printf '%s\n' "$body" | jq -r '.release // empty' 2>/dev/null || true
     return 0
   fi
-
   local sep='?'
   [[ "$url" == *\?* ]] && sep='&'
-  local busted; busted="${url}${sep}_cb=$(date +%s)-${probe_idx}-$$"
+  local busted
+  busted="${url}${sep}_cb=$(date +%s)-${probe_idx}-$$"
   local hdr_file body_file
   hdr_file="$(mktemp)"
   body_file="$(mktemp)"
@@ -88,40 +114,43 @@ read_release_once() {
   printf '%s\n' "$rel"
 }
 
-declare -A SEEN_RELEASES=()
-for i in $(seq 1 "$PROBES"); do
-  if ! LIVE_SHA="$(read_release_once "$HEALTH_URL" "$i")"; then
-    echo "require-api-synced: REFUSED cannot reach live API endpoint ($HEALTH_URL)" >&2
+if [ -n "${POKOIN_API_HEALTH_URL:-}" ]; then
+  if ! LIVE_SHA="$(read_url_release "$POKOIN_API_HEALTH_URL" 1)"; then
+    echo "require-api-synced: REFUSED cannot reach live API endpoint ($POKOIN_API_HEALTH_URL)" >&2
     exit 1
   fi
-  if ! [[ "$LIVE_SHA" =~ ^[0-9a-f]{7,40}$ ]]; then
-    echo "require-api-synced: REFUSED live API ($HEALTH_URL) did not return a valid release SHA (got: ${LIVE_SHA:-<empty>})" >&2
-    exit 1
+  check_origin_sha "$POKOIN_API_HEALTH_URL" "$LIVE_SHA"
+  exit 0
+fi
+
+PI_SSH="${POKOIN_API_PI_SSH:-pi-home}"
+OVERFLOW_SSH="${POKOIN_API_OVERFLOW_SSH:-nes@192.168.178.47}"
+CHECKED=0
+
+if PI_JSON="$(ssh -n -o BatchMode=yes -o ConnectTimeout=5 "$PI_SSH" 'curl -fsS --max-time 5 http://127.0.0.1:18082/health' 2>/dev/null)"; then
+  PI_SHA="$(printf '%s\n' "$PI_JSON" | jq -r '.release // empty' 2>/dev/null || true)"
+  check_origin_sha "pi-home" "$PI_SHA"
+  CHECKED=$((CHECKED + 1))
+fi
+
+if OV_LINK="$(ssh -n -o BatchMode=yes -o ConnectTimeout=5 "$OVERFLOW_SSH" 'readlink "$HOME/pokoin-overflow/data/rust/current"' 2>/dev/null)"; then
+  OV_SHA="${OV_LINK##*/}"
+  check_origin_sha "nespc-overflow" "$OV_SHA"
+  CHECKED=$((CHECKED + 1))
+fi
+
+if [ "$CHECKED" -gt 0 ]; then
+  exit 0
+fi
+
+# Off-LAN fallback: probe public HTTPS endpoint for a hex x-pokoin-release header (ignoring static "nez-k3s" label).
+HTTPS_URL="https://pokoin.com/api/marketplace-expansion-page?hero=1&limit=1"
+for i in 1 2 3 4 5; do
+  if REL="$(read_url_release "$HTTPS_URL" "$i")" && [[ "$REL" =~ ^[0-9a-f]{7,40}$ ]]; then
+    check_origin_sha "public-api" "$REL"
+    exit 0
   fi
-  SEEN_RELEASES["$LIVE_SHA"]=1
 done
 
-CHECKED_LIST=()
-for LIVE_SHA in "${!SEEN_RELEASES[@]}"; do
-  if ! git -C "$REPO" cat-file -e "${LIVE_SHA}^{commit}" 2>/dev/null; then
-    git -C "$REPO" fetch -q origin 2>/dev/null || true
-  fi
-  if ! git -C "$REPO" cat-file -e "${LIVE_SHA}^{commit}" 2>/dev/null; then
-    echo "require-api-synced: REFUSED live API release $LIVE_SHA is not in git history" >&2
-    exit 1
-  fi
-  LIVE_FULL="$(git -C "$REPO" rev-parse "${LIVE_SHA}^{commit}")"
-  UNDEPLOYED="$(git -C "$REPO" log --oneline "${LIVE_FULL}..${TARGET_SHA}" -- pokoin-rust/)"
-  if [ -n "$UNDEPLOYED" ]; then
-    echo "require-api-synced: REFUSED web commit ${TARGET_SHA:0:12} requires undeployed pokoin-rust/ commit(s) ahead of live API ${LIVE_FULL:0:12}:" >&2
-    printf '%s\n' "$UNDEPLOYED" | sed 's/^/  /' >&2
-    echo "Deploy the Rust API to BOTH pi-home and nespc overflow first:" >&2
-    echo "  scripts/build-pokoin-rust-release.sh && scripts/deploy-pokoin-rust.sh" >&2
-    echo "  ssh nespc '~/pokoin-overflow/bin/nezopt-k3s.sh release ${TARGET_SHA:0:12}'" >&2
-    echo "Emergency override: POKOIN_ALLOW_API_SKEW=1" >&2
-    exit 1
-  fi
-  CHECKED_LIST+=("${LIVE_FULL:0:12}")
-done
-
-echo "require-api-synced: OK (live API ${CHECKED_LIST[*]} has all pokoin-rust/ changes through ${TARGET_SHA:0:12})"
+echo "require-api-synced: REFUSED could not verify live Rust API release from pi-home, nespc-overflow, or $HTTPS_URL" >&2
+exit 1
