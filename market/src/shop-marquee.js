@@ -64,6 +64,7 @@ export function marqueeStartAllowed(target) {
   if (target.closest(
     [
       '[data-card-id]',
+      '.tile-pile-wrap',
       '.art-frame',
       '.species-drag',
       '.asset-header',
@@ -158,6 +159,16 @@ export function mixedDeskDragReference({
   const listings = listingSelected instanceof Set
     ? listingSelected
     : new Set([...(listingSelected || [])].map(String));
+
+  // Only drag the selection when the grabbed item is part of it — dragging an
+  // unselected card or listing must never sweep previously selected items along.
+  if (heldOffer) {
+    const heldOfferId = listingSelectId(heldOffer);
+    if (!heldOfferId || !listings.has(heldOfferId)) return null;
+  } else if (heldCard) {
+    const heldCardId = String(heldCard?.id || heldCard?.cardId || '');
+    if (!heldCardId || !cards.has(heldCardId)) return null;
+  }
 
   function pushListing(offer, cardStub) {
     const id = listingSelectId(offer);

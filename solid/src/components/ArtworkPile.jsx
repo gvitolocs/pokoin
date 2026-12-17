@@ -1,7 +1,8 @@
-import { createMemo, For, onSettled, Show } from 'solid-js';
+import { createEffect, createMemo, For, onSettled, Show } from 'solid-js';
 import { isFeatureAlbumArt, isLandscapePrintName, resolveArtLayout } from '@market/art-cut.js';
 import { albumShadeStyle } from '@market/art-shade.js';
 import { cardHref, imageSrc, rememberCardId } from '@market/api.js';
+import { cardReference, writeListingDrag } from '@market/chat-listing.js';
 import { printingIdentity } from '@market/identity.js';
 import { tilePricePkn } from '@market/pkn.js';
 import { pileCardTier } from '@market/search-filters.js';
@@ -11,6 +12,7 @@ import { handOffCard } from '../lib/card-handoff.js';
 import { buyerFormat } from '../stores/buyer.js';
 import CardArt from './CardArt.jsx';
 import { useCardSelect } from './CardSelectGrid.jsx';
+import { registerTileCard, unregisterTileCard } from '../lib/select-band.js';
 import { gameHref } from '@market/game.js';
 
 /**
@@ -21,6 +23,15 @@ import { gameHref } from '@market/game.js';
 export function ArtistPileTile(props) {
   const rep = () => props.group.cards[0];
   const select = useCardSelect();
+  createEffect(
+    () => (select ? rep() : null),
+    (row) => {
+      if (!row?.id) return undefined;
+      const id = String(row.id);
+      registerTileCard(id, row);
+      return () => unregisterTileCard(id);
+    },
+  );
   const picked = () => Boolean(select?.isSelected(rep()?.id));
   const identity = () => printingIdentity(rep());
   const landscape = () => isLandscapePrintName(rep().name);
@@ -61,6 +72,8 @@ export function ArtistPileTile(props) {
           data-card-id={rep().id}
           aria-selected={picked() ? 'true' : undefined}
           aria-label={`${rep().name}, ${props.group.cards.length} printings of the same artwork`}
+          draggable="true"
+          onDragStart={(event) => writeListingDrag(event, select?.dragPayload(rep()) || cardReference(rep()))}
           onClick={onTileClick}
           onPointerEnter={prefetch}
           style={albumShadeStyle(rep())}
@@ -155,6 +168,8 @@ export function ArtworkPileOverlay(props) {
                   <a
                     class="artwork-pile-frame"
                     href={gameHref(cardHref(card))}
+                    draggable="true"
+                    onDragStart={(event) => writeListingDrag(event, cardReference(card))}
                     onClick={() => {
                       handOffCard(card);
                       rememberCardId(card);
