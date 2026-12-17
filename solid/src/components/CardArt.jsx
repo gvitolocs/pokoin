@@ -204,11 +204,16 @@ export default function CardArt(props) {
       const mask = figureMask();
       if (!mask || emptyFigureMasks.has(mask)) return;
       exitGen += 1;
+      const gen = exitGen;
       window.clearTimeout(exitTimer);
       exitTimer = 0;
-      setFigurePhase('in');
-      setShowFigure(true);
-      if (event && 'clientX' in event) applyTilt(event);
+      const hit = figureHit();
+      if (hit && hit.mask === mask) {
+        setFigurePhase('in');
+        setShowFigure(true);
+        if (event && 'clientX' in event) applyTilt(event);
+        return;
+      }
       loadFigureBox(cdnFetchUrl(mask)).then((box) => {
         if (!box) {
           emptyFigureMasks.add(mask);
@@ -218,8 +223,11 @@ export default function CardArt(props) {
           }
           return;
         }
-        if (figureMask() !== mask) return;
+        if (figureMask() !== mask || gen !== exitGen) return;
         setFigureHit({ mask, box });
+        setFigurePhase('in');
+        setShowFigure(true);
+        if (event && 'clientX' in event) applyTilt(event);
       });
     };
     const leave = () => {
