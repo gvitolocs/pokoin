@@ -5,10 +5,14 @@
 //!
 //! The satellite game databases keep only one cheapest offer per blueprint
 //! (`cardtrader_blueprint_listing_cache`), so they cannot price a listing by
-//! its facets. The PKP3 file's source 7 is the cheapest CardTrader Zero / hub
-//! (or "1 day ready") ask per (language, condition, finish), with graded,
-//! signed and altered copies left out. Pokémon keeps the professional-seller
-//! floor of `price_check::pro_floor_sql`.
+//! its facets. The PKP3 file carries two CardTrader ask sources per
+//! (language, condition, finish), with graded, signed and altered copies left
+//! out:
+//! - source 7 (`SOURCE_CT_ASK`): cheapest CardTrader Zero / hub (or "1 day
+//!   ready") ask.
+//! - source 9 (`SOURCE_CT_ALL_ASK`): cheapest CardTrader ask across ALL active
+//!   CardTrader sellers (Zero + non-Zero, pro + normal).
+//! Pokémon keeps the live snapshot book of `price_check::pro_floor_sql`.
 //!
 //! The rule is the extension's (`rust-c1/crates/pokoin-c1/src/pricebook.rs`,
 //! `grid`): the cheapest copy in the listing's condition or a better one
@@ -31,6 +35,9 @@ pub const HEADER: usize = 24;
 pub const ROW: usize = 12;
 /// Cheapest CardTrader Zero ask per (language, condition, finish).
 pub const SOURCE_CT_ASK: u8 = 7;
+/// Cheapest CardTrader ask across ALL active sellers (Zero + non-Zero, pro + normal)
+/// per (language, condition, finish).
+pub const SOURCE_CT_ALL_ASK: u8 = 9;
 
 /// Language codes of the file (code = index + 1).
 pub const LANGS: [&str; 16] = [
@@ -51,16 +58,18 @@ pub struct Ask {
     pub cents: u32,
 }
 
-/// The source-7 rows of one game's file, sorted by card id.
+/// The source-7 (CardTrader Zero) and source-9 (all CardTrader sellers) rows of
+/// one game's file, each sorted by card id.
 #[derive(Debug, Default)]
 pub struct CtAsks {
     rows: Vec<Ask>,
+    all_rows: Vec<Ask>,
     /// The header's `generated_at` (Unix seconds): when the file was built.
     pub generated_at: u64,
 }
 
 impl CtAsks {
-    /// Keep only source 7 (Magic's whole file is 36 MB; its asks are a part).
+    /// Keep source 7 (Zero asks) and source 9 (all CardTrader sellers asks).
     pub fn parse(bytes: &[u8]) -> Result<Self, String> {
         if bytes.len() < HEADER || &bytes[..4] != MAGIC {
             return Err("not a PKP3 price file".into());
@@ -72,22 +81,37 @@ impl CtAsks {
                 HEADER + rows * ROW
             ));
         }
-        let mut out: Vec<Ask> = bytes[HEADER..HEADER + rows * ROW]
-            .chunks_exact(ROW)
-            .filter(|b| b[4] == SOURCE_CT_ASK)
-            .map(|b| Ask {
+        let mut out: Vec<Ask> = Vec::new();
+        let mut all_out: Vec<Ask> = Vec::new();
+        for b in bytes[HEADER..HEADER + rows * ROW].chunks_exact(ROW) {
+            let source = b[4];
+            if source != SOURCE_CT_ASK && source != SOURCE_CT_ALL_ASK {
+                continue;
+            }
+            let cents = u32::from_le_bytes([b[8], b[9], b[10], b[11]]);
+            if crate::ct_fees::is_placeholder_eur_cents(i64::from(cents)) {
+                continue;
+            }
+            let ask = Ask {
                 card_id: u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
                 variant: b[5],
-                cents: u32::from_le_bytes([b[8], b[9], b[10], b[11]]),
-            })
-            .filter(|ask| !crate::ct_fees::is_placeholder_eur_cents(i64::from(ask.cents)))
-            .collect();
+                cents,
+            };
+            if source == SOURCE_CT_ASK {
+                out.push(ask);
+            } else {
+                all_out.push(ask);
+            }
+        }
         // The file is sorted already; sorting again keeps lookups right if not.
         out.sort_by_key(|ask| ask.card_id);
         out.shrink_to_fit();
+        all_out.sort_by_key(|ask| ask.card_id);
+        all_out.shrink_to_fit();
         let generated_at = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
         Ok(Self {
             rows: out,
+            all_rows: all_out,
             generated_at,
         })
     }
@@ -97,11 +121,27 @@ impl CtAsks {
         &self.rows
     }
 
-    /// Every ask of one card.
+    /// Every source-7 (Zero) ask of one card.
     pub fn card(&self, card_id: u32) -> &[Ask] {
         let start = self.rows.partition_point(|ask| ask.card_id < card_id);
         let end = self.rows.partition_point(|ask| ask.card_id <= card_id);
         &self.rows[start..end]
+    }
+
+    /// Every source-9 (all CardTrader sellers) ask of one card, falling back to
+    /// source 7 when the PKP3 file was built before source 9 existed.
+    pub fn card_all(&self, card_id: u32) -> &[Ask] {
+        if self.all_rows.is_empty() {
+            return self.card(card_id);
+        }
+        let start = self.all_rows.partition_point(|ask| ask.card_id < card_id);
+        let end = self.all_rows.partition_point(|ask| ask.card_id <= card_id);
+        &self.all_rows[start..end]
+    }
+
+    /// Whether this PKP3 file includes source 9 (all CardTrader sellers).
+    pub fn has_all_asks(&self) -> bool {
+        !self.all_rows.is_empty()
     }
 
     pub fn len(&self) -> usize {

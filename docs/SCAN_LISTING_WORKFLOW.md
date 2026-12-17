@@ -134,10 +134,15 @@ Dense table, newest at the bottom, auto-scroll while the last row is in view.
 | Price | Seller's local currency (stored in PKN); greyed "suggested" when prefilled | inline |
 | State | matched / check / unmatched / merged ×n | `Enter` confirm |
 
-Prices prefill once per row+facet signature. The suggestion comes first from
-**currently-for-sale listings in the latest day's CardTrader daily dump**
-(`GET /api/marketplace-price-check` per TCG, exact facets via
-`suggestPriceFromActiveMarket`: `ctMatchedPkn` / `ctMatchZeroAll.CLFE`). Only
+Prices prefill once per row+facet signature. When no strategy is selected, the
+suggestion comes first from **currently-for-sale listings in the latest day's
+CardTrader daily dump across ALL active CardTrader sellers** (Zero + non-Zero,
+pro + normal, condition-or-better, net of CardTrader seller commission) via
+`GET /api/marketplace-price-check?allSellers=1` per TCG
+(`suggestPriceFromActiveMarket`: `ctMatchAll.CLFE.pkn`, falling back to
+`ctMatchZeroAll.CLFE.pkn` / `ctMatchedPkn` if an older comp lacks `ctMatchAll`
+— backed by `cardtrader_market_listing_snapshots` on Pokémon and PKP3 source 9
+on every other TCG). Only
 when no currently-for-sale offer exists for those exact facets does it fall back
 to **Pokoin trends**: facet-matched Pokoin trend slices
 (`GET /api/marketplace-card-sales?cardId=&slices=1`, relaxing finish/1st →
