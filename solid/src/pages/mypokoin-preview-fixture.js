@@ -213,6 +213,11 @@ export function previewComps() {
       L: offer(Math.round(ask * 0.88 * 100) / 100),
       '': offer(Math.round(ask * 0.85 * 100) / 100),
     },
+    ctMatchZeroAll: {
+      CLFE: { grossPkn: Math.round(ask * 0.92 * 100) / 100, pkn: Math.round(ask * 0.92 * 0.9146 * 100) / 100, offers: 5 },
+      CL: { grossPkn: Math.round(ask * 0.88 * 100) / 100, pkn: Math.round(ask * 0.88 * 0.9146 * 100) / 100, offers: 7 },
+      '': { grossPkn: Math.round(ask * 0.82 * 100) / 100, pkn: Math.round(ask * 0.82 * 0.9146 * 100) / 100, offers: 11 },
+    },
     ctMatchZero: {
       CLFE: { grossPkn: Math.round(ask * 1.06 * 100) / 100, pkn: Math.round(ask * 1.06 * 0.9146 * 100) / 100, offers: 2 },
       CL: { grossPkn: Math.round(ask * 1.01 * 100) / 100, pkn: Math.round(ask * 1.01 * 0.9146 * 100) / 100, offers: 3 },

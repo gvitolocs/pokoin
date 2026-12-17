@@ -6487,6 +6487,7 @@ button.sell-quote b {
   color: #141008;
 }
 .inv-chip.inv-src.is-src-cardtrader.on,
+.inv-chip.inv-src.is-src-cardtraderzeroall.on,
 .inv-chip.inv-src.is-src-cardtraderzeropro.on {
   background: var(--ct-blue, #5bbad5);
   border-color: var(--ct-blue, #5bbad5);

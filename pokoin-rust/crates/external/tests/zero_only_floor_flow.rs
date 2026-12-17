@@ -96,7 +96,10 @@ async fn a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero() 
     sqlx::raw_sql(BOOK).execute(&pool).await.expect("book");
     let db = DbPools::lazy(pool.clone(), pool.clone());
     let items = parse_items("200:NM:EN");
-    let zero = ReadOpts { zero_only: true };
+    let zero = ReadOpts {
+        zero_only: true,
+        ..ReadOpts::default()
+    };
     let key = "200:NM:EN:";
 
     // A fresh price-store run answers an ordinary read, and it holds no
@@ -125,7 +128,7 @@ async fn a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero() 
     // The same page read for a zero-only strategy ignores the store and comes
     // back from the live book: the cheapest Zero ask of the exact copy, with
     // the count of Zero offers behind it. The general map is the whole book.
-    let live = price_check::read_prices_with(&db, "pokemon", &items, "", None, zero)
+    let live = price_check::read_prices_with(&db, "pokemon", &items, "", None, zero.clone())
         .await
         .expect("zero read");
     let comp: &Value = &live[key];
@@ -158,7 +161,7 @@ async fn a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero() 
         json!(180.0),
         "any copy: the cheapest offer of the blueprint"
     );
-    let zero_live = price_check::read_prices_with(&db, "pokemon", &items, "", None, zero)
+    let zero_live = price_check::read_prices_with(&db, "pokemon", &items, "", None, zero.clone())
         .await
         .expect("zero read");
     let comp: &Value = &zero_live[key];
@@ -177,7 +180,7 @@ async fn a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero() 
     .execute(&pool)
     .await
     .expect("invert");
-    let flipped = price_check::read_prices_with(&db, "pokemon", &items, "", None, zero)
+    let flipped = price_check::read_prices_with(&db, "pokemon", &items, "", None, zero.clone())
         .await
         .expect("inverted read");
     let comp: &Value = &flipped[key];
@@ -192,7 +195,7 @@ async fn a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero() 
     .execute(&pool)
     .await
     .expect("no zero");
-    let bare = price_check::read_prices_with(&db, "pokemon", &items, "", None, zero)
+    let bare = price_check::read_prices_with(&db, "pokemon", &items, "", None, zero.clone())
         .await
         .expect("empty read");
     let comp: &Value = &bare[key];
@@ -216,7 +219,7 @@ async fn a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero() 
         .execute(&pool)
         .await
         .expect("other offers");
-    let with_rules = price_check::read_prices_with(&db, "pokemon", &items, "", None, zero)
+    let with_rules = price_check::read_prices_with(&db, "pokemon", &items, "", None, zero.clone())
         .await
         .expect("flagged read");
     let comp: &Value = &with_rules[key];
@@ -233,9 +236,36 @@ async fn a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero() 
     );
     assert_eq!(comp["ctMatchZeroNormal"]["CLFE"]["offers"], json!(1));
     assert_eq!(
+        comp["ctMatchZeroAll"]["CLFE"]["grossPkn"],
+        json!(140.0),
+        "Zero-all picks cheapest across pro (360) and normal (140)"
+    );
+    assert_eq!(comp["ctMatchZeroAll"]["CLFE"]["offers"], json!(3));
+    assert_eq!(
         comp["ctMatch"]["CLFE"]["grossPkn"],
         json!(100.0),
         "the cheapest ask counts whatever its seller wrote"
     );
     assert_eq!(comp["ctMatch"]["CLFE"]["offers"], json!(5));
+
+    // Excluding the seller's own CardTrader account skips their cheapest offers
+    // so an undercut strategy prices against the next competitor, not itself.
+    let ex_self = ReadOpts {
+        zero_only: true,
+        exclude_ct_sellers: vec!["s3".into(), "s8".into()],
+    };
+    let without_self = price_check::read_prices_with(&db, "pokemon", &items, "", None, ex_self)
+        .await
+        .expect("exclude self read");
+    let comp: &Value = &without_self[key];
+    assert_eq!(
+        comp["ctMatchZero"]["CLFE"]["grossPkn"],
+        json!(420.0),
+        "s3 (360) excluded: next pro Zero competitor s4 (420) wins"
+    );
+    assert_eq!(
+        comp["ctMatchZeroAll"]["CLFE"]["grossPkn"],
+        json!(420.0),
+        "s3 and s8 excluded: next Zero competitor s4 (420) wins"
+    );
 }
