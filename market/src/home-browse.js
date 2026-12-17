@@ -10,7 +10,15 @@ export function isEnglishExpansion(row = {}) {
 }
 
 export function westernCatalogExpansions(expansions = []) {
-  return (expansions || []).filter((row) => String(row?.slug || '').trim() && isEnglishExpansion(row));
+  const valid = (expansions || []).filter((row) => String(row?.slug || '').trim());
+  const western = valid.filter(isEnglishExpansion);
+  if (western.length) {
+    return western;
+  }
+  return valid.filter((row) => {
+    const nat = String(row?.nationality || '').trim().toLowerCase();
+    return nat !== 'japanese' && nat !== 'chinese';
+  });
 }
 
 export function shuffledCopy(items, random = Math.random) {

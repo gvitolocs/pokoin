@@ -15,7 +15,7 @@ import {
 import { ASSET_COVERAGE_LINE } from '@market/buyer-protection.js';
 import { fetchRail, RAIL, tileHasName } from '@market/lists.js';
 import { isSetDeskCard } from '@market/search-filters.js';
-import { game, gameHref, isPokemonGame } from '@market/game.js';
+import { game, gameHref } from '@market/game.js';
 import { HOME_BROWSE_BLOCK, createEnglishBrowseState, fillEnglishBrowse } from '@market/home-browse.js';
 import { readHomeVectorCache, scheduleHomeVectorCacheWrite } from '@market/home-cache.js';
 import { tilePricePkn } from '@market/pkn.js';
@@ -150,23 +150,23 @@ function seedFor(gameId, preserved) {
   const ids = readRecentCardIds();
   const seen = nextPayload?.sections?.recentlySeenIds || [];
   const restoredBrowse = restored?.browse || null;
-  const english = gameId === 'pokemon';
+  const browseEnabled = true;
   return {
     restored,
     payload: nextPayload,
     loadedAt: restored?.at || 0,
     recentPending: ids.length > 0 && seen.length < ids.length,
     browse: restoredBrowse,
-    browseLoading: restoredBrowse ? false : english,
-    browseHasMore: restoredBrowse ? restoredBrowse.hasMore : english,
+    browseLoading: restoredBrowse ? false : browseEnabled,
+    browseHasMore: restoredBrowse ? restoredBrowse.hasMore : browseEnabled,
     railsSettled: Boolean(nextPayload && railsReady(nextPayload)),
-    english,
+    english: browseEnabled,
   };
 }
 
 export default function Home() {
   const site = () => game();
-  const englishBrowse = () => isPokemonGame();
+  const englishBrowse = () => true;
   const initial = seedFor(untrack(() => site().id));
   let payload = initial.payload;
   let loadedAt = initial.loadedAt;

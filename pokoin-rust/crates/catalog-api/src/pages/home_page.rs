@@ -14,9 +14,9 @@ use pokoin_api_common::RouteState;
 use serde_json::{json, Map, Value};
 
 use super::support;
-use crate::shared::{cache, home_recent, js, rails, react_card, react_sql};
+use crate::shared::{cache, home_recent, js, rails, react_card, react_sql, sold_trends};
 
-const SNAPSHOT_TTL_SEC: i64 = 20; // HOME_TTL_SEC
+const SNAPSHOT_TTL_SEC: i64 = 120; // Matches HTTP s-maxage=120
 
 /// `emptySections()`.
 pub fn empty_sections() -> Map<String, Value> {
@@ -51,10 +51,69 @@ async fn home_generation(conn: Option<&mut redis::aio::ConnectionManager>, game:
     .unwrap_or_else(|| "0".to_string())
 }
 
+/// Pick distinct Spotlight rows that never repeat `best_ids` / `best_names`
+/// and spread across expansions (at most `max_per_set` per expansion).
+fn pick_distinct_spotlight(
+    candidates: &[Value],
+    exclude_ids: &std::collections::HashSet<String>,
+    exclude_names: &std::collections::HashSet<String>,
+    limit: usize,
+    max_per_set: usize,
+) -> Vec<Value> {
+    let mut out = Vec::with_capacity(limit);
+    let mut seen_ids: std::collections::HashSet<String> = exclude_ids.clone();
+    let mut seen_names: std::collections::HashSet<String> = exclude_names.clone();
+    let mut per_set: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+
+    for row in candidates {
+        let id = js::string_or_empty(js::get(row, "card_id"));
+        if id.is_empty() || seen_ids.contains(&id) {
+            continue;
+        }
+        let nk = react_sql::normalized_card_name(row);
+        if !nk.is_empty() && seen_names.contains(&nk) {
+            continue;
+        }
+        let set_name = js::string_or_empty(js::get(row, "set_name"))
+            .trim()
+            .to_ascii_lowercase();
+        if !set_name.is_empty() && per_set.get(&set_name).copied().unwrap_or(0) >= max_per_set {
+            continue;
+        }
+        seen_ids.insert(id);
+        if !nk.is_empty() {
+            seen_names.insert(nk);
+        }
+        if !set_name.is_empty() {
+            *per_set.entry(set_name).or_insert(0) += 1;
+        }
+        out.push(row.clone());
+        if out.len() >= limit {
+            break;
+        }
+    }
+    // Relax per-set cap if a small catalog still needs cards to fill the rail.
+    if out.len() < limit {
+        for row in candidates {
+            let id = js::string_or_empty(js::get(row, "card_id"));
+            if id.is_empty() || seen_ids.contains(&id) {
+                continue;
+            }
+            seen_ids.insert(id);
+            out.push(row.clone());
+            if out.len() >= limit {
+                break;
+            }
+        }
+    }
+    out
+}
+
 /// `buildHomeSnapshot({ limit })`.
 async fn build_home_snapshot(
     pool: &sqlx::PgPool,
     is_pokemon: bool,
+    game: &str,
     limit: i64,
 ) -> Result<Value, sqlx::Error> {
     if is_pokemon {
@@ -78,28 +137,85 @@ async fn build_home_snapshot(
             }
         }
     }
-    let newest_cap = limit.min(24);
-    let hot_cap = 12.min(limit);
-    let (newest_rows, hot_rows) = tokio::join!(
-        react_card::with_timeout(
-            2500,
-            "marketplace-home-page newest",
-            react_sql::read_newest_english_cards(pool, is_pokemon, newest_cap),
-            Ok(Vec::new()),
-        ),
-        react_card::with_timeout(
-            2500,
-            "marketplace-home-page hot",
-            react_sql::read_hot_cards(pool, is_pokemon, hot_cap),
-            Ok(Vec::new()),
-        ),
-    );
-    let newest_rows = newest_rows?;
-    let hot_rows = hot_rows?;
+
+    let newest_cap = limit.clamp(12, 20);
+    let best_cap = 12.min(limit);
+    let featured_cap = 30.min(limit.max(24));
+
+    let (newest_rows, best_rows, spotlight_pool) = if is_pokemon {
+        let (newest, hot) = tokio::join!(
+            react_card::with_timeout(
+                2500,
+                "marketplace-home-page newest",
+                react_sql::read_newest_english_cards(pool, true, newest_cap),
+                Ok(Vec::new()),
+            ),
+            react_card::with_timeout(
+                2500,
+                "marketplace-home-page hot",
+                react_sql::read_hot_cards(pool, true, best_cap),
+                Ok(Vec::new()),
+            ),
+        );
+        (newest?, hot?, Vec::new())
+    } else {
+        let (newest, best, spotlight) = tokio::join!(
+            react_card::with_timeout(
+                4500,
+                "marketplace-home-page newest",
+                react_sql::read_newest_cards_for_game(pool, false, game, newest_cap),
+                Ok(Vec::new()),
+            ),
+            react_card::with_timeout(
+                4500,
+                "marketplace-home-page best_sellers",
+                react_sql::read_best_seller_cards(pool, best_cap),
+                Ok(Vec::new()),
+            ),
+            react_card::with_timeout(
+                4500,
+                "marketplace-home-page spotlight",
+                react_sql::read_spotlight_cards(pool, featured_cap),
+                Ok(Vec::new()),
+            ),
+        );
+        (newest?, best?, spotlight?)
+    };
+
+    let best_id_set: std::collections::HashSet<String> = best_rows
+        .iter()
+        .map(|row| js::string_or_empty(js::get(row, "card_id")))
+        .filter(|id| !id.is_empty())
+        .collect();
+    let best_name_set: std::collections::HashSet<String> = best_rows
+        .iter()
+        .map(react_sql::normalized_card_name)
+        .filter(|name| !name.is_empty())
+        .collect();
+    let featured_rows: Vec<Value> = if is_pokemon {
+        best_rows.clone()
+    } else {
+        let picked = pick_distinct_spotlight(
+            &spotlight_pool,
+            &best_id_set,
+            &best_name_set,
+            featured_cap as usize,
+            4,
+        );
+        if picked.is_empty() {
+            best_rows.clone()
+        } else {
+            picked
+        }
+    };
 
     let mut by_id: Vec<Value> = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    for row in newest_rows.iter().chain(hot_rows.iter()) {
+    for row in newest_rows
+        .iter()
+        .chain(best_rows.iter())
+        .chain(featured_rows.iter())
+    {
         let id = js::string_or_empty(js::get(row, "card_id"));
         if !id.is_empty() && seen.insert(id) {
             by_id.push(row.clone());
@@ -119,7 +235,7 @@ async fn build_home_snapshot(
             (js::is_safe_integer(n) && n > 0.0).then_some(n as i64)
         })
         .collect();
-    let (paths, cheapest) = tokio::join!(
+    let (paths, cheapest, trends) = tokio::join!(
         react_card::with_timeout(
             2000,
             "marketplace-home-page urls",
@@ -132,28 +248,95 @@ async fn build_home_snapshot(
             react_sql::read_cheapest_map(pool, is_pokemon, &ids, &blueprint_ids),
             react_sql::CheapestMap::default(),
         ),
+        react_card::with_timeout(
+            2500,
+            "marketplace-home-page sold_trends",
+            sold_trends::read_sold_trends(pool, &blueprint_ids),
+            Ok(std::collections::HashMap::new()),
+        ),
     );
     let paths = paths?;
+    let trends = trends.unwrap_or_default();
     let enriched = react_sql::apply_canonical_and_cheapest(&by_id, &paths, &cheapest);
-    let cards = react_card::to_react_cards(&enriched);
+    let trended = sold_trends::apply_sold_trends(&enriched, &trends);
+    let mut cards = react_card::to_react_cards(&trended);
+    // Preserve Best-seller salesDay metadata just like Pokémon's rails.rs.
+    let sales_meta: std::collections::HashMap<String, (&Value, &Value, &Value)> = best_rows
+        .iter()
+        .filter_map(|row| {
+            let id = js::string_or_empty(js::get(row, "card_id"));
+            let day = row.get("sales_day").or_else(|| row.get("salesDay"))?;
+            if id.is_empty() || !day.as_str().is_some_and(|s| !s.is_empty()) {
+                return None;
+            }
+            Some((
+                id,
+                (
+                    day,
+                    row.get("daily_sale_samples")
+                        .or_else(|| row.get("dailySaleSamples"))
+                        .unwrap_or(&Value::Null),
+                    row.get("daily_sold_qty")
+                        .or_else(|| row.get("dailySoldQty"))
+                        .unwrap_or(&Value::Null),
+                ),
+            ))
+        })
+        .collect();
+    if !sales_meta.is_empty() {
+        for card in &mut cards {
+            let id = js::string_or_empty(js::get(card, "id"));
+            if let (Some((day, samples, qty)), Some(obj)) =
+                (sales_meta.get(&id), card.as_object_mut())
+            {
+                obj.insert("salesDay".into(), (*day).clone());
+                obj.insert("dailySaleSamples".into(), (*samples).clone());
+                obj.insert("dailySoldQty".into(), (*qty).clone());
+            }
+        }
+    }
+
     let newest_ids: Vec<String> = newest_rows
         .iter()
         .map(|row| js::string_or_empty(js::get(row, "card_id")))
         .filter(|id| !id.is_empty())
         .collect();
-    let hot_ids: Vec<String> = hot_rows
+    let best_ids: Vec<String> = best_rows
         .iter()
         .map(|row| js::string_or_empty(js::get(row, "card_id")))
         .filter(|id| !id.is_empty())
         .collect();
+    let featured_ids: Vec<String> = featured_rows
+        .iter()
+        .map(|row| js::string_or_empty(js::get(row, "card_id")))
+        .filter(|id| !id.is_empty())
+        .collect();
+    // Marketplace grid seed (`spotlightIds`): distinct live chase cards from
+    // featured + newest so the grid does not simply echo New cards.
+    let mut spotlight_ids: Vec<String> = Vec::with_capacity(16);
+    let mut seen_spot = std::collections::HashSet::new();
+    for id in featured_ids
+        .iter()
+        .skip(6)
+        .chain(newest_ids.iter())
+        .chain(featured_ids.iter())
+    {
+        if seen_spot.insert(id.clone()) {
+            spotlight_ids.push(id.clone());
+            if spotlight_ids.len() >= 16 {
+                break;
+            }
+        }
+    }
+
     Ok(json!({
         "cards": cards,
         "sections": {
             "recentlySeenIds": [],
-            "newArrivalIds": newest_ids.iter().take(12).cloned().collect::<Vec<_>>(),
-            "featuredIds": hot_ids.iter().take(12).cloned().collect::<Vec<_>>(),
-            "bestSellerIds": hot_ids.iter().take(12).cloned().collect::<Vec<_>>(),
-            "spotlightIds": newest_ids.iter().take(16).cloned().collect::<Vec<_>>(),
+            "newArrivalIds": newest_ids.iter().take(20).cloned().collect::<Vec<_>>(),
+            "featuredIds": featured_ids.iter().take(30).cloned().collect::<Vec<_>>(),
+            "bestSellerIds": best_ids.iter().take(12).cloned().collect::<Vec<_>>(),
+            "spotlightIds": spotlight_ids,
         },
     }))
 }
@@ -185,7 +368,7 @@ async fn default_load_home_snapshot(
                 return Ok(js::spread_with(&cached, "cacheSource", json!("redis")));
             }
         }
-        let snapshot = build_home_snapshot(pool, is_pokemon, limit)
+        let snapshot = build_home_snapshot(pool, is_pokemon, game, limit)
             .await
             .map_err(|error| error.to_string())?;
         // A valid empty snapshot is cached too: it keeps a catalog hiccup
@@ -374,4 +557,37 @@ pub fn plain_body(snapshot: &Value, game: &str, sections: Map<String, Value>) ->
 /// 405 for every method the reference rejects.
 pub async fn method_not_allowed() -> Response {
     support::method_not_allowed_get_options().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(id: &str, name: &str, set: &str) -> Value {
+        json!({ "card_id": id, "name": name, "set_name": set })
+    }
+
+    #[test]
+    fn pick_distinct_spotlight_excludes_best_sellers_and_caps_per_set() {
+        let best_ids: std::collections::HashSet<String> = ["1".into(), "2".into()].into();
+        let best_names: std::collections::HashSet<String> = ["luffy".into(), "zoro".into()].into();
+        let pool = vec![
+            row("1", "Luffy", "OP-17"),
+            row("3", "Luffy", "OP-16"),
+            row("4", "Nami", "EB-05"),
+            row("5", "Bonney", "EB-05"),
+            row("6", "Sugar", "EB-05"),
+            row("7", "Robin", "EB-05"),
+            row("8", "Vivi", "EB-05"),
+            row("9", "Kaido", "OP-17"),
+        ];
+        let picked = pick_distinct_spotlight(&pool, &best_ids, &best_names, 5, 4);
+        let ids: Vec<String> = picked
+            .iter()
+            .map(|r| js::string_or_empty(js::get(r, "card_id")))
+            .collect();
+        // Excludes id=1 (in best_ids), id=3 (name "luffy" in best_names), and
+        // takes id=9 (OP-17) over 5th EB-05 card id=8.
+        assert_eq!(ids, vec!["4", "5", "6", "7", "9"]);
+    }
 }
