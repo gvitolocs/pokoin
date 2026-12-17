@@ -8,7 +8,6 @@ import {
   FinishControl,
   LanguageControl,
   LocationControl,
-  MarketLink,
   PickBox,
   PriceControl,
   PricingChip,
@@ -154,7 +153,7 @@ export function QueueTile(props) {
               </Show>
             </div>
 
-            <Show when={!props.hidePrice && (props.pricingChip || props.marketRef)}>
+            <Show when={!props.hidePrice && props.pricingChip}>
               <div class="c-price-tools scan-tile-price-tools">
                 <PricingChip
                   chip={props.pricingChip}
@@ -162,7 +161,6 @@ export function QueueTile(props) {
                   closed={props.closed}
                   onClick={props.onPricingChip}
                 />
-                <MarketLink marketRef={props.marketRef} closed={props.closed} onOpen={props.onOpenMarket} />
               </div>
             </Show>
 
