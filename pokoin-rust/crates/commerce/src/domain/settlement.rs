@@ -4,16 +4,10 @@ use crate::error::ApiError;
 use serde_json::{Value, json};
 
 pub const MODEL: &str = "buyer_markup_processor_costs_v1";
-pub const BUYER_MARKUP_BPS: i64 = 500;
-/// Pre-cutover rate kept so already-paid/escrow 3% orders validate and settle cleanly.
-pub const LEGACY_BUYER_MARKUP_BPS: i64 = 300;
-
-pub fn buyer_markup_with_bps(subtotal: i64, bps: i64) -> i64 {
-    ((subtotal.max(0) as i128 * bps as i128 + 5000) / 10000) as i64
-}
+pub const BUYER_MARKUP_BPS: i64 = 300;
 
 pub fn buyer_markup(subtotal: i64) -> i64 {
-    buyer_markup_with_bps(subtotal, BUYER_MARKUP_BPS)
+    ((subtotal.max(0) as i128 * BUYER_MARKUP_BPS as i128 + 5000) / 10000) as i64
 }
 
 fn invalid(message: &str) -> ApiError {
@@ -113,21 +107,16 @@ fn order_weights(order: &Value) -> Result<Vec<(String, i64)>, ApiError> {
     let stored_shipping = required_nonnegative(order, "shippingEURCents")?;
     let insurance = required_nonnegative(order, "insuranceEURCents")?;
     let total = required_nonnegative(order, "totalEURCents")?;
-    let markup_valid = match order.get("buyerMarkupBps").and_then(Value::as_i64) {
-        Some(bps) if bps == BUYER_MARKUP_BPS || bps == LEGACY_BUYER_MARKUP_BPS => {
-            stored_markup == buyer_markup_with_bps(item_total, bps)
-        }
-        Some(_) => false,
-        None => {
-            stored_markup == buyer_markup_with_bps(item_total, BUYER_MARKUP_BPS)
-                || stored_markup == buyer_markup_with_bps(item_total, LEGACY_BUYER_MARKUP_BPS)
-        }
-    };
+    let expected_markup = buyer_markup(item_total);
     let expected_total = checked_add(
-        checked_add(checked_add(item_total, shipping_total)?, stored_markup)?,
+        checked_add(checked_add(item_total, shipping_total)?, expected_markup)?,
         insurance,
     )?;
-    if !markup_valid || stored_shipping != shipping_total || total != expected_total || total <= 0 {
+    if stored_markup != expected_markup
+        || stored_shipping != shipping_total
+        || total != expected_total
+        || total <= 0
+    {
         return Err(invalid(
             "Stored checkout totals do not match seller proceeds.",
         ));
@@ -322,10 +311,10 @@ mod tests {
     }
     #[test]
     fn markup_is_buyer_side_and_rounded_once() {
-        assert_eq!(buyer_markup(10000), 500);
-        assert_eq!(buyer_markup(10), 1);
-        assert_eq!(buyer_markup(9), 0);
-        assert_eq!(buyer_markup_with_bps(10000, LEGACY_BUYER_MARKUP_BPS), 300);
+        assert_eq!(buyer_markup(10000), 300);
+        assert_eq!(buyer_markup(17), 1);
+        assert_eq!(buyer_markup(16), 0);
+        assert_eq!(buyer_markup(0), 0);
     }
     #[test]
     fn one_fixed_fee_is_shared_exactly_including_pennies() {
@@ -340,14 +329,14 @@ mod tests {
         );
     }
     fn order() -> Value {
-        json!({"totalEURCents":10500,"buyerMarkupCents":500,"buyerMarkupBps":500,"shippingEURCents":0,
+        json!({"totalEURCents":10300,"buyerMarkupCents":300,"shippingEURCents":0,
         "insuranceEURCents":0,"stripePaymentIntentId":"pi_x","shipments":[
         {"sellerId":"a","itemsSubtotalCents":7500,"shippingAmountEURCents":0},
         {"sellerId":"b","itemsSubtotalCents":2500,"shippingAmountEURCents":0}]})
     }
     fn charge() -> Value {
-        json!({"id":"ch_x","paid":true,"status":"succeeded","currency":"eur","amount":10500,"payment_intent":"pi_x",
-        "balance_transaction":{"id":"txn_x","type":"charge","source":"ch_x","amount":10500,
+        json!({"id":"ch_x","paid":true,"status":"succeeded","currency":"eur","amount":10300,"payment_intent":"pi_x",
+        "balance_transaction":{"id":"txn_x","type":"charge","source":"ch_x","amount":10300,
         "currency":"eur","fee":185,"fee_details":[]}})
     }
     #[test]
@@ -356,7 +345,7 @@ mod tests {
         let result = apply_fees(&order(), &snapshot).unwrap();
         assert_eq!(result["shipments"][0]["sellerTransferCents"], 7361);
         assert_eq!(result["shipments"][1]["sellerTransferCents"], 2454);
-        assert_eq!(7361 + 2454 + 185 + 500, 10500);
+        assert_eq!(7361 + 2454 + 185 + 300, 10300);
     }
     #[test]
     fn pending_mismatched_and_cross_currency_fees() {
@@ -367,7 +356,7 @@ mod tests {
         c["payment_intent"] = json!("pi_other");
         assert!(fee_snapshot(&order(), &c).is_err());
         c = charge();
-        c["balance_transaction"] = json!({"id":"txn_fx","type":"charge","source":"ch_x","amount":78330,
+        c["balance_transaction"] = json!({"id":"txn_fx","type":"charge","source":"ch_x","amount":76838,
             "currency":"dkk","fee":1380,"fee_details":[]});
         assert_eq!(
             fee_snapshot(&order(), &c).unwrap()["processingFeeCents"],
@@ -383,8 +372,8 @@ mod tests {
         let mut o = order();
         o["pknDiscount"] = json!({"eurCents":1000});
         let mut c = charge();
-        c["amount"] = json!(9500);
-        c["balance_transaction"]["amount"] = json!(9500);
+        c["amount"] = json!(9300);
+        c["balance_transaction"]["amount"] = json!(9300);
         let result = apply_fees(&o, &fee_snapshot(&o, &c).unwrap()).unwrap();
         assert_eq!(result["shipments"][0]["sellerGrossCents"], 7500);
     }
@@ -392,18 +381,9 @@ mod tests {
     #[test]
     fn stored_markup_shipping_and_charge_identity_fail_closed() {
         let mut malformed = order();
-        malformed["buyerMarkupCents"] = json!(499);
+        malformed["buyerMarkupCents"] = json!(299);
         assert!(fee_snapshot(&malformed, &charge()).is_err());
-
-        // Legacy 3% stored orders (without buyerMarkupBps) continue to settle cleanly.
-        let legacy_order = json!({"totalEURCents":10300,"buyerMarkupCents":300,"shippingEURCents":0,
-            "insuranceEURCents":0,"stripePaymentIntentId":"pi_x","shipments":[
-            {"sellerId":"a","itemsSubtotalCents":7500,"shippingAmountEURCents":0},
-            {"sellerId":"b","itemsSubtotalCents":2500,"shippingAmountEURCents":0}]});
-        let mut legacy_charge = charge();
-        legacy_charge["amount"] = json!(10300);
-        legacy_charge["balance_transaction"]["amount"] = json!(10300);
-        assert!(fee_snapshot(&legacy_order, &legacy_charge).is_ok());
+        assert!(fee_snapshot(&order(), &charge()).is_ok());
 
         malformed = order();
         malformed["shippingEURCents"] = json!(1);
@@ -425,10 +405,10 @@ mod tests {
     fn discount_changes_the_charge_not_seller_economics() {
         let mut discounted = order();
         discounted["pknDiscount"] = json!({"pkn":2000,"eurCents":1000,"state":"consumed"});
-        assert_eq!(expected_charge_cents(&discounted).unwrap(), 9500);
+        assert_eq!(expected_charge_cents(&discounted).unwrap(), 9300);
         let mut discounted_charge = charge();
-        discounted_charge["amount"] = json!(9500);
-        discounted_charge["balance_transaction"]["amount"] = json!(9500);
+        discounted_charge["amount"] = json!(9300);
+        discounted_charge["balance_transaction"]["amount"] = json!(9300);
         let applied = apply_fees(
             &discounted,
             &fee_snapshot(&discounted, &discounted_charge).unwrap(),

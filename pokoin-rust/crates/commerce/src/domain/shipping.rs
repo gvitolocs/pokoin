@@ -711,11 +711,11 @@ mod tests {
             "sellerUid": "a", "quantity": 2, "unitPricePkn": 200,
         })];
         let quote = quote_checkout(&items, &origins, "DK", true, &catalog).unwrap();
-        // 2 * 200 PKN = 400 PKN = 200 cents + 1684 tracked + 10 (5% markup) = 1894.
+        // 2 * 200 PKN = 400 PKN = 200 cents + 1684 tracked = 1884.
         assert_eq!(quote.items_subtotal_cents, 200);
         assert_eq!(quote.shipping_total_cents, 1684);
-        assert_eq!(quote.buyer_markup_cents, 10);
-        assert_eq!(quote.grand_total_cents, 1894);
+        assert_eq!(quote.buyer_markup_cents, 6);
+        assert_eq!(quote.grand_total_cents, 1890);
         assert_eq!(quote.shipments[0].estimated_weight_grams, 4);
     }
 
@@ -733,7 +733,7 @@ mod tests {
         let quote = quote_checkout(&items, &origins, "DK", true, &catalog).unwrap();
         let guarded = guard_checkout_quote(quote, true, true).unwrap();
         assert_eq!(guarded.insurance_cents, 125);
-        assert_eq!(guarded.grand_total_cents, 2500 + 125 + 1684 + 125);
+        assert_eq!(guarded.grand_total_cents, 2500 + 75 + 1684 + 125);
     }
 
     #[test]
@@ -854,8 +854,8 @@ mod tests {
             vec![("red", "untracked", 130), ("givi", "tracked", 700)]
         );
         assert_eq!(quote.shipping_total_cents, 830);
-        // 600 PKN = 300 cents of cards (5% markup = 15 cents).
-        assert_eq!(quote.grand_total_cents, 300 + 15 + 830);
+        // 600 PKN = 300 cents of cards.
+        assert_eq!(quote.grand_total_cents, 300 + 9 + 830);
         assert!(!quote.tracked);
 
         // The single flag still prices every parcel the same way.
@@ -882,7 +882,7 @@ mod tests {
         let quote = quote_checkout_with(&items, &origins, "DK", &plan, &catalog).unwrap();
         let guarded = guard_checkout_quote(quote.clone(), quote.tracked, true).unwrap();
         assert_eq!(guarded.insurance_cents, 130);
-        assert_eq!(guarded.grand_total_cents, 2600 + 130 + 1684 + 700 + 130);
+        assert_eq!(guarded.grand_total_cents, 2600 + 78 + 1684 + 700 + 130);
     }
 
     #[test]

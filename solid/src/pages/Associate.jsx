@@ -83,7 +83,7 @@ const ROLES = {
     accent: 'is-gold',
     how: [
       'A sale qualifies when the seller ships from Italy and the buyer ships to Italy.',
-      'The pool is the 5% Pokoin checkout royalty on the cards subtotal.',
+      'The pool is the 3% Pokoin checkout royalty on the cards subtotal.',
       'Your share of the pool: 100%, paid on every qualifying order in the window.',
     ],
   },
@@ -113,7 +113,7 @@ const ROLES = {
     accent: 'is-gold',
     how: [
       'A sale qualifies when the seller ships from Italy and the buyer ships to Italy.',
-      'The pool is the 5% Pokoin checkout royalty on the cards subtotal.',
+      'The pool is the 3% Pokoin checkout royalty on the cards subtotal.',
     ],
   },
 };
