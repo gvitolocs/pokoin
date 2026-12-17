@@ -1,4 +1,49 @@
-# Pokoin's CardTrader reference price
+# Pokoin Pricer — Architecture & Reference
+
+> **Last updated:** 2026-12-17 (reflects PR #886 Zero-all / condition-or-better / self-exclusion, PR #888 multi-TCG independent pricing & latest-day active daily-dump + Pokoin trend fallback, and strategy icon/color visuals).
+
+## How the Pricer Works End-to-End
+
+Pokoin pricing has **three surfaces** powered by one shared market-comp engine (`GET /api/marketplace-price-check`, `pokoin-rust/crates/external/src/price_check.rs`) and one mirrored strategy evaluator (`pokoin-rust/crates/external/src/pricing.rs` on the server, `market/src/pricer.js` on the web, backed by the Verus-verified integer rounding core `ct_fees::floor_price_rounded`):
+
+1. **MyPokoin Pricer (Strategies & Pricing Groups):** Sellers define named strategies (`users/{uid}.pricingStrategies`, up to 50) and assign listings to pricing groups (`seller_pricing_groups`, up to 200). Groups reprice on **Apply** (`POST /api/marketplace-pricing-groups/apply`) or nightly (`autoDaily` at 05:15 UTC).
+2. **ScanDesk Default Suggested Pricing (no strategy selected):** Automatically suggests a price per scanned card — **first** from cards currently for sale in the latest day's CardTrader daily dump (`suggestPriceFromActiveMarket`), **second** from Pokoin trends (facet trend slices → Cardmarket guide trend → TCGplayer market → cheapest other-seller Pokoin ask), and only falls back to the `€10,000` (`2,000,000 PKN`) sentinel when no active offer or trend exists.
+3. **ScanDesk Batch Strategy / Group Pricing & Card Rails Quotes:** Evaluates every card in the batch against its own TCG catalog using the chosen strategy (`strategyComp` + `applyStrategy`), leaving cards with no matching comp unpriced (and paused if submitted).
+
+### Multi-TCG Independent Card Resolution (2026-12-17)
+
+Every card is priced independently in **its own TCG** — even inside a mixed-TCG ScanDesk batch or multi-game inventory board:
+
+- **Client game detection** (`priceGame` in `market/src/inventory-price.js`): resolves each row's game from `marketplaceGame` → `game` → mobile scanner `recognition.catalog` prefix (`onepiece-en`, `riftbound`, `mtg`, `ygo`, `fab`, `dbs`, `swu`, etc.) → `/card-images/<game>/` URL prefix → batch default → host fallback.
+- **Per-item game key**: `GET /api/marketplace-price-check` accepts optional per-item game overrides (`cardId:COND:LANG:FLAGS:GAME`) and ScanDesk groups lookups per TCG so Pokémon, One Piece, Riftbound, Magic, Lorcana, etc. each hit their own catalog and price feed.
+- **Server auto-resolution** (`resolve_unmatched_card_games` in `price_check.rs`): if a card id is missing from the initially requested catalog, the API checks the indexed multi-game `cardtrader_facet_prices` table first (1 query across all games), then probes Pokémon and satellite `marketplace_search_candidates` tables in parallel so OOS or mis-tagged cards still resolve to their true TCG.
+- **Pokémon vs. Satellite TCGs**:
+  - **Pokémon** reads live offers from `cardtrader_market_listing_snapshots` (full per-offer daily dump book) or the `cardtrader_facet_prices` store (`basis = 'pro'`), supporting pro offers, Zero-pro, Zero-normal, and Zero-all.
+  - **All other TCGs** (One Piece, Riftbound, Magic, Yu-Gi-Oh!, Lorcana, Flesh and Blood, Digimon, Dragon Ball Super, Star Wars Unlimited, etc.) read their PKP3 price file (`GET https://cardrails-api.pokoin.com/v1/prices/{game}`, source 7, cached 1 h) and `cardtrader_facet_prices` (`basis = 'zero'`), mapped directly to `ctMatchZeroAll` / `ctMatchedPkn`.
+
+### ScanDesk Suggested-Price Chain (2026-12-17)
+
+When a ScanDesk batch uses **Suggested prices** (`solid/src/pages/scan-desk/price-run.js`, `market/src/scan-pricing.js`):
+
+1. **Active listings from the latest daily dump** (`suggestPriceFromActiveMarket`): grouped per TCG via `GET /api/marketplace-price-check`. Uses `ctMatchedPkn` → `ctMatch.CLFE.pkn` → `ctMatchZeroAll.CLFE.pkn` (exact facets, net of CardTrader commission). Graded, signed, or altered copies never auto-price from raw asks.
+2. **Pokoin trend fallback** (only when Step 1 returns no active offer for the card's facets):
+   - Facet-matched Pokoin trend slices (`GET /api/marketplace-card-sales?cardId=&slices=1`, `suggestPriceFromSlices`), relaxing finish/1st → nearest condition → language tiers (`KO → JP → EU → EN → other`).
+   - Non-sold comp trends (`suggestTrendFallbackFromComp`): Cardmarket guide `trend` (same finish `F` → any `""`) → TCGplayer `market` (`F` → `""`) → other sellers' cheapest active Pokoin listing (`pokoinCheapestPkn`).
+3. **Upload-safe fallback**: `€10,000` (`2,000,000 PKN`, `SCAN_FALLBACK_PRICE_EUR`), automatically repriced at `05:30 UTC` by `pokoin-api job price-fallback-listings` once market data appears (status unchanged).
+
+### Scheduled Jobs & Timers
+
+| UTC Time | Job / Timer | What it updates |
+| --- | --- | --- |
+| `02:45` | `pokoin-cardmarket-guides` (`pokoin-cardmarket-catalog guides --apply`) | Cardmarket public price guides (`cardmarket_price_guide`) for all mapped games |
+| `04:30`, `18:30` | `pokoin-rust-job-cardtrader-facet-prices` (`job cardtrader-facet-prices`) | Rebuilds `cardtrader_facet_prices` (Pokémon pro floor + satellite PKP3 Zero floors) after the 23:00 daily dump & price-book builds |
+| `05:15` | `pokoin-rust-job-pricing-groups-daily` (`job pricing-groups-daily`) | Applies every seller pricing group with `autoDaily = true`, oldest apply first |
+| `05:30` | `pokoin-rust-job-price-fallback-listings` (`job price-fallback-listings`) | Reprices stock still sitting at the `2,000,000 PKN` (`€10,000`) scan fallback without changing paused/live status |
+| `16:30` | `fx-rates-daily` (`job fx-rates-daily`) | Fetches ECB FX rates (`fx_rates_daily`) for TCGplayer USD→EUR and all 14 seller display currencies |
+
+---
+
+## Pokoin's CardTrader reference price
 
 Since 2026-10-15 every place that prices a card from CardTrader uses one rule
 (`pokoin-rust/crates/external/src/price_check.rs`, `pro_floor_sql`):
@@ -187,6 +232,8 @@ by one **named strategy**.
   - **Never below**: a minimum that rounding never goes under. A target at or
     below 0 is skipped.
   - **Put paused listings on sale** when they get a price.
+  - **Visuals (icon & color)**: optional `icon` (`auto`, `bolt`, `tag`, `trend`, `shield`, `crown`, `flame`, `sparkle`) and `color` (8 Night Space accents: `gold`, `cyan`, `emerald`, `violet`, `coral`, `amber`, `indigo`, `teal`) shown on strategy chips across the Pricer, Inventory board, and ScanDesk.
+  - **Display currency**: money is stored in PKN (`1 PKN = €0.005`), while every seller-facing UI renders and accepts the seller's chosen currency (14 ECB-covered currencies: `EUR, USD, GBP, DKK, SEK, NOK, PLN, CZK, CHF, HUF, RON, BGN, CAD, AUD`). Bumping a strategy's `updatedAt` busts ScanDesk's client-side strategy price cache.
 
   A strategy that a group uses can't be deleted (409 `strategy_in_use`).
 - **Pricing groups** (Postgres `seller_pricing_groups` and
