@@ -203,22 +203,24 @@ pub fn sanitize_strategy(input: &Value, existing: Option<&Value>, others: &[Valu
     out.insert("basis".into(), json!(basis));
     // CardTrader Zero sellers only: the setting exists on a CardTrader
     // "current offers" strategy, and reads as false anywhere else.
-    // `zeroSeller` separates professional Zero ("pro", default) from normal
-    // (private) Zero ("normal").
+    // `zeroSeller` picks which CardTrader Zero tier to price from:
+    // `"all"` (cheapest Zero offer across pro + normal, works across all TCGs),
+    // `"pro"` (professional Zero, legacy default), or `"normal"` (private Zero).
     let is_zero_only = source == "cardtrader"
         && basis == "offers"
         && input.get("zeroOnly") == Some(&Value::Bool(true));
+    let raw_zero_seller = word(input, "zeroSeller", 20);
+    let zero_seller_tier = if !is_zero_only {
+        "pro"
+    } else if raw_zero_seller == "all" {
+        "all"
+    } else if raw_zero_seller == "normal" {
+        "normal"
+    } else {
+        "pro"
+    };
     out.insert("zeroOnly".into(), json!(is_zero_only));
-    out.insert(
-        "zeroSeller".into(),
-        json!(
-            if is_zero_only && word(input, "zeroSeller", 20) == "normal" {
-                "normal"
-            } else {
-                "pro"
-            }
-        ),
-    );
+    out.insert("zeroSeller".into(), json!(zero_seller_tier));
     out.insert("match".into(), match_json(toggles));
     // Fee-exclusive unless the seller asks for the CardTrader ask itself.
     out.insert("feeExclusive".into(), json!(input.get("feeExclusive") != Some(&Value::Bool(false))));
@@ -333,21 +335,24 @@ pub fn zero_only(strategy: &Value) -> bool {
 }
 
 /// Which CardTrader Zero seller tier a `zeroOnly` strategy prices from:
-/// `"pro"` (professional Zero sellers, default) or `"normal"` (normal/private
-/// Zero sellers).
+/// `"all"` (cheapest Zero offer across pro + normal), `"pro"` (professional
+/// Zero, legacy default), or `"normal"` (normal/private Zero sellers).
 pub fn zero_seller(strategy: &Value) -> &'static str {
-    if zero_only(strategy) && word(strategy, "zeroSeller", 20) == "normal" {
-        "normal"
-    } else {
-        "pro"
+    if !zero_only(strategy) {
+        return "pro";
+    }
+    match word(strategy, "zeroSeller", 20).as_str() {
+        "all" => "all",
+        "normal" => "normal",
+        _ => "pro",
     }
 }
 
 fn zero_match_key(strategy: &Value) -> &'static str {
-    if zero_seller(strategy) == "normal" {
-        "ctMatchZeroNormal"
-    } else {
-        "ctMatchZero"
+    match zero_seller(strategy) {
+        "all" => "ctMatchZeroAll",
+        "normal" => "ctMatchZeroNormal",
+        _ => "ctMatchZero",
     }
 }
 
@@ -734,10 +739,10 @@ pub fn strategy_summary(strategy: &Value) -> String {
     if source == "cardtrader" && basis == "offers" {
         if zero_only(strategy) {
             parts.push(
-                if zero_seller(strategy) == "normal" {
-                    "Zero · normal"
-                } else {
-                    "Zero · pro"
+                match zero_seller(strategy) {
+                    "all" => "Zero · all",
+                    "normal" => "Zero · normal",
+                    _ => "Zero · pro",
                 }
                 .to_string(),
             );
@@ -1214,6 +1219,42 @@ mod tests {
         .unwrap();
         assert_eq!(pro["zeroSeller"], json!("pro"));
         assert!(strategy_summary(&pro).contains("Zero · pro"));
+
+        // Zero · all reads `ctMatchZeroAll` (cheapest across pro + normal Zero).
+        let with_all = json!({
+            "ctMatch": comp["ctMatch"].clone(),
+            "ctMatchZero": comp["ctMatchZero"].clone(),
+            "ctMatchZeroNormal": comp["ctMatchZeroNormal"].clone(),
+            "ctMatchZeroAll": { "CLFE": {"grossPkn": 378, "pkn": 346, "offers": 5} },
+        });
+        let all = sanitize_strategy(
+            &json!({
+                "name": "All Zero", "source": "cardtrader", "basis": "offers",
+                "zeroOnly": true, "zeroSeller": "all", "action": "undercut", "amountPkn": 2,
+                "match": {"condition": true, "language": true, "finish": true, "firstEdition": true},
+            }),
+            None,
+            &[],
+            now(),
+        )
+        .unwrap();
+        assert_eq!(all["zeroOnly"], json!(true));
+        assert_eq!(all["zeroSeller"], json!("all"));
+        assert_eq!(zero_seller(&all), "all");
+        assert_eq!(strategy_comp(&with_all, &all), Some(346.0));
+        assert_eq!(
+            evaluate_strategy_target(strategy_comp(&with_all, &all), &all),
+            Some(344.0)
+        );
+        let said_all = plan_explain(Some(&with_all), &all);
+        assert_eq!(said_all["zeroSeller"], json!("all"));
+        assert_eq!(said_all["offers"], json!(5));
+        assert!(strategy_summary(&all).contains("Zero · all"));
+        assert_eq!(
+            strategy_comp(&comp, &all),
+            None,
+            "Zero · all never silently falls back to pro-only map"
+        );
     }
 
     #[test]

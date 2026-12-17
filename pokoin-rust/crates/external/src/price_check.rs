@@ -309,19 +309,56 @@ type Floor = (f64, i64);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FloorKind {
     Pro,
+    ZeroAll,
     ZeroPro,
     ZeroNormal,
 }
 
+impl FloorKind {
+    fn is_zero(self) -> bool {
+        matches!(
+            self,
+            FloorKind::ZeroAll | FloorKind::ZeroPro | FloorKind::ZeroNormal
+        )
+    }
+}
+
+/// Condition quality rank (lower is better, matching `price_book::condition_index`):
+/// NM (0) > SP (1) > MP (2) > PL (3) > Poor (4).
+fn condition_rank(raw: &str) -> Option<u8> {
+    let lower = raw.trim().to_ascii_lowercase();
+    CT_CONDITION_SETS
+        .iter()
+        .position(|(key, values)| {
+            key.eq_ignore_ascii_case(&lower) || values.iter().any(|entry| *entry == lower)
+        })
+        .map(|idx| idx as u8)
+}
+
 /// One group's CardTrader floor: `(pkn, offers)` — the general `minPkn` and
-/// `offers` (professional sellers), or with `ZeroPro` / `ZeroNormal` the
-/// CardTrader Zero floor of professional or normal (private) sellers
-/// respectively. A missing or non-positive price is no floor either.
+/// `offers` (professional sellers), or with `ZeroAll` / `ZeroPro` / `ZeroNormal`
+/// the CardTrader Zero floor of all Zero sellers, professional Zero sellers, or
+/// normal (private) Zero sellers respectively. A missing or non-positive price
+/// is no floor either.
 fn group_floor(group: &Value, kind: FloorKind) -> Option<Floor> {
+    if kind == FloorKind::ZeroAll {
+        return match (
+            group_floor(group, FloorKind::ZeroPro),
+            group_floor(group, FloorKind::ZeroNormal),
+        ) {
+            (Some((pro_pkn, pro_n)), Some((norm_pkn, norm_n))) => {
+                Some((pro_pkn.min(norm_pkn), pro_n + norm_n))
+            }
+            (Some(pro), None) => Some(pro),
+            (None, Some(norm)) => Some(norm),
+            (None, None) => None,
+        };
+    }
     let (offers_key, pkn_key, require_offers) = match kind {
         FloorKind::Pro => ("offers", "minPkn", false),
         FloorKind::ZeroPro => ("zeroOffers", "zeroMinPkn", true),
         FloorKind::ZeroNormal => ("zeroNormalOffers", "zeroNormalMinPkn", true),
+        FloorKind::ZeroAll => unreachable!(),
     };
     let offers = group.get(offers_key).and_then(Value::as_i64).unwrap_or(0);
     if require_offers && offers <= 0 {
@@ -329,6 +366,25 @@ fn group_floor(group: &Value, kind: FloorKind) -> Option<Floor> {
     }
     let pkn = number(group.get(pkn_key)).filter(|pkn| *pkn > 0.0)?;
     Some((pkn, offers))
+}
+
+fn condition_matches(
+    group_condition: &str,
+    want_key: &str,
+    want_set: Option<&[&str]>,
+    or_better: bool,
+) -> bool {
+    let Some(set) = want_set else {
+        return true;
+    };
+    if or_better {
+        if let (Some(want_rank), Some(have_rank)) =
+            (condition_rank(want_key), condition_rank(group_condition))
+        {
+            return have_rank <= want_rank;
+        }
+    }
+    set.contains(&group_condition)
 }
 
 /// The floors a price check works to, rounded as the JS port did.
@@ -374,11 +430,18 @@ fn matched_ct(
         if want_condition.is_none() && want_language.is_none() {
             continue;
         }
-        let group_condition = group.get("condition").and_then(Value::as_str).unwrap_or("").to_lowercase();
-        let cond_ok = want_condition
-            .map(|set| set.iter().any(|entry| *entry == group_condition))
-            .unwrap_or(true);
-        let group_language = group.get("language").and_then(Value::as_str).unwrap_or("").to_lowercase();
+        let group_condition = group
+            .get("condition")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_lowercase();
+        let cond_ok =
+            condition_matches(&group_condition, condition, want_condition, kind.is_zero());
+        let group_language = group
+            .get("language")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_lowercase();
         let lang_ok = want_language
             .as_ref()
             .map(|set| set.iter().any(|entry| *entry == group_language) || group_language == language.to_lowercase())
@@ -504,6 +567,28 @@ pub fn pick_ct_floor_by(
     )
 }
 
+/// [`pick_ct_by`] over ALL offers that ship through CardTrader Zero (pro +
+/// normal sellers combined), using this condition or better: the cheapest Zero
+/// floor and combined offer count behind it, `None` when none.
+pub fn pick_ct_zero_all_by(
+    groups: &[Value],
+    condition: &str,
+    language: &str,
+    reverse: bool,
+    first_edition: bool,
+    m: Match,
+) -> Option<Floor> {
+    ct_floor_by(
+        groups,
+        condition,
+        language,
+        reverse,
+        first_edition,
+        m,
+        FloorKind::ZeroAll,
+    )
+}
+
 /// [`pick_ct_by`] over the professional offers that ship through CardTrader Zero:
 /// the floor and the count of pro Zero offers behind it, `None` when none.
 pub fn pick_ct_zero_by(
@@ -583,7 +668,7 @@ fn ct_floor_by(
             .unwrap_or("")
             .to_lowercase();
         let cond_ok = !m.condition
-            || want_condition.is_none_or(|set| set.iter().any(|entry| *entry == group_condition));
+            || condition_matches(&group_condition, condition, want_condition, kind.is_zero());
         let lang_ok = !m.language
             || want_language
                 .as_ref()
@@ -651,6 +736,19 @@ pub fn set_ct_matches_counted(
     ask: impl Fn(Match) -> Option<Floor>,
 ) {
     comp["ctMatch"] = ct_match_map(item, channel, |m| {
+        ask(m).map(|(gross, offers)| (gross, Some(offers)))
+    });
+}
+
+/// A comp's `ctMatchZeroAll` map: [`set_ct_matches`]'s 16 toggle keys over ALL
+/// offers that ship through CardTrader Zero (pro + normal sellers combined,
+/// condition-or-better), net at the Zero channel.
+pub fn set_ct_matches_zero_all(
+    comp: &mut Value,
+    item: &PriceItem,
+    ask: impl Fn(Match) -> Option<Floor>,
+) {
+    comp["ctMatchZeroAll"] = ct_match_map(item, crate::ct_fees::Channel::Zero, |m| {
         ask(m).map(|(gross, offers)| (gross, Some(offers)))
     });
 }
@@ -772,12 +870,16 @@ fn pokoin_cheapest(rows: &[Value], card_id: &str) -> Option<f64> {
 }
 
 /// How a price check reads a page's CardTrader offers.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReadOpts {
     /// Price only from the offers that ship through CardTrader Zero (a
     /// strategy's `zeroOnly`). Pokémon then ignores the price store, which
     /// holds no per-offer Zero data, and answers from the live book.
     pub zero_only: bool,
+    /// CardTrader seller account ids to leave out of the floor (the calling
+    /// seller's own CardTrader account, so an undercut strategy never
+    /// undercuts the seller's own listings).
+    pub exclude_ct_sellers: Vec<String>,
 }
 
 /// `readPrices` — per-item comps keyed by public card id, for one game. The
@@ -876,7 +978,7 @@ pub async fn read_prices_with(
     // card; the live query over the book is the fallback while it cannot answer.
     let ct_groups = match store {
         Some(_) => Map::new(),
-        None => pro_floors(db, &ct_ids, &[]).await?,
+        None => pro_floors(db, &ct_ids, &opts.exclude_ct_sellers).await?,
     };
 
     // The new price sources, one bulk query per feed, concurrently with the
@@ -1000,6 +1102,16 @@ pub async fn read_prices_with(
                         m,
                     )
                 });
+                set_ct_matches_zero_all(&mut comp, item, |m| {
+                    pick_ct_zero_all_by(
+                        &groups,
+                        &item.condition,
+                        &item.language,
+                        item.reverse,
+                        item.first_edition,
+                        m,
+                    )
+                });
                 set_ct_matches_zero(&mut comp, item, |m| {
                     pick_ct_zero_by(
                         &groups,
@@ -1086,8 +1198,9 @@ pub fn game_comp(
             .map(crate::price_book::pkn_from_cents),
         _ => None,
     });
-    // The file already prices the Zero copies, so its map answers a Zero-only
-    // strategy unchanged.
+    // The file already prices all CardTrader Zero copies (pro + normal,
+    // condition-or-better), so its map answers both `Zero · all` and `Zero · pro`.
+    comp["ctMatchZeroAll"] = comp["ctMatch"].clone();
     comp["ctMatchZero"] = comp["ctMatch"].clone();
     // CardTrader sales of this game's blueprint, net of the Zero fee.
     let sold_median = sources.ct_sold.as_ref().and_then(|rows| {
@@ -1259,8 +1372,10 @@ pub fn store_game_comp(
     });
     ct_fields(&mut comp, cheapest, matched, crate::ct_fees::Channel::Zero);
     set_ct_matches(&mut comp, item, crate::ct_fees::Channel::Zero, |m| hit.comp_by(item, m));
-    // The store's rows for a game other than Pokémon are the Zero ones, so its
-    // map answers a Zero-only strategy unchanged.
+    // The store's rows for a game other than Pokémon are already the cheapest
+    // CardTrader Zero offers (pro + normal, condition-or-better), so its map
+    // answers both `Zero · all` and `Zero · pro`.
+    comp["ctMatchZeroAll"] = comp["ctMatch"].clone();
     comp["ctMatchZero"] = comp["ctMatch"].clone();
     // CardTrader sales of this game's blueprint, net of the Zero fee.
     let sold_median = sources.ct_sold.as_ref().and_then(|rows| {
@@ -1450,7 +1565,14 @@ mod tests {
         assert!(!parse_zero_only(None));
         // An absent or ordinary flag reads the comps like every other price check.
         assert!(!ReadOpts::default().zero_only);
-        assert!(ReadOpts { zero_only: true }.zero_only);
+        assert!(ReadOpts::default().exclude_ct_sellers.is_empty());
+        assert!(
+            ReadOpts {
+                zero_only: true,
+                ..ReadOpts::default()
+            }
+            .zero_only
+        );
     }
 
     #[test]
@@ -1561,13 +1683,53 @@ mod tests {
             pick_ct_floor_by(&groups, "SP", "IT", false, false, Match::EXACT),
             None
         );
+        // Zero floors use condition-or-better (matching all other TCGs):
+        // NM (436 pro / 378 normal) can price SP when no cheaper SP exists,
+        // while SP (120 normal) never leaks into NM.
         assert_eq!(
             pick_ct_zero_by(&groups, "SP", "IT", false, false, Match::EXACT),
-            None
+            Some((436.0, 2)),
+            "SP pro Zero falls back to better-condition NM pro Zero"
         );
         assert_eq!(
             pick_ct_zero_normal_by(&groups, "SP", "IT", false, false, Match::EXACT),
-            Some((120.0, 1))
+            Some((120.0, 1)),
+            "cheaper SP normal Zero beats NM normal Zero"
+        );
+        assert_eq!(
+            pick_ct_zero_all_by(&groups, "NM", "IT", false, false, Match::EXACT),
+            Some((378.0, 5)),
+            "NM Zero-all picks min(pro 436, normal 378) and never leaks SP 120"
+        );
+        assert_eq!(
+            pick_ct_zero_all_by(&groups, "SP", "IT", false, false, Match::EXACT),
+            Some((120.0, 1)),
+            "SP Zero-all picks cheapest across NM/SP pro+normal"
+        );
+        // When NM Zero is cheaper than SP Zero, SP Zero uses the cheaper NM offer.
+        let inverted = vec![
+            json!({
+                "condition": "NM", "language": "IT", "reverse": false, "firstEdition": false,
+                "minPkn": 100.0, "offers": 1,
+                "zeroMinPkn": 100.0, "zeroOffers": 1,
+                "zeroNormalMinPkn": 90.0, "zeroNormalOffers": 2
+            }),
+            json!({
+                "condition": "SP", "language": "IT", "reverse": false, "firstEdition": false,
+                "minPkn": 150.0, "offers": 1,
+                "zeroMinPkn": 150.0, "zeroOffers": 1,
+                "zeroNormalMinPkn": 140.0, "zeroNormalOffers": 1
+            }),
+        ];
+        assert_eq!(
+            pick_ct_zero_all_by(&inverted, "SP", "IT", false, false, Match::EXACT),
+            Some((90.0, 3)),
+            "cheaper NM Zero caps SP Zero so LP/SP listings never price above NM Zero"
+        );
+        assert_eq!(
+            pick_ct_zero_by(&inverted, "SP", "IT", false, false, Match::EXACT),
+            Some((100.0, 1)),
+            "cheaper NM pro Zero caps SP pro Zero"
         );
     }
 
@@ -1617,6 +1779,18 @@ mod tests {
         assert_eq!(comp("801148:NM:EN:H")["ctMatchedGrossPkn"], json!(1200.0));
         assert_eq!(comp("801148:NM:FR")["ctMatchedGrossPkn"], json!(100.0));
         assert_eq!(comp("801148:NM:EN")["ctCheapestGrossPkn"], json!(100.0));
+        assert_eq!(
+            comp("801148:NM:EN")["ctMatchZeroAll"]["CLFE"]["grossPkn"],
+            json!(240.0)
+        );
+        assert_eq!(
+            comp("801148:SP:EN")["ctMatchZeroAll"]["CLFE"]["grossPkn"],
+            json!(180.0)
+        );
+        assert_eq!(
+            comp("801148:MP:EN")["ctMatchZeroAll"]["CLFE"]["grossPkn"],
+            json!(180.0)
+        );
         assert_eq!(comp("801148:NM:EN")["ctBasis"], "zero");
         // The toggles' asks: same language only, same condition (or better)
         // only, same finish only; the price file has no 1st edition.

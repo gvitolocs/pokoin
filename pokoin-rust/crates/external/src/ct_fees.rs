@@ -632,6 +632,57 @@ pub async fn resolve_seller_channel_pool(pool: &sqlx::PgPool, integration_data: 
     plan_for(integration_data, zero, country.as_deref())
 }
 
+pub fn seller_ct_account_id(integration_data: &serde_json::Value) -> Option<String> {
+    let id = ct_user_id(integration_data);
+    (!id.is_empty()).then_some(id)
+}
+
+/// Cached CardTrader integration profile for a connected seller: their fee
+/// channel plus their CardTrader account id (so the pricer can exclude the
+/// seller's own CardTrader listings from market floors).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SellerCtProfile {
+    pub channel: Channel,
+    pub account_id: Option<String>,
+}
+
+/// A connected seller's CardTrader fee channel and account id by uid, cached
+/// for an hour per process (the price check asks on every page).
+pub async fn seller_ct_profile_cached(
+    firestore: &dyn crate::firebase::FirestoreStore,
+    db: &crate::db::DbPools,
+    uid: &str,
+) -> Option<SellerCtProfile> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    type ProfileCache = HashMap<String, (Option<SellerCtProfile>, Instant)>;
+    static CACHE: LazyLock<Mutex<ProfileCache>> = LazyLock::new(Default::default);
+    if uid.is_empty() {
+        return None;
+    }
+    if let Some((profile, at)) = CACHE.lock().ok().and_then(|cache| cache.get(uid).cloned()) {
+        if at.elapsed() < Duration::from_secs(3_600) {
+            return profile;
+        }
+    }
+    let profile = match crate::cardtrader::integration::read_integration_doc(firestore, uid).await {
+        Ok(doc)
+            if crate::cardtrader::integration::safe_status_from_doc(&doc)["connected"] == true =>
+        {
+            Some(SellerCtProfile {
+                channel: resolve_seller_channel(db, &doc.data).await,
+                account_id: seller_ct_account_id(&doc.data),
+            })
+        }
+        _ => None,
+    };
+    if let Ok(mut cache) = CACHE.lock() {
+        cache.insert(uid.to_string(), (profile.clone(), Instant::now()));
+    }
+    profile
+}
+
 /// A connected seller's channel by uid, cached for an hour per process (the
 /// price check asks on every page).
 pub async fn seller_channel_cached(
@@ -639,26 +690,9 @@ pub async fn seller_channel_cached(
     db: &crate::db::DbPools,
     uid: &str,
 ) -> Option<Channel> {
-    use std::collections::HashMap;
-    use std::sync::Mutex;
-    use std::time::{Duration, Instant};
-    static CACHE: LazyLock<Mutex<HashMap<String, (Option<Channel>, Instant)>>> = LazyLock::new(Default::default);
-    if uid.is_empty() {
-        return None;
-    }
-    if let Some((channel, at)) = CACHE.lock().ok().and_then(|cache| cache.get(uid).copied()) {
-        if at.elapsed() < Duration::from_secs(3_600) {
-            return channel;
-        }
-    }
-    let channel = match crate::cardtrader::integration::read_integration_doc(firestore, uid).await {
-        Ok(doc) if crate::cardtrader::integration::safe_status_from_doc(&doc)["connected"] == true => Some(resolve_seller_channel(db, &doc.data).await),
-        _ => None,
-    };
-    if let Ok(mut cache) = CACHE.lock() {
-        cache.insert(uid.to_string(), (channel, Instant::now()));
-    }
-    channel
+    seller_ct_profile_cached(firestore, db, uid)
+        .await
+        .map(|profile| profile.channel)
 }
 
 /// The rule of this process (read once from the environment).

@@ -10,6 +10,7 @@ import {
   resolveRowStrategy,
   rowStrategyKey,
   rowStrategyZeroOnly,
+  strategyMarketRef,
 } from './strategy-price.js';
 
 const ANY = { condition: false, language: false, finish: false, firstEdition: false };
@@ -129,12 +130,15 @@ test('a rule that found no number says why, in the market’s words', () => {
   );
   assert.equal(evaluateStrategyPrice(row({ pricing: { strategyId: 'zero' } }), comp, zeroOnly).ok, true);
   assert.equal(evaluateStrategyPrice(row({ pricing: { strategyId: 'zero' } }), comp, zeroOnly).pricePkn, 20);
-  const compWithNormal = { ...comp, ctMatchZeroNormal: { '': { pkn: 15 } } };
+  const compWithNormal = { ...comp, ctMatchZeroNormal: { '': { pkn: 15 } }, ctMatchZeroAll: { '': { pkn: 15 } } };
   assert.equal(evaluateStrategyPrice(row({ pricing: { strategyId: 'zero-n' } }), compWithNormal, zeroNormal).pricePkn, 15);
   assert.equal(
     evaluateStrategyPrice(row({ pricing: { strategyId: 'zero-n' } }), comp, zeroNormal).reason,
     'no normal Zero offer for this card',
   );
+  const zeroAll = { id: 'zero-all', name: 'All Zero sellers', source: 'cardtrader', basis: 'offers', zeroOnly: true, zeroSeller: 'all', action: 'match', match: ANY };
+  assert.equal(evaluateStrategyPrice(row({ pricing: { strategyId: 'zero-all' } }), compWithNormal, zeroAll).pricePkn, 15);
+  assert.equal(strategyMarketRef(zeroAll).label, 'CardTrader Zero · all');
   // A row with no printing is nobody's card to price: it says nothing.
   assert.deepEqual(evaluateStrategyPrice(row({ cardId: '' }), null, guide), { ok: false, pricePkn: null, reason: '' });
 });
