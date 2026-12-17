@@ -1014,8 +1014,80 @@ pub async fn lookup_cards_from_catalog(
                 "number": value.get("expansion_number").cloned().unwrap_or(json!("")),
                 "imageUrl": value.get("image_url").cloned().unwrap_or(json!("")),
                 "nationality": value.get("nationality").and_then(Value::as_str).unwrap_or("").to_lowercase(),
+                "game": "pokemon",
             }),
         );
+    }
+    let missing: Vec<i64> = ids
+        .iter()
+        .copied()
+        .filter(|id| !map.contains_key(&id.to_string()))
+        .collect();
+    if !missing.is_empty() {
+        let p = [json!(missing)];
+        let mut by_game: std::collections::HashMap<String, Vec<i64>> =
+            std::collections::HashMap::new();
+        if let Ok(game_rows) = db
+            .query(
+                "pokemon",
+                "select distinct card_id, game from public.cardtrader_facet_prices where card_id = any($1::bigint[])",
+                &p,
+            )
+            .await
+        {
+            for gr in game_rows {
+                let cid = gr
+                    .get("card_id")
+                    .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok())));
+                let g = gr
+                    .get("game")
+                    .and_then(Value::as_str)
+                    .map(crate::db::normalize_game)
+                    .unwrap_or_default();
+                if let (Some(cid), true) = (cid, !g.is_empty() && g != "pokemon") {
+                    by_game.entry(g).or_default().push(cid);
+                }
+            }
+        }
+        for (sat_game, sat_ids) in by_game {
+            let sp = [json!(sat_ids)];
+            if let Ok(sat_rows) = db
+                .query(
+                    &sat_game,
+                    "select card_id::text as card_id,
+                            coalesce(nullif(name, ''), '') as name,
+                            coalesce(nullif(set_name, ''), nullif(expansion_name, ''), '') as set_name,
+                            coalesce(nullif(card_number, ''), '') as number,
+                            coalesce(nullif(cdn_image_url, ''), nullif(preview_image_url, ''), nullif(image_url, ''), '') as image_url
+                     from public.marketplace_search_candidates
+                     where card_id = any($1::bigint[])",
+                    &sp,
+                )
+                .await
+            {
+                for sr in sat_rows {
+                    let key = sr
+                        .get("card_id")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string();
+                    if key.is_empty() {
+                        continue;
+                    }
+                    map.insert(
+                        key,
+                        json!({
+                            "name": sr.get("name").cloned().unwrap_or(json!("")),
+                            "setName": sr.get("set_name").cloned().unwrap_or(json!("")),
+                            "number": sr.get("number").cloned().unwrap_or(json!("")),
+                            "imageUrl": sr.get("image_url").cloned().unwrap_or(json!("")),
+                            "nationality": "",
+                            "game": sat_game,
+                        }),
+                    );
+                }
+            }
+        }
     }
     Ok(map)
 }
@@ -1247,6 +1319,30 @@ pub async fn ingest_scan(db: &DbPools, token: &str, body: &Value) -> ApiResult<V
         .to_string();
     let mut listing_snapshot = snapshot.clone();
     listing_snapshot["language"] = json!(listing_language);
+    let scanned_game = body
+        .get("game")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(crate::db::normalize_game)
+        .or_else(|| {
+            body.get("catalog")
+                .and_then(Value::as_str)
+                .and_then(rules::game_from_catalog)
+        })
+        .or_else(|| {
+            top.as_ref()
+                .and_then(|c| c.get("cardId"))
+                .and_then(Value::as_str)
+                .and_then(|cid| meta.get(cid))
+                .and_then(|m| m.get("game"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(crate::db::normalize_game)
+        });
+    if let Some(ref g) = scanned_game {
+        listing_snapshot["game"] = json!(g);
+    }
 
     let last_row = sqlx::query(&format!(
         "select {ITEM_COLUMNS} from public.scan_items where batch_id = $1::uuid and status <> 'removed'
@@ -2052,9 +2148,17 @@ pub async fn add_manual(
             .unwrap_or(&rules::default_batch_defaults()),
         &rules::default_batch_defaults(),
     );
-    let defaults = rules::normalize_defaults(body, &base);
+    let mut defaults = rules::normalize_defaults(body, &base);
     let (seq, position) = bump_batch(&mut tx, batch_id, 1).await?;
     let extra = meta.get(&card_id).cloned().unwrap_or(json!({}));
+    if let Some(card_game) = extra
+        .get("game")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        defaults["game"] = json!(crate::db::normalize_game(card_game));
+    }
     let inserted = sqlx::query(&format!(
         "insert into public.scan_items (
            batch_id, seller_uid, recognition_state, defaults_version, defaults_snapshot, seq, position, status, reviewed,
@@ -2318,16 +2422,9 @@ pub async fn submit_batch(
     let mut inserted_ids: Vec<String> = Vec::new();
     let mut inserted_sources: Vec<String> = Vec::new();
     let mut created: Vec<Created> = Vec::new();
-    // The batch's own game, as every other listing writer normalises it: left
-    // out, the column's default would store a non-Pokémon scan as Pokémon.
-    let game = crate::db::normalize_game(
-        batch
-            .get("defaults")
-            .and_then(|defaults| defaults.get("game"))
-            .and_then(Value::as_str)
-            .unwrap_or(""),
-    );
+    let batch_defaults = batch.get("defaults");
     for row in &rows {
+        let row_game = rules::item_game(row, batch_defaults);
         let mut listing_id: Option<String> = None;
         if write_pokoin {
             let item_id = row
@@ -2381,7 +2478,7 @@ pub async fn submit_batch(
             .bind(if row.get("collector_number").and_then(Value::as_str).unwrap_or("").is_empty() { row.get("card_id").and_then(Value::as_str).unwrap_or("") } else { row.get("collector_number").and_then(Value::as_str).unwrap_or("") })
             .bind(&location)
             .bind(row.get("altered") == Some(&Value::Bool(true)))
-            .bind(&game)
+            .bind(&row_game)
             .fetch_optional(&mut *tx)
             .await?;
             let (id, status) = match inserted {

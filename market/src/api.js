@@ -708,6 +708,7 @@ export function fetchCardSales(cardId, {
   graded,
   slices,
   signal,
+  game: gameId,
 } = {}) {
   const id = String(cardId || '').trim();
   if (!/^\d+$/.test(id)) {
@@ -726,7 +727,10 @@ export function fetchCardSales(cardId, {
   const params = new URLSearchParams({ cardId: id });
   if (slices === true || slices === '1') {
     params.set('slices', '1');
-    return getJson(`/api/marketplace-card-sales?${params}`, { signal });
+    return getJson(`/api/marketplace-card-sales?${params}`, {
+      signal,
+      ...(gameId ? { game: gameId } : {}),
+    });
   }
   if (condition) {
     params.set('condition', condition);
@@ -788,13 +792,16 @@ export async function fetchLastMedianPknMap(cardIds) {
 }
 
 /** Batch cheapest listed PKN per card id (marketplace-card-cheapest-price). */
-export async function fetchCheapestPricePknMap(cardIds, { strict = false } = {}) {
+export async function fetchCheapestPricePknMap(cardIds, { strict = false, game: gameId } = {}) {
   const ids = [...new Set((cardIds || []).map((id) => String(id || '').trim()).filter((id) => /^\d+$/.test(id)))].slice(0, 50);
   if (!ids.length) {
     return {};
   }
   try {
-    const data = await getJson(`/api/marketplace-card-cheapest-price?cardIds=${ids.join(',')}`);
+    const data = await getJson(
+      `/api/marketplace-card-cheapest-price?cardIds=${ids.join(',')}`,
+      gameId ? { game: gameId } : {},
+    );
     const byId = {};
     for (const row of data?.prices || []) {
       const id = String(row?.cardId || row?.card_id || '').trim();
@@ -986,13 +993,13 @@ export function fetchCard(cardId, {
   return settled;
 }
 
-export function fetchVersionSet(cardId, { onUpdate, prefetch = false, signal, priority } = {}) {
+export function fetchVersionSet(cardId, { onUpdate, prefetch = false, signal, priority, game: gameId } = {}) {
   const id = String(cardId || '').trim();
   if (!id) {
     return Promise.reject(new Error('cardId is required.'));
   }
   return getJsonLocal(`/api/marketplace-version-set?cardId=${encodeURIComponent(id)}`, {
-    onUpdate, prefetch, signal, priority,
+    onUpdate, prefetch, signal, priority, ...(gameId ? { game: gameId } : {}),
   });
 }
 
@@ -3176,7 +3183,7 @@ export function mediaUrl(row) {
   return row?.public_url || row?.publicUrl || row?.url || '';
 }
 
-export async function fetchCardmarketRedirect(card) {
+export async function fetchCardmarketRedirect(card, { game: gameId } = {}) {
   const id = typeof card === 'object' ? publicCardId(card) : String(card || '');
   const leftover = leftoverBlueprintId(card);
   const params = new URLSearchParams({
@@ -3186,19 +3193,19 @@ export async function fetchCardmarketRedirect(card) {
   if (leftover && leftover !== id) {
     params.set('blueprintId', leftover);
   }
-  const data = await getJson(`/api/cardmarket-redirect?${params}`);
+  const data = await getJson(`/api/cardmarket-redirect?${params}`, gameId ? { game: gameId } : {});
   return data.url || data.redirect || data.href || '';
 }
 
 /** Every stored verified Cardmarket product for the card, and what the redirect opens (cardmarket-matches.js). */
-export async function fetchCardmarketMatches(card) {
+export async function fetchCardmarketMatches(card, { game: gameId } = {}) {
   const id = typeof card === 'object' ? publicCardId(card) : String(card || '');
   const leftover = leftoverBlueprintId(card);
   const params = new URLSearchParams({ id });
   if (leftover && leftover !== id) {
     params.set('blueprintId', leftover);
   }
-  return cardmarketChoices(await getJson(`/api/cardmarket-matches?${params}`));
+  return cardmarketChoices(await getJson(`/api/cardmarket-matches?${params}`, gameId ? { game: gameId } : {}));
 }
 
 /** CardTrader leftover blueprint. Never a public card_id (those 404 on cardtrader.com). */
@@ -3218,7 +3225,7 @@ export function cardtraderPublicUrl(card) {
   return leftover ? `https://www.cardtrader.com/en/cards/${leftover}` : '';
 }
 
-export async function fetchCardtraderRedirect(card) {
+export async function fetchCardtraderRedirect(card, { game: gameId } = {}) {
   const direct = cardtraderPublicUrl(card);
   if (direct) {
     return direct;
@@ -3228,7 +3235,7 @@ export async function fetchCardtraderRedirect(card) {
     id,
     format: 'json',
   });
-  const data = await getJson(`/api/cardtrader-redirect?${params}`);
+  const data = await getJson(`/api/cardtrader-redirect?${params}`, gameId ? { game: gameId } : {});
   return data.url || data.redirect || data.href || '';
 }
 
@@ -3271,10 +3278,10 @@ export function tcgplayerSearchHref(card, hostname) {
   return tcgplayerSearchUrl(card, game(hostname).id);
 }
 
-export async function fetchTcgplayerRedirect(card) {
+export async function fetchTcgplayerRedirect(card, { game: gameId } = {}) {
   const id = typeof card === 'object' ? publicCardId(card) : String(card || '');
   const params = new URLSearchParams({ id, format: 'json' });
-  const data = await getJson(`/api/tcgplayer-redirect?${params}`);
+  const data = await getJson(`/api/tcgplayer-redirect?${params}`, gameId ? { game: gameId } : {});
   return data.url || '';
 }
 

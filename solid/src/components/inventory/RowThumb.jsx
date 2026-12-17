@@ -10,9 +10,11 @@ import ScanImage from '../ScanImage.jsx';
 export function rowThumbSrc(row) {
   const advertised = row?.cardImageUrl || row?.card_image_url || '';
   if (advertised === MISSING_CARD_SRC) return advertised;
+  const gameId = row?.marketplaceGame || row?.marketplace_game || undefined;
   return homepageDerivativeUrl(ownCatalogImage(
     { id: row?.cardId || row?.card_id, name: row?.cardName || row?.name || '' },
     preferFullImage(advertised),
+    gameId,
   ));
 }
 

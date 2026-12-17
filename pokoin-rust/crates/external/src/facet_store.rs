@@ -287,6 +287,7 @@ pub fn item_from_listing(row: &Value) -> PriceItem {
         graded: flag("graded"),
         signed: flag("signed"),
         altered: flag("altered"),
+        game: Some(game),
     }
 }
 

@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js';
 import { fetchExactNameCards, imageSrc } from '@market/api.js';
 import { game, gameIdFromHost, publicGamePath } from '@market/game.js';
+import { priceGame } from '@market/inventory-price.js';
 import { cardReference, writeListingDrag } from '@market/chat-listing.js';
 import { conditionChipSrc } from '@market/listing-meta.js';
 import { flagSrc } from '@market/locale.js';
@@ -37,18 +38,26 @@ import { priceFieldBlur } from './price-run.js';
 import { loadVersionSet } from './version-sets.js';
 import { watch } from './watch.js';
 
-function thumbFor(cardId, name, imageUrl) {
+function thumbFor(cardId, name, imageUrl, rowGame) {
   if (!cardId) return { thumb: '', hero: '' };
   const card = { id: cardId, card_id: cardId, name, imageUrl };
   try {
     return {
-      thumb: imageSrc(card, 'suggest'),
+      thumb: imageSrc(card, 'suggest', rowGame),
       // Full-resolution leftover JPEG for the hover zoom (falls back to thumb).
-      hero: imageSrc(card, 'hero'),
+      hero: imageSrc(card, 'hero', rowGame),
     };
   } catch (_) {
     return { thumb: '', hero: '' };
   }
+}
+
+function handleThumbError(event, fallbackUrl) {
+  const img = event.currentTarget;
+  const fallback = String(fallbackUrl || '').trim();
+  if (!fallback || img.dataset.fallbackApplied === '1' || img.src === fallback) return;
+  img.dataset.fallbackApplied = '1';
+  img.src = fallback;
 }
 
 /** Same-artwork printing select; remaps the row to the printing its language implies. */
@@ -75,7 +84,8 @@ function ArtworkVersionSelect(props) {
         return undefined;
       }
       (async () => {
-        const data = await loadVersionSet(cardId);
+        const rowGame = priceGame(props.row, gameIdFromHost());
+        const data = await loadVersionSet(cardId, rowGame);
         if (cancelled) return;
         let rows = sortArtworkVersions(data?.printings || [], lang);
         setPrintings(rows);
@@ -159,7 +169,7 @@ function CandidateAlts(props) {
         return undefined;
       }
       Promise.all(untrack(raw).map(async (cand) => {
-        const data = await loadVersionSet(cand.cardId);
+        const data = await loadVersionSet(cand.cardId, priceGame(props.row, gameIdFromHost()));
         const rows = sortArtworkVersions(data?.printings || [], language);
         if (!rows.length) return cand;
         const preferred = preferArtworkPrinting(rows, cand.cardId, language);
@@ -239,13 +249,16 @@ function scanCardHref(row) {
   const id = String(row?.cardId || '').trim();
   if (!id) return '';
   const path = `/marketplace/en/cards/${encodeURIComponent(id)}`;
-  return publicGamePath(path, game().id) || path;
+  const rowGame = priceGame(row, game().id);
+  return publicGamePath(path, rowGame) || path;
 }
 
 export function CardThumb(props) {
   const row = () => props.row;
-  const thumbArt = createMemo(() => thumbFor(row().cardId, row().cardName, row().imageUrl));
-  const zoomSrc = () => thumbArt().hero || thumbArt().thumb;
+  const rowGame = () => priceGame(row(), gameIdFromHost());
+  const thumbArt = createMemo(() => thumbFor(row().cardId, row().cardName, row().imageUrl, rowGame()));
+  const zoomSrc = () => thumbArt().hero || thumbArt().thumb || row().imageUrl || '';
+  const thumbFallback = () => row().imageUrl || thumbArt().hero || '';
   const cardHref = () => scanCardHref(row());
   const showShot = () => !props.closed
     && (row().recognitionState === 'ambiguous' || row().recognitionState === 'unmatched');
@@ -267,12 +280,17 @@ export function CardThumb(props) {
       <Show when={showShot() && props.image && props.image !== 'none'}>
         <img class="scan-shot" src={props.image} alt="Scanned card" />
       </Show>
-      <Show when={thumbArt().thumb} fallback={<span class="art-empty" />}>
+      <Show when={thumbArt().thumb || row().imageUrl} fallback={<span class="art-empty" />}>
         <Show
           when={cardHref()}
           fallback={(
             <ThumbZoom src={zoomSrc()} full={Boolean(thumbArt().hero)} alt={row().cardName || ''}>
-              <img src={thumbArt().thumb} alt="" loading="lazy" />
+              <img
+                src={thumbArt().thumb || row().imageUrl}
+                alt=""
+                loading="lazy"
+                onError={(e) => handleThumbError(e, thumbFallback())}
+              />
             </ThumbZoom>
           )}
         >
@@ -287,7 +305,12 @@ export function CardThumb(props) {
               onClick={(event) => event.stopPropagation()}
             >
               <ThumbZoom src={zoomSrc()} full={Boolean(thumbArt().hero)} alt={row().cardName || ''}>
-                <img src={thumbArt().thumb} alt={row().cardName || ''} loading="lazy" />
+                <img
+                  src={thumbArt().thumb || row().imageUrl}
+                  alt={row().cardName || ''}
+                  loading="lazy"
+                  onError={(e) => handleThumbError(e, thumbFallback())}
+                />
               </ThumbZoom>
             </a>
           )}
@@ -314,7 +337,7 @@ export function CardIdentity(props) {
   // The same copy already listed from Card Rails / CardTrader / Cardmarket:
   // a warning only, the submit is unchanged (docs/INVENTORY_ORIGIN.md).
   const duplicateNote = createMemo(() => scanDuplicateNote(
-    scanOwnerBook(authUser()?.uid || accountProfile()?.uid || '', gameIdFromHost()),
+    scanOwnerBook(authUser()?.uid || accountProfile()?.uid || '', priceGame(row(), gameIdFromHost())),
     row(),
   ));
   const cardTitle = () => row().cardName || (row().cardId ? `#${row().cardId}` : 'Not identified');

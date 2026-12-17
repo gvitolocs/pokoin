@@ -151,7 +151,7 @@ export function createInventoryBookStore({
   function remember(id, book) {
     books.delete(id);
     books.set(id, book);
-    while (books.size > 4) books.delete(books.keys().next().value);
+    while (books.size > 8) books.delete(books.keys().next().value);
     return book;
   }
 

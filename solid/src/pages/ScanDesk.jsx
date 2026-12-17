@@ -13,7 +13,7 @@ import {
   savePricingStrategies,
   imageSrc,
 } from '@market/api.js';
-import { priceCheckItem, priceCheckKey } from '@market/inventory-price.js';
+import { priceCheckItem, priceCheckKey, priceGame } from '@market/inventory-price.js';
 import {
   listingBox,
   occupancyForScanBoxes,
@@ -256,6 +256,7 @@ function ScanDeskDesk(props) {
   // held for the whole mount: an in-flight read answers for its printing, so a
   // new scan never re-queries what a slow request already covers.
   const slicesCache = new Map();
+  const marketCompCache = new Map();
   const cheapestCache = new Map();
   const cheapestInFlight = new Map();
   // rowId → the shape whose price field the seller typed in (see rowNeedsPrice).
@@ -1976,54 +1977,109 @@ function ScanDeskDesk(props) {
   // ---------------------------------------------------------------- prices + images
 
   /**
+   * Live latest-day CardTrader active-market comps for a batch of Scan desk
+   * rows of one TCG, cached per (game, facet-key) for the mount so repeated
+   * scans of the same printing shape reuse one API round trip.
+   */
+  async function loadMarketPrices(groupRows, rowGame) {
+    const g = priceGame({ game: rowGame }, untrack(defaults).game || gameIdFromHost());
+    const prices = {};
+    const missing = [];
+    const seen = new Set();
+    for (const row of groupRows) {
+      const itemKey = priceCheckKey(row);
+      const cacheKey = `${g}:${itemKey}`;
+      if (marketCompCache.has(cacheKey)) {
+        const cached = marketCompCache.get(cacheKey);
+        if (cached) prices[itemKey] = cached;
+        continue;
+      }
+      if (seen.has(itemKey)) continue;
+      seen.add(itemKey);
+      missing.push({ itemKey, cacheKey, item: priceCheckItem(row) });
+    }
+    if (missing.length) {
+      try {
+        const bearer = await token();
+        for (let at = 0; at < missing.length; at += PRICE_CHECK_LIMIT) {
+          const chunk = missing.slice(at, at + PRICE_CHECK_LIMIT);
+          const answer = await fetchPriceCheck(chunk.map((entry) => entry.item), bearer, {
+            game: g,
+            zeroOnly: true,
+          });
+          if (!answer?.prices || typeof answer.prices !== 'object') {
+            return { ok: false, prices: null };
+          }
+          for (const entry of chunk) {
+            const comp = answer.prices[entry.itemKey] || answer.prices[String(entry.item.cardId)] || null;
+            marketCompCache.set(entry.cacheKey, comp);
+            if (comp) prices[entry.itemKey] = comp;
+          }
+        }
+      } catch (_) {
+        return { ok: false, prices: null };
+      }
+    }
+    return { ok: true, prices };
+  }
+
+  /**
    * Sold comps for one printing, once for the mount: the promise itself is
    * cached so every row of that printing shares the request, and a read that
    * failed is dropped instead of being kept as "no comps".
    */
-  function loadPriceSlices(cardId) {
+  function loadPriceSlices(cardId, row) {
     const id = String(cardId);
-    const cached = slicesCache.get(id);
+    const g = priceGame(row, untrack(defaults).game || gameIdFromHost());
+    const key = `${g}:${id}`;
+    const cached = slicesCache.get(key);
     if (cached) return cached;
-    const pendingSlices = fetchCardSales(id, { slices: true })
+    const pendingSlices = fetchCardSales(id, { slices: true, game: g })
       .then((data) => ({ ok: true, slices: Array.isArray(data?.slices) ? data.slices : [] }))
       .catch(() => {
-        if (slicesCache.get(id) === pendingSlices) slicesCache.delete(id);
+        if (slicesCache.get(key) === pendingSlices) slicesCache.delete(key);
         return { ok: false, slices: [] };
       });
-    slicesCache.set(id, pendingSlices);
+    slicesCache.set(key, pendingSlices);
     return pendingSlices;
   }
 
   /**
    * The cheapest listed price of each printing that has no sold comps, asked
-   * once per printing for the mount: a printing another request is still working
+   * once per (game, printing) for the mount: a printing another request is still working
    * on is waited for, not queried again. A failed query leaves its printings out
    * of the answer uncached — the run then prices those rows from the documented
    * fallback, so one dead printing neither strands the others nor is remembered
    * as "nobody lists it".
    */
-  async function loadCheapestPrices(cardIds) {
+  async function loadCheapestPrices(cardIds, rowGame) {
+    const g = priceGame({ game: rowGame }, untrack(defaults).game || gameIdFromHost());
     const want = [...new Set(cardIds.map(String))];
-    const missing = want.filter((id) => !cheapestCache.has(id));
-    const fresh = missing.filter((id) => !cheapestInFlight.has(id));
+    const cacheKey = (id) => `${g}:${id}`;
+    const missing = want.filter((id) => !cheapestCache.has(cacheKey(id)));
+    const fresh = missing.filter((id) => !cheapestInFlight.has(cacheKey(id)));
     if (fresh.length) {
-      const request = fetchCheapestPricePknMap(fresh, { strict: true })
+      const request = fetchCheapestPricePknMap(fresh, { strict: true, game: g })
         .then((prices) => {
           for (const id of fresh) {
             const value = Number(prices?.[id]);
-            cheapestCache.set(id, value > 0 ? value : null);
-            cheapestInFlight.delete(id);
+            const k = cacheKey(id);
+            cheapestCache.set(k, value > 0 ? value : null);
+            cheapestInFlight.delete(k);
           }
         })
         .catch(() => {
-          for (const id of fresh) if (cheapestInFlight.get(id) === request) cheapestInFlight.delete(id);
+          for (const id of fresh) {
+            const k = cacheKey(id);
+            if (cheapestInFlight.get(k) === request) cheapestInFlight.delete(k);
+          }
         });
-      for (const id of fresh) cheapestInFlight.set(id, request);
+      for (const id of fresh) cheapestInFlight.set(cacheKey(id), request);
     }
-    await Promise.all(missing.map((id) => cheapestInFlight.get(id)).filter(Boolean));
+    await Promise.all(missing.map((id) => cheapestInFlight.get(cacheKey(id))).filter(Boolean));
     const byId = {};
     for (const id of want) {
-      const value = cheapestCache.get(id);
+      const value = cheapestCache.get(cacheKey(id));
       if (value != null) byId[id] = value;
     }
     return byId;
@@ -2059,6 +2115,9 @@ function ScanDeskDesk(props) {
     void startPriceRun(want, {
       books,
       liveRow: (id) => untrack(displayRows)[id],
+      gameOf: (row) => priceGame(row, picked.game || gameIdFromHost()),
+      compKeyOf: priceCheckKey,
+      loadMarket: loadMarketPrices,
       loadSlices: loadPriceSlices,
       loadCheapest: loadCheapestPrices,
       save: (row, patch) => patchRows([row.id], patch, { record: false }),
@@ -2216,7 +2275,7 @@ function ScanDeskDesk(props) {
     const defaultGame = String(picked.game || gameIdFromHost() || 'pokemon');
     for (const one of todo) {
       const zeroOnly = strategyZeroOnly(one.strategy);
-      const rowGame = String(one.row.game || defaultGame);
+      const rowGame = priceGame(one.row, defaultGame);
       const groupKey = `${zeroOnly ? '1' : '0'}:${rowGame}`;
       const existing = groups.get(groupKey);
       if (existing) existing.items.push(one);
@@ -2358,7 +2417,7 @@ function ScanDeskDesk(props) {
     if (!accountSilver()) return;
     const ref = marketRefForRow(row, defaults(), pricingData());
     if (!ref) return;
-    void openCardMarketSource(row, ref.source, defaults().game || gameIdFromHost()).then((found) => {
+    void openCardMarketSource(row, ref.source, priceGame(row, defaults().game || gameIdFromHost())).then((found) => {
       if (!found) pushToast({ id: `market-${row.id}`, text: `No ${ref.market} page for this card.` });
     });
   }
@@ -2370,7 +2429,7 @@ function ScanDeskDesk(props) {
       return;
     }
     const label = source === 'cardtrader' ? 'CardTrader' : source === 'tcgplayer' ? 'TCGplayer' : 'Cardmarket';
-    void openCardMarketSource(row, source, defaults().game || gameIdFromHost()).then((found) => {
+    void openCardMarketSource(row, source, priceGame(row, defaults().game || gameIdFromHost())).then((found) => {
       if (!found) pushToast({ id: `market-${row.id}-${source}`, text: `No ${label} page for this card.` });
     });
   }
@@ -2515,6 +2574,7 @@ function ScanDeskDesk(props) {
     priceFailures = new Map();
     priceRetryAt = new Map();
     lastSuggested = new Map();
+    marketCompCache.clear();
     strategyWritten = new Map();
     strategyAsked = new Map();
     clearTimeout(strategyRetryTimer);

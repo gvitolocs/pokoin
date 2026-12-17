@@ -4,26 +4,29 @@ import { sortArtworkVersions } from '@market/scan-artwork-versions.js';
 /** CLIP version-set cache keyed by any member card id. */
 export const versionSetCache = new Map();
 
-export function loadVersionSet(cardId) {
+export function loadVersionSet(cardId, gameId = '') {
   const id = String(cardId || '').trim();
   if (!id) return Promise.resolve(null);
-  if (versionSetCache.has(id)) return Promise.resolve(versionSetCache.get(id));
-  const pending = fetchVersionSet(id)
+  const g = String(gameId || '').trim();
+  const key = g ? `${g}:${id}` : id;
+  if (versionSetCache.has(key)) return Promise.resolve(versionSetCache.get(key));
+  if (g && versionSetCache.has(id)) return Promise.resolve(versionSetCache.get(id));
+  const pending = fetchVersionSet(id, g ? { game: g } : {})
     .then((data) => {
       const printings = sortArtworkVersions(data?.printings || []);
       const payload = { printings, version: data?.version || '' };
-      versionSetCache.set(id, payload);
+      versionSetCache.set(key, payload);
       for (const row of printings) {
         const memberId = String(row.id || row.card_id || '');
-        if (memberId) versionSetCache.set(memberId, payload);
+        if (memberId) versionSetCache.set(g ? `${g}:${memberId}` : memberId, payload);
       }
       return payload;
     })
     .catch(() => {
-      versionSetCache.delete(id);
+      versionSetCache.delete(key);
       return null;
     });
-  versionSetCache.set(id, pending);
+  versionSetCache.set(key, pending);
   return pending;
 }
 
