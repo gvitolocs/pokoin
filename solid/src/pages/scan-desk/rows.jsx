@@ -836,15 +836,16 @@ export function QueueRow(props) {
             onPriceEdited={props.onPriceEdited}
             onPriceEmptied={props.onPriceEmptied}
           />
-          <span class="c-price-tools">
-            <PricingChip
-              chip={props.pricingChip}
-              reason={props.priceReason}
-              closed={props.closed}
-              onClick={props.onPricingChip}
-            />
-            <MarketLink marketRef={props.marketRef} closed={props.closed} onOpen={props.onOpenMarket} />
-          </span>
+          <Show when={props.pricingChip}>
+            <span class="c-price-tools">
+              <PricingChip
+                chip={props.pricingChip}
+                reason={props.priceReason}
+                closed={props.closed}
+                onClick={props.onPricingChip}
+              />
+            </span>
+          </Show>
           <Show when={props.priceReason}>
             <small class="c-price-reason" title={props.priceReason}>{props.priceReason}</small>
           </Show>
