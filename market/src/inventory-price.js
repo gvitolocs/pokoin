@@ -180,9 +180,26 @@ export function inventoryMarketValue(prices, row, source) {
       title: `Cheapest scanned Cardmarket offer with this card's condition, language, finish and 1st edition, as listed.${seen}${asOf}`,
     };
   }
-  if (source === 'cardtrader' || source === 'cardtraderzeropro' || source === 'cardtraderzeronormal') {
-    const zeroTier = source === 'cardtraderzeropro' ? 'pro' : source === 'cardtraderzeronormal' ? 'normal' : '';
-    const mapKey = zeroTier === 'normal' ? 'ctMatchZeroNormal' : zeroTier === 'pro' ? 'ctMatchZero' : 'ctMatch';
+  if (
+    source === 'cardtrader'
+    || source === 'cardtraderzeroall'
+    || source === 'cardtraderzeropro'
+    || source === 'cardtraderzeronormal'
+  ) {
+    const zeroTier = source === 'cardtraderzeroall'
+      ? 'all'
+      : source === 'cardtraderzeropro'
+        ? 'pro'
+        : source === 'cardtraderzeronormal'
+          ? 'normal'
+          : '';
+    const mapKey = zeroTier === 'all'
+      ? 'ctMatchZeroAll'
+      : zeroTier === 'normal'
+        ? 'ctMatchZeroNormal'
+        : zeroTier === 'pro'
+          ? 'ctMatchZero'
+          : 'ctMatch';
     const facetKey = /[GSA]/.test(finishFlags(row)) ? '' : 'CLFE';
     const matchedEntry = entry[mapKey]?.[facetKey];
     const value = zeroTier ? positive(matchedEntry?.pkn) : positive(entry.ctMatchedPkn);
@@ -198,11 +215,13 @@ export function inventoryMarketValue(prices, row, source) {
         ? ` Net of CardTrader's ${Number(entry.ctFee.pct)}% seller fee + ${Number(entry.ctFee.vatPct) || 0}% VAT${ask != null ? ` (ask ${formatPknNumber(ask, { maximumFractionDigits: 0 })} PKN)` : ''}.`
         : '');
     const offers = positive(matchedEntry?.offers);
-    const offersLabel = zeroTier === 'normal'
-      ? 'normal'
-      : entry.ctBasis === 'zero'
-        ? 'Zero'
-        : 'pro';
+    const offersLabel = zeroTier === 'all'
+      ? 'Zero'
+      : zeroTier === 'normal'
+        ? 'normal'
+        : entry.ctBasis === 'zero'
+          ? 'Zero'
+          : 'pro';
     const cmTrendPkn = positive(entry.sources?.cardmarket?.trend?.[/[RH]/.test(finishFlags(row)) ? 'F' : '']?.pkn);
     const cmpBase = ask ?? value;
     const cmRatio = cmTrendPkn != null && cmpBase >= 50 ? (cmpBase / cmTrendPkn) : null;
@@ -215,13 +234,15 @@ export function inventoryMarketValue(prices, row, source) {
     const outlierNote = outlier
       ? ` Warning: ${outlier.ratio}× above Cardmarket guide trend (${formatPknNumber(cmTrendPkn, { maximumFractionDigits: 0 })} PKN) — thin-book CardTrader slice.`
       : '';
-    const baseTitle = zeroTier === 'normal'
-      ? 'Cheapest normal (private) CardTrader Zero seller with the same condition, language and finish (latest daily dump).'
-      : zeroTier === 'pro'
-        ? 'Cheapest professional CardTrader Zero seller with the same condition, language and finish (latest daily dump).'
-        : entry.ctBasis === 'zero'
-          ? 'Cheapest CardTrader Zero seller with the same language and finish, in this condition or better (nightly price file).'
-          : 'Cheapest professional CardTrader seller with the same condition, language and finish (latest daily dump).';
+    const baseTitle = zeroTier === 'all'
+      ? 'Cheapest CardTrader Zero seller (pro or normal) with the same language and finish, in this condition or better (latest daily dump).'
+      : zeroTier === 'normal'
+        ? 'Cheapest normal (private) CardTrader Zero seller with the same language and finish, in this condition or better (latest daily dump).'
+        : zeroTier === 'pro'
+          ? 'Cheapest professional CardTrader Zero seller with the same language and finish, in this condition or better (latest daily dump).'
+          : entry.ctBasis === 'zero'
+            ? 'Cheapest CardTrader Zero seller with the same language and finish, in this condition or better (nightly price file).'
+            : 'Cheapest professional CardTrader seller with the same condition, language and finish (latest daily dump).';
     return {
       currency: 'PKN', value,
       // The CardTrader ask, shown under the net so the two are never confused.

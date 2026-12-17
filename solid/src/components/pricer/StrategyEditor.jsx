@@ -413,12 +413,22 @@ export default function StrategyEditor(props) {
                 />
                 <span><strong>All pro sellers</strong><small>Direct + Zero pro offers</small></span>
               </label>
-              <label class={['pricer-basis', { on: editor.draft().zeroOnly === true && editor.draft().zeroSeller !== 'normal' }]}>
+              <label class={['pricer-basis', { on: editor.draft().zeroOnly === true && editor.draft().zeroSeller === 'all' }]}>
+                <input
+                  type="radio"
+                  name="pricer-ct-seller"
+                  value="zero-all"
+                  checked={editor.draft().zeroOnly === true && editor.draft().zeroSeller === 'all'}
+                  onChange={() => editor.edit({ zeroOnly: true, zeroSeller: 'all' })}
+                />
+                <span><strong>Zero · all</strong><small>Cheapest Zero offer (pro + normal, all TCGs)</small></span>
+              </label>
+              <label class={['pricer-basis', { on: editor.draft().zeroOnly === true && editor.draft().zeroSeller !== 'normal' && editor.draft().zeroSeller !== 'all' }]}>
                 <input
                   type="radio"
                   name="pricer-ct-seller"
                   value="zero-pro"
-                  checked={editor.draft().zeroOnly === true && editor.draft().zeroSeller !== 'normal'}
+                  checked={editor.draft().zeroOnly === true && editor.draft().zeroSeller !== 'normal' && editor.draft().zeroSeller !== 'all'}
                   onChange={() => editor.edit({ zeroOnly: true, zeroSeller: 'pro' })}
                 />
                 <span><strong>Zero · pro</strong><small>Professional CardTrader Zero sellers</small></span>
@@ -436,9 +446,11 @@ export default function StrategyEditor(props) {
             </div>
             <p class="pricer-hint">
               {editor.draft().zeroOnly === true
-                ? (editor.draft().zeroSeller === 'normal'
-                  ? 'Prices only from normal (non-pro) sellers who ship through CardTrader Zero. No normal Zero offer means no price.'
-                  : 'Prices only from professional sellers who ship through CardTrader Zero. No pro Zero offer means no price.')
+                ? (editor.draft().zeroSeller === 'all'
+                  ? 'Prices from the cheapest CardTrader Zero seller (pro or normal, this condition or better) from the daily dump across all TCGs, excluding your own listings.'
+                  : editor.draft().zeroSeller === 'normal'
+                    ? 'Prices only from normal (non-pro) sellers who ship through CardTrader Zero (this condition or better). No normal Zero offer means no price.'
+                    : 'Prices only from professional sellers who ship through CardTrader Zero (this condition or better). No pro Zero offer means no price.')
                 : 'Uses the cheapest professional CardTrader seller, direct or Zero.'}
             </p>
           </div>

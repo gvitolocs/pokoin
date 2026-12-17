@@ -60,15 +60,29 @@ pub async fn seller_strategies(uid: &str) -> Result<Vec<Value>, ApiError> {
     Ok(strategies)
 }
 
-/// What the seller nets on CardTrader, when connected: comps are netted at
-/// that rate, as the board's price check does.
-async fn seller_channel(state: &DomainState, uid: &str) -> Option<pokoin_external::ct_fees::Channel> {
-    let fs = FirestoreRest::from_env()?;
-    let doc = pokoin_external::cardtrader::integration::read_integration_doc(&fs, uid).await.ok()?;
+/// What the seller nets on CardTrader and their CardTrader account id, when
+/// connected: comps are netted at that rate and exclude the seller's own
+/// CardTrader offers so an undercut strategy never undercuts itself.
+async fn seller_ct_profile(
+    state: &DomainState,
+    uid: &str,
+) -> (Option<pokoin_external::ct_fees::Channel>, Vec<String>) {
+    let Some(fs) = FirestoreRest::from_env() else {
+        return (None, Vec::new());
+    };
+    let Ok(doc) = pokoin_external::cardtrader::integration::read_integration_doc(&fs, uid).await
+    else {
+        return (None, Vec::new());
+    };
     if !doc.exists {
-        return None;
+        return (None, Vec::new());
     }
-    Some(pokoin_external::ct_fees::resolve_seller_channel_pool(state.read_db(), &doc.data).await)
+    let channel =
+        pokoin_external::ct_fees::resolve_seller_channel_pool(state.read_db(), &doc.data).await;
+    let exclude = pokoin_external::ct_fees::seller_ct_account_id(&doc.data)
+        .into_iter()
+        .collect();
+    (Some(channel), exclude)
 }
 
 /// Pokoin's own sold feed (the last 90 days of `marketplace_sales`), through
@@ -116,7 +130,7 @@ pub async fn comps_for(
     zero_only: bool,
 ) -> Result<HashMap<String, Value>, Box<ApiError>> {
     let pools = external_pools(state);
-    let channel = seller_channel(state, uid).await;
+    let (channel, exclude_ct_sellers) = seller_ct_profile(state, uid).await;
     let sales = pokoin_sales(state).await;
     let mut by_game: HashMap<String, Vec<(&Value, price_check::PriceItem)>> = HashMap::new();
     for row in rows {
@@ -137,7 +151,10 @@ pub async fn comps_for(
                 &items,
                 uid,
                 sales.as_slice(),
-                price_check::ReadOpts { zero_only },
+                price_check::ReadOpts {
+                    zero_only,
+                    exclude_ct_sellers: exclude_ct_sellers.clone(),
+                },
             )
             .await
             .map_err(|error| from_external(*error))?;

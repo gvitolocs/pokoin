@@ -32,11 +32,20 @@ export const NO_GROUP = '__none';
  */
 export const SAMPLE_COMP = (() => {
   const ctMatch = {};
+  const ctMatchZero = {};
+  const ctMatchZeroNormal = {};
+  const ctMatchZeroAll = {};
   for (let bits = 0; bits < 16; bits += 1) {
     const match = Object.fromEntries(PRICER_MATCHES.map(({ id }, index) => [id, Boolean(bits & (1 << index))]));
     const on = Object.values(match).filter(Boolean).length;
+    const key = matchKey(match);
     const ask = 28 - (4 - on) * 1.5;
-    ctMatch[matchKey(match)] = { grossPkn: ask, pkn: Math.round(ask * 0.913 * 100) / 100 };
+    ctMatch[key] = { grossPkn: ask, pkn: Math.round(ask * 0.913 * 100) / 100 };
+    const zeroProAsk = Math.round((ask + 2) * 100) / 100;
+    const zeroNormalAsk = Math.round((ask + 1) * 100) / 100;
+    ctMatchZero[key] = { grossPkn: zeroProAsk, pkn: Math.round(zeroProAsk * 0.9146 * 100) / 100 };
+    ctMatchZeroNormal[key] = { grossPkn: zeroNormalAsk, pkn: Math.round(zeroNormalAsk * 0.9146 * 100) / 100 };
+    ctMatchZeroAll[key] = { grossPkn: zeroNormalAsk, pkn: Math.round(zeroNormalAsk * 0.9146 * 100) / 100 };
   }
   const pknEntry = (pkn) => ({ grossPkn: pkn, pkn });
   const eurPkn = (eur) => Math.round(eur * 200 * 100) / 100;
@@ -85,6 +94,9 @@ export const SAMPLE_COMP = (() => {
   }
   return {
     ctMatch,
+    ctMatchZero,
+    ctMatchZeroNormal,
+    ctMatchZeroAll,
     soldMedianPkn: 24.5,
     soldMedianGrossPkn: 26.1,
     pokoinCheapestPkn: 27,
@@ -220,7 +232,11 @@ export function askFor(comp, input) {
   if (strategy.source !== 'cardtrader' || strategy.basis !== 'offers') return null;
   const key = matchKey(strategy.match);
   if (strategy.zeroOnly) {
-    const map = strategy.zeroSeller === 'normal' ? comp?.ctMatchZeroNormal : comp?.ctMatchZero;
+    const map = strategy.zeroSeller === 'all'
+      ? comp?.ctMatchZeroAll
+      : strategy.zeroSeller === 'normal'
+        ? comp?.ctMatchZeroNormal
+        : comp?.ctMatchZero;
     return positive(map?.[key]?.grossPkn);
   }
   if (comp?.ctMatch && typeof comp.ctMatch === 'object') return positive(comp.ctMatch[key]?.grossPkn);

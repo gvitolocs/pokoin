@@ -265,11 +265,18 @@ test('CardTrader Zero pro and Zero normal stay strictly separate', () => {
       ctMatchedPkn: 400,
       ctMatchedGrossPkn: 436,
       ctMatch: { CLFE: { pkn: 400, grossPkn: 436, offers: 3 } },
+      ctMatchZeroAll: { CLFE: { pkn: 346, grossPkn: 378, offers: 5 } },
       ctMatchZero: { CLFE: { pkn: 399, grossPkn: 436, offers: 2 } },
       ctMatchZeroNormal: { CLFE: { pkn: 346, grossPkn: 378, offers: 3 } },
       sources: { cardmarket: { trend: { '': { pkn: 256, eur: 1.28 } } } },
     },
   };
+  const allZero = inventoryMarketValue(book, zeraora, 'cardtraderzeroall');
+  assert.equal(allZero.value, 346);
+  assert.equal(allZero.askPkn, 378);
+  assert.equal(allZero.offers, 5);
+  assert.equal(allZero.offersLabel, 'Zero');
+
   const proZero = inventoryMarketValue(book, zeraora, 'cardtraderzeropro');
   assert.equal(proZero.value, 399);
   assert.equal(proZero.askPkn, 436);
