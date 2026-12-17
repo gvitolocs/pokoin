@@ -4944,10 +4944,11 @@ html.desk-tinted.desk-rainbow:root:root .card-page.flutter-page .card-desk .sell
   .desk-band .deal-facet-row[aria-label="Finish"] .deal-chip { min-height: calc(18px + 0.8rem + 4px); }
 }
 
-/* Opened from the strip, the form is a full-width desk row: its five stacked
-   lines become two. Price, currency and quantity share a line with the facet
-   pickers and extras; location and comment share the next with the marketplace
-   switch and the List button. Notes and the graded fields keep full lines. */
+/* Opened from the strip, the form is a full-width desk row: price/currency/qty
+   share a line with the facet pickers and extras; location, seller comment,
+   owned-since date and the collection-only toggle span the next full line; the
+   marketplace switch and List/Add button sit cleanly below. Notes and graded
+   fields keep full lines. */
 @media (min-width: 1001px) {
   .desk-form:has(> .sell-form:not(.is-collapsed)) .sell-form {
     display: grid;
@@ -4955,9 +4956,10 @@ html.desk-tinted.desk-rainbow:root:root .card-page.flutter-page .card-desk .sell
     grid-template-areas:
       "head head"
       "price options"
-      "place targets";
+      "place place"
+      "targets targets";
     align-items: end;
-    gap: 0.55rem 1rem;
+    gap: 0.65rem 1rem;
   }
   .desk-form:has(> .sell-form:not(.is-collapsed)) .sell-form > * {
     grid-column: 1 / -1;
@@ -4970,15 +4972,24 @@ html.desk-tinted.desk-rainbow:root:root .card-page.flutter-page .card-desk .sell
   .desk-form:has(> .sell-form:not(.is-collapsed)) .sell-form > .sell-options-row { grid-area: options; }
   .desk-form:has(> .sell-form:not(.is-collapsed)) .sell-form > .sell-location-row {
     grid-area: place;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 0.65rem;
   }
   .desk-form:has(> .sell-form:not(.is-collapsed)) .sell-location-row > .location-pick {
-    flex: 0 1 11rem;
-    min-width: 7rem;
+    flex: 0 1 13rem;
+    min-width: 9rem;
   }
   .desk-form:has(> .sell-form:not(.is-collapsed)) .sell-location-row > .comment {
-    flex: 1 1 0;
-    min-width: 0;
+    flex: 1 1 13rem;
+    min-width: 9rem;
+  }
+  .desk-form:has(> .sell-form:not(.is-collapsed)) .sell-location-row > .acquired-pick {
+    flex: 0 0 auto;
+    width: 11rem;
+  }
+  .desk-form:has(> .sell-form:not(.is-collapsed)) .sell-location-row > .collection-only-toggle {
+    flex: 0 0 auto;
   }
   .desk-form:has(> .sell-form:not(.is-collapsed)) .sell-form > .sell-targets-row { grid-area: targets; }
   .desk-form:has(> .sell-form:not(.is-collapsed)) .sell-form > .sell-pkn-eq { order: 9; }
@@ -6218,6 +6229,72 @@ html:root:root .card-page.flutter-page .card-desk .desk-cell {
 
 .desk-form .sell-field.comment.comment-inline {
   min-height: 0;
+}
+
+.sell-field.acquired-pick {
+  flex: 0 1 11rem;
+  width: 11rem;
+  min-width: 9.5rem;
+}
+
+.sell-field.acquired-pick input[type='date'] {
+  box-sizing: border-box;
+  min-height: 2.6rem;
+  padding: 0.55rem 0.7rem;
+  color-scheme: dark;
+}
+
+.sell-field.collection-only-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  box-sizing: border-box;
+  min-height: 2.6rem;
+  padding: 0.45rem 0.85rem;
+  border: 1px solid var(--g5);
+  border-radius: 10px;
+  background-color: var(--g2);
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease;
+}
+
+.sell-field.collection-only-toggle:hover {
+  border-color: rgb(255 211 61 / 0.55);
+}
+
+.sell-field.collection-only-toggle:has(input:checked) {
+  border-color: rgb(255 211 61 / 0.85);
+  background-color: rgb(255 211 61 / 0.14);
+  color: #ffe680;
+}
+
+.sell-field.collection-only-toggle input[type='checkbox'] {
+  width: 1rem;
+  height: 1rem;
+  min-width: 1rem;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  accent-color: var(--yellow);
+  cursor: pointer;
+  flex: none;
+}
+
+.sell-field.is-muted {
+  opacity: 0.52;
+}
+
+.sell-field input:disabled,
+.sell-field select:disabled {
+  cursor: not-allowed;
 }
 
 .sell-slot {

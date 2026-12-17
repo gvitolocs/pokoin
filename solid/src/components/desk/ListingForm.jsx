@@ -455,13 +455,15 @@ export default function ListingForm(props) {
    * a baseline taken from the values before them calls a row that only opened
    * an edited one.
    */
-  function applyFields(next, withPhotos = null) {
+  function applyFields(next, withPhotos = null, extra = {}) {
     // Rows and offers carry PKN; the form lists in the seller's pick or local currency.
     const listIn = untrack(currencyManual ? currency : sellerCurrency);
     const shown = listIn === next.currency || !next.price
       ? next.price
       : priceInputFromPkn(listingPriceToPkn(next.price, next.currency), listIn);
     const pics = withPhotos === null ? untrack(photos) : withPhotos;
+    const nextAcquired = extra.acquiredAt !== undefined ? extra.acquiredAt : untrack(acquiredAt);
+    const nextCollectionOnly = extra.collectionOnly !== undefined ? Boolean(extra.collectionOnly) : untrack(collectionOnly);
     setPrice(shown);
     setCurrency(listIn);
     setQty(next.qty);
@@ -474,6 +476,8 @@ export default function ListingForm(props) {
     setGrade(next.grade);
     setCert(next.cert);
     setPhotos(pics);
+    setAcquiredAt(nextAcquired);
+    setCollectionOnly(nextCollectionOnly);
     setError('');
     setDone('');
     return listingFormState({
@@ -489,6 +493,8 @@ export default function ListingForm(props) {
       chips: next.chips,
       photos: pics,
       pricing: false,
+      acquiredAt: nextAcquired,
+      collectionOnly: nextCollectionOnly,
     });
   }
 
@@ -517,16 +523,17 @@ export default function ListingForm(props) {
     // the raw fields hold PKN while the field shows the seller's unit, and a
     // signal written in this pass cannot be read back in it — so applyFields
     // hands back what it just wrote.
-    setBaselineForm(applyFields(
-      editing?.id ? listingFormFromOffer(editing, row) : blankListingForm(row),
-      fresh.photos,
-    ));
     const rawCreated = String(editing?.createdAt || editing?.created_at || '');
-    setAcquiredAt(editing?.id && /^\d{4}-\d{2}-\d{2}/.test(rawCreated) ? rawCreated.slice(0, 10) : '');
-    setCollectionOnly(Boolean(
+    const initialAcquired = editing?.id && /^\d{4}-\d{2}-\d{2}/.test(rawCreated) ? rawCreated.slice(0, 10) : '';
+    const initialCollectionOnly = Boolean(
       editing?.id
       && String(editing?.status || '').toLowerCase() === 'paused'
       && !(Number(editing?.pricePkn ?? editing?.price_pkn) > 0),
+    );
+    setBaselineForm(applyFields(
+      editing?.id ? listingFormFromOffer(editing, row) : blankListingForm(row),
+      fresh.photos,
+      { acquiredAt: initialAcquired, collectionOnly: initialCollectionOnly },
     ));
     priceManual = Boolean(editing?.id);
     if (editing?.id) formEl?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -635,6 +642,8 @@ export default function ListingForm(props) {
     chips: chips(),
     photos: photos(),
     pricing: pricingPick(),
+    acquiredAt: acquiredAt(),
+    collectionOnly: collectionOnly(),
     ...over,
   });
 
@@ -1036,12 +1045,13 @@ export default function ListingForm(props) {
   // ── Pieces both layouts show, so no field is marked up twice ──────────────
   function priceField() {
     return (
-      <label class="sell-field grow price">
+      <label class={['sell-field', 'grow', 'price', { 'is-muted': collectionOnly() }]}>
         Price
         <input
           inputmode="decimal"
-          value={price()}
-          placeholder={hint()}
+          value={collectionOnly() ? '' : price()}
+          placeholder={collectionOnly() ? 'Not for sale' : hint()}
+          disabled={collectionOnly()}
           readOnly={drawer() && followsPricing()}
           // A rule owns the number until the seller starts typing their own.
           onKeyDown={(event) => {
@@ -1304,7 +1314,7 @@ export default function ListingForm(props) {
     return (
       <>
         <div class="sell-drawer-fields" hidden={strategyStep()}>
-          <div class="sell-drawer-block sell-pricing">
+          <div class={['sell-drawer-block', 'sell-pricing', { 'is-muted': collectionOnly() }]}>
             <span class="sell-drawer-label">Pricing</span>
             {pricingMenu()}
             <div class="sell-price-line">
@@ -1551,10 +1561,11 @@ export default function ListingForm(props) {
       </div>
       <div class="sell-row">
         {priceField()}
-        <label class="sell-field currency">
+        <label class={['sell-field', 'currency', { 'is-muted': collectionOnly() }]}>
           Currency
           <select
             value={currency()}
+            disabled={collectionOnly()}
             onChange={(event) => {
               currencyManual = true;
               setCurrency(event.currentTarget.value);
@@ -1601,10 +1612,10 @@ export default function ListingForm(props) {
           <InventoryTargets
             mode="list"
             counts={{ cards: Number.parseInt(qty(), 10) || 1 }}
-            intent="list"
+            intent={collectionOnly() ? 'collection' : 'list'}
             disabled={!ready() || (!signedIn() && ready()) || Boolean(boxAsk())}
             busy={saving()}
-            busyLabel="Listing…"
+            busyLabel={collectionOnly() ? 'Adding…' : 'Listing…'}
             onSubmit={(targets) => {
               if (!signedIn()) {
                 navigate(authFrom(props.fromPath));

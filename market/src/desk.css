@@ -5895,6 +5895,26 @@ html.is-pointer-dragging .inv-tile:hover {
   text-transform: uppercase;
 }
 
+.sell-form.is-drawer .sell-acquired {
+  display: grid;
+  gap: 10px;
+}
+
+.sell-form.is-drawer .sell-acquired .acquired-pick {
+  width: 100%;
+  min-width: 0;
+}
+
+.sell-form.is-drawer .sell-acquired .collection-only-toggle {
+  width: 100%;
+  justify-content: flex-start;
+  white-space: normal;
+}
+
+.sell-form.is-drawer .sell-pricing.is-muted {
+  opacity: 0.52;
+}
+
 .sell-chip-row {
   display: flex;
   flex-wrap: wrap;

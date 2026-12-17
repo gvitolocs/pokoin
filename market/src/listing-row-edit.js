@@ -54,6 +54,7 @@ export function offerFromInventoryRow(row) {
     shippingAvailable: field(row, 'shippingAvailable', 'shipping_available') !== false,
     sellerComment: text(field(row, 'sellerComment', 'seller_comment')),
     location: text(field(row, 'location')),
+    createdAt: text(field(row, 'createdAt', 'created_at')),
     photoUrls: Array.isArray(photos) ? photos : [],
     status: text(field(row, 'status')) || 'active',
     sellerUid: text(field(row, 'sellerUid', 'seller_uid')),
@@ -453,6 +454,8 @@ export function listingFormState(form = {}) {
     altered: flags.altered === true,
     photos: Array.isArray(form.photos) ? form.photos.join('|') : text(form.photos),
     pricing: Boolean(form.pricing),
+    acquiredAt: text(form.acquiredAt),
+    collectionOnly: form.collectionOnly === true,
   };
 }
 
