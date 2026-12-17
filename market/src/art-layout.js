@@ -251,9 +251,11 @@ function ancientTraitSetKey(setName) {
 }
 
 
-/** XY Black Star full-art legend promos (Latios XY79) — painting under HP/attacks.
- * Yellow era_border falsely stored window; album is bleed / two-row. */
-const XY_FULLART_PROMO_RE = /\bxy\s*79\b/i;
+/** XY Black Star full-art legend promos (XY74–XY83: Reshiram..Arceus) and
+ * Mythical Pokémon Collection full-art promos (XY110–XY120: Mew..Meloetta) —
+ * painting under HP/attacks. Yellow era_border falsely stored window; album is
+ * bleed / two-row. */
+const XY_FULLART_PROMO_RE = /\bxy\s*(?:7[4-9]|8[0-3]|11\d|120)\b/i;
 
 /** SV Black Star Terastal Eevee ex promo trio (SVP 174–176): painting to the
  * edges under the Tera bar — full-art bleed even when leftover geometry

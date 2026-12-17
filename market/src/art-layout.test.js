@@ -119,3 +119,22 @@ test('artist-thumb surface centers full-art covers below HP bar while keeping fr
   assert.deepEqual(artCutFor(fiveBanTagTeam, 'artist-thumb'), ART_CUT_BLEED_THUMB);
   assert.deepEqual(artCutFor(naokiFramed, 'artist-thumb'), POKEMON_ART_CUT);
 });
+
+test('XY Legendary (XY74–XY83) and Mythical (XY110–XY120) full-art promos resolve to bleed', () => {
+  const cases = [
+    { name: 'Reshiram', set: 'XY Black Star Promos', number: 'Holo Promo | XY74', art_layout: 'window' },
+    { name: 'Latios', set: 'XY Black Star Promos', number: 'Holo Promo | XY79', art_layout: 'window' },
+    { name: 'Arceus', set: 'XY Black Star Promos', number: 'Holo Promo | XY83', art_layout: 'window' },
+    { name: 'Mew', set: 'XY Black Star Promos', number: 'Holo Promo | XY110', art_layout: 'window' },
+    { name: 'Celebi', set: 'XY Black Star Promos', number: 'Holo Promo | XY111', art_layout: 'window' },
+    { name: 'Meloetta', set: 'XY Black Star Promos', number: 'Holo Promo | XY120', art_layout: 'window' },
+  ];
+  for (const card of cases) {
+    assert.equal(resolveArtLayout(card), 'bleed', `${card.name} (${card.number}) should be bleed`);
+    assert.equal(isFeatureAlbumArt(card), true, `${card.name} should be a full-height feature tile`);
+  }
+  assert.equal(
+    resolveArtLayout({ name: 'Meloetta', set: 'XY Black Star Promos', number: 'Holo Promo | XY193', art_layout: 'window' }),
+    'window',
+  );
+});
