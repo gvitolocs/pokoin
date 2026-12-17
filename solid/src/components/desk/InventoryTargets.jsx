@@ -73,7 +73,7 @@ export default function InventoryTargets(props) {
 
   const mode = () => props.mode || 'add';
   const intent = () => props.intent || 'list';
-  const verb = () => (mode() === 'list' ? 'List' : 'Add');
+  const verb = () => (intent() === 'collection' ? 'Add' : (mode() === 'list' ? 'List' : 'Add'));
   const label = () => (mode() === 'list' ? 'List on' : 'Add to');
   const showTargets = () => intent() !== 'collection';
   const actionLabel = () => (props.busy

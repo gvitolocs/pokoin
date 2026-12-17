@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   applyEditedRow,
@@ -35,7 +36,7 @@ import {
 } from './listing-row-edit.js';
 
 const CARRIED = [
-  'altered', 'cardId', 'certificationId', 'condition', 'firstEdition', 'foilState', 'grade',
+  'altered', 'cardId', 'certificationId', 'condition', 'createdAt', 'firstEdition', 'foilState', 'grade',
   'gradingCompany', 'id', 'language', 'location', 'photoUrls', 'pricePkn', 'quantityAvailable',
   'reverse', 'sealed', 'sellerComment', 'sellerUid', 'shippingAvailable', 'signed', 'source',
   'sourceListingId', 'status', 'graded',
@@ -651,4 +652,23 @@ test('collection-only and backdated acquiredAt flow cleanly through create and e
   assert.equal(edited.pricePkn, 0);
   assert.equal(edited.shippingAvailable, false);
   assert.equal(edited.acquiredAt, '2018-05-04');
+});
+
+test('offerFromInventoryRow preserves createdAt and dirty tracking detects acquiredAt / collectionOnly edits', () => {
+  const fromSnake = offerFromInventoryRow({ id: 'l1', card_id: '211072', created_at: '2016-07-06T00:00:00Z' });
+  assert.equal(fromSnake.createdAt, '2016-07-06T00:00:00Z');
+  const fromCamel = offerFromInventoryRow({ id: 'l2', cardId: '211072', createdAt: '2020-01-15T12:00:00Z' });
+  assert.equal(fromCamel.createdAt, '2020-01-15T12:00:00Z');
+
+  const base = listingFormState({ pricePkn: 100, qty: '1', acquiredAt: '2020-01-15', collectionOnly: false });
+  assert.equal(listingFormEdited(base, { pricePkn: 100, qty: '1', acquiredAt: '2020-01-15', collectionOnly: false }), false);
+  assert.equal(listingFormEdited(base, { pricePkn: 100, qty: '1', acquiredAt: '2019-06-01', collectionOnly: false }), true);
+  assert.equal(listingFormEdited(base, { pricePkn: 100, qty: '1', acquiredAt: '2020-01-15', collectionOnly: true }), true);
+});
+
+test('desk sell-form gives location/comment/acquiredAt/collectionOnly a full wrapping row above targets', () => {
+  const css = readFileSync(new URL('./styles.css', import.meta.url), 'utf8');
+  assert.match(css, /"price options"\s+"place place"\s+"targets targets"/);
+  assert.match(css, /\.sell-field\.collection-only-toggle\s*\{[^}]*display:\s*inline-flex/);
+  assert.match(css, /\.sell-field\.collection-only-toggle input\[type='checkbox'\]\s*\{[^}]*width:\s*1rem/);
 });
