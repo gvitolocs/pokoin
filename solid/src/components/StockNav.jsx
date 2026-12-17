@@ -299,6 +299,7 @@ export default function StockNav(props) {
   const [roadmapOpen, setRoadmapOpen] = createSignal(readBool(ROADMAP_STORAGE_KEY, true));
   const [drawerOpen, setDrawerOpen] = createSignal(false);
   const [previewItem, setPreviewItem] = createSignal(null);
+  const [railTip, setRailTip] = createSignal(null);
 
   createEffect(signedIn, (on) => {
     if (!on) return undefined;
@@ -336,7 +337,10 @@ export default function StockNav(props) {
     },
   );
 
-  createEffect(() => location.pathname, () => { setDrawerOpen(false); });
+  createEffect(() => location.pathname, () => {
+    setDrawerOpen(false);
+    setRailTip(null);
+  });
 
   const filterAccount = (items) => items.filter((tab) => {
     if (tab.account === '1dr') return oneDayReady() === true;
@@ -381,7 +385,23 @@ export default function StockNav(props) {
   function toggleCollapsed() {
     const next = !collapsed();
     setCollapsed(next);
+    setRailTip(null);
     writeBool(RAIL_STORAGE_KEY, next);
+  }
+
+  function showRailTip(label, event) {
+    if (!collapsed()) return;
+    const rect = event.currentTarget?.getBoundingClientRect?.();
+    if (!rect) return;
+    setRailTip({
+      label,
+      top: Math.round(rect.top + rect.height / 2),
+      left: Math.round(rect.right + 10),
+    });
+  }
+
+  function hideRailTip() {
+    setRailTip(null);
   }
 
   function toggleRoadmap() {
@@ -400,8 +420,12 @@ export default function StockNav(props) {
             class={['seller-rail-brand', 'seller-rail-account', { on: isProfileActive() }]}
             aria-current={isProfileActive() ? 'page' : undefined}
             aria-label={`${accountName()} — Profile & account settings`}
-            title={`${accountName()} — Profile & account settings`}
+            title={compact() ? undefined : `${accountName()} — Profile & account settings`}
             onClick={() => { if (inDrawer) setDrawerOpen(false); }}
+            onMouseEnter={(event) => { if (!inDrawer) showRailTip(`${accountName()} · Profile & settings`, event); }}
+            onMouseLeave={hideRailTip}
+            onFocus={(event) => { if (!inDrawer) showRailTip(`${accountName()} · Profile & settings`, event); }}
+            onBlur={hideRailTip}
           >
             <Avatar
               src={profile()?.photoUrl}
@@ -414,9 +438,6 @@ export default function StockNav(props) {
             <span class="seller-rail-brand-txt">
               <strong>{accountName()}</strong>
               <small>{accountHandle()}</small>
-            </span>
-            <span class="seller-rail-tip" role="tooltip">
-              {accountName()} · Profile &amp; settings
             </span>
           </a>
           <Show
@@ -444,7 +465,7 @@ export default function StockNav(props) {
           </Show>
         </div>
 
-        <div class="seller-rail-scroll">
+        <div class="seller-rail-scroll" onScroll={hideRailTip}>
           <div class="seller-rail-group">
             <span class="seller-rail-cap">Workspace</span>
             <For each={workspaceItems()}>
@@ -453,11 +474,15 @@ export default function StockNav(props) {
                   href={hrefFor(item.to)}
                   class={['seller-rail-item', item.accent ? `is-${item.accent}` : '', { on: isItemActive(item) }]}
                   aria-current={isItemActive(item) ? 'page' : undefined}
+                  aria-label={item.label}
                   onClick={() => { if (inDrawer) setDrawerOpen(false); }}
+                  onMouseEnter={(event) => { if (!inDrawer) showRailTip(item.label, event); }}
+                  onMouseLeave={hideRailTip}
+                  onFocus={(event) => { if (!inDrawer) showRailTip(item.label, event); }}
+                  onBlur={hideRailTip}
                 >
                   <span class="seller-rail-icon"><RailSvg>{item.svg()}</RailSvg></span>
                   <span class="seller-rail-label">{item.label}</span>
-                  <span class="seller-rail-tip" role="tooltip">{item.label}</span>
                 </a>
               )}
             </For>
@@ -471,11 +496,15 @@ export default function StockNav(props) {
                   href={hrefFor(item.to)}
                   class={['seller-rail-item', item.accent ? `is-${item.accent}` : '', { on: isItemActive(item) }]}
                   aria-current={isItemActive(item) ? 'page' : undefined}
+                  aria-label={item.label}
                   onClick={() => { if (inDrawer) setDrawerOpen(false); }}
+                  onMouseEnter={(event) => { if (!inDrawer) showRailTip(item.label, event); }}
+                  onMouseLeave={hideRailTip}
+                  onFocus={(event) => { if (!inDrawer) showRailTip(item.label, event); }}
+                  onBlur={hideRailTip}
                 >
                   <span class="seller-rail-icon"><RailSvg>{item.svg()}</RailSvg></span>
                   <span class="seller-rail-label">{item.label}</span>
-                  <span class="seller-rail-tip" role="tooltip">{item.label}</span>
                 </a>
               )}
             </For>
@@ -507,11 +536,15 @@ export default function StockNav(props) {
                         { on: isItemActive(item) },
                       ]}
                       aria-current={isItemActive(item) ? 'page' : undefined}
+                      aria-label={item.label}
                       onClick={() => { if (inDrawer) setDrawerOpen(false); }}
+                      onMouseEnter={(event) => { if (!inDrawer) showRailTip(item.label, event); }}
+                      onMouseLeave={hideRailTip}
+                      onFocus={(event) => { if (!inDrawer) showRailTip(item.label, event); }}
+                      onBlur={hideRailTip}
                     >
                       <span class="seller-rail-icon"><RailSvg>{item.svg()}</RailSvg></span>
                       <span class="seller-rail-label">{item.label}</span>
-                      <span class="seller-rail-tip" role="tooltip">{item.label}</span>
                     </a>
                   )}
                 </For>
@@ -542,6 +575,20 @@ export default function StockNav(props) {
 
   const renderPortals = () => (
     <>
+      <Show when={collapsed() && railTip()}>
+        {(tip) => (
+          <Portal mount={document.body}>
+            <div
+              class="seller-rail-portal-tip"
+              role="tooltip"
+              style={{ top: `${tip().top}px`, left: `${tip().left}px` }}
+            >
+              {tip().label}
+            </div>
+          </Portal>
+        )}
+      </Show>
+
       <Portal mount={document.body}>
         <div
           class={['seller-drawer-scrim', { 'is-open': drawerOpen() }]}
