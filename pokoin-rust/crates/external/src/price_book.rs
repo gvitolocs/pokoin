@@ -133,7 +133,12 @@ impl CtAsks {
             }
         }
         // The file is sorted already; sorting again keeps lookups right if not.
-        for bucket in [&mut out, &mut all_out, &mut zero_pro_out, &mut zero_normal_out] {
+        for bucket in [
+            &mut out,
+            &mut all_out,
+            &mut zero_pro_out,
+            &mut zero_normal_out,
+        ] {
             bucket.sort_by_key(|ask| ask.card_id);
             bucket.shrink_to_fit();
         }

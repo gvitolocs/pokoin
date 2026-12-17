@@ -252,6 +252,7 @@ async fn a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero() 
     // so an undercut strategy prices against the next competitor, not itself.
     let ex_self = ReadOpts {
         zero_only: true,
+        all_sellers: false,
         exclude_ct_sellers: vec!["s3".into(), "s8".into()],
     };
     let without_self = price_check::read_prices_with(&db, "pokemon", &items, "", None, ex_self)
@@ -309,6 +310,7 @@ async fn a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero() 
     .expect("refill store");
     let non_zero_ex_self = ReadOpts {
         zero_only: false,
+        all_sellers: false,
         exclude_ct_sellers: vec!["s6".into()],
     };
     let live_non_zero =

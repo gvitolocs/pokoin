@@ -1780,7 +1780,8 @@ pub fn renet(comp: &mut Value, channel: crate::ct_fees::Channel) {
         if let Some(map) = comp.get_mut(map_key).and_then(Value::as_object_mut) {
             for entry in map.values_mut() {
                 let gross = entry.get("grossPkn").and_then(Value::as_f64);
-                entry["pkn"] = json!(gross.and_then(|pkn| crate::ct_fees::rule().net_pkn(pkn, channel)));
+                entry["pkn"] =
+                    json!(gross.and_then(|pkn| crate::ct_fees::rule().net_pkn(pkn, channel)));
             }
         }
     }
@@ -2144,14 +2145,49 @@ mod tests {
         bytes.extend_from_slice(&0u64.to_le_bytes());
         let rows: [(u8, Ask); 5] = [
             // Source 7 (all CardTrader Zero: pro/1DR + normal Zero): EN NM €14.11
-            (SOURCE_CT_ASK, Ask { card_id: 801148, variant: 1, cents: 1411 }),
+            (
+                SOURCE_CT_ASK,
+                Ask {
+                    card_id: 801148,
+                    variant: 1,
+                    cents: 1411,
+                },
+            ),
             // Source 9 (all CardTrader sellers, incl. non-Zero normal): EN NM €8.48, EN SP €11.21
-            (SOURCE_CT_ALL_ASK, Ask { card_id: 801148, variant: 1, cents: 848 }),
-            (SOURCE_CT_ALL_ASK, Ask { card_id: 801148, variant: 1 + 16, cents: 1121 }),
+            (
+                SOURCE_CT_ALL_ASK,
+                Ask {
+                    card_id: 801148,
+                    variant: 1,
+                    cents: 848,
+                },
+            ),
+            (
+                SOURCE_CT_ALL_ASK,
+                Ask {
+                    card_id: 801148,
+                    variant: 1 + 16,
+                    cents: 1121,
+                },
+            ),
             // Source 10 (Zero pro / 1-Day-Ready): EN NM €18.50
-            (SOURCE_CT_ZERO_PRO_ASK, Ask { card_id: 801148, variant: 1, cents: 1850 }),
+            (
+                SOURCE_CT_ZERO_PRO_ASK,
+                Ask {
+                    card_id: 801148,
+                    variant: 1,
+                    cents: 1850,
+                },
+            ),
             // Source 11 (Zero normal / private): EN NM €14.11
-            (SOURCE_CT_ZERO_NORMAL_ASK, Ask { card_id: 801148, variant: 1, cents: 1411 }),
+            (
+                SOURCE_CT_ZERO_NORMAL_ASK,
+                Ask {
+                    card_id: 801148,
+                    variant: 1,
+                    cents: 1411,
+                },
+            ),
         ];
         bytes.extend_from_slice(&(rows.len() as u32).to_le_bytes());
         bytes.extend_from_slice(&0u32.to_le_bytes());
@@ -2175,12 +2211,18 @@ mod tests {
         };
         let nm = comp("801148:NM:EN");
         assert_eq!(nm["ctMatchAll"]["CLFE"]["grossPkn"], json!(1696.0));
-        assert!(nm["ctMatchAll"]["CLFE"]["pkn"].as_f64().unwrap() < 1696.0, "net of CT seller fee");
+        assert!(
+            nm["ctMatchAll"]["CLFE"]["pkn"].as_f64().unwrap() < 1696.0,
+            "net of CT seller fee"
+        );
         assert_eq!(nm["ctMatchZeroAll"]["CLFE"]["grossPkn"], json!(2822.0));
         assert_eq!(nm["ctMatchZero"]["CLFE"]["grossPkn"], json!(3700.0));
         assert_eq!(nm["ctMatchZeroNormal"]["CLFE"]["grossPkn"], json!(2822.0));
         // SP takes condition-or-better (NM €8.48 < SP €11.21).
-        assert_eq!(comp("801148:SP:EN")["ctMatchAll"]["CLFE"]["grossPkn"], json!(1696.0));
+        assert_eq!(
+            comp("801148:SP:EN")["ctMatchAll"]["CLFE"]["grossPkn"],
+            json!(1696.0)
+        );
     }
 
     #[test]
@@ -2202,10 +2244,24 @@ mod tests {
         let mut comp = json!({});
         let item = parse_items("220358:NM:EN")[0].clone();
         set_ct_matches_all(&mut comp, &item, |m| {
-            pick_ct_all_by(&groups, &item.condition, &item.language, item.reverse, item.first_edition, m)
+            pick_ct_all_by(
+                &groups,
+                &item.condition,
+                &item.language,
+                item.reverse,
+                item.first_edition,
+                m,
+            )
         });
         set_ct_matches_zero_all(&mut comp, &item, |m| {
-            pick_ct_zero_all_by(&groups, &item.condition, &item.language, item.reverse, item.first_edition, m)
+            pick_ct_zero_all_by(
+                &groups,
+                &item.condition,
+                &item.language,
+                item.reverse,
+                item.first_edition,
+                m,
+            )
         });
         assert_eq!(comp["ctMatchAll"]["CLFE"]["grossPkn"], json!(1696.0));
         assert_eq!(comp["ctMatchAll"]["CLFE"]["offers"], json!(6));

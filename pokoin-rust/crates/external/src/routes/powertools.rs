@@ -353,7 +353,9 @@ pub async fn price_check(
     // a Zero read produces: the desk asks for it when the picked rule says so.
     let opts = crate::price_check::ReadOpts {
         zero_only: crate::price_check::parse_zero_only(query_first(&uri, "zeroOnly").as_deref()),
-        all_sellers: crate::price_check::parse_all_sellers(query_first(&uri, "allSellers").as_deref()),
+        all_sellers: crate::price_check::parse_all_sellers(
+            query_first(&uri, "allSellers").as_deref(),
+        ),
         exclude_ct_sellers,
     };
     let payload = crate::price_check::handle_for_with(
