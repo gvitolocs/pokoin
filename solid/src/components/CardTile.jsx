@@ -50,10 +50,10 @@ const TREND_FACET_WORDS = {
  * act on it is static and reads "Last sold" / "No offers". The offer count and the
  * listing facet are not painted on the face; they ride in the accessible name and
  * the tooltip.
- * The trend chip is the near-mint sold median of the card's own language over the last
- * month, or — where that market is empty — the same month measured over every condition
- * and language. The facet printed beside the figure says which one it is, and the chip
- * appears only where the producer shipped that evidence (`trendFromCard`).
+ * The trend chip is the daily price diff of the near-mint sold median in the card's
+ * own language (latest sale day vs. prior sale day), or — where that market is empty —
+ * the same daily diff measured over every condition and language. The chip appears only
+ * where the producer shipped that evidence (`trendFromCard`).
  * Bid is a real link to the desk's sell flow carrying the best buy offer's facet.
  * Sealed products, album (cut) tiles, list rows and bundles keep their text
  * footer. The tile uses no router hook, so it renders on the landing island too.
@@ -138,10 +138,9 @@ export default function CardTile(props) {
     const written = t.language
       ? `${TREND_FACET_WORDS[t.condition]}, ${TREND_FACET_WORDS[t.language]}`
       : TREND_FACET_WORDS[t.condition];
-    const days = `${t.recentDays} sale days against ${t.baselineDays} the month before`;
     return {
-      label: `${move} percent over the last month, ${spoken}, ${days}`,
-      title: `${move}% over the last month (${written}; ${days})`,
+      label: `${move} percent daily change, ${spoken}`,
+      title: `${move}% daily price diff (${written})`,
     };
   }
   const showBid = () => bidView() != null && bidAmount() != null;
