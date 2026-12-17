@@ -5,10 +5,19 @@
 //!
 //! The satellite game databases keep only one cheapest offer per blueprint
 //! (`cardtrader_blueprint_listing_cache`), so they cannot price a listing by
-//! its facets. The PKP3 file's source 7 is the cheapest CardTrader Zero / hub
-//! (or "1 day ready") ask per (language, condition, finish), with graded,
-//! signed and altered copies left out. Pokémon keeps the professional-seller
-//! floor of `price_check::pro_floor_sql`.
+//! its facets. The PKP3 file carries four CardTrader ask sources per
+//! (language, condition, finish), with graded, signed and altered copies left
+//! out:
+//! - source 7 (`SOURCE_CT_ASK`): cheapest CardTrader Zero / hub (or "1 day
+//!   ready") ask across all Zero sellers (`Zero · all`).
+//! - source 9 (`SOURCE_CT_ALL_ASK`): cheapest CardTrader ask across ALL active
+//!   CardTrader sellers (Zero + non-Zero, pro + normal).
+//! - source 10 (`SOURCE_CT_ZERO_PRO_ASK`): cheapest CardTrader Zero ask of
+//!   **pro / 1-Day-Ready** sellers (`Zero · pro`).
+//! - source 11 (`SOURCE_CT_ZERO_NORMAL_ASK`): cheapest CardTrader Zero ask of
+//!   **normal (private)** Zero sellers (`Zero · normal`).
+//!
+//! Pokémon keeps the live snapshot book of `price_check::pro_floor_sql`.
 //!
 //! The rule is the extension's (`rust-c1/crates/pokoin-c1/src/pricebook.rs`,
 //! `grid`): the cheapest copy in the listing's condition or a better one
@@ -29,8 +38,15 @@ use tokio::sync::Mutex;
 pub const MAGIC: &[u8; 4] = b"PKP3";
 pub const HEADER: usize = 24;
 pub const ROW: usize = 12;
-/// Cheapest CardTrader Zero ask per (language, condition, finish).
+/// Cheapest CardTrader Zero ask per (language, condition, finish) — all Zero (pro/1DR + normal).
 pub const SOURCE_CT_ASK: u8 = 7;
+/// Cheapest CardTrader ask across ALL active sellers (Zero + non-Zero, pro + normal)
+/// per (language, condition, finish).
+pub const SOURCE_CT_ALL_ASK: u8 = 9;
+/// Cheapest CardTrader Zero ask of **pro / 1-Day-Ready** sellers per (language, condition, finish).
+pub const SOURCE_CT_ZERO_PRO_ASK: u8 = 10;
+/// Cheapest CardTrader Zero ask of **normal (private)** Zero sellers per (language, condition, finish).
+pub const SOURCE_CT_ZERO_NORMAL_ASK: u8 = 11;
 
 /// Language codes of the file (code = index + 1).
 pub const LANGS: [&str; 16] = [
@@ -51,16 +67,29 @@ pub struct Ask {
     pub cents: u32,
 }
 
-/// The source-7 rows of one game's file, sorted by card id.
+/// The CardTrader ask rows of one game's PKP3 file, each sorted by card id:
+/// - `rows`: source 7 (all CardTrader Zero: pro/1DR + normal Zero)
+/// - `all_rows`: source 9 (all active CardTrader sellers: Zero + non-Zero, pro + normal)
+/// - `zero_pro_rows`: source 10 (CardTrader Zero pro / 1-Day-Ready)
+/// - `zero_normal_rows`: source 11 (CardTrader Zero normal / private)
 #[derive(Debug, Default)]
 pub struct CtAsks {
     rows: Vec<Ask>,
+    all_rows: Vec<Ask>,
+    zero_pro_rows: Vec<Ask>,
+    zero_normal_rows: Vec<Ask>,
     /// The header's `generated_at` (Unix seconds): when the file was built.
     pub generated_at: u64,
 }
 
+fn slice_card(rows: &[Ask], card_id: u32) -> &[Ask] {
+    let start = rows.partition_point(|ask| ask.card_id < card_id);
+    let end = rows.partition_point(|ask| ask.card_id <= card_id);
+    &rows[start..end]
+}
+
 impl CtAsks {
-    /// Keep only source 7 (Magic's whole file is 36 MB; its asks are a part).
+    /// Keep sources 7 (all Zero), 9 (all CT sellers), 10 (Zero pro/1DR), and 11 (Zero normal).
     pub fn parse(bytes: &[u8]) -> Result<Self, String> {
         if bytes.len() < HEADER || &bytes[..4] != MAGIC {
             return Err("not a PKP3 price file".into());
@@ -72,22 +101,54 @@ impl CtAsks {
                 HEADER + rows * ROW
             ));
         }
-        let mut out: Vec<Ask> = bytes[HEADER..HEADER + rows * ROW]
-            .chunks_exact(ROW)
-            .filter(|b| b[4] == SOURCE_CT_ASK)
-            .map(|b| Ask {
+        let mut out: Vec<Ask> = Vec::new();
+        let mut all_out: Vec<Ask> = Vec::new();
+        let mut zero_pro_out: Vec<Ask> = Vec::new();
+        let mut zero_normal_out: Vec<Ask> = Vec::new();
+        for b in bytes[HEADER..HEADER + rows * ROW].as_chunks::<ROW>().0 {
+            let source = b[4];
+            if !matches!(
+                source,
+                SOURCE_CT_ASK
+                    | SOURCE_CT_ALL_ASK
+                    | SOURCE_CT_ZERO_PRO_ASK
+                    | SOURCE_CT_ZERO_NORMAL_ASK
+            ) {
+                continue;
+            }
+            let cents = u32::from_le_bytes([b[8], b[9], b[10], b[11]]);
+            if crate::ct_fees::is_placeholder_eur_cents(i64::from(cents)) {
+                continue;
+            }
+            let ask = Ask {
                 card_id: u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
                 variant: b[5],
-                cents: u32::from_le_bytes([b[8], b[9], b[10], b[11]]),
-            })
-            .filter(|ask| !crate::ct_fees::is_placeholder_eur_cents(i64::from(ask.cents)))
-            .collect();
+                cents,
+            };
+            match source {
+                SOURCE_CT_ASK => out.push(ask),
+                SOURCE_CT_ALL_ASK => all_out.push(ask),
+                SOURCE_CT_ZERO_PRO_ASK => zero_pro_out.push(ask),
+                SOURCE_CT_ZERO_NORMAL_ASK => zero_normal_out.push(ask),
+                _ => {}
+            }
+        }
         // The file is sorted already; sorting again keeps lookups right if not.
-        out.sort_by_key(|ask| ask.card_id);
-        out.shrink_to_fit();
+        for bucket in [
+            &mut out,
+            &mut all_out,
+            &mut zero_pro_out,
+            &mut zero_normal_out,
+        ] {
+            bucket.sort_by_key(|ask| ask.card_id);
+            bucket.shrink_to_fit();
+        }
         let generated_at = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
         Ok(Self {
             rows: out,
+            all_rows: all_out,
+            zero_pro_rows: zero_pro_out,
+            zero_normal_rows: zero_normal_out,
             generated_at,
         })
     }
@@ -97,11 +158,42 @@ impl CtAsks {
         &self.rows
     }
 
-    /// Every ask of one card.
+    /// Every source-7 (all Zero) ask of one card.
     pub fn card(&self, card_id: u32) -> &[Ask] {
-        let start = self.rows.partition_point(|ask| ask.card_id < card_id);
-        let end = self.rows.partition_point(|ask| ask.card_id <= card_id);
-        &self.rows[start..end]
+        slice_card(&self.rows, card_id)
+    }
+
+    /// Every source-9 (all CardTrader sellers) ask of one card, falling back to
+    /// source 7 when the PKP3 file was built before source 9 existed.
+    pub fn card_all(&self, card_id: u32) -> &[Ask] {
+        if self.all_rows.is_empty() {
+            return self.card(card_id);
+        }
+        slice_card(&self.all_rows, card_id)
+    }
+
+    /// Every source-10 (Zero pro / 1-Day-Ready) ask of one card, falling back to
+    /// source 7 when the PKP3 file was built before source 10 existed.
+    pub fn card_zero_pro(&self, card_id: u32) -> &[Ask] {
+        if self.zero_pro_rows.is_empty() && self.zero_normal_rows.is_empty() {
+            return self.card(card_id);
+        }
+        slice_card(&self.zero_pro_rows, card_id)
+    }
+
+    /// Every source-11 (Zero normal / private) ask of one card.
+    pub fn card_zero_normal(&self, card_id: u32) -> &[Ask] {
+        slice_card(&self.zero_normal_rows, card_id)
+    }
+
+    /// Whether this PKP3 file includes source 9 (all CardTrader sellers).
+    pub fn has_all_asks(&self) -> bool {
+        !self.all_rows.is_empty()
+    }
+
+    /// Whether this PKP3 file splits Zero into pro/1DR (source 10) and normal (source 11).
+    pub fn has_zero_tiers(&self) -> bool {
+        !self.zero_pro_rows.is_empty() || !self.zero_normal_rows.is_empty()
     }
 
     pub fn len(&self) -> usize {

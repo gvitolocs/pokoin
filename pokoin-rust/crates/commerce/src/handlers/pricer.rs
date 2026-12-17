@@ -153,6 +153,7 @@ pub async fn comps_for(
                 sales.as_slice(),
                 price_check::ReadOpts {
                     zero_only,
+                    all_sellers: false,
                     exclude_ct_sellers: exclude_ct_sellers.clone(),
                 },
             )

@@ -65,17 +65,20 @@ function positivePkn(value) {
 }
 
 /**
- * Currently-for-sale price (PKN, net of CardTrader fees) from the latest day's
- * CardTrader daily dump for this row's exact facets: pro floor on Pokémon
- * (or Zero-all for the exact facet when no pro offer exists), Zero floor on
- * every other TCG. Graded, signed or altered copies never price from raw asks.
+ * Currently-for-sale price (PKN, net of CardTrader seller fees) from the latest
+ * day's CardTrader daily dump across ALL active sellers (Zero + non-Zero,
+ * pro + normal, condition-or-better) for this row's exact facets (`ctMatchAll`),
+ * falling back to `ctMatchZeroAll` / `ctMatchedPkn` / `ctMatch` when an older
+ * comp lacks `ctMatchAll`. Graded, signed or altered copies never price from
+ * raw asks.
  */
 export function suggestPriceFromActiveMarket(comp, facets = {}) {
   if (!comp || typeof comp !== 'object') return null;
   if (facets.graded || facets.signed || facets.altered) return null;
-  return positivePkn(comp.ctMatchedPkn)
-    ?? positivePkn(comp.ctMatch?.CLFE?.pkn)
+  return positivePkn(comp.ctMatchAll?.CLFE?.pkn)
     ?? positivePkn(comp.ctMatchZeroAll?.CLFE?.pkn)
+    ?? positivePkn(comp.ctMatchedPkn)
+    ?? positivePkn(comp.ctMatch?.CLFE?.pkn)
     ?? null;
 }
 

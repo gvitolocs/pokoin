@@ -21,30 +21,33 @@ function makeBooks() {
   };
 }
 
-test('suggestPriceFromActiveMarket prefers latest-day active CT dump over sold comps', () => {
-  // Delibird Skyridge 49/144 EN NM Standard: active pro floor €21.39 net (4278 PKN),
-  // Zero-all €20.51 net (4102 PKN), old sold median 2892 PKN.
-  const delibirdComp = {
-    ctMatchedPkn: 4278,
-    ctMatch: { CLFE: { pkn: 4278, grossPkn: 4558, offers: 2 } },
-    ctMatchZeroAll: { CLFE: { pkn: 4102, grossPkn: 4480, offers: 4 } },
+test('suggestPriceFromActiveMarket prefers all-CT-sellers minimum (net of fee) over Zero-only, pro-only, and sold comps', () => {
+  // Marowak Aquapolis 54/147 EN NM Standard:
+  // all-sellers non-Zero €8.48 -> 1611 PKN net, Zero-all €14.11 -> 2681 PKN net,
+  // pro-only €19.58 -> 3720 PKN net, old sold median 2892 PKN.
+  const marowakComp = {
+    ctMatchedPkn: 3720,
+    ctMatch: { CLFE: { pkn: 3720, grossPkn: 3916, offers: 3 } },
+    ctMatchZeroAll: { CLFE: { pkn: 2681, grossPkn: 2822, offers: 4 } },
+    ctMatchAll: { CLFE: { pkn: 1611, grossPkn: 1696, offers: 6 } },
     soldMedianPkn: 2892,
     sources: { cardmarket: { trend: { F: { pkn: 846 }, '': { pkn: 846 } } } },
   };
   const facets = scanFacets({ condition: 'NM', language: 'EN', foilState: 'standard' });
-  assert.equal(suggestPriceFromActiveMarket(delibirdComp, facets), 4278);
+  assert.equal(suggestPriceFromActiveMarket(marowakComp, facets), 1611);
 
-  // When no pro offer exists for that exact facet, fall back to exact-facet Zero-all.
+  // Older comp without ctMatchAll falls back to ctMatchZeroAll, then ctMatchedPkn.
   const zeroOnlyComp = {
-    ctMatchedPkn: null,
-    ctMatch: {},
-    ctMatchZeroAll: { CLFE: { pkn: 4102, grossPkn: 4480, offers: 2 } },
+    ctMatchedPkn: 3720,
+    ctMatch: { CLFE: { pkn: 3720, grossPkn: 3916, offers: 3 } },
+    ctMatchZeroAll: { CLFE: { pkn: 2681, grossPkn: 2822, offers: 4 } },
   };
-  assert.equal(suggestPriceFromActiveMarket(zeroOnlyComp, facets), 4102);
+  assert.equal(suggestPriceFromActiveMarket(zeroOnlyComp, facets), 2681);
+  assert.equal(suggestPriceFromActiveMarket({ ctMatchedPkn: 3720 }, facets), 3720);
 
   // Graded / signed / altered copies never price from raw active asks.
   assert.equal(
-    suggestPriceFromActiveMarket(delibirdComp, scanFacets({ condition: 'NM', language: 'EN', graded: true })),
+    suggestPriceFromActiveMarket(marowakComp, scanFacets({ condition: 'NM', language: 'EN', graded: true })),
     null,
   );
   // Never fall back to wrong-facet ctCheapestPkn.

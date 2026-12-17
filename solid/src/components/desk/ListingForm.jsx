@@ -617,7 +617,7 @@ export default function ListingForm(props) {
       try {
         const data = await fetchPriceCheck([item], await getBearer(), {
           game: priceGame(card(), currentGame().id),
-          zeroOnly: true,
+          allSellers: true,
         });
         const comp = data?.prices?.[key] || data?.prices?.[item.cardId] || null;
         if (!cancelled) setMarketComp(comp);

@@ -220,21 +220,25 @@ pub fn pro_floor_all_sql() -> String {
 fn pro_floor_select(
     blueprint_filter: &str,
     exclude_filter: &str,
-    include_normal_zero: bool,
+    include_all_sellers: bool,
 ) -> String {
-    let seller_predicate = if include_normal_zero {
-        "(offer.seller_type = 'pro' or offer.raw_metadata->'user'->>'can_sell_via_hub' = 'true')"
+    let seller_predicate = if include_all_sellers {
+        "true"
     } else {
         "offer.seller_type = 'pro'"
     };
-    let normal_zero_cols = if include_normal_zero {
+    let extra_cols = if include_all_sellers {
         ",
            min(case when coalesce(offer.seller_type, '') <> 'pro'
+                     and coalesce(offer.raw_metadata->'user'->>'one_day_ready', '') <> 'true'
                      and offer.raw_metadata->'user'->>'can_sell_via_hub' = 'true'
                     then public.marketplace_price_pkn_from_cardtrader(offer.price, offer.price_cents, offer.currency)
                end)::float8 as zero_normal_min_pkn,
            count(*) filter (where coalesce(offer.seller_type, '') <> 'pro'
-                              and offer.raw_metadata->'user'->>'can_sell_via_hub' = 'true')::int as zero_normal_offers"
+                              and coalesce(offer.raw_metadata->'user'->>'one_day_ready', '') <> 'true'
+                              and offer.raw_metadata->'user'->>'can_sell_via_hub' = 'true')::int as zero_normal_offers,
+           min(public.marketplace_price_pkn_from_cardtrader(offer.price, offer.price_cents, offer.currency))::float8 as all_min_pkn,
+           count(*)::int as all_offers"
     } else {
         ""
     };
@@ -250,14 +254,16 @@ fn pro_floor_select(
                end)::float8 as min_pkn,
            count(*) filter (where offer.seller_type = 'pro')::int as offers,
            -- The same floor over the sellers that ship through CardTrader Zero
-           -- (`user.can_sell_via_hub`, as in `ct_fees`): pro Zero and normal
-           -- (private) Zero stay separate; null and 0 when none.
-           min(case when offer.seller_type = 'pro'
-                     and offer.raw_metadata->'user'->>'can_sell_via_hub' = 'true'
+           -- (`user.can_sell_via_hub` / `user.one_day_ready`, as in `ct_fees`):
+           -- Zero pro / 1-Day-Ready and Zero normal (private) stay separate; null and 0 when none.
+           min(case when (offer.seller_type = 'pro'
+                          and offer.raw_metadata->'user'->>'can_sell_via_hub' = 'true')
+                      or offer.raw_metadata->'user'->>'one_day_ready' = 'true'
                     then public.marketplace_price_pkn_from_cardtrader(offer.price, offer.price_cents, offer.currency)
                end)::float8 as zero_min_pkn,
-           count(*) filter (where offer.seller_type = 'pro'
-                              and offer.raw_metadata->'user'->>'can_sell_via_hub' = 'true')::int as zero_offers{normal_zero_cols}
+           count(*) filter (where (offer.seller_type = 'pro'
+                                   and offer.raw_metadata->'user'->>'can_sell_via_hub' = 'true')
+                               or offer.raw_metadata->'user'->>'one_day_ready' = 'true')::int as zero_offers{extra_cols}
          from (
            select
              coalesce(blueprint_id, cardtrader_blueprint_id) as ct_id,
@@ -328,6 +334,8 @@ pub async fn pro_floors(db: &DbPools, ct_ids: &[i64], exclude_ct_sellers: &[Stri
             "zeroOffers": row.get("zero_offers").and_then(Value::as_i64).unwrap_or(0),
             "zeroNormalMinPkn": number(row.get("zero_normal_min_pkn")).filter(|pkn| *pkn > 0.0 && !crate::ct_fees::is_placeholder_pkn(*pkn)),
             "zeroNormalOffers": row.get("zero_normal_offers").and_then(Value::as_i64).unwrap_or(0),
+            "allMinPkn": number(row.get("all_min_pkn")).filter(|pkn| *pkn > 0.0 && !crate::ct_fees::is_placeholder_pkn(*pkn)),
+            "allOffers": row.get("all_offers").and_then(Value::as_i64).unwrap_or(0),
         });
         if let Some(list) = groups.entry(ct_id).or_insert_with(|| json!([])).as_array_mut() {
             list.push(group);
@@ -342,16 +350,17 @@ type Floor = (f64, i64);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FloorKind {
     Pro,
+    All,
     ZeroAll,
     ZeroPro,
     ZeroNormal,
 }
 
 impl FloorKind {
-    fn is_zero(self) -> bool {
+    fn condition_or_better(self) -> bool {
         matches!(
             self,
-            FloorKind::ZeroAll | FloorKind::ZeroPro | FloorKind::ZeroNormal
+            FloorKind::All | FloorKind::ZeroAll | FloorKind::ZeroPro | FloorKind::ZeroNormal
         )
     }
 }
@@ -389,6 +398,7 @@ fn group_floor(group: &Value, kind: FloorKind) -> Option<Floor> {
     }
     let (offers_key, pkn_key, require_offers) = match kind {
         FloorKind::Pro => ("offers", "minPkn", false),
+        FloorKind::All => ("allOffers", "allMinPkn", true),
         FloorKind::ZeroPro => ("zeroOffers", "zeroMinPkn", true),
         FloorKind::ZeroNormal => ("zeroNormalOffers", "zeroNormalMinPkn", true),
         FloorKind::ZeroAll => unreachable!(),
@@ -468,8 +478,12 @@ fn matched_ct(
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_lowercase();
-        let cond_ok =
-            condition_matches(&group_condition, condition, want_condition, kind.is_zero());
+        let cond_ok = condition_matches(
+            &group_condition,
+            condition,
+            want_condition,
+            kind.condition_or_better(),
+        );
         let group_language = group
             .get("language")
             .and_then(Value::as_str)
@@ -645,6 +659,25 @@ pub fn pick_ct_zero_by(
 
 /// [`pick_ct_by`] over the normal (non-pro) offers that ship through CardTrader Zero:
 /// the floor and the count of normal Zero offers behind it, `None` when none.
+pub fn pick_ct_all_by(
+    groups: &[Value],
+    condition: &str,
+    language: &str,
+    reverse: bool,
+    first_edition: bool,
+    m: Match,
+) -> Option<Floor> {
+    ct_floor_by(
+        groups,
+        condition,
+        language,
+        reverse,
+        first_edition,
+        m,
+        FloorKind::All,
+    )
+}
+
 pub fn pick_ct_zero_normal_by(
     groups: &[Value],
     condition: &str,
@@ -701,7 +734,12 @@ fn ct_floor_by(
             .unwrap_or("")
             .to_lowercase();
         let cond_ok = !m.condition
-            || condition_matches(&group_condition, condition, want_condition, kind.is_zero());
+            || condition_matches(
+                &group_condition,
+                condition,
+                want_condition,
+                kind.condition_or_better(),
+            );
         let lang_ok = !m.language
             || want_language
                 .as_ref()
@@ -769,6 +807,19 @@ pub fn set_ct_matches_counted(
     ask: impl Fn(Match) -> Option<Floor>,
 ) {
     comp["ctMatch"] = ct_match_map(item, channel, |m| {
+        ask(m).map(|(gross, offers)| (gross, Some(offers)))
+    });
+}
+
+/// A comp's `ctMatchAll` map: [`set_ct_matches`]'s 16 toggle keys over ALL
+/// active CardTrader offers (Zero + non-Zero, pro + normal, condition-or-better),
+/// net at the Direct channel (or renetted to the seller's own channel).
+pub fn set_ct_matches_all(
+    comp: &mut Value,
+    item: &PriceItem,
+    ask: impl Fn(Match) -> Option<Floor>,
+) {
+    comp["ctMatchAll"] = ct_match_map(item, crate::ct_fees::Channel::Direct, |m| {
         ask(m).map(|(gross, offers)| (gross, Some(offers)))
     });
 }
@@ -909,6 +960,10 @@ pub struct ReadOpts {
     /// strategy's `zeroOnly`). Pokémon then ignores the price store, which
     /// holds no per-offer Zero data, and answers from the live book.
     pub zero_only: bool,
+    /// Include the all-CardTrader-sellers minimum (`ctMatchAll`: Zero + non-Zero,
+    /// pro + normal) by bypassing `cardtrader_facet_prices` (reading the live
+    /// snapshot book on Pokémon and PKP3 source 9 on every other TCG).
+    pub all_sellers: bool,
     /// CardTrader seller account ids to leave out of the floor (the calling
     /// seller's own CardTrader account, so an undercut strategy never
     /// undercuts the seller's own listings).
@@ -1163,7 +1218,7 @@ async fn read_single_game_prices(
     opts: &ReadOpts,
 ) -> Result<(Map<String, Value>, std::collections::HashSet<String>), Box<ApiError>> {
     if game != "pokemon" {
-        return read_game_prices(db, game, items, exclude_seller_uid, pokoin_sales).await;
+        return read_game_prices(db, game, items, exclude_seller_uid, pokoin_sales, opts).await;
     }
     let ids = unique_card_ids(items);
     if ids.is_empty() {
@@ -1179,7 +1234,7 @@ async fn read_single_game_prices(
     // or seller exclusion (a connected seller's own CT offers are not split
     // out in `cardtrader_facet_prices`, and live reads always see the newest
     // daily dump snapshot).
-    let skip_store = opts.zero_only || !opts.exclude_ct_sellers.is_empty();
+    let skip_store = opts.zero_only || opts.all_sellers || !opts.exclude_ct_sellers.is_empty();
     let (mapping, pokoin_rows, store, cm_run) = tokio::join!(
         db.query(
             "pokemon",
@@ -1349,6 +1404,16 @@ async fn read_single_game_prices(
                         m,
                     )
                 });
+                set_ct_matches_all(&mut comp, item, |m| {
+                    pick_ct_all_by(
+                        &groups,
+                        &item.condition,
+                        &item.language,
+                        item.reverse,
+                        item.first_edition,
+                        m,
+                    )
+                });
                 set_ct_matches_zero_all(&mut comp, item, |m| {
                     pick_ct_zero_all_by(
                         &groups,
@@ -1449,10 +1514,52 @@ pub fn game_comp(
             .map(crate::price_book::pkn_from_cents),
         _ => None,
     });
-    // The file already prices all CardTrader Zero copies (pro + normal,
-    // condition-or-better), so its map answers both `Zero · all` and `Zero · pro`.
+    // Source 7 = all CardTrader Zero (`ctMatchZeroAll`);
+    // Source 10 = CardTrader Zero pro / 1-Day-Ready (`ctMatchZero`, fallback to source 7 on legacy files);
+    // Source 11 = CardTrader Zero normal / private (`ctMatchZeroNormal`);
+    // Source 9 = all active CardTrader sellers, Zero + non-Zero, pro + normal (`ctMatchAll`, fallback to source 7).
     comp["ctMatchZeroAll"] = comp["ctMatch"].clone();
-    comp["ctMatchZero"] = comp["ctMatch"].clone();
+    comp["ctMatchZero"] = ct_match_map(item, crate::ct_fees::Channel::Zero, |m| {
+        match (asks, card) {
+            (Some(asks), Some(card)) => crate::price_book::facet_cents_by(
+                asks.card_zero_pro(card),
+                &item.language,
+                &item.condition,
+                item.foil || item.reverse,
+                m,
+            )
+            .map(|cents| (crate::price_book::pkn_from_cents(cents), None)),
+            _ => None,
+        }
+    });
+    if asks.is_some_and(|a| a.has_zero_tiers()) {
+        comp["ctMatchZeroNormal"] = ct_match_map(item, crate::ct_fees::Channel::Zero, |m| {
+            match (asks, card) {
+                (Some(asks), Some(card)) => crate::price_book::facet_cents_by(
+                    asks.card_zero_normal(card),
+                    &item.language,
+                    &item.condition,
+                    item.foil || item.reverse,
+                    m,
+                )
+                .map(|cents| (crate::price_book::pkn_from_cents(cents), None)),
+                _ => None,
+            }
+        });
+    }
+    comp["ctMatchAll"] = ct_match_map(item, crate::ct_fees::Channel::Direct, |m| {
+        match (asks, card) {
+            (Some(asks), Some(card)) => crate::price_book::facet_cents_by(
+                asks.card_all(card),
+                &item.language,
+                &item.condition,
+                item.foil || item.reverse,
+                m,
+            )
+            .map(|cents| (crate::price_book::pkn_from_cents(cents), None)),
+            _ => None,
+        }
+    });
     // CardTrader sales of this game's blueprint, net of the Zero fee.
     let sold_median = sources.ct_sold.as_ref().and_then(|rows| {
         sources
@@ -1473,6 +1580,7 @@ async fn read_game_prices(
     items: &[PriceItem],
     exclude_seller_uid: &str,
     pokoin_sales: Option<&[PokoinSale]>,
+    opts: &ReadOpts,
 ) -> Result<(Map<String, Value>, std::collections::HashSet<String>), Box<ApiError>> {
     let ids = unique_card_ids(items);
     if ids.is_empty() {
@@ -1485,7 +1593,7 @@ async fn read_game_prices(
     let mapping_params = [json!(numeric_ids)];
     let (pokoin_rows, store, mapping, cm_run) = tokio::join!(
         db.query("pokemon", POKOIN_CHEAPEST_SQL, &pokoin_params),
-        store_lookup(db, game, &numeric_ids, false),
+        store_lookup(db, game, &numeric_ids, opts.all_sellers || opts.zero_only),
         db.query(
             game,
             "select card_id, ct_id from public.marketplace_search_candidates where card_id = any($1::bigint[])",
@@ -1640,6 +1748,7 @@ pub fn store_game_comp(
     // answers both `Zero · all` and `Zero · pro`.
     comp["ctMatchZeroAll"] = comp["ctMatch"].clone();
     comp["ctMatchZero"] = comp["ctMatch"].clone();
+    comp["ctMatchAll"] = comp["ctMatch"].clone();
     // CardTrader sales of this game's blueprint, net of the Zero fee.
     let sold_median = sources.ct_sold.as_ref().and_then(|rows| {
         sources
@@ -1667,10 +1776,13 @@ pub fn renet(comp: &mut Value, channel: crate::ct_fees::Channel) {
     if comp.get("soldMedianGrossPkn").is_some() {
         comp["soldMedianPkn"] = json!(sold.and_then(|pkn| crate::ct_fees::rule().net_pkn(pkn, channel)));
     }
-    if let Some(map) = comp.get_mut("ctMatch").and_then(Value::as_object_mut) {
-        for entry in map.values_mut() {
-            let gross = entry.get("grossPkn").and_then(Value::as_f64);
-            entry["pkn"] = json!(gross.and_then(|pkn| crate::ct_fees::rule().net_pkn(pkn, channel)));
+    for map_key in ["ctMatch", "ctMatchAll"] {
+        if let Some(map) = comp.get_mut(map_key).and_then(Value::as_object_mut) {
+            for entry in map.values_mut() {
+                let gross = entry.get("grossPkn").and_then(Value::as_f64);
+                entry["pkn"] =
+                    json!(gross.and_then(|pkn| crate::ct_fees::rule().net_pkn(pkn, channel)));
+            }
         }
     }
     if let Some(sold) = comp
@@ -1759,6 +1871,11 @@ pub async fn handle(db: &DbPools, game: &str, raw_items: &str, exclude_seller_ui
     )
     .await
     .map_err(|error| *error)
+}
+
+/// A request's `allSellers` flag: `1` or `true`, either case.
+pub fn parse_all_sellers(raw: Option<&str>) -> bool {
+    parse_zero_only(raw)
 }
 
 /// A request's `zeroOnly` flag: `1` or `true`, either case. Anything else —
@@ -2013,6 +2130,147 @@ mod tests {
         assert_eq!(price_check_key(&items[0]), "801148:NM:EN:H");
         assert_eq!(price_check_key(&items[3]), "801148:NM:EN:");
         assert!(!items[3].one_of_a_kind());
+    }
+
+    #[test]
+    fn other_games_price_distinct_zero_zero_pro_1dr_zero_normal_and_all_from_pkp3() {
+        use crate::price_book::{
+            Ask, CtAsks, SOURCE_CT_ALL_ASK, SOURCE_CT_ASK, SOURCE_CT_ZERO_NORMAL_ASK,
+            SOURCE_CT_ZERO_PRO_ASK,
+        };
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"PKP3");
+        bytes.extend_from_slice(&2u16.to_le_bytes());
+        bytes.extend_from_slice(&6u16.to_le_bytes());
+        bytes.extend_from_slice(&0u64.to_le_bytes());
+        let rows: [(u8, Ask); 5] = [
+            // Source 7 (all CardTrader Zero: pro/1DR + normal Zero): EN NM €14.11
+            (
+                SOURCE_CT_ASK,
+                Ask {
+                    card_id: 801148,
+                    variant: 1,
+                    cents: 1411,
+                },
+            ),
+            // Source 9 (all CardTrader sellers, incl. non-Zero normal): EN NM €8.48, EN SP €11.21
+            (
+                SOURCE_CT_ALL_ASK,
+                Ask {
+                    card_id: 801148,
+                    variant: 1,
+                    cents: 848,
+                },
+            ),
+            (
+                SOURCE_CT_ALL_ASK,
+                Ask {
+                    card_id: 801148,
+                    variant: 1 + 16,
+                    cents: 1121,
+                },
+            ),
+            // Source 10 (Zero pro / 1-Day-Ready): EN NM €18.50
+            (
+                SOURCE_CT_ZERO_PRO_ASK,
+                Ask {
+                    card_id: 801148,
+                    variant: 1,
+                    cents: 1850,
+                },
+            ),
+            // Source 11 (Zero normal / private): EN NM €14.11
+            (
+                SOURCE_CT_ZERO_NORMAL_ASK,
+                Ask {
+                    card_id: 801148,
+                    variant: 1,
+                    cents: 1411,
+                },
+            ),
+        ];
+        bytes.extend_from_slice(&(rows.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&0u32.to_le_bytes());
+        for (source, row) in rows {
+            bytes.extend_from_slice(&row.card_id.to_le_bytes());
+            bytes.push(source);
+            bytes.push(row.variant);
+            bytes.extend_from_slice(&1u16.to_le_bytes());
+            bytes.extend_from_slice(&row.cents.to_le_bytes());
+        }
+        let asks = CtAsks::parse(&bytes).unwrap();
+        assert!(asks.has_all_asks());
+        assert!(asks.has_zero_tiers());
+        let comp = |raw: &str| {
+            game_comp(
+                &parse_items(raw)[0],
+                Some(&asks),
+                None,
+                &crate::price_sources::PageSources::empty("riftbound"),
+            )
+        };
+        let nm = comp("801148:NM:EN");
+        assert_eq!(nm["ctMatchAll"]["CLFE"]["grossPkn"], json!(1696.0));
+        assert!(
+            nm["ctMatchAll"]["CLFE"]["pkn"].as_f64().unwrap() < 1696.0,
+            "net of CT seller fee"
+        );
+        assert_eq!(nm["ctMatchZeroAll"]["CLFE"]["grossPkn"], json!(2822.0));
+        assert_eq!(nm["ctMatchZero"]["CLFE"]["grossPkn"], json!(3700.0));
+        assert_eq!(nm["ctMatchZeroNormal"]["CLFE"]["grossPkn"], json!(2822.0));
+        // SP takes condition-or-better (NM €8.48 < SP €11.21).
+        assert_eq!(
+            comp("801148:SP:EN")["ctMatchAll"]["CLFE"]["grossPkn"],
+            json!(1696.0)
+        );
+    }
+
+    #[test]
+    fn pokemon_all_sellers_floor_picks_non_zero_normal_below_zero_and_pro() {
+        let groups = vec![json!({
+            "condition": "near mint",
+            "language": "en",
+            "reverse": false,
+            "firstEdition": false,
+            "minPkn": 3916.0,
+            "offers": 3,
+            "zeroMinPkn": 3916.0,
+            "zeroOffers": 3,
+            "zeroNormalMinPkn": 2822.0,
+            "zeroNormalOffers": 1,
+            "allMinPkn": 1696.0,
+            "allOffers": 6
+        })];
+        let mut comp = json!({});
+        let item = parse_items("220358:NM:EN")[0].clone();
+        set_ct_matches_all(&mut comp, &item, |m| {
+            pick_ct_all_by(
+                &groups,
+                &item.condition,
+                &item.language,
+                item.reverse,
+                item.first_edition,
+                m,
+            )
+        });
+        set_ct_matches_zero_all(&mut comp, &item, |m| {
+            pick_ct_zero_all_by(
+                &groups,
+                &item.condition,
+                &item.language,
+                item.reverse,
+                item.first_edition,
+                m,
+            )
+        });
+        assert_eq!(comp["ctMatchAll"]["CLFE"]["grossPkn"], json!(1696.0));
+        assert_eq!(comp["ctMatchAll"]["CLFE"]["offers"], json!(6));
+        assert!(comp["ctMatchAll"]["CLFE"]["pkn"].as_f64().unwrap() < 1696.0);
+        assert_eq!(comp["ctMatchZeroAll"]["CLFE"]["grossPkn"], json!(2822.0));
+        assert!(parse_all_sellers(Some("1")));
+        assert!(parse_all_sellers(Some("true")));
+        assert!(!parse_all_sellers(Some("0")));
+        assert!(!parse_all_sellers(None));
     }
 
     #[test]
