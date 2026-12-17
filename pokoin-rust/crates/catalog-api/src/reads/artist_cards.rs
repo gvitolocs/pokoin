@@ -185,6 +185,9 @@ fn summary_artist(row: &Value) -> Value {
         "cardCount": pg::js_number(count),
         "imageUrl": leftover_artist_image(&s(row, "image_url")),
         "coverName": s(row, "cover_name"),
+        "coverSet": s(row, "cover_set"),
+        "coverNumber": s(row, "cover_number"),
+        "artLayout": s(row, "art_layout"),
         "artShade": s(row, "art_shade"),
         "profileImageUrl": same_origin_artist_profile_image_url(&s(row, "profile_image_url")),
     })
@@ -212,8 +215,11 @@ async fn artist_summaries(state: &RouteState, limit_raw: Option<&str>) -> Result
           artist.artist, artist.illustrator, artist.normalized_artist,
           {} as artist_slug,
           artist.artist_card_count, versions.blueprint_id, versions.ct_id, versions.name, versions.projected_at,
+          versions.expansion_name as cover_set,
+          versions.expansion_number as cover_number,
           {leftover} as image_url,
           shades.shade as art_shade,
+          coalesce(nullif(leftover_layouts.layout, ''), nullif(candidates.art_layout, ''), '') as art_layout,
           {} as cover_tier,
           cheap.cheapest_price_pkn,
           count(*) over (partition by artist.normalized_artist)::integer as visible_card_count
@@ -222,6 +228,10 @@ async fn artist_summaries(state: &RouteState, limit_raw: Option<&str>) -> Result
           on versions.blueprint_id = artist.blueprint_id
         left join public.marketplace_leftover_art_shades shades
           on shades.ct_id = versions.ct_id
+        left join public.marketplace_leftover_art_layouts leftover_layouts
+          on leftover_layouts.ct_id = versions.ct_id
+        left join public.marketplace_search_candidates candidates
+          on candidates.card_id = versions.card_id
         left join cheap
           on cheap.blueprint_id = versions.blueprint_id
         where versions.product_type = 'card'
@@ -240,6 +250,9 @@ async fn artist_summaries(state: &RouteState, limit_raw: Option<&str>) -> Result
           coalesce(nullif(profiles.profile_image_cdn_url, ''), profiles.profile_image_url) as profile_image_url,
           artist_cards.image_url,
           artist_cards.name as cover_name,
+          artist_cards.cover_set,
+          artist_cards.cover_number,
+          artist_cards.art_layout,
           artist_cards.art_shade
         from artist_cards
         left join public.marketplace_artist_profiles profiles
