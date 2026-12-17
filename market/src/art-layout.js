@@ -14,8 +14,8 @@
  * Pre-Black & White eras have no Full Art — album is always the era
  * illustration window even if geometry stored bleed (Neo Shining, Gold Star).
  * Prize Pack / League Promo *sets* are not a layout.
- * Regular GX and VMAX are full artwork (attacks on the painting) — album
- * bleed even when leftover_layouts still says window.
+ * Regular GX, V, VMAX, VSTAR, and V-UNION are full artwork (attacks on the
+ * painting) — album bleed even when leftover_layouts still says window.
  * Item tiles are Spirit Link / Energy — not Potion, Doll, fossils, or stadiums.
  * Original / Base Set has no full-art leftover except Energy.
  * Fossil items (Antique Jaw Fossil) use the era illustration window.
@@ -67,8 +67,16 @@ export const GALLERY_NUMBER_RE = /\btg\s*\d{1,3}\s*\/\s*tg\s*\d{1,3}\b/i;
 
 /** Regular GX leftover: painting to the edges, attacks on the art. */
 const GX_NAME_RE = /\bgx\b/i;
-/** VMAX leftovers are only full artwork — never a framed illustration box. */
-const VMAX_NAME_RE = /\bvmax\b/i;
+/** Pokémon V / VMAX / VSTAR / V-UNION are always full artwork — never a framed
+ * illustration box. Trailing `V` excludes `V Guard Energy` and `Unown V LV.10`;
+ * `pokedexNumber(card) > 0` excludes sealed products like `Fire Starter Set V`;
+ * `eraHasFullArt(card)` keeps pre-BW `Unown V` (Neo / DP) in `window`. */
+const V_BLEED_NAME_RE = /\b(?:vmax|vstar|v-union)\b|\sv$/i;
+
+function isPokemonVBleedName(card) {
+  const name = String(card?.name || card?.english_name || '').trim();
+  return Boolean(name) && pokedexNumber(card) > 0 && V_BLEED_NAME_RE.test(name);
+}
 
 function isIllustrationContestWindow(card) {
   return /illustration\s*contest/i.test(catalogHay(card));
@@ -293,7 +301,7 @@ export function isAmazingRare(card) {
  * bleed (no Pokédex). Shiny Ultra Rare full-arts do not match. */
 export function isPokemonShinyRareWindow(card) {
   const name = String(card?.name || card?.english_name || '');
-  if (GX_NAME_RE.test(name) || VMAX_NAME_RE.test(name)) {
+  if (GX_NAME_RE.test(name) || isPokemonVBleedName(card)) {
     return false;
   }
   if (pokedexNumber(card) === 0) {
@@ -382,7 +390,7 @@ export function catalogArtLayout(card) {
   if (GX_NAME_RE.test(String(card?.name || card?.english_name || ''))) {
     return 'bleed';
   }
-  if (VMAX_NAME_RE.test(String(card?.name || card?.english_name || ''))) {
+  if (isPokemonVBleedName(card)) {
     return 'bleed';
   }
   if (isPokemonShinyRareWindow(card)) {
@@ -438,7 +446,7 @@ export function resolveArtLayout(card) {
   if (GX_NAME_RE.test(String(card?.name || card?.english_name || ''))) {
     return 'bleed';
   }
-  if (VMAX_NAME_RE.test(String(card?.name || card?.english_name || ''))) {
+  if (isPokemonVBleedName(card)) {
     return 'bleed';
   }
   if (isPokemonShinyRareWindow(card)) {

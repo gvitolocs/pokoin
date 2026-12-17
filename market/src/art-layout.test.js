@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { isFeatureAlbumArt, resolveArtLayout } from './art-layout.js';
+
+test('Pokemon V, VMAX, VSTAR, and V-UNION resolve to full-tile bleed even if stored as window', () => {
+  const cases = [
+    { name: 'Drapion V', set: 'Vivid Voltage', number: 'Ultra Rare | 106/185', art_layout: 'window' },
+    { name: 'Umbreon V', set: 'Evolving Skies', number: 'Ultra Rare | 189/203', art_layout: 'window' },
+    { name: 'Indeedee V', set: 'Shining Fates', number: 'Shiny Rare | SV114', art_layout: 'window' },
+    { name: 'Arceus VSTAR', set: 'Brilliant Stars', number: 'Ultra Rare | 123/172', art_layout: 'window' },
+    { name: 'Mewtwo V-UNION', set: 'SWSH Black Star Promos', number: 'SWSH159', art_layout: 'window' },
+    { name: 'Unown V', set: 'Silver Tempest', number: 'Ultra Rare | 065/195', art_layout: 'window' },
+  ];
+  for (const card of cases) {
+    assert.equal(resolveArtLayout(card), 'bleed', `${card.name} (${card.set}) should be bleed`);
+    assert.equal(isFeatureAlbumArt(card), true, `${card.name} should be a full-height feature tile`);
+  }
+});
+
+test('non-Pokemon V names and pre-BW Unown V stay non-bleed', () => {
+  assert.equal(
+    resolveArtLayout({ name: 'Unown V', set: 'Legends Awakened', number: '79/146', art_layout: 'window' }),
+    'window',
+  );
+  assert.equal(
+    resolveArtLayout({ name: 'Unown V LV.10', set: 'Neo Destiny', number: 'No.201', art_layout: 'window' }),
+    'window',
+  );
+  assert.equal(
+    resolveArtLayout({ name: 'V Guard Energy', set: 'Silver Tempest', number: '169/195', art_layout: 'window' }),
+    'item',
+  );
+  assert.equal(
+    resolveArtLayout({ name: 'Fire Starter Set V', set: 'V Starter Decks', art_layout: 'window' }),
+    'window',
+  );
+});
