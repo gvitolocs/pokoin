@@ -151,11 +151,13 @@ export default function CardArt(props) {
   onSettled(() => {
     const node = img?.closest('.tile');
     if (!node || !figureMask()) return undefined;
-    // CSS exit is 200ms. The margin lets the scale land on the painting
-    // before the layers unmount.
-    const exitMs = 230;
+    // CSS exit is 220ms. The margin lets the scale and 3D tilt land on the
+    // painting before the layers unmount.
+    const exitMs = 240;
     let exitTimer = 0;
     let exitGen = 0;
+    let tiltRaf = 0;
+    let pendingEvent = null;
     const reducedMotion = () => {
       try {
         return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -163,12 +165,45 @@ export default function CardArt(props) {
         return false;
       }
     };
-    const enter = () => {
+    const clearTilt = () => {
+      if (tiltRaf) {
+        window.cancelAnimationFrame(tiltRaf);
+        tiltRaf = 0;
+      }
+      pendingEvent = null;
+      node.style.removeProperty('--fig-rx');
+      node.style.removeProperty('--fig-ry');
+      node.style.removeProperty('--fig-px');
+      node.style.removeProperty('--fig-py');
+    };
+    const applyTilt = (event) => {
+      if (!event || reducedMotion()) return;
+      const rect = node.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const nx = Math.max(-1, Math.min(1, ((event.clientX - rect.left) / rect.width) * 2 - 1));
+      const ny = Math.max(-1, Math.min(1, ((event.clientY - rect.top) / rect.height) * 2 - 1));
+      node.style.setProperty('--fig-rx', `${(-ny * 8.5).toFixed(2)}deg`);
+      node.style.setProperty('--fig-ry', `${(nx * 10.5).toFixed(2)}deg`);
+      node.style.setProperty('--fig-px', `${(nx * 12).toFixed(1)}px`);
+      node.style.setProperty('--fig-py', `${(ny * 8).toFixed(1)}px`);
+    };
+    const onMove = (event) => {
+      if (reducedMotion()) return;
+      pendingEvent = event;
+      if (tiltRaf) return;
+      tiltRaf = window.requestAnimationFrame(() => {
+        tiltRaf = 0;
+        if (pendingEvent) applyTilt(pendingEvent);
+        pendingEvent = null;
+      });
+    };
+    const enter = (event) => {
       exitGen += 1;
       window.clearTimeout(exitTimer);
       exitTimer = 0;
       setFigurePhase('in');
       setShowFigure(true);
+      if (event && 'clientX' in event) applyTilt(event);
       const mask = figureMask();
       loadFigureBox(cdnFetchUrl(mask)).then((box) => {
         if (figureMask() !== mask) return;
@@ -179,6 +214,7 @@ export default function CardArt(props) {
       exitGen += 1;
       window.clearTimeout(exitTimer);
       exitTimer = 0;
+      clearTilt();
       if (reducedMotion()) {
         setShowFigure(false);
         return;
@@ -197,13 +233,16 @@ export default function CardArt(props) {
       leave();
     };
     node.addEventListener('pointerenter', enter);
+    node.addEventListener('pointermove', onMove, { passive: true });
     node.addEventListener('pointerleave', leave);
     node.addEventListener('focusin', enter);
     node.addEventListener('focusout', onFocusOut);
     return () => {
       exitGen += 1;
       window.clearTimeout(exitTimer);
+      clearTilt();
       node.removeEventListener('pointerenter', enter);
+      node.removeEventListener('pointermove', onMove);
       node.removeEventListener('pointerleave', leave);
       node.removeEventListener('focusin', enter);
       node.removeEventListener('focusout', onFocusOut);

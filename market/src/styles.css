@@ -3176,32 +3176,32 @@ html.is-card-banding * {
   animation: none !important;
 }
 
-/* Keep the painting still and enlarge only SAM's transparent Pokemon
- * silhouette, growing from the figure's own centre. The grounding
- * rectangle is never rendered. This duplicate uses the cached card image;
- * the tiny WebP is only its alpha mask. --figure-cx/cy are card fractions
- * of that centre; until the alpha box loads, the origin is the crop centre. */
+/* Keep the painting receding behind while the transparent Pokemon silhouette
+ * leaps forward in 3D out of the card frame and over neighboring tiles.
+ * --figure-cx/cy anchor the scale at the figure's own centre; --fig-rx/ry/px/py
+ * are driven by pointer position on the tile for live 3D tilt and parallax. */
 .tile.tile-album .art-cut img.art-figure-layer {
   pointer-events: none;
   opacity: 0;
+  will-change: transform, scale, translate, opacity;
   transform-origin:
     calc(var(--figure-cx, calc(var(--art-left) + var(--art-width) * 0.5)) * 100%)
     calc(var(--figure-cy, calc(var(--art-top) + var(--art-height) * 0.5)) * 100%);
 }
 
-/* Enter: the cut-out is already pixel-aligned, so scale 1 / opacity 1 is
- * invisible, then it grows from its own centre. */
+/* Enter: the cut-out is already pixel-aligned, then springs upward and out
+ * toward the viewer so wings, flames, and limbs clear the frame. */
 @keyframes album-figure-in {
-  from { scale: 1; opacity: 1; }
-  to { scale: 1.08; opacity: 1; }
+  from { scale: 1; translate: 0 0; opacity: 1; }
+  to { scale: 1.28; translate: 0 -20px; opacity: 1; }
 }
 
-/* Exit: shrink back onto the painting, then fade only in the last 20%
- * so the aligned frame does not pop away. Scale eases across the whole
- * 200ms; the 80% stop holds opacity. */
+/* Exit: shrink and descend back onto the painting, then fade only in the last
+ * 20% so the aligned frame does not pop away. */
 @keyframes album-figure-out {
   from {
-    scale: 1.08;
+    scale: 1.28;
+    translate: 0 -20px;
     opacity: 1;
     animation-timing-function: cubic-bezier(0.4, 0, 1, 1);
   }
@@ -3209,16 +3209,16 @@ html.is-card-banding * {
     opacity: 1;
     animation-timing-function: linear;
   }
-  to { scale: 1; opacity: 0; }
+  to { scale: 1; translate: 0 0; opacity: 0; }
 }
 
 @keyframes album-figure-shadow-in {
   from { scale: 1; translate: 0 0; opacity: 0; }
-  to { scale: 1.08; translate: 0 6px; opacity: 0.62; }
+  to { scale: 1.18; translate: 0 24px; opacity: 0.8; }
 }
 
 @keyframes album-figure-shadow-out {
-  from { scale: 1.08; translate: 0 6px; opacity: 0.62; }
+  from { scale: 1.18; translate: 0 24px; opacity: 0.8; }
   to { scale: 1; translate: 0 0; opacity: 0; }
 }
 
@@ -3227,7 +3227,7 @@ html.is-card-banding * {
  * was hiding. */
 
 .tile.tile-album .art-cut img.art-figure-hover {
-  z-index: 3;
+  z-index: 6;
   -webkit-mask-image: var(--art-figure-mask);
   mask-image: var(--art-figure-mask);
   -webkit-mask-mode: alpha;
@@ -3238,58 +3238,81 @@ html.is-card-banding * {
   mask-position: center;
   -webkit-mask-size: 100% 100%;
   mask-size: 100% 100%;
-  /* data-figure drives the grow and the shrink. A transform transition
-   * never runs: the layers mount already in phase "in". */
 }
 
 /* The mask WebP itself is a solid, transparent-background silhouette. Use
- * it as a separate dark blurred underlay; the sharp layer above remains the
- * original full-colour card art, so the Pokemon interior is never hollow. */
+ * it as a deep, counter-parallaxing cast shadow underlay so the elevated
+ * full-colour figure reads with real physical air gap off the backdrop. */
 .tile.tile-album .art-cut img.art-figure-shadow {
-  z-index: 2;
-  filter: brightness(0) blur(9px) !important;
+  z-index: 5;
+  filter: brightness(0) blur(16px) !important;
 }
 
 .tile.tile-album .art-cut img.art-figure-hover[data-figure="in"] {
   opacity: 1;
-  scale: 1.08;
-  animation: album-figure-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) both !important;
-  filter: drop-shadow(0 8px 10px rgb(0 0 0 / 0.42)) !important;
+  scale: 1.28;
+  translate: 0 -20px;
+  transform:
+    perspective(680px)
+    translate3d(var(--fig-px, 0px), var(--fig-py, 0px), 42px)
+    rotateX(var(--fig-rx, 0deg))
+    rotateY(var(--fig-ry, 0deg)) !important;
+  transition: transform 0.12s cubic-bezier(0.2, 0.8, 0.2, 1) !important;
+  animation: album-figure-in 0.28s cubic-bezier(0.22, 1.18, 0.36, 1) both !important;
+  filter:
+    drop-shadow(0 6px 8px rgb(0 0 0 / 0.55))
+    drop-shadow(0 24px 34px rgb(0 0 0 / 0.72))
+    contrast(1.05)
+    saturate(1.1) !important;
 }
 
 .tile.tile-album .art-cut img.art-figure-hover[data-figure="out"] {
   opacity: 0;
   scale: 1;
-  animation: album-figure-out 0.2s both !important;
-  filter: drop-shadow(0 8px 10px rgb(0 0 0 / 0.42)) !important;
+  translate: 0 0;
+  transform: perspective(680px) translate3d(0, 0, 0) rotateX(0deg) rotateY(0deg) !important;
+  transition: transform 0.22s cubic-bezier(0.4, 0, 1, 1) !important;
+  animation: album-figure-out 0.22s both !important;
+  filter:
+    drop-shadow(0 5px 7px rgb(0 0 0 / 0.42))
+    drop-shadow(0 16px 22px rgb(0 0 0 / 0.52)) !important;
 }
 
 .tile.tile-album .art-cut img.art-figure-shadow[data-figure="in"] {
-  opacity: 0.62;
-  scale: 1.08;
-  translate: 0 6px;
-  animation: album-figure-shadow-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) both !important;
-  filter: brightness(0) blur(9px) !important;
+  opacity: 0.8;
+  scale: 1.18;
+  translate: 0 24px;
+  transform:
+    perspective(680px)
+    translate3d(calc(var(--fig-px, 0px) * -0.85), calc(var(--fig-py, 0px) * -0.65), 0px)
+    rotateX(calc(var(--fig-rx, 0deg) * 0.5))
+    rotateY(calc(var(--fig-ry, 0deg) * 0.5)) !important;
+  transition: transform 0.14s cubic-bezier(0.2, 0.8, 0.2, 1) !important;
+  animation: album-figure-shadow-in 0.28s cubic-bezier(0.22, 1.18, 0.36, 1) both !important;
+  filter: brightness(0) blur(16px) !important;
 }
 
 .tile.tile-album .art-cut img.art-figure-shadow[data-figure="out"] {
   opacity: 0;
   scale: 1;
   translate: 0 0;
-  animation: album-figure-shadow-out 0.2s cubic-bezier(0.4, 0, 1, 1) both !important;
-  filter: brightness(0) blur(9px) !important;
+  transform: perspective(680px) translate3d(0, 0, 0) rotateX(0deg) rotateY(0deg) !important;
+  transition: transform 0.22s cubic-bezier(0.4, 0, 1, 1) !important;
+  animation: album-figure-shadow-out 0.22s cubic-bezier(0.4, 0, 1, 1) both !important;
+  filter: brightness(0) blur(16px) !important;
 }
 
-/* Defocus follows the phase, not :hover, so the painting eases back while
- * the cut-out is still on its way out. */
+/* Defocus and dim the backdrop painting edge-to-edge into deep bokeh while
+ * the cut-out leaps toward the viewer (no inward shrink that would expose
+ * an inner frame seam). */
 .tile.tile-album:has(img.art-figure-hover[data-figure="in"]) .art-cut img:not(.art-figure-layer) {
-  filter: blur(2px) saturate(1.05) !important;
-  transition: filter 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) !important;
+  filter: blur(4px) brightness(0.62) saturate(0.82) !important;
+  transition: filter 0.26s cubic-bezier(0.2, 0.8, 0.2, 1) !important;
 }
 
 .tile.tile-album:has(img.art-figure-hover[data-figure="out"]) .art-cut img:not(.art-figure-layer) {
   filter: none !important;
-  transition: filter 0.2s cubic-bezier(0.4, 0, 1, 1) !important;
+  transition: filter 0.22s cubic-bezier(0.4, 0, 1, 1) !important;
 }
 
 /* Chrome object-view-box crops the base scan into the element itself. Keep
@@ -12990,32 +13013,40 @@ dialog.zoom:not([open]) {
 
 .artwork-test-card:focus .art-cut img.art-figure-hover[data-figure="in"] {
   opacity: 1;
-  scale: 1.08;
-  animation: album-figure-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) both !important;
-  filter: drop-shadow(0 8px 10px rgb(0 0 0 / 0.42)) !important;
+  scale: 1.28;
+  translate: 0 -20px;
+  animation: album-figure-in 0.28s cubic-bezier(0.22, 1.18, 0.36, 1) both !important;
+  filter:
+    drop-shadow(0 6px 8px rgb(0 0 0 / 0.55))
+    drop-shadow(0 24px 34px rgb(0 0 0 / 0.72))
+    contrast(1.05)
+    saturate(1.1) !important;
 }
 
 .artwork-test-card:focus .art-cut img.art-figure-hover[data-figure="out"] {
   opacity: 0;
   scale: 1;
-  animation: album-figure-out 0.2s both !important;
-  filter: drop-shadow(0 8px 10px rgb(0 0 0 / 0.42)) !important;
+  translate: 0 0;
+  animation: album-figure-out 0.22s both !important;
+  filter:
+    drop-shadow(0 5px 7px rgb(0 0 0 / 0.42))
+    drop-shadow(0 16px 22px rgb(0 0 0 / 0.52)) !important;
 }
 
 .artwork-test-card:focus .art-cut img.art-figure-shadow[data-figure="in"] {
-  opacity: 0.62;
-  scale: 1.08;
-  translate: 0 6px;
-  animation: album-figure-shadow-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) both !important;
-  filter: brightness(0) blur(9px) !important;
+  opacity: 0.8;
+  scale: 1.18;
+  translate: 0 24px;
+  animation: album-figure-shadow-in 0.28s cubic-bezier(0.22, 1.18, 0.36, 1) both !important;
+  filter: brightness(0) blur(16px) !important;
 }
 
 .artwork-test-card:focus .art-cut img.art-figure-shadow[data-figure="out"] {
   opacity: 0;
   scale: 1;
   translate: 0 0;
-  animation: album-figure-shadow-out 0.2s cubic-bezier(0.4, 0, 1, 1) both !important;
-  filter: brightness(0) blur(9px) !important;
+  animation: album-figure-shadow-out 0.22s cubic-bezier(0.4, 0, 1, 1) both !important;
+  filter: brightness(0) blur(16px) !important;
 }
 
 .artwork-hover-hint {
@@ -15808,7 +15839,7 @@ html:has(.wallet-page) .brand span {
 @supports (object-view-box: none) {
   .tile.tile-album:has(img.art-figure-hover) {
     position: relative;
-    z-index: 6;
+    z-index: 30;
     overflow: visible;
     contain: none;
     min-height: 0;
@@ -15816,7 +15847,7 @@ html:has(.wallet-page) .brand span {
 
   .tile-pile-wrap:has(img.art-figure-hover) {
     position: relative;
-    z-index: 6;
+    z-index: 30;
   }
 
   .tile.tile-album:has(img.art-figure-hover) .tile-art,
@@ -15836,7 +15867,7 @@ html:has(.wallet-page) .brand span {
   }
 
   .tile.tile-album:has(img.art-figure-hover) .tile-meta {
-    z-index: 4;
+    z-index: 3;
   }
 }
 
@@ -15850,10 +15881,13 @@ html:has(.wallet-page) .brand span {
   .artwork-test-card:focus .art-cut img.art-figure-shadow[data-figure="in"],
   .artwork-test-card:focus .art-cut img.art-figure-shadow[data-figure="out"] {
     animation: none !important;
+    transition: none !important;
+    transform: none !important;
   }
 
-  .tile.tile-album:has(img.art-figure-hover[data-figure]) .art-cut img:not(.art-figure-layer) {
+  .tile.tile-album:not(.is-landscape):has(img.art-figure-hover[data-figure]) .art-cut img:not(.art-figure-layer) {
     transition: none !important;
+    transform: none !important;
   }
 }
 
