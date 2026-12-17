@@ -138,3 +138,29 @@ test('XY Legendary (XY74–XY83) and Mythical (XY110–XY120) full-art promos re
     'window',
   );
 });
+
+test('Mega Evolution 2-card Legendary Stadium halves resolve to full-tile bleed', () => {
+  const cases = [
+    { name: 'Legendary Summit', set: 'Delta Reign', number: 'Uncommon | 096', art_layout: 'window' },
+    { name: 'Legendary Summit (Left)', set: 'Delta Reign', number: 'Uncommon | 096', art_layout: 'window' },
+    { name: 'Legendary Summit (Right)', set: 'Delta Reign', number: 'Uncommon | 097', art_layout: 'window' },
+    { name: 'Legendary Summit', set: 'Storm Emeralda', number: '073/076', art_layout: 'window' },
+    { name: 'Legendary Pyroduct (Left)', set: 'Delta Reign', number: 'Uncommon | 094', art_layout: 'window' },
+    { name: 'Legendary Pyroduct Right)', set: 'Delta Reign', number: 'Uncommon | 095', art_layout: 'window' },
+    { name: 'Legendary Lava Tube', set: 'Storm Emeralda', number: '075/076', art_layout: 'window' },
+    { name: 'Legendary Trench (Left)', set: 'Delta Reign', number: 'Uncommon | 098', art_layout: 'window' },
+    { name: 'Legendary Marine Trench', set: 'Storm Emeralda', number: '071/076', art_layout: 'window' },
+  ];
+  for (const card of cases) {
+    assert.equal(resolveArtLayout(card), 'bleed', `${card.name} (${card.set}) should be bleed`);
+    assert.equal(isFeatureAlbumArt(card), true, `${card.name} should be a full-height feature tile`);
+  }
+  assert.equal(
+    resolveArtLayout({ name: 'Legend Box', set: 'Undaunted', number: 'Uncommon | 75/90', art_layout: 'window' }),
+    'window',
+  );
+  assert.equal(
+    resolveArtLayout({ name: 'Area Zero Underdepths', set: 'Stellar Crown', number: 'Uncommon | 131/142', art_layout: 'window' }),
+    'window',
+  );
+});
