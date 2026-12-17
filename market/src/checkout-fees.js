@@ -1,5 +1,5 @@
-/** Buyer-side Pokoin commission on card items (5%); never deducted from seller proceeds. */
-export const CHECKOUT_COMMISSION_RATE = 0.05;
+/** Buyer-side Pokoin commission on card items (3%); never deducted from seller proceeds. */
+export const CHECKOUT_COMMISSION_RATE = 0.03;
 /** Optional shipping cover if the parcel is lost (+5%). Off unless the buyer adds it. */
 export const CHECKOUT_INSURANCE_RATE = 0.05;
 /** A lost parcel is covered for this share of the card subtotal. */
@@ -17,7 +17,7 @@ export function insuranceEurCents(subtotalEurCents) {
   return Math.round(Math.max(0, Number(subtotalEurCents) || 0) * CHECKOUT_INSURANCE_RATE);
 }
 
-/** Item price including the 5% Pokoin buyer commission (displayed under the base price, Vinted-style). */
+/** Item price including the 3% Pokoin buyer commission (displayed under the base price, Vinted-style). */
 export function priceWithCommissionPkn(pricePkn) {
   const base = Math.max(0, Number(pricePkn) || 0);
   return money(base * (1 + CHECKOUT_COMMISSION_RATE));

@@ -1698,8 +1698,8 @@ async fn the_checkout_quote_prices_the_balance_discount_from_the_server_balance(
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{quote}");
-    // 1000 PKN of cards = 500 cents (5% commission = 25 cents).
-    assert_eq!(quote["grandTotalCents"], json!(500 + 25 + shipping));
+    // 1000 PKN of cards = 500 cents.
+    assert_eq!(quote["grandTotalCents"], json!(500 + 15 + shipping));
     assert_eq!(quote["shippingTotalCents"], json!(shipping));
     // 700 PKN of balance, all 1000 PKN eligible: 350 cents.
     assert_eq!(quote["pknVoucher"]["pkn"], json!(700));
@@ -1720,7 +1720,7 @@ async fn the_checkout_quote_prices_the_balance_discount_from_the_server_balance(
     assert_eq!(quote["pknDiscount"]["applied"], json!(true));
     assert_eq!(quote["pknDiscount"]["pkn"], json!(700));
     assert_eq!(quote["pknDiscount"]["eurCents"], json!(350));
-    assert_eq!(quote["chargeCents"], json!(500 + 25 + shipping - 350));
+    assert_eq!(quote["chargeCents"], json!(500 + 15 + shipping - 350));
     assert_eq!(
         quote["shipments"][0]["amountCents"],
         json!(price("IT", 1, false))
@@ -1825,10 +1825,10 @@ async fn the_checkout_quote_prices_each_seller_parcel_with_its_own_service() {
         json!(if givi_tracked { "tracked" } else { "untracked" })
     );
     assert_eq!(quote["shippingTotalCents"], json!(red_cents + givi_cents));
-    // 1000 PKN of cards = 500 cents (5% commission = 25 cents).
+    // 1000 PKN of cards = 500 cents.
     assert_eq!(
         quote["grandTotalCents"],
-        json!(500 + 25 + red_cents + givi_cents)
+        json!(500 + 15 + red_cents + givi_cents)
     );
     assert_eq!(quote["tracked"], json!(false));
     assert_eq!(quote["shippingServices"]["givi"], shipments[1]["serviceId"]);
