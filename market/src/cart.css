@@ -504,6 +504,29 @@
   line-height: 1;
 }
 
+.bk-commission-incl {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.28rem;
+  margin-top: 0.22rem;
+  color: #34d399;
+  font-size: 0.78rem;
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+.bk-commission-incl .bk-shield-icon {
+  flex: none;
+}
+
+.bk-commission-incl em {
+  color: rgb(52 211 153 / 0.78);
+  font-size: 0.72rem;
+  font-style: normal;
+  font-weight: 500;
+}
+
 .bk-unit,
 .bk-was { margin-top: 0.4rem; color: var(--muted); }
 
@@ -1156,6 +1179,46 @@ a.bk-shelf-sub { color: var(--bk-link); }
 }
 
 .bk-balance em {
+  display: block;
+  margin-top: 0.15rem;
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-style: normal;
+}
+
+.bk-insurance {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin-top: 0.65rem;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--g5);
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.02);
+  font-size: 0.86rem;
+  line-height: 1.35;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.bk-insurance.is-on {
+  border-color: rgb(52 211 153 / 0.45);
+  background: rgb(52 211 153 / 0.07);
+}
+
+.bk-insurance input {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  margin: 0.14rem 0 0;
+  accent-color: #34d399;
+}
+
+.bk-insurance strong {
+  font-weight: 650;
+}
+
+.bk-insurance em {
   display: block;
   margin-top: 0.15rem;
   color: var(--muted);

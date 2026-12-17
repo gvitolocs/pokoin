@@ -29,6 +29,11 @@ import {
   sellerCountryLabel,
   sellerHref,
 } from '@market/listing-meta.js';
+import {
+  commissionEurCents,
+  insuranceEurCents,
+  priceWithCommissionPkn,
+} from '@market/checkout-fees.js';
 import { formatLocalFromEurCents, formatPkn, formatPknNumber } from '@market/pkn.js';
 import { authFrom } from '@market/punchouts.js';
 import { SHIP_TO_COUNTRIES, shipFromCountryName, shipFromCountryOptionLabel } from '@market/ship-countries.js';
@@ -123,6 +128,15 @@ export function InfoIcon() {
       <circle cx="12" cy="12" r="11" fill="currentColor" />
       <rect x="10.8" y="10" width="2.4" height="7" rx="1.1" fill="#111" />
       <circle cx="12" cy="6.8" r="1.5" fill="#111" />
+    </svg>
+  );
+}
+
+function ShieldIcon() {
+  return (
+    <svg class="bk-shield-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M12 3 5 6v6c0 4.6 3 7.8 7 9 4-1.2 7-4.4 7-9V6l-7-3Z" />
+      <path d="m9.2 12.2 1.9 1.9 3.8-4" />
     </svg>
   );
 }
@@ -327,6 +341,13 @@ export function BasketRow(props) {
           <Show when={drop()}><span class="bk-deal-badge">-{drop().percent}%</span></Show>
           <BigPrice pricePkn={row().pricePkn} sellerAcceptsPkn={accepts()} />
         </div>
+        <Show when={Number(row().pricePkn) > 0}>
+          <div class="bk-commission-incl" title="Includes 5% Pokoin commission">
+            <ShieldIcon />
+            <span>{buyerFormat(priceWithCommissionPkn(row().pricePkn), accepts())}</span>
+            <em>incl. 5% Pokoin</em>
+          </div>
+        </Show>
         <Show when={qty() > 1}>
           <div class="bk-unit">{qty()} copies · {buyerFormat(Number(row().pricePkn) * qty(), accepts())}</div>
         </Show>
@@ -427,8 +448,10 @@ export function BasketSummary(props) {
   const subtotal = () => props.totals.selectedSubtotalPkn;
   const balance = () => Math.max(0, Math.trunc(Number(props.availablePkn) || 0));
   const discountOn = () => Boolean(props.useBalance && props.discount.pkn >= 1 && !props.discountPaused);
-  const insuranceCents = () => Math.round((props.subtotalEurCents || 0) * 0.05);
+  const commissionCents = () => commissionEurCents(props.subtotalEurCents || 0);
+  const insuranceCents = () => insuranceEurCents(props.subtotalEurCents || 0);
   const estimatedTotalCents = () => (props.subtotalEurCents || 0)
+    + commissionCents()
     + Math.max(0, props.shipping.cents || 0)
     + (props.insurance && props.subtotalEurCents > 2000 ? insuranceCents() : 0);
   const nudgeLabel = () => (props.nudge
@@ -518,6 +541,12 @@ export function BasketSummary(props) {
       </div>
 
       <dl class="bk-sum-lines">
+        <Show when={commissionCents() > 0}>
+          <div class="bk-sum-commission">
+            <dt>Pokoin commission (5%)</dt>
+            <dd>{formatLocalFromEurCents(commissionCents(), props.currency)}</dd>
+          </div>
+        </Show>
         <div>
           <dt>
             Shipping{props.shipping.count ? ` · ${props.shipping.count} parcel${props.shipping.count === 1 ? '' : 's'}` : ''}
@@ -526,7 +555,7 @@ export function BasketSummary(props) {
         </div>
         <Show when={props.insurance && props.subtotalEurCents > 2000}>
           <div>
-            <dt>Insurance 5%</dt>
+            <dt>Insurance (+5%)</dt>
             <dd>{formatLocalFromEurCents(insuranceCents(), props.currency)}</dd>
           </div>
         </Show>
@@ -577,16 +606,16 @@ export function BasketSummary(props) {
       </Show>
 
       <Show when={props.subtotalEurCents > 2000 && props.onInsurance}>
-        <label class="bk-gift bk-insurance">
+        <label class={['bk-insurance', { 'is-on': props.insurance }]}>
           <input
             type="checkbox"
             checked={props.insurance}
             onChange={(event) => props.onInsurance(event.target.checked)}
           />
           <span>
-            Insurance 5%
+            <strong>Add shipping insurance (+5%)</strong>
             <em>
-              {formatLocalFromEurCents(insuranceCents(), props.currency)}
+              +{formatLocalFromEurCents(insuranceCents(), props.currency)}
               {' · covers 80% of the cards if the parcel is lost'}
             </em>
           </span>

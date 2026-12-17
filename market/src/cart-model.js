@@ -3,7 +3,7 @@
 // Buy-it-again and how the browser basket meets the account basket. Shipping
 // previews live in cart-shipping.js. No React — node:test covers them.
 
-import { pknBalanceVoucher } from './checkout-fees.js';
+import { commissionEurCents, insuranceEurCents, pknBalanceVoucher } from './checkout-fees.js';
 import { isSoldOrder } from './order-status.js';
 import { conditionTone, listingLanguageCode } from './listing-meta.js';
 import { CART_MAX, SAVED_MAX } from './cart-rows.js';
@@ -247,7 +247,12 @@ export function settleCheckoutRows(items = [], { rowIds = [], listingIds = [] } 
  * euro-cent rounded down, and the card is still charged at least €0.50.
  * `shippingCents` is the shipping estimate in euro-cents (0 when unknown).
  */
-export function balanceDiscount({ balancePkn = 0, items = [], shippingCents = 0 } = {}) {
+export function balanceDiscount({
+  balancePkn = 0,
+  items = [],
+  shippingCents = 0,
+  insurance = false,
+} = {}) {
   let subtotalPkn = 0;
   let eligiblePkn = 0;
   for (const row of items) {
@@ -256,7 +261,10 @@ export function balanceDiscount({ balancePkn = 0, items = [], shippingCents = 0 
     subtotalPkn += line;
     if (row.sellerAcceptsPkn !== false) eligiblePkn += line;
   }
-  const totalCents = Math.round(subtotalPkn / 2) + Math.max(0, Math.round(Number(shippingCents) || 0));
+  const subtotalCents = Math.round(subtotalPkn / 2);
+  const commissionCents = commissionEurCents(subtotalCents);
+  const coverCents = insurance && subtotalCents > 2000 ? insuranceEurCents(subtotalCents) : 0;
+  const totalCents = subtotalCents + commissionCents + coverCents + Math.max(0, Math.round(Number(shippingCents) || 0));
   // Same voucher rule checkout applies (and the server re-checks).
   const voucher = pknBalanceVoucher({ availablePkn: balancePkn, eligiblePkn, chargeEurCents: totalCents });
   const cents = voucher.eurCents;

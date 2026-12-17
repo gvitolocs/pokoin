@@ -17,8 +17,8 @@ use crate::error::{ApiError, StoreError};
 use crate::state::{AuthedUser, DomainState};
 use crate::store::{self, LedgerOp};
 
-/// Buyer-side Pokoin markup (3%), never a deduction from seller item proceeds.
-pub const CHECKOUT_COMMISSION_RATE: f64 = 0.03;
+/// Buyer-side Pokoin commission (5%), never a deduction from seller item proceeds.
+pub const CHECKOUT_COMMISSION_RATE: f64 = 0.05;
 /// Insurance is 5% of the card subtotal (paid by the buyer, optional).
 pub const CHECKOUT_INSURANCE_RATE: f64 = 0.05;
 
@@ -3441,6 +3441,7 @@ pub async fn create_order_checkout_session(
             "totalPkn": items.iter().map(|item| item.quantity * item.unit_price_pkn).sum::<i64>(),
             "totalEURCents": quote.grand_total_cents,
             "buyerMarkupCents": quote.buyer_markup_cents,
+            "buyerMarkupBps": crate::domain::settlement::BUYER_MARKUP_BPS,
             "settlementModel": crate::domain::settlement::MODEL,
             "shippingEURCents": quote.shipping_total_cents,
             "insuranceEURCents": quote.insurance_cents,
