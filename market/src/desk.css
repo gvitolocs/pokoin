@@ -8323,3 +8323,10 @@ button.sell-quote.is-src-pokoin {
   border-color: color-mix(in srgb, var(--strat-color) 58%, transparent);
   color: var(--strat-color);
 }
+
+.pricer-plan-more {
+  display: flex;
+  justify-content: center;
+  padding: 0.65rem 0.5rem 0.35rem;
+  border-top: 1px solid var(--g5, rgb(255 255 255 / 0.08));
+}

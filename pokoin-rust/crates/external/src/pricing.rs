@@ -317,7 +317,7 @@ pub fn effective_match(strategy: &Value) -> Match {
 }
 
 /// A stored strategy's source (unknown: CardTrader) and basis.
-fn source_and_basis(strategy: &Value) -> (&'static str, &'static str) {
+pub fn source_and_basis(strategy: &Value) -> (&'static str, &'static str) {
     let raw = word(strategy, "source", 20);
     let source = SOURCES.iter().copied().find(|known| *known == raw).unwrap_or("cardtrader");
     (source, basis_for(source, &word(strategy, "basis", 20)))
