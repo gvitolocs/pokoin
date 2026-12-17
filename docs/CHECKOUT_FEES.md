@@ -7,20 +7,20 @@ Owner-confirmed 17 October 2026. This supersedes earlier copy describing 3% as a
 Keep the existing platform charge and later separate Connect transfers. Direct Charges and split buyer payments are not selected. A different Connect pricing plan is not implied by these application changes; do not advertise zero Connect costs without the actual account agreement.
 
 - Card item subtotal: the sellers’ prices.
-- Pokoin markup: **3% of the total card-item subtotal**, added to the buyer’s bill before Stripe. Round once, half up, in integer minor units. Shipping and optional cover remain separate.
-- Buyer total: cards + buyer markup + shipping + optional cover − optional PKN credit discount.
-- Seller gross: that seller’s full card subtotal + their shipping. Do not subtract the 3% markup.
+- Pokoin markup: **5% of the total card-item subtotal**, added to the buyer’s bill before Stripe (updated from legacy 3%; legacy 3% stored orders remain supported for settlement). Round once, half up, in integer minor units. Shipping and optional 5% cover remain separate.
+- Buyer total: cards + 5% Pokoin commission + shipping + optional 5% cover − optional PKN credit discount.
+- Seller gross: that seller’s full card subtotal + their shipping. Do not subtract the 5% markup.
 - Seller transfer: seller gross − allocated actual processor costs − applicable refunds/adjustments.
 
-For PKN-only orders the buyer pays card subtotal plus 3% and each seller receives their full card subtotal. The debit, seller credits, and treasury markup are integer PKN ledger legs in one atomic operation. There is no invented Stripe processing charge on PKN ledger payments. New PKN orders carry the same settlement-model version so they are distinguishable from legacy seller-commission orders; the Stripe fee-freeze path applies only to EUR orders.
+For PKN-only orders the buyer pays card subtotal plus 5% and each seller receives their full card subtotal. The debit, seller credits, and treasury markup are integer PKN ledger legs in one atomic operation. There is no invented Stripe processing charge on PKN ledger payments. New PKN orders carry the same settlement-model version so they are distinguishable from legacy seller-commission orders; the Stripe fee-freeze path applies only to EUR orders.
 
 ## Actual payment costs and the single fixed fee
 
 `domain/settlement.rs` uses the fee Stripe actually reports on the original charge’s expanded balance transaction, not an assumed Danish card tariff. This includes the payment’s fixed component exactly once. Actual balance fee details/reference/currency are preserved for audit.
 
-The total charge fee is allocated by each seller’s item-plus-shipping amount. Integer floor shares are computed first; remaining cents go to the largest fractional remainders, with seller ID breaking ties deterministically. Seller shares sum exactly to the actual charge fee; ordering sellers cannot change their allocation. The 3% markup itself is never a seller-cost line.
+The total charge fee is allocated by each seller’s item-plus-shipping amount. Integer floor shares are computed first; remaining cents go to the largest fractional remainders, with seller ID breaking ties deterministically. Seller shares sum exactly to the actual charge fee; ordering sellers cannot change their allocation. The 5% markup itself is never a seller-cost line.
 
-Example: €100 cards split €75/€25, no shipping/cover/discount. Buyer pays €103. If Stripe reports an actual €1.85 fee, seller cost shares are €1.39/€0.46; transfers are €73.61/€24.54. Transfers €98.15 + Stripe €1.85 + Pokoin markup €3 = buyer €103. The actual fee varies by transaction and agreement.
+Example: €100 cards split €75/€25, no shipping/cover/discount. Buyer pays €105. If Stripe reports an actual €1.85 fee, seller cost shares are €1.39/€0.46; transfers are €73.61/€24.54. Transfers €98.15 + Stripe €1.85 + Pokoin commission €5 = buyer €105. The actual fee varies by transaction and agreement.
 
 If Stripe settles the balance transaction in another currency, use that transaction’s exact gross amount relative to the EUR charge amount to translate its fee to EUR cents, rounding once. Store both original amounts and the original currency. Do not treat DKK minor units as EUR cents or hard-code a currency rate.
 

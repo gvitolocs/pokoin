@@ -867,8 +867,8 @@ function CheckoutDesk() {
                   </div>
                   <div>
                     <dt>
-                      <span>Pokoin buyer markup 3%</span>
-                      <FeeTip label="About the buyer markup">
+                      <span>Pokoin commission 5%</span>
+                      <FeeTip label="About the Pokoin commission">
                         Added to the buyer’s card subtotal. It is not deducted from the seller’s card price.
                       </FeeTip>
                     </dt>
@@ -927,7 +927,7 @@ function CheckoutDesk() {
                       </For>
                     </Show>
                     <div>
-                      <dt>Pokoin buyer markup 3%</dt>
+                      <dt>Pokoin commission 5%</dt>
                       <dd>{moneyFromEurCents(q().buyerMarkupCents || 0)}</dd>
                     </div>
                     <Show when={!allowUntracked()}>
