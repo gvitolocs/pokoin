@@ -34,6 +34,9 @@ function logCardArt(event, detail) {
  * card language first (market/src/lang-scans.js); the leftover scan is its
  * fallback. Crops (`cut`) keep the leftover: their windows are measured on it.
  */
+/** Masks confirmed empty/404 so hovering e.g. Energy or flat Stadiums never blurs the tile. */
+const emptyFigureMasks = new Set();
+
 export default function CardArt(props) {
   const langSrc = () => (props.cut ? '' : langScanUrl(props.langScans, searchLang()));
   const urls = createMemo(
@@ -198,14 +201,23 @@ export default function CardArt(props) {
       });
     };
     const enter = (event) => {
+      const mask = figureMask();
+      if (!mask || emptyFigureMasks.has(mask)) return;
       exitGen += 1;
       window.clearTimeout(exitTimer);
       exitTimer = 0;
       setFigurePhase('in');
       setShowFigure(true);
       if (event && 'clientX' in event) applyTilt(event);
-      const mask = figureMask();
       loadFigureBox(cdnFetchUrl(mask)).then((box) => {
+        if (!box) {
+          emptyFigureMasks.add(mask);
+          if (figureMask() === mask) {
+            clearTilt();
+            setShowFigure(false);
+          }
+          return;
+        }
         if (figureMask() !== mask) return;
         setFigureHit({ mask, box });
       });
