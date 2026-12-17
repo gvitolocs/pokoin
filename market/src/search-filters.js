@@ -96,12 +96,20 @@ export function artworkVersionKey(card) {
   return `id:${card?.id || card?.card_id || ''}`;
 }
 
-/** Artist pile popup order: normal printing, Poké Ball, Master Ball, then the rest. */
+/**
+ * Artist pile cover & popup order: normal colored printing first, then Poké Ball,
+ * Master Ball, generic Secret Rare, Gold/Ghost, and Rainbow/Hyper Rare last so a
+ * same-artwork pile always shows the colored printing instead of the rainbow variant.
+ */
 export function pileCardTier(card) {
+  const kind = String(card?.rarityKind || card?.rarity_kind || '').trim().toLowerCase();
   const identity = printingIdentity(card);
-  const blob = `${identity.rarity || ''} ${identity.tileLine || ''} ${card.rarity || ''} ${card.expansion_name || card.expansionName || ''}`
+  const blob = `${identity.rarity || ''} ${identity.tileLine || ''} ${card?.rarity || ''} ${card?.number || ''} ${card?.expansion_name || card?.expansionName || ''}`
     .toLowerCase()
     .replace(/é/g, 'e');
+  if (kind === 'rainbow' || /\brainbow\b|hyper\s*rare/.test(blob)) return 5;
+  if (kind === 'gold' || kind === 'ghost' || /\bgold\b|ghost\s*rare/.test(blob)) return 4;
+  if (/\bsecret\s*rare\b/.test(blob)) return 3;
   if (blob.includes('master ball')) return 2;
   if (blob.includes('poke ball')) return 1;
   return 0;
@@ -139,6 +147,13 @@ export function groupArtworkRows(cards) {
     if (id && group.seen.has(id)) continue;
     if (id) group.seen.add(id);
     group.cards.push(card);
+  }
+  // Keep the colored/normal printing as group.cards[0] (album tile cover) ahead of
+  // Poké Ball, Master Ball, Secret Rare, Gold, and Rainbow variants (stable within tier).
+  for (const group of map.values()) {
+    if (group.cards.length > 1) {
+      group.cards.sort((a, b) => pileCardTier(a) - pileCardTier(b));
+    }
   }
   return [...map.values()];
 }
