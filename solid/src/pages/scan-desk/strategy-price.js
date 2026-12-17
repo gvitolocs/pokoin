@@ -18,6 +18,7 @@ import {
   strategyTarget,
   strategyZeroOnly,
 } from '../../../../market/src/pricer.js';
+import { priceGame } from '../../../../market/src/inventory-price.js';
 import { effectiveRowPricing } from './pricing.js';
 
 /** The label of the Cardmarket link on a row priced by no rule. */
@@ -59,7 +60,7 @@ function rowChoiceKey(row, defaults) {
 export function rowStrategyKey(row, defaults, pricingData) {
   const key = rowChoiceKey(row, defaults);
   if (!key) return '';
-  const rowGame = String(row?.game || defaults?.game || '').trim();
+  const rowGame = priceGame(row, defaults?.game || '');
   const strategy = resolveRowStrategy(row, defaults, pricingData);
   // A choice whose strategy or group is gone has no rule to read: the key still
   // says what the row picked, so switching away from it is seen as a change.

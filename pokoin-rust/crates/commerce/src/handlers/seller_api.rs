@@ -772,6 +772,7 @@ pub fn quote_item(item: &Value, game: &str) -> PriceItem {
         graded: false,
         signed: item["signed"] == true,
         altered: item["altered"] == true,
+        game: (!game.trim().is_empty()).then(|| game.to_string()),
     }
 }
 

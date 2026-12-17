@@ -1,9 +1,10 @@
 // Scan desk price suggestions: the default listing price follows the row's
-// facets (condition, language, reverse finish, 1st edition) from sold comps
-// slices (`marketplace-card-sales?slices=1`), relaxing the condition first and
-// then language tiers (KO → JP → European → EN → other) when a facet has no sold data.
-// The chain is sold comps → cheapest listed PKN → the €10,000 fallback below, so a
-// scanned row always reaches the upload with a default price.
+// facets (condition, language, finish, 1st edition) from cards still currently
+// for sale in the latest day's CardTrader daily dump (`suggestPriceFromActiveMarket`),
+// then falls back to Pokoin trends — facet-matched trend slices
+// (`marketplace-card-sales?slices=1`), Cardmarket guide trend, TCGplayer market,
+// and other sellers' cheapest Pokoin listing (`suggestTrendFallbackFromComp`) —
+// and only reaches the €10,000 fallback when no market or trend data exists.
 // Spec: docs/SCAN_LISTING_WORKFLOW.md.
 
 import { pknFromPriceInput, priceInputFromPkn } from './seller-currency.js';
@@ -45,12 +46,54 @@ export function facetSignature(row = {}) {
 }
 
 export function scanFacets(row = {}) {
+  const finish = String(row.foilState ?? row.foil_state ?? '').trim().toLowerCase();
   return {
     condition: row.condition || '',
     language: String(row.language || '').toUpperCase(),
-    reverse: (row.foilState ?? row.foil_state) === 'reverse',
+    reverse: finish === 'reverse' || Boolean(row.reverse),
+    foil: finish === 'foil' || finish === 'holo' || Boolean(row.foil),
     firstEdition: Boolean(row.firstEdition ?? row.first_edition),
+    graded: Boolean(row.graded),
+    signed: Boolean(row.signed),
+    altered: Boolean(row.altered),
   };
+}
+
+function positivePkn(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/**
+ * Currently-for-sale price (PKN, net of CardTrader fees) from the latest day's
+ * CardTrader daily dump for this row's exact facets: pro floor on Pokémon
+ * (or Zero-all for the exact facet when no pro offer exists), Zero floor on
+ * every other TCG. Graded, signed or altered copies never price from raw asks.
+ */
+export function suggestPriceFromActiveMarket(comp, facets = {}) {
+  if (!comp || typeof comp !== 'object') return null;
+  if (facets.graded || facets.signed || facets.altered) return null;
+  return positivePkn(comp.ctMatchedPkn)
+    ?? positivePkn(comp.ctMatch?.CLFE?.pkn)
+    ?? positivePkn(comp.ctMatchZeroAll?.CLFE?.pkn)
+    ?? null;
+}
+
+/**
+ * Non-sold trend fallback from a price-check comp when no currently-for-sale
+ * CardTrader daily dump offer and no facet trend slices exist: Cardmarket
+ * price-guide trend (same finish first), TCGplayer market, then other sellers'
+ * cheapest active Pokoin ask.
+ */
+export function suggestTrendFallbackFromComp(comp, facets = {}) {
+  if (!comp || typeof comp !== 'object') return null;
+  if (facets.graded || facets.signed || facets.altered) return null;
+  return positivePkn(comp.sources?.cardmarket?.trend?.F?.pkn)
+    ?? positivePkn(comp.sources?.cardmarket?.trend?.['']?.pkn)
+    ?? positivePkn(comp.sources?.tcgplayer?.market?.F?.pkn)
+    ?? positivePkn(comp.sources?.tcgplayer?.market?.['']?.pkn)
+    ?? positivePkn(comp.pokoinCheapestPkn)
+    ?? null;
 }
 
 function byFreshness(a, b) {

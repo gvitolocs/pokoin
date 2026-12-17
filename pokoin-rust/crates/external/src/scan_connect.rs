@@ -279,9 +279,23 @@ pub fn normalize_defaults(input: &Value, base: &Value) -> Value {
         }
     }
 
+    let clean_game = |raw: &str, fallback: &str| -> String {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            fallback.to_string()
+        } else {
+            let normalized = crate::db::normalize_game(trimmed);
+            if normalized.is_empty() {
+                fallback.to_string()
+            } else {
+                normalized
+            }
+        }
+    };
+
     json!({
         "game": if has(&src, "game") {
-            pick(&GAMES, src.get("game").and_then(Value::as_str).unwrap_or_default(), &str_of("game", "pokemon"))
+            clean_game(src.get("game").and_then(Value::as_str).unwrap_or_default(), &str_of("game", "pokemon"))
         } else { str_of("game", "pokemon") },
         "language": if has(&src, "language") {
             pick(&LANGUAGES, src.get("language").and_then(Value::as_str).unwrap_or_default(), &str_of("language", "EN"))
@@ -1125,8 +1139,101 @@ pub fn row_f64(row: &Value, column: &str) -> Option<f64> {
     n.is_finite().then_some(n)
 }
 
+/// Infer the canonical game from a scanner catalog id like `pokemon_western`,
+/// `pokemon-en`, `onepiece-en`, `one_piece_jp`, `riftbound`, or `mtg`.
+pub fn game_from_catalog(catalog: &str) -> Option<String> {
+    let raw = catalog.trim().to_lowercase();
+    if raw.is_empty() || raw == "tcgplayer" {
+        return None;
+    }
+    let normalized_sep = raw.replace('-', "_");
+    let stripped = [
+        "_western",
+        "_english",
+        "_japanese",
+        "_chinese",
+        "_generic",
+        "_singles",
+        "_all",
+        "_en",
+        "_jp",
+        "_ja",
+        "_it",
+        "_de",
+        "_fr",
+        "_es",
+        "_pt",
+        "_ko",
+        "_kr",
+        "_zh",
+        "_zht",
+    ]
+    .iter()
+    .find_map(|suffix| normalized_sep.strip_suffix(suffix))
+    .unwrap_or(&normalized_sep);
+    let candidate = match stripped {
+        "onepiece" | "op" => "one_piece",
+        "mtg" => "magic",
+        "ygo" => "yugioh",
+        "fab" => "flesh_and_blood",
+        "dbs" => "dragon_ball_super",
+        "swu" => "star_wars",
+        other => other,
+    };
+    if candidate == "pokemon"
+        || crate::db::INGEST_GAMES
+            .iter()
+            .any(|(id, _, _)| *id == candidate)
+    {
+        return Some(candidate.to_string());
+    }
+    None
+}
+
+/// The row's own explicit game (`listing_snapshot.game`, `recognition.game`,
+/// `recognition.catalog`, or `defaults_snapshot.game`), without falling back
+/// to the batch's current `defaults.game`.
+pub fn row_explicit_game(row: &Value) -> Option<String> {
+    let read_game = |obj: Option<&Value>| {
+        obj.and_then(|v| v.get("game"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(crate::db::normalize_game)
+    };
+    if let Some(g) = read_game(row.get("listing_snapshot")) {
+        return Some(g);
+    }
+    let rec = row.get("recognition");
+    if let Some(g) = read_game(rec) {
+        return Some(g);
+    }
+    if let Some(g) = rec
+        .and_then(|r| r.get("catalog"))
+        .and_then(Value::as_str)
+        .and_then(game_from_catalog)
+    {
+        return Some(g);
+    }
+    read_game(row.get("defaults_snapshot"))
+}
+
+/// The canonical TCG of one scan row: its own `defaults_snapshot`/`recognition`
+/// game first, falling back to `batch_defaults.game`, then `"pokemon"`.
+pub fn item_game(row: &Value, batch_defaults: Option<&Value>) -> String {
+    if let Some(explicit) = row_explicit_game(row) {
+        return explicit;
+    }
+    let fallback = batch_defaults
+        .and_then(|d| d.get("game"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    crate::db::normalize_game(fallback)
+}
+
 /// `itemView`.
 pub fn item_view(row: &Value) -> Value {
+    let explicit_game = row_explicit_game(row).unwrap_or_default();
     let mut view = json!({
         "id": row.get("id"),
         "batchId": row.get("batch_id"),
@@ -1172,6 +1279,7 @@ pub fn item_view(row: &Value) -> Value {
     });
     // The row's own pricing choice (`row_pricing`); null = the batch's.
     view["pricing"] = clean_row_pricing(row.get("pricing").unwrap_or(&Value::Null));
+    view["game"] = json!(explicit_game);
     view
 }
 
@@ -1274,5 +1382,46 @@ fn ms_of(value: Option<&Value>) -> i64 {
         Some(Value::String(text)) => crate::time_util::ms_from_iso(text).unwrap_or(0),
         Some(Value::Number(number)) => number.as_i64().unwrap_or(0),
         _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod per_card_game_tests {
+    use super::*;
+
+    #[test]
+    fn game_from_catalog_maps_scanner_prefixes() {
+        assert_eq!(game_from_catalog("pokemon-en").as_deref(), Some("pokemon"));
+        assert_eq!(
+            game_from_catalog("onepiece-en").as_deref(),
+            Some("one_piece")
+        );
+        assert_eq!(
+            game_from_catalog("one_piece_jp").as_deref(),
+            Some("one_piece")
+        );
+        assert_eq!(game_from_catalog("riftbound").as_deref(), Some("riftbound"));
+        assert_eq!(game_from_catalog("magic-en").as_deref(), Some("magic"));
+        assert_eq!(game_from_catalog("mtg").as_deref(), Some("magic"));
+        assert_eq!(game_from_catalog(""), None);
+    }
+
+    #[test]
+    fn item_game_prefers_row_explicit_game_over_batch_default() {
+        let batch_defaults = json!({ "game": "riftbound" });
+        let pokemon_row = json!({
+            "listing_snapshot": { "game": "pokemon" },
+            "defaults_snapshot": { "game": "riftbound" }
+        });
+        assert_eq!(item_game(&pokemon_row, Some(&batch_defaults)), "pokemon");
+        let catalog_row = json!({
+            "recognition": { "catalog": "onepiece-en" },
+            "defaults_snapshot": { "game": "pokemon" }
+        });
+        assert_eq!(item_game(&catalog_row, Some(&batch_defaults)), "one_piece");
+        let fallback_row = json!({
+            "defaults_snapshot": { "game": "magic" }
+        });
+        assert_eq!(item_game(&fallback_row, Some(&batch_defaults)), "magic");
     }
 }

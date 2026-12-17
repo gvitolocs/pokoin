@@ -219,6 +219,7 @@ const PATCH_LOCATION_IF_EMPTY_SQL: &str = r#"
           update public.marketplace_user_listings
           set location = $2, updated_at = now()
           where id = $1::uuid
+            and coalesce(btrim(location), '') = ''
           returning id, source_listing_id, quantity_available, status, card_id, location
 "#;
 
@@ -921,6 +922,14 @@ pub async fn reconcile_cardtrader_inventory(args: ReconcileArgs<'_>) -> ApiResul
         result["summary"]["powerToolsReconcile"] = reconcile;
         result["summary"]["needsPowerToolsReview"] = json!(review);
         amended = true;
+    } else if let Some(backfill) =
+        backfill_unlocated_ct_listings(db, firestore, &seller_uid, products).await
+    {
+        result["summary"]["locationsBackfilled"] = json!(backfill.filled);
+        if let Some(meta) = backfill.pt_meta {
+            result["summary"]["ptLocationBackfill"] = meta;
+        }
+        amended = true;
     }
     // Pokoin → CardTrader: list what is only on Pokoin, after the plan linked
     // every Pokoin listing that already has a CardTrader twin.
@@ -963,6 +972,142 @@ pub async fn reconcile_cardtrader_inventory(args: ReconcileArgs<'_>) -> ApiResul
         .await?;
     }
     Ok(result)
+}
+
+const PT_BACKFILL_COOLDOWN_MS: i64 = 6 * 3_600_000;
+
+struct LocationBackfillResult {
+    filled: i64,
+    pt_meta: Option<Value>,
+}
+
+/// Best-effort post-reconcile location backfill for active/paused CardTrader
+/// listings whose Pokoin `location` is still blank. Runs AFTER quantity
+/// reconciliation so `updated_at` bumps never race `APPLY_CT_QUANTITY_SQL`.
+/// Never overwrites an existing Pokoin location, never fails the reconcile,
+/// and throttles live Power Tools inventory fetches when no new unlocated
+/// PT-linked cards have arrived within 6 hours.
+async fn backfill_unlocated_ct_listings(
+    db: &DbPools,
+    firestore: &dyn FirestoreStore,
+    seller_uid: &str,
+    products: &[NormalizedProduct],
+) -> Option<LocationBackfillResult> {
+    let unlocated = match crate::cardtrader::link::unlocated_ct_listings(db, seller_uid).await {
+        Ok(rows) if !rows.is_empty() => rows,
+        Ok(_) => return None,
+        Err(error) => {
+            tracing::warn!(seller_uid, error = %error.message, "cardtrader location backfill: could not load unlocated listings");
+            return None;
+        }
+    };
+
+    let (pt_games, pt_pending_count) =
+        crate::cardtrader::link::pending_pt_backfill_games(products, &unlocated);
+
+    let mut pt_locations: Option<HashMap<String, String>> = None;
+    let mut pt_meta: Option<Value> = None;
+
+    if !pt_games.is_empty() {
+        let now_ms = crate::time_util::now_ms();
+        let should_fetch_pt = match read_seller_sync(db, seller_uid).await {
+            Ok(Some(prev)) => {
+                let prev_meta = prev.pointer("/last_sync_summary/ptLocationBackfill");
+                let prev_ms = prev_meta
+                    .and_then(|m| m.get("checkedAt"))
+                    .and_then(Value::as_str)
+                    .and_then(crate::time_util::ms_from_iso);
+                let prev_unmatched = prev_meta
+                    .and_then(|m| m.get("unmatchedCount"))
+                    .and_then(Value::as_u64)
+                    .map(|n| n as usize);
+                !matches!(
+                    (prev_ms, prev_unmatched),
+                    (Some(at), Some(prev_n))
+                        if now_ms.saturating_sub(at) < PT_BACKFILL_COOLDOWN_MS
+                            && pt_pending_count <= prev_n
+                )
+            }
+            _ => true,
+        };
+
+        if should_fetch_pt {
+            if let Ok(pt_doc) = crate::powertools::read_power_tools_doc(firestore, seller_uid).await
+            {
+                if let Ok(jwt) = crate::powertools::session_from_doc(&pt_doc) {
+                    if !jwt.is_empty() {
+                        let account = pt_doc.data.get("metadata").unwrap_or(&Value::Null);
+                        let matched_account = matches!(
+                            crate::powertools::cardtrader_match(firestore, seller_uid, account)
+                                .await,
+                            Ok(Value::Bool(true))
+                        );
+                        if matched_account {
+                            let client = crate::powertools::PowerToolsClient::new();
+                            match client
+                                .fetch_inventory_locations_by_product_id(&jwt, &pt_games)
+                                .await
+                            {
+                                Ok(map) => {
+                                    pt_locations = Some(map);
+                                }
+                                Err(error) => {
+                                    if error.code.as_deref() == Some("powertools_session_expired") {
+                                        crate::powertools::mark_session_expired(
+                                            firestore, seller_uid,
+                                        )
+                                        .await;
+                                    }
+                                    tracing::warn!(
+                                        seller_uid,
+                                        code = error.code.as_deref().unwrap_or(""),
+                                        error = %error.message,
+                                        "cardtrader location backfill: Power Tools inventory lookup failed"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let candidates = crate::cardtrader::link::match_backfill_locations(
+        products,
+        &unlocated,
+        pt_locations.as_ref(),
+    );
+    let filled = match crate::cardtrader::link::backfill_empty_locations(
+        db,
+        seller_uid,
+        &candidates,
+    )
+    .await
+    {
+        Ok(n) => n,
+        Err(error) => {
+            tracing::warn!(seller_uid, error = %error.message, "cardtrader location backfill: write failed");
+            0
+        }
+    };
+
+    if pt_locations.is_some() {
+        let remaining_pt = pt_pending_count.saturating_sub(filled.max(0) as usize);
+        pt_meta = Some(json!({
+            "checkedAt": crate::time_util::iso_from_ms(crate::time_util::now_ms()),
+            "pendingCount": pt_pending_count,
+            "filled": filled,
+            "unmatchedCount": remaining_pt,
+            "games": pt_games,
+        }));
+    }
+
+    if filled > 0 || pt_meta.is_some() {
+        Some(LocationBackfillResult { filled, pt_meta })
+    } else {
+        None
+    }
 }
 
 /// The Postgres reads and writes of the standard (not 1-Day Ready)
@@ -1076,18 +1221,24 @@ impl ReconcileStore for PgReconcileStore<'_> {
         reactivate_hidden: bool,
         meta: &'a Value,
     ) -> BoxFuture<'a, ApiResult<Option<Value>>> {
-        Box::pin(create_imported_listing(
-            self.0,
-            seller_uid,
-            seller_name,
-            seller_country,
-            product,
-            card_id,
-            marketplace_game_for_product(product),
-            reactivate_hidden,
-            meta,
-            "",
-        ))
+        let initial_location =
+            crate::cardtrader::sync_core::location_from_user_data_field(&product.user_data_field)
+                .unwrap_or_default();
+        Box::pin(async move {
+            create_imported_listing(
+                self.0,
+                seller_uid,
+                seller_name,
+                seller_country,
+                product,
+                card_id,
+                marketplace_game_for_product(product),
+                reactivate_hidden,
+                meta,
+                &initial_location,
+            )
+            .await
+        })
     }
 
     fn delist<'a>(&'a self, listing_id: &'a str) -> BoxFuture<'a, ApiResult<Option<Value>>> {

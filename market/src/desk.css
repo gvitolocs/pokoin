@@ -7742,6 +7742,85 @@ button.sell-quote.is-src-pokoin {
   color: var(--yellow, #ffd33d);
 }
 
+.inv-loc-jump {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+}
+
+.inv-loc-jump-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--g4, #282433);
+  border-radius: 8px;
+  background: var(--g2, #14121c);
+  color: var(--text, #e8e6f0);
+  font: inherit;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.inv-loc-jump-input:focus {
+  outline: none;
+  border-color: rgb(255 211 61 / 0.55);
+}
+
+.loc-filter-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  margin-bottom: 0.85rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--g4, #282433);
+  border-radius: 12px;
+  background: rgb(20 18 28 / 0.72);
+}
+
+.loc-filter-inputs {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.loc-pos-jump-input {
+  width: 11.5rem;
+  flex: 0 0 auto;
+}
+
+.loc-search-input {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.loc-filter-clear {
+  flex: 0 0 auto;
+}
+
+.loc-game-pills,
+.loc-pos-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.loc-game-badge {
+  display: inline-block;
+  margin-left: 0.45rem;
+  padding: 1px 6px;
+  border: 1px solid rgb(255 211 61 / 0.35);
+  border-radius: 999px;
+  background: rgb(255 211 61 / 0.1);
+  color: var(--yellow, #ffd33d);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  vertical-align: middle;
+}
+
 .inv-loc-empty {
   margin: 0;
   padding: 10px 10px 6px;

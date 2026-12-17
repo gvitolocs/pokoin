@@ -1,11 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  boxPositionBuckets,
+  extractBoxExtraGames,
+  filterBoxStacks,
   filterInventoryRows,
+  groupBoxStacks,
   INVENTORY_SORTS,
   inventoryFacets,
   locationBoxSuggestions,
   matchesLocationFilter,
+  mergeBoxRows,
   normalizeLocationToken,
   sortInventoryRows,
   sumInventoryValuePkn,
@@ -133,4 +138,55 @@ test('multi-condition filter and extended PowerTools sort modes work on inventor
     sortInventoryRows(book, 'diff-down', { marketPriceOf: (r) => comps[r.id] }).map((r) => r.id),
     ['1', '2', '3', '4'],
   );
+});
+
+test('2-part box positions, 3-part range filter, box buckets, and cross-game merge', () => {
+  const mixed = [
+    { id: 'a', cardName: 'Pikachu', location: 'FUOCOBOMBA 003·23', marketplaceGame: 'pokemon', quantityAvailable: 1 },
+    { id: 'b', cardName: 'Forest', location: 'FUOCOBOMBA 003·24', marketplaceGame: 'magic', quantityAvailable: 2 },
+    { id: 'c', cardName: 'Ranged', location: 'BOX A·3·5-9', marketplaceGame: 'pokemon', quantityAvailable: 1 },
+    { id: 'd', cardName: 'HighPos', location: 'FUOCOBOMBA 003·9999', marketplaceGame: 'pokemon', quantityAvailable: 1 },
+    { id: 'e', cardName: 'Unnumbered', location: 'FUOCOBOMBA 003', marketplaceGame: 'pokemon', quantityAvailable: 1 },
+  ];
+  const facets = inventoryFacets(mixed);
+  const f3 = facets.boxes.find((b) => b.name === 'FUOCOBOMBA 003');
+  assert.deepEqual(f3.positions.map((p) => p.position), [23, 24, 9999]);
+  assert.deepEqual(f3.positionRange, { min: 23, max: 9999 });
+
+  // 3-part range matches position inside 5-9
+  assert.equal(matchesLocationFilter(mixed[2], 'BOX A·3·7'), true);
+  assert.equal(matchesLocationFilter(mixed[2], 'BOX A·3·10'), false);
+
+  // Position 9999 sorts before unnumbered slots
+  const stacks = groupBoxStacks(mixed, 'FUOCOBOMBA 003');
+  assert.deepEqual(stacks[0].postings.map((r) => r.id), ['a', 'b', 'd', 'e']);
+
+  // filterBoxStacks filters by position, game, and text
+  assert.deepEqual(filterBoxStacks(stacks, { position: 23 })[0].postings.map((r) => r.id), ['a']);
+  assert.deepEqual(filterBoxStacks(stacks, { game: 'magic' })[0].postings.map((r) => r.id), ['b']);
+  assert.deepEqual(filterBoxStacks(stacks, { query: 'forest' })[0].postings.map((r) => r.id), ['b']);
+
+  // boxPositionBuckets uses exact chips when <= 24 and ranges when > 24
+  const small = boxPositionBuckets(stacks, { maxChips: 24 });
+  assert.equal(small.mode, 'chips');
+  assert.deepEqual(small.items.map((i) => i.min), [23, 24, 9999]);
+  const bigRows = Array.from({ length: 40 }, (_, i) => ({
+    id: `r${i}`, cardName: `Card ${i}`, location: `BIG·${i + 1}`, quantityAvailable: 1,
+  }));
+  const big = boxPositionBuckets(groupBoxStacks(bigRows, 'BIG'), { maxChips: 24 });
+  assert.equal(big.mode, 'ranges');
+  assert.ok(big.items.length >= 4 && big.items.length <= 12);
+
+  // extractBoxExtraGames and mergeBoxRows combine all TCGs cleanly
+  assert.deepEqual(
+    extractBoxExtraGames([{ game: 'pokemon' }, { game: 'magic' }, { game: 'riftbound' }, { game: 'magic' }], 'pokemon'),
+    ['magic', 'riftbound'],
+  );
+  const merged = mergeBoxRows(
+    [mixed[0], mixed[2]],
+    { magic: [mixed[1]] },
+    'FUOCOBOMBA 003',
+    'pokemon',
+  );
+  assert.deepEqual(merged.map((r) => r.id), ['a', 'b']);
 });

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { catalogSlugMatchesCard } from './image-urls.js';
 import {
   gamePrices, inventoryMarketLabel, inventoryMarketValue, marketAmountLabel, priceCheckGroups, priceCheckItem, priceCheckKey, priceGame,
 } from './inventory-price.js';
@@ -292,4 +293,30 @@ test('CardTrader Zero pro and Zero normal stay strictly separate', () => {
   // No normal Zero offer returns null rather than falling back to pro Zero.
   const proOnly = { '261054:NM:IT:': { ctMatchZero: { CLFE: { pkn: 399, grossPkn: 436, offers: 2 } } } };
   assert.equal(inventoryMarketValue(proOnly, zeraora, 'cardtraderzeronormal'), null);
+});
+
+test('priceGame resolves per-card TCG from game, catalog, imageUrl, and defaultsSnapshot', () => {
+  assert.equal(priceGame({ game: 'one_piece' }, 'riftbound'), 'one_piece');
+  assert.equal(priceGame({ recognition: { catalog: 'onepiece-en' } }, 'pokemon'), 'one_piece');
+  assert.equal(priceGame({ recognition: { catalog: 'mtg-en' } }, 'pokemon'), 'magic');
+  assert.equal(priceGame({ imageUrl: '/card-images/riftbound/400553_card.jpg' }, 'pokemon'), 'riftbound');
+  assert.equal(priceGame({ defaultsSnapshot: { game: 'pokemon' } }, 'riftbound'), 'pokemon');
+  assert.equal(priceGame({ cardId: '716646' }, 'riftbound'), 'riftbound');
+});
+
+test('catalogSlugMatchesCard matches Farfetchd without hyphen mismatch', () => {
+  assert.equal(
+    catalogSlugMatchesCard(
+      '/card-images/12345_farfetchd-55-144.jpg',
+      { id: '24690', name: "Farfetch'd", number: '55/144' },
+    ),
+    true,
+  );
+  assert.equal(
+    catalogSlugMatchesCard(
+      '/card-images/12345_pikachu-v-union.jpg',
+      { id: '24690', name: "Farfetch'd", number: '55/144' },
+    ),
+    false,
+  );
 });

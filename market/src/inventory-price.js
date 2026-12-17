@@ -23,9 +23,40 @@ function finishFlags(row) {
   ].filter(([on]) => on).map(([, flag]) => flag).join('');
 }
 
+/** Map a mobile scanner catalog prefix (`onepiece-en`, `riftbound`, `mtg`) to a Pokoin game id. */
+function gameFromCatalog(raw) {
+  const text = String(raw || '').trim().toLowerCase();
+  if (!text) return '';
+  const direct = knownGameId(text);
+  if (direct) return direct;
+  const head = text.split(/[-_\s/:]/)[0] || '';
+  if (head === 'onepiece' || head === 'op') return 'one_piece';
+  if (head === 'mtg') return 'magic';
+  if (head === 'ygo') return 'yugioh';
+  if (head === 'fab') return 'flesh_and_blood';
+  if (head === 'dbs') return 'dragon_ball_super';
+  if (head === 'swu') return 'star_wars';
+  return knownGameId(head) || '';
+}
+
+/** Extract a non-pokemon game id from a catalog image path like `/card-images/riftbound/...`. */
+function gameFromImageUrl(raw) {
+  const match = String(raw || '').match(/\/card-images\/([a-z0-9_-]+)\//i);
+  if (!match) return '';
+  const candidate = match[1].toLowerCase().replace(/-/g, '_');
+  return knownGameId(candidate) || '';
+}
+
 /** The game a row's card id belongs to: card ids are per game. */
 export function priceGame(row, fallback = 'pokemon') {
-  return knownGameId(row?.marketplaceGame || row?.marketplace_game) || knownGameId(fallback) || 'pokemon';
+  return (
+    knownGameId(row?.marketplaceGame || row?.marketplace_game || row?.game)
+    || gameFromCatalog(row?.recognition?.catalog)
+    || gameFromImageUrl(row?.imageUrl || row?.cardImageUrl || row?.card_image_url)
+    || knownGameId(row?.defaultsSnapshot?.game || row?.defaults_snapshot?.game)
+    || knownGameId(fallback)
+    || 'pokemon'
+  );
 }
 
 /**

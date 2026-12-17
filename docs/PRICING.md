@@ -8,10 +8,14 @@ Since 2026-10-15 every place that prices a card from CardTrader uses one rule
 > **condition**, **language**, **reverse** and **first edition**.
 
 - Offers come from `cardtrader_market_listing_snapshots` (the complete daily
-  book). Offers not seen in the last 3 days, sellers on vacation
-  (`cardtrader_seller_vacation.on_vacation`) and graded, signed or altered
-  copies do not count. A graded, signed or altered listing has no CardTrader
-  price.
+  book). Only offers present in each blueprint's **latest daily dump snapshot**
+  (`last_seen_at >= max(last_seen_at) - 1 hour` within the 3-day freshness
+  window) count — vanished/sold ghost rows from earlier days, sellers on
+  vacation (`cardtrader_seller_vacation.on_vacation`) and graded, signed or
+  altered copies do not count. A graded, signed or altered listing has no
+  CardTrader price. When pricing for a connected seller (`exclude_ct_sellers`),
+  Pokémon reads the live book directly so the seller's own CardTrader listings
+  are always excluded across both Zero and non-Zero strategies.
 - Private (`normal`) sellers do not count: their one-off asks undercut the
   market and made every comp too low.
 - No fallback to another facet. A reverse holo is never priced from the plain

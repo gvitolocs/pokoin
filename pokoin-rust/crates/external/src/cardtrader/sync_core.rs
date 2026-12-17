@@ -192,6 +192,24 @@ pub fn parse_pokoin_listing_id(user_data_field: &str) -> String {
     String::new()
 }
 
+/// Safe storage location extracted from a CardTrader product's `user_data_field`.
+/// Rejects empty strings, Pokoin's own `pokoin:<uuid>` back-link, and purely
+/// numeric IDs (which Power Tools writes as `ptProduct._id`, e.g. `"5076892"`).
+pub fn location_from_user_data_field(raw: &str) -> Option<String> {
+    let text = clean_text(Some(raw), 120);
+    if text.is_empty() {
+        return None;
+    }
+    if text.to_ascii_lowercase().starts_with("pokoin:") {
+        return None;
+    }
+    if text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let formatted = crate::powertools::format_unambiguous_pt_location(&text);
+    (!formatted.is_empty()).then_some(formatted)
+}
+
 /// The normalized product the reconcile works with (`normalizeProduct`).
 /// It holds only what Pokoin reads, never the export row: a 12,523-product
 /// export kept as JSON took the job from 25 MB to 1.77 GB (Pi, 2026-10-10).
@@ -1141,4 +1159,32 @@ pub fn product_link_needs_refresh(link: Option<&Value>, listing_id: &str, bluepr
     }
     let link_missing = link.get("missing_from_ct").map(truthy).unwrap_or(false);
     link_missing != missing_from_ct
+}
+
+#[cfg(test)]
+mod udf_location_tests {
+    use super::*;
+
+    #[test]
+    fn location_from_user_data_field_rejects_numeric_and_pokoin_links() {
+        assert_eq!(location_from_user_data_field(""), None);
+        assert_eq!(location_from_user_data_field("   "), None);
+        assert_eq!(location_from_user_data_field("5076892"), None);
+        assert_eq!(
+            location_from_user_data_field("pokoin:9f8b7c6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d"),
+            None
+        );
+        assert_eq!(
+            location_from_user_data_field("POKOIN:9f8b7c6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d"),
+            None
+        );
+        assert_eq!(
+            location_from_user_data_field("FUOCOBOMBA 004 - 68").as_deref(),
+            Some("FUOCOBOMBA 004·68")
+        );
+        assert_eq!(
+            location_from_user_data_field("Binder A·2").as_deref(),
+            Some("Binder A·2")
+        );
+    }
 }

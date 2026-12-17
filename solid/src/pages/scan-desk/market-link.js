@@ -14,6 +14,7 @@ import {
   fetchTcgplayerRedirect,
   tcgplayerSearchHref,
 } from '@market/api.js';
+import { publicGamePath } from '@market/game.js';
 import { cardmarketSearchUrl } from '@market/identity.js';
 
 // The row's reference market and URL checks are pure logic and live with the
@@ -24,18 +25,22 @@ export { marketRefForRow };
 
 /** The external page of one market for one card, in that market's own fallback order. */
 async function sourceUrl(card, source, gameId) {
-  if (source === 'pokoin') return `/marketplace/en/cards/${card.id}`;
+  const opts = gameId ? { game: gameId } : {};
+  if (source === 'pokoin') {
+    const path = `/marketplace/en/cards/${card.id}`;
+    return publicGamePath(path, gameId) || path;
+  }
   if (source === 'cardtrader') {
-    return cardtraderPublicUrl(card) || await fetchCardtraderRedirect(card).catch(() => '');
+    return cardtraderPublicUrl(card) || await fetchCardtraderRedirect(card, opts).catch(() => '');
   }
   if (source === 'tcgplayer') {
-    return (await fetchTcgplayerRedirect(card).catch(() => '')) || tcgplayerSearchHref(card) || '';
+    return (await fetchTcgplayerRedirect(card, opts).catch(() => '')) || tcgplayerSearchHref(card) || '';
   }
   // Cardmarket, its guide and its scanned offers: the stored product first, so a
   // known match opens straight away; the redirect, then a search of the market.
-  const found = await fetchCardmarketMatches(card).catch(() => null);
+  const found = await fetchCardmarketMatches(card, opts).catch(() => null);
   return found?.primary
-    || (await fetchCardmarketRedirect(card).catch(() => ''))
+    || (await fetchCardmarketRedirect(card, opts).catch(() => ''))
     || cardmarketSearchUrl(card, gameId);
 }
 

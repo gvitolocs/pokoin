@@ -483,6 +483,29 @@ const APPLY_LOCATIONS_SQL: &str = r#"
       returning listing.id
 "#;
 
+/// Backfill ONLY listings whose Pokoin location is currently blank. Never
+/// overwrites a seller-maintained location.
+const BACKFILL_EMPTY_LOCATIONS_SQL: &str = r#"
+      update public.marketplace_user_listings as listing
+      set location = located.location, updated_at = now()
+      from unnest($2::text[], $3::text[]) as located(source_listing_id, location)
+      where listing.seller_uid = $1
+        and listing.source_listing_id = located.source_listing_id
+        and coalesce(btrim(listing.location), '') = ''
+        and coalesce(btrim(located.location), '') <> ''
+      returning listing.id
+"#;
+
+const UNLOCATED_CT_LISTINGS_SQL: &str = r#"
+      select source_listing_id,
+             coalesce(nullif(btrim(marketplace_game), ''), 'pokemon') as game
+      from public.marketplace_user_listings
+      where seller_uid = $1
+        and status in ('active', 'paused')
+        and source_listing_id like 'ct:%'
+        and coalesce(btrim(location), '') = ''
+"#;
+
 /// Write each matched product's Power Tools location onto its linked Pokoin
 /// listing. Returns how many listings changed.
 pub async fn apply_power_tools_locations(db: &DbPools, seller_uid: &str, locations: &[(String, String)]) -> ApiResult<i64> {
@@ -495,6 +518,126 @@ pub async fn apply_power_tools_locations(db: &DbPools, seller_uid: &str, locatio
         .write("pokemon", APPLY_LOCATIONS_SQL, &[json!(seller_uid), Value::Array(sources), Value::Array(values)])
         .await?;
     Ok(rows.len() as i64)
+}
+
+/// Active/paused CardTrader-linked listings for `seller_uid` whose Pokoin
+/// location is still empty, returned as `(ct_product_id, marketplace_game)`.
+pub async fn unlocated_ct_listings(
+    db: &DbPools,
+    seller_uid: &str,
+) -> Result<HashMap<String, String>, Box<ApiError>> {
+    let rows = db
+        .write("pokemon", UNLOCATED_CT_LISTINGS_SQL, &[json!(seller_uid)])
+        .await
+        .map_err(Box::new)?;
+    let mut out = HashMap::with_capacity(rows.len());
+    for row in rows {
+        let source = clean_text_value(row.get("source_listing_id").unwrap_or(&Value::Null), 120);
+        let ct_id = crate::cardtrader::sync_core::parse_ct_product_id(&source);
+        if ct_id.is_empty() {
+            continue;
+        }
+        let game = clean_text_value(row.get("game").unwrap_or(&Value::Null), 40).to_lowercase();
+        out.insert(
+            ct_id,
+            if game.is_empty() {
+                "pokemon".into()
+            } else {
+                game
+            },
+        );
+    }
+    Ok(out)
+}
+
+/// Fill blank locations only on linked listings (never overwrites non-empty
+/// Pokoin locations). Returns how many listings were updated.
+pub async fn backfill_empty_locations(
+    db: &DbPools,
+    seller_uid: &str,
+    locations: &[(String, String)],
+) -> Result<i64, Box<ApiError>> {
+    if locations.is_empty() {
+        return Ok(0);
+    }
+    let sources: Vec<Value> = locations
+        .iter()
+        .map(|(id, _)| json!(crate::cardtrader::sync_core::ct_source_listing_id(id)))
+        .collect();
+    let values: Vec<Value> = locations
+        .iter()
+        .map(|(_, location)| json!(location))
+        .collect();
+    let rows = db
+        .write(
+            "pokemon",
+            BACKFILL_EMPTY_LOCATIONS_SQL,
+            &[
+                json!(seller_uid),
+                Value::Array(sources),
+                Value::Array(values),
+            ],
+        )
+        .await
+        .map_err(Box::new)?;
+    Ok(rows.len() as i64)
+}
+
+/// Pure matcher for automatic post-reconcile location backfill on unlocated
+/// CardTrader products:
+/// 1. Exact `ct.user_data_field == ptProduct._id` against the seller's live
+///    Power Tools inventory (when provided).
+/// 2. Otherwise a safe non-numeric, non-`pokoin:<uuid>` `user_data_field`
+///    written directly on CardTrader.
+pub fn match_backfill_locations(
+    products: &[NormalizedProduct],
+    unlocated_ct_ids: &HashMap<String, String>,
+    pt_by_product_id: Option<&HashMap<String, String>>,
+) -> Vec<(String, String)> {
+    let mut matched = Vec::new();
+    for product in products {
+        if !unlocated_ct_ids.contains_key(&product.id) {
+            continue;
+        }
+        let udf = clean_text(Some(&product.user_data_field), 160);
+        if udf.is_empty() {
+            continue;
+        }
+        if let Some(pt_loc) = pt_by_product_id.and_then(|map| map.get(&udf)) {
+            if !pt_loc.is_empty() {
+                matched.push((product.id.clone(), pt_loc.clone()));
+                continue;
+            }
+        }
+        if let Some(loc) = crate::cardtrader::sync_core::location_from_user_data_field(&udf) {
+            matched.push((product.id.clone(), loc));
+        }
+    }
+    matched
+}
+
+/// Games that have at least one unlocated CardTrader listing carrying a purely
+/// numeric `user_data_field` (Power Tools `ptProduct._id`), plus the total
+/// count of such pending unlocated products.
+pub fn pending_pt_backfill_games(
+    products: &[NormalizedProduct],
+    unlocated_ct_ids: &HashMap<String, String>,
+) -> (Vec<String>, usize) {
+    let mut games = HashSet::new();
+    let mut count = 0usize;
+    for product in products {
+        let Some(game) = unlocated_ct_ids.get(&product.id) else {
+            continue;
+        };
+        let udf = clean_text(Some(&product.user_data_field), 160);
+        if !udf.is_empty() && udf.bytes().all(|b| b.is_ascii_digit()) {
+            count += 1;
+            games.insert(game.clone());
+        }
+    }
+    let mut list: Vec<String> = games.into_iter().collect();
+    list.sort();
+    (list, count)
 }
 
 // --------------------------------------------------- Pokoin → CardTrader push
@@ -1683,5 +1826,50 @@ mod tests {
         let source = pending_source(1_700_000_000_000);
         assert!(push::is_pending_source(&source));
         assert_eq!(crate::cardtrader::sync_core::parse_ct_product_id(&source), "");
+    }
+
+    #[test]
+    fn backfill_matches_pt_product_id_and_safe_udf_never_raw_digits() {
+        let mk = |id: &str, udf: &str| {
+            crate::cardtrader::sync_core::normalize_product(&json!({
+                "id": id, "blueprint_id": 100, "quantity": 1, "user_data_field": udf,
+            }))
+        };
+        let products = vec![
+            mk("10", "5076892"),
+            mk("11", "9999999"),
+            mk("12", "pokoin:9f8b7c6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d"),
+            mk("13", "FUOCOBOMBA 007 - 24"),
+            mk("14", "5076892"),
+        ];
+        let mut unlocated = HashMap::new();
+        unlocated.insert("10".into(), "pokemon".into());
+        unlocated.insert("11".into(), "magic".into());
+        unlocated.insert("12".into(), "pokemon".into());
+        unlocated.insert("13".into(), "riftbound".into());
+        // "14" is already located (not in unlocated) so it must be skipped.
+
+        let mut pt = HashMap::new();
+        pt.insert("5076892".into(), "FUOCOBOMBA 001·1".into());
+
+        let (pt_games, pt_count) = pending_pt_backfill_games(&products, &unlocated);
+        assert_eq!(pt_games, vec!["magic".to_string(), "pokemon".to_string()]);
+        assert_eq!(pt_count, 2);
+
+        let matched = match_backfill_locations(&products, &unlocated, Some(&pt));
+        assert_eq!(
+            matched,
+            vec![
+                ("10".to_string(), "FUOCOBOMBA 001·1".to_string()),
+                ("13".to_string(), "FUOCOBOMBA 007·24".to_string()),
+            ]
+        );
+        // Without PT data, pure numeric IDs like 5076892 are NEVER written as locations.
+        let matched_no_pt = match_backfill_locations(&products, &unlocated, None);
+        assert_eq!(
+            matched_no_pt,
+            vec![("13".to_string(), "FUOCOBOMBA 007·24".to_string())]
+        );
+        assert!(BACKFILL_EMPTY_LOCATIONS_SQL.contains("coalesce(btrim(listing.location), '') = ''"));
     }
 }

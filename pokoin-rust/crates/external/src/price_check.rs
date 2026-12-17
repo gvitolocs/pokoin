@@ -95,6 +95,8 @@ pub struct PriceItem {
     pub graded: bool,
     pub signed: bool,
     pub altered: bool,
+    /// Optional per-item game override (`cardId:COND:LANG:FLAGS:GAME`).
+    pub game: Option<String>,
 }
 
 impl PriceItem {
@@ -158,6 +160,12 @@ pub fn parse_items(raw: &str) -> Vec<PriceItem> {
         let condition = condition_key(parts.next().unwrap_or(""));
         let language = parts.next().unwrap_or("").trim().to_uppercase();
         let flags = parts.next().unwrap_or("").trim().to_uppercase();
+        let raw_game = parts.next().unwrap_or("").trim();
+        let game = if raw_game.is_empty() {
+            None
+        } else {
+            Some(crate::db::normalize_game(raw_game))
+        };
         let card_id = raw_id.trim_start_matches('0').to_string();
         let valid = !card_id.is_empty()
             && card_id.len() <= 18
@@ -178,6 +186,7 @@ pub fn parse_items(raw: &str) -> Vec<PriceItem> {
             graded: flags.contains('G'),
             signed: flags.contains('S'),
             altered: flags.contains('A'),
+            game,
         });
         if items.len() >= MAX_ITEMS {
             break;
@@ -189,14 +198,15 @@ pub fn parse_items(raw: &str) -> Vec<PriceItem> {
 /// Pokoin's CardTrader reference price: the cheapest current offer from a
 /// professional (`pro`) CardTrader seller of the same printing, grouped by
 /// condition, language, reverse and first edition. Private sellers' one-off
-/// asks, offers of sellers on vacation, offers no dump saw for 3 days and
-/// graded, signed or altered copies (as in the extension's price file) do
-/// not count. `$2` lists CardTrader seller ids to leave out (a seller's own
-/// offers when pricing that seller).
+/// asks, offers of sellers on vacation, offers older than the blueprint's
+/// latest daily dump snapshot (or older than 3 days), and graded, signed or
+/// altered copies (as in the extension's price file) do not count. `$2` lists
+/// CardTrader seller ids to leave out (a seller's own offers when pricing that
+/// seller).
 pub fn pro_floor_sql() -> String {
     pro_floor_select(
-        "coalesce(blueprint_id, cardtrader_blueprint_id) = any($1::bigint[])
-           and not (coalesce(seller_account_id, '') = any($2::text[]))",
+        "coalesce(blueprint_id, cardtrader_blueprint_id) = any($1::bigint[])",
+        "not (coalesce(offer.seller_account_id, '') = any($2::text[]))",
         true,
     )
 }
@@ -204,63 +214,86 @@ pub fn pro_floor_sql() -> String {
 /// The same floor over every blueprint of the book, no seller left out: the
 /// price store's Pokémon refill (`facet_store`), computed on the writer.
 pub fn pro_floor_all_sql() -> String {
-    pro_floor_select("true", false)
+    pro_floor_select("true", "true", false)
 }
 
-fn pro_floor_select(filter: &str, include_normal_zero: bool) -> String {
+fn pro_floor_select(
+    blueprint_filter: &str,
+    exclude_filter: &str,
+    include_normal_zero: bool,
+) -> String {
     let seller_predicate = if include_normal_zero {
-        "(seller_type = 'pro' or raw_metadata->'user'->>'can_sell_via_hub' = 'true')"
+        "(offer.seller_type = 'pro' or offer.raw_metadata->'user'->>'can_sell_via_hub' = 'true')"
     } else {
-        "seller_type = 'pro'"
+        "offer.seller_type = 'pro'"
     };
     let normal_zero_cols = if include_normal_zero {
         ",
-           min(case when coalesce(seller_type, '') <> 'pro'
-                     and raw_metadata->'user'->>'can_sell_via_hub' = 'true'
-                    then public.marketplace_price_pkn_from_cardtrader(price, price_cents, currency)
+           min(case when coalesce(offer.seller_type, '') <> 'pro'
+                     and offer.raw_metadata->'user'->>'can_sell_via_hub' = 'true'
+                    then public.marketplace_price_pkn_from_cardtrader(offer.price, offer.price_cents, offer.currency)
                end)::float8 as zero_normal_min_pkn,
-           count(*) filter (where coalesce(seller_type, '') <> 'pro'
-                              and raw_metadata->'user'->>'can_sell_via_hub' = 'true')::int as zero_normal_offers"
+           count(*) filter (where coalesce(offer.seller_type, '') <> 'pro'
+                              and offer.raw_metadata->'user'->>'can_sell_via_hub' = 'true')::int as zero_normal_offers"
     } else {
         ""
     };
     format!(
         "select
-           coalesce(blueprint_id, cardtrader_blueprint_id) as ct_id,
+           offer.ct_id,
            {CONDITION_KEY_SQL} as condition_key,
            {LANGUAGE_KEY_SQL} as language_key,
-           coalesce(properties->>'pokemon_reverse', '') = 'true' as reverse,
-           (coalesce(properties->>'first_edition', '') = 'true' or coalesce(properties->>'pokemon_first_edition', '') = 'true') as first_edition,
-           min(case when seller_type = 'pro'
-                    then public.marketplace_price_pkn_from_cardtrader(price, price_cents, currency)
+           coalesce(offer.properties->>'pokemon_reverse', '') = 'true' as reverse,
+           (coalesce(offer.properties->>'first_edition', '') = 'true' or coalesce(offer.properties->>'pokemon_first_edition', '') = 'true') as first_edition,
+           min(case when offer.seller_type = 'pro'
+                    then public.marketplace_price_pkn_from_cardtrader(offer.price, offer.price_cents, offer.currency)
                end)::float8 as min_pkn,
-           count(*) filter (where seller_type = 'pro')::int as offers,
+           count(*) filter (where offer.seller_type = 'pro')::int as offers,
            -- The same floor over the sellers that ship through CardTrader Zero
            -- (`user.can_sell_via_hub`, as in `ct_fees`): pro Zero and normal
            -- (private) Zero stay separate; null and 0 when none.
-           min(case when seller_type = 'pro'
-                     and raw_metadata->'user'->>'can_sell_via_hub' = 'true'
-                    then public.marketplace_price_pkn_from_cardtrader(price, price_cents, currency)
+           min(case when offer.seller_type = 'pro'
+                     and offer.raw_metadata->'user'->>'can_sell_via_hub' = 'true'
+                    then public.marketplace_price_pkn_from_cardtrader(offer.price, offer.price_cents, offer.currency)
                end)::float8 as zero_min_pkn,
-           count(*) filter (where seller_type = 'pro'
-                              and raw_metadata->'user'->>'can_sell_via_hub' = 'true')::int as zero_offers{normal_zero_cols}
-         from public.cardtrader_market_listing_snapshots as offer
-         where {filter}
-           and quantity > 0
+           count(*) filter (where offer.seller_type = 'pro'
+                              and offer.raw_metadata->'user'->>'can_sell_via_hub' = 'true')::int as zero_offers{normal_zero_cols}
+         from (
+           select
+             coalesce(blueprint_id, cardtrader_blueprint_id) as ct_id,
+             condition,
+             language,
+             properties,
+             raw_metadata,
+             price,
+             price_cents,
+             currency,
+             seller_type,
+             seller_account_id,
+             last_seen_at,
+             max(last_seen_at) over (
+               partition by coalesce(blueprint_id, cardtrader_blueprint_id)
+             ) as bp_latest_seen
+           from public.cardtrader_market_listing_snapshots
+           where {blueprint_filter}
+             and quantity > 0
+             and last_seen_at >= now() - interval '3 days'
+         ) as offer
+         where offer.last_seen_at >= offer.bp_latest_seen - interval '1 hour'
+           and {exclude_filter}
            and {seller_predicate}
-           and last_seen_at >= now() - interval '3 days'
-           and coalesce(raw_metadata->>'graded', '') <> 'true'
-           and coalesce(properties->>'signed', '') <> 'true'
-           and coalesce(properties->>'altered', '') <> 'true'
+           and coalesce(offer.raw_metadata->>'graded', '') <> 'true'
+           and coalesce(offer.properties->>'signed', '') <> 'true'
+           and coalesce(offer.properties->>'altered', '') <> 'true'
            and not exists (
              select 1 from public.cardtrader_seller_vacation as vacation
              where vacation.provider = 'cardtrader'
                and vacation.seller_account_id = offer.seller_account_id
                and vacation.on_vacation
            )
-           and public.marketplace_price_pkn_from_cardtrader(price, price_cents, currency) > 0
-           and not ((public.marketplace_price_pkn_from_cardtrader(price, price_cents, currency) between 1999800 and 2001000)
-                    or public.marketplace_price_pkn_from_cardtrader(price, price_cents, currency) >= 19999800)
+           and public.marketplace_price_pkn_from_cardtrader(offer.price, offer.price_cents, offer.currency) > 0
+           and not ((public.marketplace_price_pkn_from_cardtrader(offer.price, offer.price_cents, offer.currency) between 1999800 and 2001000)
+                    or public.marketplace_price_pkn_from_cardtrader(offer.price, offer.price_cents, offer.currency) >= 19999800)
          group by 1, 2, 3, 4, 5"
     )
 }
@@ -905,7 +938,129 @@ pub async fn read_prices(
     .map_err(|error| *error)
 }
 
+/// Resolve the true game of `card_ids` that were missing from their initially
+/// requested catalog. Checks the indexed multi-game `cardtrader_facet_prices`
+/// table first (1 query across all games), then falls back to the Pokémon and
+/// satellite `marketplace_search_candidates` tables for OOS cards.
+async fn resolve_unmatched_card_games(
+    db: &DbPools,
+    card_ids: &[String],
+    tried_by_card: &HashMap<String, String>,
+) -> HashMap<String, String> {
+    let mut resolved: HashMap<String, String> = HashMap::new();
+    let numeric: Vec<i64> = card_ids
+        .iter()
+        .filter_map(|id| id.parse::<i64>().ok())
+        .collect();
+    if numeric.is_empty() {
+        return resolved;
+    }
+    let params = [json!(numeric)];
+    if let Ok(rows) = db
+        .query(
+            "pokemon",
+            "select distinct card_id, game from public.cardtrader_facet_prices where card_id = any($1::bigint[])",
+            &params,
+        )
+        .await
+    {
+        for row in rows {
+            let cid = row.get("card_id").map(text_of).unwrap_or_default();
+            let g = row
+                .get("game")
+                .and_then(Value::as_str)
+                .map(crate::db::normalize_game)
+                .unwrap_or_default();
+            if !cid.is_empty() && !g.is_empty() {
+                resolved.entry(cid).or_insert(g);
+            }
+        }
+    }
+    let remaining = |res: &HashMap<String, String>| -> Vec<i64> {
+        card_ids
+            .iter()
+            .filter(|id| !res.contains_key(*id))
+            .filter_map(|id| id.parse::<i64>().ok())
+            .collect()
+    };
+    let rem = remaining(&resolved);
+    if rem.is_empty() {
+        return resolved;
+    }
+    let poke_candidates: Vec<i64> = rem
+        .iter()
+        .copied()
+        .filter(|id| tried_by_card.get(&id.to_string()).map(String::as_str) != Some("pokemon"))
+        .collect();
+    if !poke_candidates.is_empty() {
+        let p = [json!(poke_candidates)];
+        if let Ok(rows) = db
+            .query(
+                "pokemon",
+                "select card_id from public.marketplace_search_candidates where card_id = any($1::bigint[])",
+                &p,
+            )
+            .await
+        {
+            for row in rows {
+                let cid = row.get("card_id").map(text_of).unwrap_or_default();
+                if !cid.is_empty() {
+                    resolved.entry(cid).or_insert_with(|| "pokemon".to_string());
+                }
+            }
+        }
+    }
+    let rem = remaining(&resolved);
+    if rem.is_empty() {
+        return resolved;
+    }
+    let mut probes = tokio::task::JoinSet::new();
+    for (sat_game, _) in crate::powertools_games::catalogs() {
+        if sat_game == "pokemon" {
+            continue;
+        }
+        let sat_ids: Vec<i64> = rem
+            .iter()
+            .copied()
+            .filter(|id| {
+                tried_by_card.get(&id.to_string()).map(String::as_str) != Some(sat_game.as_str())
+            })
+            .collect();
+        if sat_ids.is_empty() {
+            continue;
+        }
+        let db = db.clone();
+        probes.spawn(async move {
+            let p = [json!(sat_ids)];
+            let rows = db
+                .query(
+                    &sat_game,
+                    "select card_id from public.marketplace_search_candidates where card_id = any($1::bigint[])",
+                    &p,
+                )
+                .await
+                .unwrap_or_default();
+            let hits: Vec<String> = rows
+                .into_iter()
+                .filter_map(|row| row.get("card_id").map(text_of).filter(|s| !s.is_empty()))
+                .collect();
+            (sat_game, hits)
+        });
+    }
+    while let Some(Ok((sat_game, hits))) = probes.join_next().await {
+        for cid in hits {
+            resolved.entry(cid).or_insert_with(|| sat_game.clone());
+        }
+    }
+    resolved
+}
+
 /// [`read_prices`] with the reading options.
+///
+/// Prices every item against its own TCG (`item.game` when provided, else the
+/// request's `game`), and automatically resolves any card whose `card_id` is
+/// absent from the requested catalog to its true TCG so mixed-game or
+/// wrong-game batches never lose prices.
 ///
 /// The error is boxed because an unboxed `ApiError` makes this signature result
 /// large enough for clippy's `result_large_err`; every call site unboxes it.
@@ -917,15 +1072,102 @@ pub async fn read_prices_with(
     pokoin_sales: Option<&[PokoinSale]>,
     opts: ReadOpts,
 ) -> Result<Value, Box<ApiError>> {
-    let game = crate::db::normalize_game(game);
-    if game != "pokemon" {
-        return read_game_prices(db, &game, items, exclude_seller_uid, pokoin_sales)
+    if items.is_empty() {
+        return Ok(json!({}));
+    }
+    let default_game = crate::db::normalize_game(game);
+    let mut by_game: Vec<(String, Vec<PriceItem>)> = Vec::new();
+    for item in items {
+        let g = item
+            .game
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(crate::db::normalize_game)
+            .unwrap_or_else(|| default_game.clone());
+        if let Some((_, bucket)) = by_game.iter_mut().find(|(k, _)| k == &g) {
+            bucket.push(item.clone());
+        } else {
+            by_game.push((g, vec![item.clone()]));
+        }
+    }
+
+    let mut prices = Map::new();
+    let mut unmatched: Vec<(String, PriceItem)> = Vec::new();
+    for (g, group_items) in &by_game {
+        let (group_prices, matched_ids) =
+            read_single_game_prices(db, g, group_items, exclude_seller_uid, pokoin_sales, &opts)
+                .await?;
+        for (k, v) in group_prices {
+            prices.insert(k, v);
+        }
+        for item in group_items {
+            if !matched_ids.contains(&item.card_id) {
+                unmatched.push((g.clone(), item.clone()));
+            }
+        }
+    }
+
+    if !unmatched.is_empty() {
+        let mut tried_by_card: HashMap<String, String> = HashMap::new();
+        let mut unmatched_ids: Vec<String> = Vec::new();
+        for (tried_game, item) in &unmatched {
+            tried_by_card
+                .entry(item.card_id.clone())
+                .or_insert_with(|| tried_game.clone());
+            if !unmatched_ids.contains(&item.card_id) {
+                unmatched_ids.push(item.card_id.clone());
+            }
+        }
+        let resolved = resolve_unmatched_card_games(db, &unmatched_ids, &tried_by_card).await;
+        let mut retry_by_game: Vec<(String, Vec<PriceItem>)> = Vec::new();
+        for (tried_game, item) in unmatched {
+            if let Some(actual_game) = resolved.get(&item.card_id) {
+                if actual_game != &tried_game {
+                    if let Some((_, bucket)) =
+                        retry_by_game.iter_mut().find(|(k, _)| k == actual_game)
+                    {
+                        bucket.push(item);
+                    } else {
+                        retry_by_game.push((actual_game.clone(), vec![item]));
+                    }
+                }
+            }
+        }
+        for (actual_game, retry_items) in &retry_by_game {
+            if let Ok((retry_prices, _)) = read_single_game_prices(
+                db,
+                actual_game,
+                retry_items,
+                exclude_seller_uid,
+                pokoin_sales,
+                &opts,
+            )
             .await
-            .map_err(Box::new);
+            {
+                for (k, v) in retry_prices {
+                    prices.insert(k, v);
+                }
+            }
+        }
+    }
+
+    Ok(Value::Object(prices))
+}
+
+async fn read_single_game_prices(
+    db: &DbPools,
+    game: &str,
+    items: &[PriceItem],
+    exclude_seller_uid: &str,
+    pokoin_sales: Option<&[PokoinSale]>,
+    opts: &ReadOpts,
+) -> Result<(Map<String, Value>, std::collections::HashSet<String>), Box<ApiError>> {
+    if game != "pokemon" {
+        return read_game_prices(db, game, items, exclude_seller_uid, pokoin_sales).await;
     }
     let ids = unique_card_ids(items);
     if ids.is_empty() {
-        return Ok(json!({}));
+        return Ok((Map::new(), std::collections::HashSet::new()));
     }
     let numeric_ids: Vec<i64> = ids.iter().filter_map(|id| id.parse::<i64>().ok()).collect();
     // The card → blueprint map, the page's own Pokoin asks, the price store
@@ -933,6 +1175,11 @@ pub async fn read_prices_with(
     // time, not four.
     let mapping_params = [json!(numeric_ids)];
     let pokoin_params = [json!(ids), json!(exclude_seller_uid), json!("pokemon")];
+    // Bypass the pre-aggregated price store whenever we need live Zero tiers
+    // or seller exclusion (a connected seller's own CT offers are not split
+    // out in `cardtrader_facet_prices`, and live reads always see the newest
+    // daily dump snapshot).
+    let skip_store = opts.zero_only || !opts.exclude_ct_sellers.is_empty();
     let (mapping, pokoin_rows, store, cm_run) = tokio::join!(
         db.query(
             "pokemon",
@@ -940,7 +1187,7 @@ pub async fn read_prices_with(
             &mapping_params,
         ),
         db.query("pokemon", POKOIN_CHEAPEST_SQL, &pokoin_params),
-        store_lookup(db, "pokemon", &numeric_ids, opts.zero_only),
+        store_lookup(db, "pokemon", &numeric_ids, skip_store),
         price_sources::fetch_cm_run(db, "pokemon"),
     );
     let (mapping, pokoin_rows) = (mapping?, pokoin_rows?);
@@ -1144,7 +1391,11 @@ pub async fn read_prices_with(
         prices.insert(price_check_key(item), comp.clone());
         prices.insert(item.card_id.clone(), comp);
     }
-    Ok(Value::Object(prices))
+    let matched_ids: std::collections::HashSet<String> = blueprint_by_card
+        .into_iter()
+        .map(|(card_id, _)| card_id)
+        .collect();
+    Ok((prices, matched_ids))
 }
 
 /// The CardTrader fields of a comp. `ctMatchedPkn` / `ctCheapestPkn` are what
@@ -1222,10 +1473,10 @@ async fn read_game_prices(
     items: &[PriceItem],
     exclude_seller_uid: &str,
     pokoin_sales: Option<&[PokoinSale]>,
-) -> ApiResult<Value> {
+) -> Result<(Map<String, Value>, std::collections::HashSet<String>), Box<ApiError>> {
     let ids = unique_card_ids(items);
     if ids.is_empty() {
-        return Ok(json!({}));
+        return Ok((Map::new(), std::collections::HashSet::new()));
     }
     // Pokoin listings of every game live in the shared database; the card →
     // blueprint map lives in the game's own database.
@@ -1312,24 +1563,36 @@ async fn read_game_prices(
         cm_floors,
         tcg,
     };
+    let matched_ids: std::collections::HashSet<String> =
+        sources.blueprint_by_card.keys().cloned().collect();
     let mut prices = Map::new();
     if let Some(hit) = store {
         for item in items {
-            let comp = store_game_comp(item, &hit, pokoin_cheapest(&pokoin_rows, &item.card_id), &sources);
+            let comp = store_game_comp(
+                item,
+                &hit,
+                pokoin_cheapest(&pokoin_rows, &item.card_id),
+                &sources,
+            );
             prices.insert(price_check_key(item), comp.clone());
             prices.insert(item.card_id.clone(), comp);
         }
-        return Ok(Value::Object(prices));
+        return Ok((prices, matched_ids));
     }
     // No store for this game yet: the price file itself, downloaded and
     // cached per API process.
     let asks = crate::price_book::ct_asks(game).await;
     for item in items {
-        let comp = game_comp(item, asks.as_deref(), pokoin_cheapest(&pokoin_rows, &item.card_id), &sources);
+        let comp = game_comp(
+            item,
+            asks.as_deref(),
+            pokoin_cheapest(&pokoin_rows, &item.card_id),
+            &sources,
+        );
         prices.insert(price_check_key(item), comp.clone());
         prices.insert(item.card_id.clone(), comp);
     }
-    Ok(Value::Object(prices))
+    Ok((prices, matched_ids))
 }
 
 /// The price store's rows of a page, or `None` (the live path) when the store
@@ -1639,16 +1902,22 @@ mod tests {
     #[test]
     fn pro_floor_counts_only_current_professional_offers() {
         let sql = pro_floor_sql();
-        assert!(sql.contains("seller_type = 'pro'"));
+        assert!(sql.contains("offer.seller_type = 'pro'"));
         assert!(sql.contains("on_vacation"));
         assert!(sql.contains("interval '3 days'"));
+        assert!(
+            sql.contains("max(last_seen_at) over")
+                && sql.contains("offer.last_seen_at >= offer.bp_latest_seen - interval '1 hour'"),
+            "only offers from each blueprint's latest dump snapshot count (no vanished ghost rows from earlier days)"
+        );
         assert!(sql.contains("group by 1, 2, 3, 4, 5"), "condition, language, reverse and first edition are facets");
         // Graded, signed and altered copies never set a raw card's floor.
-        assert!(sql.contains("raw_metadata->>'graded', '') <> 'true'"));
-        assert!(sql.contains("properties->>'signed', '') <> 'true'"));
-        assert!(sql.contains("properties->>'altered', '') <> 'true'"));
+        assert!(sql.contains("offer.raw_metadata->>'graded', '') <> 'true'"));
+        assert!(sql.contains("offer.properties->>'signed', '') <> 'true'"));
+        assert!(sql.contains("offer.properties->>'altered', '') <> 'true'"));
         assert!(sql.contains("zero_normal_min_pkn"));
         assert!(!pro_floor_all_sql().contains("zero_normal_min_pkn"));
+        assert!(pro_floor_all_sql().contains("bp_latest_seen"));
     }
 
     #[test]
@@ -2011,5 +2280,17 @@ mod tests {
         assert_eq!(comp["sources"]["tcgplayer"]["market"][""]["usd"], json!(0.75));
         assert_eq!(comp["sourceStatus"]["pokoinSold"], json!("unavailable"), "no sales feed threaded");
         assert_eq!(comp["tcgplayer"].as_array().unwrap().len(), 2, "the raw quotes array");
+    }
+
+    #[test]
+    fn parse_items_reads_optional_fifth_game_segment_without_changing_key() {
+        let items = parse_items("716646:NM:EN::pokemon,801148:NM:EN:H:riftbound,100:SP:IT:R");
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0].game.as_deref(), Some("pokemon"));
+        assert_eq!(items[1].game.as_deref(), Some("riftbound"));
+        assert_eq!(items[2].game, None);
+        assert_eq!(price_check_key(&items[0]), "716646:NM:EN:");
+        assert_eq!(price_check_key(&items[1]), "801148:NM:EN:H");
+        assert_eq!(price_check_key(&items[2]), "100:SP:IT:R");
     }
 }

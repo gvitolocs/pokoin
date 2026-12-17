@@ -268,4 +268,56 @@ async fn a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero() 
         json!(420.0),
         "s3 and s8 excluded: next Zero competitor s4 (420) wins"
     );
+
+    // A cheaper listing whose last_seen_at is from an earlier day's dump
+    // (within 3 days, but older than this blueprint's latest snapshot) is a
+    // vanished ghost and must not undercut currently-for-sale offers.
+    sqlx::raw_sql(
+        "insert into public.cardtrader_market_listing_snapshots
+           (external_listing_id, blueprint_id, seller_account_id, quantity, condition, language,
+            price, price_cents, currency, seller_type, properties, raw_metadata, last_seen_at)
+         values
+           ('ghost1', 100, 's99', 1, 'Near Mint', 'en', 0.10, 10, 'EUR', 'pro', '{}'::jsonb,
+            '{\"user\": {\"can_sell_via_hub\": true}}'::jsonb, now() - interval '25 hours');",
+    )
+    .execute(&pool)
+    .await
+    .expect("ghost offer");
+    let no_ghost = price_check::read_prices_with(&db, "pokemon", &items, "", None, zero.clone())
+        .await
+        .expect("no ghost read");
+    let comp: &Value = &no_ghost[key];
+    assert_eq!(
+        comp["ctMatch"]["CLFE"]["grossPkn"],
+        json!(100.0),
+        "ghost1 (20 PKN, 25h older than blueprint's latest dump) is excluded"
+    );
+    assert_eq!(
+        comp["ctMatchZeroAll"]["CLFE"]["grossPkn"],
+        json!(140.0),
+        "ghost1 is excluded from Zero-all too"
+    );
+
+    // Non-zero strategy with exclude_ct_sellers bypasses the pre-aggregated store
+    // so a connected seller's own pro offer (s6 = 100 PKN) is excluded.
+    sqlx::raw_sql(
+        "insert into public.cardtrader_facet_price_runs values ('pokemon', now());
+         insert into public.cardtrader_facet_prices values ('pokemon', 200, 'EN', 'NM', false, false, 100, 5, 'pro');",
+    )
+    .execute(&pool)
+    .await
+    .expect("refill store");
+    let non_zero_ex_self = ReadOpts {
+        zero_only: false,
+        exclude_ct_sellers: vec!["s6".into()],
+    };
+    let live_non_zero =
+        price_check::read_prices_with(&db, "pokemon", &items, "", None, non_zero_ex_self)
+            .await
+            .expect("non-zero exclude self");
+    assert_eq!(
+        live_non_zero[key]["ctMatchedGrossPkn"],
+        json!(240.0),
+        "non-zero read with exclude_ct_sellers skips store and excludes own s6 (100 PKN)"
+    );
 }
