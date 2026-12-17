@@ -344,7 +344,8 @@ function InventoryDesk(props) {
         <p class="seller-preview-banner" role="status">{MYPOKOIN_PREVIEW_BANNER}</p>
       </Show>
       <StockNav
-        lede="Live listings, the cards you hold, and what you export."
+        title={locationName() ? locationName() : (onListings() ? 'Listings' : undefined)}
+        lede={onListings() ? 'Manage stock, compare prices, and reprice.' : 'Live listings, the cards you hold, and what you export.'}
         metrics={metrics()}
         forceActive={locationName() ? 'Listings' : ''}
       >
@@ -507,6 +508,7 @@ function InventoryDesk(props) {
             rows={rows()}
             formatPrice={formatPrice}
             priceCurrency={sellerCurrency()}
+            showHeader={false}
             showSummary={false}
             defaultSource={props.preview ? '' : (pricerDefaults()?.defaultSource || '')}
             autoMarketColumn={pricerDefaults()?.autoMarketColumn === true}

@@ -18,10 +18,10 @@ import { gridZoomStyle, readGridZoom, writeGridZoom } from '@market/grid-zoom.js
 import { game } from '@market/game.js';
 import { leftGroupLine } from '@market/pricing-group-note.js';
 import { cardtraderLinked, dropsUnsavedEdits, listingRowNode } from '@market/listing-row-edit.js';
-import { localizeStrategyName } from '@market/pricer.js';
+import { localizeStrategyName, strategyZeroOnly } from '@market/pricer.js';
 import { describeOrigins, findCrossSourceDuplicates, listingOrigin, originFacets, originLabel } from '@market/inventory-origin.js';
 import {
-  gamePrices, inventoryMarketLabel, inventoryMarketValue, marketAmountLabel, priceCheckGroups,
+  gamePrices, inventoryMarketLabel, inventoryMarketValue, inventoryStrategyValue, marketAmountLabel, priceCheckGroups,
 } from '@market/inventory-price.js';
 import { conditionChipSrc, conditionShort, conditionTone, listingLanguageFlag } from '@market/listing-meta.js';
 import { countByConditionGrade, normalizeConditionSelection } from '@market/condition-filter.js';
@@ -67,19 +67,20 @@ const STATUS_CHIPS = [
   { id: 'paused', label: 'Paused' },
 ];
 
-// TCGplayer retains its source USD quotes separately from PKN asks. The two
-// Cardmarket chips are the sellers we scanned ourselves, not its price guide.
-const PRICER_SOURCES = [
-  { id: 'pokoin', label: 'Pokoin', enabled: true },
-  { id: 'cardtrader', label: 'CardTrader', enabled: true },
-  { id: 'cardtraderzeroall', label: 'CT Zero · all', enabled: true },
-  { id: 'cardtraderzeropro', label: 'CT Zero · pro', enabled: true },
-  { id: 'cardtraderzeronormal', label: 'CT Zero · normal', enabled: true },
-  { id: 'cardmarket', label: 'Cardmarket · guide', enabled: true },
-  { id: 'cardmarketpro', label: 'Cardmarket · pro', enabled: true },
-  { id: 'cardmarketprivate', label: 'Cardmarket · private', enabled: true },
-  { id: 'ebay', label: 'eBay', enabled: false },
-  { id: 'tcgplayer', label: 'TCGPlayer · USD', enabled: true },
+// Normal market price references for the comparison dropdown.
+// TCGplayer retains its source USD quotes separately from PKN asks.
+const STRATEGY_PREFIX = 'strategy:';
+
+const MARKET_PRICE_OPTIONS = [
+  { id: 'pokoin', label: 'Pokoin', short: 'Pokoin' },
+  { id: 'cardtrader', label: 'CardTrader (all)', short: 'CardTrader' },
+  { id: 'cardtraderzeroall', label: 'CardTrader Zero (all)', short: 'CT Zero · all' },
+  { id: 'cardtraderzeropro', label: 'CardTrader Zero (pro)', short: 'CT Zero · pro' },
+  { id: 'cardtraderzeronormal', label: 'CardTrader Zero (normal)', short: 'CT Zero · normal' },
+  { id: 'cardmarket', label: 'Cardmarket (guide)', short: 'CM · guide' },
+  { id: 'cardmarketpro', label: 'Cardmarket (pro)', short: 'CM · pro' },
+  { id: 'cardmarketprivate', label: 'Cardmarket (private)', short: 'CM · private' },
+  { id: 'tcgplayer', label: 'TCGPlayer (USD)', short: 'TCGPlayer' },
 ];
 
 const SORT_LABELS = {
@@ -154,10 +155,10 @@ function MarketCell(props) {
       fallback={(
         <span class={['inv-mkt', { 'is-outlier': Boolean(props.value.outlier) }]} title={props.value.title}>
           {inventoryMarketLabel(props.value, props.currency)}
-          {/* The CardTrader ask beside the net: the net is what a seller keeps. */}
+          {/* The CardTrader ask or strategy base comp beside the target/net. */}
           <Show when={props.value.askPkn}>
             <small class="inv-mkt-ask">
-              ask {marketAmountLabel(props.value.askPkn, props.currency)}
+              {props.value.askPrefix || 'ask'} {marketAmountLabel(props.value.askPkn, props.currency)}
               <Show when={props.value.offers != null && props.value.offers <= 5}>
                 {' '}· {props.value.offers} {props.value.offersLabel || 'pro'}
               </Show>
@@ -520,17 +521,40 @@ export default function InventoryBoard(props) {
     setMode(next);
     writeBoardMode(next);
   }
-  const [pricerSource, setPricerSource] = createSignal(untrack(() => props.defaultSource) || '');
+  const [pricerSource, setPricerSource] = createSignal(
+    untrack(() => props.defaultSource || (props.autoMarketColumn ? 'cardtrader' : '')),
+  );
   let pricerChosen = false;
   // A cached book can paint before seller preferences arrive.
-  createEffect(() => props.defaultSource, (source) => {
-    if (!pricerChosen && source) setPricerSource(source);
-  });
-  function choosePricer(id) {
+  createEffect(
+    () => ({ source: props.defaultSource, auto: props.autoMarketColumn }),
+    ({ source, auto }) => {
+      if (pricerChosen) return;
+      if (source) setPricerSource(source);
+      else if (auto && !pricerSource()) setPricerSource('cardtrader');
+    },
+  );
+  function choosePricer(next) {
     pricerChosen = true;
-    setPricerSource(pricerSource() === id ? '' : id);
+    setPricerSource(String(next || ''));
   }
-  const pricerOn = () => Boolean(pricerSource()) || Boolean(props.autoMarketColumn);
+  const userStrategies = () => props.pricing?.strategies() || [];
+  const selectedStrategy = createMemo(() => {
+    const val = pricerSource();
+    if (!val.startsWith(STRATEGY_PREFIX)) return null;
+    const id = val.slice(STRATEGY_PREFIX.length);
+    return userStrategies().find((entry) => entry.id === id) || null;
+  });
+  const selectedMarketOption = createMemo(
+    () => MARKET_PRICE_OPTIONS.find((source) => source.id === pricerSource()) || null,
+  );
+  const pricerOn = () => Boolean(selectedMarketOption() || selectedStrategy());
+  const pricerColumnLabel = () => {
+    const strat = selectedStrategy();
+    if (strat) return localizeStrategyName(strat.name, props.pricing?.currencyCtx()) || strat.name;
+    const opt = selectedMarketOption();
+    return opt ? opt.short : 'Market';
+  };
   // Pricing groups: the Group filter, the row chips and the selection bar.
   const [locationFilter, setLocationFilter] = createSignal('');
   const [gridZoom, setGridZoom] = createSignal(readGridZoom());
@@ -597,8 +621,34 @@ export default function InventoryBoard(props) {
   const [prices, setPrices] = createSignal({});
   const [pricesPending, setPricesPending] = createSignal(false);
   let pricesKey = '';
-  const market = (row) => inventoryMarketValue(gamePrices(prices(), row, game().id), row, pricerSource());
+  const market = (row) => {
+    const strat = selectedStrategy();
+    if (strat) {
+      return inventoryStrategyValue(gamePrices(prices(), row, game().id), row, strat, props.pricing?.currencyCtx());
+    }
+    return inventoryMarketValue(gamePrices(prices(), row, game().id), row, pricerSource());
+  };
   const isDiffSort = () => sort() === 'diff-up' || sort() === 'diff-down';
+  const hasActiveFilters = () => Boolean(
+    query().trim()
+    || locationFilter()
+    || status()
+    || conditions().length
+    || language()
+    || origin()
+    || groupPick()
+    || duplicatesOnly(),
+  );
+  function clearFilters() {
+    setQuery('');
+    setLocationFilter('');
+    setStatus('');
+    setConditions([]);
+    setLanguage('');
+    setOrigin('');
+    setGroupPick('');
+    setDuplicatesOnly(false);
+  }
   const filteredView = createMemo(() => filterInventoryRows(props.rows, {
     query: query(),
     location: locationFilter(),
@@ -612,7 +662,14 @@ export default function InventoryBoard(props) {
   const view = createMemo(() => sortInventoryRows(
     filteredView(),
     sort(),
-    isDiffSort() ? { marketPriceOf: (row) => market(row)?.pkn ?? null } : undefined,
+    isDiffSort()
+      ? {
+        marketPriceOf: (row) => {
+          const val = market(row);
+          return val && val.currency === 'PKN' ? val.value : null;
+        },
+      }
+      : undefined,
   ));
   const filteredValuePkn = createMemo(() => sumInventoryValuePkn(view()));
   const selectedValuePkn = createMemo(() => {
@@ -639,17 +696,25 @@ export default function InventoryBoard(props) {
   const visibleRows = () => mode() === 'stacks' || mode() === 'titles'
     ? pageEntries().flatMap((group) => group.postings) : pageEntries();
   const pausedCount = () => props.rows.filter(paused).length;
-  const initialPriceReq = untrack(() => (pricerOn() ? priceRequest(pricerSource(), visibleRows()) : null));
+  const pricerZeroOnly = () => (
+    selectedStrategy()
+      ? strategyZeroOnly(selectedStrategy())
+      : (pricerSource() === 'cardtraderzeroall'
+        || pricerSource() === 'cardtraderzeropro'
+        || pricerSource() === 'cardtraderzeronormal')
+  );
+  const initialPriceReq = untrack(() => (pricerOn() ? priceRequest(pricerZeroOnly() ? 'zero' : 'all', visibleRows()) : null));
   if (initialPriceReq && memoPrices(initialPriceReq.key)) {
     setPrices(memoPrices(initialPriceReq.key));
     pricesKey = initialPriceReq.key;
   }
 
-  // Market comps for the current filtered rows while a pricer source is on.
+  // Market comps for the current filtered rows while a pricer source or strategy is on.
   createEffect(
     () => (pricerOn()
       ? {
         source: pricerSource(),
+        zeroOnly: pricerZeroOnly(),
         rows: isDiffSort() ? filteredView().slice(0, 200) : visibleRows(),
         previewComps: props.preview ? props.previewComps : null,
       }
@@ -664,7 +729,8 @@ export default function InventoryBoard(props) {
         setPrices({ [game().id]: input.previewComps });
         return undefined;
       }
-      const { games, count, key } = priceRequest(input.source, input.rows);
+      const cacheTag = input.zeroOnly ? 'zero' : 'all';
+      const { games, count, key } = priceRequest(cacheTag, input.rows);
       if (!count) return undefined;
       if (pricesKey === key) return undefined;
       const remembered = memoPrices(key);
@@ -679,10 +745,7 @@ export default function InventoryBoard(props) {
         try {
           const token = await getBearer();
           // One game failing leaves only its own rows without a comp.
-          const zeroOnly = input.source === 'cardtraderzeroall'
-            || input.source === 'cardtraderzeropro'
-            || input.source === 'cardtraderzeronormal';
-          const answers = Object.entries(await fetchPriceChecksByGame(games, token, { zeroOnly }));
+          const answers = Object.entries(await fetchPriceChecksByGame(games, token, { zeroOnly: input.zeroOnly }));
           if (!cancelled) {
             const byGame = Object.fromEntries(answers.filter(([, value]) => value));
             pricesKey = answers.every(([, value]) => value) ? key : '';
@@ -825,13 +888,12 @@ export default function InventoryBoard(props) {
 
   return (
     <section class={['inv-board', { 'has-edit-drawer': editRow() }]} aria-label="My listings" ref={(node) => { board = node; }}>
-      <div class="mypokoin-panel-head">
-        <div>
+      <Show when={props.showHeader !== false}>
+        <div class="mypokoin-panel-head">
           <h2>Live listings</h2>
-          <p class="mypokoin-help">Search the book; edit or remove a listing from its row, or open the card.</p>
+          <a class="btn" href="/inventory/scan">Scan cards</a>
         </div>
-        <a class="btn" href="/inventory/scan">Scan cards</a>
-      </div>
+      </Show>
       <Show when={props.showSummary !== false}>
         <div class="inv-summary">
           <StatTile value={summary().listings.toLocaleString('en-US')} label="Live listings" />
@@ -841,111 +903,163 @@ export default function InventoryBoard(props) {
         </div>
       </Show>
 
-      <div class="inv-rail">
-        <input
-          class="inv-search"
-          type="search"
-          placeholder="Search name, set, collector, location…"
-          value={query()}
-          onInput={(event) => setQuery(event.target.value)}
-          aria-label="Search listings"
-          ref={(node) => { search = node; }}
-        />
-        <LocationFilter
-          value={locationFilter()}
-          onChange={setLocationFilter}
-          boxes={facets().boxes}
-          unlocatedCount={facets().unlocatedCount}
-        />
-        <div class="inv-layout" role="group" aria-label="Listing view">
-          <For each={BOARD_MODES}>
-            {([id, label]) => (
-              <button type="button" class={{ on: mode() === id }} aria-pressed={mode() === id} onClick={() => chooseMode(id)}>
-                {label}
-              </button>
-            )}
-          </For>
-        </div>
-        <Show when={mode() === 'grid'}>
-          <GridZoomControl value={gridZoom()} onChange={chooseGridZoom} />
-        </Show>
-        <div class="inv-chips" role="group" aria-label="Status filter">
-          <For each={STATUS_CHIPS}>
-            {(chip) => (
-              <button type="button" class={['inv-chip', `is-status-${chip.id || 'all'}`, { on: status() === chip.id }]} onClick={() => setStatus(chip.id)}>
-                {chip.label}
-              </button>
-            )}
-          </For>
-        </div>
-        <ConditionFilter
-          value={conditions()}
-          onChange={chooseConditions}
-          counts={conditionCounts()}
-          ariaLabel="Filter listings by condition"
-        />
-        <Show when={facets().languages.length > 1}>
-          <select class="inv-select" value={language()} onChange={(event) => setLanguage(event.target.value)} aria-label="Language">
-            <option value="">Any language</option>
-            <For each={facets().languages}>{(key) => <option value={key}>{key}</option>}</For>
-          </select>
-        </Show>
-        <Show when={origins().length > 1}>
-          <select class="inv-select" value={origin()} onChange={(event) => setOrigin(event.target.value)} aria-label="Source">
-            <option value="">Any source</option>
-            <For each={origins()} keyed={(entry) => entry.id}>{(entry) => <option value={entry().id}>{`${entry().label} (${entry().count})`}</option>}</For>
-          </select>
-        </Show>
-        <Show when={props.pricing?.groups().length}>
-          <select class="inv-select" value={groupPick()} onChange={(event) => setGroupPick(event.target.value)} aria-label="Group">
-            <option value="">Any group</option>
-            <option value={NO_GROUP}>No group</option>
-            <For each={props.pricing.groups()} keyed={(group) => group.id}>{(group) => <option value={group().id}>{group().name}</option>}</For>
-          </select>
-        </Show>
-        <Show when={duplicates().size > 0}>
-          <button
-            type="button"
-            class={['inv-chip', 'inv-dup-chip', { on: duplicatesOnly() }]}
-            aria-pressed={duplicatesOnly()}
-            title="Same card, condition, language and finish from more than one channel, not stored in separate slots"
-            onClick={() => setDuplicatesOnly(!duplicatesOnly())}
+      <div class="inv-toolbar">
+        <div class="inv-toolbar-row is-primary">
+          <input
+            class="inv-search"
+            type="search"
+            placeholder="Search name, set, #, box…"
+            value={query()}
+            onInput={(event) => setQuery(event.target.value)}
+            aria-label="Search listings"
+            ref={(node) => { search = node; }}
+          />
+          <select
+            class={['inv-select', 'inv-pricer-select', { 'is-active': pricerOn() }]}
+            prop:value={pricerSource()}
+            onChange={(event) => choosePricer(event.target.value)}
+            aria-label="Compare market price or strategy"
+            title="Compare listings against normal market prices or one of your strategies"
           >
-            Possible duplicates · {duplicates().size}
-          </button>
-        </Show>
-        <select
-          class="inv-select inv-sort"
-          prop:value={sort()}
-          onChange={(event) => setSort(event.target.value)}
-          aria-label="Sort"
-        >
-          <For each={INVENTORY_SORTS}>
-            {(key) => (
-              <option value={key} selected={key === sort()}>
-                {SORT_LABELS[key] || key}
-              </option>
-            )}
-          </For>
-        </select>
-        <span class="inv-pricer" role="group" aria-label="Pricer source">
-          <span class="inv-pricer-label">Pricer</span>
-          <For each={PRICER_SOURCES}>
-            {(source) => (
+            <option value="">Compare: Off</option>
+            <optgroup label="Market prices">
+              <For each={MARKET_PRICE_OPTIONS}>
+                {(source) => (
+                  <option value={source.id} selected={source.id === pricerSource()}>
+                    {source.label}
+                  </option>
+                )}
+              </For>
+            </optgroup>
+            <Show when={userStrategies().length}>
+              <optgroup label="My strategies">
+                <For each={userStrategies()} keyed={(entry) => entry.id}>
+                  {(entry) => {
+                    const val = () => `${STRATEGY_PREFIX}${entry().id}`;
+                    const label = () => localizeStrategyName(entry().name, props.pricing?.currencyCtx()) || entry().name;
+                    return (
+                      <option value={val()} selected={val() === pricerSource()}>
+                        {label()}
+                      </option>
+                    );
+                  }}
+                </For>
+              </optgroup>
+            </Show>
+          </select>
+          <select
+            class="inv-select inv-sort"
+            prop:value={sort()}
+            onChange={(event) => setSort(event.target.value)}
+            aria-label="Sort"
+          >
+            <For each={INVENTORY_SORTS}>
+              {(key) => (
+                <option value={key} selected={key === sort()}>
+                  {SORT_LABELS[key] || key}
+                </option>
+              )}
+            </For>
+          </select>
+          <div class="inv-layout" role="group" aria-label="Listing view">
+            <For each={BOARD_MODES}>
+              {([id, label]) => (
+                <button type="button" class={{ on: mode() === id }} aria-pressed={mode() === id} onClick={() => chooseMode(id)}>
+                  {label}
+                </button>
+              )}
+            </For>
+          </div>
+          <Show when={mode() === 'grid'}>
+            <GridZoomControl value={gridZoom()} onChange={chooseGridZoom} />
+          </Show>
+        </div>
+
+        <div class="inv-toolbar-row is-filters">
+          <div class="inv-status-seg" role="group" aria-label="Status filter">
+            <For each={STATUS_CHIPS}>
+              {(chip) => (
+                <button
+                  type="button"
+                  class={['inv-seg-btn', `is-status-${chip.id || 'all'}`, { on: status() === chip.id }]}
+                  aria-pressed={status() === chip.id}
+                  onClick={() => setStatus(chip.id)}
+                >
+                  {chip.label}
+                </button>
+              )}
+            </For>
+          </div>
+          <ConditionFilter
+            compact
+            value={conditions()}
+            onChange={chooseConditions}
+            counts={conditionCounts()}
+            ariaLabel="Filter listings by condition"
+          />
+          <LocationFilter
+            value={locationFilter()}
+            onChange={setLocationFilter}
+            boxes={facets().boxes}
+            unlocatedCount={facets().unlocatedCount}
+          />
+          <Show when={facets().languages.length > 1}>
+            <select class="inv-select" value={language()} onChange={(event) => setLanguage(event.target.value)} aria-label="Language">
+              <option value="">All languages</option>
+              <For each={facets().languages}>{(key) => <option value={key}>{key}</option>}</For>
+            </select>
+          </Show>
+          <Show when={origins().length > 1}>
+            <select class="inv-select" value={origin()} onChange={(event) => setOrigin(event.target.value)} aria-label="Source">
+              <option value="">All channels</option>
+              <For each={origins()} keyed={(entry) => entry.id}>{(entry) => <option value={entry().id}>{`${entry().label} (${entry().count})`}</option>}</For>
+            </select>
+          </Show>
+          <Show when={props.pricing?.groups().length}>
+            <select class="inv-select" value={groupPick()} onChange={(event) => setGroupPick(event.target.value)} aria-label="Group">
+              <option value="">All groups</option>
+              <option value={NO_GROUP}>No group</option>
+              <For each={props.pricing.groups()} keyed={(group) => group.id}>{(group) => <option value={group().id}>{group().name}</option>}</For>
+            </select>
+          </Show>
+          <Show when={duplicates().size > 0}>
+            <button
+              type="button"
+              class={['inv-chip', 'inv-dup-chip', { on: duplicatesOnly() }]}
+              aria-pressed={duplicatesOnly()}
+              title="Same card, condition, language and finish from more than one channel, not stored in separate slots"
+              onClick={() => setDuplicatesOnly(!duplicatesOnly())}
+            >
+              Duplicates · {duplicates().size}
+            </button>
+          </Show>
+          <div class="inv-toolbar-meta">
+            <Show when={hasActiveFilters()}>
+              <button type="button" class="inv-reset-btn" onClick={clearFilters}>Reset</button>
+            </Show>
+            <span class="inv-count-meta" aria-live="polite">
+              {hasActiveFilters()
+                ? `${view().length.toLocaleString('en-US')} / ${props.rows.length.toLocaleString('en-US')}`
+                : `${view().length.toLocaleString('en-US')} ${view().length === 1 ? 'listing' : 'listings'}`}
+              <Show when={hasActiveFilters() && filteredValuePkn() > 0}>
+                {' · '}
+                {props.formatPrice(filteredValuePkn())}
+              </Show>
+            </span>
+            <Show when={props.pricing && view().length > 0 && selected().size === 0}>
               <button
                 type="button"
-                class={['inv-chip', 'inv-src', `is-src-${source.id}`, { on: pricerSource() === source.id }]}
-                disabled={!source.enabled}
-                title={source.enabled ? `Market ${source.label} prices` : `${source.label} prices are not connected yet`}
-                onClick={() => choosePricer(source.id)}
+                class="inv-select-all-btn"
+                onClick={() => setSelected(selectRows(selected(), view(), true))}
               >
-                {source.label}
+                Select all
               </button>
-            )}
-          </For>
-        </span>
+            </Show>
+          </div>
+        </div>
       </div>
-      <Show when={props.pricing && view().length}>
+
+      <Show when={props.pricing && selected().size > 0}>
         <SelectionBar
           pricing={props.pricing}
           selected={selected()}
@@ -1167,10 +1281,8 @@ export default function InventoryBoard(props) {
               <span class="num">Qty</span>
               <span class="num">Price</span>
               <Show when={pricerOn()}>
-                <span class="num inv-mkt-head">
-                  {PRICER_SOURCES.find((source) => source.id === pricerSource())?.label}
-                  {' '}
-                  market
+                <span class="num inv-mkt-head" title={pricerColumnLabel()}>
+                  {pricerColumnLabel()}
                 </span>
               </Show>
               <span>Status</span>
