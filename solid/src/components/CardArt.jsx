@@ -306,6 +306,7 @@ export default function CardArt(props) {
               src={cdnFetchUrl(figureMask())}
               alt=""
               aria-hidden="true"
+              draggable="false"
               loading="lazy"
               decoding="async"
               style={figureOriginStyle()}
@@ -316,6 +317,7 @@ export default function CardArt(props) {
               src={shown()}
               alt=""
               aria-hidden="true"
+              draggable="false"
               loading="lazy"
               decoding="async"
               style={figureHoverStyle()}

@@ -359,7 +359,9 @@ function ArtistDesk(props) {
   // Same-artwork printings pile into one tile; pagination counts tiles.
   const groups = createMemo(() => groupArtworkRows(cards()));
   const visibleGroups = createMemo(() => groups().slice(0, shown()));
-  const visibleCards = createMemo(() => visibleGroups().flatMap((group) => group.cards));
+  // Each group renders one tile (its representative card); passing hidden pile
+  // siblings made Shift-range selection pull extra unrendered printings into drag piles.
+  const visibleCards = createMemo(() => visibleGroups().map((group) => group.cards[0]).filter(Boolean));
 
   // Back arrival: chase the saved offset once the album has tiles to scroll to.
   createEffect(
