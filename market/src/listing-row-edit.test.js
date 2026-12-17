@@ -504,10 +504,10 @@ test('a close over unsaved edits is a discard exactly when a switch is', () => {
   assert.equal(dropsUnsavedEdits({ dirty: true, openId: '' }), false, 'no row open');
 });
 
-test('the drawer keeps Sealed and Shipping out of the card\'s properties', () => {
+test('the drawer keeps Vault and Shipping out of the card\'s properties', () => {
   const chips = [
     { key: 'firstEd', label: '1st Ed.' },
-    { key: 'sealed', label: 'Sealed' },
+    { key: 'sealed', label: 'Vault' },
     { key: 'graded', label: 'Graded' },
     { key: 'shipping', label: 'Shipping' },
   ];
