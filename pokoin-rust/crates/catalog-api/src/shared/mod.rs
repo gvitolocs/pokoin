@@ -52,6 +52,7 @@ pub mod react_card;
 pub mod react_sql;
 pub mod row;
 pub mod slug;
+pub mod sold_trends;
 pub mod sql_json;
 pub mod table_presence;
 pub mod timing;
