@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js';
 import { fetchExactNameCards, imageSrc, preferFullImage } from '@market/api.js';
 import { GAMES, game, gameIdFromHost, publicGamePath } from '@market/game.js';
+import { hasCardmarketGame } from '@market/identity.js';
 import { priceGame } from '@market/inventory-price.js';
 import { cardReference, writeListingDrag } from '@market/chat-listing.js';
 import { conditionChipSrc, rarityIconSrc } from '@market/listing-meta.js';
@@ -417,18 +418,20 @@ export function CardIdentity(props) {
             </Show>
             <Show when={row().cardId && props.onOpenMarketSource}>
               <span class="c-card-jumps" aria-label="Open on marketplace">
-                <button
-                  type="button"
-                  class="c-jump-pill is-cm"
-                  tabindex={-1}
-                  title="Open on Cardmarket"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    props.onOpenMarketSource('cardmarket');
-                  }}
-                >
-                  CM ↗
-                </button>
+                <Show when={hasCardmarketGame(rowGame())}>
+                  <button
+                    type="button"
+                    class="c-jump-pill is-cm"
+                    tabindex={-1}
+                    title="Open on Cardmarket"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      props.onOpenMarketSource('cardmarket');
+                    }}
+                  >
+                    CM ↗
+                  </button>
+                </Show>
                 <button
                   type="button"
                   class="c-jump-pill is-ct"

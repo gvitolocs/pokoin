@@ -66,7 +66,9 @@ pub fn search_fallback(row: &Value, locale: &str, game: &str) -> String {
     } else {
         "en"
     };
-    let path = table()["games"][game].as_str().unwrap_or("Pokemon");
+    let Some(path) = table()["games"][game].as_str() else {
+        return String::new();
+    };
     let name = text(row, "name");
     let name = if game == "pokemon" {
         let n = rx(r"(?i)\b(mega|ex|gx|vmax|vstar|lv\.?\s*x|break|prime)\b")
@@ -276,6 +278,7 @@ pub async fn matches(db:&DbPools,game:&str,id:&str,hint:&str,locale:&str)->ApiRe
 }
 #[cfg(test)]mod tests{use super::*;
  #[test]fn weiss_schwarz_searches_the_name_only(){let row=json!({"name":"Bullied Kid, Haruyuki","expansion_number":"AW/S18-E020"});assert_eq!(search_fallback(&row,"en","weiss_schwarz"),"https://www.cardmarket.com/en/WeissSchwarz/Products/Search?searchString=Bullied+Kid%2C+Haruyuki");}
+ #[test]fn unsupported_cardmarket_games_return_empty_search_url(){let row=json!({"name":"Nezuko Kamado","expansion_number":"UEX05BT-021"});assert_eq!(search_fallback(&row,"en","union_arena"),"");assert_eq!(search_fallback(&row,"en","palworld"),"");}
  #[test]fn battle_spirits_saga_searches_the_name_only(){let row=json!({"name":"Air Sniper Breeze","expansion_number":"BSS02-070"});assert_eq!(search_fallback(&row,"en","battle_spirits_saga"),"https://www.cardmarket.com/en/BattleSpiritsSaga/Products/Search?searchString=Air+Sniper+Breeze");}
  #[test]fn golden_contracts_from_live_node(){let cases:Vec<Value>=serde_json::from_str(include_str!("fixtures/cardmarket/contracts.json")).unwrap();for c in cases{let r=&c["row"];let game=c["game"].as_str().unwrap();assert_eq!(card_name_slug(&text(r,"name")),c["slug"]);assert_eq!(normalized_collector_number(&text(r,"expansion_number")),c["collector"]);assert_eq!(json!(candidate_urls(r,"it")),c["candidates"]);assert_eq!(search_fallback(r,"it",game),c["search"]);assert_eq!(can_generate_direct(r),c["direct"]);assert_eq!(is_misprint(r),c["misprint"]);}}
  fn row(url:&str,priority:u8,locale:&str)->Value{json!({"cardmarket_url":url,"priority":priority,"cardmarket_locale":locale})}

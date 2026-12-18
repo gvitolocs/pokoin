@@ -910,7 +910,7 @@ pub async fn card_price_history(State(state): State<RouteState>, method: Method,
     let (cardtrader, tcg, cardmarket, cardmarket_offers, pokoin, rates) = tokio::join!(
         cardtrader_history(&pool, ct.as_deref(), &from, &to),
         tcg_history(graph, &game_id, &card_id, &from, &to),
-        history_sources::cardmarket_history(&pool, &game_id, ct.as_deref(), &from, &to),
+        history_sources::cardmarket_history(&pool, fx_pool, &game_id, ct.as_deref(), &from, &to),
         history_sources::cardmarket_offers_history(
             &pool,
             &game_id,
