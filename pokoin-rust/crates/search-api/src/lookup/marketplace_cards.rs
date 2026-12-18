@@ -80,7 +80,11 @@ fn product_type_clause(product_type: Option<&str>, product_search_only: bool, va
         if normalized == "card" || normalized == "single" {
             return " and marketplace_search_candidates.product_type in ('card', 'jumbo')".into();
         }
-        let target = if normalized == "oversized" { "jumbo".to_owned() } else { normalized };
+        let target = if normalized == "oversized" {
+            "jumbo".to_owned()
+        } else {
+            normalized
+        };
         values.push(Bind::Text(target));
         return format!(" and marketplace_search_candidates.product_type = ${}", values.len());
     }
@@ -268,7 +272,12 @@ pub async fn rows_for_cards(state: &RouteState, input: CardsInput<'_>) -> Result
     let typed_product = clean_text(input.product_type, 60);
     let language = clean_language(input.search_language);
     let typed_product_lc = typed_product.to_ascii_lowercase();
-    if !name_query.is_empty() && !input.product_search_only && typed_product_lc != "jumbo" && typed_product_lc != "oversized" && engine::use_meili_search_for_language(&language) {
+    if !name_query.is_empty()
+        && !input.product_search_only
+        && typed_product_lc != "jumbo"
+        && typed_product_lc != "oversized"
+        && engine::use_meili_search_for_language(&language)
+    {
         let redis = state.api.redis().await;
         let mut ctx = Ctx::new(pool.clone(), redis.clone());
         let rows = engine::rows_for_search_term(&mut ctx, redis, &name_query, clean_search_page_limit(input.limit), clean_offset(input.offset), &language, false).await?;
@@ -276,12 +285,18 @@ pub async fn rows_for_cards(state: &RouteState, input: CardsInput<'_>) -> Result
             return Ok(rows);
         }
         if typed_product_lc == "card" || typed_product_lc == "single" {
-            return Ok(rows.into_iter().filter(|r| {
-                let pt = js::string_or_empty(r.get("product_type"));
-                pt == "card" || pt == "jumbo"
-            }).collect());
+            return Ok(rows
+                .into_iter()
+                .filter(|r| {
+                    let pt = js::string_or_empty(r.get("product_type"));
+                    pt == "card" || pt == "jumbo"
+                })
+                .collect());
         }
-        return Ok(rows.into_iter().filter(|r| js::string_or_empty(r.get("product_type")) == typed_product_lc).collect());
+        return Ok(rows
+            .into_iter()
+            .filter(|r| js::string_or_empty(r.get("product_type")) == typed_product_lc)
+            .collect());
     }
     let mut values = Vec::new();
     let rarity_sql = card_rarity::projected_rarity_sql(
