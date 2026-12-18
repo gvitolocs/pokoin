@@ -229,3 +229,93 @@
   }
   .scan-skel-trow > .is-desktop-only { display: none; }
 }
+
+/* Seller workspace loading skeleton (/mypokoin/*, /sales, /orders, /bought, /stock).
+   Mounts .seller-rail.is-skeleton from t = 0ms so body:has(.seller-rail) reserves
+   the exact left sidebar padding and full viewport height without any layout shift. */
+.seller-skel-desk {
+  min-height: calc(100dvh - var(--topbar-h, 56px));
+  padding-bottom: 4rem;
+}
+
+.seller-skel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin: 0.15rem 0 0.25rem;
+}
+
+.seller-skel-head-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  min-width: 0;
+  flex: 1 1 16rem;
+}
+
+.seller-skel-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+
+.seller-skel-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 0.75rem;
+}
+
+.seller-skel-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+  min-height: 98px;
+  padding: 0.9rem 1.05rem;
+  border-radius: 14px;
+  border: 1px solid var(--g4, #282433);
+  background: var(--g2, #14121c);
+}
+
+.seller-skel-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  padding: 1rem 1.15rem;
+  border-radius: 16px;
+  border: 1px solid var(--g4, #282433);
+  background: var(--g2, #14121c);
+}
+
+.seller-skel-panel-head {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.seller-skel-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.seller-skel-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 3.6rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  background: rgba(10, 9, 14, 0.5);
+}
+
+.seller-skel-row-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  flex: 1 1 auto;
+  min-width: 0;
+}

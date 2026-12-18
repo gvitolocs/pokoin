@@ -4,7 +4,7 @@ import { inventoryListingHref } from '@market/inventory-listings.js';
 import { formatOrderMoney } from '@market/order-status.js';
 import '@market/seller-home.css';
 import '@market/one-day.css';
-import { Alert, DeskPanel, EmptyDesk } from '../components/Desk.jsx';
+import { Alert, DeskPanel, EmptyDesk, SkeletonThreads } from '../components/Desk.jsx';
 import MiniCardTile from '../components/MiniCardTile.jsx';
 import SignedIn from '../components/SignedIn.jsx';
 import StockNav from '../components/StockNav.jsx';
@@ -145,7 +145,7 @@ function OneDayDesk() {
       </Show>
 
       <Show when={!sales() && !error() && !notConnected()}>
-        <DeskPanel title="1-DR sales"><div class="skeleton-line" /><div class="skeleton-line" /></DeskPanel>
+        <DeskPanel title="1-DR sales"><SkeletonThreads rows={6} /></DeskPanel>
       </Show>
 
       <Show when={oneDayReady() && sales() && !pendingItems().length && !heldItems().length}>

@@ -15,7 +15,7 @@ import { normalizeView, VIEW_KEY, ZERO_VIEWS } from '@market/zero-pick.js';
 import { readGridZoom, writeGridZoom } from '@market/grid-zoom.js';
 import GridZoomControl from '../components/GridZoomControl.jsx';
 import { DEFAULT_SORT_FIELDS, sortSequence, sortZeroLines, validateSortFields } from '@market/zero-sort.js';
-import { Alert, DeskPanel, EmptyDesk } from '../components/Desk.jsx';
+import { Alert, DeskPanel, EmptyDesk, SkeletonThreads } from '../components/Desk.jsx';
 import SignedIn from '../components/SignedIn.jsx';
 import StockNav from '../components/StockNav.jsx';
 import { downloadCsv, PendingList, ShipmentPanel } from '../components/ZeroPack.jsx';
@@ -601,7 +601,7 @@ function ZeroDesk(props) {
       </Show>
 
       <Show when={!data() && !error() && !notConnected()}>
-        <DeskPanel title="Zero shipment"><div class="skeleton-line" /><div class="skeleton-line" /></DeskPanel>
+        <DeskPanel title="Zero shipment"><SkeletonThreads rows={6} /></DeskPanel>
       </Show>
 
       <Show when={data()}>

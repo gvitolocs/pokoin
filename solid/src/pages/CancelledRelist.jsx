@@ -14,6 +14,7 @@ import {
 } from '@market/seller-power-tools.js';
 import '@market/power-tools.css';
 import { Alert, EmptyDesk } from '../components/Desk.jsx';
+import { PtTableSkeleton } from '../components/PtSkeleton.jsx';
 import SignedIn from '../components/SignedIn.jsx';
 import StockNav from '../components/StockNav.jsx';
 import { accountProfile } from '../stores/account.js';
@@ -278,7 +279,7 @@ function CancelledRelistDesk(props) {
         <Show
           when={!loading() && shown().length > 0}
           fallback={
-            <Show when={!loading()}>
+            <Show when={!loading()} fallback={<PtTableSkeleton cols={6} rows={6} label="Loading relist queue" />}>
               <EmptyDesk
                 title="Nothing waiting to be relisted"
                 lede="Cancelled order items and paused listings appear here automatically for 1-click recovery."

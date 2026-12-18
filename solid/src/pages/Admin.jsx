@@ -2,7 +2,7 @@ import { createEffect, createSignal, For, Match, Show, Switch } from 'solid-js';
 import { useLocation } from '@solidjs/router';
 import { useGameNavigate } from '../lib/game-navigate.js';
 import { fetchExpansionSymbols, saveExpansionSymbol } from '@market/api.js';
-import { Alert, DeskPanel, EmptyDesk, PageHead, Thread } from '../components/Desk.jsx';
+import { Alert, DeskPanel, EmptyDesk, PageHead, Thread, SkeletonThreads } from '../components/Desk.jsx';
 import { accountAdmin } from '../stores/account.js';
 import { getBearer, signedIn } from '../stores/auth.js';
 import { RequireSignIn } from './tools/auth-gate.jsx';
@@ -111,7 +111,7 @@ function AdminDesk() {
           </DeskPanel>
           <Alert>{error()}</Alert>
           <Show when={loading()}>
-            <DeskPanel title="Expansions"><div class="skeleton-line" /></DeskPanel>
+            <DeskPanel title="Expansions"><SkeletonThreads rows={6} /></DeskPanel>
           </Show>
           <div class="thread-list">
             <For each={rows()} keyed={(row) => row.name}>
