@@ -440,9 +440,9 @@ stage_args+=(--stage-result "picture-sync=$picture_sync_result")
 artwork_result=0
 # The artwork stage runs CLIP on the CPU by default (POKOIN_ARTWORK_DEVICE=gpu opts in):
 # on the GPU it segfaulted in libamdhip64 every night from 2026-11-08, with Qwen holding the card.
-if [[ "$POKOIN_DAILY_GPU_STAGES" == off ]]; then
+if [[ "$POKOIN_DAILY_GPU_STAGES" == off && "${POKOIN_DAILY_ARTWORK:-}" != on ]]; then
   echo "run-all-cardtrader-daily: artwork: skipped (POKOIN_DAILY_GPU_STAGES=off)" >&2
-elif [[ "${POKOIN_ARTWORK_DEVICE:-cpu}" == gpu ]]; then
+elif [[ "${POKOIN_ARTWORK_DEVICE:-cpu}" == gpu && "$POKOIN_DAILY_GPU_STAGES" != off ]]; then
   run_stage artwork "$POKOIN_DAILY_MEM_ARTWORK" -- "${GPU_LEASE[@]}" --name catalog-artwork -- "$AI_PYTHON" scripts/match-refreshed-pokemon-artwork.py || artwork_result=$?
 else
   run_stage artwork "$POKOIN_DAILY_MEM_ARTWORK" -- "$AI_PYTHON" scripts/match-refreshed-pokemon-artwork.py || artwork_result=$?

@@ -26,9 +26,10 @@ ORT_ENV_VAR = "POKOIN_ORT_ROCM_DIR"
 ROCM_HOME = str(Path.home() / ".local/rocm")
 SONAMES = str(Path.home() / ".local/lib/rocm-sonames")
 TORCH_LIB = "/home/nez/Projects/AI/ai-toolkit/venv/lib/python3.12/site-packages/torch/lib"
-DET_ONNX = "/home/nez/.cache/ppocrv5-onnx/det/inference.onnx"
-REC_ONNX = "/home/nez/.cache/ppocrv5-onnx/en-rec/inference.onnx"
-REC_KEYS = "/home/nez/.cache/ppocrv5-onnx/en-rec/keys.txt"
+PPOCRV5_DIR = Path(os.environ.get("POKOIN_PPOCRV5_DIR", str(Path.home() / ".cache/ppocrv5-onnx")))
+DET_ONNX = str(PPOCRV5_DIR / "det/inference.onnx")
+REC_ONNX = str(PPOCRV5_DIR / "en-rec/inference.onnx")
+REC_KEYS = str(PPOCRV5_DIR / "en-rec/keys.txt")
 DEFAULT_OUT = (
     "/home/nez/Projects/Startup/Pokoin/pokoin-web/scripts/out/western-full-ocr-gpu.jsonl"
 )
