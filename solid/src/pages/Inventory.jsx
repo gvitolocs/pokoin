@@ -12,7 +12,7 @@ import { game } from '@market/game.js';
 import { hasStoredBooks, inventoryBooks, readCachedPricerSettings, writeCachedPricerSettings } from '@market/inventory-book.js';
 import { formatSellerPrice } from '@market/seller-currency.js';
 import '@market/export-preview.css';
-import { Alert, DeskPanel, EmptyDesk } from '../components/Desk.jsx';
+import { Alert, DeskPanel, EmptyDesk, SkeletonThreads } from '../components/Desk.jsx';
 import CollectionHoldings from '../components/inventory/CollectionHoldings.jsx';
 import InventoryBoard from '../components/inventory/InventoryBoard.jsx';
 import LocationBoard from '../components/inventory/LocationBoard.jsx';
@@ -421,7 +421,7 @@ function InventoryDesk(props) {
         {/* First visit only (later visits paint the stored book): holds the
             footer below the fold so the board does not push it. */}
         <Show when={waitShown()} fallback={<div class="mypokoin-wait" aria-hidden="true" />}>
-          <DeskPanel title="Listings" class="mypokoin-wait"><div class="skeleton-line" /><div class="skeleton-line" /></DeskPanel>
+          <DeskPanel title="Listings" class="mypokoin-wait"><SkeletonThreads rows={6} /></DeskPanel>
         </Show>
       </Show>
       <Show when={tab().settingsTab}>

@@ -18,6 +18,7 @@ import {
 } from '@market/seller-power-tools.js';
 import '@market/power-tools.css';
 import { Alert, EmptyDesk } from '../components/Desk.jsx';
+import { PtTableSkeleton } from '../components/PtSkeleton.jsx';
 import LocationFilter from '../components/inventory/LocationFilter.jsx';
 import SignedIn from '../components/SignedIn.jsx';
 import StockNav from '../components/StockNav.jsx';
@@ -456,7 +457,7 @@ function BulkEditStockDesk(props) {
         <Show
           when={!loading() && filtered().length > 0}
           fallback={
-            <Show when={!loading()}>
+            <Show when={!loading()} fallback={<PtTableSkeleton cols={7} rows={6} label="Loading listings" />}>
               <EmptyDesk title="No listings match" lede="Adjust the filters above to target listings." />
             </Show>
           }

@@ -7,7 +7,7 @@ import { inventoryListingHref } from '@market/inventory-listings.js';
 import { conditionChipSrc, conditionShort, conditionTone, listingLanguageFlag } from '@market/listing-meta.js';
 import { formatOrderMoney } from '@market/order-status.js';
 import '@market/zero-pack.css';
-import { Alert, DeskPanel, EmptyDesk } from '../components/Desk.jsx';
+import { Alert, DeskPanel, EmptyDesk, SkeletonThreads } from '../components/Desk.jsx';
 import RowThumb from '../components/inventory/RowThumb.jsx';
 import SignedIn from '../components/SignedIn.jsx';
 import StockNav from '../components/StockNav.jsx';
@@ -128,7 +128,7 @@ function PickedDesk(props) {
       <Alert>{error()}</Alert>
       <Show when={notes().last}><p class="desk-ok" role="status">{notes().last}</p></Show>
 
-      <Show when={rows()} fallback={<DeskPanel title="Picked"><div class="skeleton-line" /><div class="skeleton-line" /></DeskPanel>}>
+      <Show when={rows()} fallback={<DeskPanel title="Picked"><SkeletonThreads rows={6} /></DeskPanel>}>
         <Show
           when={rows().length}
           fallback={<EmptyDesk title="Nothing picked yet" lede="Cards you pick on the CardTrader Zero list show up here." />}

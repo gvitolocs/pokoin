@@ -25,7 +25,7 @@ import {
   refundInputFromAmount,
 } from '@market/order-status.js';
 import CardArt from '../components/CardArt.jsx';
-import { Alert, DeskPanel, EmptyDesk } from '../components/Desk.jsx';
+import { Alert, DeskPanel, EmptyDesk, SkeletonThreads } from '../components/Desk.jsx';
 import SignedIn from '../components/SignedIn.jsx';
 import StockNav from '../components/StockNav.jsx';
 import { getBearer } from '../stores/auth.js';
@@ -228,7 +228,7 @@ function SalesDesk(props) {
       <Show when={notice()}><p class="desk-ok">{notice()}</p></Show>
 
       <Show when={sales() == null && !error()}>
-        <DeskPanel title="Sales"><div class="skeleton-line" /><div class="skeleton-line" /></DeskPanel>
+        <DeskPanel title="Sales"><SkeletonThreads rows={6} /></DeskPanel>
       </Show>
 
       <Show when={sales() && !sales().length}>

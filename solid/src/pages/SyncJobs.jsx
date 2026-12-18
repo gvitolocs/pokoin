@@ -14,6 +14,7 @@ import {
 } from '@market/seller-power-tools.js';
 import '@market/power-tools.css';
 import { Alert, EmptyDesk } from '../components/Desk.jsx';
+import { PtTableSkeleton } from '../components/PtSkeleton.jsx';
 import SignedIn from '../components/SignedIn.jsx';
 import StockNav from '../components/StockNav.jsx';
 import { authUid, getBearer } from '../stores/auth.js';
@@ -82,6 +83,7 @@ function SyncJobsDesk(props) {
   const [tab, setTab] = createSignal('all');
   const [onlyFailed, setOnlyFailed] = createSignal(false);
   const [expandedId, setExpandedId] = createSignal('');
+  const [loading, setLoading] = createSignal(!props.preview);
   const [syncing, setSyncing] = createSignal(false);
   const [error, setError] = createSignal('');
   const [notice, setNotice] = createSignal('');
@@ -96,10 +98,12 @@ function SyncJobsDesk(props) {
         { id: 'g2', name: 'Modern SIR / IR', autoDaily: true, lastAppliedAt: '2026-12-16T00:16:00Z', count: 112 },
       ]);
       if (!readSellerJobs().length) setJobs(PREVIEW_JOBS);
+      setLoading(false);
       return;
     }
     const id = uid();
     if (!id) return;
+    setLoading(true);
     try {
       const token = await getBearer();
       const [ct, sync, pt, pg] = await Promise.all([
@@ -115,6 +119,8 @@ function SyncJobsDesk(props) {
       setJobs(readSellerJobs());
     } catch (err) {
       setError(err.message || 'Could not load sync & job telemetry.');
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -204,12 +210,20 @@ function SyncJobsDesk(props) {
       </Show>
 
       <div class="pt-summary">
-        <div class={['pt-stat', ctStatus()?.connected ? 'is-ok' : 'is-warn']}>
-          <strong>{ctStatus()?.connected ? 'Connected' : 'Not linked'}</strong>
+        <div class={['pt-stat', loading() ? '' : (ctStatus()?.connected ? 'is-ok' : 'is-warn')]}>
+          <strong>
+            <Show when={!loading()} fallback={<span class="pt-skel pt-skel-val" aria-hidden="true" />}>
+              {ctStatus()?.connected ? 'Connected' : 'Not linked'}
+            </Show>
+          </strong>
           <span>CardTrader Bridge</span>
-          <Show when={syncStatus()?.lastSyncAt}>
-            <small>Last sync {String(syncStatus().lastSyncAt).replace('T', ' ').slice(0, 16)}</small>
-          </Show>
+          <small>
+            <Show when={!loading()} fallback={<span class="pt-skel pt-skel-sub" aria-hidden="true" />}>
+              {syncStatus()?.lastSyncAt
+                ? `Last sync ${String(syncStatus().lastSyncAt).replace('T', ' ').slice(0, 16)}`
+                : 'No sync recorded yet'}
+            </Show>
+          </small>
         </div>
         <div class={['pt-stat', ptStatus()?.connected ? 'is-ok' : '']}>
           <strong>{ptStatus()?.connected ? 'Connected' : 'Standby'}</strong>
@@ -228,15 +242,22 @@ function SyncJobsDesk(props) {
         </div>
       </div>
 
-      <Show when={groups().length > 0}>
-        <section class="pt-card">
-          <div class="pt-card-head">
-            <div>
-              <h2>Scheduled Pricer Bot Jobs</h2>
-              <p>Pricing groups configured to reprice automatically on schedule.</p>
-            </div>
-            <a class="btn ghost" href="/mypokoin/pricer">Manage Pricer</a>
+      <section class="pt-card">
+        <div class="pt-card-head">
+          <div>
+            <h2>Scheduled Pricer Bot Jobs</h2>
+            <p>Pricing groups configured to reprice automatically on schedule.</p>
           </div>
+          <a class="btn ghost" href="/mypokoin/pricer">Manage Pricer</a>
+        </div>
+        <Show
+          when={!loading() && groups().length > 0}
+          fallback={(
+            <Show when={!loading()} fallback={<PtTableSkeleton cols={3} rows={3} label="Loading pricing groups" />}>
+              <EmptyDesk nested title="No pricing groups yet" lede="Create a pricing group in Pricer to schedule automatic daily repricing." />
+            </Show>
+          )}
+        >
           <div class="pt-table-wrap">
             <table class="pt-table">
               <thead>
@@ -263,8 +284,8 @@ function SyncJobsDesk(props) {
               </tbody>
             </table>
           </div>
-        </section>
-      </Show>
+        </Show>
+      </section>
 
       <section class="pt-card">
         <div class="pt-card-head">
