@@ -242,7 +242,7 @@ async fn database_work(
         std::sync::atomic::Ordering::Relaxed,
     );
     if !product_type.is_empty() {
-        rows.retain(|row| row.product_type == product_type);
+        rows.retain(|row| matches_product_type(&row.product_type, product_type));
     }
     // The window holds limit + 1 rows to detect hasMore. Rank only this page:
     // ranking the look-ahead row in would show it here and again on the next
@@ -657,6 +657,14 @@ fn normalize_product_type(raw: &str) -> String {
     }
 }
 
+fn matches_product_type(row_product_type: &str, filter: &str) -> bool {
+    if filter == "card" {
+        row_product_type == "card" || row_product_type == "jumbo"
+    } else {
+        row_product_type == filter
+    }
+}
+
 #[cfg(test)]
 mod facet_tests {
     use super::*;
@@ -674,5 +682,10 @@ mod facet_tests {
         assert_eq!(normalize_product_type("oversized"), "jumbo");
         assert_eq!(normalize_product_type("card"), "card");
         assert_eq!(normalize_product_type("jumbo"), "jumbo");
+        assert!(matches_product_type("card", "card"));
+        assert!(matches_product_type("jumbo", "card"));
+        assert!(!matches_product_type("booster_box", "card"));
+        assert!(matches_product_type("jumbo", "jumbo"));
+        assert!(!matches_product_type("card", "jumbo"));
     }
 }
