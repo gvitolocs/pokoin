@@ -777,8 +777,25 @@ export function PricingPicker(props) {
                 </Show>
               </button>
 
-              <Show when={groups().length}>
-                <div class="scan-menu-group-label" role="presentation">Add to a group</div>
+              <Show when={groups().length || props.onAddGroup}>
+                <div class="scan-menu-group-head" role="presentation">
+                  <span class="scan-menu-group-label">Add to a group</span>
+                  <Show when={props.onAddGroup}>
+                    <button
+                      type="button"
+                      class="scan-menu-group-add"
+                      aria-label="Add pricing group"
+                      title="Add pricing group"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        closeMenu();
+                        props.onAddGroup();
+                      }}
+                    >
+                      +
+                    </button>
+                  </Show>
+                </div>
                 <For each={groups()}>
                   {(o) => {
                     const selected = () => o.value === String(props.value || '');
@@ -802,8 +819,25 @@ export function PricingPicker(props) {
                 </For>
               </Show>
 
-              <Show when={strategies().length}>
-                <div class="scan-menu-group-label" role="presentation">Price once with a strategy</div>
+              <Show when={strategies().length || props.onAddStrategy}>
+                <div class="scan-menu-group-head" role="presentation">
+                  <span class="scan-menu-group-label">Price once with a strategy</span>
+                  <Show when={props.onAddStrategy}>
+                    <button
+                      type="button"
+                      class="scan-menu-group-add"
+                      aria-label="Add pricing strategy"
+                      title="Add pricing strategy"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        closeMenu();
+                        props.onAddStrategy();
+                      }}
+                    >
+                      +
+                    </button>
+                  </Show>
+                </div>
                 <For each={strategies()}>
                   {(o) => {
                     const selected = () => o.value === String(props.value || '');
