@@ -32,6 +32,7 @@ import {
 import { buildReceiveQr, parseWalletSendLink } from '@market/wallet-qr.js';
 import { createRequestIds, walletIntent } from '@market/wallet-request-id.js';
 import { POKOIN_CHAIN_ID, sendPkn, switchToPokoin } from '@market/wallet-tx.js';
+import { CopyMorphIcon } from '../components/CopyFeedback.jsx';
 import { accountProfile, availablePkn, refreshAccount } from '../stores/account.js';
 import { authUser, getBearer, signedIn } from '../stores/auth.js';
 import { authSession } from '../stores/session.js';
@@ -154,7 +155,7 @@ function CopyRow(props) {
         <span class={props.mono ?? true ? 'wallet-copy-value mono' : 'wallet-copy-value'}>{props.value}</span>
       </span>
       <span class={copied() ? 'wallet-copy-action on' : 'wallet-copy-action'}>
-        <Icon name={copied() ? 'check' : 'copy'} size={18} />
+        <CopyMorphIcon copied={copied()} size={18} />
       </span>
     </button>
   );

@@ -146,6 +146,20 @@ export default function Chrome(props) {
   const [navPop, setNavPop] = createSignal('');
   const [cardDrag, setCardDrag] = createSignal(false);
   const [messagesUnread, setMessagesUnread] = createSignal(0);
+  const [cartBump, setCartBump] = createSignal(false);
+  let prevCartCount = null;
+  createEffect(cartCount, (count) => {
+    const prev = prevCartCount;
+    prevCartCount = count;
+    if (prev == null || count <= prev) return undefined;
+    setCartBump(false);
+    const raf = requestAnimationFrame(() => setCartBump(true));
+    const timer = setTimeout(() => setCartBump(false), 420);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(timer);
+    };
+  });
   createEffect(messagesUnread, (count) => {
     props.onMessagesUnread?.(count);
   });
@@ -370,7 +384,7 @@ export default function Chrome(props) {
             >
               <AppLink class="cart-chip" to="/cart" aria-label={`Cart, ${cartCount()} items`}>
                 <Svg d={ICO.cart} />
-                <em>{cartCount()}</em>
+                <em class={{ 'is-bumping': cartBump() }}>{cartCount()}</em>
               </AppLink>
               <Show when={(cardDrag() || navPop() === 'cart') && cartTray.mod()}>
                 {(mod) => {
