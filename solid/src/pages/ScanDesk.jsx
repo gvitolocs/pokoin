@@ -6,6 +6,7 @@ import {
   fetchCardSales,
   fetchCheapestPricePknMap,
   fetchExactNameCards,
+  fetchCardmarketLivePrices,
   fetchPriceCheck,
   fetchPricingStrategies,
   fetchSellerBoxSlots,
@@ -130,6 +131,7 @@ import {
 } from './scan-desk/sort.js';
 import { openCardMarketSource } from './scan-desk/market-link.js';
 import PricerPopup from '../components/pricer/PricerPopup.jsx';
+import { PricerProgressBar } from '../components/pricer/PricerProgressBar.jsx';
 import { TagIcon } from '../components/pricer/icons.jsx';
 import { allowScanPreview, previewScanDesk, SCAN_PREVIEW_BANNER, SCAN_PREVIEW_ERROR } from './scan-desk/preview-fixture.js';
 import {
@@ -243,6 +245,8 @@ function ScanDeskDesk(props) {
   const [priceRetry, setPriceRetry] = createSignal(0);
   // Bumped after a backoff when a live strategy price check fails transiently.
   const [strategyRetry, setStrategyRetry] = createSignal(0);
+  const [pricingProgress, setPricingProgress] = createSignal(null);
+  const canUseCustomPricing = () => Boolean(props.preview || accountSilver());
   /** PowerTools single-card draft: printing picked, Qty focused, hotkeys edit, Enter creates. */
   const [draft, setDraft] = createSignal(null);
   const [boxStockRows, setBoxStockRows] = createSignal([]);
@@ -2254,6 +2258,7 @@ function ScanDeskDesk(props) {
   }
 
   async function priceStrategyRows() {
+    if (!untrack(canUseCustomPricing)) return;
     const picked = untrack(defaults);
     const data = untrack(pricingData);
     const rowsNow = untrack(storageList);
@@ -2308,35 +2313,130 @@ function ScanDeskDesk(props) {
       if (existing) existing.items.push(one);
       else groups.set(groupKey, { zeroOnly, game: rowGame, items: [one] });
     }
+    const startedAt = Date.now();
+    let checkedCount = 0;
+    const totalCount = todo.length;
+    setPricingProgress({
+      phase: 'dump',
+      label: 'Checking weekly & daily dumps…',
+      detail: 'Reading cached Cardmarket & CardTrader prices before fetching live.',
+      done: 0,
+      total: totalCount,
+      startedAt,
+    });
     let anyFailed = false;
-    for (const { zeroOnly, game: rowGame, items } of groups.values()) {
-      for (let at = 0; at < items.length; at += PRICE_CHECK_LIMIT) {
-        const chunk = items.slice(at, at + PRICE_CHECK_LIMIT);
-        let prices = null;
-        try {
-          const answer = await fetchPriceCheck(chunk.map((one) => priceCheckItem(one.row)), await token(), {
-            game: rowGame,
-            zeroOnly,
+    const missingCmLive = [];
+    try {
+      for (const { zeroOnly, game: rowGame, items } of groups.values()) {
+        for (let at = 0; at < items.length; at += PRICE_CHECK_LIMIT) {
+          const chunk = items.slice(at, at + PRICE_CHECK_LIMIT);
+          let prices = null;
+          try {
+            const answer = await fetchPriceCheck(chunk.map((one) => priceCheckItem(one.row)), await token(), {
+              game: rowGame,
+              zeroOnly,
+            });
+            prices = answer?.prices || null;
+          } catch (_) {
+            prices = null;
+          }
+          checkedCount += chunk.length;
+          setPricingProgress({
+            phase: 'dump',
+            label: 'Checking weekly & daily dumps…',
+            detail: 'Reading cached Cardmarket & CardTrader prices before fetching live.',
+            done: checkedCount,
+            total: totalCount,
+            startedAt,
           });
-          prices = answer?.prices || null;
-        } catch (_) {
-          prices = null;
+          if (!prices) {
+            for (const one of chunk) strategyAsked.get(one.row.id)?.delete(one.ask);
+            anyFailed = true;
+            continue;
+          }
+          strategyRetryAttempt = 0;
+          const writes = [];
+          for (const one of chunk) {
+            const norm = normalizeStrategy(one.strategy);
+            const itemReq = priceCheckItem(one.row);
+            const comp = prices[priceCheckKey(itemReq)] || prices[String(one.row.cardId)] || null;
+            const missingCmOffers = norm.source === 'cardmarketoffers'
+              && !(comp && comp.sources && comp.sources.cardmarketoffers);
+            if (missingCmOffers && !props.preview) {
+              missingCmLive.push({ one, rowGame, zeroOnly, itemReq });
+              continue;
+            }
+            const write = evaluateStrategyChunkRow(one, prices);
+            if (write) writes.push(write);
+          }
+          if (writes.length) void saveStrategyPriceWrites(writes);
         }
-        if (!prices) {
-          // A read that failed says nothing about these cards: un-claim the chunk
-          // and schedule a backoff retry so rows never stay stranded on "on load".
-          for (const one of chunk) strategyAsked.get(one.row.id)?.delete(one.ask);
-          anyFailed = true;
-          continue;
-        }
-        strategyRetryAttempt = 0;
-        const writes = [];
-        for (const one of chunk) {
-          const write = evaluateStrategyChunkRow(one, prices);
-          if (write) writes.push(write);
-        }
-        if (writes.length) void saveStrategyPriceWrites(writes);
       }
+
+      if (missingCmLive.length) {
+        let liveDone = 0;
+        const liveTotal = missingCmLive.length;
+        for (let i = 0; i < missingCmLive.length; i += 5) {
+          const batchLive = missingCmLive.slice(i, i + 5);
+          setPricingProgress({
+            phase: 'live',
+            label: 'Fetching missing Cardmarket prices live…',
+            detail: 'Not in weekly/daily dump yet — fetching live (top cards stay cached daily).',
+            done: liveDone,
+            total: liveTotal,
+            startedAt,
+          });
+          const byGame = new Map();
+          for (const entry of batchLive) {
+            const g = entry.rowGame;
+            if (!byGame.has(g)) byGame.set(g, []);
+            byGame.get(g).push(entry);
+          }
+          let stopChallenge = false;
+          for (const [g, entries] of byGame.entries()) {
+            try {
+              const liveRes = await fetchCardmarketLivePrices(
+                entries.map((e) => ({ ...e.itemReq, game: g })),
+                await token(),
+                { game: g },
+              );
+              if (liveRes?.challenge) stopChallenge = true;
+            } catch (_) {
+              // Fall through to re-check whatever is available.
+            }
+            let refreshed = null;
+            try {
+              const ans = await fetchPriceCheck(entries.map((e) => e.itemReq), await token(), {
+                game: g,
+                zeroOnly: entries[0].zeroOnly,
+              });
+              refreshed = ans?.prices || {};
+            } catch (_) {
+              refreshed = {};
+            }
+            const writes = [];
+            for (const entry of entries) {
+              const write = evaluateStrategyChunkRow(entry.one, refreshed);
+              if (write) writes.push(write);
+            }
+            if (writes.length) void saveStrategyPriceWrites(writes);
+          }
+          liveDone += batchLive.length;
+          setPricingProgress({
+            phase: 'live',
+            label: 'Fetching missing Cardmarket prices live…',
+            detail: stopChallenge
+              ? 'Cardmarket verification needed — remaining cards will use available dumps.'
+              : 'Not in weekly/daily dump yet — fetching live (top cards stay cached daily).',
+            done: liveDone,
+            total: liveTotal,
+            startedAt,
+          });
+          if (stopChallenge) break;
+        }
+      }
+    } finally {
+      setPricingProgress(null);
     }
     if (anyFailed) scheduleStrategyRetry();
   }
@@ -2768,6 +2868,7 @@ function ScanDeskDesk(props) {
             <DefaultsBar
               defaults={defaults()}
               showPricing={submitIntent() === 'list'}
+              silver={canUseCustomPricing()}
               pricing={pricingData()}
               currencyCtx={pricingCtx()}
               pricingHref={props.preview ? '/mypokoin/pricer?mypokoinPreview' : '/mypokoin/pricer'}
@@ -2782,6 +2883,7 @@ function ScanDeskDesk(props) {
               locationRef={(el) => { locationInput = el; }}
               stackButtonRef={(el) => { stackButton = el; }}
             />
+            <PricerProgressBar progress={pricingProgress()} />
           </>
         )}
       >
@@ -2976,7 +3078,7 @@ function ScanDeskDesk(props) {
             rows={list()}
             picked={picked()}
             busy={bulkBusy()}
-            showPricing={submitIntent() === 'list'}
+            showPricing={submitIntent() === 'list' && canUseCustomPricing()}
             pricing={pricingData()}
             currencyCtx={pricingCtx()}
             boxes={recentBoxNames()}
@@ -2984,7 +3086,7 @@ function ScanDeskDesk(props) {
             resolveBoxCursor={resolveBulkBoxCursor}
             onApply={applyBulkEdits}
           />
-          <Show when={submitIntent() === 'list'}>
+          <Show when={submitIntent() === 'list' && canUseCustomPricing()}>
             <button
               type="button"
               class="btn scan-pick-price"

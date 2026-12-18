@@ -696,6 +696,16 @@ pub async fn apply_guard(
 pub async fn apply_post(State(state): State<DomainState>, headers: HeaderMap, bytes: Bytes) -> Response {
     let result = async {
         let claims = super::listings::auth(&state, &headers).await?;
+        let silver = claims.has_admin_access() || {
+            let profile = crate::store::read_user(state.firestore()?, &claims.uid).await?;
+            super::extension::profile_is_silver(&profile, state.now_ms())
+        };
+        if !silver {
+            return Err(
+                ApiError::forbidden("Custom pricing is a Pokoin Silver feature.")
+                    .with_code("silver_required"),
+            );
+        }
         let body = super::listings::parse_body(&headers, &bytes)?;
         let apply = body["dryRun"] != true;
         let ids = pricing_store::listing_ids(&body["listingIds"]);

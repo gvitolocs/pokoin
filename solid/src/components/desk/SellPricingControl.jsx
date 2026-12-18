@@ -4,6 +4,8 @@ import { EUR_CONTEXT, localizeStrategyName, normalizeStrategy, strategyColorHex,
 import { formatSellerPrice } from '@market/seller-currency.js';
 import CardArt from '../CardArt.jsx';
 import StrategyEditor, { createStrategyEditor } from '../pricer/StrategyEditor.jsx';
+import { SilverPricingGate } from '../pricer/PricerProgressBar.jsx';
+import { accountSilver } from '../../stores/account.js';
 import { ActionIcon, CloseIcon, PlusIcon, StrategyIcon, TagIcon } from '../pricer/icons.jsx';
 import { strategyTile } from '../pricer/pricer-ui.js';
 import { dismissWhileOpen } from './ListingLangPick.jsx';
@@ -534,13 +536,15 @@ export function SellStrategyModal(props) {
                 </Show>
 
                 <div class="dsp-inspect-actions">
-                  <button
-                    type="button"
-                    class="btn deck-btn-cart"
-                    onClick={() => props.onCustomizePreset?.(preset())}
-                  >
-                    <PlusIcon size={14} /> Customize
-                  </button>
+                  <Show when={accountSilver()} fallback={<SilverPricingGate compact />}>
+                    <button
+                      type="button"
+                      class="btn deck-btn-cart"
+                      onClick={() => props.onCustomizePreset?.(preset())}
+                    >
+                      <PlusIcon size={14} /> Customize
+                    </button>
+                  </Show>
                   <button type="button" class="btn ghost" onClick={() => props.onClose?.()}>
                     Close
                   </button>

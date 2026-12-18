@@ -8330,3 +8330,94 @@ button.sell-quote.is-src-pokoin {
   padding: 0.65rem 0.5rem 0.35rem;
   border-top: 1px solid var(--g5, rgb(255 255 255 / 0.08));
 }
+
+
+/* CTCMDeals-style animated gold progress bar for pricer switching & live Cardmarket fetches */
+.pkm-pricer-progress {
+  margin: 10px 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(212, 160, 23, 0.08);
+  border: 1px solid rgba(212, 160, 23, 0.3);
+}
+.pkm-pricer-progress.is-compact {
+  margin: 6px 0 8px;
+  padding: 8px 10px;
+}
+.pkm-progress-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.35rem 1rem;
+  font-size: 0.86rem;
+  margin-bottom: 0.45rem;
+}
+.pkm-progress-count {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+.pkm-progress-time {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+  font-size: 0.82rem;
+}
+.pkm-progress-track {
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(212, 160, 23, 0.25);
+  overflow: hidden;
+}
+.pkm-progress-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #b88912, #d4a017, #f0d078);
+  background-size: 200% 100%;
+  animation: pkm-progress-shine 1.4s linear infinite;
+  transition: width 0.25s ease-out;
+}
+.pkm-progress-detail {
+  margin: 6px 0 0;
+  font-size: 0.78rem;
+  opacity: 0.8;
+}
+@keyframes pkm-progress-shine {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+.pkm-silver-gate {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 560px;
+}
+.pkm-silver-pill {
+  align-self: flex-start;
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(212, 160, 23, 0.16);
+  color: #f0d078;
+  border: 1px solid rgba(212, 160, 23, 0.4);
+}
+.sd-pricing-silver-lock {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #f0d078;
+  background: rgba(212, 160, 23, 0.12);
+  border: 1px solid rgba(212, 160, 23, 0.35);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.sd-pricing-silver-lock:hover {
+  background: rgba(212, 160, 23, 0.2);
+}

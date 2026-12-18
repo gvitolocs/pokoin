@@ -1074,13 +1074,13 @@ export default function InventoryBoard(props) {
             setSelected(new Set());
             setActionLine(line);
           }}
-          onPrice={() => {
+          onPrice={(props.preview || accountSilver()) ? () => {
             setActionLine('');
             setPriceIds([...selected()]);
-          }}
+          } : undefined}
         />
       </Show>
-      <Show when={props.pricing && priceIds()}>
+      <Show when={props.pricing && priceIds() && (props.preview || accountSilver())}>
         {(ids) => (
           <PricerPopup
             mode="board"
