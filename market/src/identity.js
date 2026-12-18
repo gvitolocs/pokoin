@@ -656,6 +656,14 @@ function cardmarketCollector(number) {
   return text;
 }
 
+const CARDMARKET_NAME_ONLY_GAMES = new Set(['weiss_schwarz', 'battle_spirits_saga']);
+
+function cleanWeissSearchName(raw) {
+  const lines = String(raw || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const picked = lines.find((line) => /[A-Za-z]/.test(line)) || lines[0] || '';
+  return picked.replace(/[《》【】「」『』]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 export function cardmarketSearchUrl(card = {}, gameId = 'pokemon') {
   const path = CARDMARKET_GAME_PATH[gameId];
   if (!path) {
@@ -663,8 +671,9 @@ export function cardmarketSearchUrl(card = {}, gameId = 'pokemon') {
   }
   const row = typeof card === 'object' && card ? card : { name: card };
   const identity = printingIdentity(row);
-  const name = String(row.name || '').trim();
-  const number = cardmarketCollector(identity.number);
+  const rawName = String(row.name || '').trim();
+  const name = gameId === 'weiss_schwarz' ? cleanWeissSearchName(rawName) : rawName;
+  const number = CARDMARKET_NAME_ONLY_GAMES.has(gameId) ? '' : cardmarketCollector(identity.number);
   const url = new URL(`https://www.cardmarket.com/en/${path}/Products/Search`);
   const search = [name, number].filter(Boolean).join(' ');
   if (search) {
