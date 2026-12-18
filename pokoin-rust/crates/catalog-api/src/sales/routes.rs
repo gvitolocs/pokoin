@@ -1,6 +1,7 @@
 //! Card sale/price routes: card-sales, card-last-median, card-cheapest-price,
 //! card-price-history and tcgplayer-history.
 
+#![allow(clippy::result_large_err)]
 use std::future::Future;
 
 use axum::extract::State;

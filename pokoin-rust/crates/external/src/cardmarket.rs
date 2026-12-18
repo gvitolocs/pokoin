@@ -1,4 +1,5 @@
 //! Native Cardmarket redirect resolution. SQL and golden cases are from live Node.
+#![allow(clippy::result_large_err)]
 use crate::{
     db::DbPools,
     error::{ApiError, ApiResult},
