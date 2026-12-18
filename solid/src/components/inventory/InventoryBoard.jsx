@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Match, Show, Switch, untrack } from 'solid-js';
 import { cancelListing, fetchPriceChecksByGame, imageSrc } from '@market/api.js';
+import { hasCardmarketGame } from '@market/identity.js';
 import {
   filterInventoryRows,
   gamesOf,
@@ -352,7 +353,7 @@ function ListingTile(props) {
         <div class="inv-tile-bar">
           <Show when={props.showSilver}>
             <span class="inv-tile-jumps">
-              <button type="button" class="c-jump-pill is-cm" title="Open on Cardmarket" onClick={() => props.onOpenMarket?.('cardmarket')}>CM ↗</button>
+              <Show when={hasCardmarketGame(rowMarketplaceGame(row()) || 'pokemon')}><button type="button" class="c-jump-pill is-cm" title="Open on Cardmarket" onClick={() => props.onOpenMarket?.('cardmarket')}>CM ↗</button></Show>
               <button type="button" class="c-jump-pill is-ct" title="Open on CardTrader" onClick={() => props.onOpenMarket?.('cardtrader')}>CT ↗</button>
             </span>
           </Show>

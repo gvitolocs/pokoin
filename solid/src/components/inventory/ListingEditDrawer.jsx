@@ -11,6 +11,7 @@ import {
 } from '@market/listing-row-edit.js';
 import { inventoryListingHref } from '@market/inventory-listings.js';
 import { game } from '@market/game.js';
+import { hasCardmarketGame } from '@market/identity.js';
 import { accountSilver } from '../../stores/account.js';
 import { getBearer } from '../../stores/auth.js';
 import { sellerCurrency } from '../../stores/buyer.js';
@@ -131,14 +132,16 @@ export default function ListingEditDrawer(props) {
               </span>
               <Show when={accountSilver()}>
                 <span class="listing-drawer-jumps">
-                  <button
-                    type="button"
-                    class="c-jump-pill is-cm"
-                    title="Open on Cardmarket"
-                    onClick={() => void openCardMarketSource(row(), 'cardmarket', props.game || game().id)}
-                  >
-                    CM ↗
-                  </button>
+                  <Show when={hasCardmarketGame(props.game || game().id)}>
+                    <button
+                      type="button"
+                      class="c-jump-pill is-cm"
+                      title="Open on Cardmarket"
+                      onClick={() => void openCardMarketSource(row(), 'cardmarket', props.game || game().id)}
+                    >
+                      CM ↗
+                    </button>
+                  </Show>
                   <button
                     type="button"
                     class="c-jump-pill is-ct"

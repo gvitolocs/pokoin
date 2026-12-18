@@ -628,10 +628,8 @@ const CARDMARKET_GAME_PATH = {
   dragon_ball_super: 'DragonBallSuper',
   vanguard: 'Vanguard',
   star_wars: 'StarWarsUnlimited',
-  union_arena: 'UnionArena',
   gundam: 'Gundam',
   sorcery: 'Sorcery',
-  palworld: 'Palworld',
   cyberpunk: 'Cyberpunk',
   weiss_schwarz: 'WeissSchwarz',
   force_of_will: 'ForceOfWill',
@@ -662,6 +660,11 @@ function cleanWeissSearchName(raw) {
   const lines = String(raw || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   const picked = lines.find((line) => /[A-Za-z]/.test(line)) || lines[0] || '';
   return picked.replace(/[《》【】「」『』]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+export function hasCardmarketGame(gameId = 'pokemon') {
+  const id = String(gameId || 'pokemon');
+  return id === 'pokemon' || Boolean(CARDMARKET_GAME_PATH[id]);
 }
 
 export function cardmarketSearchUrl(card = {}, gameId = 'pokemon') {
