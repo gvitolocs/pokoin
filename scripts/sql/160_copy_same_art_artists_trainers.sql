@@ -1,5 +1,6 @@
 -- scripts/sql/160_copy_same_art_artists_trainers.sql
 -- db: writer
+-- phase: expand
 --
 -- Allow Trainer, Item, Supporter, and Stadium cards (pokedex_num IS NULL) to inherit
 -- their illustrator from same-artwork cross-language siblings in marketplace_copy_same_art_artists().
