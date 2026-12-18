@@ -1,8 +1,19 @@
 import { ARTOFPKM_FIGURE_MASK_REV, ARTOFPKM_FIGURE_MASK_VERSIONS } from './figure-masks-artofpkm.js';
 import { resolveArtLayout } from './art-layout.js';
 
-const FIGURE_MASK_REV = 'biref-18';
+const FIGURE_MASK_REV = 'biref-19';
 const CLEAN_FULLART_REV = 'clean-1';
+const FIGURE_CUTOUT_REV = 'heal-1';
+
+/** Versions that ship an AI-completed, pixel-locked RGBA cutout in figure-cutouts/
+ * healing foreground occlusions (flowers, vines, roses) and clipped frame edges. */
+export const HEALED_FIGURE_CUTOUT_VERSIONS = new Set([
+  'v727338', // Erika's Oddish (Ascended Heroes)
+  'v502564', // Parasect (151)
+  'v567070', // Tangela (Twilight Masquerade)
+  'v609300', // Meowstic (Surging Sparks)
+  'v528764', // Exeggutor (Paldean Fates)
+]);
 
 const figureBoxLoads = new Map();
 
@@ -19,6 +30,30 @@ export function artworkFigureMaskSrc(card = {}) {
   return `/card-images/figure-masks-clean/${version}.webp?v=${FIGURE_MASK_REV}`;
 }
 
+
+function isSpecialFoilVariant(card = {}) {
+  const kind = String(card.rarityKind || card.rarity_kind || '').trim().toLowerCase();
+  if (kind === 'rainbow' || kind === 'gold' || kind === 'ghost') return true;
+  const blob = `${card.rarity || ''} ${card.number || ''}`.toLowerCase();
+  return /\brainbow\b|hyper\s*rare|\bgold\b|ghost\s*rare/.test(blob);
+}
+
+/** Pixel-locked, AI-healed RGBA figure cutout for album hover pop-outs.
+ * Returned only for explicitly verified versions in HEALED_FIGURE_CUTOUT_VERSIONS
+ * so non-healed cards never issue extra requests. Skips rainbow/gold/ghost foils. */
+export function artworkFigureCutoutSrc(card = {}) {
+  const version = String(card.version || card.version_set || '').trim();
+  if (!/^[A-Za-z0-9._-]+$/.test(version)) {
+    return '';
+  }
+  if (!HEALED_FIGURE_CUTOUT_VERSIONS.has(version)) {
+    return '';
+  }
+  if (isSpecialFoilVariant(card)) {
+    return '';
+  }
+  return `/card-images/figure-cutouts/${version}.webp?v=${FIGURE_CUTOUT_REV}`;
+}
 
 /** Text- and chrome-free inpainted full-art WebP for album hover pop-outs.
  * Only exists for colored full-art (bleed) cards; non-bleed and rainbow/gold/ghost

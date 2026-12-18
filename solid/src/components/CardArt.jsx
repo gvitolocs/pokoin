@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, onCleanup, onSettled, Show } from 'solid-js';
 import { artCutFor, artCutVars } from '@market/art-cut.js';
-import { artworkCleanFullArtSrc, artworkFigureMaskSrc, figureOrigin, loadFigureBox } from '@market/art-figure-mask.js';
+import { artworkCleanFullArtSrc, artworkFigureCutoutSrc, artworkFigureMaskSrc, figureOrigin, loadFigureBox } from '@market/art-figure-mask.js';
 import { cardReference, writeListingDrag } from '@market/chat-listing.js';
 import { DEAD_IMAGE, rememberImageFallback, workingImage } from '@market/image-fallback-memo.js';
 import { cdnFetchUrl, rasterSiblings } from '@market/image-urls.js';
@@ -167,15 +167,24 @@ export default function CardArt(props) {
   const figureMask = createMemo(() => props.figureMask
     ?? (props.cut && props.cutSurface === 'album' ? artworkFigureMaskSrc(props.card) : ''));
   const cleanFullArt = createMemo(() => (props.cut && props.cutSurface === 'album' ? artworkCleanFullArtSrc(props.card) : ''));
+  const figureCutout = createMemo(() => (props.cut && props.cutSurface === 'album' ? artworkFigureCutoutSrc(props.card) : ''));
   const [showFigure, setShowFigure] = createSignal(false);
   const [figurePhase, setFigurePhase] = createSignal('in');
   const [figureHit, setFigureHit] = createSignal(null);
   const [cleanArtLoadedUrl, setCleanArtLoadedUrl] = createSignal('');
+  const [figureCutoutLoadedUrl, setFigureCutoutLoadedUrl] = createSignal('');
   const activeCleanArt = createMemo(() => {
     const raw = cleanFullArt();
     if (!raw) return '';
     const url = cdnFetchUrl(raw);
     if (loadedCleanFullArt.has(url) || cleanArtLoadedUrl() === url) return url;
+    return '';
+  });
+  const activeFigureCutout = createMemo(() => {
+    const raw = figureCutout();
+    if (!raw) return '';
+    const url = cdnFetchUrl(raw);
+    if (loadedCleanFullArt.has(url) || figureCutoutLoadedUrl() === url) return url;
     return '';
   });
   const figureOriginStyle = createMemo(() => {
@@ -189,7 +198,7 @@ export default function CardArt(props) {
     };
   });
   const figureHoverStyle = createMemo(() => ({
-    '--art-figure-mask': `url("${cdnFetchUrl(figureMask())}")`,
+    '--art-figure-mask': activeFigureCutout() ? 'none' : `url("${cdnFetchUrl(figureMask())}")`,
     ...figureOriginStyle(),
   }));
   onSettled(() => {
@@ -254,6 +263,17 @@ export default function CardArt(props) {
         } else if (!missingCleanFullArt.has(cleanUrl)) {
           preloadCleanFullArt(cleanUrl).then((ok) => {
             if (ok && cleanFullArt() === cleanRaw) setCleanArtLoadedUrl(cleanUrl);
+          });
+        }
+      }
+      const cutoutRaw = figureCutout();
+      if (cutoutRaw) {
+        const cutoutUrl = cdnFetchUrl(cutoutRaw);
+        if (loadedCleanFullArt.has(cutoutUrl)) {
+          setFigureCutoutLoadedUrl(cutoutUrl);
+        } else if (!missingCleanFullArt.has(cutoutUrl)) {
+          preloadCleanFullArt(cutoutUrl).then((ok) => {
+            if (ok && figureCutout() === cutoutRaw) setFigureCutoutLoadedUrl(cutoutUrl);
           });
         }
       }
@@ -399,7 +419,7 @@ export default function CardArt(props) {
             <img
               class="art-figure-layer art-figure-hover"
               data-figure={figurePhase()}
-              src={activeCleanArt() || shown()}
+              src={activeFigureCutout() || activeCleanArt() || shown()}
               alt=""
               aria-hidden="true"
               draggable="false"
