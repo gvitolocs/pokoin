@@ -1158,9 +1158,9 @@ function ScanDeskDesk(props) {
     }
   }
 
-  // Quantity is never a batch default: each scan is one card (repeats merge
-  // when Merge repeats is on). Older batches saved another Qty — reset it so
-  // the phone stops stamping it on every capture.
+  // Quantity is never a batch default: each scan is one card. Older batches
+  // saved another Qty — reset it so the phone stops stamping it on every
+  // capture.
   watch(() => [batch()?.id, batch()?.defaults?.quantity, closed()], ([batchId, quantity, isClosed]) => {
     if (!batchId || isClosed) return;
     if ((Math.trunc(Number(quantity)) || 1) !== 1) setDefaults({ quantity: 1 });

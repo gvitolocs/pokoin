@@ -58,7 +58,7 @@ pub fn default_batch_defaults() -> Value {
         "stackSize": 1,
         "startPosition": 1,
         "quantity": 1,
-        "mergeRepeats": true,
+        "mergeRepeats": false,
         "pricingGroupId": "",
         "pricingStrategyId": "",
     })
@@ -219,12 +219,19 @@ fn has(map: &Map<String, Value>, key: &str) -> bool {
 
 /// `normalizeDefaults` — clamp one defaults patch over a base.
 pub fn normalize_defaults(input: &Value, base: &Value) -> Value {
-    let base_obj = base.as_object().cloned().unwrap_or_default();
-    let base = if base_obj.is_empty() { default_batch_defaults() } else { base.clone() };
-    let base_obj = base.as_object().cloned().unwrap_or_default();
+    let mut base_obj = base.as_object().cloned().unwrap_or_default();
+    if base_obj.is_empty() {
+        base_obj = default_batch_defaults()
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+    }
+    // Scan Desk never merges repeats, so neither a legacy client nor a batch
+    // stored while the switch existed can switch the rule back on.
+    base_obj.insert("mergeRepeats".to_string(), Value::Bool(false));
     let src = input.as_object().cloned().unwrap_or_default();
     if src.is_empty() {
-        return base;
+        return Value::Object(base_obj);
     }
 
     let base_stack_size = base_obj.get("stackSize").and_then(Value::as_i64).unwrap_or(1);
@@ -318,9 +325,7 @@ pub fn normalize_defaults(input: &Value, base: &Value) -> Value {
         "quantity": if has(&src, "quantity") {
             clamp_int(src.get("quantity"), 1, 99, base_obj.get("quantity").and_then(Value::as_i64).unwrap_or(1))
         } else { base_obj.get("quantity").and_then(Value::as_i64).unwrap_or(1) },
-        "mergeRepeats": if has(&src, "mergeRepeats") {
-            src.get("mergeRepeats") != Some(&Value::Bool(false))
-        } else { base_obj.get("mergeRepeats").and_then(Value::as_bool).unwrap_or(true) },
+        "mergeRepeats": false,
         "pricingGroupId": pricing_group_id,
         "pricingStrategyId": pricing_strategy_id,
     })
@@ -759,83 +764,16 @@ pub fn listing_language_for_print(nationality: &str, preferred: &str) -> String 
     }
 }
 
-/// `stackKey` — identity of one listing stack.
-pub fn stack_key(row: &Value) -> String {
-    let field = |keys: &[&str]| -> String {
-        for key in keys {
-            if let Some(value) = row.get(*key) {
-                if !value.is_null() {
-                    return match value {
-                        Value::String(text) => text.clone(),
-                        Value::Number(number) => number.to_string(),
-                        Value::Bool(flag) => flag.to_string(),
-                        _ => String::new(),
-                    };
-                }
-            }
-        }
-        String::new()
-    };
-    let flag = |keys: &[&str]| -> &'static str {
-        for key in keys {
-            if row.get(*key) == Some(&Value::Bool(true)) {
-                return "1";
-            }
-        }
-        "0"
-    };
-    [
-        clean_card_id(&field(&["cardId", "card_id"])),
-        field(&["condition"]),
-        field(&["language"]),
-        field(&["foilState", "foil_state"]),
-        flag(&["firstEdition", "first_edition"]).to_string(),
-        flag(&["signed"]).to_string(),
-        flag(&["altered"]).to_string(),
-        flag(&["graded"]).to_string(),
-        field(&["gradingCompany", "grading_company"]),
-        field(&["grade"]),
-        field(&["location"]).trim().to_lowercase(),
-    ]
-    .join("|")
-}
-
-/// `shouldMerge`.
-pub fn should_merge(previous: &Value, recognition_state: &str, card_id: &str, snapshot: &Value) -> bool {
-    if previous.is_null() || snapshot.is_null() || snapshot.get("mergeRepeats") == Some(&Value::Bool(false)) {
-        return false;
-    }
-    if recognition_state != "matched" {
-        return false;
-    }
-    if previous.get("status").and_then(Value::as_str) != Some("active") {
-        return false;
-    }
-    let prev_state = previous
-        .get("recognition_state")
-        .or_else(|| previous.get("recognitionState"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let prev_ok = prev_state == "matched"
-        || prev_state == "manual"
-        || previous.get("reviewed") == Some(&Value::Bool(true));
-    if !prev_ok {
-        return false;
-    }
-    let next_row = json!({
-        "cardId": card_id,
-        "condition": snapshot.get("condition"),
-        "language": snapshot.get("language"),
-        "foilState": snapshot.get("foilState"),
-        "firstEdition": snapshot.get("firstEdition"),
-        "signed": snapshot.get("signed"),
-        "altered": snapshot.get("altered"),
-        "graded": false,
-        "gradingCompany": "",
-        "grade": "",
-        "location": snapshot.get("location"),
-    });
-    stack_key(previous) == stack_key(&next_row) && !clean_card_id(card_id).is_empty()
+/// `shouldMerge` — Scan Desk keeps every physical scan as its own row, so
+/// consecutive identical scans never merge. The arguments stay for the call
+/// site in `scan_store.rs`, which still reads the row and its snapshot.
+pub fn should_merge(
+    _previous: &Value,
+    _recognition_state: &str,
+    _card_id: &str,
+    _snapshot: &Value,
+) -> bool {
+    false
 }
 
 /// `listingSlotEnd` — parse `box·stack[·pos]` / ranges.
@@ -1423,5 +1361,75 @@ mod per_card_game_tests {
             "defaults_snapshot": { "game": "magic" }
         });
         assert_eq!(item_game(&fallback_row, Some(&batch_defaults)), "magic");
+    }
+}
+
+#[cfg(test)]
+mod merge_repeats_tests {
+    use super::*;
+
+    #[test]
+    fn default_batch_defaults_never_merge_repeats() {
+        assert_eq!(default_batch_defaults()["mergeRepeats"], json!(false));
+    }
+
+    #[test]
+    fn normalize_defaults_always_answers_merge_repeats_off() {
+        let stored = json!({ "mergeRepeats": true, "language": "IT", "quantity": 1 });
+        // A legacy client asking for the rule back on.
+        assert_eq!(
+            normalize_defaults(&json!({ "mergeRepeats": true }), &stored)["mergeRepeats"],
+            json!(false)
+        );
+        // A patch saying nothing about it, over a batch that stored it on.
+        assert_eq!(
+            normalize_defaults(&json!({ "condition": "MP" }), &stored)["mergeRepeats"],
+            json!(false)
+        );
+        // An empty patch answers with the base — still off.
+        assert_eq!(
+            normalize_defaults(&json!({}), &stored)["mergeRepeats"],
+            json!(false)
+        );
+        // The rest of the base survives the trip untouched.
+        let normalized = normalize_defaults(&json!({ "condition": "MP" }), &stored);
+        assert_eq!(normalized["language"], json!("IT"));
+        assert_eq!(normalized["condition"], json!("MP"));
+    }
+
+    #[test]
+    fn should_merge_never_merges_a_consecutive_identical_scan() {
+        let previous = json!({
+            "status": "active",
+            "recognition_state": "matched",
+            "cardId": "en.pokemon.sv1.4",
+            "condition": "NM",
+            "language": "EN",
+            "foilState": "standard",
+            "firstEdition": false,
+            "signed": false,
+            "altered": false,
+            "graded": false,
+            "gradingCompany": "",
+            "grade": "",
+            "location": "box1",
+        });
+        let snapshot = json!({
+            "mergeRepeats": true,
+            "quantity": 1,
+            "condition": "NM",
+            "language": "EN",
+            "foilState": "standard",
+            "firstEdition": false,
+            "signed": false,
+            "altered": false,
+            "location": "box1",
+        });
+        assert!(!should_merge(
+            &previous,
+            "matched",
+            "en.pokemon.sv1.4",
+            &snapshot
+        ));
     }
 }
