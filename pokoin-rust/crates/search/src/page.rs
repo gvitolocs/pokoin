@@ -229,7 +229,10 @@ pub fn has_collector(value: &str) -> bool {
 pub fn react_card(row: &SearchRow) -> Value {
     let mut item_kind = if row.item_kind.is_empty() { "single".into() } else { row.item_kind.clone() };
     let mut product_type = if row.product_type.is_empty() { "card".into() } else { row.product_type.clone() };
-    if has_collector(&row.card_number) {
+    if product_type.eq_ignore_ascii_case("jumbo") {
+        item_kind = "single".into();
+        product_type = "jumbo".into();
+    } else if has_collector(&row.card_number) {
         item_kind = "single".into();
         product_type = "card".into();
     }
