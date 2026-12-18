@@ -64,7 +64,7 @@ import RAW_NAMES from './data/suggest-names.js';
 import { compactQuery } from './compact-query.js';
 import RAW_SETS from './data/suggest-sets.js';
 import SET_BADGE_CODES from './data/set-badge-codes.js';
-import { suggestKind } from './identity.js';
+import { isSingleSuggestKind, suggestKind } from './identity.js';
 import { effectivePrintBucket, printLangMatchesBucket } from './print-bucket.js';
 import { TCG_ERA_CATALOG, matchTcgEra } from './tcg-eras.js';
 
@@ -1997,7 +1997,7 @@ function printingArtRank(printing, parsed) {
   if (!isArtAwareQuery(parsed)) {
     return 1;
   }
-  if (suggestKind(printing) !== 'Singles') {
+  if (!isSingleSuggestKind(suggestKind(printing))) {
     return 3;
   }
   return printingMatchesArtFilter(printing, parsed) ? 0 : 2;
@@ -2042,7 +2042,7 @@ export async function fetchSetAwareCards(parsed, {
       if (printLang && printLang !== 'all' && !printLangMatchesBucket(printLang, effectivePrintBucket(printing))) {
         continue;
       }
-      if (suggestKind(printing) !== 'Singles') {
+      if (!isSingleSuggestKind(suggestKind(printing))) {
         continue;
       }
       const nameWant = compactQuery(parsed.nameQuery);
@@ -2119,10 +2119,10 @@ export function extraSuggestQueries(query, ranked, limit, kind = '', { tokenVari
     if (Number(row.score || 0) < floor) {
       continue;
     }
-    if (tab === 'singles' && suggestKind({ name: row.display }) !== 'Singles') {
+    if (tab === 'singles' && !isSingleSuggestKind(suggestKind({ name: row.display }))) {
       continue;
     }
-    if (tab === 'product' && suggestKind({ name: row.display }) === 'Singles') {
+    if (tab === 'product' && isSingleSuggestKind(suggestKind({ name: row.display }))) {
       continue;
     }
     seen.add(row.compact);
@@ -2144,10 +2144,10 @@ export function rankedSuggestLookups(ranked, limit = SUGGEST_NAME_LOOKUPS, kind 
     if (!row?.display || !row.compact || seen.has(row.compact)) {
       continue;
     }
-    if (tab === 'singles' && suggestKind({ name: row.display }) !== 'Singles') {
+    if (tab === 'singles' && !isSingleSuggestKind(suggestKind({ name: row.display }))) {
       continue;
     }
-    if (tab === 'product' && suggestKind({ name: row.display }) === 'Singles') {
+    if (tab === 'product' && isSingleSuggestKind(suggestKind({ name: row.display }))) {
       continue;
     }
     seen.add(row.compact);
@@ -2321,13 +2321,13 @@ export function fillSuggestGroups(groups, limit = SUGGEST_RESULT_FLOOR, preferPe
     if (tab === 'users') {
       return false;
     }
-    if (tab === 'singles' && suggestKind(printing, group?.name) !== 'Singles') {
+    if (tab === 'singles' && !isSingleSuggestKind(suggestKind(printing, group?.name))) {
       return false;
     }
-    if (tab === 'product' && suggestKind(printing, group?.name) === 'Singles') {
+    if (tab === 'product' && isSingleSuggestKind(suggestKind(printing, group?.name))) {
       return false;
     }
-    if (parsed && isArtAwareQuery(parsed) && suggestKind(printing, group?.name) !== 'Singles') {
+    if (parsed && isArtAwareQuery(parsed) && !isSingleSuggestKind(suggestKind(printing, group?.name))) {
       return false;
     }
     if (isStubPrinting(printing)) {

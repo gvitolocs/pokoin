@@ -44,7 +44,7 @@ import {
 } from './suggest-rank.js';
 import { catalogCacheKey, catalogIntent, groupsFromCards } from './suggest-catalog.js';
 import { resolverOwns, resolveSuggestQuery } from './suggest-resolve.js';
-import { suggestKind } from './identity.js';
+import { isSingleSuggestKind, suggestKind } from './identity.js';
 import { filterSuggestByPrintLang } from './locale.js';
 import { mergePrintingFields } from './print-bucket.js';
 import { earlySetPrefixName, rankFreeText, scoreGroups, tokenizeQuery } from './search-score.js';
@@ -368,7 +368,7 @@ function resolverLiveGroups(resolved, { limit }) {
  */
 function withoutSealedWhenCardsLead(groups) {
   const groupIsSingle = (group) => (group.printings || [])
-    .some((printing) => suggestKind(printing, group.name) === 'Singles');
+    .some((printing) => isSingleSuggestKind(suggestKind(printing, group.name)));
   if (!groups.some(groupIsSingle)) {
     return groups;
   }
@@ -377,7 +377,7 @@ function withoutSealedWhenCardsLead(groups) {
       return [group];
     }
     const rows = group.printings.filter(
-      (printing) => suggestKind(printing, group.name) === 'Singles',
+      (printing) => isSingleSuggestKind(suggestKind(printing, group.name)),
     );
     return rows.length ? [{ ...group, printings: rows }] : [];
   });

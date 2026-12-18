@@ -7,6 +7,7 @@ import { artistCardCount } from '@market/browse-hubs.js';
 import { addCatalogCards } from '@market/cart-add.js';
 import { bundleReference, preloadDragImage, writeListingDrag } from '@market/chat-listing.js';
 import { ARTIST_PRINT_FLAGS, flagSrc } from '@market/locale.js';
+import { isOversizedCard } from '@market/identity.js';
 import { isEnglishFlavorName } from '@market/ocr-artists.js';
 import {
   albumTileKey,
@@ -342,7 +343,7 @@ function ArtistDesk(props) {
     },
   );
 
-  const allCards = () => payload()?.cards;
+  const allCards = () => (payload()?.cards || []).filter((card) => !isOversizedCard(card));
   const regionCards = createMemo(() => filterSearchCards(allCards(), { print: print() }));
   const rarities = createMemo(() => uniqueSearchOptions(regionCards(), searchRarity));
   const sets = createMemo(() => uniqueSearchOptions(regionCards(), searchSet));
