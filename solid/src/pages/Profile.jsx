@@ -341,6 +341,25 @@ function ProfileDesk() {
         </Loading>
       </Show>
 
+      <DeskPanel title="Quick access" class="profile-quick">
+        <nav class="quick-grid" aria-label="Quick access">
+          <QuickTile to="/marketplace/watchlist" icon="watchlist" title="Watchlist" meta="Saved on this browser" />
+          <QuickTile to="/stock" icon="stock" title="Stock" meta="Inventory · sold · bought" />
+          <QuickTile to="/mypokoin" icon="store" title="MyPokoin" meta="Your seller listings" />
+          <QuickTile to="/mypokoin/spreadsheet" icon="sheet" title="Sell via spreadsheet" meta="Upload an excel or csv file" />
+          <QuickTile href={DASHBOARD_HOME} icon="dashboard" title="Dashboard" meta="Portfolio & sales" />
+          <QuickTile to="/orders" icon="orders" title="Orders" meta="Bought & sold" badge={activity()?.toShip ? `${activity().toShip} to ship` : ''} />
+          <QuickTile to="/wallet" icon="wallet" title="Wallet" meta="Send, swap, WPKN" />
+          <QuickTile to="/buy" icon="buy" title="Buy PKN" meta="Top up site balance" />
+          <QuickTile to="/mypokoin/collection" icon="collection" title="Collection" meta="MyPokoin · physical + NFT" />
+          <QuickTile to="/messages" icon="messages" title="Messages" meta="Chats & Poko" />
+          <QuickTile to="/forum" icon="forum" title="Forum" meta="Community" />
+          <QuickTile to="/invite" icon="invite" title="Invite & Earn" meta="20 PKN for you and a friend" />
+          <QuickTile to="/ambassadorprogram" icon="ambassador" title="Ambassador" meta="Missions, tiers, perks" />
+          <Show when={accountAdmin()}><QuickTile to="/admin" icon="admin" title="Admin" meta="Expansion logos" /></Show>
+        </nav>
+      </DeskPanel>
+
       <div class="profile-split">
         <DeskPanel
           title="Seller setup"
@@ -497,25 +516,6 @@ function ProfileDesk() {
           <a class="btn ghost snapshot-cta" href={DASHBOARD_HOME}>Open seller dashboard</a>
         </DeskPanel>
       </div>
-
-      <DeskPanel title="Quick access" class="profile-quick">
-        <nav class="quick-grid" aria-label="Quick access">
-          <QuickTile to="/marketplace/watchlist" icon="watchlist" title="Watchlist" meta="Saved on this browser" />
-          <QuickTile to="/stock" icon="stock" title="Stock" meta="Inventory · sold · bought" />
-          <QuickTile to="/mypokoin" icon="store" title="MyPokoin" meta="Your seller listings" />
-          <QuickTile to="/mypokoin/spreadsheet" icon="sheet" title="Sell via spreadsheet" meta="Upload an excel or csv file" />
-          <QuickTile href={DASHBOARD_HOME} icon="dashboard" title="Dashboard" meta="Portfolio & sales" />
-          <QuickTile to="/orders" icon="orders" title="Orders" meta="Bought & sold" badge={activity()?.toShip ? `${activity().toShip} to ship` : ''} />
-          <QuickTile to="/wallet" icon="wallet" title="Wallet" meta="Send, swap, WPKN" />
-          <QuickTile to="/buy" icon="buy" title="Buy PKN" meta="Top up site balance" />
-          <QuickTile to="/mypokoin/collection" icon="collection" title="Collection" meta="MyPokoin · physical + NFT" />
-          <QuickTile to="/messages" icon="messages" title="Messages" meta="Chats & Poko" />
-          <QuickTile to="/forum" icon="forum" title="Forum" meta="Community" />
-          <QuickTile to="/invite" icon="invite" title="Invite & Earn" meta="20 PKN for you and a friend" />
-          <QuickTile to="/ambassadorprogram" icon="ambassador" title="Ambassador" meta="Missions, tiers, perks" />
-          <Show when={accountAdmin()}><QuickTile to="/admin" icon="admin" title="Admin" meta="Expansion logos" /></Show>
-        </nav>
-      </DeskPanel>
 
       <DeskPanel title="Account" class="profile-account">
         <div class="account-row">

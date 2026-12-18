@@ -57,14 +57,18 @@ function formatPreviewDelta(change, currency) {
  * renders a preview only while its icon is hovered.
  */
 export function MarketPreview() {
-  const others = () => Object.values(GAMES).filter((row) => row.id !== game().id);
+  const currentId = () => game().id;
   return (
-    <div class="nav-preview" role="region" aria-label="Card games">
+    <div class="nav-preview nav-preview-market" role="region" aria-label="Card games">
       <ul class="nav-preview-games">
-        <For each={others()}>
+        <For each={Object.values(GAMES)}>
           {(row) => (
             <li>
-              <a class="nav-game" href={gamePreviewHref(row.id)}>
+              <a
+                class={{ 'nav-game': true, 'is-active': row.id === currentId() }}
+                href={gamePreviewHref(row.id)}
+                aria-current={row.id === currentId() ? 'page' : undefined}
+              >
                 <GameIcon game={row} />
                 <span class="nav-game-name">{row.name}</span>
               </a>

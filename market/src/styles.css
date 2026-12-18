@@ -533,13 +533,16 @@ button, input, select { font: inherit; color: inherit; }
   cursor: pointer;
 }
 
-/* Card games hover card: the icon sits left of the name like the search-bar
-   game picker, so `.nav-preview a` stops stacking and `.nav-preview li span`
-   stops muting and shrinking the name. */
+/* Card games hover card: vertical list on narrow screens, matching the
+   search-bar horizontal TCG icon bar on desktop (>= 721px). */
 .nav-preview .nav-game {
   flex-direction: row;
   align-items: center;
   gap: 0.6rem;
+}
+
+.nav-preview .nav-game.is-active {
+  color: var(--yellow);
 }
 
 .nav-preview .nav-game .game-icon {
@@ -554,6 +557,126 @@ button, input, select { font: inherit; color: inherit; }
   font-weight: inherit;
   line-height: inherit;
   white-space: nowrap;
+}
+
+@keyframes nav-bar-pop-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translate3d(0, -6px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@media (min-width: 721px) {
+  .nav-preview.nav-preview-market {
+    position: fixed;
+    top: calc(var(--topbar-h, 58px) + 8px);
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    transform-origin: top center;
+    animation: nav-bar-pop-in 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+    z-index: 1200;
+    width: min(1240px, calc(100vw - 24px));
+    min-width: 0;
+    padding: 0;
+    overflow: visible;
+    background: rgb(16 14 22 / 0.97);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgb(255 211 61 / 0.36);
+    border-radius: 16px;
+    box-shadow: 0 24px 64px rgb(0 0 0 / 0.74), 0 0 0 1px rgb(255 255 255 / 0.05) inset;
+  }
+
+  .nav-preview.nav-preview-market::before {
+    top: -22px;
+    height: 22px;
+  }
+
+  .nav-preview.nav-preview-market .nav-preview-games {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
+    gap: 0.45rem;
+    max-height: min(76vh, 32rem);
+    overflow-y: auto;
+    padding: 0.72rem;
+    margin: 0;
+    list-style: none;
+  }
+
+  .nav-preview.nav-preview-market .nav-preview-games li {
+    display: flex;
+    min-width: 0;
+  }
+
+  .icon-nav .nav-preview.nav-preview-market .nav-game {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 0.45rem;
+    width: 100%;
+    height: auto;
+    min-height: 5.15rem;
+    padding: 0.68rem 0.4rem 0.56rem;
+    box-sizing: border-box;
+    border: 1px solid rgb(255 255 255 / 0.07);
+    border-radius: 12px;
+    background: rgb(255 255 255 / 0.025);
+    color: #eeebe3;
+    text-align: center;
+    white-space: normal;
+    line-height: 1.2;
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 120ms ease;
+  }
+
+  .icon-nav .nav-preview.nav-preview-market .nav-game:hover,
+  .icon-nav .nav-preview.nav-preview-market .nav-game:focus-visible {
+    background: rgb(255 211 61 / 0.1);
+    border-color: rgb(255 211 61 / 0.48);
+    color: #fff;
+    transform: translateY(-1px);
+  }
+
+  .icon-nav .nav-preview.nav-preview-market .nav-game.is-active {
+    background: rgb(255 211 61 / 0.16);
+    border-color: rgb(255 211 61 / 0.78);
+    color: var(--yellow, #ffd33d);
+    box-shadow: inset 0 0 0 1px rgb(255 211 61 / 0.22);
+  }
+
+  .icon-nav .nav-preview.nav-preview-market .nav-game .game-icon {
+    width: 2.25rem;
+    height: 2.25rem;
+    flex: none;
+    color: currentColor;
+    transition: transform 120ms ease;
+  }
+
+  .icon-nav .nav-preview.nav-preview-market .nav-game .game-icon-fallback {
+    font-size: 1rem;
+  }
+
+  .icon-nav .nav-preview.nav-preview-market .nav-game:hover .game-icon {
+    transform: scale(1.08);
+    color: var(--yellow, #ffd33d);
+  }
+
+  .icon-nav .nav-preview.nav-preview-market .nav-game-name {
+    font-size: 0.75rem;
+    font-weight: 700;
+    line-height: 1.2;
+    letter-spacing: 0.01em;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
 }
 
 .nav-preview-dash {
