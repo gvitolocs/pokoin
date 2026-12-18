@@ -129,7 +129,7 @@ function ArtworkVersionSelect(props) {
           }
         }
         const nextId = String(preferred?.id || preferred?.card_id || '');
-        if (nextId && nextId !== cardId && !cancelled && !props.remapTried.has(tryKey + "\0picked")) props.onPick(nextId);
+        if (nextId && nextId !== cardId && !cancelled && !props.remapTried.has(tryKey + "\0picked")) props.onPick(nextId, preferred);
       })();
       return () => { cancelled = true; };
     },
@@ -157,7 +157,11 @@ function ArtworkVersionSelect(props) {
               aria-label="Artwork version"
               tabindex={-1}
               title="Same artwork — pick which printing to list"
-              onChange={(e) => props.onPick(e.currentTarget.value)}
+              onChange={(e) => {
+                const nextId = e.currentTarget.value;
+                const picked = (printings() || []).find((p) => String(p.id) === String(nextId)) || null;
+                props.onPick(nextId, picked);
+              }}
             >
               <For each={printings()}>
                 {(printing) => <option value={String(printing.id)}>{artworkVersionShortLabel(printing)}</option>}
@@ -220,7 +224,7 @@ function CandidateAlts(props) {
             <button
               type="button"
               class={cand.cardId === props.row.cardId ? 'on' : ''}
-              onClick={() => props.onPick(cand.cardId)}
+              onClick={() => props.onPick(cand.cardId, cand)}
               title={`Alt+${i() + 1}`}
             >
               <b>{i() + 1}</b> {cand.setName || cand.name} {cand.number}
@@ -361,8 +365,8 @@ export function CardIdentity(props) {
   const unidentified = () => !props.closed && !row().cardId;
   const showCandidates = () => !props.closed && (row().recognitionState === 'ambiguous' || row().recognitionState === 'unmatched');
   const remapLang = () => remapListingLanguage(row().language, props.preferredLanguage);
-  const pick = (id) => {
-    props.onPick(id);
+  const pick = (id, printing) => {
+    props.onPick(id, printing);
     props.onReplaceDone();
   };
   // The same copy already listed from Card Rails / CardTrader / Cardmarket:
@@ -446,7 +450,7 @@ export function CardIdentity(props) {
         closed={props.closed}
         preferredLanguage={remapLang()}
         remapTried={props.remapTried}
-        onPick={(id) => props.onPick(id)}
+        onPick={(id, printing) => props.onPick(id, printing)}
       />
       <Show when={showCandidates()}>
         <CandidateAlts row={row()} preferredLanguage={remapLang()} onPick={(id) => props.onPick(id)} />
@@ -1259,11 +1263,15 @@ function ReplacePrinting(props) {
           results: results(),
           active: active(),
           setActive,
-          onPick: (id) => props.onPick(id),
+          onPick: (id) => props.onPick(id, results().find((row) => String(row.id) === String(id)) || null),
           onEscape: () => props.onClose(),
         })}
       />
-      <PrintingSuggestList results={results()} active={active()} onPick={(id) => props.onPick(id)} />
+      <PrintingSuggestList
+        results={results()}
+        active={active()}
+        onPick={(id) => props.onPick(id, results().find((row) => String(row.id) === String(id)) || null)}
+      />
     </span>
   );
 }
