@@ -336,7 +336,7 @@ spec:
               name: pokoin-api-nez-tunnel
         image: cloudflare/cloudflared:2026.6.1
         livenessProbe:
-          failureThreshold: 6
+          failureThreshold: 18
           httpGet:
             path: /ready
             port: 20241
@@ -344,7 +344,7 @@ spec:
           initialDelaySeconds: 20
           periodSeconds: 20
           successThreshold: 1
-          timeoutSeconds: 1
+          timeoutSeconds: 3
         name: cloudflared
         ports:
         - containerPort: 20241
@@ -358,7 +358,7 @@ spec:
             scheme: HTTP
           periodSeconds: 10
           successThreshold: 1
-          timeoutSeconds: 1
+          timeoutSeconds: 2
         resources:
           limits:
             cpu: 500m
@@ -463,7 +463,7 @@ spec:
               name: pokoin-cdn-tunnel
         image: cloudflare/cloudflared:2026.6.1
         livenessProbe:
-          failureThreshold: 6
+          failureThreshold: 18
           httpGet:
             path: /ready
             port: 20241
@@ -471,7 +471,7 @@ spec:
           initialDelaySeconds: 20
           periodSeconds: 20
           successThreshold: 1
-          timeoutSeconds: 1
+          timeoutSeconds: 3
         name: cloudflared
         ports:
         - containerPort: 20241
@@ -485,7 +485,7 @@ spec:
             scheme: HTTP
           periodSeconds: 10
           successThreshold: 1
-          timeoutSeconds: 1
+          timeoutSeconds: 2
         resources:
           limits:
             cpu: 500m
