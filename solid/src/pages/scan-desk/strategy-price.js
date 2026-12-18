@@ -154,6 +154,35 @@ export function strategyMissReason(comp, strategy) {
  *   2. Cardmarket Private offers
  * Returns null if the row's strategy is not Cardmarket Pro or if it already has a price.
  */
+/**
+ * True when `comp` already carries fresh Cardmarket seller-offer data from our
+ * daily/weekly/monthly DB dump (or an earlier live probe). The backend only
+ * populates `sources.cardmarketoffers` when fresh rows exist in Postgres, so
+ * seeing `asOf` (or any pro/private bucket) means a missing facet genuinely has
+ * zero Cardmarket listings — never a reason to re-scrape Cardmarket live.
+ */
+export function hasFreshCardmarketOffers(comp) {
+  const cm = comp?.sources?.cardmarketoffers;
+  if (!cm || typeof cm !== 'object') return false;
+  if (typeof cm.asOf === 'string' && cm.asOf.trim().length > 0) return true;
+  return Boolean(
+    (cm.pro && Object.keys(cm.pro).length > 0)
+    || (cm.private && Object.keys(cm.private).length > 0),
+  );
+}
+
+/**
+ * True only when a `cardmarketoffers` strategy has no matching price AND our
+ * DB does not yet hold fresh Cardmarket offer data for this card.
+ */
+export function needsLiveCardmarketFetch(comp, strategy) {
+  if (!comp || !strategy) return false;
+  const norm = normalizeStrategy(strategy);
+  if (norm.source !== 'cardmarketoffers') return false;
+  if (strategyComp(comp, strategy) != null) return false;
+  return !hasFreshCardmarketOffers(comp);
+}
+
 export function cmProFallbackOptions(row, comp, strategy) {
   if (!row?.cardId || !strategy) return null;
   const rule = normalizeStrategy(strategy);

@@ -4,6 +4,8 @@ import test from 'node:test';
 import {
   cmProFallbackOptions,
   evaluateStrategyPrice,
+  hasFreshCardmarketOffers,
+  needsLiveCardmarketFetch,
   isSafeMarketUrl,
   isStrategyPricedRow,
   marketCard,
@@ -384,4 +386,60 @@ test('cmProFallbackOptions proposes CardTrader Pro and Cardmarket Private prices
     },
   };
   assert.equal(cmProFallbackOptions(row, withPro, strategy), null);
+});
+
+test('needsLiveCardmarketFetch: never refetches when fresh DB cardmarketoffers already exist', () => {
+  const proStrategy = {
+    source: 'cardmarketoffers',
+    basis: 'pro',
+    action: 'undercut',
+    amountPct: 1,
+    floorPkn: 2,
+    rounding: 'nearest',
+    match: { condition: true, language: true, finish: true, firstEdition: true },
+  };
+  const freshNoProComp = {
+    sources: {
+      cardmarketoffers: {
+        asOf: '2026-12-18',
+        private: { CLFE: { pkn: 5998 } },
+      },
+    },
+  };
+  assert.equal(hasFreshCardmarketOffers(freshNoProComp), true);
+  assert.equal(needsLiveCardmarketFetch(freshNoProComp, proStrategy), false);
+
+  const freshWithProComp = {
+    sources: {
+      cardmarketoffers: {
+        asOf: '2026-12-18',
+        pro: { CLFE: { pkn: 2390 } },
+      },
+    },
+  };
+  assert.equal(needsLiveCardmarketFetch(freshWithProComp, proStrategy), false);
+
+  const freshOtherFacetComp = {
+    sources: {
+      cardmarketoffers: {
+        asOf: '2026-12-18',
+        pro: { '': { pkn: 1000 } },
+      },
+    },
+  };
+  assert.equal(needsLiveCardmarketFetch(freshOtherFacetComp, proStrategy), false);
+
+  const coldCardComp = {
+    sources: {
+      cardtrader: { sold: {} },
+    },
+    sourceStatus: { cardmarketoffers: 'empty' },
+  };
+  assert.equal(hasFreshCardmarketOffers(coldCardComp), false);
+  assert.equal(needsLiveCardmarketFetch(coldCardComp, proStrategy), true);
+  assert.equal(
+    needsLiveCardmarketFetch(coldCardComp, { source: 'cardtrader', basis: 'offers' }),
+    false,
+  );
+  assert.equal(needsLiveCardmarketFetch(null, proStrategy), false);
 });

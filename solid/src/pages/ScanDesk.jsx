@@ -116,6 +116,8 @@ import {
 import {
   cmProFallbackOptions,
   evaluateStrategyPrice,
+  hasFreshCardmarketOffers,
+  needsLiveCardmarketFetch,
   isStrategyPricedRow,
   marketRefForRow,
   previewSelectedTotal,
@@ -1674,9 +1676,9 @@ function ScanDeskDesk(props) {
     if (!strategy) return null;
     const comp = cachedCompForRow(row, liveDefaults.game || gameIdFromHost());
     if (!comp) return null;
-    const norm = normalizeStrategy(strategy);
-    if (norm.source === 'cardmarketoffers' && strategyComp(comp, strategy) == null) {
-      // Missing Cardmarket offer facet: let priceStrategyRows trigger live CM fetch.
+    const rowGame = priceGame(row, liveDefaults.game || gameIdFromHost());
+    if (needsLiveCardmarketFetch(comp, strategy) && !cmPrefetched.has(`${rowGame}:${row.cardId}`)) {
+      // Cold Cardmarket card not in DB dump yet: let priceStrategyRows trigger live CM fetch.
       return null;
     }
     const res = evaluateStrategyPrice(synthetic, comp, strategy);
@@ -2306,19 +2308,15 @@ function ScanDeskDesk(props) {
           const g = priceGame(row, defGame);
           const itemKey = priceCheckKey(row);
           const cacheKey = `${g}:${itemKey}`;
-          if (cmPrefetched.has(cacheKey)) continue;
+          const cardKey = `${g}:${row.cardId}`;
+          if (cmPrefetched.has(cardKey)) continue;
           const comp = marketCompCache.get(cacheKey);
           if (!comp) continue;
-          const cmOffers = comp?.sources?.cardmarketoffers;
-          const hasAnyOffer = cmOffers && (
-            (cmOffers.pro && Object.keys(cmOffers.pro).length > 0)
-            || (cmOffers.private && Object.keys(cmOffers.private).length > 0)
-          );
-          if (hasAnyOffer) {
-            cmPrefetched.add(cacheKey);
+          if (hasFreshCardmarketOffers(comp)) {
+            cmPrefetched.add(cardKey);
             continue;
           }
-          cmPrefetched.add(cacheKey);
+          cmPrefetched.add(cardKey);
           if (!coldByGame.has(g)) coldByGame.set(g, []);
           coldByGame.get(g).push(row);
         }
@@ -2600,10 +2598,8 @@ function ScanDeskDesk(props) {
       const cacheKey = `${rowGame}:${itemKey}`;
       if (marketCompCache.has(cacheKey)) {
         const comp = marketCompCache.get(cacheKey);
-        const norm = normalizeStrategy(one.strategy);
-        const missingCmOffers = norm.source === 'cardmarketoffers'
-          && strategyComp(comp, one.strategy) == null;
-        if (missingCmOffers && !props.preview) {
+        const cardKey = `${rowGame}:${one.row.cardId}`;
+        if (needsLiveCardmarketFetch(comp, one.strategy) && !cmPrefetched.has(cardKey) && !props.preview) {
           missingCmLive.push({ one, rowGame, itemReq });
           continue;
         }
@@ -2654,12 +2650,10 @@ function ScanDeskDesk(props) {
           strategyRetryAttempt = 0;
           const writes = [];
           for (const one of chunk) {
-            const norm = normalizeStrategy(one.strategy);
             const itemReq = priceCheckItem(one.row);
             const comp = prices[priceCheckKey(itemReq)] || prices[String(one.row.cardId)] || null;
-            const missingCmOffers = norm.source === 'cardmarketoffers'
-              && strategyComp(comp, one.strategy) == null;
-            if (missingCmOffers && !props.preview) {
+            const cardKey = `${rowGame}:${one.row.cardId}`;
+            if (needsLiveCardmarketFetch(comp, one.strategy) && !cmPrefetched.has(cardKey) && !props.preview) {
               missingCmLive.push({ one, rowGame, itemReq });
               continue;
             }
@@ -2690,6 +2684,7 @@ function ScanDeskDesk(props) {
           }
           let stopChallenge = false;
           for (const [g, entries] of byGame.entries()) {
+            for (const entry of entries) cmPrefetched.add(`${g}:${entry.one.row.cardId}`);
             try {
               const liveRes = await fetchCardmarketLivePrices(
                 entries.map((e) => ({ ...e.itemReq, game: g, basis: normalizeStrategy(e.one.strategy).basis })),
