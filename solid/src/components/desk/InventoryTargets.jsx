@@ -1,6 +1,6 @@
 import { createSignal, onSettled, Show } from 'solid-js';
 import { fetchCardTraderStatus } from '@market/api.js';
-import { defaultInventoryTargets, inventoryTargetsLabel } from '@market/inventory-targets.js';
+import { defaultInventoryTargets, inventoryTargetsLabel, inventoryTargetsPrefix } from '@market/inventory-targets.js';
 import { readCachedCardTraderStatus, writeCachedCardTraderStatus } from '@market/inventory-book.js';
 import { authUid, getBearer, signedIn } from '../../stores/auth.js';
 import { authSession } from '../../stores/session.js';
@@ -76,21 +76,36 @@ export default function InventoryTargets(props) {
   const verb = () => (intent() === 'collection' ? 'Add' : (mode() === 'list' ? 'List' : 'Add'));
   const label = () => (mode() === 'list' ? 'List on' : 'Add to');
   const showTargets = () => intent() !== 'collection';
-  const actionLabel = () => (props.busy
+  const fullActionLabel = () => (props.busy
     ? (props.busyLabel || 'Working…')
     : inventoryTargetsLabel(props.counts || { cards: 1 }, { intent: intent(), targets: targets(), verb: verb() }));
+  const actionLabel = () => (props.busy
+    ? (props.busyLabel || 'Working…')
+    : showTargets()
+      ? inventoryTargetsPrefix(props.counts || { cards: 1 }, { intent: intent(), verb: verb() })
+      : fullActionLabel());
 
   return (
     <div class={['inventory-targets', { 'is-simple': !showTargets() }]}>
+      <button
+        type="button"
+        class={['btn', mode() === 'list' ? 'list-btn' : 'scan-submit']}
+        disabled={props.disabled || props.busy || (showTargets() && !statusReady())}
+        aria-label={fullActionLabel()}
+        onClick={() => props.onSubmit?.(targets())}
+        title={mode() === 'add' ? `${fullActionLabel()} (⌘Enter)` : fullActionLabel()}
+      >
+        {actionLabel()}
+      </button>
       <Show when={showTargets()}>
         <div class="inventory-targets-tile" role="group" aria-label={label()}>
-          <span class="inventory-targets-label">{label()}</span>
           <div class="inventory-targets-chips">
             <button
               type="button"
               class={['is-pokoin', { on: targets().pokoin }]}
               aria-pressed={targets().pokoin ? 'true' : 'false'}
               disabled={props.disabled || props.busy}
+              title={targets().pokoin ? 'Selected: Pokoin (click to toggle)' : 'Click to include Pokoin'}
               onClick={() => toggle('pokoin')}
             >
               Pokoin
@@ -101,7 +116,7 @@ export default function InventoryTargets(props) {
               aria-pressed={targets().cardtrader ? 'true' : 'false'}
               disabled={props.disabled || props.busy || !connected()}
               title={connected()
-                ? 'List on CardTrader'
+                ? (targets().cardtrader ? 'Selected: CardTrader (click to toggle)' : 'Click to include CardTrader')
                 : oneDayReady()
                   ? 'CardTrader lists 1-Day Ready stock itself'
                   : 'Connect CardTrader in Profile'}
@@ -118,15 +133,6 @@ export default function InventoryTargets(props) {
           </Show>
         </div>
       </Show>
-      <button
-        type="button"
-        class={['btn', mode() === 'list' ? 'list-btn' : 'scan-submit']}
-        disabled={props.disabled || props.busy || (showTargets() && !statusReady())}
-        onClick={() => props.onSubmit?.(targets())}
-        title={mode() === 'add' ? '⌘Enter' : undefined}
-      >
-        {actionLabel()}
-      </button>
     </div>
   );
 }

@@ -5,6 +5,19 @@ export function defaultInventoryTargets(connected) {
   return { pokoin: true, cardtrader: false };
 }
 
+export function inventoryTargetsPrefix(counts, { intent = 'list', verb = 'Add' } = {}) {
+  const n = Number(counts?.cards ?? counts?.qty ?? 1) || 0;
+  const noun = n === 1 ? 'card' : 'cards';
+  if (intent === 'collection') {
+    return `${verb} ${n} ${noun} to collection`;
+  }
+  const listOn = intent === 'list' && verb === 'List';
+  if (listOn) {
+    return `List ${n === 1 ? 'card' : `${n} cards`} on`;
+  }
+  return `${verb} ${n} ${noun} to`;
+}
+
 export function inventoryTargetsLabel(counts, { intent = 'list', targets, verb = 'Add' } = {}) {
   const n = Number(counts?.cards ?? counts?.qty ?? 1) || 0;
   const noun = n === 1 ? 'card' : 'cards';
