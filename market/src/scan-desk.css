@@ -767,8 +767,8 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   align-items: center;
   gap: 0.32rem;
   flex: 0 0 auto;
-  padding: 0.18rem 0.28rem 0.18rem 0.18rem;
-  border-radius: 999px;
+  padding: 0.18rem 0.26rem 0.18rem 0.18rem;
+  border-radius: 10px;
   background: #121018;
 }
 .scan-toolbar .scan-submit {
@@ -776,6 +776,7 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   white-space: nowrap;
   padding: 0.34rem 0.78rem;
   font-size: 0.82rem;
+  border-radius: 8px;
 }
 .scan-toolbar .inventory-targets-tile {
   background: transparent;
