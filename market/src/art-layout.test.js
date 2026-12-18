@@ -257,3 +257,33 @@ test('artworkCleanFullArtSrc skips rainbow and gold variants sharing a colored v
     /^\/card-images\/fullart-clean\/v226562\.webp\?v=clean-\d+$/,
   );
 });
+
+test('Prism Star and non-Energy ACE SPEC cards stay window even if stored as bleed', () => {
+  assert.equal(
+    resolveArtLayout({
+      name: 'Xerneas ◇ Prism Star',
+      set: 'Lost Thunder',
+      number: 'Holo Rare | 144/214',
+      art_layout: 'bleed',
+    }),
+    'window',
+  );
+  assert.equal(
+    resolveArtLayout({
+      name: 'Reboot Pod',
+      set: 'Temporal Forces',
+      number: 'Rare ACE | 158/162',
+      art_layout: 'bleed',
+    }),
+    'window',
+  );
+  assert.equal(
+    resolveArtLayout({
+      name: 'Legacy Energy',
+      set: 'Twilight Masquerade',
+      number: 'Rare ACE | 167/167',
+      art_layout: 'bleed',
+    }),
+    'item',
+  );
+});
