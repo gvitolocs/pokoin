@@ -7,6 +7,7 @@ import {
   isStrategyPricedRow,
   marketCard,
   marketRefForRow,
+  previewSelectedTotal,
   resolveRowStrategy,
   rowHoldsStrategyPrice,
   rowStrategyKey,
@@ -308,4 +309,33 @@ test('shouldSkipStrategyRow re-prices when switching A -> B -> A or NM -> LP -> 
   assert.equal(rowHoldsStrategyPrice(row({ pricePkn: null }), null), true);
   assert.equal(shouldSkipStrategyRow(row({ pricePkn: null }), { signature: sigNM, key: keyB, ask: askB, inFlight: undefined, written: writtenNone }), true);
   assert.equal(shouldSkipStrategyRow(rB, { signature: sigNM, key: keyB, ask: askB, inFlight: undefined, written: writtenNone }), false);
+});
+
+
+test('previewSelectedTotal sums quantities, keeps manual prices, and reports partial/pending states', () => {
+  const r1 = row({ id: 'r1', cardId: 'c1', quantity: 2, pricePkn: 100, priceSuggested: true });
+  const r2 = row({ id: 'r2', cardId: 'c2', quantity: 1, pricePkn: 500, priceSuggested: false }); // manual price kept
+  const r3 = row({ id: 'r3', cardId: 'c3', quantity: 1, pricePkn: null, priceSuggested: false }); // no comp
+  const r4 = row({ id: 'r4', cardId: 'c4', quantity: 1, pricePkn: null, priceSuggested: false }); // pending (undefined)
+
+  const comps = { c1: comp, c2: comp, c3: null }; // comp under `offers` -> 27 PKN
+  const lookup = (r) => (r.cardId in comps ? comps[r.cardId] : undefined);
+
+  // Single card priced with qty=2 -> 27 * 2 = 54
+  assert.deepEqual(previewSelectedTotal([r1], offers, lookup), {
+    totalPkn: 54,
+    pricedRows: 1,
+    unpricedRows: 0,
+    pendingRows: 0,
+    totalRows: 1,
+  });
+
+  // Multi-card mix: r1 (54) + r2 manual kept (500) + r3 no comp + r4 pending
+  assert.deepEqual(previewSelectedTotal([r1, r2, r3, r4], offers, lookup), {
+    totalPkn: 554,
+    pricedRows: 2,
+    unpricedRows: 1,
+    pendingRows: 1,
+    totalRows: 4,
+  });
 });
