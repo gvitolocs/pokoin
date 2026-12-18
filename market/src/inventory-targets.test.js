@@ -15,11 +15,23 @@ test('inventoryTargetsPrefix formats inline action prefix before target buttons'
   assert.equal(inventoryTargetsPrefix({ cards: 2 }, { intent: 'collection', verb: 'Add' }), 'Add 2 cards to collection');
 });
 
-test('defaultInventoryTargets and inventoryTargetsLabel remain intact', () => {
-  assert.deepEqual(defaultInventoryTargets(true), { pokoin: true, cardtrader: true });
-  assert.deepEqual(defaultInventoryTargets(false), { pokoin: true, cardtrader: false });
+test('defaultInventoryTargets starts unselected and labels reflect target selection', () => {
+  assert.deepEqual(defaultInventoryTargets(true), { pokoin: false, cardtrader: false });
+  assert.deepEqual(defaultInventoryTargets(false), { pokoin: false, cardtrader: false });
+  assert.equal(
+    inventoryTargetsLabel({ cards: 1 }, { intent: 'list', verb: 'Add', targets: { pokoin: false, cardtrader: false } }),
+    'Select Pokoin or CardTrader to add 1 card',
+  );
   assert.equal(
     inventoryTargetsLabel({ cards: 1 }, { intent: 'list', verb: 'Add', targets: { pokoin: true, cardtrader: true } }),
     'Add 1 card to Pokoin + CardTrader',
+  );
+  assert.equal(
+    inventoryTargetsLabel({ cards: 1 }, { intent: 'list', verb: 'Add', targets: { pokoin: false, cardtrader: true } }),
+    'Add 1 card to CardTrader',
+  );
+  assert.equal(
+    inventoryTargetsLabel({ cards: 1 }, { intent: 'list', verb: 'Add', targets: { pokoin: true, cardtrader: false } }),
+    'Add 1 card to Pokoin',
   );
 });

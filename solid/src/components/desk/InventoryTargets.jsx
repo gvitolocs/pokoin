@@ -20,8 +20,7 @@ export default function InventoryTargets(props) {
   // so Pokoin cards are never pushed there.
   const [oneDayReady, setOneDayReady] = createSignal(Boolean(known?.oneDayReady));
   const [statusReady, setStatusReady] = createSignal(Boolean(known));
-  const [targets, setTargets] = createSignal(defaultInventoryTargets(Boolean(known?.connected && !known?.oneDayReady)));
-  let touched = false;
+  const [targets, setTargets] = createSignal(defaultInventoryTargets());
 
   onSettled(() => {
     let cancelled = false;
@@ -31,7 +30,7 @@ export default function InventoryTargets(props) {
         if (!bearer) {
           if (cancelled) return;
           setConnected(false);
-          if (!touched) setTargets(defaultInventoryTargets(false));
+          setTargets((current) => (current.cardtrader ? { ...current, cardtrader: false } : current));
           setStatusReady(true);
           return;
         }
@@ -42,17 +41,14 @@ export default function InventoryTargets(props) {
         if (cancelled) return;
         setConnected(on);
         setOneDayReady(ready1d);
-        // Only seed defaults once — never overwrite a seller's chip toggles.
-        if (!touched) {
-          setTargets(defaultInventoryTargets(on));
-        } else if (!on) {
+        if (!on) {
           setTargets((current) => (current.cardtrader ? { ...current, cardtrader: false } : current));
         }
         setStatusReady(true);
       } catch (_) {
         if (cancelled) return;
         setConnected(false);
-        if (!touched) setTargets(defaultInventoryTargets(false));
+        setTargets((current) => (current.cardtrader ? { ...current, cardtrader: false } : current));
         setStatusReady(true);
       }
     })();
@@ -64,10 +60,7 @@ export default function InventoryTargets(props) {
   function toggle(key) {
     setTargets((current) => {
       if (key === 'cardtrader' && !connected()) return current;
-      const next = { ...current, [key]: !current[key] };
-      if (!next.pokoin && !next.cardtrader) return current;
-      touched = true;
-      return next;
+      return { ...current, [key]: !current[key] };
     });
   }
 
@@ -76,6 +69,7 @@ export default function InventoryTargets(props) {
   const verb = () => (intent() === 'collection' ? 'Add' : (mode() === 'list' ? 'List' : 'Add'));
   const label = () => (mode() === 'list' ? 'List on' : 'Add to');
   const showTargets = () => intent() !== 'collection';
+  const hasTarget = () => Boolean(targets().pokoin || targets().cardtrader);
   const fullActionLabel = () => (props.busy
     ? (props.busyLabel || 'Working…')
     : inventoryTargetsLabel(props.counts || { cards: 1 }, { intent: intent(), targets: targets(), verb: verb() }));
@@ -90,10 +84,12 @@ export default function InventoryTargets(props) {
       <button
         type="button"
         class={['btn', mode() === 'list' ? 'list-btn' : 'scan-submit']}
-        disabled={props.disabled || props.busy || (showTargets() && !statusReady())}
+        disabled={props.disabled || props.busy || (showTargets() && (!statusReady() || !hasTarget()))}
         aria-label={fullActionLabel()}
         onClick={() => props.onSubmit?.(targets())}
-        title={mode() === 'add' ? `${fullActionLabel()} (⌘Enter)` : fullActionLabel()}
+        title={showTargets() && !hasTarget()
+          ? 'Select Pokoin and/or CardTrader first'
+          : (mode() === 'add' ? `${fullActionLabel()} (⌘Enter)` : fullActionLabel())}
       >
         {actionLabel()}
       </button>
