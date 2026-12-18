@@ -7,7 +7,8 @@ import {
   imageSrc,
 } from '@market/api.js';
 import { compactQuery } from '@market/compact-query.js';
-import { isPokemonGame } from '@market/game.js';
+import { game, knownGameId } from '@market/game.js';
+import { printingMatchesSearchTab } from '@market/search-kind.js';
 import { collectPrintingThumbUrls, preloadSuggestThumbs } from '@market/suggest-images.js';
 import { warmupSuggestRankWorkers } from '@market/suggest-rank-runtime.js';
 import { loadSuggestEngine } from '../components/SearchBox.jsx';
@@ -31,11 +32,11 @@ function suggestThumbSrc(card) {
   }
 }
 
-function flattenPickable(groups, isLiveStub) {
+function flattenPickable(groups, isLiveStub, gameId = 'pokemon') {
   const rows = [];
   for (const group of groups || []) {
     for (const printing of group.printings || []) {
-      if (isLiveStub(printing)) continue;
+      if (isLiveStub && isLiveStub(printing)) continue;
       const card = {
         id: String(printing.card_id || printing.id || ''),
         name: printing.name || group.name || '',
@@ -45,11 +46,12 @@ function flattenPickable(groups, isLiveStub) {
         symbolUrl: printing.expansionSymbolUrl || printing.expansion_symbol_url || printing.symbolImageUrl || '',
         nationality: printing.nationality || '',
         expansion_nationality: printing.expansion_nationality || printing.expansionNationality || '',
+        game: gameId,
       };
       if (!/^\d+$/.test(card.id)) continue;
       if (!card.image) {
         try {
-          card.image = imageSrc({ id: card.id, name: card.name }, 'suggest');
+          card.image = imageSrc({ id: card.id, name: card.name }, 'suggest', gameId);
         } catch (_) {
           /* leave empty */
         }
@@ -62,15 +64,20 @@ function flattenPickable(groups, isLiveStub) {
 
 /**
  * @param {() => string} query
- * @param {{ kind?: string, limit?: number }} [opts]
+ * @param {{ kind?: string, limit?: number, game?: string | (() => string) }} [opts]
  * @returns {() => Array} pickable printings
  */
-export function createLiveSuggest(query, { kind = 'singles', limit = 20 } = {}) {
+export function createLiveSuggest(query, { kind = 'singles', limit = 20, game: gameSource = null } = {}) {
   const [engine, setEngine] = createSignal(null);
   const [liveTick, setLiveTick] = createSignal(0);
   const [epoch, setEpoch] = createSignal(0);
   const [namesTick, setNamesTick] = createSignal(0);
-  const pokemon = () => isPokemonGame();
+  const [satelliteGroups, setSatelliteGroups] = createSignal([]);
+  const activeGame = () => {
+    const raw = typeof gameSource === 'function' ? gameSource() : gameSource;
+    return knownGameId(raw) || game().id;
+  };
+  const pokemon = () => activeGame() === 'pokemon';
   let current = '';
 
   onSettled(() => {
@@ -131,7 +138,7 @@ export function createLiveSuggest(query, { kind = 'singles', limit = 20 } = {}) 
             let page;
             try {
               page = await fetchSuggest(lookup, {
-                limit: size, offset, progressive: true, hydrate: true, signal: controller.signal, lang, printLang: print,
+                limit: size, offset, progressive: true, hydrate: true, signal: controller.signal, lang, printLang: print, game: 'pokemon',
               });
             } catch (_) {
               return;
@@ -161,13 +168,12 @@ export function createLiveSuggest(query, { kind = 'singles', limit = 20 } = {}) 
   // Catalog hydration (name / artist / set printings the resolver points at),
   // and the satellite-game Meili suggest (no local catalog).
   createEffect(
-    () => [engine(), String(query() || '').trim(), searchLang(), printLang(), pokemon()],
-    ([live, term, lang, print, isPokemon]) => {
+    () => [engine(), String(query() || '').trim(), searchLang(), printLang(), activeGame()],
+    ([live, term, lang, _print, targetGame]) => {
       current = term;
-      if (!live || !term) return undefined;
-      const ready = live.suggestLiveReady(term);
-      if (isPokemon) {
-        if (!ready) return undefined;
+      if (targetGame === 'pokemon') {
+        if (!live || !term) return undefined;
+        if (!live.suggestLiveReady(term)) return undefined;
         const resolved = live.resolveSuggestQuery(term);
         const targets = [];
         const prefixName = live.earlySetPrefixName(term, { lang });
@@ -214,14 +220,20 @@ export function createLiveSuggest(query, { kind = 'singles', limit = 20 } = {}) 
         }
         return undefined;
       }
-      if (!ready) return undefined;
+      setSatelliteGroups([]);
+      if (!term || compactQuery(term).length < 2) return undefined;
       const controller = new AbortController();
       const timer = setTimeout(() => {
-        fetchSuggest(term, { limit, signal: controller.signal, lang, printLang: print })
+        fetchSuggest(term, { limit, signal: controller.signal, lang, printLang: 'all', game: targetGame })
           .then((data) => {
             if (controller.signal.aborted) return;
-            live.rememberSuggestGroups(data.groups);
-            setLiveTick((tick) => tick + 1);
+            const groups = (Array.isArray(data?.groups) ? data.groups : [])
+              .map((group) => ({
+                ...group,
+                printings: (group.printings || []).filter((row) => printingMatchesSearchTab(row, kind)),
+              }))
+              .filter((group) => group.printings.length > 0);
+            setSatelliteGroups(groups);
           })
           .catch(() => {});
       }, 120);
@@ -233,13 +245,18 @@ export function createLiveSuggest(query, { kind = 'singles', limit = 20 } = {}) 
   );
 
   return createMemo(() => {
-    const live = engine();
+    const targetGame = activeGame();
     const term = String(query() || '');
+    if (targetGame !== 'pokemon') {
+      if (!term.trim() || compactQuery(term).length < 2) return [];
+      return flattenPickable(satelliteGroups(), null, targetGame).slice(0, limit);
+    }
+    const live = engine();
     liveTick();
     epoch();
     namesTick();
     if (!live || !live.suggestLiveReady(term)) return [];
     const groups = live.paintCatalogGroups(term, { printLang: printLang(), searchLang: searchLang(), kind, limit });
-    return flattenPickable(groups, live.isLiveStub).slice(0, limit);
+    return flattenPickable(groups, live.isLiveStub, 'pokemon').slice(0, limit);
   });
 }

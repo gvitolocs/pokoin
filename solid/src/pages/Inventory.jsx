@@ -138,8 +138,9 @@ function InventoryDesk(props) {
   // keyed by extra game slug (everything besides `selectedGame`).
   const [boxExtraByGame, setBoxExtraByGame] = createSignal({});
   const [boxExtraLoading, setBoxExtraLoading] = createSignal(false);
-  // Read once: the desk keeps the game it opened with.
-  const selectedGame = untrack(() => game().id);
+  // Unified owner book across all 24 TCGs so MyPokoin Inventory shows every
+  // listed game together and filters client-side by TCG.
+  const selectedGame = 'all';
   let paintedKey = '';
 
   // One identity for the listings load: the cached session uid and the
@@ -282,7 +283,7 @@ function InventoryDesk(props) {
     ({ uid, box }) => {
       setBoxExtraByGame({});
       setBoxExtraLoading(false);
-      if (props.preview || !uid || !box) return undefined;
+      if (props.preview || !uid || !box || selectedGame === 'all') return undefined;
       let cancelled = false;
       setBoxExtraLoading(true);
       (async () => {

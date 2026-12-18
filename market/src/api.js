@@ -419,17 +419,19 @@ export async function fetchExactNameCards(name, {
   signal,
   lang,
   limit = 96,
+  game: gameId,
 } = {}) {
   const query = exactNameQuery(name);
   if (!query) {
     return [];
   }
+  const targetIsPokemon = gameId ? gameId === 'pokemon' : isPokemonGame();
   // Every exact-name printing is prebuilt (English titles); one read. Name
   // lists are built for the Pokémon catalogue only (`build_names` runs for
   // `game == "pokemon"`, pokoin-rust/apps/api/src/lists.rs:441), so a satellite
   // TCG's card has no key that could ever answer: it goes to the live search,
   // which is what a miss does today.
-  if ((!lang || lang === 'en') && isPokemonGame()) {
+  if ((!lang || lang === 'en') && targetIsPokemon) {
     const snapshot = await fetchListSnapshot('name', nameListKey(name));
     if (snapshot?.cards?.length) {
       return filterExactNameRows(snapshot.cards, name, { excludeId })
@@ -448,6 +450,7 @@ export async function fetchExactNameCards(name, {
       limit: pageSize,
       lang,
       signal,
+      ...(gameId ? { game: gameId } : {}),
     });
     const rows = filterExactNameRows(data?.cards || [], name, { excludeId })
       .map(cardFromCatalogRow)
@@ -539,6 +542,7 @@ export function fetchSuggest(query, {
   hydrate = false,
   offset = 0,
   progressive = false,
+  game: gameId,
 } = {}) {
   const params = new URLSearchParams({
     q: query || '',
@@ -558,7 +562,7 @@ export function fetchSuggest(query, {
   if (match === 'all') {
     params.set('match', 'all');
   }
-  return getJsonC1(`/api/marketplace-suggest?${params}`, { signal });
+  return getJsonC1(`/api/marketplace-suggest?${params}`, { signal, ...(gameId ? { game: gameId } : {}) });
 }
 
 const SEARCH_WARMUP_TTL_MS = 5 * 60 * 1000;
@@ -3703,8 +3707,10 @@ export function fetchSellerListings(sellerUid, token, { limit = 40, offset = 0, 
     params.set('offset', String(Math.trunc(Number(offset))));
   }
   if (order === 'price-desc') params.set('order', order);
+  const allGames = String(gameId || '').trim().toLowerCase() === 'all';
+  if (allGames) params.set('game', 'all');
   return getJson(`/api/marketplace-listings?${params}`, {
-    ...(gameId ? { game: gameId } : {}),
+    ...(!allGames && gameId ? { game: gameId } : {}),
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
 }
@@ -3717,8 +3723,10 @@ export function fetchSellerListings(sellerUid, token, { limit = 40, offset = 0, 
 export async function fetchSellerListingsStamp(sellerUid, token, { game: gameId } = {}) {
   // limit=1: an API without stamp=1 answers one row, not a page.
   const params = new URLSearchParams({ sellerUid: String(sellerUid || ''), stamp: '1', limit: '1' });
+  const allGames = String(gameId || '').trim().toLowerCase() === 'all';
+  if (allGames) params.set('game', 'all');
   const data = await getJson(`/api/marketplace-listings?${params}`, {
-    ...(gameId ? { game: gameId } : {}),
+    ...(!allGames && gameId ? { game: gameId } : {}),
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
   return typeof data?.stamp === 'string' ? data.stamp : '';

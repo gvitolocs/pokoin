@@ -308,6 +308,13 @@ fn read_sql(
         .get("sellerUid")
         .map(|s| !s.trim().is_empty())
         .unwrap_or(false);
+    let all_games = own
+        && (game.eq_ignore_ascii_case("all")
+            || query
+                .get("game")
+                .or_else(|| query.get("marketplaceGame"))
+                .map(|v| v.trim().eq_ignore_ascii_case("all"))
+                .unwrap_or(false));
     for (column, value) in [
         ("card_id", card.as_str()),
         ("id", id.as_str()),
@@ -326,7 +333,7 @@ fn read_sql(
         clauses.push("listings.status = 'active'".into());
         clauses.push("listings.quantity_available > 0".into());
     }
-    if id.is_empty() && card.is_empty() {
+    if id.is_empty() && card.is_empty() && !all_games {
         values.push(json!(game));
         let gp = values.len();
         if let Some(ids) = catalog {
@@ -410,7 +417,14 @@ pub async fn read_listings(
     } else {
         String::new()
     };
-    let catalog = if raw_id.is_empty() && card.is_empty() && !seller.is_empty() {
+    let all_games = !uid.is_empty()
+        && (game.eq_ignore_ascii_case("all")
+            || query
+                .get("game")
+                .or_else(|| query.get("marketplaceGame"))
+                .map(|v| v.trim().eq_ignore_ascii_case("all"))
+                .unwrap_or(false));
+    let catalog = if !all_games && raw_id.is_empty() && card.is_empty() && !seller.is_empty() {
         seller_card_ids(state, &seller, game).await?
     } else {
         None
@@ -929,7 +943,14 @@ fn create_values(
         txt("sourceListingId", 160, ""),
         info("cardName", "name", 240, &card),
         info("cardImageUrl", "image_url", 800, ""),
-        info("setName", "expansion_name", 240, "Pokemon"),
+        info(
+            "setName",
+            "expansion_name",
+            240,
+            pokoin_api_common::game::ingest_game_config(game)
+                .map(|g| g.display_name)
+                .unwrap_or("Pokemon"),
+        ),
         info("collectorNumber", "expansion_number", 80, &card),
         txt("location", 64, ""),
         json!(body["altered"] == true),
@@ -2398,4 +2419,31 @@ pub fn method_not_allowed(allow: &str) -> Response {
         response.headers_mut().insert("allow", value);
     }
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_sql_all_games_for_owner_skips_game_filter() {
+        let query = HashMap::from([("sellerUid".to_string(), "u1".to_string())]);
+        let (sql, values) = read_sql(&query, "u1", "all", None, false);
+        assert!(
+            !sql.contains("marketplace_game"),
+            "owner game=all read should not filter by a single marketplace_game: {sql}"
+        );
+        assert!(values.iter().any(|v| v.as_str() == Some("u1")));
+    }
+
+    #[test]
+    fn read_sql_single_game_keeps_game_filter() {
+        let query = HashMap::from([("sellerUid".to_string(), "u1".to_string())]);
+        let (sql, values) = read_sql(&query, "u1", "riftbound", None, false);
+        assert!(
+            sql.contains("marketplace_game"),
+            "expected game filter: {sql}"
+        );
+        assert!(values.iter().any(|v| v.as_str() == Some("riftbound")));
+    }
 }

@@ -229,7 +229,7 @@ export default function CollectionHoldings(props) {
   const [gridZoom, setGridZoom] = createSignal(readGridZoom());
   const chooseGridZoom = (next) => setGridZoom(writeGridZoom(next));
   // Listed copies come from the seller's MyPokoin book (stored, stamp-checked).
-  const [listings, setListings] = createSignal(inventoryBooks.peek(firstUid, game().id)?.rows || []);
+  const [listings, setListings] = createSignal(inventoryBooks.peek(firstUid, 'all')?.rows || []);
   const [error, setError] = createSignal('');
   const [busy, setBusy] = createSignal(false);
   const [message, setMessage] = createSignal('');
@@ -251,13 +251,12 @@ export default function CollectionHoldings(props) {
   async function loadCollection() {
     setError('');
     const seller = untrack(uid);
-    const gameId = game().id;
     try {
       const token = await getBearer();
       const [owned] = await Promise.all([
         fetchOwnedCollection(token),
         seller
-          ? loadOwnerBook(seller, gameId, (next, complete = true) => { if (complete) setListings(next); }).catch(() => null)
+          ? loadOwnerBook(seller, 'all', (next, complete = true) => { if (complete) setListings(next); }).catch(() => null)
           : null,
       ]);
       const items = Array.isArray(owned.items) ? owned.items : [];

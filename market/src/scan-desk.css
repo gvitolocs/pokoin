@@ -496,6 +496,64 @@
   color: var(--muted);
 }
 
+.scan-manual-game {
+  flex: none;
+  max-width: 11.5rem;
+  background: #0b0a0e;
+  color: #f3f1f6;
+  border: 1px solid var(--g5);
+  border-radius: 8px;
+  padding: 0.45rem 0.55rem;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.scan-manual-game:focus {
+  outline: none;
+  border-color: var(--yellow);
+}
+
+.scan-manual-game.is-compact {
+  max-width: 8.5rem;
+  padding: 0.3rem 0.45rem;
+  font-size: 0.76rem;
+}
+
+.scan-replace-row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.scan-replace-row > input {
+  flex: 1;
+  min-width: 0;
+}
+
+.scan-draft-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.scan-game-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.08rem 0.4rem;
+  border-radius: 999px;
+  border: 1px solid rgba(250, 204, 21, 0.35);
+  background: rgba(250, 204, 21, 0.12);
+  color: #fde68a;
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
 .scan-manual-add-field {
   position: relative;
   flex: 1;
