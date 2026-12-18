@@ -3,6 +3,8 @@ import { Portal } from '@solidjs/web';
 import { conditionChipSrc, conditionLabel, rarityIconSrc } from '@market/listing-meta.js';
 import { flagSrc } from '@market/locale.js';
 import { CONDITIONS, FINISHES, LANGUAGES, STACK_SIZES } from '@market/scan-model.js';
+import { strategyColorHex, withStrategyVisual } from '@market/pricer.js';
+import { GroupIcon, SparkleIcon, StrategyIcon } from '../../components/pricer/icons.jsx';
 
 const LANGUAGE_NAME = Object.freeze({
   EN: 'English',
@@ -531,6 +533,247 @@ export function ScanSlotPicker(props) {
                 <button type="submit" class="btn scan-slot-pop-apply">Apply</button>
               </div>
             </form>
+          </Portal>
+        )}
+      </Show>
+    </>
+  );
+}
+
+/**
+ * Custom Pricing dropdown for Batch Defaults:
+ * - "Suggested prices" in gold with an SVG sparkle icon (no verbose brackets)
+ * - Groups and strategies in a dark portal listbox with their SVG icons & colors.
+ */
+export function PricingPicker(props) {
+  const [open, setOpen] = createSignal(false);
+  const [pos, setPos] = createSignal(null);
+  let trigger = null;
+  let menu = null;
+
+  const groups = () => props.groups || [];
+  const strategies = () => props.strategies || [];
+  const rawStrategies = () => Array.isArray(props.pricing?.strategies) ? props.pricing.strategies : [];
+  const rawGroups = () => Array.isArray(props.pricing?.groups) ? props.pricing.groups : [];
+
+  const strategyMetaById = (id) => {
+    const found = rawStrategies().find((s) => String(s.id) === String(id));
+    if (!found) return null;
+    const vis = withStrategyVisual(found);
+    return {
+      icon: vis.icon,
+      action: found.action,
+      color: strategyColorHex(vis.color, found.action),
+    };
+  };
+
+  const optionVisual = (value) => {
+    const text = String(value || '');
+    if (text.startsWith('strategy:')) {
+      const id = text.slice(9);
+      return { kind: 'strategy', meta: strategyMetaById(id) };
+    }
+    if (text.startsWith('group:')) {
+      const id = text.slice(6);
+      const grp = rawGroups().find((g) => String(g.id) === String(id));
+      const meta = grp ? strategyMetaById(grp.strategyId) : null;
+      return { kind: 'group', meta };
+    }
+    return { kind: 'suggested', meta: null };
+  };
+
+  const currentLabel = () => {
+    const val = String(props.value || '');
+    if (!val) return 'Suggested prices';
+    const g = groups().find((o) => o.value === val);
+    if (g) return g.label;
+    const s = strategies().find((o) => o.value === val);
+    if (s) return s.label;
+    return 'Suggested prices';
+  };
+
+  const currentVisual = () => optionVisual(props.value);
+  const isSuggested = () => !String(props.value || '');
+
+  const openMenu = () => {
+    if (props.disabled) return;
+    setPos(placeMenu(trigger, 232, 280));
+    setOpen(true);
+  };
+  const closeMenu = () => setOpen(false);
+  const toggleMenu = (event) => {
+    event.stopPropagation();
+    if (props.disabled) return;
+    if (open()) closeMenu();
+    else openMenu();
+  };
+
+  createEffect(open, (isOpen) => {
+    if (!isOpen) return undefined;
+    const onDocDown = (event) => {
+      if (trigger?.contains(event.target) || menu?.contains(event.target)) return;
+      closeMenu();
+    };
+    const onKey = (event) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        closeMenu();
+        trigger?.focus();
+      }
+    };
+    const onScroll = (event) => {
+      if (menu && (event.target === menu || menu.contains(event.target))) return;
+      closeMenu();
+    };
+    const onResize = () => closeMenu();
+    document.addEventListener('mousedown', onDocDown, true);
+    document.addEventListener('keydown', onKey, true);
+    window.addEventListener('scroll', onScroll, true);
+    window.addEventListener('resize', onResize);
+    return () => {
+      document.removeEventListener('mousedown', onDocDown, true);
+      document.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', onResize);
+    };
+  });
+
+  const pick = (value) => {
+    closeMenu();
+    if (value !== String(props.value || '')) props.onChange?.(value);
+  };
+
+  const renderGlyph = (vis) => {
+    if (vis.kind === 'suggested') {
+      return (
+        <span class="scan-pricing-glyph is-suggested" aria-hidden="true">
+          <SparkleIcon size={15} />
+        </span>
+      );
+    }
+    if (vis.kind === 'group') {
+      return (
+        <span
+          class="scan-pricing-glyph is-group"
+          style={vis.meta?.color ? { color: vis.meta.color } : undefined}
+          aria-hidden="true"
+        >
+          <GroupIcon size={15} />
+        </span>
+      );
+    }
+    return (
+      <span
+        class="scan-pricing-glyph is-strategy"
+        style={vis.meta?.color ? { color: vis.meta.color } : undefined}
+        aria-hidden="true"
+      >
+        <StrategyIcon icon={vis.meta?.icon} action={vis.meta?.action} size={15} />
+      </span>
+    );
+  };
+
+  return (
+    <>
+      <button
+        ref={(el) => { trigger = el; }}
+        type="button"
+        class={['scan-menu-trigger', 'sd-picker-btn', 'sd-pricing-btn', { 'is-suggested': isSuggested(), 'is-open': open() }]}
+        disabled={props.disabled}
+        data-testid={props.testId || 'scan-pricing'}
+        aria-haspopup="listbox"
+        aria-expanded={String(open())}
+        aria-label={props.ariaLabel || 'Pricing'}
+        title={isSuggested() ? 'Suggested prices — active market, then Pokoin trend' : currentLabel()}
+        onClick={toggleMenu}
+      >
+        {renderGlyph(currentVisual())}
+        <span class={['scan-menu-val', { 'is-suggested': isSuggested() }]}>{currentLabel()}</span>
+        <span class="scan-menu-caret" aria-hidden="true">▾</span>
+      </button>
+      <Show when={open() && pos()}>
+        {(box) => (
+          <Portal mount={document.body}>
+            <div
+              ref={(el) => { menu = el; }}
+              class="scan-menu-pop scan-pricing-pop"
+              role="listbox"
+              aria-label={props.ariaLabel || 'Pricing'}
+              style={{
+                left: `${box().left}px`,
+                top: `${box().top}px`,
+                'min-width': `${box().minWidth}px`,
+                'max-height': `${box().maxHeight}px`,
+              }}
+              onMouseDown={(event) => event.stopPropagation()}
+            >
+              <button
+                type="button"
+                role="option"
+                aria-selected={String(isSuggested())}
+                class={['scan-menu-opt', 'is-suggested', { on: isSuggested() }]}
+                title="Active market, then Pokoin trend"
+                onClick={() => pick('')}
+              >
+                <span class="scan-pricing-glyph is-suggested" aria-hidden="true">
+                  <SparkleIcon size={15} />
+                </span>
+                <span class="scan-menu-opt-label">Suggested prices</span>
+                <Show when={isSuggested()}>
+                  <span class="scan-menu-check" aria-hidden="true">✓</span>
+                </Show>
+              </button>
+
+              <Show when={groups().length}>
+                <div class="scan-menu-group-label" role="presentation">Add to a group</div>
+                <For each={groups()}>
+                  {(o) => {
+                    const selected = () => o.value === String(props.value || '');
+                    const vis = () => optionVisual(o.value);
+                    return (
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={String(selected())}
+                        class={['scan-menu-opt', { on: selected() }]}
+                        onClick={() => pick(o.value)}
+                      >
+                        {renderGlyph(vis())}
+                        <span class="scan-menu-opt-label">{o.label}</span>
+                        <Show when={selected()}>
+                          <span class="scan-menu-check" aria-hidden="true">✓</span>
+                        </Show>
+                      </button>
+                    );
+                  }}
+                </For>
+              </Show>
+
+              <Show when={strategies().length}>
+                <div class="scan-menu-group-label" role="presentation">Price once with a strategy</div>
+                <For each={strategies()}>
+                  {(o) => {
+                    const selected = () => o.value === String(props.value || '');
+                    const vis = () => optionVisual(o.value);
+                    return (
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={String(selected())}
+                        class={['scan-menu-opt', { on: selected() }]}
+                        onClick={() => pick(o.value)}
+                      >
+                        {renderGlyph(vis())}
+                        <span class="scan-menu-opt-label">{o.label}</span>
+                        <Show when={selected()}>
+                          <span class="scan-menu-check" aria-hidden="true">✓</span>
+                        </Show>
+                      </button>
+                    );
+                  }}
+                </For>
+              </Show>
+            </div>
           </Portal>
         )}
       </Show>
