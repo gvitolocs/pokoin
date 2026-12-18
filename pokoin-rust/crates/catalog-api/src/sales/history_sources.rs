@@ -27,6 +27,33 @@ pub const CM_PRODUCT_IDS_SQL: &str = "select cm.id as id_product \
        ) cm(id) \
      where b.id = $1::bigint";
 
+/// Games whose daily Cardmarket price guide is loaded into
+/// `pokoin_marketplace.cardmarket_price_guide` (mirrors `cardmarket-catalog/src/guides.rs`).
+pub const CM_GUIDE_GAMES: &[&str] = &[
+    "pokemon",
+    "magic",
+    "yugioh",
+    "flesh_and_blood",
+    "digimon",
+    "dragon_ball_super",
+    "vanguard",
+    "one_piece",
+    "lorcana",
+    "star_wars",
+    "riftbound",
+    "cyberpunk",
+    "gundam",
+    "sorcery",
+    "final_fantasy",
+    "star_wars_destiny",
+    "weiss_schwarz",
+    "force_of_will",
+    "world_of_warcraft",
+    "battle_spirits_saga",
+    "my_little_pony",
+    "the_spoils",
+];
+
 /// Each price-guide run day of the range carrying every product's newest guide
 /// row at or before it. `cardmarket_price_guide` is change-only, so the carried
 /// row can predate `from`; a product with no such row yields no day.
@@ -42,11 +69,35 @@ pub const CM_GUIDE_HISTORY_SQL: &str = "select r.day::text as day, p.id_product:
      select guide.day as guide_day, guide.trend, guide.low, guide.avg1, guide.avg7, guide.avg30, \
             guide.trend_foil, guide.low_foil, guide.avg1_foil, guide.avg7_foil, guide.avg30_foil \
      from public.cardmarket_price_guide guide \
-     where guide.game = 'pokemon' and guide.id_product = p.id_product and guide.day <= r.day \
+     where guide.game = $4 and guide.id_product = p.id_product and guide.day <= r.day \
      order by guide.day desc limit 1 \
    ) g \
-   where r.game = 'pokemon' and r.day between $2::date and $3::date \
+   where r.game = $4 and r.day between $2::date and $3::date \
    order by p.id_product, r.day";
+
+/// The Cardmarket guide tables living in `pokoin_marketplace`.
+pub const CM_GUIDE_TABLES: [&str; 2] = [
+    "public.cardmarket_price_guide_runs",
+    "public.cardmarket_price_guide",
+];
+
+/// The table holding `card_market_ids` on a game's database, or `None` when
+/// Cardmarket has no price guide for that game.
+pub fn cm_blueprint_table(game: &str) -> Option<String> {
+    if !CM_GUIDE_GAMES.contains(&game) {
+        return None;
+    }
+    if game == "pokemon" {
+        return Some("public.cardtrader_pokemon_blueprints".into());
+    }
+    let table =
+        if pokoin_api_common::game::ingest_game_config(game).is_some_and(|g| g.cardmarket_only) {
+            "cardmarket_products"
+        } else {
+            "cardtrader_blueprints"
+        };
+    Some(format!("marketplace_{game}.{table}"))
+}
 
 /// The stored EUR→USD rates up to the end of the range, oldest first.
 pub const FX_RATES_SQL: &str =
@@ -253,9 +304,41 @@ pub async fn cm_product_ids(pool: &PgPool, ct_id: &str) -> Result<Vec<i64>, sqlx
     Ok(products)
 }
 
-/// The guide rows carried onto every run day of the range.
+/// The card's Cardmarket products on any game's database, in `card_market_ids` order.
+pub async fn cm_product_ids_for_table(
+    pool: &PgPool,
+    table: &str,
+    ct_id: &str,
+) -> Result<Vec<i64>, sqlx::Error> {
+    let sql = format!(
+        "select cm.id as id_product \
+         from {table} b \
+         cross join lateral jsonb_array_elements_text(\
+             case when jsonb_typeof(b.card_market_ids) = 'array' \
+                  then b.card_market_ids else '[]'::jsonb end\
+           ) cm(id) \
+         where b.id = $1::bigint"
+    );
+    let rows = pg::pool_rows(pool, &sql, &[Bind::Text(ct_id.to_owned())]).await?;
+    let mut products: Vec<i64> = Vec::new();
+    for row in &rows {
+        if let Some(id) = js::string_or_empty(row.get("id_product"))
+            .parse::<i64>()
+            .ok()
+            .filter(|id| *id > 0)
+        {
+            if !products.contains(&id) {
+                products.push(id);
+            }
+        }
+    }
+    Ok(products)
+}
+
+/// The guide rows carried onto every run day of the range for `game`.
 pub async fn cm_guide_rows(
     pool: &PgPool,
+    game: &str,
     products: &[i64],
     from: &str,
     to: &str,
@@ -270,19 +353,28 @@ pub async fn cm_guide_rows(
             Bind::BigIntArray(products.to_vec()),
             Bind::Text(from.to_owned()),
             Bind::Text(to.to_owned()),
+            Bind::Text(game.to_owned()),
         ],
     )
     .await
 }
 
-/// The `cardmarket` block of one blueprint: its products, then the guide rows
-/// carried onto the run days. A failed query fails this block alone.
-async fn cardmarket_block(pool: &PgPool, ct_id: &str, from: &str, to: &str) -> Value {
-    let products = match cm_product_ids(pool, ct_id).await {
+/// The `cardmarket` block of one blueprint: its products from `game_pool`, then
+/// the guide rows carried onto the run days from `guide_pool` (`pokoin_marketplace`).
+async fn cardmarket_block(
+    game_pool: &PgPool,
+    guide_pool: &PgPool,
+    game: &str,
+    blueprint_table: &str,
+    ct_id: &str,
+    from: &str,
+    to: &str,
+) -> Value {
+    let products = match cm_product_ids_for_table(game_pool, blueprint_table, ct_id).await {
         Ok(products) => products,
         Err(error) => return failed_cardmarket(&error),
     };
-    match cm_guide_rows(pool, &products, from, to).await {
+    match cm_guide_rows(guide_pool, game, &products, from, to).await {
         Ok(rows) => cardmarket_source(&rows, None),
         Err(error) => failed_cardmarket(&error),
     }
@@ -306,24 +398,44 @@ where
     .await
 }
 
-/// The `cardmarket` block of the response. Only Pokémon has a guide; every other
-/// game gets the stub without a query, and a database without the guide tables
-/// answers `empty` without one either.
+/// The `cardmarket` block of the response across all 22 Cardmarket guide games.
+/// `game_pool` holds the game's blueprint `card_market_ids`; `guide_pool` is
+/// `pokoin_marketplace` where `cardmarket_price_guide` and its runs table live.
 pub async fn cardmarket_history(
-    pool: &PgPool,
+    game_pool: &PgPool,
+    guide_pool: &PgPool,
     game: &str,
     ct_id: Option<&str>,
     from: &str,
     to: &str,
 ) -> Value {
-    if game != "pokemon" {
+    let Some(blueprint_table) = cm_blueprint_table(game) else {
         return unsupported_cardmarket();
-    }
+    };
     let Some(ct_id) = ct_id.filter(|ct_id| !ct_id.is_empty()) else {
         return cardmarket_source(&[], None);
     };
-    let presence = table_presence::presence_all(pool, &CARDMARKET_TABLES).await;
-    cardmarket_leg(presence, || cardmarket_block(pool, ct_id, from, to)).await
+    let (bp_present, guide_present) = tokio::join!(
+        table_presence::presence(game_pool, &blueprint_table),
+        table_presence::presence_all(guide_pool, &CM_GUIDE_TABLES),
+    );
+    let presence = match (bp_present, guide_present) {
+        (Presence::Present, Presence::Present) => Presence::Present,
+        (Presence::Missing, _) | (_, Presence::Missing) => Presence::Missing,
+        _ => Presence::ProbeFailed,
+    };
+    cardmarket_leg(presence, || {
+        cardmarket_block(
+            game_pool,
+            guide_pool,
+            game,
+            &blueprint_table,
+            ct_id,
+            from,
+            to,
+        )
+    })
+    .await
 }
 
 /// The cheapest offer of every condition floor of one Cardmarket product and one
