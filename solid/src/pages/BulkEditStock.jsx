@@ -351,13 +351,16 @@ function BulkEditStockDesk(props) {
             <select id="be-loc" class="pt-select" value={locationMode()} onChange={(e) => setLocationMode(e.currentTarget.value)}>
               <option value="keep">Keep</option>
               <option value="set">Move to box…</option>
-              <option value="clear">Clear location</option>
+              <option value="clear">No location</option>
             </select>
           </div>
           <Show when={locationMode() === 'set'}>
             <div class="pt-field">
               <label for="be-box">Target box</label>
-              <input id="be-box" class="pt-input" placeholder="e.g. BOX-28" value={locationBox()} onInput={(e) => setLocationBox(e.currentTarget.value)} />
+              <input id="be-box" list="be-box-list" class="pt-input" placeholder="e.g. BOX-28" value={locationBox()} onInput={(e) => setLocationBox(e.currentTarget.value)} />
+              <datalist id="be-box-list">
+                <For each={facets().locations || []}>{(loc) => <option value={loc} />}</For>
+              </datalist>
             </div>
             <div class="pt-field">
               <label for="be-st">Stack size</label>

@@ -143,7 +143,7 @@ export function BulkEditBar(props) {
   const activeStack = () => (form().stack === UNCHANGED ? 1 : form().stack);
   const activePos = () => (activeStackSize() === 1 ? 1 : Math.min(activeStackSize(), form().startPosition === UNCHANGED ? 1 : form().startPosition));
   const locButtonLabel = () => {
-    if (locMode() === 'clear') return 'Clear loc';
+    if (locMode() === 'clear') return 'No location';
     if (locMode() === 'set') {
       const box = String(form().location || '').trim();
       const sz = activeStackSize();
@@ -416,7 +416,7 @@ export function BulkEditBar(props) {
               >
                 Set box
               </button>
-              <button type="button" class={locMode() === 'clear' ? 'on' : ''} onClick={setLocClear}>Clear</button>
+              <button type="button" class={locMode() === 'clear' ? 'on' : ''} onClick={setLocClear}>No location</button>
             </div>
             <label class="scan-bulk-loc-input">
               <span>Box</span>
@@ -441,8 +441,16 @@ export function BulkEditBar(props) {
                 }}
               />
             </label>
-            <Show when={boxList().length}>
-              <div class="scan-bulk-boxes" role="listbox" aria-label="Existing boxes">
+            <Show when={boxList().length || locMode() !== 'clear'}>
+              <div class="scan-bulk-boxes" role="listbox" aria-label="Locations">
+                <button
+                  type="button"
+                  role="option"
+                  class={['scan-bulk-box-chip', 'is-none', { on: locMode() === 'clear' }]}
+                  onClick={setLocClear}
+                >
+                  No location
+                </button>
                 <For each={boxList()}>
                   {(box) => (
                     <button

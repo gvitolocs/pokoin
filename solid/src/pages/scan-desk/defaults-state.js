@@ -161,13 +161,41 @@ export function locationFieldState({ location, suggestion }) {
   const off = !String(location || '').trim();
   return {
     off,
-    placeholder: off ? suggestion : '',
+    placeholder: off ? (suggestion || 'No location') : '',
     title: off
       ? (suggestion
-        ? `No Location set. Box of your newest listing: ${suggestion} — leave the field or scan a card to use it, or type another box.`
-        : 'No Location set: new rows get no location. Type a box to set one.')
-      : 'The box new cards of this batch go in. Clear it for no location.',
+        ? `No Location set. Box of your newest listing: ${suggestion} — leave the field or scan a card to use it, pick No location, or type another box.`
+        : 'No location set: new rows get no location. Type a box to set one.')
+      : 'The box new cards of this batch go in. Pick No location or clear it for no location.',
   };
+}
+
+/**
+ * Location combobox options: always starts with an explicit "No location" entry
+ * (value "") when the filter is empty or matches "no location" / "none", or when
+ * the seller is changing away from a box, followed by matching saved boxes.
+ */
+export function boxMenuItems(boxes, draft, { currentLocation = '' } = {}) {
+  const q = String(draft || '').trim().toLowerCase();
+  const list = Array.isArray(boxes) ? boxes : [];
+  const seen = new Set();
+  const matchingBoxes = [];
+  for (const raw of list) {
+    const name = String(raw || '').trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (!q || key.includes(q)) matchingBoxes.push({ kind: 'box', value: name, label: name });
+    if (matchingBoxes.length >= 8) break;
+  }
+  const hasCurrent = Boolean(String(currentLocation || '').trim());
+  const wantsNone = !q || 'no location'.includes(q) || 'none'.includes(q) || hasCurrent || q === String(currentLocation || '').trim().toLowerCase();
+  const items = [];
+  if (wantsNone) {
+    items.push({ kind: 'none', value: '', label: 'No location' });
+  }
+  return items.concat(matchingBoxes);
 }
 
 /**

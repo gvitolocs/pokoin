@@ -13,6 +13,7 @@ import {
 import BoxNameAsk from '../../components/BoxNameAsk.jsx';
 import { FIELD_LABEL, perfRows, perfSink } from './version-sets.js';
 import {
+  boxMenuItems,
   draftValue,
   gearState,
   isLocationOff,
@@ -92,6 +93,7 @@ export function DefaultsBar(props) {
   const size = () => Math.max(1, Math.trunc(Number(d().stackSize)) || 1);
   const [locationDraft, setLocationDraft] = createSignal(untrack(() => d().location));
   const [boxMenuOpen, setBoxMenuOpen] = createSignal(false);
+  const [boxFiltering, setBoxFiltering] = createSignal(false);
   const [boxActive, setBoxActive] = createSignal(0);
   const [stackDraft, setStackDraft] = createSignal(untrack(() => String(d().stack ?? 1)));
   const [posDraft, setPosDraft] = createSignal(untrack(() => String(d().startPosition ?? 1)));
@@ -159,18 +161,26 @@ export function DefaultsBar(props) {
     setLocationDraft(value);
     return props.onChange(locationPatch(value));
   };
-  const suggestions = () => boxSuggestions(props.boxes || [], locationDraft());
+  const menuItems = () => boxMenuItems(props.boxes || [], boxFiltering() ? locationDraft() : '', { currentLocation: d().location });
   const showBoxMenu = () => {
-    const list = suggestions();
-    const draftBox = String(locationDraft() || '').trim().toLowerCase();
-    return boxMenuOpen() && list.length > 0 && !(list.length === 1 && list[0].toLowerCase() === draftBox);
+    if (!boxMenuOpen()) return false;
+    const list = menuItems();
+    if (!list.length) return false;
+    // Show whenever there is an actionable choice (No location when a box is set,
+    // or at least one saved box to pick from).
+    if (list.length === 1 && list[0].kind === 'none' && !String(locationDraft() || '').trim() && !String(d().location || '').trim()) {
+      return false;
+    }
+    return true;
   };
   const pickBox = (name) => {
-    setLocationDraft(name);
+    const next = String(name ?? '');
+    setLocationDraft(next);
+    setBoxFiltering(false);
     setBoxMenuOpen(false);
-    if (name !== d().location) {
-      props.onTouched?.();
-      return applyLocation(name);
+    props.onTouched?.();
+    if (next !== String(d().location ?? '') || next !== locationSent) {
+      return applyLocation(next);
     }
     return undefined;
   };
@@ -220,6 +230,7 @@ export function DefaultsBar(props) {
    */
   const leaveLocation = () => {
     setEditingField('');
+    setBoxFiltering(false);
     setBoxMenuOpen(false);
     const suggestion = String(props.suggestion || '');
     if (suggestion && !String(locationDraft() || '')) return applyLocation(suggestion);
@@ -303,10 +314,14 @@ export function DefaultsBar(props) {
 
   return (
     <section class={['scan-defaults', { 'is-stack-full': props.stackFull }]} aria-labelledby="scan-defaults-title">
-      <h2 id="scan-defaults-title" class="scan-defaults-label" title="Changing these applies to the next cards you add. You choose whether cards already in the batch change too. Shift + a row key changes them.">Batch defaults</h2>
+      <div class="scan-defaults-head">
+        <h2 id="scan-defaults-title" class="scan-defaults-label" title="Changing these applies to the next cards you add. You choose whether cards already in the batch change too. Shift + a row key changes them.">Batch defaults</h2>
+        <Show when={props.showPricing && props.silver !== false}>
+          <a class="sd-pricing-manage" href={props.pricingHref || '/mypokoin/pricer'}>Manage pricing</a>
+        </Show>
+      </div>
       <div class="scan-defaults-row">
-        <div class="sd-field">
-          <span>Language</span>
+        <div class="sd-field sd-lang" title="Default language">
           <ScanFlagPicker
             value={d().language}
             triggerClass="sd-picker-btn"
@@ -328,8 +343,7 @@ export function DefaultsBar(props) {
             )}
           </For>
         </div>
-        <div class="sd-field">
-          <span>Rarity</span>
+        <div class="sd-field sd-rarity" title="Default rarity">
           <ScanRarityPicker
             value={d().foilState}
             triggerClass="sd-picker-btn"
@@ -370,17 +384,19 @@ export function DefaultsBar(props) {
               aria-autocomplete="list"
               onInput={(e) => {
                 setLocationDraft(e.currentTarget.value);
+                setBoxFiltering(true);
                 setBoxActive(0);
                 setBoxMenuOpen(true);
                 // Typing here is the seller choosing a box: the seed has had
                 // its say and stays out of the rest of this batch.
                 props.onTouched?.();
               }}
-              onFocus={() => { setEditingField('location'); setBoxMenuOpen(true); setBoxActive(0); }}
+              onClick={() => { setEditingField('location'); setBoxFiltering(false); setBoxMenuOpen(true); setBoxActive(0); }}
+              onFocus={() => { setEditingField('location'); setBoxFiltering(false); setBoxMenuOpen(true); setBoxActive(0); }}
               onBlur={leaveLocation}
               onKeyDown={(e) => {
                 if (showBoxMenu()) {
-                  const list = suggestions();
+                  const list = menuItems();
                   if (e.key === 'ArrowDown') {
                     e.preventDefault();
                     setBoxActive((i) => Math.min(list.length - 1, i + 1));
@@ -393,7 +409,7 @@ export function DefaultsBar(props) {
                   }
                   if (e.key === 'Enter' && list[boxActive()]) {
                     e.preventDefault();
-                    pickBox(list[boxActive()]);
+                    pickBox(list[boxActive()].value);
                     return;
                   }
                   if (e.key === 'Escape') {
@@ -422,19 +438,27 @@ export function DefaultsBar(props) {
           </span>
           <Show when={showBoxMenu()}>
             <ul id="scan-box-suggestions" class="sd-box-menu" role="listbox">
-              <For each={suggestions()}>
-                {(name, i) => (
+              <For each={menuItems()}>
+                {(item, i) => (
                   <li role="presentation">
                     <button
                       type="button"
                       role="option"
                       aria-selected={String(i() === boxActive())}
-                      class={i() === boxActive() ? 'on' : ''}
+                      class={[
+                        {
+                          on: i() === boxActive(),
+                          'sd-box-none': item.kind === 'none',
+                          'is-current': item.kind === 'none'
+                            ? locationState().off
+                            : String(d().location || '').trim().toLowerCase() === item.value.toLowerCase(),
+                        },
+                      ]}
                       onMouseDown={(e) => e.preventDefault()}
                       onMouseEnter={() => setBoxActive(i())}
-                      onClick={() => pickBox(name)}
+                      onClick={() => pickBox(item.value)}
                     >
-                      {name}
+                      {item.label}
                     </button>
                   </li>
                 )}
@@ -560,7 +584,6 @@ export function DefaultsBar(props) {
               <option value="">Suggested prices (active market, then Pokoin trend)</option>
             </select>
           </label>
-          <a class="sd-pricing-manage" href={props.pricingHref || '/mypokoin/pricer'}>Manage pricing</a>
         </Show>
       </div>
       <Show when={props.showPricing && pricingHint(d())}>
