@@ -147,6 +147,7 @@ import {
   versionSetCache,
 } from './scan-desk/version-sets.js';
 import { watch } from './scan-desk/watch.js';
+import ScanDeskSkeleton from '../components/ScanDeskSkeleton.jsx';
 import { RequireSignIn } from './tools/auth-gate.jsx';
 import { usePageTitle } from './tools/board.jsx';
 
@@ -178,6 +179,8 @@ function ScanDeskDesk(props) {
   const uid = () => authUser()?.uid || accountProfile()?.uid || '';
   // Sellers price the queue in their local currency.
   const priceCurrency = () => sellerCurrency();
+  const [booting, setBooting] = createSignal(!props.preview);
+  let bootGen = 0;
   const [session, setSession] = createSignal(fixture?.session ?? null);
   const [batch, setBatch] = createSignal(fixture?.batch ?? null);
   const [pairing, setPairing] = createSignal(null);
@@ -328,7 +331,7 @@ function ScanDeskDesk(props) {
 
   const token = (force = false) => (props.preview ? Promise.reject(new Error(SCAN_PREVIEW_ERROR)) : getBearer(force));
 
-  async function startSession(batchId) {
+  async function startSession(batchId, { silentBoot = false } = {}) {
     setError('');
     const perf = perfSink();
     const t0 = performance.now();
@@ -341,12 +344,13 @@ function ScanDeskDesk(props) {
       // A new batch is a new first card.
       firstScanSeen = false;
       trackJourney('scan_started', { type: batchId ? 'batch_resume' : 'new_batch' });
-      // Paint the PIN/QR tile before the items snapshot fetch (React flushSync).
+      // Paint the PIN/QR tile before the items snapshot fetch on explicit restarts;
+      // initial page boot stays on ScanDeskSkeleton until items + pricing settle.
       setSession(() => data.session);
       setBatch(() => data.batch);
       setPairing(() => data.pairing);
       setServerOffset(Number(data.serverTime) - Date.now());
-      flush();
+      if (!silentBoot) flush();
       rememberActiveSession(data.session?.id || '');
       perf.push({ kind: 'desk-start', tokenMs, startMs, pairing: Boolean(data.pairing), at: Date.now() });
       const t2 = performance.now();
@@ -368,12 +372,18 @@ function ScanDeskDesk(props) {
   watch(() => [signedIn(), uid()], ([on, id]) => {
     if (props.preview || !on || !id) return;
     // A different account in this tab never sees the previous seller's batch.
+    const gen = ++bootGen;
+    setBooting(true);
     setSession(null);
     setBatch(null);
     setPairing(null);
     dispatch({ type: 'reset', items: [] });
-    startSession();
-    loadPricing();
+    Promise.allSettled([
+      startSession(undefined, { silentBoot: true }),
+      loadPricing(),
+    ]).finally(() => {
+      if (gen === bootGen) setBooting(false);
+    });
   });
 
   async function loadPricing() {
@@ -2951,6 +2961,10 @@ function ScanDeskDesk(props) {
   };
 
   return (
+    <Show
+      when={!booting() || error()}
+      fallback={<ScanDeskSkeleton view={view()} zoom={gridZoom()} rail={<StockNav railOnly />} />}
+    >
     <div class="page desk scan-desk">
       <Show when={props.preview}>
         <p class="scan-preview-banner" role="status">{SCAN_PREVIEW_BANNER}</p>
@@ -3104,7 +3118,6 @@ function ScanDeskDesk(props) {
               locationRef={(el) => { locationInput = el; }}
               stackButtonRef={(el) => { stackButton = el; }}
             />
-            <PricerProgressBar progress={pricingProgress()} />
           </>
         )}
       >
@@ -3756,10 +3769,17 @@ function ScanDeskDesk(props) {
         }}
       </Show>
 
+      <Show when={pricingProgress()}>
+        <div class="scan-progress-dock">
+          <PricerProgressBar progress={pricingProgress()} compact />
+        </div>
+      </Show>
+
       <Show when={helpOpen()}><HelpOverlay onClose={() => setHelpOpen(false)} /></Show>
 
       <Show when={perfOn()}><PerfPanel now={now()} /></Show>
     </div>
+    </Show>
   );
 }
 
@@ -3797,7 +3817,10 @@ export default function ScanDesk() {
     <Show
       when={untrack(() => allowScanPreview(params))}
       fallback={(
-        <RequireSignIn to={`/auth?from=${encodeURIComponent(location.pathname || '/inventory/scan')}`}>
+        <RequireSignIn
+          to={`/auth?from=${encodeURIComponent(location.pathname || '/inventory/scan')}`}
+          wait={<ScanDeskSkeleton rail={<StockNav railOnly />} />}
+        >
           <ScanDeskDesk />
         </RequireSignIn>
       )}

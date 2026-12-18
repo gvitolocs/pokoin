@@ -3222,3 +3222,49 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 .sd-pricing-silver-lock:hover {
   background: rgba(212, 160, 23, 0.2);
 }
+
+/* Floating pricing progress dock on ScanDesk: zero layout shift when pricing
+   comps load on refresh, strategy switch, or live Cardmarket fetches. */
+@keyframes scan-progress-in {
+  from { opacity: 0; transform: translate(-50%, 6px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+.scan-progress-dock {
+  position: fixed;
+  left: 50%;
+  bottom: calc(1.1rem + var(--cookie-banner-h, 0px));
+  transform: translateX(-50%);
+  z-index: 205;
+  width: min(26rem, calc(100vw - 2rem));
+  pointer-events: none;
+  animation: scan-progress-in 140ms ease-out both;
+}
+
+.scan-progress-dock .pkm-pricer-progress {
+  margin: 0;
+  background: rgba(24, 21, 16, 0.94);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(212, 160, 23, 0.48);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+
+@media (min-width: 1024px) {
+  body:has(.seller-rail) .scan-progress-dock {
+    left: calc(50% + 126px);
+  }
+  body:has(.seller-rail.is-collapsed) .scan-progress-dock {
+    left: calc(50% + 34px);
+  }
+}
+
+@media (max-width: 720px) {
+  .scan-progress-dock {
+    bottom: calc(4.8rem + var(--cookie-banner-h, 0px));
+    width: calc(100vw - 1.5rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scan-progress-dock { animation: none; }
+}
