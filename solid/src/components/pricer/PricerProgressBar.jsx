@@ -54,9 +54,6 @@ export function PricerProgressBar(props) {
             style={{ width: `${pct()}%` }}
           />
         </div>
-        <Show when={p().detail}>
-          <p class="pkm-progress-detail">{p().detail}</p>
-        </Show>
       </div>
     </Show>
   );
