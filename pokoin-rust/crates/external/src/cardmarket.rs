@@ -46,10 +46,43 @@ pub fn candidate_urls(row:&Value,locale:&str)->Vec<String>{
 }
 fn unique_keep_empty(rows:Vec<String>)->Vec<String>{let mut v=vec![];for r in rows {if !v.contains(&r){v.push(r)}}v}
 /// Games whose Cardmarket product names have no collector number.
-const NAME_ONLY_SEARCH_GAMES:[&str;2]=["battle_spirits_saga","weiss_schwarz"];
-pub fn search_fallback(row:&Value,locale:&str,game:&str)->String{
- let locale=if rx(r"^[a-z]{2}$").is_match(locale){locale}else{"en"};let path=table()["games"][game].as_str().unwrap_or("Pokemon");
- let name=text(row,"name");let name=if game=="pokemon" {let n=rx(r"(?i)\b(mega|ex|gx|vmax|vstar|lv\.?\s*x|break|prime)\b").replace_all(&ascii_marks(&name)," ").into_owned();rx(r"[^\p{L}\p{N}]+").replace_all(&n," ").split_whitespace().find(|s|s.len()>1).unwrap_or("").to_lowercase()} else {name.trim().to_owned()};
+const NAME_ONLY_SEARCH_GAMES: [&str; 2] = ["battle_spirits_saga", "weiss_schwarz"];
+fn clean_weiss_search_name(raw: &str) -> String {
+    let picked = raw
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .find(|line| line.bytes().any(|b| b.is_ascii_alphabetic()))
+        .unwrap_or_else(|| raw.trim());
+    picked
+        .replace(['《', '》', '【', '】', '「', '」', '『', '』'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+pub fn search_fallback(row: &Value, locale: &str, game: &str) -> String {
+    let locale = if rx(r"^[a-z]{2}$").is_match(locale) {
+        locale
+    } else {
+        "en"
+    };
+    let path = table()["games"][game].as_str().unwrap_or("Pokemon");
+    let name = text(row, "name");
+    let name = if game == "pokemon" {
+        let n = rx(r"(?i)\b(mega|ex|gx|vmax|vstar|lv\.?\s*x|break|prime)\b")
+            .replace_all(&ascii_marks(&name), " ")
+            .into_owned();
+        rx(r"[^\p{L}\p{N}]+")
+            .replace_all(&n, " ")
+            .split_whitespace()
+            .find(|s| s.len() > 1)
+            .unwrap_or("")
+            .to_lowercase()
+    } else if game == "weiss_schwarz" {
+        clean_weiss_search_name(&name)
+    } else {
+        name.trim().to_owned()
+    };
  let number=["expansion_number","card_number","number"].iter().map(|k|text(row,k)).find(|s|!s.is_empty()).unwrap_or_default();let number=number.trim();let number=if game!="pokemon"&&!number.contains('|')&&!rx(r"^\d+[A-Za-z]?\s*/\s*\d+").is_match(number){number.to_owned()}else{let right=number.split_once('|').filter(|(left,right)|!left.is_empty()&&!right.trim().is_empty()).map(|(_,r)|r.trim()).unwrap_or(number);right.split('/').next().unwrap_or("").trim().to_owned()};
  // Battle Spirits Saga and Weiss Schwarz product names on Cardmarket never carry the card number,
  // so a name + number search finds nothing; search the name alone.
@@ -113,16 +146,22 @@ fn confirmed_blueprint_id(ct_id: &str) -> Option<String> {
     }
 }
 /// The blueprint table holding `card_market_ids` for a game. The name comes only from a `[a-z_]+` game id,
-/// never request text; the Cardmarket-sourced games have a `cardmarket_products` table instead and miss at runtime.
+/// never request text. Cardmarket-only games store their rows in `marketplace_<game>.cardmarket_products`.
 fn blueprint_table(active_game: &str) -> Option<String> {
     if active_game == "pokemon" {
         return Some("public.pokoin_pokemon_blueprints".into());
     }
-    if rx(r"^[a-z_]+$").is_match(active_game) {
-        Some(format!("marketplace_{active_game}.cardtrader_blueprints"))
-    } else {
-        None
+    if !rx(r"^[a-z_]+$").is_match(active_game) {
+        return None;
     }
+    let table = if pokoin_api_common::game::ingest_game_config(active_game)
+        .is_some_and(|g| g.cardmarket_only)
+    {
+        "cardmarket_products"
+    } else {
+        "cardtrader_blueprints"
+    };
+    Some(format!("marketplace_{active_game}.{table}"))
 }
 /// The blueprint's `card_market_ids` jsonb, or `Value::Null` for "no ids": unknown game, absent blueprint
 /// table or row, and any query failure (missing relation, timeout, permissions, pool). An optional read must
@@ -374,5 +413,58 @@ pub async fn matches(db:&DbPools,game:&str,id:&str,hint:&str,locale:&str)->ApiRe
         };
         assert_eq!(keys(&body["matches"][0]), vec!["label", "source", "url"]);
         assert_eq!(keys(&redirect), vec!["url"]);
+    }
+    #[test]
+    fn cardmarket_only_games_read_cardmarket_products_table() {
+        assert_eq!(
+            blueprint_table("pokemon").as_deref(),
+            Some("public.pokoin_pokemon_blueprints")
+        );
+        assert_eq!(
+            blueprint_table("one_piece").as_deref(),
+            Some("marketplace_one_piece.cardtrader_blueprints")
+        );
+        assert_eq!(
+            blueprint_table("weiss_schwarz").as_deref(),
+            Some("marketplace_weiss_schwarz.cardmarket_products")
+        );
+        assert_eq!(
+            blueprint_table("battle_spirits_saga").as_deref(),
+            Some("marketplace_battle_spirits_saga.cardmarket_products")
+        );
+        assert_eq!(
+            blueprint_table("final_fantasy").as_deref(),
+            Some("marketplace_final_fantasy.cardmarket_products")
+        );
+        assert_eq!(blueprint_table("bad-game!"), None);
+    }
+    #[test]
+    fn weiss_schwarz_product_id_opens_direct_product_page() {
+        let row = json!({
+            "card_id": "200119580",
+            "name": "Onwards to the School Camp! Yotsuba Nakano",
+            "expansion_name": "The Quintessential Quintuplets",
+            "expansion_number": "5HY/W83-E001",
+            "card_market_ids": [584535]
+        });
+        assert_eq!(
+            generated(&row, "weiss_schwarz", "en").unwrap(),
+            "https://www.cardmarket.com/en/WeissSchwarz/Products?idProduct=584535"
+        );
+    }
+    #[test]
+    fn weiss_schwarz_bilingual_and_bracketed_search_uses_clean_english_name() {
+        let bilingual =
+            json!({"name": "私服のやよい\nDaily Clothes Yayoi", "expansion_number": "IM/S14-015"});
+        assert_eq!(
+            search_fallback(&bilingual, "en", "weiss_schwarz"),
+            "https://www.cardmarket.com/en/WeissSchwarz/Products/Search?searchString=Daily+Clothes+Yayoi"
+        );
+        let bracketed =
+            json!({"name": "《SAO Survivor》 Kirito", "expansion_number": "SAO/SE26-E27"});
+        assert_eq!(
+            search_fallback(&bracketed, "en", "weiss_schwarz"),
+            "https://www.cardmarket.com/en/WeissSchwarz/Products/Search?searchString=SAO+Survivor+Kirito"
+        );
     }
 }
