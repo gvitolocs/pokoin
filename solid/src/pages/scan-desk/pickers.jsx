@@ -339,6 +339,52 @@ function clampSlotInt(raw, max = 9999) {
  * size, stack number, and starting position directly without clipping inside
  * `.scan-tile` container queries.
  */
+export function slotDisplayParts(slot) {
+  if (!slot) return null;
+  const size = slot.stackSize || 1;
+  if (size === 1) {
+    const a = slot.stack || slot.start;
+    const b = slot.endStack || slot.stack || slot.end;
+    return { stack: b > a ? `${a}-${b}` : String(a), pos: '', endStack: '', endPos: '' };
+  }
+  const stack = slot.stack || 1;
+  if ((slot.endStack || stack) !== stack) {
+    return {
+      stack: String(stack),
+      pos: String(slot.start),
+      endStack: String(slot.endStack),
+      endPos: String(slot.end),
+    };
+  }
+  return {
+    stack: String(stack),
+    pos: slot.end > slot.start ? `${slot.start}-${slot.end}` : String(slot.start),
+    endStack: '',
+    endPos: '',
+  };
+}
+
+export function SlotBadge(props) {
+  const parts = () => slotDisplayParts(props.slot);
+  return (
+    <Show when={parts()} fallback={props.fallback || null}>
+      {(p) => (
+        <span class="loc-slot-parts">
+          <span class="loc-slot-stack" title="Stack">{p().stack}</span>
+          <Show when={p().pos}>
+            <span class="loc-slot-pos" title="Position in stack">{p().pos}</span>
+          </Show>
+          <Show when={p().endStack}>
+            <span class="loc-slot-sep">–</span>
+            <span class="loc-slot-stack" title="End stack">{p().endStack}</span>
+            <span class="loc-slot-pos" title="End position">{p().endPos}</span>
+          </Show>
+        </span>
+      )}
+    </Show>
+  );
+}
+
 export function ScanSlotPicker(props) {
   const [open, setOpen] = createSignal(false);
   const [pos, setPos] = createSignal(null);
@@ -362,7 +408,7 @@ export function ScanSlotPicker(props) {
   const openMenu = () => {
     if (props.disabled) return;
     seedFromProps();
-    setPos(placeMenu(trigger, 292, 220));
+    setPos(placeMenu(trigger, 324, 236));
     setOpen(true);
   };
   const closeMenu = () => setOpen(false);
@@ -407,13 +453,14 @@ export function ScanSlotPicker(props) {
   const parsedStack = () => clampSlotInt(stackDraft(), 9999);
   const parsedPos = () => (parsedSize() === 1 ? 1 : clampSlotInt(posDraft(), parsedSize()));
 
+  const boxName = () => String(props.row?.location || '').trim();
   const previewLabel = () => {
-    const box = String(props.row?.location || '').trim();
+    const box = boxName();
     const sz = parsedSize();
     const st = parsedStack();
     const sp = parsedPos();
-    const suffix = sz > 1 ? `·${st}·${sp}` : `·${st}`;
-    return box ? `${box}${suffix}` : suffix;
+    const suffix = sz > 1 ? ` Stack ${st} · Pos ${sp}` : ` Stack ${st}`;
+    return box ? `${box}${suffix}` : suffix.trim();
   };
 
   const chooseSize = (n) => {
@@ -453,7 +500,7 @@ export function ScanSlotPicker(props) {
         title={props.title || 'Click to edit stack & position'}
         onClick={toggleMenu}
       >
-        {props.label}
+        <SlotBadge slot={props.slot} fallback={props.label} />
       </button>
       <Show when={open() && pos()}>
         {(box) => (
@@ -466,7 +513,7 @@ export function ScanSlotPicker(props) {
               style={{
                 left: `${box().left}px`,
                 top: `${box().top}px`,
-                width: `${Math.max(292, box().minWidth)}px`,
+                width: `${Math.max(324, box().minWidth)}px`,
                 'max-height': `${box().maxHeight}px`,
               }}
               onMouseDown={(event) => event.stopPropagation()}
@@ -474,7 +521,13 @@ export function ScanSlotPicker(props) {
             >
               <div class="scan-slot-pop-head">
                 <strong>Position</strong>
-                <span class="scan-slot-pop-preview" title={previewLabel()}>{previewLabel()}</span>
+                <span class="scan-slot-pop-preview" title={previewLabel()}>
+                  <Show when={boxName()}><span class="scan-slot-pop-box">{boxName()}</span></Show>
+                  <span class="loc-slot-stack">{parsedStack()}</span>
+                  <Show when={parsedSize() > 1}>
+                    <span class="loc-slot-pos">{parsedPos()}</span>
+                  </Show>
+                </span>
               </div>
               <div class="scan-bulk-stack-head">
                 <span>Cards / stack</span>
@@ -503,7 +556,7 @@ export function ScanSlotPicker(props) {
                     onKeyDown={onInputKey}
                   />
                 </label>
-                <label>
+                <label class="is-stack">
                   <span>Stack</span>
                   <input
                     inputmode="numeric"
@@ -514,7 +567,7 @@ export function ScanSlotPicker(props) {
                   />
                 </label>
                 <Show when={parsedSize() > 1}>
-                  <label>
+                  <label class="is-pos">
                     <span>Pos</span>
                     <input
                       inputmode="numeric"

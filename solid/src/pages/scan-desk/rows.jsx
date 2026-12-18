@@ -36,7 +36,7 @@ import { authUser } from '../../stores/auth.js';
 import { scanOwnerBook } from './duplicate-book.js';
 import { scanDuplicateNote } from './duplicates.js';
 import { priceFieldBlur } from './price-run.js';
-import { ScanConditionPicker, ScanFlagPicker, ScanRarityPicker, ScanSlotPicker } from './pickers.jsx';
+import { ScanConditionPicker, ScanFlagPicker, ScanRarityPicker, ScanSlotPicker, SlotBadge } from './pickers.jsx';
 import { loadVersionSet } from './version-sets.js';
 import { watch } from './watch.js';
 
@@ -598,7 +598,7 @@ export function LocationControl(props) {
       fallback={(
         <>
           {props.row.location || 'No location'}
-          <b class="loc-slot">{slotText(props.slot)}</b>
+          <b class="loc-slot"><SlotBadge slot={props.slot} fallback={slotText(props.slot)} /></b>
         </>
       )}
     >
