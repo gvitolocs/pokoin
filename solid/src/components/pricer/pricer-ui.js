@@ -513,12 +513,11 @@ export function editorBasisGroups(source) {
       })),
     }];
   }
-  const guide = pricerBases('cardmarket').map((entry) => ({ ...entry, source: 'cardmarket' }));
-  // Put Lowest ask first in the price guide row, right below Current offers.
-  const lowFirst = [
-    ...guide.filter((e) => e.id === 'low'),
-    ...guide.filter((e) => e.id !== 'low'),
-  ];
+  // Current offers already represents the lowest live ask (with exact condition,
+  // language, finish, and seller-tier filters), so omit the redundant guide `low`.
+  const guide = pricerBases('cardmarket')
+    .filter((entry) => entry.id !== 'low')
+    .map((entry) => ({ ...entry, source: 'cardmarket' }));
   return [
     {
       label: '',
@@ -534,7 +533,7 @@ export function editorBasisGroups(source) {
         },
       ],
     },
-    { label: 'Price guide', note: '', entries: lowFirst },
+    { label: 'Price guide', note: '', entries: guide },
   ];
 }
 
