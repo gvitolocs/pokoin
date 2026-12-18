@@ -94,6 +94,24 @@ export function isStrategyPricedRow(row) {
   return row.pricePkn == null || row.priceSuggested === true;
 }
 
+/** Does the row still hold the number a strategy run wrote it, or its emptiness? */
+export function rowHoldsStrategyPrice(row, pkn) {
+  if (pkn == null) return row?.pricePkn == null;
+  return Number(row?.pricePkn) === Number(pkn) && row?.priceSuggested === true;
+}
+
+/**
+ * Whether a live strategy run may skip this row: either the exact same
+ * `(signature, key)` request is currently in flight, or it was the last rule
+ * applied to this row and the row still holds that price. Switching A → B → A
+ * (or NM → LP → NM) always re-runs because `written` records B (or LP).
+ */
+export function shouldSkipStrategyRow(row, { signature, key, ask, inFlight, written }) {
+  if (inFlight?.has(ask)) return true;
+  if (!written || written.key !== key || written.signature !== signature) return false;
+  return rowHoldsStrategyPrice(row, written.pkn);
+}
+
 /** Which of a comp's `sourceStatus` entries says how fresh the rule's start point is
  * (server: `pricing::source_status_key`). A CardTrader offer rule has none. */
 function sourceStatusKey(rule) {

@@ -8,8 +8,10 @@ import {
   marketCard,
   marketRefForRow,
   resolveRowStrategy,
+  rowHoldsStrategyPrice,
   rowStrategyKey,
   rowStrategyZeroOnly,
+  shouldSkipStrategyRow,
   strategyMarketRef,
 } from './strategy-price.js';
 
@@ -261,4 +263,49 @@ test('an unpriced row in a chunk returns a miss reason without affecting sibling
     reason: 'CardTrader has no price for this card',
   });
   assert.deepEqual(hitRes, { ok: true, pricePkn: 27, reason: '' });
+});
+
+
+test('shouldSkipStrategyRow re-prices when switching A -> B -> A or NM -> LP -> NM', () => {
+  const sigNM = 'card-1|EN|NM|standard|0';
+  const sigLP = 'card-1|EN|LP|standard|0';
+  const keyA = 'strategy:ct~A';
+  const keyB = 'strategy:cm~B';
+  const askA = `${sigNM}~${keyA}`;
+  const askB = `${sigNM}~${keyB}`;
+
+  // Initial load: nothing in flight, nothing written -> must run.
+  const r0 = row({ pricePkn: 2452, priceSuggested: true });
+  assert.equal(shouldSkipStrategyRow(r0, { signature: sigNM, key: keyA, ask: askA, inFlight: undefined, written: undefined }), false);
+
+  // While askA is in flight -> skip duplicate run.
+  assert.equal(shouldSkipStrategyRow(r0, { signature: sigNM, key: keyA, ask: askA, inFlight: new Set([askA]), written: undefined }), true);
+
+  // After askA finishes and writes 3720 -> skip while row still holds 3720.
+  const writtenA = { signature: sigNM, key: keyA, pkn: 3720 };
+  const rA = row({ pricePkn: 3720, priceSuggested: true });
+  assert.equal(shouldSkipStrategyRow(rA, { signature: sigNM, key: keyA, ask: askA, inFlight: undefined, written: writtenA }), true);
+
+  // Switching to B -> must run even though A was written.
+  assert.equal(shouldSkipStrategyRow(rA, { signature: sigNM, key: keyB, ask: askB, inFlight: undefined, written: writtenA }), false);
+
+  // After B finishes and writes 2452, switching BACK to A -> MUST re-run!
+  const writtenB = { signature: sigNM, key: keyB, pkn: 2452 };
+  const rB = row({ pricePkn: 2452, priceSuggested: true });
+  assert.equal(shouldSkipStrategyRow(rB, { signature: sigNM, key: keyA, ask: askA, inFlight: undefined, written: writtenB }), false);
+
+  // Switching condition NM -> LP -> NM on the same strategy -> MUST re-run!
+  const writtenLP = { signature: sigLP, key: keyA, pkn: 2100 };
+  const rLP = row({ pricePkn: 2100, priceSuggested: true });
+  assert.equal(shouldSkipStrategyRow(rLP, { signature: sigNM, key: keyA, ask: askA, inFlight: undefined, written: writtenLP }), false);
+
+  // Same strategy & facet, but row price reverted (e.g. undo) -> MUST re-run!
+  const rStale = row({ pricePkn: 1000, priceSuggested: true });
+  assert.equal(shouldSkipStrategyRow(rStale, { signature: sigNM, key: keyA, ask: askA, inFlight: undefined, written: writtenA }), false);
+
+  // No-comp write (pkn: null) stays settled when row.pricePkn is null.
+  const writtenNone = { signature: sigNM, key: keyB, pkn: null };
+  assert.equal(rowHoldsStrategyPrice(row({ pricePkn: null }), null), true);
+  assert.equal(shouldSkipStrategyRow(row({ pricePkn: null }), { signature: sigNM, key: keyB, ask: askB, inFlight: undefined, written: writtenNone }), true);
+  assert.equal(shouldSkipStrategyRow(rB, { signature: sigNM, key: keyB, ask: askB, inFlight: undefined, written: writtenNone }), false);
 });
