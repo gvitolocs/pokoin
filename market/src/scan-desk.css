@@ -3472,6 +3472,43 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   border-color: rgb(255 211 61 / 0.6);
   color: var(--yellow, #ffd33d);
 }
+.scan-pricing-pop .scan-menu-opt-row {
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+}
+.scan-pricing-pop .scan-menu-opt-row > .scan-menu-opt {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.scan-pricing-pop .scan-menu-opt-edit {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.55rem;
+  height: 1.55rem;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted, #a9a4b8);
+  cursor: pointer;
+  flex: none;
+  opacity: 0.72;
+  transition: opacity 110ms ease, background-color 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+.scan-pricing-pop .scan-menu-opt-row:hover .scan-menu-opt-edit {
+  opacity: 1;
+}
+.scan-pricing-pop .scan-menu-opt-edit:hover,
+.scan-pricing-pop .scan-menu-opt-edit:focus-visible {
+  outline: none;
+  opacity: 1;
+  background: rgb(255 211 61 / 0.14);
+  border-color: rgb(255 211 61 / 0.5);
+  color: var(--yellow, #ffd33d);
+}
 
 .scan-pricing-pop .scan-menu-opt.is-suggested {
   color: var(--yellow, #ffd33d);
