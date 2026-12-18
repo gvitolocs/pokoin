@@ -5072,7 +5072,7 @@ html.is-pointer-dragging body {
 }
 
 .pricer-basis-title {
-  display: inline-flex !important;
+  display: flex !important;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
@@ -5101,6 +5101,8 @@ html.is-pointer-dragging body {
 }
 
 .pricer-basis small {
+  display: block;
+  margin-top: 2px;
   color: var(--muted);
   font-size: 12px;
 }
