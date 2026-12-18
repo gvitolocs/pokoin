@@ -101,9 +101,9 @@ export function ScanDeskSkeleton(props) {
         <span class="scan-skel-block" style={{ width: '4.6rem', height: '1.95rem' }} />
         <span class="scan-skel-block" style={{ width: '6.8rem', height: '1.95rem' }} />
         <div class="scan-skel-toolbar-right">
+          <span class="scan-skel-block scan-skel-pill" style={{ width: '7.8rem', height: '2.05rem' }} />
           <span class="scan-skel-block scan-skel-pill" style={{ width: '4.4rem', height: '1.9rem' }} />
           <span class="scan-skel-block scan-skel-pill" style={{ width: '5.5rem', height: '1.9rem' }} />
-          <span class="scan-skel-block scan-skel-pill" style={{ width: '12.5rem', height: '2.05rem' }} />
         </div>
       </div>
 

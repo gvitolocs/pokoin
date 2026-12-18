@@ -1569,26 +1569,33 @@
 }
 
 .inventory-targets {
-  display: flex;
+  display: inline-flex;
   flex-wrap: wrap;
-  align-items: stretch;
-  gap: 0.55rem;
+  align-items: center;
+  gap: 0.35rem;
   margin-left: auto;
+  padding: 0.22rem 0.34rem 0.22rem 0.22rem;
+  border: 1px solid var(--g5);
+  border-radius: 999px;
+  background: #121018;
 }
 
 .inventory-targets.is-simple {
   margin-left: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 
 .inventory-targets-tile {
-  display: flex;
+  display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.45rem 0.65rem;
-  padding: 0.35rem 0.65rem;
-  border: 1px solid var(--g5);
-  border-radius: 12px;
-  background: var(--g2);
+  gap: 0.35rem 0.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .inventory-targets-label {
@@ -1653,10 +1660,15 @@
 
 /* The button fills what the LIST ON tile leaves, and the whole row once it
    wraps, so a longer label ("… + CardTrader", "Listing…") never jumps. */
+.sell-targets-row .inventory-targets {
+  border-radius: 14px;
+  padding: 0.3rem 0.5rem 0.3rem 0.3rem;
+}
+
 .sell-targets-row .inventory-targets .list-btn {
-  flex: 1 0 auto;
-  min-height: 2.6rem;
-  margin-left: auto;
+  flex: 0 0 auto;
+  min-height: 2.25rem;
+  margin-left: 0;
 }
 
 .forum-desk { grid-template-columns: 1.15fr 0.85fr; }
@@ -6774,8 +6786,18 @@ button.sell-quote b {
 }
 
 /* Canonical channel & status colors across InventoryTargets and MyPokoin */
+.inventory-targets-chips button.is-pokoin {
+  border-color: rgb(255 211 61 / 0.38);
+  color: rgb(255 211 61 / 0.78);
+}
+.inventory-targets-chips button.is-pokoin.on {
+  background: var(--yellow);
+  border-color: var(--yellow);
+  color: #111;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25) inset;
+}
 .inventory-targets-chips button.is-cardtrader {
-  border-color: rgb(91 186 213 / 0.4);
+  border-color: rgb(91 186 213 / 0.42);
   color: #9ddff2;
 }
 .inventory-targets-chips button.is-cardtrader.on {
