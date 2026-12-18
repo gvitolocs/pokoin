@@ -74,7 +74,7 @@ function boxSuggestions(boxes, draft) {
 
 /**
  * Batch defaults strip: game, language, condition, finish, flags, location
- * (+ stack setup behind the gear) and merge repeats. `onChange(patch, { stackOff })`
+ * (+ stack setup behind the gear). `onChange(patch, { stackOff })`
  * patches the batch defaults and names the stack-setup switch with it;
  * `locationRef` / `stackButtonRef` receive the elements the Alt shortcuts focus;
  * `cursorForStack(stack)` answers with the stack and position the desk really
@@ -533,10 +533,6 @@ export function DefaultsBar(props) {
             </div>
           </Show>
         </div>
-        <label class="sd-check" title="Consecutive identical scans raise the quantity of one row">
-          <input type="checkbox" checked={Boolean(d().mergeRepeats)} onChange={(e) => props.onChange({ mergeRepeats: e.currentTarget.checked })} />
-          <span>Merge repeats</span>
-        </label>
         <Show when={props.showPricing && props.silver === false}>
           <SilverPricingGate compact />
         </Show>

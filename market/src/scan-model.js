@@ -31,7 +31,8 @@ export const DEFAULTS = Object.freeze({
   /** Position inside the current stack (1..stackSize). */
   startPosition: 1,
   quantity: 1,
-  mergeRepeats: true,
+  // Scan Desk never merges repeats; the key stays for legacy batch snapshots.
+  mergeRepeats: false,
 });
 
 const PHONE_LOST_MS = 12_000;

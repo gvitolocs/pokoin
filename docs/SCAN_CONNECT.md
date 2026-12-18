@@ -351,7 +351,7 @@ then calls `applyPricing` once per group and once per strategy.
 | Path | Role |
 | --- | --- |
 | CardVault `oracle-postgres/schema/082_scan_connect.sql` | Tables, trigger, listing columns |
-| `pokoin-rust/crates/external/src/scan_connect.rs` | Pure rules: PIN, tokens, classification, snapshot pick, merge key, validation (ported from CardVault `api/_scan_connect.js`) |
+| `pokoin-rust/crates/external/src/scan_connect.rs` | Pure rules: PIN, tokens, classification, snapshot pick, validation (ported from CardVault `api/_scan_connect.js`) |
 | `pokoin-rust/crates/external/src/scan_store.rs` | SQL (writer), transactions, rate limits |
 | `pokoin-rust/crates/external/src/routes/scan.rs` | Handlers: `scan-session`, `scan-pair`, `scan-phone`, `scan-batch`, `scan-stream` |
 | `cargo test -p pokoin-external` (in `pokoin-rust/`) | Tests |
