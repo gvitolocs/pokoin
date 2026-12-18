@@ -493,7 +493,7 @@ export function BulkEditBar(props) {
                       onInput={(e) => setLocStackSize(e.currentTarget.value)}
                     />
                   </label>
-                  <label>
+                  <label class="is-stack">
                     <span>Stack</span>
                     <input
                       inputmode="numeric"
@@ -503,7 +503,7 @@ export function BulkEditBar(props) {
                     />
                   </label>
                   <Show when={activeStackSize() > 1}>
-                    <label>
+                    <label class="is-pos">
                       <span>Pos</span>
                       <input
                         inputmode="numeric"
