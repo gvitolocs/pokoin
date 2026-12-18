@@ -16,6 +16,7 @@ import Chrome from './components/Chrome.jsx';
 import CookieBanner from './components/CookieBanner.jsx';
 import WorkingOnIt from './components/WorkingOnIt.jsx';
 import ScanDeskSkeleton, { isScanDeskPath } from './components/ScanDeskSkeleton.jsx';
+import SellerDeskSkeleton, { isSellerDeskPath } from './components/SellerDeskSkeleton.jsx';
 import mascotUrl from '@market/assets/pokoin-mascot@8x.png';
 import { isBarePath } from './lib/bare-pages.js';
 import { chatDock } from './lib/chat-dock-loader.js';
@@ -36,7 +37,14 @@ function RoutePending(props) {
   return (
     <Show
       when={isScanDeskPath(props.pathname)}
-      fallback={<div class="page desk" style={{ 'min-height': '100vh' }} role="status" aria-busy="true" />}
+      fallback={(
+        <Show
+          when={isSellerDeskPath(props.pathname)}
+          fallback={<div class="page desk" style={{ 'min-height': '100vh' }} role="status" aria-busy="true" />}
+        >
+          <SellerDeskSkeleton pathname={props.pathname} />
+        </Show>
+      )}
     >
       <ScanDeskSkeleton />
     </Show>

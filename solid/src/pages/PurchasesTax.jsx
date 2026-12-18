@@ -10,6 +10,7 @@ import {
 } from '@market/seller-power-tools.js';
 import '@market/power-tools.css';
 import { Alert, EmptyDesk } from '../components/Desk.jsx';
+import { PtBarsSkeleton, PtTableSkeleton } from '../components/PtSkeleton.jsx';
 import SignedIn from '../components/SignedIn.jsx';
 import StockNav from '../components/StockNav.jsx';
 import { authUid, getBearer } from '../stores/auth.js';
@@ -28,6 +29,9 @@ function PurchasesTaxDesk(props) {
   const uid = () => String(authUid() || '');
   const [sales, setSales] = createSignal([]);
   const [bought, setBought] = createSignal([]);
+  const [loadingSales, setLoadingSales] = createSignal(!props.preview);
+  const [loadingBought, setLoadingBought] = createSignal(!props.preview);
+  const loading = () => loadingSales() || loadingBought();
   const [expenses, setExpenses] = createSignal(readSellerExpenses());
   const [year, setYear] = createSignal('2026');
   const [scheme, setScheme] = createSignal('margin');
@@ -54,10 +58,14 @@ function PurchasesTaxDesk(props) {
         ]);
         setBought(previewBought());
         if (!readSellerExpenses().length) setExpenses(PREVIEW_EXPENSES);
+        setLoadingSales(false);
+        setLoadingBought(false);
         return undefined;
       }
       if (!id) return undefined;
       let cancelled = false;
+      setLoadingSales(true);
+      setLoadingBought(true);
       getBearer()
         .then((token) => fetchSoldHistory(token))
         .then((res) => {
@@ -67,10 +75,19 @@ function PurchasesTaxDesk(props) {
         })
         .catch((err) => {
           if (!cancelled) setError(err.message || 'Could not load sales for tax ledger.');
+        })
+        .finally(() => {
+          if (!cancelled) setLoadingSales(false);
         });
       const stopBought = watchOrders(id, 'uid', {
-        onRows: (list) => { if (!cancelled) setBought(Array.isArray(list) ? list : []); },
-        onError: () => {},
+        onRows: (list) => {
+          if (cancelled) return;
+          setBought(Array.isArray(list) ? list : []);
+          setLoadingBought(false);
+        },
+        onError: () => {
+          if (!cancelled) setLoadingBought(false);
+        },
       });
       return () => {
         cancelled = true;
@@ -185,50 +202,90 @@ function PurchasesTaxDesk(props) {
 
       <div class="pt-summary">
         <div class="pt-stat is-gold">
-          <strong>{eur(ledger().grossRevenue)}</strong>
-          <span>Gross Sales ({ledger().salesCount})</span>
-          <Show when={ledger().refunds > 0}><small>Refunds: {eur(ledger().refunds)}</small></Show>
+          <strong>
+            <Show when={!loading()} fallback={<span class="pt-skel pt-skel-val" aria-hidden="true" />}>
+              {eur(ledger().grossRevenue)}
+            </Show>
+          </strong>
+          <span>Gross Sales ({loading() ? '—' : ledger().salesCount})</span>
+          <small>
+            <Show when={!loading()} fallback={<span class="pt-skel pt-skel-sub" aria-hidden="true" />}>
+              {ledger().refunds > 0 ? `Refunds: ${eur(ledger().refunds)}` : 'Refunds: €0.00'}
+            </Show>
+          </small>
         </div>
         <div class="pt-stat">
-          <strong>{eur(ledger().totalCogs)}</strong>
+          <strong>
+            <Show when={!loading()} fallback={<span class="pt-skel pt-skel-val" aria-hidden="true" />}>
+              {eur(ledger().totalCogs)}
+            </Show>
+          </strong>
           <span>Inventory COGS</span>
-          <small>Pokoin buys {eur(ledger().boughtCogs)} · Logged {eur(ledger().manualCogs)}</small>
+          <small>
+            <Show when={!loading()} fallback={<span class="pt-skel pt-skel-sub" aria-hidden="true" />}>
+              Pokoin buys {eur(ledger().boughtCogs)} · Logged {eur(ledger().manualCogs)}
+            </Show>
+          </small>
         </div>
         <div class="pt-stat is-warn">
-          <strong>{eur(ledger().estimatedVat)}</strong>
+          <strong>
+            <Show when={!loading()} fallback={<span class="pt-skel pt-skel-val" aria-hidden="true" />}>
+              {eur(ledger().estimatedVat)}
+            </Show>
+          </strong>
           <span>Est. VAT ({vatRate()}% {scheme()})</span>
-          <small>Taxable base: {eur(ledger().taxableBase)}</small>
+          <small>
+            <Show when={!loading()} fallback={<span class="pt-skel pt-skel-sub" aria-hidden="true" />}>
+              Taxable base: {eur(ledger().taxableBase)}
+            </Show>
+          </small>
         </div>
-        <div class={['pt-stat', ledger().netAfterVat >= 0 ? 'is-ok' : 'is-bad']}>
-          <strong>{eur(ledger().netAfterVat)}</strong>
+        <div class={['pt-stat', loading() ? '' : (ledger().netAfterVat >= 0 ? 'is-ok' : 'is-bad')]}>
+          <strong>
+            <Show when={!loading()} fallback={<span class="pt-skel pt-skel-val" aria-hidden="true" />}>
+              {eur(ledger().netAfterVat)}
+            </Show>
+          </strong>
           <span>Net Realized Profit</span>
-          <small>Pre-VAT margin {ledger().marginPct.toFixed(1)}% · Fees {eur(ledger().feesAndShipping)}</small>
+          <small>
+            <Show when={!loading()} fallback={<span class="pt-skel pt-skel-sub" aria-hidden="true" />}>
+              Pre-VAT margin {ledger().marginPct.toFixed(1)}% · Fees {eur(ledger().feesAndShipping)}
+            </Show>
+          </small>
         </div>
       </div>
 
-      <Show when={ledger().months.length > 0}>
-        <section class="pt-card">
-          <div class="pt-card-head">
-            <div>
-              <h2>Monthly Revenue vs Purchases / COGS</h2>
-              <p>Gold = Gross Sales · Blue = Inventory Purchases &amp; Expenses</p>
-            </div>
+      <section class="pt-card">
+        <div class="pt-card-head">
+          <div>
+            <h2>Monthly Revenue vs Purchases / COGS</h2>
+            <p>Gold = Gross Sales · Blue = Inventory Purchases &amp; Expenses</p>
           </div>
-          <div class="pt-bars" role="img" aria-label="Monthly sales vs cost of goods bar chart">
-            <For each={ledger().months}>
-              {(m) => (
-                <div class="pt-bar-col" title={`${m.month}: Sales ${eur(m.revenue)} · COGS ${eur(m.cogs)} · Net ${eur(m.net)}`}>
-                  <div class="pt-bar-pair">
-                    <div class="pt-bar-rev" style={{ height: `${Math.max(4, Math.round((m.revenue / maxMonthBar()) * 100))}px` }} />
-                    <div class="pt-bar-cogs" style={{ height: `${Math.max(4, Math.round((m.cogs / maxMonthBar()) * 100))}px` }} />
+        </div>
+        <Show
+          when={!loading()}
+          fallback={<PtBarsSkeleton />}
+        >
+          <Show
+            when={ledger().months.length > 0}
+            fallback={<div class="pt-bars-empty">No monthly sales or purchase activity in this period yet.</div>}
+          >
+            <div class="pt-bars" role="img" aria-label="Monthly sales vs cost of goods bar chart">
+              <For each={ledger().months}>
+                {(m) => (
+                  <div class="pt-bar-col" title={`${m.month}: Sales ${eur(m.revenue)} · COGS ${eur(m.cogs)} · Net ${eur(m.net)}`}>
+                    <div class="pt-bar-pair">
+                      <div class="pt-bar-rev" style={{ height: `${Math.max(4, Math.round((m.revenue / maxMonthBar()) * 100))}px` }} />
+                      <div class="pt-bar-cogs" style={{ height: `${Math.max(4, Math.round((m.cogs / maxMonthBar()) * 100))}px` }} />
+                    </div>
+                    <span class="pt-bar-lbl">{m.month}</span>
                   </div>
-                  <span class="pt-bar-lbl">{m.month}</span>
-                </div>
-              )}
-            </For>
-          </div>
-        </section>
-      </Show>
+                )}
+              </For>
+            </div>
+          </Show>
+        </Show>
+      </section>
 
       <section class="pt-card pt-no-print">
         <div class="pt-card-head">
@@ -309,8 +366,12 @@ function PurchasesTaxDesk(props) {
           </div>
         </div>
         <Show
-          when={ledger().ledgerRows.length > 0}
-          fallback={<EmptyDesk title="No transactions in this period" lede="Record a purchase above or switch the tax year filter." />}
+          when={!loading() && ledger().ledgerRows.length > 0}
+          fallback={(
+            <Show when={!loading()} fallback={<PtTableSkeleton cols={6} rows={6} label="Loading tax ledger" />}>
+              <EmptyDesk title="No transactions in this period" lede="Record a purchase above or switch the tax year filter." />
+            </Show>
+          )}
         >
           <div class="pt-table-wrap">
             <table class="pt-table">

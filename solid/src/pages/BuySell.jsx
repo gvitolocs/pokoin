@@ -18,7 +18,7 @@ import { CONDITIONS } from '@market/card-desk.js';
 import { conditionChipSrc } from '@market/listing-meta.js';
 import { flagSrc, getSearchLang } from '@market/locale.js';
 import { authFrom } from '@market/punchouts.js';
-import { Alert, DeskPanel, EmptyDesk, PageHead } from '../components/Desk.jsx';
+import { Alert, DeskPanel, EmptyDesk, PageHead, SkeletonThreads } from '../components/Desk.jsx';
 import AppLink from '../components/AppLink.jsx';
 import AuthLink from '../components/AuthLink.jsx';
 import RequireSignIn from '../components/RequireSignIn.jsx';
@@ -330,7 +330,7 @@ function Seek(props) {
       </div>
       <Alert>{error()}</Alert>
       <Show when={items() == null && !error()}>
-        <DeskPanel title="Seek"><div class="skeleton-line" /><div class="skeleton-line" /></DeskPanel>
+        <DeskPanel title="Seek"><SkeletonThreads rows={5} /></DeskPanel>
       </Show>
       <Show when={items() && !items().length}>
         <EmptyDesk title="No open offers yet.">
@@ -494,7 +494,7 @@ function History(props) {
       </div>
       <Alert>{error()}</Alert>
       <Show when={items() == null && !error()}>
-        <DeskPanel title="My offers"><div class="skeleton-line" /><div class="skeleton-line" /></DeskPanel>
+        <DeskPanel title="My offers"><SkeletonThreads rows={5} /></DeskPanel>
       </Show>
       <Show when={items() && !items().length}>
         <EmptyDesk title="No offers yet.">
@@ -603,7 +603,7 @@ function Offer(props) {
       <Show when={props.preview || signedIn()}>
         <Alert>{error()}</Alert>
         <Show when={items() == null && !error()}>
-          <DeskPanel title="Offer"><div class="skeleton-line" /><div class="skeleton-line" /></DeskPanel>
+          <DeskPanel title="Offer"><SkeletonThreads rows={5} /></DeskPanel>
         </Show>
         <Show when={items() && !items().length}>
           <EmptyDesk title="No one wants a card you have listed yet.">

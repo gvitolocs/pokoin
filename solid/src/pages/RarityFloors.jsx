@@ -15,6 +15,7 @@ import {
 } from '@market/seller-power-tools.js';
 import '@market/power-tools.css';
 import { Alert, EmptyDesk } from '../components/Desk.jsx';
+import { PtTableSkeleton } from '../components/PtSkeleton.jsx';
 import SignedIn from '../components/SignedIn.jsx';
 import StockNav from '../components/StockNav.jsx';
 import { authUid, getBearer } from '../stores/auth.js';
@@ -390,7 +391,7 @@ function RarityFloorsDesk(props) {
         <Show
           when={!loading() && audit().violations.length > 0}
           fallback={
-            <Show when={!loading()}>
+            <Show when={!loading()} fallback={<PtTableSkeleton cols={6} rows={5} label="Auditing rarity floors" />}>
               <EmptyDesk
                 title="All live listings respect your rarity floors"
                 lede="Increase a tier floor above to tighten protection, or adjust your Pricer Bot strategies."

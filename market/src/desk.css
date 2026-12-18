@@ -8572,3 +8572,14 @@ button.sell-quote.is-src-pokoin {
 .sd-pricing-silver-lock:hover {
   background: rgba(212, 160, 23, 0.2);
 }
+
+/* CLS protection: keep auth-wait pages full-viewport so the footer never flashes near top. */
+.page.desk.session-wait {
+  min-height: calc(100dvh - var(--topbar-h, 56px));
+}
+.skeleton-row {
+  min-height: 3.4rem;
+}
+.metric {
+  min-height: 4.85rem;
+}

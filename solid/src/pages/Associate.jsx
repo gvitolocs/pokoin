@@ -7,7 +7,7 @@ import { REFERRAL_REWARD_PKN, inviteLink } from '@market/referral.js';
 import '@market/associate.css';
 import '@market/referral.css';
 import { MissionGrid, TrainerCard } from '../components/AmbassadorProgress.jsx';
-import { Alert, DeskPanel, EmptyDesk, PageHead } from '../components/Desk.jsx';
+import { Alert, DeskPanel, EmptyDesk, PageHead, SkeletonThreads } from '../components/Desk.jsx';
 import FounderWelcome from '../components/FounderWelcome.jsx';
 import SignedIn from '../components/SignedIn.jsx';
 import { createReferral } from '../lib/referral.js';
@@ -552,7 +552,7 @@ function AssociateDesk() {
       <Match when={!data()}>
         <div class="page desk associate-page">
           <PageHead kicker="Pokoin Associates" title="Your earnings" />
-          <DeskPanel title="Loading your desk"><div class="skeleton-line" /><div class="skeleton-line" /></DeskPanel>
+          <DeskPanel title="Loading your desk"><SkeletonThreads rows={5} /></DeskPanel>
         </div>
       </Match>
       <Match when={data().admin && data().overview && viewing()}>

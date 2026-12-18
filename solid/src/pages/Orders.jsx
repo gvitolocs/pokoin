@@ -28,7 +28,7 @@ import {
   visibleOrders,
 } from '@market/order-status.js';
 import { trackJourney } from '@market/ux-journey.js';
-import { Alert, DeskPanel, EmptyDesk } from '../components/Desk.jsx';
+import { Alert, DeskPanel, EmptyDesk, SkeletonThreads } from '../components/Desk.jsx';
 import RequireSignIn from '../components/RequireSignIn.jsx';
 import RowThumb from '../components/inventory/RowThumb.jsx';
 import StockNav from '../components/StockNav.jsx';
@@ -178,7 +178,7 @@ function OrdersDesk(props) {
       <Alert>{error()}</Alert>
       <Show when={props.notice}><p class="desk-ok">{props.notice}</p></Show>
       <Show when={bought() == null && sold() == null && !error()}>
-        <DeskPanel title="History"><div class="skeleton-line" /><div class="skeleton-line" /></DeskPanel>
+        <DeskPanel title="History"><SkeletonThreads rows={6} /></DeskPanel>
       </Show>
       <Show when={(bought() != null || sold() != null) && !allRows().length}>
         <EmptyDesk title="No orders yet" lede="Checkout a native listing with site PKN or Stripe.">

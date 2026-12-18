@@ -122,8 +122,8 @@ export function SkeletonThreads(props) {
 
 export function SessionWait() {
   return (
-    <div class="page desk">
-      <SkeletonThreads rows={3} />
+    <div class="page desk session-wait" role="status" aria-busy="true">
+      <SkeletonThreads rows={5} />
     </div>
   );
 }

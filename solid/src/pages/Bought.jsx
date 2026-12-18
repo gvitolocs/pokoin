@@ -20,7 +20,7 @@ import {
   holdMinutesLeft,
   orderStatus,
 } from '@market/order-status.js';
-import { Alert, DeskPanel, EmptyDesk } from '../components/Desk.jsx';
+import { Alert, DeskPanel, EmptyDesk, SkeletonThreads } from '../components/Desk.jsx';
 import RowThumb from '../components/inventory/RowThumb.jsx';
 import RequireSignIn from '../components/RequireSignIn.jsx';
 import StockNav from '../components/StockNav.jsx';
@@ -101,7 +101,7 @@ function BoughtDesk(props) {
       </StockNav>
       <Alert>{error()}</Alert>
       <Show when={rows() == null && !error()}>
-        <DeskPanel title="Purchases"><div class="skeleton-line" /><div class="skeleton-line" /></DeskPanel>
+        <DeskPanel title="Purchases"><SkeletonThreads rows={6} /></DeskPanel>
       </Show>
       <Show when={rows() && !rows().length}>
         <EmptyDesk title="No purchases yet" lede="Checkout a native listing with site PKN or Stripe.">

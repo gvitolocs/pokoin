@@ -16,6 +16,7 @@ import {
 } from '@market/seller-power-tools.js';
 import '@market/power-tools.css';
 import { Alert, EmptyDesk } from '../components/Desk.jsx';
+import { PtTableSkeleton } from '../components/PtSkeleton.jsx';
 import SignedIn from '../components/SignedIn.jsx';
 import StockNav from '../components/StockNav.jsx';
 import { authUid, getBearer } from '../stores/auth.js';
@@ -279,7 +280,7 @@ function FulfilmentPipelineDesk(props) {
           <Show
             when={!loading() && pickWave().length > 0}
             fallback={
-              <Show when={!loading()}>
+              <Show when={!loading()} fallback={<PtTableSkeleton cols={6} rows={6} label="Loading picking wave" />}>
                 <EmptyDesk title="No cards waiting to pick" lede="Paid unshipped orders automatically populate this location-sorted picking wave." />
               </Show>
             }
@@ -345,7 +346,7 @@ function FulfilmentPipelineDesk(props) {
           <Show
             when={!loading() && stageOrders().length > 0}
             fallback={
-              <Show when={!loading()}>
+              <Show when={!loading()} fallback={<PtTableSkeleton cols={6} rows={6} label="Loading orders" />}>
                 <EmptyDesk title="No orders in this stage" lede="Switch tabs above to inspect other pipeline stages." />
               </Show>
             }

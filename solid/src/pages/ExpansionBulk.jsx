@@ -14,6 +14,7 @@ import {
 } from '@market/seller-power-tools.js';
 import '@market/power-tools.css';
 import { Alert, EmptyDesk } from '../components/Desk.jsx';
+import { PtTableSkeleton } from '../components/PtSkeleton.jsx';
 import SignedIn from '../components/SignedIn.jsx';
 import StockNav from '../components/StockNav.jsx';
 import { accountProfile } from '../stores/account.js';
@@ -478,14 +479,10 @@ function ExpansionBulkDesk(props) {
           </div>
         </div>
 
-        <Show when={loadingSet()}>
-          <p class="pt-card-sub">Loading expansion checklist…</p>
-        </Show>
-
         <Show
           when={!loadingSet() && visibleCards().length > 0}
           fallback={
-            <Show when={!loadingSet()}>
+            <Show when={!loadingSet()} fallback={<PtTableSkeleton cols={6} rows={8} label="Loading expansion checklist" />}>
               <EmptyDesk title="No cards match this filter" lede="Clear the search or switch expansion above." />
             </Show>
           }
