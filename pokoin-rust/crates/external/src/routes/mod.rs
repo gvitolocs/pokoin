@@ -59,6 +59,7 @@ pub fn router(state: DomainState) -> Router {
             get(powertools::groups_get).post(powertools::groups_post).delete(powertools::groups_delete),
         )
         .route("/api/marketplace-price-check", get(powertools::price_check))
+        .route("/api/scan-price-comps", get(powertools::scan_price_comps))
         .route("/api/marketplace-cm-fetch", post(powertools::cm_fetch))
         // Recognition proxies.
         .route(

@@ -47,7 +47,12 @@ function StrategyTile(props) {
         >
           <StrategyIcon icon={withStrategyVisual(props.strategy).icon} action={tile().icon} size={18} />
         </span>
-        <span class="pricer-source">{tile().source}{basisText()}</span>
+        <span class="pricer-tile-head-right">
+          <Show when={props.previewPrice}>
+            <span class="pricer-tile-preview" title="Calculated price for this card">{props.previewPrice}</span>
+          </Show>
+          <span class="pricer-source">{tile().source}{basisText()}</span>
+        </span>
       </span>
       <strong class="pricer-tile-name">{localizeStrategyName(props.strategy.name, props.ctx)}</strong>
       <span class="pricer-tile-chips">
@@ -84,7 +89,12 @@ function GroupTile(props) {
     >
       <span class="pricer-tile-head">
         <span class="pricer-tile-icon"><GroupIcon size={18} /></span>
-        <Show when={props.group.autoDaily}><span class="pricer-badge">Daily</span></Show>
+        <span class="pricer-tile-head-right">
+          <Show when={props.previewPrice}>
+            <span class="pricer-tile-preview" title="Calculated price for this card">{props.previewPrice}</span>
+          </Show>
+          <Show when={props.group.autoDaily}><span class="pricer-badge">Daily</span></Show>
+        </span>
       </span>
       <strong class="pricer-tile-name">{props.group.name}</strong>
       <span class="pricer-tile-meta">{props.strategyName} · {cardsLabel(Number(props.group.listingCount) || 0)}</span>
@@ -363,6 +373,7 @@ export default function PricerPopup(props) {
                       <StrategyTile
                         strategy={entry()}
                         ctx={ctx()}
+                        previewPrice={props.previewPriceFor ? props.previewPriceFor(entry()) : null}
                         pressable={rows()}
                         on={isCurrent('strategy', entry().id)}
                         disabled={Boolean(busy())}
@@ -392,6 +403,9 @@ export default function PricerPopup(props) {
                     <GroupTile
                       group={entry()}
                       strategyName={strategyName(entry().strategyId)}
+                      previewPrice={props.previewPriceFor
+                        ? props.previewPriceFor((props.strategies || []).find((s) => String(s.id) === String(entry().strategyId)))
+                        : null}
                       pressable={rows()}
                       on={isCurrent('group', entry().id)}
                       disabled={Boolean(busy())}
