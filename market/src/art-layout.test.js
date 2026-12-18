@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ART_CUT_BLEED_THUMB, POKEMON_ART_CUT, artCutFor } from './art-cut.js';
-import { artworkCleanFullArtSrc } from './art-figure-mask.js';
+import { artworkCleanFullArtSrc, artworkFigureCutoutSrc } from './art-figure-mask.js';
 import { isFeatureAlbumArt, resolveArtLayout } from './art-layout.js';
 import { groupArtworkRows } from './search-filters.js';
 
@@ -285,5 +285,24 @@ test('Prism Star and non-Energy ACE SPEC cards stay window even if stored as ble
       art_layout: 'bleed',
     }),
     'item',
+  );
+});
+
+test('artworkFigureCutoutSrc returns healed RGBA cutout URL only for curated versions and skips special foils', () => {
+  assert.match(
+    artworkFigureCutoutSrc({ name: "Erika's Oddish", version: 'v727338', art_layout: 'window' }),
+    /^\/card-images\/figure-cutouts\/v727338\.webp\?v=heal-\d+$/,
+  );
+  assert.equal(
+    artworkFigureCutoutSrc({ name: 'Bulbasaur', version: 'v502844' }),
+    '',
+  );
+  assert.equal(
+    artworkFigureCutoutSrc({ name: "Erika's Oddish", version: 'v727338', rarity: 'Rainbow Secret Rare' }),
+    '',
+  );
+  assert.equal(
+    artworkFigureCutoutSrc({ name: 'Bad', version: '../v727338' }),
+    '',
   );
 });
