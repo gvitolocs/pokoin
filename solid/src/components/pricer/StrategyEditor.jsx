@@ -266,6 +266,20 @@ export function createStrategyEditor(options = {}) {
 export default function StrategyEditor(props) {
   const editor = props.editor;
   const ctx = () => editor.ctx();
+  let nameInputEl;
+
+  function handleSave(meta) {
+    if (editor.busy()) return;
+    if (editor.problem()) {
+      editor.setTouched(true);
+      if (nameInputEl) {
+        nameInputEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        nameInputEl.focus({ preventScroll: true });
+      }
+      return;
+    }
+    editor.save(meta);
+  }
   return (
     <section class="mypokoin-card pricer-panel" aria-label="Edit strategy">
       <Show when={props.heading !== false}>
@@ -287,9 +301,10 @@ export default function StrategyEditor(props) {
           </div>
         </div>
       </Show>
-      <label class="ps-field pricer-name-field">
+      <label class={['ps-field', 'pricer-name-field', { 'is-invalid': editor.touched() && Boolean(editor.problem()) }]}>
         <span>Name</span>
         <input
+          ref={(el) => { nameInputEl = el; }}
           value={editor.draft().name}
           maxLength={80}
           placeholder="Undercut 5% · CardTrader net"
@@ -654,8 +669,8 @@ export default function StrategyEditor(props) {
           <button
             type="button"
             class="btn ghost"
-            disabled={Boolean(editor.busy()) || (editor.touched() && Boolean(editor.problem()))}
-            onClick={() => editor.save({ pick: false })}
+            disabled={Boolean(editor.busy())}
+            onClick={() => handleSave({ pick: false })}
           >
             {editor.busy() === 'save' ? 'Saving…' : props.saveOnlyLabel}
           </button>
@@ -663,8 +678,8 @@ export default function StrategyEditor(props) {
         <button
           type="button"
           class="btn"
-          disabled={Boolean(editor.busy()) || (editor.touched() && Boolean(editor.problem()))}
-          onClick={() => editor.save({ pick: true })}
+          disabled={Boolean(editor.busy())}
+          onClick={() => handleSave({ pick: true })}
         >
           {editor.busy() === 'save' ? 'Saving…' : (props.submitLabel || 'Save')}
         </button>
