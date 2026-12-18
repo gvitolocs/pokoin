@@ -98,7 +98,7 @@ export function QueueTile(props) {
             replacing={props.replacing}
             preferredLanguage={props.preferredLanguage}
             remapTried={props.remapTried}
-            onPick={(cardId) => props.onPick(cardId)}
+            onPick={(cardId, printing) => props.onPick(cardId, printing)}
             onReplaceDone={() => props.onReplaceDone()}
             onOpenMarketSource={props.onOpenMarketSource}
           />
@@ -247,7 +247,7 @@ export function QueueGrid(props) {
             onTogglePick={props.closed() ? undefined : (opts) => props.onTogglePick(row().id, opts)}
             onFocus={(event) => props.onFocusRow(event, row().id)}
             onPatch={(changes) => props.onPatch(row().id, changes)}
-            onPick={(cardId) => props.onPick(row().id, cardId)}
+            onPick={(cardId, printing) => props.onPick(row().id, cardId, printing)}
             onRemove={() => props.onRemove(row().id)}
             onReplaceDone={() => props.onReplaceDone()}
             onPriceEdited={props.onPriceEdited}

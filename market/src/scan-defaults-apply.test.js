@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { applyToAllEdits, batchDefaultRowPatch, remapListingLanguage } from './scan-artwork-versions.js';
+import { applyToAllEdits, batchDefaultRowPatch, listingLanguageForPrint, remapListingLanguage } from './scan-artwork-versions.js';
 
 const row = (id, fields = {}) => ({ id, status: 'active', ...fields });
 
@@ -47,4 +47,15 @@ test('the row keeps its own language over the batch one', () => {
   assert.equal(remapListingLanguage('IT', 'EN'), 'IT');
   assert.equal(remapListingLanguage('', 'EN'), 'EN');
   assert.equal(remapListingLanguage('', ''), 'EN');
+});
+
+test('listingLanguageForPrint switches EN -> JP for japanese prints and restores western batch language on return', () => {
+  assert.equal(listingLanguageForPrint('japanese', 'EN', 'EN'), 'JP');
+  assert.equal(listingLanguageForPrint('japanese', 'IT', 'IT'), 'JP');
+  assert.equal(listingLanguageForPrint('korean', 'EN', 'EN'), 'KO');
+  assert.equal(listingLanguageForPrint('chinese', 'EN', 'EN'), 'ZH');
+  assert.equal(listingLanguageForPrint('western', 'JP', 'EN'), 'EN');
+  assert.equal(listingLanguageForPrint('western', 'JP', 'IT'), 'IT');
+  assert.equal(listingLanguageForPrint('western', 'JP', 'JP'), 'EN');
+  assert.equal(listingLanguageForPrint('western', 'FR', 'IT'), 'FR');
 });
