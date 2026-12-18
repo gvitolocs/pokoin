@@ -667,13 +667,15 @@ pub async fn cm_fetch(
     let mut to_probe: Vec<(ReqItem, i64)> = Vec::new();
 
     for (it, pid) in resolved {
-        let want_fin = if it.reverse { "Y" } else { "N" };
+        // Daily/weekly/monthly dumps and on-demand probes scrape every condition
+        // and finish for the product/language in one page load. If Postgres already
+        // has any fresh floor for this product and language (or wildcard `*`), a
+        // missing condition/finish/sellerType simply means zero offers exist on
+        // Cardmarket — treat as cached and never re-probe live.
         let has_fresh = existing.get(&pid).is_some_and(|floors| {
-            floors.iter().any(|f| {
-                (f.language == it.language || f.language == "*")
-                    && (f.condition == it.condition || f.condition == "*")
-                    && (f.finish == want_fin || f.finish == "*")
-            })
+            floors
+                .iter()
+                .any(|f| f.language == it.language || f.language == "*")
         });
         if has_fresh {
             cached_ids.push(it.card_id);
