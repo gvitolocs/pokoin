@@ -140,6 +140,8 @@ export default function PricerPopup(props) {
   const [result, setResult] = createSignal(null);
   const [busy, setBusy] = createSignal('');
   const [error, setError] = createSignal('');
+  const editingStrategy = () => props.initialView === 'strategy' && Boolean(props.initialItem?.id);
+  const editingGroup = () => props.initialView === 'group' && Boolean(props.initialItem?.id);
   const [creating, setCreating] = createSignal(props.initialView === 'group');
   const [creatingStrategy, setCreatingStrategy] = createSignal(false);
   const creatingGroupOnly = () => props.initialView === 'group' && creating() && !creatingStrategy();
@@ -153,7 +155,9 @@ export default function PricerPopup(props) {
     save: (draft) => (rows() ? props.onCreateStrategy(draft) : props.pricing.saveStrategy(draft)),
     onSaved: (saved, meta) => {
       setCreatingStrategy(false);
-      if (meta?.pick !== false && saved?.id) {
+      if (editingStrategy()) {
+        props.onClose();
+      } else if (meta?.pick !== false && saved?.id) {
         pick({ kind: 'strategy', id: saved.id });
       } else if (props.initialView === 'strategy') {
         props.onClose();
@@ -163,10 +167,10 @@ export default function PricerPopup(props) {
     },
   });
 
-  function openStrategyCreator() {
+  function openStrategyCreator(existing = null) {
     setError('');
     setCreating(false);
-    strategyEditor.open(null);
+    strategyEditor.open(existing);
     setCreatingStrategy(true);
     queueMicrotask(() => dialog?.querySelector('.pricer-name-field input')?.focus());
   }
@@ -199,7 +203,7 @@ export default function PricerPopup(props) {
 
   onSettled(() => {
     if (props.initialView === 'strategy') {
-      openStrategyCreator();
+      openStrategyCreator(props.initialItem || null);
     } else if (props.initialView === 'group') {
       queueMicrotask(() => (dialog?.querySelector('input') || dialog?.querySelector(FOCUSABLE))?.focus());
     } else {
@@ -305,7 +309,11 @@ export default function PricerPopup(props) {
     if (rows()) {
       const id = await props.onCreateGroup(input);
       setCreating(false);
-      if (id) props.onChoose({ kind: 'group', id });
+      if (editingGroup()) {
+        props.onClose();
+      } else if (id) {
+        props.onChoose({ kind: 'group', id });
+      }
       return;
     }
     const answer = await props.pricing.saveGroup({ group: input });
@@ -349,9 +357,9 @@ export default function PricerPopup(props) {
           <div class="pricer-modal-title">
             <h2 id={titleId}>
               {creatingStrategy()
-                ? 'New strategy'
+                ? (editingStrategy() ? 'Edit strategy' : 'New strategy')
                 : creatingGroupOnly()
-                  ? 'New group'
+                  ? (editingGroup() ? 'Edit group' : 'New group')
                   : `Price ${cardsLabel(props.count)}`}
             </h2>
             <p class="pricer-modal-lede">
@@ -377,8 +385,8 @@ export default function PricerPopup(props) {
                 editor={strategyEditor}
                 heading={false}
                 compact
-                submitLabel={rows() ? 'Create and use' : 'Create and preview'}
-                saveOnlyLabel="Save to list"
+                submitLabel={editingStrategy() ? 'Save changes' : (rows() ? 'Create and use' : 'Create and preview')}
+                saveOnlyLabel={editingStrategy() ? undefined : 'Save to list'}
                 onCancel={closeStrategyCreator}
               />
             </Match>
@@ -389,7 +397,7 @@ export default function PricerPopup(props) {
                   <div class="pricer-empty-create">
                     <p class="pricer-note">Create a pricing strategy first, then you can attach a group to it.</p>
                     <Show when={canCreateStrategy()}>
-                      <button type="button" class="btn" onClick={openStrategyCreator}>New strategy…</button>
+                      <button type="button" class="btn" onClick={() => openStrategyCreator(null)}>New strategy…</button>
                     </Show>
                   </div>
                 )}
@@ -398,9 +406,11 @@ export default function PricerPopup(props) {
                   class="pricer-popup-form"
                   idPrefix={`${titleId}-group`}
                   ctx={ctx()}
+                  initial={props.initialItem || null}
+                  daily
                   groups={props.groups}
                   strategies={props.strategies}
-                  submitLabel="Create and use"
+                  submitLabel={editingGroup() ? 'Save changes' : 'Create and use'}
                   onCreate={createGroup}
                   onCancel={() => props.onClose()}
                 />
@@ -448,7 +458,7 @@ export default function PricerPopup(props) {
                       type="button"
                       class="pricer-tile is-new"
                       disabled={Boolean(busy())}
-                      onClick={openStrategyCreator}
+                      onClick={() => openStrategyCreator(null)}
                     >
                       <span class="pricer-tile-head"><span class="pricer-tile-icon"><PlusIcon size={18} /></span></span>
                       <strong class="pricer-tile-name">New strategy…</strong>

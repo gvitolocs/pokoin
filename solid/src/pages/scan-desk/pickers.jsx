@@ -800,20 +800,41 @@ export function PricingPicker(props) {
                   {(o) => {
                     const selected = () => o.value === String(props.value || '');
                     const vis = () => optionVisual(o.value);
+                    const groupId = () => o.value.replace(/^group:/, '');
                     return (
-                      <button
-                        type="button"
-                        role="option"
-                        aria-selected={String(selected())}
-                        class={['scan-menu-opt', { on: selected() }]}
-                        onClick={() => pick(o.value)}
-                      >
-                        {renderGlyph(vis())}
-                        <span class="scan-menu-opt-label">{o.label}</span>
-                        <Show when={selected()}>
-                          <span class="scan-menu-check" aria-hidden="true">✓</span>
+                      <div class="scan-menu-opt-row">
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={String(selected())}
+                          class={['scan-menu-opt', { on: selected() }]}
+                          onClick={() => pick(o.value)}
+                        >
+                          {renderGlyph(vis())}
+                          <span class="scan-menu-opt-label">{o.label}</span>
+                          <Show when={selected()}>
+                            <span class="scan-menu-check" aria-hidden="true">✓</span>
+                          </Show>
+                        </button>
+                        <Show when={props.onEditGroup}>
+                          <button
+                            type="button"
+                            class="scan-menu-opt-edit"
+                            aria-label={`Edit ${o.label}`}
+                            title="Edit group"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              closeMenu();
+                              props.onEditGroup(groupId());
+                            }}
+                          >
+                            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                              <path d="M12 20h9" />
+                              <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" />
+                            </svg>
+                          </button>
                         </Show>
-                      </button>
+                      </div>
                     );
                   }}
                 </For>
@@ -842,20 +863,41 @@ export function PricingPicker(props) {
                   {(o) => {
                     const selected = () => o.value === String(props.value || '');
                     const vis = () => optionVisual(o.value);
+                    const strategyId = () => o.value.replace(/^strategy:/, '');
                     return (
-                      <button
-                        type="button"
-                        role="option"
-                        aria-selected={String(selected())}
-                        class={['scan-menu-opt', { on: selected() }]}
-                        onClick={() => pick(o.value)}
-                      >
-                        {renderGlyph(vis())}
-                        <span class="scan-menu-opt-label">{o.label}</span>
-                        <Show when={selected()}>
-                          <span class="scan-menu-check" aria-hidden="true">✓</span>
+                      <div class="scan-menu-opt-row">
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={String(selected())}
+                          class={['scan-menu-opt', { on: selected() }]}
+                          onClick={() => pick(o.value)}
+                        >
+                          {renderGlyph(vis())}
+                          <span class="scan-menu-opt-label">{o.label}</span>
+                          <Show when={selected()}>
+                            <span class="scan-menu-check" aria-hidden="true">✓</span>
+                          </Show>
+                        </button>
+                        <Show when={props.onEditStrategy}>
+                          <button
+                            type="button"
+                            class="scan-menu-opt-edit"
+                            aria-label={`Edit ${o.label}`}
+                            title="Edit strategy"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              closeMenu();
+                              props.onEditStrategy(strategyId());
+                            }}
+                          >
+                            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                              <path d="M12 20h9" />
+                              <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" />
+                            </svg>
+                          </button>
                         </Show>
-                      </button>
+                      </div>
                     );
                   }}
                 </For>

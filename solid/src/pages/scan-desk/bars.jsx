@@ -568,6 +568,8 @@ export function DefaultsBar(props) {
               testId="scan-pricing"
               onAddGroup={props.onCreatePricing ? () => props.onCreatePricing('group') : undefined}
               onAddStrategy={props.onCreatePricing ? () => props.onCreatePricing('strategy') : undefined}
+              onEditGroup={props.onEditPricing ? (id) => props.onEditPricing('group', id) : undefined}
+              onEditStrategy={props.onEditPricing ? (id) => props.onEditPricing('strategy', id) : undefined}
               onChange={(next) => {
                 if (next !== pricingChoiceValue(d())) props.onChange(pricingChoicePatch(next));
               }}
