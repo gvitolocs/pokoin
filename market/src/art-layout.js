@@ -315,7 +315,21 @@ export function isAmazingRare(card) {
 /** Pokémon Shiny Rare / Shiny Holo Rare: illustration box, HP, attacks.
  * Hidden Fates Diancie SV36 is this — not full-art bleed. Lady SV86 stays
  * bleed (no Pokédex). Shiny Ultra Rare full-arts do not match. */
-export function isPokemonShinyRareWindow(card) {
+export /** Prism Star (◇) and non-Energy ACE SPEC cards always use a framed window,
+ * never full-tile bleed (dark holographic / pink ACE frames can trip pixel bleed). */
+const PRISM_STAR_RE = /[◇♢]|\bprism\s*star\b/i;
+
+function isPrismStarWindow(card) {
+  const hay = `${card?.name || card?.english_name || ''} ${catalogHay(card)}`;
+  return PRISM_STAR_RE.test(hay);
+}
+
+function isAceSpecWindow(card) {
+  if (isItemAlbumCard(card)) return false;
+  return ACE_SPEC_RE.test(catalogHay(card));
+}
+
+function isPokemonShinyRareWindow(card) {
   const name = String(card?.name || card?.english_name || '');
   if (GX_NAME_RE.test(name) || isPokemonVBleedName(card)) {
     return false;
@@ -409,7 +423,7 @@ export function catalogArtLayout(card) {
   if (isPokemonVBleedName(card)) {
     return 'bleed';
   }
-  if (isPokemonShinyRareWindow(card)) {
+  if (isPokemonShinyRareWindow(card) || isPrismStarWindow(card) || isAceSpecWindow(card)) {
     return 'window';
   }
   if (isExSecretBleed(card)) {
@@ -483,7 +497,7 @@ export function resolveArtLayout(card) {
   if (isPokemonVBleedName(card)) {
     return 'bleed';
   }
-  if (isPokemonShinyRareWindow(card)) {
+  if (isPokemonShinyRareWindow(card) || isPrismStarWindow(card) || isAceSpecWindow(card)) {
     return 'window';
   }
   if (isStampExWindow(card)) {
