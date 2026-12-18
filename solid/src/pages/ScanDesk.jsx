@@ -257,7 +257,7 @@ function ScanDeskDesk(props) {
   /** PowerTools single-card draft: printing picked, Qty focused, hotkeys edit, Enter creates. */
   const [draft, setDraft] = createSignal(null);
   const [boxStockRows, setBoxStockRows] = createSignal([]);
-  const [recentBoxNames, setRecentBoxNames] = createSignal([]);
+  const [recentBoxNames, setRecentBoxNames] = createSignal(props.preview ? ['etb-collection', 'megaevoluzionietb', 'box1'] : []);
   /** Batch-defaults switches the batch row has no field for: see defaults-state.js. */
   const [stackOff, setStackOff] = createSignal(false);
   const [locationTouched, setLocationTouched] = createSignal(false);
@@ -869,10 +869,9 @@ function ScanDeskDesk(props) {
   // box list is fetched once per batch, for the menu as well as the suggestion.
   let boxesAsked = '';
   watch(
-    () => [batch()?.id, defaults().location, closed(), stockUid()],
-    ([batchId, location, isClosed, sellerUid]) => {
+    () => [batch()?.id, closed(), stockUid()],
+    ([batchId, isClosed, sellerUid]) => {
       if (props.preview || isClosed || !batchId || !sellerUid) return undefined;
-      if (String(location || '').trim()) return undefined;
       if (boxesAsked === batchId) return undefined;
       boxesAsked = batchId;
       let cancelled = false;
@@ -888,6 +887,22 @@ function ScanDeskDesk(props) {
       return () => { cancelled = true; };
     },
   );
+  const knownBoxes = createMemo(() => {
+    const seen = new Set();
+    const out = [];
+    const add = (raw) => {
+      const box = listingBox(String(raw || '').trim());
+      if (!box) return;
+      const key = box.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push(box);
+    };
+    for (const name of recentBoxNames()) add(name);
+    for (const row of storageList()) add(row?.location);
+    add(defaults().location);
+    return out;
+  });
   const boxSuggestion = createMemo(() => locationSuggestion({
     boxes: recentBoxNames(),
     location: defaults().location,
@@ -3107,7 +3122,7 @@ function ScanDeskDesk(props) {
               pricing={pricingData()}
               currencyCtx={pricingCtx()}
               pricingHref={props.preview ? '/mypokoin/pricer?mypokoinPreview' : '/mypokoin/pricer'}
-              boxes={recentBoxNames()}
+              boxes={knownBoxes()}
               suggestion={boxSuggestion()}
               stackOff={stackOff()}
               onTouched={markLocationTouched}
@@ -3315,7 +3330,7 @@ function ScanDeskDesk(props) {
             showPricing={submitIntent() === 'list' && canUseCustomPricing()}
             pricing={pricingData()}
             currencyCtx={pricingCtx()}
-            boxes={recentBoxNames()}
+            boxes={knownBoxes()}
             defaults={defaults()}
             resolveBoxCursor={resolveBulkBoxCursor}
             onApply={applyBulkEdits}
@@ -3362,6 +3377,7 @@ function ScanDeskDesk(props) {
         when={view() === 'table'}
         fallback={(
           <QueueGrid
+            boxes={knownBoxes}
             rows={list}
             numbers={rowNumbers}
             slots={rowSlots}
@@ -3631,6 +3647,7 @@ function ScanDeskDesk(props) {
           <For each={list()} keyed={(row) => row.id}>
             {(row) => (
               <QueueRow
+                boxes={knownBoxes()}
                 row={row()}
                 index={rowNumbers().get(row().id)}
                 focused={row().id === focusId()}
