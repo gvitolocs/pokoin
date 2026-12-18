@@ -3091,27 +3091,60 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 
 
 /* Interactive slot/position badge button + Portal popover (Table & Grid) */
+.loc-slot-parts {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+  font-variant-numeric: tabular-nums;
+}
+.loc-slot-stack {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.25rem;
+  padding: 0.02rem 0.28rem;
+  border-radius: 3px;
+  border: 1px solid rgb(56 189 248 / 0.5);
+  background: rgb(56 189 248 / 0.16);
+  color: #7dd3fc;
+  font-weight: 800;
+  line-height: 1.2;
+  flex: none;
+}
+.loc-slot-pos {
+  color: var(--yellow, #ffd33d);
+  font-weight: 800;
+  line-height: 1.2;
+  padding-right: 0.08rem;
+  flex: none;
+}
+.loc-slot-sep {
+  color: var(--muted, #a9a4b8);
+  font-weight: 700;
+}
 .c-loc .loc-slot-btn {
   appearance: none;
-  border: 1px solid rgb(255 211 61 / 0.28);
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid rgb(255 255 255 / 0.14);
   border-radius: 5px;
-  padding: 0.08rem 0.34rem;
-  background: rgb(255 211 61 / 0.14);
+  padding: 0.08rem 0.26rem 0.08rem 0.12rem;
+  background: rgb(255 255 255 / 0.04);
   color: var(--yellow, #ffd33d);
   font: inherit;
-  font-size: 0.7rem;
+  font-size: 0.72rem;
   font-weight: 800;
+  font-variant-numeric: tabular-nums;
   line-height: 1.25;
   cursor: pointer;
   flex: none;
-  transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease, box-shadow 110ms ease;
+  transition: background-color 110ms ease, border-color 110ms ease, box-shadow 110ms ease;
 }
 .c-loc .loc-slot-btn:hover:not(:disabled),
 .c-loc .loc-slot-btn.is-open {
-  background: rgb(255 211 61 / 0.26);
-  border-color: var(--yellow, #ffd33d);
-  color: #fff6cf;
-  box-shadow: 0 0 0 2px rgb(255 211 61 / 0.18);
+  background: rgb(255 255 255 / 0.09);
+  border-color: rgb(255 211 61 / 0.65);
+  box-shadow: 0 0 0 2px rgb(255 211 61 / 0.16);
 }
 .c-loc .loc-slot-btn:focus-visible {
   outline: none;
@@ -3120,18 +3153,31 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 }
 .scan-slot-pop {
   display: grid;
-  gap: 0.55rem;
-  padding: 0.7rem;
+  gap: 0.6rem;
+  padding: 0.75rem;
+  overflow-x: hidden;
   color: var(--text, #f4f1ea);
+}
+.scan-slot-pop .scan-bulk-stack-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
 }
 .scan-slot-pop .scan-bulk-stack-head > span {
   white-space: nowrap;
+}
+.scan-slot-pop .scan-bulk-stack-chips {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 0.22rem;
 }
 .scan-slot-pop-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
+  min-width: 0;
 }
 .scan-slot-pop-head strong {
   font-size: 0.72rem;
@@ -3139,15 +3185,51 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--muted, #a9a4b8);
+  flex: none;
 }
 .scan-slot-pop-preview {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.26rem;
+  min-width: 0;
   font-size: 0.76rem;
   font-weight: 800;
-  color: var(--yellow, #ffd33d);
-  max-width: 11rem;
+}
+.scan-slot-pop-box {
+  color: var(--text, #f4f1ea);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
+}
+.scan-bulk-stack-nums label.is-stack > span {
+  color: #7dd3fc;
+}
+.scan-bulk-stack-nums label.is-stack input {
+  border-radius: 4px;
+  border-color: rgb(56 189 248 / 0.5);
+  background: rgb(56 189 248 / 0.09);
+  color: #bae6fd;
+  font-weight: 700;
+}
+.scan-bulk-stack-nums label.is-stack input:focus {
+  outline: none;
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 2px rgb(56 189 248 / 0.22);
+}
+.scan-bulk-stack-nums label.is-pos > span {
+  color: var(--yellow, #ffd33d);
+}
+.scan-bulk-stack-nums label.is-pos input {
+  border-color: rgb(255 211 61 / 0.48);
+  background: rgb(255 211 61 / 0.08);
+  color: #fff2be;
+  font-weight: 700;
+}
+.scan-bulk-stack-nums label.is-pos input:focus {
+  outline: none;
+  border-color: var(--yellow, #ffd33d);
+  box-shadow: 0 0 0 2px rgb(255 211 61 / 0.22);
 }
 .scan-slot-pop-actions {
   display: flex;
