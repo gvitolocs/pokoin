@@ -103,6 +103,50 @@ pub async fn disconnect(State(state): State<DomainState>, headers: HeaderMap) ->
     Ok(json_response(200, json!({ "ok": true, "status": status })))
 }
 
+/// The canonical Pokoin Silver check (matches `market/src/auth-profile.js`
+/// and `pokoin_commerce::handlers::extension::profile_is_silver`): admin, or
+/// an unexpired `silverUntil`.
+pub fn profile_is_silver(profile: &Value, now_ms: i64) -> bool {
+    let role = profile
+        .get("role")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    let roles_admin = profile
+        .get("roles")
+        .and_then(Value::as_array)
+        .map(|roles| {
+            roles
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|row| row.eq_ignore_ascii_case("admin"))
+        })
+        .unwrap_or(false);
+    let admin = profile.get("admin") == Some(&Value::Bool(true))
+        || profile.get("isAdmin") == Some(&Value::Bool(true))
+        || role == "admin"
+        || roles_admin;
+    let until_ms = profile.get("silverUntil").and_then(|v| {
+        v.as_i64()
+            .or_else(|| v.as_f64().filter(|n| n.is_finite()).map(|n| n as i64))
+            .or_else(|| v.as_str().and_then(time_util::ms_from_iso))
+    });
+    admin || until_ms.map(|ms| ms > now_ms).unwrap_or(false)
+}
+
+#[allow(clippy::result_large_err)]
+async fn require_silver(state: &DomainState, uid: &str) -> ApiResult<()> {
+    let doc = state.firestore.get_doc("users", uid).await?.data;
+    if !profile_is_silver(&doc, time_util::now_ms()) {
+        return Err(
+            ApiError::new(403, "Custom pricing is a Pokoin Silver feature.")
+                .with_code("silver_required"),
+        );
+    }
+    Ok(())
+}
+
 /// The seller's strategies as stored, upgraded to named strategies without
 /// scope (`pricing::upgrade_stored_strategy`), and the raw user document.
 async fn read_strategies(state: &DomainState, uid: &str) -> ApiResult<(Value, Vec<Value>)> {
@@ -190,6 +234,7 @@ async fn read_profile(state: &DomainState, uid: &str) -> ApiResult<Value> {
             .unwrap_or(Value::Null)
     };
     Ok(json!({
+        "silver": profile_is_silver(&data, time_util::now_ms()),
         "strategies": strategies,
         "groups": groups,
         "pricerSettings": settings,
@@ -218,6 +263,7 @@ pub async fn strategies_post(
     }
     let mut saved_id = Value::Null;
     if let Some(strategy) = payload.get("strategy") {
+        require_silver(&state, &identity.uid).await?;
         let (saved, _) = pricing_strategies::save(state.firestore.as_ref(), &identity.uid, strategy, Value::Object(extra)).await?;
         saved_id = saved["id"].clone();
     } else if extra.is_empty() {
@@ -239,6 +285,7 @@ pub async fn strategies_delete(
     uri: Uri,
 ) -> ApiResult<Response> {
     let identity = require_token(&state, &headers).await?;
+    require_silver(&state, &identity.uid).await?;
     let id = clean_text(Some(&query_first(&uri, "id").unwrap_or_default()), 40);
     if id.is_empty() {
         return Err(ApiError::bad_request("Strategy id is required."));
@@ -264,6 +311,7 @@ pub async fn groups_get(State(state): State<DomainState>, headers: HeaderMap) ->
 /// their group.
 pub async fn groups_post(State(state): State<DomainState>, headers: HeaderMap, body: Bytes) -> ApiResult<Response> {
     let identity = require_token(&state, &headers).await?;
+    require_silver(&state, &identity.uid).await?;
     let uid = identity.uid.as_str();
     let payload = body_json(&body).await?;
     let db = state.db.writer()?;
@@ -309,6 +357,7 @@ pub async fn groups_post(State(state): State<DomainState>, headers: HeaderMap, b
 /// and keep their prices.
 pub async fn groups_delete(State(state): State<DomainState>, headers: HeaderMap, uri: Uri) -> ApiResult<Response> {
     let identity = require_token(&state, &headers).await?;
+    require_silver(&state, &identity.uid).await?;
     let id = clean_text(Some(&query_first(&uri, "id").unwrap_or_default()), 40);
     if id.is_empty() {
         return Err(ApiError::bad_request("Group id is required."));
@@ -378,3 +427,324 @@ pub async fn price_check(
     Ok(response)
 }
 
+
+/// `POST /api/marketplace-cm-fetch` — Silver-only on-demand Cardmarket offer
+/// fetch for cards missing from both the daily top-card dump and the weekly
+/// catalog dump. Checks Postgres first so already-dumped cards never hit
+/// live Cardmarket; forwards only truly missing items (up to 5 per call) to
+/// the nespc probe relay when configured.
+#[allow(clippy::result_large_err)]
+pub async fn cm_fetch(
+    State(state): State<DomainState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult<Response> {
+    let identity = require_token(&state, &headers).await?;
+    require_silver(&state, &identity.uid).await?;
+    let payload = body_json(&body).await?;
+    let raw_items = payload
+        .get("items")
+        .and_then(Value::as_array)
+        .ok_or_else(|| ApiError::bad_request("items array is required."))?;
+    if raw_items.is_empty() {
+        return Ok(json_response(
+            200,
+            json!({
+                "ok": true,
+                "configured": state.config.cm_probe_url.is_some(),
+                "cached": [],
+                "fetched": [],
+                "missing": [],
+                "challenge": false,
+            }),
+        ));
+    }
+
+    let default_game =
+        clean_text(payload.get("game").and_then(Value::as_str), 32).to_ascii_lowercase();
+    let default_game = if default_game.is_empty() {
+        "pokemon".to_string()
+    } else {
+        default_game
+    };
+
+    #[derive(Clone)]
+    struct ReqItem {
+        card_id: String,
+        game: String,
+        condition: String,
+        language: String,
+        reverse: bool,
+        first_edition: bool,
+    }
+
+    let mut req_items = Vec::new();
+    for entry in raw_items.iter().take(5) {
+        let card_id = clean_text(entry.get("cardId").and_then(Value::as_str), 40);
+        if card_id.is_empty() {
+            continue;
+        }
+        let game = clean_text(entry.get("game").and_then(Value::as_str), 32).to_ascii_lowercase();
+        let game = if game.is_empty() {
+            default_game.clone()
+        } else {
+            game
+        };
+        let condition =
+            clean_text(entry.get("condition").and_then(Value::as_str), 16).to_ascii_uppercase();
+        let condition = match condition.as_str() {
+            "NM" | "MT" | "MINT" => "NM",
+            "SP" | "EX" | "LP" => "SP",
+            "MP" | "GD" => "MP",
+            "PL" => "PL",
+            "PO" | "POOR" => "Poor",
+            _ => "NM",
+        }
+        .to_string();
+        let language =
+            clean_text(entry.get("language").and_then(Value::as_str), 8).to_ascii_uppercase();
+        let language = if language.is_empty() {
+            "EN".to_string()
+        } else {
+            language
+        };
+        req_items.push(ReqItem {
+            card_id,
+            game,
+            condition,
+            language,
+            reverse: entry.get("reverse") == Some(&Value::Bool(true))
+                || entry.get("foil") == Some(&Value::Bool(true)),
+            first_edition: entry.get("firstEdition") == Some(&Value::Bool(true)),
+        });
+    }
+
+    let catalogs = crate::powertools_games::catalogs();
+    let mut by_game: std::collections::HashMap<String, Vec<ReqItem>> =
+        std::collections::HashMap::new();
+    for it in req_items {
+        by_game.entry(it.game.clone()).or_default().push(it);
+    }
+
+    let mut resolved: Vec<(ReqItem, i64)> = Vec::new();
+    let mut missing_ids: Vec<String> = Vec::new();
+
+    for (game, items) in by_game {
+        let Some((_, table)) = catalogs.iter().find(|(g, _)| g == &game) else {
+            for it in items {
+                missing_ids.push(it.card_id);
+            }
+            continue;
+        };
+        let mut ct_map: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+        if game == "pokemon" {
+            let num_ids: Vec<i64> = items
+                .iter()
+                .filter_map(|it| it.card_id.parse::<i64>().ok())
+                .collect();
+            if !num_ids.is_empty() {
+                if let Ok(rows) = state
+                    .db
+                    .query(
+                        "pokemon",
+                        "select card_id::text as card_id, ct_id::bigint as ct_id from public.marketplace_cards where card_id = any($1::bigint[]) and ct_id is not null",
+                        &[json!(num_ids)],
+                    )
+                    .await
+                {
+                    for row in rows {
+                        if let (Some(cid), Some(ct)) = (
+                            row.get("card_id").and_then(Value::as_str),
+                            row.get("ct_id").and_then(Value::as_i64),
+                        ) {
+                            ct_map.insert(cid.to_string(), ct);
+                        }
+                    }
+                }
+            }
+        }
+        let mut ct_ids = Vec::new();
+        for it in &items {
+            let ct = ct_map.get(&it.card_id).copied().or_else(|| {
+                it.card_id
+                    .parse::<i64>()
+                    .ok()
+                    .map(|n| if n % 2 == 0 { n / 2 } else { n })
+            });
+            if let Some(ct_id) = ct {
+                ct_map.insert(it.card_id.clone(), ct_id);
+                ct_ids.push(ct_id);
+            }
+        }
+        ct_ids.sort_unstable();
+        ct_ids.dedup();
+
+        let cm_products = price_sources::fetch_cm_products(&state.db, &game, table, &ct_ids)
+            .await
+            .unwrap_or_default();
+
+        for it in items {
+            let cm_id = ct_map
+                .get(&it.card_id)
+                .and_then(|ct_id| cm_products.get(ct_id))
+                .and_then(|ids| ids.first().copied());
+            if let Some(pid) = cm_id {
+                resolved.push((it, pid));
+            } else {
+                missing_ids.push(it.card_id);
+            }
+        }
+    }
+
+    let mut all_pids: Vec<i64> = resolved.iter().map(|(_, pid)| *pid).collect();
+    all_pids.sort_unstable();
+    all_pids.dedup();
+    let existing = price_sources::fetch_cm_floors(&state.db, "pokemon", &all_pids)
+        .await
+        .unwrap_or_default();
+
+    let mut cached_ids: Vec<String> = Vec::new();
+    let mut to_probe: Vec<(ReqItem, i64)> = Vec::new();
+
+    for (it, pid) in resolved {
+        let want_fin = if it.reverse { "Y" } else { "N" };
+        let has_fresh = existing.get(&pid).is_some_and(|floors| {
+            floors.iter().any(|f| {
+                (f.language == it.language || f.language == "*")
+                    && (f.condition == it.condition || f.condition == "*")
+                    && (f.finish == want_fin || f.finish == "*")
+            })
+        });
+        if has_fresh {
+            cached_ids.push(it.card_id);
+        } else {
+            to_probe.push((it, pid));
+        }
+    }
+
+    let configured = state.config.cm_probe_url.is_some() && state.config.cm_probe_token.is_some();
+    if to_probe.is_empty() || !configured {
+        for (it, _) in to_probe {
+            missing_ids.push(it.card_id);
+        }
+        return Ok(json_response(
+            200,
+            json!({
+                "ok": true,
+                "configured": configured,
+                "cached": cached_ids,
+                "fetched": [],
+                "missing": missing_ids,
+                "challenge": false,
+            }),
+        ));
+    }
+
+    let probe_url = format!(
+        "{}/probe/cm-offers",
+        state.config.cm_probe_url.as_deref().unwrap_or("")
+    );
+    let probe_token = state.config.cm_probe_token.as_deref().unwrap_or("");
+    let probe_items: Vec<Value> = to_probe
+        .iter()
+        .map(|(it, pid)| {
+            json!({
+                "cardId": it.card_id,
+                "idProduct": pid,
+                "language": it.language,
+                "condition": it.condition,
+                "reverse": if it.reverse { "Y" } else { "N" },
+                "firstEdition": if it.first_edition { "Y" } else { "*" },
+            })
+        })
+        .collect();
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(40))
+        .build()
+        .map_err(|e| ApiError::upstream(format!("probe client error: {e}")))?;
+
+    let mut fetched_ids: Vec<String> = Vec::new();
+    let mut challenge = false;
+    match client
+        .post(&probe_url)
+        .header("Authorization", format!("Bearer {probe_token}"))
+        .json(&json!({ "items": probe_items }))
+        .send()
+        .await
+    {
+        Ok(resp) if resp.status().is_success() => {
+            if let Ok(val) = resp.json::<Value>().await {
+                challenge = val.get("challenge") == Some(&Value::Bool(true));
+                if let Some(arr) = val.get("fetched").and_then(Value::as_array) {
+                    for v in arr {
+                        if let Some(cid) = v.as_str() {
+                            fetched_ids.push(cid.to_string());
+                        }
+                    }
+                }
+                if let Some(arr) = val.get("missing").and_then(Value::as_array) {
+                    for v in arr {
+                        if let Some(cid) = v.as_str() {
+                            missing_ids.push(cid.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        Ok(resp) => {
+            tracing::warn!(status = %resp.status(), "cm probe relay returned non-2xx");
+            for (it, _) in to_probe {
+                missing_ids.push(it.card_id);
+            }
+        }
+        Err(err) => {
+            tracing::warn!(error = %err, "cm probe relay request failed");
+            for (it, _) in to_probe {
+                missing_ids.push(it.card_id);
+            }
+        }
+    }
+
+    Ok(json_response(
+        200,
+        json!({
+            "ok": true,
+            "configured": configured,
+            "cached": cached_ids,
+            "fetched": fetched_ids,
+            "missing": missing_ids,
+            "challenge": challenge,
+        }),
+    ))
+}
+
+#[cfg(test)]
+mod silver_tests {
+    use super::*;
+
+    #[test]
+    fn profile_is_silver_matches_site_rule() {
+        let now = 1_700_000_000_000i64;
+        assert!(!profile_is_silver(&json!({}), now));
+        assert!(!profile_is_silver(&json!({ "role": "silver" }), now));
+        assert!(profile_is_silver(&json!({ "role": "admin" }), now));
+        assert!(profile_is_silver(&json!({ "admin": true }), now));
+        assert!(profile_is_silver(
+            &json!({ "silverUntil": now + 60_000 }),
+            now
+        ));
+        assert!(!profile_is_silver(
+            &json!({ "silverUntil": now - 60_000 }),
+            now
+        ));
+        assert!(profile_is_silver(
+            &json!({ "silverUntil": "2099-01-01T00:00:00Z" }),
+            now
+        ));
+        assert!(!profile_is_silver(
+            &json!({ "silverUntil": "2000-01-01T00:00:00Z" }),
+            now
+        ));
+    }
+}

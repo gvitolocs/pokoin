@@ -3,6 +3,7 @@ import { EUR_CONTEXT, localizeStrategyName, normalizeStrategy, strategyColorHex,
 import { Alert } from '../Desk.jsx';
 import NewGroupForm from './NewGroupForm.jsx';
 import StrategyEditor, { createStrategyEditor } from './StrategyEditor.jsx';
+import { PricerProgressBar } from './PricerProgressBar.jsx';
 import {
   ActionIcon,
   StrategyIcon,
@@ -432,7 +433,22 @@ export default function PricerPopup(props) {
 
             <Match when={step()}>
               <div class="pricer-popup-preview">
-                <Show when={plan()} fallback={<p class="pricer-muted">{busy() === 'plan' ? 'Checking prices…' : ''}</p>}>
+                <Show
+                  when={plan()}
+                  fallback={(
+                    <Show when={busy() === 'plan'}>
+                      <PricerProgressBar
+                        compact
+                        progress={{
+                          label: 'Checking weekly & daily dumps…',
+                          detail: 'Reading CardTrader & Cardmarket offers for the selected strategy.',
+                          indeterminate: true,
+                          startedAt: Date.now(),
+                        }}
+                      />
+                    </Show>
+                  )}
+                >
                   {(answer) => (
                     <>
                       <p class="pricer-popup-counts">

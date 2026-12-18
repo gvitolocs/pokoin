@@ -537,7 +537,10 @@ export function DefaultsBar(props) {
           <input type="checkbox" checked={Boolean(d().mergeRepeats)} onChange={(e) => props.onChange({ mergeRepeats: e.currentTarget.checked })} />
           <span>Merge repeats</span>
         </label>
-        <Show when={props.showPricing}>
+        <Show when={props.showPricing && props.silver === false}>
+          <SilverPricingGate compact />
+        </Show>
+        <Show when={props.showPricing && props.silver !== false}>
           <label class="sd-field sd-pricing">
             <span>Pricing</span>
             <select

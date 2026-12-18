@@ -29,6 +29,10 @@ pub struct DomainConfig {
     pub game_ingest_secret: Option<String>,
     /// `CARDTRADER_WEBHOOK_BASE_URL` (defaults to `https://api.pokoin.com`).
     pub webhook_base_url: String,
+    /// `POKOIN_CM_PROBE_URL` (e.g. `https://relay.pokoin.com` on nespc).
+    pub cm_probe_url: Option<String>,
+    /// `POKOIN_CM_PROBE_TOKEN` bearer secret for `cm_probe_url`.
+    pub cm_probe_token: Option<String>,
 }
 
 impl Default for DomainConfig {
@@ -59,6 +63,14 @@ impl DomainConfig {
                 .ok()
                 .filter(|value| !value.trim().is_empty()),
             webhook_base_url: webhook_base_url.trim().trim_end_matches('/').to_string(),
+            cm_probe_url: std::env::var("POKOIN_CM_PROBE_URL")
+                .ok()
+                .map(|v| v.trim().trim_end_matches('/').to_string())
+                .filter(|v| !v.is_empty()),
+            cm_probe_token: std::env::var("POKOIN_CM_PROBE_TOKEN")
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty()),
         }
     }
 
@@ -216,6 +228,8 @@ impl DomainState {
                 daily_refresh_secrets: vec!["test-cron".to_string()],
                 game_ingest_secret: Some("test-game".to_string()),
                 webhook_base_url: "https://api.pokoin.com".to_string(),
+                cm_probe_url: None,
+                cm_probe_token: None,
             }),
             api: None,
         }
