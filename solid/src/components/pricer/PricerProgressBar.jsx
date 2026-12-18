@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup, Show } from 'solid-js';
+import { createEffect, createSignal, Show } from 'solid-js';
 import { SILVER_PRICE_PKN } from '@market/silver.js';
 
 function formatElapsed(ms) {
@@ -14,13 +14,15 @@ function formatElapsed(ms) {
  */
 export function PricerProgressBar(props) {
   const [now, setNow] = createSignal(Date.now());
-  createEffect(() => {
-    if (!props.progress) return undefined;
-    setNow(Date.now());
-    const id = setInterval(() => setNow(Date.now()), 500);
-    onCleanup(() => clearInterval(id));
-    return undefined;
-  });
+  createEffect(
+    () => Boolean(props.progress),
+    (active) => {
+      if (!active) return undefined;
+      setNow(Date.now());
+      const id = setInterval(() => setNow(Date.now()), 500);
+      return () => clearInterval(id);
+    },
+  );
 
   const p = () => props.progress || {};
   const total = () => Number(p().total) || 0;
