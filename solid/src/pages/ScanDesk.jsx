@@ -63,7 +63,8 @@ import { facetSignature } from '@market/scan-pricing.js';
 import { connectScanStream } from '@market/scan-stream.js';
 import { trackJourney } from '@market/ux-journey.js';
 import { gameIdFromHost } from '@market/game.js';
-import { currencyContext, normalizeStrategy, strategyZeroOnly } from '@market/pricer.js';
+import { currencyContext, normalizeStrategy,
+  strategyComp, strategyZeroOnly } from '@market/pricer.js';
 import { readGridZoom, writeGridZoom } from '@market/grid-zoom.js';
 import { clearScanPokoContext, setScanPokoContext } from '@market/scan-poko-context.js';
 import {
@@ -2361,7 +2362,7 @@ function ScanDeskDesk(props) {
             const itemReq = priceCheckItem(one.row);
             const comp = prices[priceCheckKey(itemReq)] || prices[String(one.row.cardId)] || null;
             const missingCmOffers = norm.source === 'cardmarketoffers'
-              && !(comp && comp.sources && comp.sources.cardmarketoffers);
+              && strategyComp(comp, one.strategy) == null;
             if (missingCmOffers && !props.preview) {
               missingCmLive.push({ one, rowGame, zeroOnly, itemReq });
               continue;
@@ -2396,7 +2397,7 @@ function ScanDeskDesk(props) {
           for (const [g, entries] of byGame.entries()) {
             try {
               const liveRes = await fetchCardmarketLivePrices(
-                entries.map((e) => ({ ...e.itemReq, game: g })),
+                entries.map((e) => ({ ...e.itemReq, game: g, basis: normalizeStrategy(e.one.strategy).basis })),
                 await token(),
                 { game: g },
               );
