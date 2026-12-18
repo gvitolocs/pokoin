@@ -4796,7 +4796,25 @@ html.is-pointer-dragging body {
   align-items: end;
 }
 
-.pricer-new-group .pricer-field-error {
+.pricer-new-group .pricer-name-field.is-invalid > span {
+  color: #f87171;
+}
+
+.pricer-name-field input[aria-invalid="true"],
+.pricer-name-field.is-invalid input {
+  border-color: #ef4444 !important;
+  background: rgba(239, 68, 68, 0.08);
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.25);
+}
+
+.pricer-name-field input[aria-invalid="true"]:focus,
+.pricer-name-field.is-invalid input:focus {
+  outline: none;
+  border-color: #ef4444 !important;
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.38);
+}
+
+.pricer-field-error {
   grid-column: 1 / -1;
 }
 
