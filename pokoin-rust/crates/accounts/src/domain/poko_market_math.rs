@@ -902,7 +902,7 @@ pub fn sold_estimate_from_stats(stats: Option<&SoldStats>, basis: &str) -> Optio
         "saleDays": stats.sale_days,
         "lastSaleDay": stats.last_sale_day,
         "basis": basis,
-        "methodology": "unit-weighted median of CardTrader inferred sales (cardtrader_sold_daily), same variant only",
+        "methodology": "unit-weighted median of Pokoin inferred market sales, same variant only",
         "confidence": confidence_for_sample(stats.sold_qty as f64),
     }))
 }
@@ -1157,7 +1157,7 @@ pub fn build_sold_summary(row: Option<&Json>) -> Option<Json> {
         "p75": round2_or_none(field_number(row, "p75_daily").unwrap_or(f64::NAN)).map(js_num),
         "sampleSize": js_num(sold_qty),
         "lastSaleDay": last_sale_day,
-        "methodology": "median of daily sold medians (cardtrader_sold_daily, sanitized inferred sales)",
+        "methodology": "median of daily sold medians (Pokoin sanitized inferred market sales)",
         "confidence": confidence_for_sample(sold_qty),
     }))
 }
@@ -1195,7 +1195,7 @@ pub fn summarize_live_asks(groups: &[Json]) -> Option<Json> {
         "copies": copies,
         "currency": "PKN",
         "pknEurRate": PKN_EUR_RATE,
-        "basis": "live CardTrader listings, same variant (and condition/language when given)",
+        "basis": "live market listings, same variant (and condition/language when given)",
         "note": "asking price, not a confirmed sale",
     }))
 }
