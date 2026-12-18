@@ -41,7 +41,7 @@ pub const CARDMARKET_BASES: [&str; 5] = ["trend", "low", "avg1", "avg7", "avg30"
 /// The two kinds of seller Cardmarket separates, as our own walk of its
 /// listing pages recorded them: a professional (or powerseller) and a private
 /// one. The guide cannot tell them apart.
-pub const CARDMARKET_OFFER_BASES: [&str; 2] = ["pro", "private"];
+pub const CARDMARKET_OFFER_BASES: [&str; 3] = ["pro", "private", "all"];
 /// TCGplayer's prices (USD, converted at the day's ECB rate): market price,
 /// the lowest listing and the mid price.
 pub const TCGPLAYER_BASES: [&str; 3] = ["market", "low", "mid"];
@@ -511,6 +511,19 @@ pub fn strategy_comp(comp: &Value, strategy: &Value) -> Option<f64> {
     // `None`: an answer from before the `sources` block.
     let from_sources = || {
         let sources = comp.get("sources").filter(|sources| sources.is_object())?;
+        if source == "cardmarketoffers" && basis == "all" {
+            let cm = sources.get(source)?;
+            let pick = |tier: &str| {
+                cm.get(tier)
+                    .and_then(|by_key| by_key.get(&key))
+                    .and_then(|entry| choose(entry.get("pkn"), entry.get("grossPkn")))
+            };
+            let best = match (pick("pro"), pick("private")) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            return Some(best);
+        }
         Some(
             sources
                 .get(source)
@@ -784,6 +797,7 @@ pub fn source_words(source: &str, basis: &str) -> (&'static str, &'static str) {
         ("cardmarket", "avg7") => ("Cardmarket", "7-day average"),
         ("cardmarket", "avg30") => ("Cardmarket", "30-day average"),
         ("cardmarket", _) => ("Cardmarket", "trend"),
+        ("cardmarketoffers", "all") => ("Cardmarket sellers", "cheapest offer (all sellers)"),
         ("cardmarketoffers", "private") => ("Cardmarket sellers", "cheapest private offer"),
         ("cardmarketoffers", _) => ("Cardmarket sellers", "cheapest professional offer"),
         ("tcgplayer", "low") => ("TCGplayer", "lowest listing (USD → EUR)"),
@@ -961,6 +975,26 @@ mod tests {
         assert_eq!(s(json!({"source": "cardmarket", "basis": "avg30"})), None);
         assert_eq!(s(json!({"source": "cardmarketoffers"})), Some(60.0), "professional by default, all four toggles on");
         assert_eq!(s(json!({"source": "cardmarketoffers", "basis": "private"})), Some(20.0));
+        assert_eq!(
+            s(json!({"source": "cardmarketoffers", "basis": "all"})),
+            Some(20.0),
+            "all sellers takes cheapest of pro and private"
+        );
+        let any_all = json!({
+            "source": "cardmarketoffers",
+            "basis": "all",
+            "match": {
+                "condition": false,
+                "language": false,
+                "finish": false,
+                "firstEdition": false
+            }
+        });
+        assert_eq!(
+            s(any_all),
+            Some(40.0),
+            "all sellers falls back to pro when private has no facet"
+        );
         assert_eq!(s(json!({"source": "cardmarketoffers", "match": {"finish": false, "firstEdition": false}})), Some(50.0));
         assert_eq!(s(json!({"source": "cardmarketoffers", "match": {"condition": false, "language": false, "finish": false, "firstEdition": false}})), Some(40.0));
         assert_eq!(s(json!({"source": "cardmarketoffers", "basis": "private", "match": {"condition": false}})), None, "no private facet answers: no price, never the pro one");

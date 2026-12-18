@@ -5028,6 +5028,35 @@ html.is-pointer-dragging body {
   font-size: 13px;
 }
 
+.pricer-basis-title {
+  display: inline-flex !important;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pricer-basis-icon {
+  color: var(--yellow);
+  flex-shrink: 0;
+}
+
+.pricer-basis-rec {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #16130a;
+  background: linear-gradient(135deg, #ffd33d, #f5b800);
+}
+
+.pricer-basis.is-recommended:not(.on) {
+  border-color: rgba(255, 211, 61, 0.35);
+}
+
 .pricer-basis small {
   color: var(--muted);
   font-size: 12px;
