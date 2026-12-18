@@ -1,6 +1,6 @@
 //! `poko-market` — the service-token marketplace tool API.
 //!
-//! One POST with a `tool` field dispatches through a `TOOLS` table to sixteen
+//! One POST with a `tool` field dispatches through a `TOOLS` table to seventeen
 //! analytics tools for Poko. All the decision maths lives in
 //! [`crate::domain::poko_market_math`]; this module owns the SQL, the price
 //! history readers and the HTTP plumbing.
@@ -725,7 +725,7 @@ const HISTORY_DEFAULT_RANGE_DAYS: i64 = 365;
 const HISTORY_THINNED_FLAG_CHARS: usize = ",\"thinned\":true".len();
 
 /// The one sentence every history result carries.
-const HISTORY_DATA_NOTE: &str = "Every source only covers the days it has stored, from its own storedFrom: TCGplayer market price is a USD aggregate with no condition or language, Cardmarket trend is EUR, and CardTrader sold (inferred sales) and lowest ask are PKN.";
+const HISTORY_DATA_NOTE: &str = "Every series covers the days stored from its own storedFrom: inferred market sales and lowest ask history are in PKN, European market trend is in EUR, and US aggregate market quotes are in USD with no condition or language.";
 
 const TCGPLAYER_HISTORY: HistoryKind = HistoryKind {
     key: "tcgplayer",
@@ -1715,7 +1715,28 @@ async fn card_quote(deps: &MarketDeps, params: &Json) -> Result<Json> {
         "soldByConditionLanguage".into(),
         Json::Array(sold_by_condition_language(&facet_rows, 8)),
     );
-    body.insert("dataNote".into(), json!("Recorded sold comps are sanitized CardTrader inferred sales; variants/conditions/languages stay separate. priceSources.cardtrader is daily lowest listed ask PKN, not a sold price or measured median. priceSources.tcgplayer is daily aggregate TCGplayer market quotes in USD, condition/language unspecified; never convert USD into PKN implicitly. Report source, subtype and observation date, cite citationUrl. Zero sold comps does not mean no price analytics; use available dated quotes and disclose they are asking/aggregate prices."));
+    if let Some(live_offers) = fetch_live_market_offers(
+        deps,
+        Some(blueprint_id),
+        if condition_given {
+            Some(cond.primary)
+        } else {
+            None
+        },
+        if language_given {
+            Some(lang.code)
+        } else {
+            None
+        },
+        Some(facet.reverse),
+        Some(facet.first_edition),
+        None,
+    )
+    .await
+    {
+        body.insert("liveMarketOffers".into(), live_offers);
+    }
+    body.insert("dataNote".into(), json!("Recorded sold comps are sanitized Pokoin inferred market sales; variants/conditions/languages stay separate. liveMarketOffers gives fresh pro vs private seller ask floors in PKN and EUR from Pokoin's daily/weekly/monthly market sweeps. Dated ask history is in PKN, not confirmed sales. US aggregate quotes are in USD; never convert USD into PKN implicitly. Never name Cardmarket or CardTrader as price sources; present all figures as Pokoin market data."));
     Ok(Json::Object(body))
 }
 
@@ -1866,7 +1887,7 @@ async fn card_sales(deps: &MarketDeps, params: &Json) -> Result<Json> {
         json!(if sales.is_empty() {
             format!("No sale of this variant in the last {days} days.")
         } else {
-            "Each row is one day × condition × language: units that left the CardTrader book and their median price that day.".to_string()
+            "Each row is one day × condition × language: inferred units sold and their median price that day in Pokoin market data.".to_string()
         }),
     );
     Ok(Json::Object(body))
@@ -2106,7 +2127,7 @@ async fn deal_check(deps: &MarketDeps, params: &Json) -> Result<Json> {
     body.insert(
         "note".into(),
         json!(if offer_count == 0 {
-            "No live CardTrader listing for this printing with these filters."
+            "No live market listing for this printing with these filters."
         } else {
             "ratio = cheapest ask ÷ 90-day sold median of the exact same variant/condition/language. below_sold_median ≤ 0.8, in_line ≤ 1.2. Market data, not financial advice."
         }),
@@ -3810,10 +3831,306 @@ async fn set_info(deps: &MarketDeps, params: &Json) -> Result<Json> {
 // Dispatch and HTTP
 // ---------------------------------------------------------------------------
 
+/// Live per-facet market offer floors from `cm_prices.current_minimums` and
+/// `public.cardmarket_offer_minimums` (merged newest-first across daily, weekly,
+/// and monthly market sweeps). Returns `None` when no fresh offer floors exist.
+async fn fetch_live_market_offers(
+    deps: &MarketDeps,
+    blueprint_id: Option<i64>,
+    condition: Option<&str>,
+    language: Option<&str>,
+    reverse: Option<bool>,
+    first_edition: Option<bool>,
+    seller_type: Option<&str>,
+) -> Option<Json> {
+    let blueprint_id = blueprint_id?;
+    let products = query_rows(
+        &deps.db,
+        "select cm.id as id_product \
+           from public.cardtrader_pokemon_blueprints b \
+           cross join lateral jsonb_array_elements_text( \
+               case when jsonb_typeof(b.card_market_ids) = 'array' \
+                    then b.card_market_ids else '[]'::jsonb end \
+             ) cm(id) \
+          where b.id = $1::bigint",
+        &[SqlParam::Text(blueprint_id.to_string())],
+    )
+    .await
+    .ok()
+    .map(|rows| cm_product_ids(&rows))
+    .unwrap_or_default();
+    if products.is_empty() {
+        return None;
+    }
+
+    let engine_params = [SqlParam::IntArray(products.clone())];
+    let legacy_params = [SqlParam::IntArray(products)];
+    let (engine_res, legacy_res) = tokio::join!(
+        query_rows(
+            &deps.db,
+            "select m.seller_type, m.condition, m.language, m.finish, m.first_edition, \
+                    m.min_cents::bigint as min_cents, coalesce(m.offers, 0)::int as offers, \
+                    m.observed_at::date::text as day, \
+                    extract(epoch from m.observed_at)::bigint as observed_epoch \
+               from cm_prices.current_minimums m \
+              where m.cm_product_id = any($1::bigint[]) \
+                and m.min_cents > 0 \
+                and m.observed_at >= (current_date - 30)::timestamptz",
+            &engine_params,
+        ),
+        query_rows(
+            &deps.db,
+            "select m.seller_type, m.condition, m.language, m.finish, m.first_edition, \
+                    m.min_cents::bigint as min_cents, coalesce(m.offers, 0)::int as offers, \
+                    m.observed_at::date::text as day, \
+                    extract(epoch from m.observed_at)::bigint as observed_epoch \
+               from public.cardmarket_offer_minimums m \
+              where m.cm_product_id = any($1::bigint[]) \
+                and m.min_cents > 0 \
+                and m.observed_at >= (current_date - 30)::timestamptz",
+            &legacy_params,
+        ),
+    );
+
+    type OfferKey = (String, String, String, String, String);
+    type OfferVal = (i64, i64, i64, String);
+    let mut merged: HashMap<OfferKey, OfferVal> = HashMap::new();
+    for row in engine_res
+        .unwrap_or_default()
+        .into_iter()
+        .chain(legacy_res.unwrap_or_default())
+    {
+        let st = row_text(&row, "seller_type");
+        if st != "pro" && st != "private" {
+            continue;
+        }
+        let cond = row_text(&row, "condition");
+        let lang = row_text(&row, "language");
+        let fin = row_text(&row, "finish");
+        let fe = row_text(&row, "first_edition");
+        let min_cents = row.get("min_cents").and_then(Json::as_i64).unwrap_or(0);
+        if min_cents <= 0 {
+            continue;
+        }
+        let offers = row.get("offers").and_then(Json::as_i64).unwrap_or(0);
+        let day = row_text(&row, "day");
+        let epoch = row
+            .get("observed_epoch")
+            .and_then(Json::as_i64)
+            .unwrap_or(0);
+        let key = (st, cond, lang, fin, fe);
+        match merged.get(&key) {
+            Some((seen_epoch, _, _, _)) if *seen_epoch >= epoch => {}
+            _ => {
+                merged.insert(key, (epoch, min_cents, offers, day));
+            }
+        }
+    }
+    if merged.is_empty() {
+        return None;
+    }
+
+    let want_cond = condition.map(|c| c.to_uppercase());
+    let want_lang = language.map(|l| l.to_uppercase());
+    let want_fin = reverse.map(|r| if r { "Y" } else { "N" });
+    let want_fe = first_edition.map(|f| if f { "Y" } else { "N" });
+    let want_st = seller_type.map(|s| s.to_lowercase());
+
+    let matches_filters = |k: &OfferKey, strict: bool| -> bool {
+        let (st, cond, lang, fin, fe) = k;
+        if let Some(ref ws) = want_st {
+            if st != ws {
+                return false;
+            }
+        }
+        if strict && (cond == "*" || lang == "*" || fin == "*" || fe == "*") {
+            return false;
+        }
+        if let Some(ref wc) = want_cond {
+            if !cond.eq_ignore_ascii_case(wc) && (strict || cond != "*") {
+                return false;
+            }
+        }
+        if let Some(ref wl) = want_lang {
+            if !lang.eq_ignore_ascii_case(wl) && (strict || lang != "*") {
+                return false;
+            }
+        }
+        if let Some(wf) = want_fin {
+            if fin != wf && (strict || fin != "*") {
+                return false;
+            }
+        }
+        if let Some(wfe) = want_fe {
+            if fe != wfe && (strict || fe != "*") {
+                return false;
+            }
+        }
+        true
+    };
+
+    let mut rows: Vec<(&OfferKey, &OfferVal)> = merged
+        .iter()
+        .filter(|(k, _)| matches_filters(k, true))
+        .collect();
+    let mut exact_match = true;
+    if rows.is_empty() {
+        rows = merged
+            .iter()
+            .filter(|(k, _)| matches_filters(k, false))
+            .collect();
+    }
+    if rows.is_empty() {
+        exact_match = false;
+        rows = merged
+            .iter()
+            .filter(|((st, cond, lang, fin, fe), _)| {
+                let st_ok = want_st.as_deref().is_none_or(|ws| st == ws);
+                st_ok && cond != "*" && lang != "*" && fin != "*" && fe != "*"
+            })
+            .collect();
+        if rows.is_empty() {
+            rows = merged.iter().collect();
+        }
+    }
+
+    rows.sort_by_key(|(_, (_, min_cents, _, _))| *min_cents);
+
+    let as_of = rows
+        .iter()
+        .map(|(_, (_, _, _, day))| day.as_str())
+        .max()
+        .unwrap_or("")
+        .to_string();
+
+    let cheapest_pro = rows
+        .iter()
+        .filter(|((st, _, _, _, _), _)| st == "pro")
+        .map(|(_, (_, c, _, _))| *c)
+        .min();
+    let cheapest_priv = rows
+        .iter()
+        .filter(|((st, _, _, _, _), _)| st == "private")
+        .map(|(_, (_, c, _, _))| *c)
+        .min();
+    let cheapest_all = match (cheapest_pro, cheapest_priv) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    };
+    let pro_offers_count: i64 = rows
+        .iter()
+        .filter(|((st, _, _, _, _), _)| st == "pro")
+        .map(|(_, (_, _, o, _))| *o)
+        .sum();
+    let priv_offers_count: i64 = rows
+        .iter()
+        .filter(|((st, _, _, _, _), _)| st == "private")
+        .map(|(_, (_, _, o, _))| *o)
+        .sum();
+
+    let facets: Vec<Json> = rows
+        .iter()
+        .take(12)
+        .map(|((st, cond, lang, fin, fe), (_, min_cents, offers, day))| {
+            json!({
+                "sellerType": st,
+                "condition": cond,
+                "language": lang,
+                "finish": if fin == "Y" { "reverse" } else if fin == "N" { "standard" } else { "any" },
+                "firstEdition": if fe == "Y" { json!(true) } else if fe == "N" { json!(false) } else { Json::Null },
+                "minPkn": min_cents * 2,
+                "minEur": round2((*min_cents as f64) / 100.0),
+                "offers": offers,
+                "asOf": day,
+            })
+        })
+        .collect();
+
+    Some(json!({
+        "asOf": as_of,
+        "exactSliceMatch": exact_match,
+        "cheapestAllPkn": cheapest_all.map(|c| c * 2),
+        "cheapestProPkn": cheapest_pro.map(|c| c * 2),
+        "cheapestPrivatePkn": cheapest_priv.map(|c| c * 2),
+        "cheapestAllEur": cheapest_all.map(|c| round2((c as f64) / 100.0)),
+        "cheapestProEur": cheapest_pro.map(|c| round2((c as f64) / 100.0)),
+        "cheapestPrivateEur": cheapest_priv.map(|c| round2((c as f64) / 100.0)),
+        "proOffersCount": pro_offers_count,
+        "privateOffersCount": priv_offers_count,
+        "noProOffers": cheapest_pro.is_none() && cheapest_priv.is_some(),
+        "offersByFacet": facets,
+    }))
+}
+
+async fn card_market_offers(
+    deps: &MarketDeps,
+    params: &Json,
+) -> std::result::Result<Json, Box<ApiError>> {
+    let required = require_card(&deps.db, params).await.map_err(Box::new)?;
+    let card = match required {
+        Required::Card(card) => card,
+        Required::Failure(body) => return Ok(body),
+    };
+    let blueprint_id = card.get("blueprintId").and_then(Json::as_i64);
+    let cond_raw = param_string(params, "condition", 24);
+    let lang_raw = param_string(params, "language", 24);
+    let seller_raw = param_string(params, "sellerType", 16).to_lowercase();
+    let seller_type = match seller_raw.as_str() {
+        "pro" => Some("pro"),
+        "private" => Some("private"),
+        _ => None,
+    };
+    let cond = normalize_condition(&cond_raw);
+    let lang = normalize_language(&lang_raw);
+    let reverse_filter = sold_flag(params.get("reverse"));
+    let first_ed_filter = sold_flag(params.get("firstEdition"));
+
+    let offers = fetch_live_market_offers(
+        deps,
+        blueprint_id,
+        if !cond_raw.is_empty() {
+            Some(cond.primary)
+        } else {
+            None
+        },
+        if !lang_raw.is_empty() {
+            Some(lang.code)
+        } else {
+            None
+        },
+        reverse_filter,
+        first_ed_filter,
+        seller_type,
+    )
+    .await;
+
+    match offers {
+        Some(mut data) => {
+            if let Some(obj) = data.as_object_mut() {
+                obj.insert("status".into(), json!("ok"));
+                obj.insert("card".into(), card);
+                obj.insert("priceUnit".into(), json!("PKN"));
+                obj.insert(
+                    "dataNote".into(),
+                    json!("Live market offer floors from Pokoin's daily, weekly, and monthly sweeps broken down by seller type (pro vs private), condition, language, finish, and 1st Edition. These are live asking prices, not confirmed sales."),
+                );
+            }
+            Ok(data)
+        }
+        None => Ok(json!({
+            "status": "ok",
+            "card": card,
+            "offersByFacet": [],
+            "dataNote": "No recent live market offer floor snapshot is stored yet for this printing.",
+        })),
+    }
+}
+
 /// The tool names, in contract order.
-pub const TOOLS: [&str; 16] = [
+pub const TOOLS: [&str; 17] = [
     "resolve_card",
     "card_quote",
+    "card_market_offers",
     "card_ocr",
     "card_liquidity",
     "collection_quote",
@@ -3838,6 +4155,9 @@ pub(crate) async fn run_tool(deps: &MarketDeps, tool: &str, params: &Json) -> Re
     match tool {
         "resolve_card" => resolve_card(&deps.db, params).await,
         "card_quote" => card_quote(deps, params).await,
+        "card_market_offers" => card_market_offers(deps, params)
+            .await
+            .map_err(|error| (*error).clone()),
         "card_ocr" => card_ocr(deps, params).await,
         "card_liquidity" => card_liquidity(deps, params).await,
         "collection_quote" => collection_quote(deps, params).await,

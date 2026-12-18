@@ -1,4 +1,4 @@
-//! OpenAI tool schemas for the sixteen market tools, and the in-process runner.
+//! OpenAI tool schemas for the seventeen market tools, and the in-process runner.
 //!
 //! Parameter names match what each Rust tool reads (`param_string`, `param_number`,
 //! `bounded`, and the sold-facet flags). Descriptions stay to one or two sentences.
@@ -249,8 +249,13 @@ pub(crate) fn tool_schemas() -> Vec<Json> {
         ),
         tool(
             "card_quote",
-            "Quote one printing: inferred sold median for that variant, the live asking price, and dated price sources. Pass cardId when it is known.",
+            "Quote one printing: inferred sold median for that variant, live asking price, pro vs private market offer floors, and dated market series. Pass cardId when it is known.",
             &join(&card, &variant, &[("priceDays", "number", "How many recent days of price history to include. Defaults to 14.")]),
+        ),
+        tool(
+            "card_market_offers",
+            "Inspect live market offer floors for one printing broken down by seller type (pro vs private), condition, language, finish (standard vs reverse/foil), and 1st Edition, with offer counts and freshness date.",
+            &join(&card, &variant, &[("sellerType", "string", "\"pro\" for professional sellers, \"private\" for private sellers, or omit for both.")]),
         ),
         tool(
             "card_ocr",
@@ -322,12 +327,12 @@ pub(crate) fn tool_schemas() -> Vec<Json> {
         ),
         tool(
             "card_price_history",
-            "Price history of one printing per source (TCGplayer USD, Cardmarket EUR, CardTrader sold and lowest ask in PKN) for a range up to years, bucketed by day, week, month or quarter. Use it for 'older prices', 'a year ago', 'since release' and trend-over-months questions.",
+            "Price history of one printing across Pokoin market series (inferred sales, lowest ask history, European market trend in EUR, and US market quote in USD) for a range up to years, bucketed by day, week, month or quarter. Use it for 'older prices', 'a year ago', 'since release' and trend-over-months questions.",
             &join(&card, &variant, &[
                 ("range", "string", "\"1m\", \"3m\", \"6m\", \"1y\", \"2y\" or \"all\". Defaults to 1y and is ignored when from or to is a date."),
                 ("from", "string", "First day as YYYY-MM-DD. Alone it runs to today."),
                 ("to", "string", "Last day as YYYY-MM-DD. Defaults to today."),
-                ("sources", "string", "Comma list of tcgplayer, cardmarket, cardtrader_sold, cardtrader_ask. Defaults to all four."),
+                ("sources", "string", "Optional comma list of series keys to include. Defaults to all available series."),
             ]),
         ),
         tool(

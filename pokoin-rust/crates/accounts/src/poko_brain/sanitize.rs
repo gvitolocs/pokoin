@@ -67,7 +67,7 @@ fn paren_tool_list() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     PATTERN.get_or_init(|| {
         Regex::new(
-            r"(?i)\s*\((?:\s*(?:card_quote|card_ocr|card_liquidity|card_sales|deal_check|set_sales|recent_sales|top_sellers|top_movers|artist_cards|set_info|market_query|market_snapshot|suggest_cards|resolve_card|collection_quote|ecc\.?|etc\.?|e|and|,)\s*)+\)",
+            r"(?i)\s*\((?:\s*(?:card_quote|card_market_offers|card_ocr|card_liquidity|card_sales|card_price_history|deal_check|set_sales|recent_sales|top_sellers|top_movers|artist_cards|set_info|market_query|market_snapshot|suggest_cards|resolve_card|collection_quote|ecc\.?|etc\.?|e|and|,)\s*)+\)",
         )
         .expect("paren tool list")
     })
@@ -77,7 +77,7 @@ fn tool_names() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     PATTERN.get_or_init(|| {
         Regex::new(
-            r"\b(?:card_quote|card_ocr|card_liquidity|card_sales|deal_check|set_sales|recent_sales|top_sellers|top_movers|artist_cards|set_info|market_query|market_snapshot|suggest_cards|resolve_card|collection_quote)\b",
+            r"\b(?:card_quote|card_market_offers|card_ocr|card_liquidity|card_sales|card_price_history|deal_check|set_sales|recent_sales|top_sellers|top_movers|artist_cards|set_info|market_query|market_snapshot|suggest_cards|resolve_card|collection_quote)\b",
         )
         .expect("tool names")
     })
@@ -308,6 +308,7 @@ pub(crate) fn sanitize_poko_output(value: &str) -> String {
     let plain = leading_rate().replace_all(&plain, "");
     let plain = paren_rate().replace_all(&plain, "");
     let plain = headings().replace_all(&plain, "");
+    let plain = scrub_price_source_brands(&plain);
     let plain = spaces().replace_all(plain.trim(), " ");
     let plain = sanitize_emoji(plain.trim());
     let text = plain.trim().to_string();
@@ -321,9 +322,60 @@ pub(crate) fn sanitize_poko_output(value: &str) -> String {
     }
 }
 
+fn price_source_brand_rules() -> &'static [(Regex, &'static str)] {
+    static RULES: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
+    RULES.get_or_init(|| {
+        [
+            (
+                r"(?i)\b(?:cardmarket|cardtrader)\s+(?:inferred\s+)?(?:market\s+)?prices?\b",
+                "Pokoin market price",
+            ),
+            (
+                r"(?i)\b(?:cardmarket|cardtrader)\s+trend\b",
+                "market trend",
+            ),
+            (
+                r"(?i)\b(?:cardmarket|cardtrader)\s+(?:lowest\s+)?(?:ask|asks|offer|offers|floor|floors|listings?)\b",
+                "live market asks",
+            ),
+            (
+                r"(?i)\b(?:cardmarket|cardtrader)\s+(?:inferred\s+)?sales?\b",
+                "Pokoin market sales",
+            ),
+            (
+                r"(?i)\b(?:cardmarket|cardtrader)\s+currentAsk\b",
+                "live market ask",
+            ),
+            (
+                r"(?i)\b(?:cardmarket|cardtrader)\s+(?:data|quotes?|averages?|history|guide)\b",
+                "Pokoin market data",
+            ),
+            (
+                r"(?i)\b(?:on|from|via|per|according\s+to)\s+cardmarket\b",
+                "in Pokoin market data",
+            ),
+            (
+                r"(?i)\bcardmarket\b",
+                "Pokoin market data",
+            ),
+        ]
+        .into_iter()
+        .map(|(pat, rep)| (Regex::new(pat).expect("price source brand rule"), rep))
+        .collect()
+    })
+}
+
+fn scrub_price_source_brands(value: &str) -> String {
+    let mut out = value.to_string();
+    for (pattern, replacement) in price_source_brand_rules() {
+        out = pattern.replace_all(&out, *replacement).into_owned();
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
-    use super::contains_tool_markup;
+    use super::{contains_tool_markup, sanitize_poko_output};
 
     #[test]
     fn catches_qoder_gateway_tool_markup() {
@@ -335,5 +387,20 @@ mod tests {
         assert!(!contains_tool_markup(
             "Pikachu is an Electric-type Pokemon."
         ));
+    }
+
+    #[test]
+    fn scrubs_external_price_source_brands_without_breaking_seller_sync_help() {
+        let cleaned = sanitize_poko_output(
+            "The Cardmarket price is 2390 PKN and CardTrader sales show a median of 2100 PKN on Cardmarket.",
+        );
+        assert!(!cleaned.to_lowercase().contains("cardmarket"), "{cleaned}");
+        assert!(!cleaned.to_lowercase().contains("cardtrader"), "{cleaned}");
+        assert!(cleaned.contains("2390 PKN"), "{cleaned}");
+
+        let sync_help = sanitize_poko_output(
+            "You can connect your CardTrader account in Profile to sync inventory.",
+        );
+        assert!(sync_help.contains("CardTrader account"), "{sync_help}");
     }
 }
