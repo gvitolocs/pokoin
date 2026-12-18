@@ -15,6 +15,7 @@ import '@market/chat-dock.css';
 import Chrome from './components/Chrome.jsx';
 import CookieBanner from './components/CookieBanner.jsx';
 import WorkingOnIt from './components/WorkingOnIt.jsx';
+import mascotUrl from '@market/assets/pokoin-mascot@8x.png';
 import { isBarePath } from './lib/bare-pages.js';
 import { chatDock } from './lib/chat-dock-loader.js';
 import { whenIdle } from './lib/idle.js';
@@ -60,12 +61,71 @@ function RouteError(props) {
     );
   }
   return (
-    <div class="page desk" style={{ padding: '2.5rem 1.25rem' }} role="alert">
-      <p>Something went wrong loading this page.</p>
-      <Show when={detail}>
-        <p style={{ color: 'var(--muted)', 'font-size': '0.8rem' }}>{detail}</p>
-      </Show>
-      <button type="button" class="btn" onClick={() => props.reset()}>Try again</button>
+    <div class="page desk nf-page" role="alert">
+      <section class="nf-stage" aria-labelledby="route-err-heading">
+        <div class="nf-card-col">
+          <div class="nf-card" aria-hidden="true">
+            <div class="nf-card-holo" />
+            <div class="nf-card-inner">
+              <div class="nf-card-head">
+                <span class="nf-card-rarity">MISPRINT</span>
+                <span class="nf-card-hp"><em>HP</em> ERR</span>
+              </div>
+              <div class="nf-card-art">
+                <div class="nf-card-grid" />
+                <div class="nf-card-glow" />
+                <span class="nf-sparkle nf-sp-1" />
+                <span class="nf-sparkle nf-sp-2" />
+                <span class="nf-sparkle nf-sp-3" />
+                <img
+                  class="nf-card-mascot"
+                  src={mascotUrl}
+                  alt=""
+                  width="112"
+                  height="112"
+                  decoding="async"
+                />
+                <span class="nf-card-badge">!</span>
+              </div>
+              <div class="nf-card-body">
+                <div class="nf-card-move">
+                  <span class="nf-energy" />
+                  <strong>Binder Jam</strong>
+                  <span class="nf-dmg">ERR</span>
+                </div>
+                <p class="nf-card-flavor">
+                  Poko tripped over a fresh sleeve while loading this page. Hit Try again to reshuffle.
+                </p>
+              </div>
+              <div class="nf-card-foot">
+                <span class="nf-card-set">PKN ERR ★</span>
+                <span class="nf-card-path">pokoin.com</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="nf-copy-col">
+          <p class="nf-kicker">POKOIN · PAGE ERROR</p>
+          <h1 id="route-err-heading" class="nf-title">Something went wrong loading this page.</h1>
+          <Show when={detail}>
+            <p class="nf-lede">
+              <code class="nf-path-chip">{detail}</code>
+            </p>
+          </Show>
+          <div class="nf-actions">
+            <button type="button" class="btn" onClick={() => props.reset()}>Try again</button>
+            <button
+              type="button"
+              class="btn ghost"
+              onClick={() => typeof window !== 'undefined' && window.location.reload()}
+            >
+              Reload page
+            </button>
+            <a class="btn ghost" href={gameHref('/marketplace')}>Browse marketplace</a>
+          </div>
+        </div>
+      </section>
     </div>
   );
 }
