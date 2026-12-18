@@ -15,7 +15,7 @@ fn markup_detector() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
     PATTERN.get_or_init(|| {
         Regex::new(
-            r#"(?i)</?\s*[\w-]*function_calls?\b|</?\s*(?:invoke|tool_call|tool_use|function)\b|<parameter\s+name=|<\|(?:tool|function|python|redacted_tool)[\w_]*\|>|\binvoke="[a-z_]+"\s*>|\{\s*"(?:tool|function|name|action)"\s*:\s*"[a-z_]+"\s*,\s*"(?:arguments|params|parameters|input)"\s*:|DSML|[｜\|]{1,2}DSML[｜\|]{1,2}"#,
+            r#"(?i)</?\s*[\w-]*function_calls?\b|</?\s*(?:poko_tool_calls|invoke|tool_call|tool_use|function)\b|<parameter\s+name=|<\|(?:tool|function|python|redacted_tool)[\w_]*\|>|\binvoke="[a-z_]+"\s*>|\{\s*"(?:tool|function|name|action)"\s*:\s*"[a-z_]+"\s*,\s*"(?:arguments|params|parameters|input)"\s*:|DSML|[｜\|]{1,2}DSML[｜\|]{1,2}"#,
         )
         .expect("markup detector")
     })
@@ -318,5 +318,22 @@ pub(crate) fn sanitize_poko_output(value: &str) -> String {
         PRIVATE_REFUSAL.to_string()
     } else {
         text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::contains_tool_markup;
+
+    #[test]
+    fn catches_qoder_gateway_tool_markup() {
+        assert!(contains_tool_markup("<poko_tool_calls>"));
+        assert!(contains_tool_markup("</poko_tool_calls>"));
+        assert!(contains_tool_markup(
+            "<poko_tool_calls>card_quote</poko_tool_calls>"
+        ));
+        assert!(!contains_tool_markup(
+            "Pikachu is an Electric-type Pokemon."
+        ));
     }
 }

@@ -2,7 +2,7 @@
 //!
 //! A missing key or model skips that provider. Transport failures, a short list
 //! of HTTP statuses, and an unusable body fall through to the next provider.
-//! 401 and 403 also mark the provider down for ten minutes.
+//! 401, 402 (out of credit) and 403 also mark the provider down for ten minutes.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -17,7 +17,7 @@ use super::sanitize;
 use super::tools::{openai_tools, ModelToolCall};
 use super::BrainDeps;
 
-const DEFAULT_ORDER: &str = "deepseek,gemini";
+const DEFAULT_ORDER: &str = "deepseek,qoder,gemini";
 const DEFAULT_CALL_TIMEOUT_MS: u64 = 15_000;
 const DEFAULT_BUDGET_MS: u64 = 40_000;
 const DEFAULT_MAX_ROUNDS: u32 = 3;
@@ -166,6 +166,17 @@ fn presets() -> &'static [Preset] {
             model_env: "POKO_BRAIN_DEEPSEEK_MODEL",
             default_model: Some("deepseek-flash"),
         },
+        // The always-on qoder-free-gateway on surya; no key unless the gateway
+        // is fronted with one. Unset POKO_BRAIN_QODER_URL skips the provider.
+        Preset {
+            name: "qoder",
+            base: None,
+            base_env: Some("POKO_BRAIN_QODER_URL"),
+            key_env: "POKO_BRAIN_QODER_KEY",
+            key_optional: true,
+            model_env: "POKO_BRAIN_QODER_MODEL",
+            default_model: Some("efficient"),
+        },
         Preset {
             name: "openrouter",
             base: Some("https://openrouter.ai/api/v1"),
@@ -246,7 +257,7 @@ fn providers_from(lookup: &impl Fn(&str) -> Option<String>) -> Vec<Provider> {
     providers
 }
 
-/// Process-wide 401/403 cooldown. Tests pass their own instance.
+/// Process-wide 401-403 cooldown. Tests pass their own instance.
 #[derive(Debug, Default)]
 pub struct ProviderHealth {
     down_until: Mutex<HashMap<String, Instant>>,
@@ -471,7 +482,7 @@ async fn call_provider(
         }
     };
     let ms = elapsed_ms(started);
-    if matches!(response.status, 401 | 403) {
+    if matches!(response.status, 401..=403) {
         deps.health.mark_down(&provider.name);
         log_call(
             &provider.name,
@@ -674,4 +685,175 @@ fn repair_arguments(raw: &str) -> String {
     static COMMAS: OnceLock<regex::Regex> = OnceLock::new();
     let commas = COMMAS.get_or_init(|| regex::Regex::new(r",(\s*[}\]])").expect("trailing comma"));
     commas.replace_all(&text, "$1").to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    use async_trait::async_trait;
+
+    use crate::http::{HttpResponse, HttpTransport, SharedTransport};
+    use crate::poko_brain::ToolRunner;
+
+    use super::*;
+
+    const QODER_URL: &str = "http://qoder-gateway.test/v1";
+    const QODER_REPLY: &str = "Pikachu is an Electric-type Pokemon.";
+
+    fn lookup<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        move |key: &str| {
+            pairs
+                .iter()
+                .find(|(name, _)| *name == key)
+                .map(|(_, value)| value.to_string())
+        }
+    }
+
+    fn names(providers: &[Provider]) -> Vec<&str> {
+        providers.iter().map(|p| p.name.as_str()).collect()
+    }
+
+    /// DeepSeek answers `deepseek_status`; Qoder always answers with [`QODER_REPLY`].
+    struct FailoverTransport {
+        deepseek_status: u16,
+        deepseek_hits: AtomicUsize,
+        qoder_hits: AtomicUsize,
+    }
+
+    impl FailoverTransport {
+        fn new(deepseek_status: u16) -> Self {
+            Self {
+                deepseek_status,
+                deepseek_hits: AtomicUsize::new(0),
+                qoder_hits: AtomicUsize::new(0),
+            }
+        }
+
+        fn reset(&self) {
+            self.deepseek_hits.store(0, Ordering::SeqCst);
+            self.qoder_hits.store(0, Ordering::SeqCst);
+        }
+
+        fn deepseek_calls(&self) -> usize {
+            self.deepseek_hits.load(Ordering::SeqCst)
+        }
+
+        fn qoder_calls(&self) -> usize {
+            self.qoder_hits.load(Ordering::SeqCst)
+        }
+    }
+
+    #[async_trait]
+    impl HttpTransport for FailoverTransport {
+        async fn execute(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            if request.url.contains("deepseek") {
+                self.deepseek_hits.fetch_add(1, Ordering::SeqCst);
+                let body = json!({ "error": { "message": "Insufficient Balance" } });
+                return Ok(HttpResponse::json(self.deepseek_status, body));
+            }
+            self.qoder_hits.fetch_add(1, Ordering::SeqCst);
+            let body = json!({ "choices": [ { "message": { "content": QODER_REPLY } } ] });
+            Ok(HttpResponse::json(200, body))
+        }
+    }
+
+    struct NoTools;
+
+    #[async_trait]
+    impl ToolRunner for NoTools {
+        async fn run(&self, _tool: &str, _params: &Json, _game: &str) -> Json {
+            json!({ "ok": false, "error": "no tools in these tests" })
+        }
+    }
+
+    fn brain_deps(
+        providers: Vec<Provider>,
+        transport: SharedTransport,
+        health: Arc<ProviderHealth>,
+    ) -> BrainDeps {
+        BrainDeps {
+            transport,
+            tools: Arc::new(NoTools),
+            config: BrainConfig {
+                providers,
+                call_timeout: Duration::from_secs(5),
+                budget: Duration::from_secs(30),
+                max_tool_rounds: 1,
+                guard_url: None,
+                guard_model: None,
+                memory: HonchoConfig::disabled(),
+            },
+            health,
+        }
+    }
+
+    #[test]
+    fn default_order_skips_qoder_without_its_url() {
+        let providers = providers_from(&lookup(&[
+            ("DEEPSEEK_API_KEY", "sk-deepseek"),
+            ("GEMINI_API_KEY", "sk-gemini"),
+        ]));
+        assert_eq!(names(&providers), ["deepseek", "gemini"]);
+    }
+
+    #[test]
+    fn default_order_adds_qoder_when_its_url_is_set() {
+        let providers = providers_from(&lookup(&[
+            ("DEEPSEEK_API_KEY", "sk-deepseek"),
+            ("GEMINI_API_KEY", "sk-gemini"),
+            ("POKO_BRAIN_QODER_URL", QODER_URL),
+        ]));
+        assert_eq!(names(&providers), ["deepseek", "qoder", "gemini"]);
+        assert_eq!(providers[1].base_url, QODER_URL);
+        assert_eq!(providers[1].model, "efficient");
+        assert!(providers[1].api_key.is_none());
+    }
+
+    #[test]
+    fn qoder_key_is_optional_and_used_when_set() {
+        let providers = providers_from(&lookup(&[
+            ("DEEPSEEK_API_KEY", "sk-deepseek"),
+            ("POKO_BRAIN_QODER_URL", QODER_URL),
+            ("POKO_BRAIN_QODER_KEY", "sk-qoder"),
+        ]));
+        assert_eq!(names(&providers), ["deepseek", "qoder"]);
+        assert_eq!(providers[1].api_key.as_deref(), Some("sk-qoder"));
+    }
+
+    #[tokio::test]
+    async fn http_402_cools_down_deepseek_and_falls_back_to_qoder() {
+        let providers = providers_from(&lookup(&[
+            ("DEEPSEEK_API_KEY", "sk-deepseek"),
+            ("POKO_BRAIN_QODER_URL", QODER_URL),
+        ]));
+        let stub = Arc::new(FailoverTransport::new(402));
+        let transport: SharedTransport = stub.clone();
+        let health = Arc::new(ProviderHealth::new());
+        let deps = brain_deps(providers, transport, health.clone());
+        let budget = TurnBudget::new(Instant::now(), Duration::from_secs(30));
+        let messages = vec![json!({ "role": "user", "content": "Who is Pikachu?" })];
+        let options = CompleteOptions::plain_text();
+
+        let first = complete(&deps, &budget, &messages, options)
+            .await
+            .expect("402 falls back instead of failing the turn");
+        assert_eq!(first.provider, "qoder");
+        assert_eq!(first.attempts, 2);
+        assert_eq!(stub.deepseek_calls(), 1);
+        assert!(health.is_down("deepseek"));
+        assert!(!health.is_down("qoder"));
+        let suppressed = health.suppressed_for("deepseek").expect("cooldown");
+        assert!(suppressed.as_millis() > 0 && suppressed <= DOWN_FOR);
+
+        stub.reset();
+        let second = complete(&deps, &budget, &messages, options)
+            .await
+            .expect("qoder answers while deepseek cools down");
+        assert_eq!(second.provider, "qoder");
+        assert_eq!(second.attempts, 1);
+        assert_eq!(stub.deepseek_calls(), 0);
+        assert_eq!(stub.qoder_calls(), 1);
+    }
 }
