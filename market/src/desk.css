@@ -5629,6 +5629,41 @@ html.is-pointer-dragging body {
   background: rgb(255 211 61 / 0.08);
 }
 
+.pricer-tile.has-strat-color {
+  border-color: color-mix(in srgb, var(--strat-color, var(--yellow)) 45%, var(--g5));
+  background: color-mix(in srgb, var(--strat-color, var(--yellow)) 10%, #0f0e13);
+}
+
+.pricer-tile.has-strat-color:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--strat-color, var(--yellow)) 85%, white 10%);
+  background: color-mix(in srgb, var(--strat-color, var(--yellow)) 18%, #0f0e13);
+}
+
+.pricer-tile.has-strat-color:focus-visible {
+  outline: 2px solid var(--strat-color, var(--yellow));
+}
+
+.pricer-tile.has-strat-color.on {
+  border-color: var(--strat-color, var(--yellow));
+  background: color-mix(in srgb, var(--strat-color, var(--yellow)) 20%, #0f0e13);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--strat-color, var(--yellow)) 45%, transparent),
+    0 0 18px color-mix(in srgb, var(--strat-color, var(--yellow)) 22%, transparent);
+}
+
+.pricer-tile.has-strat-color .pricer-tile-selected {
+  border-top-color: color-mix(in srgb, var(--strat-color, var(--yellow)) 24%, transparent);
+}
+
+.pricer-tile.has-strat-color .pricer-tile-selected-value:not(.is-muted) {
+  color: var(--strat-color, var(--yellow));
+}
+
+.pricer-tile.has-strat-color .pricer-chip.is-exact {
+  border-color: color-mix(in srgb, var(--strat-color, var(--yellow)) 48%, transparent);
+  background: color-mix(in srgb, var(--strat-color, var(--yellow)) 14%, transparent);
+  color: var(--strat-color, var(--yellow));
+}
+
 .pricer-tile:disabled {
   opacity: 0.55;
   cursor: default;
