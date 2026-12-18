@@ -174,8 +174,25 @@ fn count_from_row(row: &Value, keys: &[&str], nested: &[&str]) -> i64 {
 fn to_card_json(row: &Value) -> Value {
     let rarity = projected_rarity(row);
     let number = projected_collector_number(row);
-    let item_kind = if has_collector_number(&number) { "single".to_owned() } else { let k = s(row, "item_kind"); if k.is_empty() { "single".into() } else { k } };
-    let product_type = if has_collector_number(&number) { "card".to_owned() } else { let p = s(row, "product_type"); if p.is_empty() { "card".into() } else { p } };
+    let raw_product_type = s(row, "product_type");
+    let is_jumbo = raw_product_type.eq_ignore_ascii_case("jumbo");
+    let item_kind = if is_jumbo || has_collector_number(&number) {
+        "single".to_owned()
+    } else {
+        let k = s(row, "item_kind");
+        if k.is_empty() {
+            "single".into()
+        } else {
+            k
+        }
+    };
+    let product_type = if is_jumbo {
+        "jumbo".to_owned()
+    } else if has_collector_number(&number) || raw_product_type.is_empty() {
+        "card".to_owned()
+    } else {
+        raw_product_type
+    };
     let tags: Vec<Value> = [s(row, "set_name"), rarity.clone(), s(row, "card_type"), s(row, "trainer_name")].into_iter().filter(|v| !v.is_empty()).map(Value::String).collect();
     let mut m = Map::new();
     m.insert("id".into(), json!(match row.get("card_id") { Some(Value::Null) | None => String::new(), Some(v) => js::js_string(v) }));

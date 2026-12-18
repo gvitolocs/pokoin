@@ -30,7 +30,7 @@ import { associateRoleLabel } from '@market/associate-roles.js';
 import { compactQuery, suggestLiveReady } from '@market/compact-query.js';
 import { isMonoFullArt } from '@market/full-art.js';
 import { isPokemonGame, stripGamePrefix } from '@market/game.js';
-import { clipSuggestCollector, printingIdentity, suggestCardName, suggestTranslatedLine } from '@market/identity.js';
+import { clipSuggestCollector, isOversizedCard, printingIdentity, suggestCardName, suggestTranslatedLine } from '@market/identity.js';
 import { sellerHref } from '@market/listing-meta.js';
 import { flagSrc, printFlagFromNationality, rowPrintBucket } from '@market/locale.js';
 import { prefersArtworkDelta, rarityRowTheme } from '@market/rarity-theme.js';
@@ -1102,6 +1102,7 @@ function SuggestRow(props) {
   const landscapePrint = () => artLayout() === 'landscape';
   const bleedPrint = () => artLayout() === 'bleed' || artLayout() === 'item';
   const number = createMemo(() => clipSuggestCollector(identity().number));
+  const oversized = createMemo(() => isOversizedCard(card()));
   const translation = createMemo(() => suggestTranslatedLine(card(), englishName(), number()));
   const optionId = () => `suggest-${card().id}`;
   const active = () => props.activeId === optionId();
@@ -1184,6 +1185,7 @@ function SuggestRow(props) {
               <span class="suggest-copy-text">
                 <strong>
                   {englishName()}
+                  <Show when={oversized()}><span class="suggest-oversized">Oversized</span></Show>
                   <Show when={number()}><span class="suggest-num-phone"> - {number()}</span></Show>
                 </strong>
                 <Show when={translation()}><span class="suggest-translated">{translation()}</span></Show>
