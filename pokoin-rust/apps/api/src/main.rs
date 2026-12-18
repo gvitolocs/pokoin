@@ -694,8 +694,22 @@ fn build_external_router(
     let firestore = FirestoreRest::from_env()
         .ok_or_else(|| anyhow::anyhow!("Firebase Admin credentials are not configured"))?;
     let db = pokoin_external::db::DbPools::lazy(read_db.clone(), write_db.clone());
+    let firestore_arc: Arc<dyn FirestoreStore> = Arc::new(firestore);
+    // Warm Pokémon PKP3 price book + Pokoin sold feed in the background so the
+    // very first price-check / scan-price-comps request hits RAM immediately.
+    let firestore_warm = firestore_arc.clone();
+    tokio::spawn(async move {
+        tokio::join!(
+            async {
+                let _ = pokoin_external::price_book::ct_asks("pokemon").await;
+            },
+            async {
+                let _ = pokoin_external::pokoin_sold::recent_arc(firestore_warm).await;
+            },
+        );
+    });
     let mut state = pokoin_external::DomainState::new(
-        Arc::new(firestore) as Arc<dyn FirestoreStore>,
+        firestore_arc,
         Arc::new(FirebaseJwksVerifier::new(project_id)) as Arc<dyn TokenVerifier>,
         db,
         None,
@@ -740,6 +754,7 @@ fn external_fallback_router() -> Router {
         "/api/marketplace-pricing-strategies",
         "/api/marketplace-pricing-groups",
         "/api/marketplace-price-check",
+        "/api/scan-price-comps",
         "/api/marketplace-cm-fetch",
         "/api/scan/identify",
         "/api/scan/identify-album",

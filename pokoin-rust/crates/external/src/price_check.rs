@@ -6,6 +6,18 @@
 //! CardRails price file (`crate::price_book`), as the extension does.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, OnceLock, RwLock};
+use std::time::{Duration, Instant};
+
+const SELLER_MIN_CACHE_TTL: Duration = Duration::from_secs(60);
+const MAX_SELLER_MIN_CACHE_ENTRIES: usize = 50_000;
+
+type SellerMinCacheMap = HashMap<(String, i64), (Instant, Option<f64>)>;
+
+fn seller_min_cache() -> &'static RwLock<SellerMinCacheMap> {
+    static CACHE: OnceLock<RwLock<SellerMinCacheMap>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
 
 use futures_util::stream::{self, StreamExt};
 
@@ -325,9 +337,31 @@ const PRO_FLOOR_CONCURRENCY: usize = 4;
 async fn seller_min_offers(
     db: &DbPools,
     exclude_ct_sellers: &[String],
+    ct_ids: &[i64],
 ) -> Option<HashMap<i64, f64>> {
-    if exclude_ct_sellers.is_empty() {
+    if exclude_ct_sellers.is_empty() || ct_ids.is_empty() {
         return Some(HashMap::new());
+    }
+    let seller_key = exclude_ct_sellers.join(",");
+    let mut map = HashMap::with_capacity(ct_ids.len());
+    let mut missing: Vec<i64> = Vec::new();
+    if let Ok(guard) = seller_min_cache().read() {
+        for &ct_id in ct_ids {
+            if let Some((at, val)) = guard.get(&(seller_key.clone(), ct_id)) {
+                if at.elapsed() < SELLER_MIN_CACHE_TTL {
+                    if let Some(pkn) = *val {
+                        map.insert(ct_id, pkn);
+                    }
+                    continue;
+                }
+            }
+            missing.push(ct_id);
+        }
+    } else {
+        missing.extend_from_slice(ct_ids);
+    }
+    if missing.is_empty() {
+        return Some(map);
     }
     let sql = format!(
         "select coalesce(blueprint_id, cardtrader_blueprint_id) as ct_id,
@@ -335,12 +369,17 @@ async fn seller_min_offers(
          from public.cardtrader_market_listing_snapshots
          where seller_account_id <> ''
            and seller_account_id = any($1::text[])
+           and coalesce(blueprint_id, cardtrader_blueprint_id) = any($2::bigint[])
            and last_seen_at >= now() - interval '3 days'
            and quantity > 0
          group by 1"
     );
     let rows = match db
-        .query("pokemon", &sql, &[json!(exclude_ct_sellers)])
+        .query(
+            "pokemon",
+            &sql,
+            &[json!(exclude_ct_sellers), json!(&missing)],
+        )
         .await
     {
         Ok(rows) => rows,
@@ -349,7 +388,7 @@ async fn seller_min_offers(
             return None;
         }
     };
-    let mut map = HashMap::with_capacity(rows.len());
+    let mut fetched = HashMap::with_capacity(rows.len());
     for row in &rows {
         let ct_id = row.get("ct_id").and_then(|v| {
             v.as_i64()
@@ -357,7 +396,24 @@ async fn seller_min_offers(
         });
         let min_pkn = number(row.get("min_pkn")).filter(|pkn| *pkn > 0.0);
         if let (Some(ct_id), Some(min_pkn)) = (ct_id, min_pkn) {
-            map.insert(ct_id, min_pkn);
+            fetched.insert(ct_id, min_pkn);
+        }
+    }
+    let now = Instant::now();
+    if let Ok(mut guard) = seller_min_cache().write() {
+        if guard.len() > MAX_SELLER_MIN_CACHE_ENTRIES {
+            guard.clear();
+        }
+        for &ct_id in &missing {
+            let val = fetched.get(&ct_id).copied();
+            if let Some(pkn) = val {
+                map.insert(ct_id, pkn);
+            }
+            guard.insert((seller_key.clone(), ct_id), (now, val));
+        }
+    } else {
+        for (ct_id, pkn) in fetched {
+            map.insert(ct_id, pkn);
         }
     }
     Some(map)
@@ -1123,6 +1179,10 @@ pub struct ReadOpts {
     pub use_price_book: bool,
     /// Which market feeds to query (`ReadSources::ALL` by default).
     pub sources: ReadSources,
+    /// Return a unified comp carrying every strategy baseline in one payload:
+    /// PKP3 Zero (`ctMatchZero*`) + All-sellers (`ctMatchAll`) + Pro direct
+    /// (`ctMatch` from the facet store when available), plus Cardmarket/TCG/Pokoin.
+    pub unified: bool,
 }
 
 /// `readPrices` — per-item comps keyed by public card id, for one game. The
@@ -1422,13 +1482,14 @@ async fn read_single_game_prices(
     }
     let numeric_ids: Vec<i64> = ids.iter().filter_map(|id| id.parse::<i64>().ok()).collect();
     let src_mask = opts.sources;
-    let want_pkp3_pokemon =
-        src_mask.ct_offers && opts.use_price_book && (opts.zero_only || opts.all_sellers);
-    let want_store_with_excl =
-        src_mask.ct_offers && opts.use_price_book && !opts.zero_only && !opts.all_sellers;
+    let want_pkp3_pokemon = src_mask.ct_offers
+        && opts.use_price_book
+        && (opts.unified || opts.zero_only || opts.all_sellers);
+    let want_store_with_excl = src_mask.ct_offers
+        && opts.use_price_book
+        && (opts.unified || (!opts.zero_only && !opts.all_sellers));
     let skip_store = !src_mask.ct_offers
-        || opts.zero_only
-        || opts.all_sellers
+        || (!opts.unified && (opts.zero_only || opts.all_sellers))
         || (!opts.use_price_book && !opts.exclude_ct_sellers.is_empty());
     let need_mapping =
         src_mask.ct_offers || src_mask.ct_sold || src_mask.ct_listed || src_mask.cardmarket;
@@ -1460,7 +1521,11 @@ async fn read_single_game_prices(
     };
     let cm_run_fut = async {
         if src_mask.cardmarket {
-            price_sources::fetch_cm_run(db, "pokemon").await
+            if opts.use_price_book {
+                price_sources::fetch_cm_run_cached(db, "pokemon").await
+            } else {
+                price_sources::fetch_cm_run(db, "pokemon").await
+            }
         } else {
             None
         }
@@ -1472,21 +1537,12 @@ async fn read_single_game_prices(
             None
         }
     };
-    let seller_mins_fut = async {
-        if need_seller_mins {
-            seller_min_offers(db, &opts.exclude_ct_sellers).await
-        } else {
-            Some(HashMap::new())
-        }
-    };
-
-    let (mapping, pokoin_rows, store, cm_run, pkp3_asks, seller_mins) = tokio::join!(
+    let (mapping, pokoin_rows, store, cm_run, pkp3_asks) = tokio::join!(
         mapping_fut,
         pokoin_fut,
         store_lookup(db, "pokemon", &numeric_ids, skip_store),
         cm_run_fut,
         pkp3_fut,
-        seller_mins_fut,
     );
     let (mapping, pokoin_rows) = (mapping?, pokoin_rows?);
 
@@ -1510,6 +1566,11 @@ async fn read_single_game_prices(
             }
         }
     }
+    let seller_mins = if need_seller_mins {
+        seller_min_offers(db, &opts.exclude_ct_sellers, &ct_ids).await
+    } else {
+        Some(HashMap::new())
+    };
 
     // Decide which items can be answered in RAM (PKP3 or facet store) and which
     // small subset needs a live `pro_floors` DB scan (1st Ed, cards missing from
@@ -1624,7 +1685,11 @@ async fn read_single_game_prices(
     };
     let cm_products_fut = async {
         if src_mask.cardmarket {
-            price_sources::fetch_cm_products(db, "pokemon", &table, &ct_ids).await
+            if opts.use_price_book {
+                price_sources::fetch_cm_products_cached(db, "pokemon", &table, &ct_ids).await
+            } else {
+                price_sources::fetch_cm_products(db, "pokemon", &table, &ct_ids).await
+            }
         } else {
             None
         }
@@ -1649,7 +1714,13 @@ async fn read_single_game_prices(
         product_ids.sort_unstable();
         product_ids.dedup();
         let (cm_floor_mins, cm_guide_res) = tokio::join!(
-            price_sources::fetch_cm_floors(db, "pokemon", &product_ids),
+            async {
+                if opts.use_price_book {
+                    price_sources::fetch_cm_floors_cached(db, "pokemon", &product_ids).await
+                } else {
+                    price_sources::fetch_cm_floors(db, "pokemon", &product_ids).await
+                }
+            },
             async {
                 if cm_run.is_some() && cm_products.is_some() {
                     price_sources::fetch_cm_guide(db, "pokemon", &product_ids).await
@@ -1667,7 +1738,18 @@ async fn read_single_game_prices(
         };
         let cm = match (cm_run, cm_products, cm_guide_res) {
             (Some(as_of), Some(products), Some(mut guide)) => {
-                price_sources::overlay_tcgnotify_low(db, "pokemon", &product_ids, &mut guide).await;
+                if opts.use_price_book {
+                    price_sources::overlay_tcgnotify_low_cached(
+                        db,
+                        "pokemon",
+                        &product_ids,
+                        &mut guide,
+                    )
+                    .await;
+                } else {
+                    price_sources::overlay_tcgnotify_low(db, "pokemon", &product_ids, &mut guide)
+                        .await;
+                }
                 price_sources::CardmarketOutcome::Feed(price_sources::CardmarketFeed {
                     as_of,
                     products_by_blueprint: products,
@@ -1715,6 +1797,25 @@ async fn read_single_game_prices(
                 let mut comp = game_comp(item, Some(asks), pokoin_cheapest_val, &sources);
                 if opts.zero_only {
                     comp["ctZeroSource"] = json!("price_book");
+                }
+                if opts.unified {
+                    if let Some(hit) = store.as_ref() {
+                        let (pro_cheapest, pro_matched) = hit.comp(item);
+                        let pro_matched = pro_matched.filter(|_| !item.one_of_a_kind());
+                        if pro_cheapest.is_some() || pro_matched.is_some() {
+                            comp["ctBasis"] = json!("pro");
+                            comp["ctAsOf"] = json!(hit.refreshed_at.clone());
+                            ct_fields(
+                                &mut comp,
+                                pro_cheapest,
+                                pro_matched,
+                                crate::ct_fees::Channel::Direct,
+                            );
+                            set_ct_matches(&mut comp, item, crate::ct_fees::Channel::Direct, |m| {
+                                hit.comp_by(item, m)
+                            });
+                        }
+                    }
                 }
                 matched_ids.insert(item.card_id.clone());
                 prices.insert(key, comp.clone());
@@ -2277,6 +2378,41 @@ pub async fn handle_for(
 ///
 /// The error is boxed because an unboxed `ApiError` makes this signature result
 /// large enough for clippy's `result_large_err`; every caller unboxes it.
+/// Non-blocking stale-while-revalidate entry point using `Arc<dyn FirestoreStore>`.
+pub async fn handle_for_with_arc(
+    db: &DbPools,
+    firestore: Option<Arc<dyn crate::firebase::FirestoreStore>>,
+    game: &str,
+    raw_items: &str,
+    exclude_seller_uid: &str,
+    channel: Option<crate::ct_fees::Channel>,
+    opts: ReadOpts,
+) -> Result<Value, Box<ApiError>> {
+    let sales = if opts.sources.pokoin_sold {
+        match firestore {
+            Some(store) => crate::pokoin_sold::recent_arc(store).await,
+            None => crate::pokoin_sold::SoldFeed::Unavailable,
+        }
+    } else {
+        crate::pokoin_sold::SoldFeed::Unavailable
+    };
+    let mut payload = handle_inner_with(
+        db,
+        game,
+        raw_items,
+        exclude_seller_uid,
+        sales.as_slice(),
+        opts,
+    )
+    .await?;
+    if let (Some(channel), Some(prices)) = (channel, payload["prices"].as_object_mut()) {
+        for comp in prices.values_mut() {
+            renet(comp, channel);
+        }
+    }
+    Ok(payload)
+}
+
 pub async fn handle_for_with(
     db: &DbPools,
     firestore: Option<&dyn crate::firebase::FirestoreStore>,
@@ -2286,9 +2422,13 @@ pub async fn handle_for_with(
     channel: Option<crate::ct_fees::Channel>,
     opts: ReadOpts,
 ) -> Result<Value, Box<ApiError>> {
-    let sales = match firestore {
-        Some(store) => crate::pokoin_sold::recent(store).await,
-        None => crate::pokoin_sold::SoldFeed::Unavailable,
+    let sales = if opts.sources.pokoin_sold {
+        match firestore {
+            Some(store) => crate::pokoin_sold::recent(store).await,
+            None => crate::pokoin_sold::SoldFeed::Unavailable,
+        }
+    } else {
+        crate::pokoin_sold::SoldFeed::Unavailable
     };
     let mut payload = handle_inner_with(
         db,

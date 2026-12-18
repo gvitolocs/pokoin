@@ -145,6 +145,7 @@ pub async fn comps_for(
             exclude_ct_sellers: Vec::new(),
             use_price_book: true,
             sources: price_check::ReadSources::ALL,
+            unified: false,
         },
     )
     .await
@@ -173,6 +174,7 @@ pub async fn comps_for_strategy(
             exclude_ct_sellers: Vec::new(),
             use_price_book: true,
             sources,
+            unified: false,
         },
     )
     .await

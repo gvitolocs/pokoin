@@ -400,18 +400,78 @@ pub async fn price_check(
         .collect();
     // A CardTrader Zero-only strategy reads the comp's Zero maps, which only
     // a Zero read produces: the desk asks for it when the picked rule says so.
+    let unified = crate::price_check::parse_zero_only(query_first(&uri, "unified").as_deref());
     let opts = crate::price_check::ReadOpts {
-        zero_only: crate::price_check::parse_zero_only(query_first(&uri, "zeroOnly").as_deref()),
-        all_sellers: crate::price_check::parse_all_sellers(
-            query_first(&uri, "allSellers").as_deref(),
-        ),
+        zero_only: unified
+            || crate::price_check::parse_zero_only(query_first(&uri, "zeroOnly").as_deref()),
+        all_sellers: unified
+            || crate::price_check::parse_all_sellers(query_first(&uri, "allSellers").as_deref()),
         exclude_ct_sellers,
         use_price_book: true,
+        unified,
         ..Default::default()
     };
-    let payload = crate::price_check::handle_for_with(
+    let payload = crate::price_check::handle_for_with_arc(
         &state.db,
-        Some(state.firestore.as_ref()),
+        Some(state.firestore.clone()),
+        &game,
+        &items,
+        &identity.uid,
+        channel,
+        opts,
+    )
+    .await
+    .map_err(|error| *error)?;
+    let mut response = json_response(200, payload);
+    response
+        .headers_mut()
+        .insert("Cache-Control", "private, max-age=30".parse().unwrap());
+    Ok(response)
+}
+
+/// `GET /api/scan-price-comps` — dedicated fast unified pricing endpoint for
+/// ScanDesk prefetching and instant strategy switching. Returns all strategy
+/// baselines (CardTrader Pro, CardTrader Zero, CardTrader All Sellers,
+/// Cardmarket Offers, Cardmarket Price Guide, TCGplayer, Pokoin) in one payload
+/// while skipping unused 30-day listed history queries.
+#[allow(clippy::result_large_err)]
+pub async fn scan_price_comps(
+    State(state): State<DomainState>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> ApiResult<Response> {
+    let identity = require_token(&state, &headers).await?;
+    let items = query_first(&uri, "items").unwrap_or_default();
+    let game = pokoin_api_common::game::parse_game_from_request(
+        &pokoin_api_common::http::header_pairs(&headers),
+        query_first(&uri, "game").as_deref(),
+        query_first(&uri, "marketplaceGame").as_deref(),
+    );
+    let profile = crate::ct_fees::seller_ct_profile_cached(
+        state.firestore.as_ref(),
+        &state.db,
+        &identity.uid,
+    )
+    .await;
+    let channel = profile.as_ref().map(|entry| entry.channel);
+    let exclude_ct_sellers = profile
+        .and_then(|entry| entry.account_id)
+        .into_iter()
+        .collect();
+    let opts = crate::price_check::ReadOpts {
+        zero_only: true,
+        all_sellers: true,
+        exclude_ct_sellers,
+        use_price_book: true,
+        unified: true,
+        sources: crate::price_check::ReadSources {
+            ct_listed: false,
+            ..crate::price_check::ReadSources::ALL
+        },
+    };
+    let payload = crate::price_check::handle_for_with_arc(
+        &state.db,
+        Some(state.firestore.clone()),
         &game,
         &items,
         &identity.uid,
@@ -664,6 +724,7 @@ pub async fn cm_fetch(
         .build()
         .map_err(|e| ApiError::upstream(format!("probe client error: {e}")))?;
 
+    let probed_pids: Vec<i64> = to_probe.iter().map(|(_, pid)| *pid).collect();
     let mut fetched_ids: Vec<String> = Vec::new();
     let mut challenge = false;
     match client
@@ -704,6 +765,10 @@ pub async fn cm_fetch(
                 missing_ids.push(it.card_id);
             }
         }
+    }
+
+    if !fetched_ids.is_empty() {
+        price_sources::invalidate_cm_floors(&probed_pids);
     }
 
     Ok(json_response(
