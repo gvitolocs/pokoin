@@ -3307,3 +3307,64 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 @media (prefers-reduced-motion: reduce) {
   .scan-progress-dock { animation: none; }
 }
+
+/* Custom PricingPicker in Batch Defaults: golden Suggested prices + SVG icons */
+.sd-field .scan-menu-trigger.sd-pricing-btn {
+  flex: 1 1 auto;
+  width: 100%;
+  max-width: 100%;
+  font-size: 0.84rem;
+}
+
+.sd-field .scan-menu-trigger.sd-pricing-btn.is-suggested {
+  border-color: rgb(255 211 61 / 0.42);
+  background: linear-gradient(180deg, rgba(255, 211, 61, 0.1) 0%, rgba(18, 15, 10, 0.96) 100%);
+  color: var(--yellow, #ffd33d);
+}
+
+.sd-field .scan-menu-trigger.sd-pricing-btn.is-suggested:hover,
+.sd-field .scan-menu-trigger.sd-pricing-btn.is-suggested.is-open {
+  border-color: var(--yellow, #ffd33d);
+  background: linear-gradient(180deg, rgba(255, 211, 61, 0.16) 0%, rgba(22, 18, 10, 0.98) 100%);
+}
+
+.sd-pricing-btn .scan-menu-val.is-suggested {
+  color: var(--yellow, #ffd33d);
+}
+
+.scan-pricing-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  color: var(--muted, #a9a4b8);
+}
+
+.scan-pricing-glyph.is-suggested {
+  color: var(--yellow, #ffd33d);
+  filter: drop-shadow(0 0 6px rgba(255, 211, 61, 0.35));
+}
+
+.scan-pricing-pop .scan-menu-group-label {
+  padding: 0.42rem 0.55rem 0.2rem;
+  margin-top: 0.25rem;
+  border-top: 1px solid rgb(255 255 255 / 0.08);
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted, #a9a4b8);
+}
+
+.scan-pricing-pop .scan-menu-opt.is-suggested {
+  color: var(--yellow, #ffd33d);
+  font-weight: 700;
+}
+
+.scan-pricing-pop .scan-menu-opt.is-suggested:hover,
+.scan-pricing-pop .scan-menu-opt.is-suggested.on {
+  background: rgba(255, 211, 61, 0.14);
+  color: var(--yellow, #ffd33d);
+}

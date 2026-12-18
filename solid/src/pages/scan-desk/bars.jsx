@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack }
 import { encodeQr, qrLogoLayout, qrPath } from '@market/qr.js';
 import { phoneConnectUrl } from '@market/scan-api.js';
 import { CONDITIONS, STACK_SIZES } from '@market/scan-model.js';
-import { ScanFlagPicker, ScanRarityPicker } from './pickers.jsx';
+import { PricingPicker, ScanFlagPicker, ScanRarityPicker } from './pickers.jsx';
 import { HELP_SECTIONS } from '@market/scan-shortcuts.js';
 import {
   ambiguousBoxName,
@@ -561,29 +561,19 @@ export function DefaultsBar(props) {
           <SilverPricingGate compact />
         </Show>
         <Show when={props.showPricing && props.silver !== false}>
-          <label class="sd-field sd-pricing">
+          <div class="sd-field sd-pricing">
             <span>Pricing</span>
-            <select
+            <PricingPicker
               value={pricingChoiceValue(d())}
-              data-testid="scan-pricing"
-              onChange={(e) => {
-                const next = e.currentTarget.value;
+              groups={pricingList().groups}
+              strategies={pricingList().strategies}
+              pricing={props.pricing}
+              testId="scan-pricing"
+              onChange={(next) => {
                 if (next !== pricingChoiceValue(d())) props.onChange(pricingChoicePatch(next));
               }}
-            >
-              <Show when={pricingList().groups.length}>
-                <optgroup label="Add to a group">
-                  <For each={pricingList().groups}>{(o) => <option value={o.value}>{o.label}</option>}</For>
-                </optgroup>
-              </Show>
-              <Show when={pricingList().strategies.length}>
-                <optgroup label="Price once with a strategy">
-                  <For each={pricingList().strategies}>{(o) => <option value={o.value}>{o.label}</option>}</For>
-                </optgroup>
-              </Show>
-              <option value="">Suggested prices (active market, then Pokoin trend)</option>
-            </select>
-          </label>
+            />
+          </div>
         </Show>
       </div>
       <Show when={props.showPricing && pricingHint(d())}>
