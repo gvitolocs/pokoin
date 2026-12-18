@@ -1718,8 +1718,16 @@ async fn card_quote(deps: &MarketDeps, params: &Json) -> Result<Json> {
     if let Some(live_offers) = fetch_live_market_offers(
         deps,
         Some(blueprint_id),
-        if condition_given { Some(cond.primary) } else { None },
-        if language_given { Some(lang.code) } else { None },
+        if condition_given {
+            Some(cond.primary)
+        } else {
+            None
+        },
+        if language_given {
+            Some(lang.code)
+        } else {
+            None
+        },
         Some(facet.reverse),
         Some(facet.first_edition),
         None,
@@ -3884,8 +3892,9 @@ async fn fetch_live_market_offers(
         ),
     );
 
-    let mut merged: HashMap<(String, String, String, String, String), (i64, i64, i64, String)> =
-        HashMap::new();
+    type OfferKey = (String, String, String, String, String);
+    type OfferVal = (i64, i64, i64, String);
+    let mut merged: HashMap<OfferKey, OfferVal> = HashMap::new();
     for row in engine_res
         .unwrap_or_default()
         .into_iter()
@@ -3905,7 +3914,10 @@ async fn fetch_live_market_offers(
         }
         let offers = row.get("offers").and_then(Json::as_i64).unwrap_or(0);
         let day = row_text(&row, "day");
-        let epoch = row.get("observed_epoch").and_then(Json::as_i64).unwrap_or(0);
+        let epoch = row
+            .get("observed_epoch")
+            .and_then(Json::as_i64)
+            .unwrap_or(0);
         let key = (st, cond, lang, fin, fe);
         match merged.get(&key) {
             Some((seen_epoch, _, _, _)) if *seen_epoch >= epoch => {}
@@ -3924,7 +3936,7 @@ async fn fetch_live_market_offers(
     let want_fe = first_edition.map(|f| if f { "Y" } else { "N" });
     let want_st = seller_type.map(|s| s.to_lowercase());
 
-    let matches_filters = |k: &(String, String, String, String, String), strict: bool| -> bool {
+    let matches_filters = |k: &OfferKey, strict: bool| -> bool {
         let (st, cond, lang, fin, fe) = k;
         if let Some(ref ws) = want_st {
             if st != ws {
@@ -3957,11 +3969,16 @@ async fn fetch_live_market_offers(
         true
     };
 
-    let mut rows: Vec<(&(String, String, String, String, String), &(i64, i64, i64, String))> =
-        merged.iter().filter(|(k, _)| matches_filters(k, true)).collect();
+    let mut rows: Vec<(&OfferKey, &OfferVal)> = merged
+        .iter()
+        .filter(|(k, _)| matches_filters(k, true))
+        .collect();
     let mut exact_match = true;
     if rows.is_empty() {
-        rows = merged.iter().filter(|(k, _)| matches_filters(k, false)).collect();
+        rows = merged
+            .iter()
+            .filter(|(k, _)| matches_filters(k, false))
+            .collect();
     }
     if rows.is_empty() {
         exact_match = false;
@@ -4045,8 +4062,11 @@ async fn fetch_live_market_offers(
     }))
 }
 
-async fn card_market_offers(deps: &MarketDeps, params: &Json) -> Result<Json> {
-    let required = require_card(&deps.db, params).await?;
+async fn card_market_offers(
+    deps: &MarketDeps,
+    params: &Json,
+) -> std::result::Result<Json, Box<ApiError>> {
+    let required = require_card(&deps.db, params).await.map_err(Box::new)?;
     let card = match required {
         Required::Card(card) => card,
         Required::Failure(body) => return Ok(body),
@@ -4068,8 +4088,16 @@ async fn card_market_offers(deps: &MarketDeps, params: &Json) -> Result<Json> {
     let offers = fetch_live_market_offers(
         deps,
         blueprint_id,
-        if !cond_raw.is_empty() { Some(cond.primary) } else { None },
-        if !lang_raw.is_empty() { Some(lang.code) } else { None },
+        if !cond_raw.is_empty() {
+            Some(cond.primary)
+        } else {
+            None
+        },
+        if !lang_raw.is_empty() {
+            Some(lang.code)
+        } else {
+            None
+        },
         reverse_filter,
         first_ed_filter,
         seller_type,
@@ -4127,7 +4155,9 @@ pub(crate) async fn run_tool(deps: &MarketDeps, tool: &str, params: &Json) -> Re
     match tool {
         "resolve_card" => resolve_card(&deps.db, params).await,
         "card_quote" => card_quote(deps, params).await,
-        "card_market_offers" => card_market_offers(deps, params).await,
+        "card_market_offers" => card_market_offers(deps, params)
+            .await
+            .map_err(|error| (*error).clone()),
         "card_ocr" => card_ocr(deps, params).await,
         "card_liquidity" => card_liquidity(deps, params).await,
         "collection_quote" => collection_quote(deps, params).await,
