@@ -80,8 +80,9 @@ const SOURCE_BASES = {
     { id: 'avg30', label: '30-day average', hint: 'Average sale price, last 30 days', words: '30-day average' },
   ],
   cardmarketoffers: [
-    { id: 'pro', label: 'Professional offer', hint: 'The cheapest professional or powerseller offer we scanned', words: 'cheapest professional offer' },
-    { id: 'private', label: 'Private offer', hint: 'The cheapest private seller offer we scanned', words: 'cheapest private offer' },
+    { id: 'pro', label: 'Pro sellers', hint: 'Professional & powerseller offers', words: 'cheapest professional offer' },
+    { id: 'private', label: 'Private sellers', hint: 'Private individual seller offers', words: 'cheapest private offer' },
+    { id: 'all', label: 'All sellers', hint: 'Cheapest offer (pro + private)', words: 'cheapest offer (all sellers)' },
   ],
   tcgplayer: [
     { id: 'market', label: 'Market price', hint: 'TCGplayer’s price from recent sales', words: 'market price (USD → EUR)' },
@@ -468,7 +469,17 @@ export function strategyComp(comp, input) {
   // undefined: an answer from before the `sources` block.
   const fromSources = () => {
     if (!comp.sources || typeof comp.sources !== 'object') return undefined;
-    const entry = comp.sources[source]?.[basis]?.[matchKey(effectiveMatch(strategy))];
+    const k = matchKey(effectiveMatch(strategy));
+    if (source === 'cardmarketoffers' && basis === 'all') {
+      const cm = comp.sources[source];
+      const proEntry = cm?.pro?.[k];
+      const privEntry = cm?.private?.[k];
+      const proVal = proEntry ? choose(proEntry.pkn, proEntry.grossPkn) : null;
+      const privVal = privEntry ? choose(privEntry.pkn, privEntry.grossPkn) : null;
+      if (proVal != null && privVal != null) return Math.min(proVal, privVal);
+      return proVal ?? privVal ?? null;
+    }
+    const entry = comp.sources[source]?.[basis]?.[k];
     return entry ? choose(entry.pkn, entry.grossPkn) : null;
   };
   if (source === 'pokoin' && basis === 'offers') return positive(comp.pokoinCheapestPkn) ?? sold();

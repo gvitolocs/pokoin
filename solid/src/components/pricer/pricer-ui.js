@@ -271,7 +271,14 @@ export function exampleSteps(input, comp = SAMPLE_COMP, ctx = EUR_CONTEXT) {
       const label = PRICER_SOURCES.find((entry) => entry.id === source)?.label || source;
       // "Cardmarket 7-day average", "TCGplayer market price": the basis as the editor names it.
       const named = `${label} ${(pricerBases(source).find((entry) => entry.id === basis)?.label || basis).toLowerCase()}`;
-      const entry = comp?.sources?.[source]?.[basis]?.[matchKey(effectiveMatch(strategy))];
+      const effKey = matchKey(effectiveMatch(strategy));
+      let entry = comp?.sources?.[source]?.[basis]?.[effKey];
+      if (source === 'cardmarketoffers' && basis === 'all') {
+        const proE = comp?.sources?.cardmarketoffers?.pro?.[effKey];
+        const privE = comp?.sources?.cardmarketoffers?.private?.[effKey];
+        if (proE && privE) entry = (Number(privE.pkn) || Infinity) < (Number(proE.pkn) || Infinity) ? privE : proE;
+        else entry = proE || privE;
+      }
       if (source === 'cardmarket' || source === 'cardmarketoffers') {
         const eur = entry?.eur != null ? `€${Number(entry.eur).toFixed(2)}` : null;
         // Both are EUR: under a EUR display the number needs no conversion.
@@ -400,6 +407,15 @@ export function strategyTile(input, ctx = EUR_CONTEXT) {
   }
   if (ROUNDING_CHIP[strategy.rounding]) rules.push(ROUNDING_CHIP[strategy.rounding]);
   if (strategy.minPkn > 0) rules.push(`min ${money(strategy.minPkn)}`);
+  if (strategy.source === 'cardmarketoffers') {
+    rules.push(
+      strategy.basis === 'all'
+        ? 'All sellers'
+        : strategy.basis === 'private'
+          ? 'Private sellers'
+          : 'Pro sellers',
+    );
+  }
   if (strategy.source === 'cardtrader' && strategy.basis === 'offers') {
     rules.push(
       strategy.zeroOnly
@@ -465,6 +481,9 @@ export function draftChanged(draft, saved) {
  * are never rewritten.
  */
 export function withSource(draft, source) {
+  if (source === 'cardmarket') {
+    return { ...(draft || {}), source: 'cardmarketoffers', basis: 'all' };
+  }
   const bases = pricerBases(source);
   const basis = bases.some((entry) => entry.id === draft?.basis) ? draft.basis : bases[0].id;
   return { ...(draft || {}), source, basis };
@@ -483,18 +502,49 @@ export function editorSource(source) {
  * unlabelled group. `note` says how current that group's numbers are.
  */
 export function editorBasisGroups(source) {
-  if (editorSource(source) !== 'cardmarket') return [{ label: '', note: '', entries: pricerBases(source).map((entry) => ({ ...entry, source })) }];
+  if (editorSource(source) !== 'cardmarket') {
+    return [{
+      label: '',
+      note: '',
+      entries: pricerBases(source).map((entry) => ({
+        ...entry,
+        source,
+        icon: source === 'cardtrader' && entry.id === 'offers' ? 'offers' : undefined,
+      })),
+    }];
+  }
+  const guide = pricerBases('cardmarket').map((entry) => ({ ...entry, source: 'cardmarket' }));
+  // Put Lowest ask first in the price guide row, right below Current offers.
+  const lowFirst = [
+    ...guide.filter((e) => e.id === 'low'),
+    ...guide.filter((e) => e.id !== 'low'),
+  ];
   return [
-    { label: 'Price guide', note: '', entries: pricerBases('cardmarket').map((entry) => ({ ...entry, source: 'cardmarket' })) },
     {
-      label: 'Seller offers we scan',
-      note: 'Scanned offers can be several days old. Cards without a recent scan get no price.',
-      entries: pricerBases('cardmarketoffers').map((entry) => ({ ...entry, source: 'cardmarketoffers' })),
+      label: '',
+      note: '',
+      entries: [
+        {
+          id: 'all',
+          source: 'cardmarketoffers',
+          label: 'Current offers',
+          hint: 'Cheapest live offer for this exact condition, language & finish',
+          recommended: true,
+          icon: 'offers',
+        },
+      ],
     },
+    { label: 'Price guide', note: '', entries: lowFirst },
   ];
 }
 
 export function withEditorBasis(draft, entry) {
+  if (entry.source === 'cardmarketoffers') {
+    const keep = draft?.source === 'cardmarketoffers' && ['all', 'pro', 'private'].includes(draft?.basis)
+      ? draft.basis
+      : (entry.id || 'all');
+    return { ...draft, source: 'cardmarketoffers', basis: keep };
+  }
   return { ...draft, source: entry.source, basis: entry.id };
 }
 
