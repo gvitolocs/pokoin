@@ -2819,6 +2819,25 @@ html.is-card-banding * {
   background: #161d29;
 }
 
+.tile-quote .quote-oversized {
+  position: absolute;
+  top: 0.45rem;
+  left: 0.45rem;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  padding: 0.12rem 0.46rem;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.25;
+  white-space: nowrap;
+  color: #f6c945;
+  background: #161d29;
+  border: 1px solid rgba(246, 201, 69, 0.35);
+}
+
 .tile-quote .quote-trend.is-up { color: #3dcf74; }
 .tile-quote .quote-trend.is-down { color: #ff7a7a; }
 .tile-quote .quote-trend-arrow { font-size: 0.55rem; flex: none; }

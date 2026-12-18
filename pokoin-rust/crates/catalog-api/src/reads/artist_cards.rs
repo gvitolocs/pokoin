@@ -351,7 +351,7 @@ fn desk_card_count(stored: Option<f64>, rows: usize, limit: i64) -> f64 {
 async fn artist_cards_for_slug(state: &RouteState, artist_slug: Option<&str>, artist: Option<&str>, limit_raw: Option<&str>, tiles: bool) -> Result<Value, sqlx::Error> {
     let slugs = artist_display::slug_aliases_for_artist_slug(artist_slug.map(|v| Value::String(v.to_owned())).as_ref());
     let names = artist_display::lookup_aliases_for_artist_name(artist.map(|v| Value::String(v.to_owned())).as_ref());
-    let mut where_clause = String::from("where coalesce(versions.homepage_image_url, versions.preview_image_url, versions.cdn_image_url, versions.image_url) is not null");
+    let mut where_clause = String::from("where coalesce(versions.homepage_image_url, versions.preview_image_url, versions.cdn_image_url, versions.image_url) is not null and coalesce(versions.product_type, 'card') <> 'jumbo'");
     let mut binds: Vec<Bind> = Vec::new();
     if !slugs.is_empty() {
         binds.push(Bind::TextArray(slugs.clone()));
