@@ -1,7 +1,7 @@
 import { ARTOFPKM_FIGURE_MASK_REV, ARTOFPKM_FIGURE_MASK_VERSIONS } from './figure-masks-artofpkm.js';
 import { resolveArtLayout } from './art-layout.js';
 
-const FIGURE_MASK_REV = 'biref-14';
+const FIGURE_MASK_REV = 'biref-17';
 const CLEAN_FULLART_REV = 'clean-1';
 
 const figureBoxLoads = new Map();
