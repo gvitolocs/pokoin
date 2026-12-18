@@ -1,5 +1,6 @@
 import { createSignal, For, onSettled, Show } from 'solid-js';
 import { fetchSellerApiGrants, sellerApiGrantAction } from '@market/api.js';
+import CopyFeedback from '../CopyFeedback.jsx';
 import { getBearer } from '../../stores/auth.js';
 
 /** Where Card Rails takes the token. */
@@ -129,7 +130,9 @@ export default function SellerApiPanel() {
               <span class="sr-only">New Pokoin API token</span>
               <input type="text" readOnly value={created()?.token || ''} onFocus={(event) => event.currentTarget.select()} />
             </label>
-            <button type="button" class="btn" onClick={copyToken}>{copied() ? 'Copied' : 'Copy token'}</button>
+            <button type="button" class="btn ui-copy-btn" data-done={copied() ? '' : undefined} onClick={copyToken}>
+              <CopyFeedback copied={copied()} label="Copy token" doneLabel="Copied" />
+            </button>
           </div>
           <p class="page-lede muted">
             Paste it into {grantAppName(created()?.grant)} where it asks for your Pokoin grant.

@@ -367,7 +367,13 @@ export default function ShopListingRow(props) {
                 confirmAdded();
               }}
             >
-              <CartIcon />
+              <span class="shop-cart-morph" aria-hidden="true">
+                <CartIcon />
+                <svg class="shop-cart-check" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M5 13l4.5 4.5L19 7" pathLength="1" />
+                </svg>
+              </span>
+              <span class="shop-cart-ring" aria-hidden="true" />
             </button>
             <Show when={toast()}>
               <Portal>

@@ -19,6 +19,7 @@ import {
 import { game, gameHref } from '@market/game.js';
 import { formatFiatFromPkn, formatLocalFromPkn, formatPkn } from '@market/pkn.js';
 import CardArt from '../components/CardArt.jsx';
+import CopyFeedback from '../components/CopyFeedback.jsx';
 import CompetitiveNav, { CompLoading, Flag, NotInSnapshot, PlaceBadge, useAsync } from '../components/CompetitiveNav.jsx';
 import { buyerCurrency, buyerFormat } from '../stores/buyer.js';
 import { addCartItem } from '../stores/cart.js';
@@ -547,8 +548,8 @@ export default function CompetitiveDecklist() {
                       <a class="btn ghost deck-btn-sell" href={sellHref()}>
                         Sell this list
                       </a>
-                      <button type="button" class="btn ghost deck-btn-copy" onClick={copyDeckText}>
-                        {copied() ? 'Copied ✓' : 'Copy list'}
+                      <button type="button" class="btn ghost deck-btn-copy ui-copy-btn" data-done={copied() ? '' : undefined} onClick={copyDeckText}>
+                        <CopyFeedback copied={copied()} label="Copy list" doneLabel="Copied" />
                       </button>
                     </div>
                   </div>

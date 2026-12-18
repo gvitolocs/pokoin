@@ -18137,3 +18137,328 @@ button.sold-graph-key.is-source:hover { color: var(--text); }
     transition: none;
   }
 }
+
+
+/* ============================================================================
+   Shared Micro-Interaction Primitives
+   Adapted from flohoeller/affectui (ThinkingLoader) & guanmo-ai/ui-moments
+   (Copy Button, Add-to-Cart morph/ring, spring press tokens) — all MIT.
+   ============================================================================ */
+:root {
+  --ui-spring: cubic-bezier(0.3, 1.45, 0.5, 1);
+  --ui-ease: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Poko AI Thinking Loader (affectUI ThinkingLoader, Night Space gold theme) */
+.chat-typing-row {
+  display: flex;
+  align-items: center;
+  padding: 0.2rem 0;
+}
+
+.ui-tl {
+  --ui-tl-ink: #f8f5ec;
+  --ui-tl-text: rgb(245 236 210 / 0.72);
+  --ui-tl-ray: var(--yellow, #ffd33d);
+  --ui-tl-bg: rgb(255 211 61 / 0.08);
+  --ui-tl-line: rgb(255 211 61 / 0.24);
+  --ui-tl-shine: #fff3bf;
+  --ui-tl-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ui-tl-h: 32px;
+  --ui-tl-font: 0.8125rem;
+  --ui-tl-icon: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  height: var(--ui-tl-h);
+  padding: 0 13px 0 10px;
+  border-radius: 999px;
+  background: var(--ui-tl-bg);
+  box-shadow: inset 0 0 0 1px var(--ui-tl-line), 0 4px 14px rgb(0 0 0 / 0.28);
+  color: var(--ui-tl-text);
+  font-size: var(--ui-tl-font);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.005em;
+  max-width: 100%;
+  vertical-align: middle;
+}
+
+.ui-tl[data-size="sm"] {
+  --ui-tl-h: 28px;
+  --ui-tl-font: 0.76rem;
+  --ui-tl-icon: 13px;
+  gap: 7px;
+  padding: 0 11px 0 9px;
+}
+
+.ui-tl[data-variant="plain"] {
+  padding: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.ui-tl__icon {
+  position: relative;
+  flex: none;
+  width: var(--ui-tl-icon);
+  height: var(--ui-tl-icon);
+}
+
+.ui-tl__icon svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.ui-tl__spinner line {
+  stroke: var(--ui-tl-ray);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  opacity: 0.18;
+  animation: ui-tl-ray 800ms linear infinite;
+}
+
+.ui-tl__text {
+  position: relative;
+  display: block;
+  min-width: 0;
+  height: 1.3em;
+  overflow: hidden;
+  transition: width 420ms var(--ui-tl-ease);
+}
+
+.ui-tl__label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  line-height: 1.3em;
+  white-space: nowrap;
+}
+
+.ui-tl__label--in {
+  animation: ui-tl-in 420ms var(--ui-tl-ease) both;
+}
+
+.ui-tl__label--out {
+  animation: ui-tl-out 300ms var(--ui-tl-ease) both;
+}
+
+.ui-tl__shine::after {
+  content: attr(data-text);
+  content: attr(data-text) / "";
+  position: absolute;
+  inset: 0;
+  white-space: nowrap;
+  color: transparent;
+  background: linear-gradient(90deg, transparent 36%, var(--ui-tl-shine) 50%, transparent 64%) 100% 0 / 300% 100% no-repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: ui-tl-sweep 1.8s linear infinite;
+  pointer-events: none;
+}
+
+@keyframes ui-tl-ray {
+  0% { opacity: 1; }
+  100% { opacity: 0.18; }
+}
+
+@keyframes ui-tl-in {
+  from { opacity: 0; transform: translateY(70%); filter: blur(3px); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+
+@keyframes ui-tl-out {
+  from { opacity: 1; transform: none; filter: none; }
+  to { opacity: 0; transform: translateY(-70%); filter: blur(3px); }
+}
+
+@keyframes ui-tl-sweep {
+  from { background-position: 100% 0; }
+  to { background-position: 0% 0; }
+}
+
+/* Copy Button morph (UI Moments Copy Button) */
+.ui-copy-body {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.42rem;
+}
+
+.ui-copy-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+
+.ui-copy-icon svg {
+  grid-area: 1 / 1;
+  transition: transform 0.32s var(--ui-spring), opacity 0.2s ease;
+}
+
+.ui-copy-icon .ui-copy-check {
+  opacity: 0;
+  transform: scale(0.75);
+}
+
+.ui-copy-icon .ui-copy-check path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  transition: stroke-dashoffset 0.34s var(--ui-ease) 0.06s;
+}
+
+.ui-copy-icon[data-done] .ui-copy-clip,
+[data-done] .ui-copy-icon .ui-copy-clip {
+  transform: scale(0.42);
+  opacity: 0;
+}
+
+.ui-copy-icon[data-done] .ui-copy-check,
+[data-done] .ui-copy-icon .ui-copy-check {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.ui-copy-icon[data-done] .ui-copy-check path,
+[data-done] .ui-copy-icon .ui-copy-check path {
+  stroke-dashoffset: 0;
+}
+
+.ui-copy-swap {
+  display: inline-grid;
+  overflow: hidden;
+  line-height: 1.25;
+}
+
+.ui-copy-slot {
+  grid-area: 1 / 1;
+  white-space: nowrap;
+  transition: transform 0.36s var(--ui-spring), opacity 0.22s ease;
+}
+
+.ui-copy-slot:last-child {
+  transform: translateY(115%);
+  opacity: 0;
+}
+
+[data-done] > .ui-copy-swap .ui-copy-slot:first-child,
+[data-done] .ui-copy-swap .ui-copy-slot:first-child {
+  transform: translateY(-115%);
+  opacity: 0;
+}
+
+[data-done] > .ui-copy-swap .ui-copy-slot:last-child,
+[data-done] .ui-copy-swap .ui-copy-slot:last-child {
+  transform: translateY(0);
+  opacity: 1;
+}
+
+.btn.ghost.ui-copy-btn[data-done] {
+  border-color: rgb(62 224 176 / 0.55);
+  color: #6ff0c8;
+  background: rgb(62 224 176 / 0.1);
+}
+
+/* Add-to-Cart SVG check draw + emerald ring pulse (UI Moments) */
+.shop-icon.is-cart {
+  position: relative;
+}
+
+.shop-cart-morph {
+  display: grid;
+  place-items: center;
+}
+
+.shop-cart-morph > svg {
+  grid-area: 1 / 1;
+  transition: transform 0.32s var(--ui-spring), opacity 0.2s ease;
+}
+
+.shop-cart-check {
+  opacity: 0;
+  transform: scale(0.5);
+}
+
+.shop-cart-check path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  transition: stroke-dashoffset 0.34s var(--ui-ease) 0.06s;
+}
+
+.shop-icon.is-cart.is-added .shop-cart-morph > svg:first-child {
+  opacity: 0;
+  transform: scale(0.45) rotate(-12deg);
+}
+
+.shop-icon.is-cart.is-added .shop-cart-check {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.shop-icon.is-cart.is-added .shop-cart-check path {
+  stroke-dashoffset: 0;
+}
+
+.shop-cart-ring {
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  border: 2px solid #6ff0c8;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.shop-icon.is-cart.is-added .shop-cart-ring {
+  animation: ui-cart-ring 480ms var(--ui-ease) forwards;
+}
+
+@keyframes ui-cart-ring {
+  0% { opacity: 0.78; transform: scale(0.9); }
+  100% { opacity: 0; transform: scale(1.42); }
+}
+
+/* Topbar cart badge spring pop when item added */
+.icon-nav .cart-chip em.is-bumping {
+  animation: ui-badge-bump 380ms var(--ui-spring);
+}
+
+@keyframes ui-badge-bump {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.38); }
+  100% { transform: scale(1); }
+}
+
+/* Tactile spring press on segmented controls (UI Moments interaction tokens) */
+.price-unit-toggle button,
+.scan-view-toggle button,
+.scan-intent-toggle button {
+  transition: background-color 160ms var(--ui-ease), color 160ms var(--ui-ease), border-color 160ms var(--ui-ease), transform 140ms var(--ui-spring);
+}
+
+.price-unit-toggle button:active:not(:disabled),
+.scan-view-toggle button:active:not(:disabled),
+.scan-intent-toggle button:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-tl *,
+  .ui-tl *::after,
+  .ui-copy-icon svg,
+  .ui-copy-icon .ui-copy-check path,
+  .ui-copy-slot,
+  .shop-cart-morph > svg,
+  .shop-cart-check path,
+  .shop-cart-ring,
+  .icon-nav .cart-chip em.is-bumping {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+  .ui-tl__spinner line { opacity: 0.6; }
+  .ui-tl__shine::after { display: none; }
+}

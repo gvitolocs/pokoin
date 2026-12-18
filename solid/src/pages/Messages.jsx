@@ -24,6 +24,7 @@ import Avatar from '../components/Avatar.jsx';
 import ChatListingTag from '../components/ChatListingTag.jsx';
 import ChatPhotos from '../components/ChatPhotos.jsx';
 import ChatText from '../components/ChatText.jsx';
+import PokoThinking from '../components/PokoThinking.jsx';
 import { createChatThread } from '../lib/chat-thread.js';
 import { createPokoThread } from '../lib/poko-thread.js';
 import { accountProfile } from '../stores/account.js';
@@ -468,7 +469,11 @@ function PokoConversation() {
                 </div>
               )}
             </For>
-            <Show when={pokoThread.busy()}><p class="chat-muted">…</p></Show>
+            <Show when={pokoThread.busy()}>
+              <div class="chat-typing-row">
+                <PokoThinking />
+              </div>
+            </Show>
           </section>
           <Show when={cards().length}>
             <div class="chat-photo-draft poko-card-draft">

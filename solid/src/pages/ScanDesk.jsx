@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, flush, For, onSettled, Show, untrack } from 'solid-js';
 import { useLocation, useSearchParams } from '@solidjs/router';
 import StockNav from '../components/StockNav.jsx';
+import { createSmoothNumber } from '../lib/smooth-number.js';
 import {
   applyPricing,
   fetchCardSales,
@@ -648,13 +649,15 @@ function ScanDeskDesk(props) {
     }
     return batchValue(subset);
   });
+  const smoothBatchPkn = createSmoothNumber(() => value().totalPkn, { duration: 280 });
+  const smoothSelectedPkn = createSmoothNumber(() => selectedValue().totalPkn, { duration: 240 });
   const valueLabel = createMemo(() => {
     if (submitIntent() === 'collection' || !(value().totalPkn > 0)) return '';
-    return `Batch ${formatSellerPrice(value().totalPkn, priceCurrency())}`;
+    return `Batch ${formatSellerPrice(smoothBatchPkn(), priceCurrency())}`;
   });
   const selectedValueLabel = createMemo(() => {
     if (submitIntent() === 'collection' || !picked().size) return '';
-    return `Selected (${picked().size}) ${formatSellerPrice(selectedValue().totalPkn, priceCurrency())}`;
+    return `Selected (${picked().size}) ${formatSellerPrice(smoothSelectedPkn(), priceCurrency())}`;
   });
   const phaseInfo = createMemo(() => phaseText(sessionPhase(session(), now(), serverOffset()), session()));
   const closed = () => Boolean(batch() && batch().status !== 'open');
