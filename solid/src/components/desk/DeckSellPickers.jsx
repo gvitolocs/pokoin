@@ -493,6 +493,7 @@ export function SellLocationPick(props) {
     const q = String(props.value || '').trim().toLowerCase();
     const seen = new Set();
     const out = [];
+    out.push({ name: '', label: 'No location', meta: 'Clear', isNone: true });
     for (const box of props.boxes || []) {
       const name = String(box?.box ?? box ?? '').trim();
       if (!name) continue;
@@ -532,7 +533,7 @@ export function SellLocationPick(props) {
           role="combobox"
           aria-expanded={open() ? 'true' : 'false'}
           aria-autocomplete="list"
-          placeholder={props.placeholder || 'Box A, Binder 1…'}
+          placeholder={props.placeholder || 'No location'}
           value={props.value || ''}
           onFocus={() => { setOpen(true); setActive(0); }}
           onInput={(e) => {
@@ -591,12 +592,12 @@ export function SellLocationPick(props) {
                 <button
                   type="button"
                   role="option"
-                  class={{ 'is-active': idx() === active() }}
+                  class={{ 'is-active': idx() === active(), 'is-none': Boolean(item.isNone) }}
                   aria-selected={String(props.value || '').trim().toLowerCase() === item.name.toLowerCase() ? 'true' : 'false'}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => choose(item.name)}
                 >
-                  <span class="dsp-opt-label">{item.name}</span>
+                  <span class="dsp-opt-label">{item.label || item.name}</span>
                   <span class="dsp-loc-meta muted">{item.meta}</span>
                 </button>
               </li>

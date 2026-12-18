@@ -807,7 +807,7 @@ export default function ListingForm(props) {
       acquiredAt: acquiredAt(),
       collectionOnly: collectionOnly(),
       // An edit only moves the box slot when the server said where it is.
-      sendLocation: stockReady() && ownLocation() !== null,
+      sendLocation: boxTouched || (stockReady() && ownLocation() !== null),
       // A chosen rule prices the listing itself, so no price goes with its PATCH.
       priceTyped: patchCarriesPrice(pricingPick(), priceTyped),
       sellerUid: uid() || props.editing?.sellerUid,
@@ -1436,7 +1436,7 @@ export default function ListingForm(props) {
                 value={box()}
                 onChange={(event) => chooseBox(event.currentTarget.value)}
               >
-                <option value="" selected={!box()}>None</option>
+                <option value="" selected={!box()}>No location</option>
                 <For each={boxOptions()}>
                   {(name) => <option value={name} selected={name === box()}>{name}</option>}
                 </For>
@@ -1703,7 +1703,7 @@ export default function ListingForm(props) {
             value={box()}
             onChange={(event) => chooseBox(event.currentTarget.value)}
           >
-            <option value="" selected={!box()}>None</option>
+            <option value="" selected={!box()}>No location</option>
             <For each={boxOptions()}>
               {(name) => <option value={name} selected={name === box()}>{name}</option>}
             </For>

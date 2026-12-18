@@ -5,6 +5,7 @@ import { priceGame } from '@market/inventory-price.js';
 import { cardReference, writeListingDrag } from '@market/chat-listing.js';
 import { conditionChipSrc, rarityIconSrc } from '@market/listing-meta.js';
 import { flagSrc } from '@market/locale.js';
+import { boxMenuItems } from './defaults-state.js';
 import {
   artworkVersionLabel,
   artworkVersionShortLabel,
@@ -565,28 +566,128 @@ export function FlagControls(props) {
 
 /** The box the card sits in and the slot this batch gave it inside that box. */
 export function LocationControl(props) {
+  const [open, setOpen] = createSignal(false);
+  const [filtering, setFiltering] = createSignal(false);
+  const [draft, setDraft] = createSignal(props.row.location ?? '');
+  const [active, setActive] = createSignal(0);
+  const items = () => boxMenuItems(props.boxes || [], open() && filtering() ? draft() : '', { currentLocation: props.row.location || '' });
+  const showMenu = () => {
+    if (!open()) return false;
+    const list = items();
+    if (!list.length) return false;
+    if (list.length === 1 && list[0].kind === 'none' && !String(draft() || '').trim() && !String(props.row.location || '').trim()) {
+      return false;
+    }
+    return true;
+  };
+  const choose = (value) => {
+    const next = String(value ?? '');
+    setDraft(next);
+    setOpen(false);
+    if (next !== String(props.row.location ?? '')) {
+      props.onPatch({ location: next });
+    }
+  };
   return (
     <Show
       when={!props.closed}
       fallback={(
         <>
-          {props.row.location}
+          {props.row.location || 'No location'}
           <b class="loc-slot">{slotText(props.slot)}</b>
         </>
       )}
     >
-      <input
-        value={props.row.location ?? ''}
-        placeholder="Location"
-        tabindex={-1}
-        maxlength={64}
-        onBlur={(e) => {
-          if (e.currentTarget.value !== props.row.location) props.onPatch({ location: e.currentTarget.value });
-        }}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') e.currentTarget.blur();
-        }}
-      />
+      <span class="sd-row-loc-wrap">
+        <input
+          value={open() ? draft() : (props.row.location ?? '')}
+          placeholder="No location"
+          tabindex={-1}
+          maxlength={64}
+          autocomplete="off"
+          role="combobox"
+          aria-expanded={String(showMenu())}
+          onClick={() => {
+            setDraft(props.row.location ?? '');
+            setFiltering(false);
+            setActive(0);
+            setOpen(true);
+          }}
+          onFocus={() => {
+            setDraft(props.row.location ?? '');
+            setFiltering(false);
+            setActive(0);
+            setOpen(true);
+          }}
+          onInput={(e) => {
+            setDraft(e.currentTarget.value);
+            setFiltering(true);
+            setActive(0);
+            setOpen(true);
+          }}
+          onBlur={(e) => {
+            setFiltering(false);
+            setOpen(false);
+            const next = e.currentTarget.value;
+            if (next !== String(props.row.location ?? '')) props.onPatch({ location: next });
+          }}
+          onKeyDown={(e) => {
+            if (showMenu()) {
+              const list = items();
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                setActive((i) => Math.min(list.length - 1, i + 1));
+                return;
+              }
+              if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                setActive((i) => Math.max(0, i - 1));
+                return;
+              }
+              if (e.key === 'Enter' && list[active()]) {
+                e.preventDefault();
+                choose(list[active()].value);
+                e.currentTarget.blur();
+                return;
+              }
+              if (e.key === 'Escape') {
+                setOpen(false);
+                return;
+              }
+            }
+            if (e.key === 'Enter') e.currentTarget.blur();
+          }}
+        />
+        <Show when={showMenu()}>
+          <ul class="sd-box-menu sd-row-loc-menu" role="listbox" aria-label="Row location">
+            <For each={items()}>
+              {(item, i) => (
+                <li role="presentation">
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={String(i() === active())}
+                    class={[
+                      {
+                        on: i() === active(),
+                        'sd-box-none': item.kind === 'none',
+                        'is-current': item.kind === 'none'
+                          ? !String(props.row.location || '').trim()
+                          : String(props.row.location || '').trim().toLowerCase() === item.value.toLowerCase(),
+                      },
+                    ]}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onMouseEnter={() => setActive(i())}
+                    onClick={() => choose(item.value)}
+                  >
+                    {item.label}
+                  </button>
+                </li>
+              )}
+            </For>
+          </ul>
+        </Show>
+      </span>
       <Show when={props.row.location && slotText(props.slot)}>
         <ScanSlotPicker
           row={props.row}
@@ -842,7 +943,7 @@ export function QueueRow(props) {
         <FlagControls row={row()} closed={props.closed} onPatch={props.onPatch} />
       </span>
       <span class="c-loc" title={slotTitle(props.slot)}>
-        <LocationControl row={row()} slot={props.slot} closed={props.closed} onPatch={props.onPatch} />
+        <LocationControl row={row()} slot={props.slot} boxes={props.boxes} closed={props.closed} onPatch={props.onPatch} />
       </span>
       <span class="c-qty">
         <QuantityControl row={row()} index={props.index} closed={props.closed} onPatch={props.onPatch} />
