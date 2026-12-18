@@ -20,9 +20,9 @@ for a clean scan is **zero** desktop input until submit.
 "Version" is not a field. Same-artwork groups and rarity lineups are
 navigation over printings ([VERSIONS.md](VERSIONS.md)), not attributes.
 
-Stack identity (used for merging consecutive scans and, later, for
-"similar articles in stock"): `card_id | condition | language | foil_state
-| first_edition | signed | altered | graded | grading_company | grade |
+Stack identity (kept for "similar articles in stock"; Scan Desk never merges
+consecutive scans with it anymore): `card_id | condition | language
+| foil_state | first_edition | signed | altered | graded | grading_company | grade |
 location` — PowerTools' key (`condition | language | finishType | signed |
 firstEd | countryEdition | gradingCompany | grade`) mapped to Pokoin columns,
 with **location added** because a Pokoin listing row has one location (see
@@ -34,7 +34,7 @@ Pokémon). Code: CardVault `api/_scan_connect.js` `stackKey`, SPA
 
 Bar pinned above the queue:
 
-`Language IT · Condition NM · Finish Standard · 1st Ed. · Signed · Location box1 · Start 47 · Qty 1 · Merge repeats ✓`
+`Language IT · Condition NM · Finish Standard · 1st Ed. · Signed · Location box1 · Start 47`
 
 | Default | Values | Snapshotted |
 | --- | --- | --- |
@@ -45,7 +45,6 @@ Bar pinned above the queue:
 | Location | free text ≤ 64 chars (`Box A12`, `Binder 3`) | yes |
 | Start position | 1–9999: the position inside the box the next card goes to. Suggests the position the seller stopped at last time (localStorage per box, seeded when the location changes or the batch starts). | yes |
 | Quantity per scan | 1–99 | yes |
-| Merge repeats | on / off | yes (the rule in force when the scan happened) |
 
 Price is **not** a default: it depends on the printing. Grading is per slab,
 not per pile.
@@ -69,11 +68,11 @@ heartbeat (midpoint of the round trip). Consequences:
 - A card captured just after the switch, from a phone that has not yet seen
   the new label, gets English.
 - The snapshot is written once, into immutable `defaults_snapshot` (stack /
-  position / merge rule at capture). The row's editable seller fields
+  position at capture). The row's editable seller fields
   (`language`, `condition`, `foil_state`, flags, `location`) start from that
   snapshot, and Batch Defaults also fan those fields onto every **active**
   row in the same defaults transaction so the desk bar and LANG flags stay
-  in sync. Stack / qty / merge-repeats stay batch-only. Code:
+  in sync. Stack / qty stay batch-only. Code:
   `api/_scan_connect.js` `pickDefaults`, `_scan_store.js` `setDefaults`.
 
 ## Recognition states
@@ -168,40 +167,27 @@ Status line: `187 cards · 12 need review · 3 need a price · Add 187 cards to 
 
 ## Duplicate physical cards
 
-**Decision: consecutive identical scans merge into one row and increment
-its quantity; anything else is a new row.**
-
-A scan merges into the previous **active** row of the batch when all hold:
-
-1. Merge repeats was on in the scan's snapshot.
-2. Both are `matched` (or the previous one was confirmed) with the same top
-   `card_id`.
-3. The new scan's snapshot attributes equal the previous row's **current**
-   attributes (stack key).
-4. No other scan arrived between them.
-
-The new event is stored as its own row with `status = 'merged'`,
-`merged_into = head`; the head's `quantity += snapshot.quantity`. The desktop
-flashes `Qty 1 → 2` with **Undo** (and `Mod+Z`), which restores the merged row
-as a separate row with its own quantity.
+**Decision: every physical scan stays its own row — Scan Desk never merges
+repeats.** Four copies of Charizard 4/102 (NM, EN, Box A12) are four rows of
+`Qty 1`, and a retry of the same `scanEventId` returns `duplicate: true` and
+changes nothing.
 
 Why:
 
 - Pokoin listings are **one row per identical stack** with a quantity
-  (`marketplace_user_listings.quantity_available`, checkout decrements). A
-  per-copy row model would create four listings for four copies.
-- Only **consecutive** scans merge, so the queue keeps the physical order of
-  the pile; a seller correcting "the 40th card" finds it where it was.
-- Non-consecutive repeats (A, B, A) stay separate rows, and submit creates
-  one listing per row so the review screen matches inventory 1:1. Merging
-  into existing stock is follow-up #4 in the matrix.
-- Every physical scan is kept as an event row, so no quantity is lost to
-  deduplication; only a **retry of the same `scanEventId`** is dropped.
-- Ambiguous scans never merge: each needs its own decision.
+  (`marketplace_user_listings.quantity_available`, checkout decrements), but
+  that stack is built at submit, not in the queue. Submit creates one listing
+  per row so the review screen matches inventory 1:1; merging into existing
+  stock is follow-up #4 in the matrix.
+- The queue keeps the physical order of the pile: a seller correcting "the
+  40th card" finds it where it was, and an ambiguous scan sits on its own row
+  instead of raising another card's quantity.
+- A row whose quantity was raised by a scan the seller never made is impossible
+  to audit; one row per scan keeps every event explainable on its own.
 
-Four copies of Charizard 4/102 (NM, EN, Box A12): scans 1–4 → one row
-`Qty 4`, four event rows (1 active + 3 merged). A retry of scan 3 returns
-`duplicate: true` and changes nothing.
+Older batches can still hold rows with `status = 'merged'` and
+`merged_into = head`; the desk keeps showing them and `unmerge` still restores
+one, but no new scan ever merges.
 
 ## Staged batch and submit
 

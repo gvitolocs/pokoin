@@ -30,7 +30,6 @@ export const FIELD_NAME = {
   stack: 'Current stack',
   stackSize: 'Cards per stack',
   startPosition: 'Next position',
-  mergeRepeats: 'Merge repeats',
   pricingGroupId: 'Pricing',
   pricingStrategyId: 'Pricing',
 };

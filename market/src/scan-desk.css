@@ -435,8 +435,6 @@
 .sd-seg button:last-child { border-right: 0; }
 .sd-seg button.on { background: var(--yellow); color: #111; }
 
-.sd-check { display: inline-flex; gap: 0.35rem; align-items: center; font-size: 0.82rem; color: #ddd; white-space: nowrap; }
-
 /* Manual add (PowerTools single-card Name field) */
 
 .scan-manual-add {
