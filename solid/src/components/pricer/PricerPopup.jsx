@@ -140,8 +140,9 @@ export default function PricerPopup(props) {
   const [result, setResult] = createSignal(null);
   const [busy, setBusy] = createSignal('');
   const [error, setError] = createSignal('');
-  const [creating, setCreating] = createSignal(false);
+  const [creating, setCreating] = createSignal(props.initialView === 'group');
   const [creatingStrategy, setCreatingStrategy] = createSignal(false);
+  const creatingGroupOnly = () => props.initialView === 'group' && creating() && !creatingStrategy();
   let dialog;
   const opener = typeof document !== 'undefined' ? document.activeElement : null;
 
@@ -154,6 +155,8 @@ export default function PricerPopup(props) {
       setCreatingStrategy(false);
       if (meta?.pick !== false && saved?.id) {
         pick({ kind: 'strategy', id: saved.id });
+      } else if (props.initialView === 'strategy') {
+        props.onClose();
       } else {
         queueMicrotask(focusFirst);
       }
@@ -169,8 +172,17 @@ export default function PricerPopup(props) {
   }
 
   function closeStrategyCreator() {
+    if (props.initialView === 'strategy') {
+      props.onClose();
+      return;
+    }
     setCreatingStrategy(false);
     setError('');
+    if (props.initialView === 'group') {
+      setCreating(true);
+      queueMicrotask(() => dialog?.querySelector('input')?.focus());
+      return;
+    }
     queueMicrotask(focusFirst);
   }
 
@@ -186,7 +198,13 @@ export default function PricerPopup(props) {
   const focusFirst = () => (dialog?.querySelector('.pricer-tile') || dialog?.querySelector(FOCUSABLE))?.focus();
 
   onSettled(() => {
-    focusFirst();
+    if (props.initialView === 'strategy') {
+      openStrategyCreator();
+    } else if (props.initialView === 'group') {
+      queueMicrotask(() => (dialog?.querySelector('input') || dialog?.querySelector(FOCUSABLE))?.focus());
+    } else {
+      focusFirst();
+    }
     // Esc closes and Tab comes back in wherever focus is (a removed button
     // leaves it on the page body).
     const onDocKey = (event) => {
@@ -316,11 +334,11 @@ export default function PricerPopup(props) {
         data-testid="pricer-popup"
       >
         <header class="pricer-modal-head">
-          <Show when={creatingStrategy() || (step() && !rows())}>
+          <Show when={(creatingStrategy() && props.initialView !== 'strategy') || (step() && !rows())}>
             <button
               type="button"
               class="pricer-icon-btn"
-              aria-label="Back to the strategies"
+              aria-label="Back"
               disabled={busy() === 'apply' || Boolean(strategyEditor.busy())}
               onClick={() => (creatingStrategy() ? closeStrategyCreator() : back())}
             >
@@ -329,15 +347,23 @@ export default function PricerPopup(props) {
           </Show>
           <span class="pricer-modal-mark"><TagIcon size={22} /></span>
           <div class="pricer-modal-title">
-            <h2 id={titleId}>{creatingStrategy() ? 'New strategy' : `Price ${cardsLabel(props.count)}`}</h2>
+            <h2 id={titleId}>
+              {creatingStrategy()
+                ? 'New strategy'
+                : creatingGroupOnly()
+                  ? 'New group'
+                  : `Price ${cardsLabel(props.count)}`}
+            </h2>
             <p class="pricer-modal-lede">
               {creatingStrategy()
                 ? 'Pick a market, rule, and floor. Saved strategies also appear in MyPokoin → Pricer.'
-                : step() && !rows()
-                  ? `${chosenName()}: the new prices, before anything changes.`
-                  : rows()
-                    ? 'Pick a strategy or a group for these rows. Prices are set when the batch loads.'
-                    : "Pick a strategy or a group. You'll see the new prices before anything changes."}
+                : creatingGroupOnly()
+                  ? 'Name it and pick its strategy. Saved groups also appear in MyPokoin → Pricer.'
+                  : step() && !rows()
+                    ? `${chosenName()}: the new prices, before anything changes.`
+                    : rows()
+                      ? 'Pick a strategy or a group for these rows. Prices are set when the batch loads.'
+                      : "Pick a strategy or a group. You'll see the new prices before anything changes."}
             </p>
           </div>
           <button type="button" class="pricer-icon-btn" aria-label="Close" onClick={() => props.onClose()}><CloseIcon /></button>
@@ -355,6 +381,30 @@ export default function PricerPopup(props) {
                 saveOnlyLabel="Save to list"
                 onCancel={closeStrategyCreator}
               />
+            </Match>
+            <Match when={creatingGroupOnly()}>
+              <Show
+                when={props.strategies.length}
+                fallback={(
+                  <div class="pricer-empty-create">
+                    <p class="pricer-note">Create a pricing strategy first, then you can attach a group to it.</p>
+                    <Show when={canCreateStrategy()}>
+                      <button type="button" class="btn" onClick={openStrategyCreator}>New strategy…</button>
+                    </Show>
+                  </div>
+                )}
+              >
+                <NewGroupForm
+                  class="pricer-popup-form"
+                  idPrefix={`${titleId}-group`}
+                  ctx={ctx()}
+                  groups={props.groups}
+                  strategies={props.strategies}
+                  submitLabel="Create and use"
+                  onCreate={createGroup}
+                  onCancel={() => props.onClose()}
+                />
+              </Show>
             </Match>
             <Match when={!step() || rows()}>
               <Show when={rows()}>
