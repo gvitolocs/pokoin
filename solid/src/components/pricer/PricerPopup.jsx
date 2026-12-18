@@ -26,6 +26,7 @@ const setLine = (entry) => [entry.setName, entry.collectorNumber ? `#${entry.col
 /** One strategy as a tile: action icon, market, name, rule chips, switch chips, "Used by". */
 function StrategyTile(props) {
   const tile = createMemo(() => strategyTile(props.strategy, props.ctx));
+  const stratColor = () => strategyColorHex(withStrategyVisual(props.strategy).color, tile().icon);
   // The basis beside the source name, except for CardTrader's current offers.
   const basisText = () => {
     const strategy = normalizeStrategy(props.strategy);
@@ -35,7 +36,8 @@ function StrategyTile(props) {
   return (
     <button
       type="button"
-      class={['pricer-tile', { on: props.on }]}
+      class={['pricer-tile', 'has-strat-color', { on: props.on }]}
+      style={{ '--strat-color': stratColor() }}
       aria-pressed={props.pressable ? String(Boolean(props.on)) : undefined}
       disabled={props.disabled}
       onClick={() => props.onPick()}
@@ -43,7 +45,7 @@ function StrategyTile(props) {
       <span class="pricer-tile-head">
         <span
           class={`pricer-tile-icon is-${tile().icon} has-custom-color`}
-          style={{ '--strat-color': strategyColorHex(withStrategyVisual(props.strategy).color, tile().icon) }}
+          style={{ '--strat-color': stratColor() }}
         >
           <StrategyIcon icon={withStrategyVisual(props.strategy).icon} action={tile().icon} size={18} />
         </span>
@@ -85,16 +87,25 @@ function StrategyTile(props) {
 
 /** One group as a tile: name, its strategy, card count, "Daily". */
 function GroupTile(props) {
+  const stratColor = () => (
+    props.strategy
+      ? strategyColorHex(withStrategyVisual(props.strategy).color, normalizeStrategy(props.strategy).action)
+      : null
+  );
   return (
     <button
       type="button"
-      class={['pricer-tile', 'is-group', { on: props.on }]}
+      class={['pricer-tile', 'is-group', { 'has-strat-color': Boolean(stratColor()), on: props.on }]}
+      style={stratColor() ? { '--strat-color': stratColor() } : undefined}
       aria-pressed={props.pressable ? String(Boolean(props.on)) : undefined}
       disabled={props.disabled}
       onClick={() => props.onPick()}
     >
       <span class="pricer-tile-head">
-        <span class="pricer-tile-icon"><GroupIcon size={18} /></span>
+        <span
+          class={['pricer-tile-icon', { 'has-custom-color': Boolean(stratColor()) }]}
+          style={stratColor() ? { '--strat-color': stratColor() } : undefined}
+        ><GroupIcon size={18} /></span>
         <Show when={props.group.autoDaily}><span class="pricer-badge">Daily</span></Show>
       </span>
       <strong class="pricer-tile-name">{props.group.name}</strong>
@@ -474,6 +485,7 @@ export default function PricerPopup(props) {
                   {(entry) => (
                     <GroupTile
                       group={entry()}
+                      strategy={(props.strategies || []).find((s) => String(s.id) === String(entry().strategyId)) || null}
                       strategyName={strategyName(entry().strategyId)}
                       selectedPreview={props.previewSelectedFor
                         ? props.previewSelectedFor((props.strategies || []).find((s) => String(s.id) === String(entry().strategyId)))
