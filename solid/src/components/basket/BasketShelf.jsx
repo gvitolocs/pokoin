@@ -303,12 +303,19 @@ function CardAction(props) {
  * A recommendation: scan, name, printing, why it is here, the live offer
  * (condition, language, price) and one-tap add of that exact copy.
  */
+function visibleRecReason(reason) {
+  const text = String(reason || '').trim();
+  if (!text || /^art by\b/i.test(text)) return '';
+  return text;
+}
+
 export function RecCard(props) {
   const card = () => props.card;
   const href = () => cardHref(card());
   const identity = () => printingIdentity(card());
   const name = () => displayName(card());
   const fallbackPrice = () => tilePricePkn(card());
+  const reason = () => visibleRecReason(props.reason);
   return (
     <div class="bk-pcard">
       <a class="bk-pcard-pic" href={gameHref(href())} onClick={() => openCard(card())}>
@@ -318,7 +325,7 @@ export function RecCard(props) {
         {name()}
       </a>
       <Show when={identity().tileLine}><span class="bk-pcard-id">{identity().tileLine}</span></Show>
-      <Show when={props.reason}><span class="bk-pcard-why">{props.reason}</span></Show>
+      <Show when={reason()}><span class="bk-pcard-why">{reason()}</span></Show>
       <Show when={props.offer}>{(offer) => <OfferFacets offer={offer()} seller />}</Show>
       <div class="bk-pcard-price">
         <Switch fallback={<span class="bk-oos">No copies listed</span>}>
@@ -345,7 +352,7 @@ export function RailShelf(props) {
     <Show when={items().length}>
       <Shelf
         title={props.rail.title}
-        extra={props.rail.subtitle ? <span class="bk-shelf-sub">{props.rail.subtitle}</span> : null}
+        extra={visibleRecReason(props.rail.subtitle) ? <span class="bk-shelf-sub">{props.rail.subtitle}</span> : null}
       >
         <For each={items()}>
           {(item) => (
