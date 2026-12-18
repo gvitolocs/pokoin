@@ -2264,7 +2264,7 @@ html:has(.mobile-panel.on) .cookie-banner { display: none; }
    a darker inset line along the bottom, a tight contact shadow where the button
    meets the page, and a soft glow in the button's own colour. Pressing flips the
    gradient, drops the highlight and sinks the button one pixel. */
-.btn:not(.ghost):not(.stripe):not(.btn-stripe):not(.btn-cardtrader):not(.btn-telegram):not(.scan-bulk-apply):not(.scan-pick-price):not(.pricer-price-btn):not(.sell-save):not(:disabled),
+.btn:not(.ghost):not(.stripe):not(.btn-stripe):not(.btn-cardtrader):not(.btn-telegram):not(.scan-bulk-apply):not(.scan-pick-price):not(.scan-danger):not(.pricer-price-btn):not(.sell-save):not(:disabled),
 .more:not(:disabled),
 .shop-icon.is-cart:not(.is-added) {
   background: linear-gradient(#ffe36b, #f2c21f);
@@ -2296,7 +2296,7 @@ html:has(.mobile-panel.on) .cookie-banner { display: none; }
 .btn:not(.ghost):not(:disabled):hover,
 .more:not(:disabled):hover,
 .shop-icon.is-cart:hover { filter: brightness(1.05); }
-.btn:not(.ghost):not(.stripe):not(.btn-stripe):not(.btn-cardtrader):not(.btn-telegram):not(.scan-bulk-apply):not(.scan-pick-price):not(.pricer-price-btn):not(.sell-save):not(:disabled):active,
+.btn:not(.ghost):not(.stripe):not(.btn-stripe):not(.btn-cardtrader):not(.btn-telegram):not(.scan-bulk-apply):not(.scan-pick-price):not(.scan-danger):not(.pricer-price-btn):not(.sell-save):not(:disabled):active,
 .more:not(:disabled):active,
 .shop-icon.is-cart:not(.is-added):active {
   translate: 0 1px;
