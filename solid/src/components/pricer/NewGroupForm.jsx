@@ -8,14 +8,15 @@ import { localizeStrategyName, nameProblem } from '@market/pricer.js';
  * `ctx` is the seller's currency context for the strategy names.
  */
 export default function NewGroupForm(props) {
-  const [name, setName] = createSignal('');
-  const [strategyId, setStrategyId] = createSignal(props.strategies?.[0]?.id || '');
-  const [autoDaily, setAutoDaily] = createSignal(false);
+  const editing = () => Boolean(props.initial?.id);
+  const [name, setName] = createSignal(props.initial?.name || '');
+  const [strategyId, setStrategyId] = createSignal(props.initial?.strategyId || props.strategies?.[0]?.id || '');
+  const [autoDaily, setAutoDaily] = createSignal(props.initial?.autoDaily === true);
   const [touched, setTouched] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal('');
   const chosenStrategyId = () => strategyId() || props.strategies?.[0]?.id || '';
-  const problem = () => nameProblem(name(), '', props.groups || [], 'group');
+  const problem = () => nameProblem(name(), props.initial?.id || '', props.groups || [], 'group');
   const idPrefix = props.idPrefix || 'pricer-new-group';
   // Without a currency context the saved text stays as it is.
   const optionText = (entry) => (props.ctx ? localizeStrategyName(entry.name, props.ctx) : entry.name);
@@ -28,18 +29,26 @@ export default function NewGroupForm(props) {
     setBusy(true);
     setError('');
     try {
-      await props.onCreate({ name: name().trim(), strategyId: sid, autoDaily: autoDaily() });
-      setName('');
-      setTouched(false);
+      const payload = {
+        ...(props.initial?.id ? { id: props.initial.id } : {}),
+        name: name().trim(),
+        strategyId: sid,
+        autoDaily: autoDaily(),
+      };
+      await props.onCreate(payload);
+      if (!editing()) {
+        setName('');
+        setTouched(false);
+      }
     } catch (err) {
-      setError(err.message || 'Could not create the group.');
+      setError(err.message || (editing() ? 'Could not save the group.' : 'Could not create the group.'));
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <form class={['pricer-new-group', props.class]} onSubmit={submit} aria-label="New group">
+    <form class={['pricer-new-group', props.class]} onSubmit={submit} aria-label={editing() ? 'Edit group' : 'New group'}>
       <label class="ps-field">
         <span>Group name</span>
         <input
@@ -66,7 +75,7 @@ export default function NewGroupForm(props) {
       </Show>
       <div class="pricer-form-actions">
         <button type="submit" class="btn" disabled={busy() || !props.strategies?.length}>
-          {busy() ? 'Creating…' : (props.submitLabel || 'Create')}
+          {busy() ? (editing() ? 'Saving…' : 'Creating…') : (props.submitLabel || (editing() ? 'Save' : 'Create'))}
         </button>
         <Show when={props.onCancel}>
           <button type="button" class="btn ghost" onClick={() => props.onCancel()}>Cancel</button>

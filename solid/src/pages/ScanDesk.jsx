@@ -225,7 +225,7 @@ function ScanDeskDesk(props) {
   }
   /** Row ids the pricer pop-up sets a pricing choice for (null: closed). */
   const [pricingFor, setPricingFor] = createSignal(null);
-  const [createPricingKind, setCreatePricingKind] = createSignal(null);
+  const [pricingModal, setPricingModal] = createSignal(null);
   const [toasts, setToasts] = createSignal([]);
   const [stackFull, setStackFull] = createSignal(false);
   let stackFullTimer = null;
@@ -1719,10 +1719,16 @@ function ScanDeskDesk(props) {
     const strategy = normalizeStrategy(draft);
     if (fixture) {
       const id = strategy.id || `preview-strategy-${Date.now().toString(36)}`;
-      setPricingData((current) => ({
-        ...current,
-        strategies: [...(current?.strategies || []), { ...strategy, id, groupNames: [] }],
-      }));
+      setPricingData((current) => {
+        const list = current?.strategies || [];
+        const exists = list.some((entry) => String(entry.id) === String(id));
+        return {
+          ...current,
+          strategies: exists
+            ? list.map((entry) => (String(entry.id) === String(id) ? { ...entry, ...strategy, id } : entry))
+            : [...list, { ...strategy, id, groupNames: [] }],
+        };
+      });
       return id;
     }
     const data = await savePricingStrategies({ strategy }, await token());
@@ -1733,11 +1739,17 @@ function ScanDeskDesk(props) {
   /** "New group…" in the pop-up: the group exists, the Pricing choices list it. */
   async function createPricingGroup(input) {
     if (fixture) {
-      const id = `preview-group-${Date.now().toString(36)}`;
-      setPricingData((current) => ({
-        ...current,
-        groups: [...(current?.groups || []), { id, ...input, listingCount: 0, lastAppliedAt: null, lastApplied: null }],
-      }));
+      const id = input.id || `preview-group-${Date.now().toString(36)}`;
+      setPricingData((current) => {
+        const list = current?.groups || [];
+        const exists = list.some((entry) => String(entry.id) === String(id));
+        return {
+          ...current,
+          groups: exists
+            ? list.map((entry) => (String(entry.id) === String(id) ? { ...entry, ...input, id } : entry))
+            : [...list, { id, ...input, listingCount: 0, lastAppliedAt: null, lastApplied: null }],
+        };
+      });
       return id;
     }
     const data = await savePricingGroup({ group: input }, await token());
@@ -3139,7 +3151,14 @@ function ScanDeskDesk(props) {
               pricing={pricingData()}
               currencyCtx={pricingCtx()}
               pricingHref={props.preview ? '/mypokoin/pricer?mypokoinPreview' : '/mypokoin/pricer'}
-              onCreatePricing={(kind) => setCreatePricingKind(kind)}
+              onCreatePricing={(kind) => setPricingModal({ kind, item: null })}
+              onEditPricing={(kind, id) => {
+                const data = pricingData();
+                const item = kind === 'group'
+                  ? (data?.groups || []).find((g) => String(g.id) === String(id)) || null
+                  : (data?.strategies || []).find((st) => String(st.id) === String(id)) || null;
+                if (item) setPricingModal({ kind, item });
+              }}
               boxes={knownBoxes()}
               suggestion={boxSuggestion()}
               stackOff={stackOff()}
@@ -3391,17 +3410,18 @@ function ScanDeskDesk(props) {
           />
         )}
       </Show>
-      <Show when={createPricingKind()}>
-        {(kind) => (
+      <Show when={pricingModal()}>
+        {(modal) => (
           <PricerPopup
             mode="rows"
             count={0}
-            initialView={kind()}
+            initialView={modal().kind}
+            initialItem={modal().item}
             strategies={pricingData()?.strategies || []}
             groups={pricingData()?.groups || []}
             ctx={pricingCtx()}
             onChoose={(choice) => {
-              setCreatePricingKind(null);
+              setPricingModal(null);
               const val = choice?.kind === 'group'
                 ? `group:${choice.id}`
                 : choice?.kind === 'strategy'
@@ -3411,7 +3431,7 @@ function ScanDeskDesk(props) {
             }}
             onCreateStrategy={createPricingStrategy}
             onCreateGroup={createPricingGroup}
-            onClose={() => setCreatePricingKind(null)}
+            onClose={() => setPricingModal(null)}
           />
         )}
       </Show>
