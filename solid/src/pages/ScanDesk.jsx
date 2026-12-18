@@ -60,6 +60,7 @@ import {
 import { formatSellerPrice } from '@market/seller-currency.js';
 import { gridMove, parseScanView, readScanView, SCAN_VIEWS, shortcutFor, writeScanView } from '@market/scan-shortcuts.js';
 import { facetSignature } from '@market/scan-pricing.js';
+import { matchesBatchLookup } from './scan-desk/batch-lookup.js';
 import { connectScanStream } from '@market/scan-stream.js';
 import { trackJourney } from '@market/ux-journey.js';
 import { gameIdFromHost } from '@market/game.js';
@@ -211,6 +212,10 @@ function ScanDeskDesk(props) {
   const [conditionFilter, setConditionFilter] = createSignal([]);
   const chooseConditionFilter = (next) => setConditionFilter(normalizeConditionSelection(next));
   const conditionFilterOn = createMemo(() => isConditionFilterActive(conditionFilter()));
+  /** Inline batch lookup filter (never touches storageList). */
+  const [batchQuery, setBatchQuery] = createSignal('');
+  const batchQueryOn = createMemo(() => batchQuery().trim().length > 0);
+  const queueFilterOn = createMemo(() => conditionFilterOn() || batchQueryOn());
   const [gridZoom, setGridZoom] = createSignal(readGridZoom());
   const chooseGridZoom = (next) => setGridZoom(writeGridZoom(next));
   const [connectMinimized, setConnectMinimized] = createSignal((() => {
@@ -602,8 +607,22 @@ function ScanDeskDesk(props) {
   const conditionCounts = createMemo(() => countByConditionGrade(storageList()));
   const filteredStorageList = createMemo(() => {
     const activeConds = conditionFilter();
+    const q = batchQuery().trim();
     const base = storageList();
-    return activeConds.length ? base.filter((row) => matchesConditionFilter(row, activeConds)) : base;
+    let out = activeConds.length ? base.filter((row) => matchesConditionFilter(row, activeConds)) : base;
+    if (q) {
+      const slots = rowSlots();
+      const defs = defaults();
+      const pData = pricingData();
+      const pCtx = pricingCtx();
+      out = out.filter((row) => {
+        const slot = slots[row.id];
+        const slotLabel = slot ? `${slot.stack}-${slot.position} ${slot.stack} ${slot.position}` : '';
+        const pricingLabel = rowPricingChip(row, defs, pData, pCtx).label || '';
+        return matchesBatchLookup(row, q, { slotLabel, pricingLabel });
+      });
+    }
+    return out;
   });
   /** Display order: condition-filtered & sorted view for Table, Grid, and keyboard navigation. */
   const list = createMemo(() => sortScanRows(filteredStorageList(), effectiveSort(), {
@@ -702,7 +721,13 @@ function ScanDeskDesk(props) {
 
   /** What the queue says while it holds nothing. */
   function queueEmptyText() {
-    if (conditionFilterOn() && storageList().length > 0) {
+    if (queueFilterOn() && storageList().length > 0) {
+      if (batchQueryOn() && !conditionFilterOn()) {
+        return `No cards match “${batchQuery().trim()}” (${storageList().length} in batch).`;
+      }
+      if (batchQueryOn() && conditionFilterOn()) {
+        return `No cards match “${batchQuery().trim()}” and the selected condition filter (${storageList().length} in batch).`;
+      }
       return `No cards match the selected condition filter (${storageList().length} in batch).`;
     }
     return session()?.status === 'connected'
@@ -3235,7 +3260,7 @@ function ScanDeskDesk(props) {
       <div class="scan-toolbar">
         <span class="scan-counts">
           <Show
-            when={conditionFilterOn()}
+            when={queueFilterOn()}
             fallback={(
               <>
                 <strong>{counts().cards}</strong> {counts().cards === 1 ? 'card' : 'cards'} · {counts().rows} {counts().rows === 1 ? 'row' : 'rows'}
@@ -3281,6 +3306,7 @@ function ScanDeskDesk(props) {
           </Show>
           <ConditionFilter
             compact
+            emptyLabel="Condition"
             value={conditionFilter()}
             onChange={chooseConditionFilter}
             counts={conditionCounts()}
@@ -3306,6 +3332,38 @@ function ScanDeskDesk(props) {
             </select>
           </label>
         </div>
+        <label class={['scan-batch-lookup', { 'has-value': batchQueryOn() }]}>
+          <svg class="scan-batch-lookup-icon" viewBox="0 0 20 20" width="14" height="14" fill="none" aria-hidden="true">
+            <circle cx="9" cy="9" r="5.5" stroke="currentColor" stroke-width="1.8" />
+            <path d="m13.3 13.3 3.4 3.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
+          <input
+            type="search"
+            class="scan-batch-lookup-input"
+            value={batchQuery()}
+            onInput={(e) => setBatchQuery(e.currentTarget.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && batchQuery()) {
+                e.preventDefault();
+                e.stopPropagation();
+                setBatchQuery('');
+              }
+            }}
+            placeholder="Lookup in batch…"
+            aria-label="Lookup cards in this batch"
+          />
+          <Show when={batchQueryOn()}>
+            <button
+              type="button"
+              class="scan-batch-lookup-clear"
+              aria-label="Clear batch lookup"
+              title="Clear lookup"
+              onClick={() => setBatchQuery('')}
+            >
+              ×
+            </button>
+          </Show>
+        </label>
         <Show when={!closed()}>
           <Show
             when={submitIntent() === 'list'}
@@ -3700,10 +3758,10 @@ function ScanDeskDesk(props) {
                   class="scan-remove scan-remove-all"
                   tabindex={-1}
                   disabled={removingAll()}
-                  title={conditionFilterOn()
+                  title={queueFilterOn()
                     ? `Remove all ${list().length} filtered rows`
                     : `Remove all ${list().length} rows`}
-                  aria-label={conditionFilterOn()
+                  aria-label={queueFilterOn()
                     ? `Remove all ${list().length} filtered rows`
                     : `Remove all ${list().length} rows`}
                   onClick={() => setConfirmRemoveAll(true)}
@@ -3716,9 +3774,18 @@ function ScanDeskDesk(props) {
           <Show when={list().length === 0}>
             <p class="scan-empty">
               {queueEmptyText()}
-              <Show when={conditionFilterOn() && storageList().length > 0}>
+              <Show when={queueFilterOn() && storageList().length > 0}>
                 {' '}
-                <button type="button" class="linkish" onClick={() => chooseConditionFilter([])}>Show all conditions</button>
+                <button
+                  type="button"
+                  class="linkish"
+                  onClick={() => {
+                    chooseConditionFilter([]);
+                    setBatchQuery('');
+                  }}
+                >
+                  Clear filters
+                </button>
               </Show>
             </p>
           </Show>
@@ -3793,7 +3860,7 @@ function ScanDeskDesk(props) {
         <div class="scan-modal" role="dialog" aria-modal="true" aria-label="Remove all cards">
           <div class="scan-modal-box">
             <h2>
-              Remove all {list().length} {conditionFilterOn() ? 'filtered ' : ''}{list().length === 1 ? 'row' : 'rows'}?
+              Remove all {list().length} {queueFilterOn() ? 'filtered ' : ''}{list().length === 1 ? 'row' : 'rows'}?
             </h2>
             <p>
               This removes {list().reduce((sum, r) => sum + (Number(r.quantity) || 1), 0)} {list().reduce((sum, r) => sum + (Number(r.quantity) || 1), 0) === 1 ? 'card' : 'cards'} from this batch. You can undo this right away.

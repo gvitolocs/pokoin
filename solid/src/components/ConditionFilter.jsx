@@ -36,7 +36,7 @@ export default function ConditionFilter(props) {
   const selected = createMemo(() => normalizeConditionSelection(props.value));
   const active = createMemo(() => isConditionFilterActive(selected()));
   const bounds = createMemo(() => conditionRangeBounds(selected()));
-  const emptyLabel = () => (props.compact ? 'Cond' : 'Any condition');
+  const emptyLabel = () => (props.emptyLabel || (props.compact ? 'Cond' : 'Any condition'));
   const summary = createMemo(() => conditionFilterSummary(selected(), { emptyLabel: emptyLabel() }));
   const counts = () => props.counts || {};
 
