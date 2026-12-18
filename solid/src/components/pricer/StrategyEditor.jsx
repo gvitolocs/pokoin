@@ -107,7 +107,11 @@ export function createStrategyEditor(options = {}) {
   const basisHint = () => {
     const { source, basis } = draft();
     if (source === 'cardmarket') return 'From Cardmarket’s public price guide, refreshed daily. Prices are what buyers pay on Cardmarket, before its fees.';
-    if (source === 'cardmarketoffers') return 'Asking prices we scanned on Cardmarket ourselves, kept for 7 days. A professional offer is a shop or powerseller, a private one an individual seller. Scanned offers can be several days old. Cards without a recent scan get no price.';
+    if (source === 'cardmarketoffers') {
+      if (basis === 'all') return 'Uses the cheapest Cardmarket offer (professional or private) from daily top-card & weekly dumps, with live fallback when missing.';
+      if (basis === 'private') return 'Uses the cheapest private Cardmarket seller offer from daily/weekly dumps, with live fallback when missing.';
+      return 'Uses the cheapest professional or powerseller Cardmarket offer from daily/weekly dumps, with live fallback when missing.';
+    }
     if (source === 'tcgplayer') return 'TCGplayer prices are in US dollars. Pokoin converts them at the European Central Bank’s rate of the day.';
     if (source === 'pokoin' && basis === 'sold') return 'Sales on Pokoin in the last 90 days.';
     return '';
@@ -381,24 +385,81 @@ export default function StrategyEditor(props) {
                 <Show when={group.note}><p class="pricer-basis-group-note">{group.note}</p></Show>
                 <div class="pricer-bases">
                   <For each={group.entries}>
-                    {(entry) => (
-                      <label class={['pricer-basis', { on: editor.draft().source === entry.source && editor.draft().basis === entry.id }]}>
-                        <input
-                          type="radio"
-                          name="pricer-basis"
-                          value={`${entry.source}:${entry.id}`}
-                          checked={editor.draft().source === entry.source && editor.draft().basis === entry.id}
-                          onChange={() => editor.edit(withEditorBasis(editor.draft(), entry))}
-                        />
-                        <span><strong>{entry.label}</strong><small>{entry.hint}</small></span>
-                      </label>
-                    )}
+                    {(entry) => {
+                      const active = () => (
+                        entry.source === 'cardmarketoffers'
+                          ? editor.draft().source === 'cardmarketoffers'
+                          : (editor.draft().source === entry.source && editor.draft().basis === entry.id)
+                      );
+                      return (
+                        <label class={['pricer-basis', { on: active(), 'is-recommended': entry.recommended }]}>
+                          <input
+                            type="radio"
+                            name="pricer-basis"
+                            value={`${entry.source}:${entry.id}`}
+                            checked={active()}
+                            onChange={() => editor.edit(withEditorBasis(editor.draft(), entry))}
+                          />
+                          <span>
+                            <strong class="pricer-basis-title">
+                              <Show when={entry.icon === 'offers'}>
+                                <svg class="pricer-basis-icon" viewBox="0 0 20 20" width="15" height="15" fill="none" aria-hidden="true">
+                                  <path d="M11.2 2.2 4.5 10.6h5l-.7 7.2 6.7-8.4h-5l.7-7.2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" />
+                                </svg>
+                              </Show>
+                              <span>{entry.label}</span>
+                              <Show when={entry.recommended}>
+                                <span class="pricer-basis-rec">Recommended</span>
+                              </Show>
+                            </strong>
+                            <small>{entry.hint}</small>
+                          </span>
+                        </label>
+                      );
+                    }}
                   </For>
                 </div>
               </div>
             )}
           </For>
         </div>
+        <Show when={editor.draft().source === 'cardmarketoffers'}>
+          <div class="pricer-basis-group">
+            <p class="pricer-basis-group-label">Cardmarket sellers</p>
+            <div class="pricer-bases" role="radiogroup" aria-label="Cardmarket seller tier">
+              <label class={['pricer-basis', { on: editor.draft().basis === 'all' }]}>
+                <input
+                  type="radio"
+                  name="pricer-cm-seller"
+                  value="all"
+                  checked={editor.draft().basis === 'all'}
+                  onChange={() => editor.edit({ source: 'cardmarketoffers', basis: 'all' })}
+                />
+                <span><strong>All sellers</strong><small>Cheapest offer (pro + private)</small></span>
+              </label>
+              <label class={['pricer-basis', { on: editor.draft().basis !== 'all' && editor.draft().basis !== 'private' }]}>
+                <input
+                  type="radio"
+                  name="pricer-cm-seller"
+                  value="pro"
+                  checked={editor.draft().basis !== 'all' && editor.draft().basis !== 'private'}
+                  onChange={() => editor.edit({ source: 'cardmarketoffers', basis: 'pro' })}
+                />
+                <span><strong>Pro sellers</strong><small>Professional &amp; powerseller offers</small></span>
+              </label>
+              <label class={['pricer-basis', { on: editor.draft().basis === 'private' }]}>
+                <input
+                  type="radio"
+                  name="pricer-cm-seller"
+                  value="private"
+                  checked={editor.draft().basis === 'private'}
+                  onChange={() => editor.edit({ source: 'cardmarketoffers', basis: 'private' })}
+                />
+                <span><strong>Private sellers</strong><small>Private individual seller offers</small></span>
+              </label>
+            </div>
+          </div>
+        </Show>
         <Show when={editor.draft().source === 'cardtrader' && editor.draft().basis === 'offers'}>
           <div class="pricer-basis-group">
             <p class="pricer-basis-group-label">CardTrader sellers</p>
