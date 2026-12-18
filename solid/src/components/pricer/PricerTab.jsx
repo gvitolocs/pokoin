@@ -234,7 +234,6 @@ function GroupPanel(props) {
                       compact
                       progress={{
                         label: 'Checking weekly & daily dumps…',
-                        detail: 'Matching cards against daily top-card and weekly catalog prices.',
                         indeterminate: true,
                         startedAt: Date.now(),
                       }}

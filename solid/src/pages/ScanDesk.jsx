@@ -2573,7 +2573,6 @@ function ScanDeskDesk(props) {
       setPricingProgress({
         phase: 'dump',
         label: 'Checking weekly & daily dumps…',
-        detail: 'Reading cached Cardmarket & CardTrader prices before fetching live.',
         done: 0,
         total: uncachedTotal,
         startedAt,
@@ -2589,7 +2588,6 @@ function ScanDeskDesk(props) {
           setPricingProgress({
             phase: 'dump',
             label: 'Checking weekly & daily dumps…',
-            detail: 'Reading cached Cardmarket & CardTrader prices before fetching live.',
             done: checkedCount,
             total: uncachedTotal,
             startedAt,
@@ -2626,7 +2624,6 @@ function ScanDeskDesk(props) {
           setPricingProgress({
             phase: 'live',
             label: 'Fetching missing Cardmarket prices live…',
-            detail: 'Not in weekly/daily dump yet — fetching live (top cards stay cached daily).',
             done: liveDone,
             total: liveTotal,
             startedAt,
@@ -2662,9 +2659,6 @@ function ScanDeskDesk(props) {
           setPricingProgress({
             phase: 'live',
             label: 'Fetching missing Cardmarket prices live…',
-            detail: stopChallenge
-              ? 'Cardmarket verification needed — remaining cards will use available dumps.'
-              : 'Not in weekly/daily dump yet — fetching live (top cards stay cached daily).',
             done: liveDone,
             total: liveTotal,
             startedAt,

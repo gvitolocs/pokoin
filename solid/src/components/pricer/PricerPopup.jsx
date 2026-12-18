@@ -467,7 +467,6 @@ export default function PricerPopup(props) {
                         compact
                         progress={{
                           label: 'Checking weekly & daily dumps…',
-                          detail: 'Reading CardTrader & Cardmarket offers for the selected strategy.',
                           indeterminate: true,
                           startedAt: Date.now(),
                         }}
