@@ -118,7 +118,9 @@ import {
   isStrategyPricedRow,
   marketRefForRow,
   resolveRowStrategy,
+  rowHoldsStrategyPrice,
   rowStrategyKey,
+  shouldSkipStrategyRow,
 } from './scan-desk/strategy-price.js';
 import {
   normalizeScanSort,
@@ -283,8 +285,8 @@ function ScanDeskDesk(props) {
   // row with. A row that loses its rule gives its price back to the suggestion
   // pipeline instead of keeping another strategy's number.
   let strategyWritten = new Map();
-  // rowId → the `${shape}~${rule}` keys its strategy runs are working on or done with.
-  let strategyAsked = new Map();
+  // rowId → the `${shape}~${rule}` keys whose strategy fetch/save is currently in flight.
+  let strategyInFlight = new Map();
   let strategyRetryTimer = null;
   let strategyRetryAttempt = 0;
   let lastStrategyIntent = '';
@@ -2183,8 +2185,8 @@ function ScanDeskDesk(props) {
    * never written, overwritten or cleared here.
    */
   watch(
-    () => [strategyIntent(), pricingChoiceValue(defaults()), defaults().game, pricingData(), closed(), submitIntent(), batch()?.id, strategyRetry()],
-    ([intentKey, , , , isClosed, intent]) => {
+    () => [strategyIntent(), pricingChoiceValue(defaults()), defaults().game, pricingData(), canUseCustomPricing(), closed(), submitIntent(), batch()?.id, strategyRetry()],
+    ([intentKey, , , , , isClosed, intent]) => {
       if (props.preview || isClosed || intent === 'collection') return undefined;
       if (intentKey !== lastStrategyIntent) {
         lastStrategyIntent = intentKey;
@@ -2225,9 +2227,16 @@ function ScanDeskDesk(props) {
    * note, and — while the suggestion pipeline owns the row — release its claim so
    * the price on screen is a suggestion again, not another strategy's number.
    */
+  function clearStrategyInFlight(rowId, ask) {
+    const active = strategyInFlight.get(rowId);
+    if (!active) return;
+    active.delete(ask);
+    if (!active.size) strategyInFlight.delete(rowId);
+  }
+
   function forgetStrategyRow(row) {
     strategyWritten.delete(row.id);
-    strategyAsked.delete(row.id);
+    strategyInFlight.delete(row.id);
     writeStrategyNote(row.id, '');
     const picked = untrack(defaults);
     if (effectiveRowPricing(row, picked) == null && !rowOwnPricing(row)?.none) {
@@ -2239,23 +2248,6 @@ function ScanDeskDesk(props) {
   /** The comps of one read, for a row: its exact printing, or the card as a whole. */
   function compForPrice(prices, row) {
     return prices[priceCheckKey(row)] || prices[String(row.cardId)] || null;
-  }
-
-  /** Does the row still hold the number a strategy run wrote it, or its emptiness? */
-  function rowHoldsStrategyPrice(row, pkn) {
-    if (pkn == null) return row.pricePkn == null;
-    return Number(row.pricePkn) === Number(pkn) && row.priceSuggested === true;
-  }
-
-  /**
-   * True when a finished run's number is gone from the row: a suggestion that
-   * raced the write, an undo, or a save that never landed. An ask with nothing
-   * written under it is still on its way, and is not asked twice.
-   */
-  function strategyWriteIsStale(row, key, signature) {
-    const wrote = strategyWritten.get(row.id);
-    if (!wrote || wrote.key !== key || wrote.signature !== signature) return false;
-    return !rowHoldsStrategyPrice(row, wrote.pkn);
   }
 
   async function priceStrategyRows() {
@@ -2272,32 +2264,30 @@ function ScanDeskDesk(props) {
       const strategy = resolveRowStrategy(row, picked, data);
       if (!strategy) {
         // `Suggested`, `None`, or a rule the seller deleted in the Pricer.
-        if (strategyWritten.has(row.id) || strategyAsked.has(row.id)) forgetStrategyRow(row);
+        if (strategyWritten.has(row.id) || strategyInFlight.has(row.id)) forgetStrategyRow(row);
         continue;
       }
       if (!isStrategyPricedRow(row)) {
         // A price the seller typed owns this row: its claims are dropped, so
         // emptying the field asks its rule again, and no note of ours is left
         // under a number we did not write.
-        strategyAsked.delete(row.id);
+        strategyInFlight.delete(row.id);
         strategyWritten.delete(row.id);
         writeStrategyNote(row.id, '');
         continue;
       }
       const signature = facetSignature(row);
       const ask = `${signature}~${key}`;
-      const asked = strategyAsked.get(row.id) || new Set();
-      if (asked.has(ask) && !strategyWriteIsStale(row, key, signature)) continue;
-      if (!asked.has(ask)) {
-        asked.add(ask);
-        strategyAsked.set(row.id, asked);
-      }
+      const inFlight = strategyInFlight.get(row.id);
+      if (shouldSkipStrategyRow(row, { signature, key, ask, inFlight, written: strategyWritten.get(row.id) })) continue;
+      if (inFlight) inFlight.add(ask);
+      else strategyInFlight.set(row.id, new Set([ask]));
       todo.push({ row, signature, key, ask, strategy });
     }
     // Rows that left the queue take their bookkeeping with them.
-    for (const id of [...strategyAsked.keys()]) {
+    for (const id of new Set([...strategyInFlight.keys(), ...strategyWritten.keys()])) {
       if (!live.has(id)) {
-        strategyAsked.delete(id);
+        strategyInFlight.delete(id);
         strategyWritten.delete(id);
       }
     }
@@ -2327,6 +2317,12 @@ function ScanDeskDesk(props) {
     });
     let anyFailed = false;
     const missingCmLive = [];
+    const handedToSave = new Set();
+    const handOffWrites = (writes) => {
+      if (!writes.length) return;
+      for (const w of writes) handedToSave.add(`${w.itemId}\0${w.ask}`);
+      void saveStrategyPriceWrites(writes);
+    };
     try {
       for (const { zeroOnly, game: rowGame, items } of groups.values()) {
         for (let at = 0; at < items.length; at += PRICE_CHECK_LIMIT) {
@@ -2351,7 +2347,7 @@ function ScanDeskDesk(props) {
             startedAt,
           });
           if (!prices) {
-            for (const one of chunk) strategyAsked.get(one.row.id)?.delete(one.ask);
+            for (const one of chunk) clearStrategyInFlight(one.row.id, one.ask);
             anyFailed = true;
             continue;
           }
@@ -2370,7 +2366,7 @@ function ScanDeskDesk(props) {
             const write = evaluateStrategyChunkRow(one, prices);
             if (write) writes.push(write);
           }
-          if (writes.length) void saveStrategyPriceWrites(writes);
+          handOffWrites(writes);
         }
       }
 
@@ -2420,7 +2416,7 @@ function ScanDeskDesk(props) {
               const write = evaluateStrategyChunkRow(entry.one, refreshed);
               if (write) writes.push(write);
             }
-            if (writes.length) void saveStrategyPriceWrites(writes);
+            handOffWrites(writes);
           }
           liveDone += batchLive.length;
           setPricingProgress({
@@ -2437,6 +2433,11 @@ function ScanDeskDesk(props) {
         }
       }
     } finally {
+      for (const one of todo) {
+        if (!handedToSave.has(`${one.row.id}\0${one.ask}`)) {
+          clearStrategyInFlight(one.row.id, one.ask);
+        }
+      }
       setPricingProgress(null);
     }
     if (anyFailed) scheduleStrategyRetry();
@@ -2454,18 +2455,18 @@ function ScanDeskDesk(props) {
     const liveData = untrack(pricingData);
     if (!current || current.status !== 'active' || !current.cardId) {
       strategyWritten.delete(one.row.id);
-      strategyAsked.delete(one.row.id);
+      strategyInFlight.delete(one.row.id);
       return null;
     }
     if (facetSignature(current) !== one.signature || rowStrategyKey(current, liveDefaults, liveData) !== one.key) {
       // Another rule, game or printing now owns the row: drop only this stale ask so
       // a newer run's price and note are never overwritten by a late response.
-      strategyAsked.get(one.row.id)?.delete(one.ask);
+      clearStrategyInFlight(one.row.id, one.ask);
       return null;
     }
     if (!isStrategyPricedRow(current)) {
       // A price the seller typed owns the row: their number, and no note of ours.
-      strategyAsked.get(one.row.id)?.delete(one.ask);
+      clearStrategyInFlight(one.row.id, one.ask);
       strategyWritten.delete(one.row.id);
       writeStrategyNote(one.row.id, '');
       return null;
@@ -2486,54 +2487,56 @@ function ScanDeskDesk(props) {
    */
   async function saveStrategyPriceWrites(writes) {
     if (!writes.length) return;
-    if (writes.length === 1) {
-      const ok = await patchRows([writes[0].itemId], writes[0].patch, { record: false });
-      if (!ok) {
-        strategyAsked.get(writes[0].itemId)?.delete(writes[0].ask);
-        strategyWritten.delete(writes[0].itemId);
-        scheduleStrategyRetry();
-      }
-      return;
-    }
-    const holdToken = `${Date.now()}-${Math.random()}`;
-    const ids = writes.map((w) => w.itemId);
-    setPending((state) => {
-      const next = { ...state };
-      for (const w of writes) next[w.itemId] = [...(next[w.itemId] || []), { token: holdToken, changes: w.patch }];
-      return next;
-    });
-    let bulkErr = null;
     try {
-      await bulkEdit(writes.map(({ itemId, patch }) => ({ itemId, patch })));
-    } catch (err) {
-      bulkErr = err;
-    } finally {
+      if (writes.length === 1) {
+        const ok = await patchRows([writes[0].itemId], writes[0].patch, { record: false });
+        if (!ok) {
+          strategyWritten.delete(writes[0].itemId);
+          scheduleStrategyRetry();
+        }
+        return;
+      }
+      const holdToken = `${Date.now()}-${Math.random()}`;
+      const ids = writes.map((w) => w.itemId);
       setPending((state) => {
         const next = { ...state };
-        for (const id of ids) {
-          next[id] = (next[id] || []).filter((held) => held.token !== holdToken);
-          if (!next[id].length) delete next[id];
-        }
+        for (const w of writes) next[w.itemId] = [...(next[w.itemId] || []), { token: holdToken, changes: w.patch }];
         return next;
       });
-    }
-    if (!bulkErr) return;
-    if (bulkErr.status === 400 || bulkErr.status === 409 || bulkErr.code === 'bulk_invalid') {
-      // One row in the chunk may have been removed/submitted while comps loaded:
-      // save the remaining live rows individually so one stale row never blocks the rest.
-      const live = untrack(displayRows);
-      for (const w of writes) {
-        const row = live[w.itemId];
-        if (!row || row.status !== 'active' || !isStrategyPricedRow(row)) continue;
-        await patchRows([w.itemId], w.patch, { record: false });
+      let bulkErr = null;
+      try {
+        await bulkEdit(writes.map(({ itemId, patch }) => ({ itemId, patch })));
+      } catch (err) {
+        bulkErr = err;
+      } finally {
+        setPending((state) => {
+          const next = { ...state };
+          for (const id of ids) {
+            next[id] = (next[id] || []).filter((held) => held.token !== holdToken);
+            if (!next[id].length) delete next[id];
+          }
+          return next;
+        });
       }
-      return;
+      if (!bulkErr) return;
+      if (bulkErr.status === 400 || bulkErr.status === 409 || bulkErr.code === 'bulk_invalid') {
+        // One row in the chunk may have been removed/submitted while comps loaded:
+        // save the remaining live rows individually so one stale row never blocks the rest.
+        const live = untrack(displayRows);
+        for (const w of writes) {
+          const row = live[w.itemId];
+          if (!row || row.status !== 'active' || !isStrategyPricedRow(row)) continue;
+          await patchRows([w.itemId], w.patch, { record: false });
+        }
+        return;
+      }
+      for (const w of writes) {
+        strategyWritten.delete(w.itemId);
+      }
+      scheduleStrategyRetry();
+    } finally {
+      for (const w of writes) clearStrategyInFlight(w.itemId, w.ask);
     }
-    for (const w of writes) {
-      strategyAsked.get(w.itemId)?.delete(w.ask);
-      strategyWritten.delete(w.itemId);
-    }
-    scheduleStrategyRetry();
   }
 
   /**
@@ -2704,7 +2707,7 @@ function ScanDeskDesk(props) {
     lastSuggested = new Map();
     marketCompCache.clear();
     strategyWritten = new Map();
-    strategyAsked = new Map();
+    strategyInFlight = new Map();
     clearTimeout(strategyRetryTimer);
     strategyRetryTimer = null;
     strategyRetryAttempt = 0;
