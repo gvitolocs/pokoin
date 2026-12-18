@@ -37,7 +37,7 @@ pub async fn search_page(
     let wanted = crate::catalog_api::wanted(&headers, &uri);
     let game = game_from(&headers, param("game").or_else(|| param("marketplaceGame")));
     let query = clean_text(param("query").or_else(|| param("q")).unwrap_or(""), 180);
-    let product_type = clean_text(param("productType").unwrap_or(""), 60);
+    let product_type = normalize_product_type(&clean_text(param("productType").unwrap_or(""), 60));
     let product_search_only = param("productSearchOnly") == Some("1");
     let include_facets = param("includeFacets") != Some("0");
     let lang_raw = clean_text(
@@ -417,7 +417,28 @@ async fn filtered_candidates(state:&AppState,pool:&sqlx::PgPool,query:&str,print
  if product.is_empty(){return redis_candidates(state,query,print_language,limit,offset).await}
  let (mut scored,redis_total)=redis_scored_candidates(state,query,print_language,PRODUCT_CANDIDATES).await?;
  let ids=scored.iter().map(|(hit,_)|hit.card_id).collect::<Vec<_>>();
- let allowed=sqlx::query_scalar::<_,i64>("select card_id from public.marketplace_search_candidates where card_id=any($1::bigint[]) and product_type=$2").bind(&ids).bind(product).fetch_all(pool).await.map_err(|_|redis::RedisError::from((redis::ErrorKind::IoError,"product filter database query failed")))?;
+    let allowed = if product == "card" {
+        sqlx::query_scalar::<_, i64>(
+            "select card_id from public.marketplace_search_candidates where card_id=any($1::bigint[]) and product_type in ('card', 'jumbo')",
+        )
+        .bind(&ids)
+        .fetch_all(pool)
+        .await
+    } else {
+        sqlx::query_scalar::<_, i64>(
+            "select card_id from public.marketplace_search_candidates where card_id=any($1::bigint[]) and product_type=$2",
+        )
+        .bind(&ids)
+        .bind(product)
+        .fetch_all(pool)
+        .await
+    }
+    .map_err(|_| {
+        redis::RedisError::from((
+            redis::ErrorKind::IoError,
+            "product filter database query failed",
+        ))
+    })?;
  let allowed:std::collections::HashSet<_>=allowed.into_iter().collect();
  let mut seen=std::collections::HashSet::new();
  scored.retain(|(hit,_)|allowed.contains(&hit.card_id)&&seen.insert(hit.card_id));
@@ -554,8 +575,8 @@ pub(crate) async fn sql_search_page(wanted:pokoin_api_common::compact::Wanted,po
  r#"select c.card_id from public.marketplace_search_candidates c
  where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null
  and ($1='' or c.search_text ilike $2 or word_similarity($1,coalesce(c.set_name,''))>0.4 or word_similarity($1,coalesce(c.name,''))>0.4)
- and ($3='' or c.product_type=$3)
- and (not $4 or c.item_kind='product' or c.product_type='jumbo')
+ and ($3='' or ($3='card' and c.product_type in ('card','jumbo')) or c.product_type=$3)
+ and (not $4 or (c.item_kind='product' and coalesce(c.product_type,'')<>'jumbo'))
  order by case when lower(c.name)=$1 then 0 when lower(c.set_name)=$1 then 1 when lower(c.name) like $2 then 2 when lower(c.set_name) like $2 then 3 else 4 end,
  c.search_weight desc,c.card_id desc limit $5 offset $6"#.to_string()
  } else {
@@ -566,9 +587,9 @@ pub(crate) async fn sql_search_page(wanted:pokoin_api_common::compact::Wanted,po
   from public.marketplace_search_candidates c
   where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null) m
   where ($1='' or {predicate})
-  and ($3='' or m.product_type=$3)
-  and (not $4 or m.item_kind='product' or m.product_type='jumbo')
-  and ($1<>'' or $3<>'' or $4 or (m.item_kind='single' and m.product_type='card'))
+  and ($3='' or ($3='card' and m.product_type in ('card','jumbo')) or m.product_type=$3)
+  and (not $4 or (m.item_kind='product' and coalesce(m.product_type,'')<>'jumbo'))
+  and ($1<>'' or $3<>'' or $4 or (m.item_kind='single' and m.product_type in ('card','jumbo')))
   order by {ranking},
   case when not $4 and $3<>'sealed' and m.item_kind='single' then 0 else 1 end,m.search_weight desc,m.imported_at desc nulls last,m.card_id desc limit $5 offset $6"#,
             predicate = coverage.predicate("$1", "$2"),
@@ -618,7 +639,7 @@ async fn facets(pool:&sqlx::PgPool,query:&str,lang:&str)->Result<Vec<serde_json:
  }).collect::<Vec<_>>();
  let predicate=if clauses.is_empty(){String::new()}else{format!(" and {}",clauses.join(" and "))};
  let sql=format!(r#"with product_facets as (
- select case when c.item_kind='product' then coalesce(nullif(c.product_type,''),'sealed_product') else 'card' end product_type,count(*)::bigint count
+ select case when c.item_kind='product' and coalesce(c.product_type,'')<>'jumbo' then coalesce(nullif(c.product_type,''),'sealed_product') else 'card' end product_type,count(*)::bigint count
  from public.marketplace_search_candidates c
  where coalesce(c.preview_image_url,c.cdn_image_url,c.image_url) is not null {predicate}
  group by 1)
@@ -628,10 +649,30 @@ async fn facets(pool:&sqlx::PgPool,query:&str,lang:&str)->Result<Vec<serde_json:
  let rows=q.fetch_all(pool).await?;
  Ok(rows.into_iter().map(|(product,count)|json!({"productType":product,"count":count})).collect())
 }
-#[cfg(test)]mod facet_tests{
- use super::*;
- #[test]fn catalog_names_and_set_codes_keep_final_s(){
-  assert_eq!(facet_terms("Gyarados HGSS Tauros"),vec!["%gyarados%","%hgss%","%tauros%"]);
-  assert_eq!(facet_terms("Misty's 061"),vec!["%misty%","%061%"]);
- }
+fn normalize_product_type(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "single" => "card".into(),
+        "oversized" => "jumbo".into(),
+        other => other.into(),
+    }
+}
+
+#[cfg(test)]
+mod facet_tests {
+    use super::*;
+    #[test]
+    fn catalog_names_and_set_codes_keep_final_s() {
+        assert_eq!(
+            facet_terms("Gyarados HGSS Tauros"),
+            vec!["%gyarados%", "%hgss%", "%tauros%"]
+        );
+        assert_eq!(facet_terms("Misty's 061"), vec!["%misty%", "%061%"]);
+    }
+    #[test]
+    fn oversized_product_type_normalizes_for_singles_and_jumbo() {
+        assert_eq!(normalize_product_type("single"), "card");
+        assert_eq!(normalize_product_type("oversized"), "jumbo");
+        assert_eq!(normalize_product_type("card"), "card");
+        assert_eq!(normalize_product_type("jumbo"), "jumbo");
+    }
 }

@@ -78,8 +78,18 @@ pub fn react_record(row: &Value) -> Value {
     let mut card=json!({
       "id":id,"card_id":id,"name":name,"set":set,"set_name":set,"number":collector,"card_number":collector,"rarity":rarity,
       "rarityKind":if ["rainbow","gold","ghost"].contains(&rarity_kind.as_str()){rarity_kind}else{String::new()},
-      "itemKind":if numbered{"single"}else if kind.is_empty(){"single"}else{&kind},
-      "productType":if numbered{"card"}else if product.is_empty(){"card"}else{&product},
+      "itemKind": if numbered || product.eq_ignore_ascii_case("jumbo") || kind.is_empty() {
+          "single"
+      } else {
+          &kind
+      },
+      "productType": if product.eq_ignore_ascii_case("jumbo") {
+          "jumbo"
+      } else if numbered || product.is_empty() {
+          "card"
+      } else {
+          &product
+      },
       "canonicalPath":path,"canonical_path":path,"artist":artist,"illustrator":illustrator,
       "cardIdentityEmoji":identity.join(" "),"card_identity_emoji":identity.join(" "),"cardIdentityEmojis":identity,"card_identity_emojis":identity,
       "rarityVariantEmoji":variant,"rarity_variant_emoji":variant,"emoji":text(row,&["emoji"]),
