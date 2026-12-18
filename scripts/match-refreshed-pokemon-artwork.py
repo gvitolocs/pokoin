@@ -14,7 +14,12 @@ way. POKOIN_ARTWORK_LOOKBACK_DAYS (default 60, 0 = off) sets the window.
 """
 import importlib.util,os,pathlib,shutil,sys,time
 
-LEFTOVERS=pathlib.Path("/home/nez/data/pokoin-leftovers/objects")
+LEFTOVERS=pathlib.Path(
+ os.environ.get(
+  "POKOIN_REPLICA_OBJECTS",
+  str(pathlib.Path(os.environ.get("POKOIN_NVME_LEFTOVERS", str(pathlib.Path.home()/"data/pokoin-leftovers")))/"objects"),
+ )
+)
 SINGLETON_SQL=(
  "select string_agg(c.ct_id::text,',') from marketplace_search_candidates c"
  " join pokoin_version_sets v on v.version=c.version"
@@ -57,8 +62,8 @@ def select_device(env=None):
 
 def main():
  select_device()
- ROOT=pathlib.Path(os.environ.get("POKOIN_CATALOG_RUN_ROOT","/home/nez/data/pokoin-catalog-refresh/"+time.strftime("%Y-%m-%d",time.gmtime())))
- source=pathlib.Path("/home/nez/Projects/Startup/Pokoin/pokemon-card-extension/scripts/cluster-name-version-sets.py")
+ ROOT=pathlib.Path(os.environ.get("POKOIN_CATALOG_RUN_ROOT",str(pathlib.Path.home()/"data/pokoin-catalog-refresh"/time.strftime("%Y-%m-%d",time.gmtime()))))
+ source=pathlib.Path(os.environ.get("POKOIN_CLUSTER_SCRIPT",str(pathlib.Path.home()/"Projects/Startup/Pokoin/pokemon-card-extension/scripts/cluster-name-version-sets.py")))
  sys.path.insert(0,str(source.parent))
  spec=importlib.util.spec_from_file_location("catalog_clip",source);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
  outputs=ROOT/"clip";outputs.mkdir(exist_ok=True)
@@ -77,6 +82,15 @@ def main():
  if not ids:print("No new Pokemon singles with scans");raise SystemExit(0)
  sys.argv=[str(source),"--refresh-candidates","--ids",",".join(map(str,ids))]
  m.main()
+ m.psql(
+  "select count(*) as joined_reverse, coalesce(sum(moved_rows),0) as moved from public.marketplace_join_reverse_pattern_versions(true);"
+  "select public.marketplace_copy_same_art_artists() as copied_artists;"
+  "with vl as (select version, min(art_layout) as layout from public.marketplace_search_candidates"
+  " where item_kind='single' and product_type='card' and coalesce(version,'')<>'' and coalesce(art_layout,'')<>''"
+  " group by version having count(distinct art_layout)=1)"
+  " update public.marketplace_search_candidates c set art_layout=vl.layout from vl"
+  " where c.version=vl.version and c.item_kind='single' and c.product_type='card' and coalesce(c.art_layout,'')='';"
+ )
 
 if __name__=="__main__":
  main()
