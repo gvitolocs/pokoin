@@ -225,6 +225,7 @@ function ScanDeskDesk(props) {
   }
   /** Row ids the pricer pop-up sets a pricing choice for (null: closed). */
   const [pricingFor, setPricingFor] = createSignal(null);
+  const [createPricingKind, setCreatePricingKind] = createSignal(null);
   const [toasts, setToasts] = createSignal([]);
   const [stackFull, setStackFull] = createSignal(false);
   let stackFullTimer = null;
@@ -3138,6 +3139,7 @@ function ScanDeskDesk(props) {
               pricing={pricingData()}
               currencyCtx={pricingCtx()}
               pricingHref={props.preview ? '/mypokoin/pricer?mypokoinPreview' : '/mypokoin/pricer'}
+              onCreatePricing={(kind) => setCreatePricingKind(kind)}
               boxes={knownBoxes()}
               suggestion={boxSuggestion()}
               stackOff={stackOff()}
@@ -3386,6 +3388,30 @@ function ScanDeskDesk(props) {
             onCreateStrategy={createPricingStrategy}
             onCreateGroup={createPricingGroup}
             onClose={() => setPricingFor(null)}
+          />
+        )}
+      </Show>
+      <Show when={createPricingKind()}>
+        {(kind) => (
+          <PricerPopup
+            mode="rows"
+            count={0}
+            initialView={kind()}
+            strategies={pricingData()?.strategies || []}
+            groups={pricingData()?.groups || []}
+            ctx={pricingCtx()}
+            onChoose={(choice) => {
+              setCreatePricingKind(null);
+              const val = choice?.kind === 'group'
+                ? `group:${choice.id}`
+                : choice?.kind === 'strategy'
+                  ? `strategy:${choice.id}`
+                  : '';
+              if (val) setDefaults(pricingChoicePatch(val));
+            }}
+            onCreateStrategy={createPricingStrategy}
+            onCreateGroup={createPricingGroup}
+            onClose={() => setCreatePricingKind(null)}
           />
         )}
       </Show>

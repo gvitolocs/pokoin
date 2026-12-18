@@ -316,9 +316,6 @@ export function DefaultsBar(props) {
     <section class={['scan-defaults', { 'is-stack-full': props.stackFull }]} aria-labelledby="scan-defaults-title">
       <div class="scan-defaults-head">
         <h2 id="scan-defaults-title" class="scan-defaults-label" title="Changing these applies to the next cards you add. You choose whether cards already in the batch change too. Shift + a row key changes them.">Batch defaults</h2>
-        <Show when={props.showPricing && props.silver !== false}>
-          <a class="sd-pricing-manage" href={props.pricingHref || '/mypokoin/pricer'}>Manage pricing</a>
-        </Show>
       </div>
       <div class="scan-defaults-row">
         <div class="sd-field sd-lang" title="Default language">
@@ -569,6 +566,8 @@ export function DefaultsBar(props) {
               strategies={pricingList().strategies}
               pricing={props.pricing}
               testId="scan-pricing"
+              onAddGroup={props.onCreatePricing ? () => props.onCreatePricing('group') : undefined}
+              onAddStrategy={props.onCreatePricing ? () => props.onCreatePricing('strategy') : undefined}
               onChange={(next) => {
                 if (next !== pricingChoiceValue(d())) props.onChange(pricingChoicePatch(next));
               }}

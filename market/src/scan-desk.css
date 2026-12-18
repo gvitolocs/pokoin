@@ -3429,15 +3429,48 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   filter: drop-shadow(0 0 6px rgba(255, 211, 61, 0.35));
 }
 
-.scan-pricing-pop .scan-menu-group-label {
-  padding: 0.42rem 0.55rem 0.2rem;
+.scan-pricing-pop .scan-menu-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.42rem 0.45rem 0.22rem 0.55rem;
   margin-top: 0.25rem;
   border-top: 1px solid rgb(255 255 255 / 0.08);
+}
+.scan-pricing-pop .scan-menu-group-label {
   font-size: 0.68rem;
   font-weight: 800;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted, #a9a4b8);
+}
+.scan-pricing-pop .scan-menu-group-add {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  padding: 0;
+  border: 1px solid rgb(255 255 255 / 0.16);
+  border-radius: 5px;
+  background: rgb(255 255 255 / 0.05);
+  color: var(--text, #f4f1ea);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  flex: none;
+  transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+.scan-pricing-pop .scan-menu-group-add:hover,
+.scan-pricing-pop .scan-menu-group-add:focus-visible {
+  outline: none;
+  background: rgb(255 211 61 / 0.16);
+  border-color: rgb(255 211 61 / 0.6);
+  color: var(--yellow, #ffd33d);
 }
 
 .scan-pricing-pop .scan-menu-opt.is-suggested {
