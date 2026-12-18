@@ -216,3 +216,50 @@ export function marketCard(card) {
 export function isSafeMarketUrl(url) {
   return typeof url === 'string' && /^(https:\/\/|\/marketplace\/)/.test(url);
 }
+
+/**
+ * Preview the combined PKN total for a set of selected ScanDesk rows under one
+ * candidate strategy, using already-loaded comps. Typed manual prices stay kept
+ * (matching what applying the strategy actually produces); quantities multiply
+ * each row's price just like `batchValue`.
+ */
+export function previewSelectedTotal(rows, strategy, compOf) {
+  let totalPkn = 0;
+  let pricedRows = 0;
+  let unpricedRows = 0;
+  let pendingRows = 0;
+  let totalRows = 0;
+  if (!strategy) return { totalPkn, pricedRows, unpricedRows, pendingRows, totalRows };
+  for (const row of rows || []) {
+    if (!row || row.status !== 'active') continue;
+    totalRows += 1;
+    const qty = Math.max(1, Math.trunc(Number(row.quantity)) || 1);
+    if (!isStrategyPricedRow(row)) {
+      const manual = Number(row.pricePkn);
+      if (Number.isFinite(manual) && manual > 0) {
+        totalPkn += manual * qty;
+        pricedRows += 1;
+      } else {
+        unpricedRows += 1;
+      }
+      continue;
+    }
+    if (!row.cardId) {
+      unpricedRows += 1;
+      continue;
+    }
+    const comp = typeof compOf === 'function' ? compOf(row) : null;
+    if (comp === undefined) {
+      pendingRows += 1;
+      continue;
+    }
+    const res = evaluateStrategyPrice(row, comp, strategy);
+    if (res.ok && Number.isFinite(Number(res.pricePkn)) && Number(res.pricePkn) > 0) {
+      totalPkn += Number(res.pricePkn) * qty;
+      pricedRows += 1;
+    } else {
+      unpricedRows += 1;
+    }
+  }
+  return { totalPkn, pricedRows, unpricedRows, pendingRows, totalRows };
+}

@@ -117,6 +117,7 @@ import {
   evaluateStrategyPrice,
   isStrategyPricedRow,
   marketRefForRow,
+  previewSelectedTotal,
   resolveRowStrategy,
   rowHoldsStrategyPrice,
   rowStrategyKey,
@@ -1563,15 +1564,33 @@ function ScanDeskDesk(props) {
     return marketCompCache.get(`${g}:${priceCheckKey(row)}`) || null;
   }
 
-  function previewPriceForRowStrategy(row, strategy) {
-    if (!row?.cardId || !strategy) return null;
-    // Subscribe to compVersion so previews populate live as prefetches land.
+  function previewSelectedForStrategy(ids, strategy) {
+    if (!ids?.length || !strategy) return null;
+    // Subscribe to compVersion so totals update live as background prefetches land.
     compVersion();
-    const comp = cachedCompForRow(row, defaults().game || gameIdFromHost());
-    if (!comp) return null;
-    const res = evaluateStrategyPrice(row, comp, strategy);
-    if (!res.ok || res.pricePkn == null) return null;
-    return formatSellerPrice(res.pricePkn, sellerCurrency());
+    const live = displayRows();
+    const selectedRows = ids.map((id) => live[id]).filter(Boolean);
+    const defaultGame = defaults().game || gameIdFromHost();
+    const summary = previewSelectedTotal(selectedRows, strategy, (row) => {
+      const g = priceGame(row, defaultGame);
+      const cacheKey = `${g}:${priceCheckKey(row)}`;
+      if (!marketCompCache.has(cacheKey)) return undefined;
+      return marketCompCache.get(cacheKey);
+    });
+    if (!summary.totalRows) return null;
+    if (summary.pricedRows === 0) {
+      return summary.pendingRows > 0
+        ? { text: '…', muted: true, note: '' }
+        : { text: 'No price', muted: true, note: '' };
+    }
+    const text = formatSellerPrice(summary.totalPkn, priceCurrency());
+    let note = '';
+    if (summary.pendingRows > 0) {
+      note = `(+${summary.pendingRows} loading…)`;
+    } else if (summary.unpricedRows > 0) {
+      note = `(${summary.pricedRows}/${summary.totalRows} priced)`;
+    }
+    return { text, muted: false, note };
   }
 
   /**
@@ -3318,9 +3337,7 @@ function ScanDeskDesk(props) {
             ctx={pricingCtx()}
             current={pricingCurrent()}
             batchLabel={batchPricingLabel()}
-            previewPriceFor={ids().length === 1
-              ? (strategy) => previewPriceForRowStrategy(displayRows()[ids()[0]], strategy)
-              : null}
+            previewSelectedFor={(strategy) => previewSelectedForStrategy(ids(), strategy)}
             onChoose={choosePricing}
             onCreateStrategy={createPricingStrategy}
             onCreateGroup={createPricingGroup}

@@ -47,12 +47,7 @@ function StrategyTile(props) {
         >
           <StrategyIcon icon={withStrategyVisual(props.strategy).icon} action={tile().icon} size={18} />
         </span>
-        <span class="pricer-tile-head-right">
-          <Show when={props.previewPrice}>
-            <span class="pricer-tile-preview" title="Calculated price for this card">{props.previewPrice}</span>
-          </Show>
-          <span class="pricer-source">{tile().source}{basisText()}</span>
-        </span>
+        <span class="pricer-source">{tile().source}{basisText()}</span>
       </span>
       <strong class="pricer-tile-name">{localizeStrategyName(props.strategy.name, props.ctx)}</strong>
       <span class="pricer-tile-chips">
@@ -73,6 +68,17 @@ function StrategyTile(props) {
       <Show when={props.strategy.groupNames?.length}>
         <small class="pricer-tile-used">Used by: {props.strategy.groupNames.join(', ')}</small>
       </Show>
+      <Show when={props.selectedPreview}>
+        {(preview) => (
+          <span class="pricer-tile-selected">
+            <span class="pricer-tile-selected-label">Selected:</span>
+            <strong class={['pricer-tile-selected-value', { 'is-muted': preview().muted }]}>{preview().text}</strong>
+            <Show when={preview().note}>
+              <span class="pricer-tile-selected-note">{preview().note}</span>
+            </Show>
+          </span>
+        )}
+      </Show>
     </button>
   );
 }
@@ -89,15 +95,21 @@ function GroupTile(props) {
     >
       <span class="pricer-tile-head">
         <span class="pricer-tile-icon"><GroupIcon size={18} /></span>
-        <span class="pricer-tile-head-right">
-          <Show when={props.previewPrice}>
-            <span class="pricer-tile-preview" title="Calculated price for this card">{props.previewPrice}</span>
-          </Show>
-          <Show when={props.group.autoDaily}><span class="pricer-badge">Daily</span></Show>
-        </span>
+        <Show when={props.group.autoDaily}><span class="pricer-badge">Daily</span></Show>
       </span>
       <strong class="pricer-tile-name">{props.group.name}</strong>
       <span class="pricer-tile-meta">{props.strategyName} · {cardsLabel(Number(props.group.listingCount) || 0)}</span>
+      <Show when={props.selectedPreview}>
+        {(preview) => (
+          <span class="pricer-tile-selected">
+            <span class="pricer-tile-selected-label">Selected:</span>
+            <strong class={['pricer-tile-selected-value', { 'is-muted': preview().muted }]}>{preview().text}</strong>
+            <Show when={preview().note}>
+              <span class="pricer-tile-selected-note">{preview().note}</span>
+            </Show>
+          </span>
+        )}
+      </Show>
     </button>
   );
 }
@@ -373,7 +385,7 @@ export default function PricerPopup(props) {
                       <StrategyTile
                         strategy={entry()}
                         ctx={ctx()}
-                        previewPrice={props.previewPriceFor ? props.previewPriceFor(entry()) : null}
+                        selectedPreview={props.previewSelectedFor ? props.previewSelectedFor(entry()) : null}
                         pressable={rows()}
                         on={isCurrent('strategy', entry().id)}
                         disabled={Boolean(busy())}
@@ -403,8 +415,8 @@ export default function PricerPopup(props) {
                     <GroupTile
                       group={entry()}
                       strategyName={strategyName(entry().strategyId)}
-                      previewPrice={props.previewPriceFor
-                        ? props.previewPriceFor((props.strategies || []).find((s) => String(s.id) === String(entry().strategyId)))
+                      selectedPreview={props.previewSelectedFor
+                        ? props.previewSelectedFor((props.strategies || []).find((s) => String(s.id) === String(entry().strategyId)))
                         : null}
                       pressable={rows()}
                       on={isCurrent('group', entry().id)}
