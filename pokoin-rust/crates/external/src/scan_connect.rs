@@ -221,7 +221,10 @@ fn has(map: &Map<String, Value>, key: &str) -> bool {
 pub fn normalize_defaults(input: &Value, base: &Value) -> Value {
     let mut base_obj = base.as_object().cloned().unwrap_or_default();
     if base_obj.is_empty() {
-        base_obj = default_batch_defaults().as_object().cloned().unwrap_or_default();
+        base_obj = default_batch_defaults()
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
     }
     // Scan Desk never merges repeats, so neither a legacy client nor a batch
     // stored while the switch existed can switch the rule back on.
@@ -1384,7 +1387,10 @@ mod merge_repeats_tests {
             json!(false)
         );
         // An empty patch answers with the base — still off.
-        assert_eq!(normalize_defaults(&json!({}), &stored)["mergeRepeats"], json!(false));
+        assert_eq!(
+            normalize_defaults(&json!({}), &stored)["mergeRepeats"],
+            json!(false)
+        );
         // The rest of the base survives the trip untouched.
         let normalized = normalize_defaults(&json!({ "condition": "MP" }), &stored);
         assert_eq!(normalized["language"], json!("IT"));
@@ -1419,6 +1425,11 @@ mod merge_repeats_tests {
             "altered": false,
             "location": "box1",
         });
-        assert!(!should_merge(&previous, "matched", "en.pokemon.sv1.4", &snapshot));
+        assert!(!should_merge(
+            &previous,
+            "matched",
+            "en.pokemon.sv1.4",
+            &snapshot
+        ));
     }
 }
