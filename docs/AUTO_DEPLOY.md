@@ -13,7 +13,7 @@ state per sha, never retries a failed sha by itself, and can be paused with a fi
 
 | Value | Deploys | Its baseline and its verification come from |
 | --- | --- | --- |
-| `overflow` | the nezopt k3s overflow alone, with `scripts/nezopt-k3s.sh release <sha>`. Neither the Pi's installer `scripts/deploy-pokoin-rust.sh` nor `scripts/nezopt-k3s.sh sync` is called | `scripts/nezopt-k3s.sh status` — its `rust release: releases/<sha12>` line, read back as a full sha — and `HEALTH_URL` answering 200 |
+| `overflow` | the `nespc` k3s overflow (formerly `nezopt`) alone, with `scripts/nezopt-k3s.sh release <sha>`. Neither the Pi's installer `scripts/deploy-pokoin-rust.sh` nor `scripts/nezopt-k3s.sh sync` is called | `scripts/nezopt-k3s.sh status` — its `rust release: releases/<sha12>` line, read back as a full sha — and `HEALTH_URL` answering 200 |
 | `pi+overflow` (the default) | the Pi first, then the overflow | the Pi: the `x-pokoin-release` header on `HEALTH_URL`, plus the overflow release line |
 
 The service unit sets `POKOIN_DEPLOY_TARGET=overflow`, because the Pi is out of service and the overflow alone is
