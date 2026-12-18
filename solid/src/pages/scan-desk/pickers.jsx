@@ -816,7 +816,7 @@ export function PricingPicker(props) {
 
               <Show when={groups().length || props.onAddGroup}>
                 <div class="scan-menu-group-head" role="presentation">
-                  <span class="scan-menu-group-label">Add to a group</span>
+                  <span class="scan-menu-group-label">Group</span>
                   <Show when={props.onAddGroup}>
                     <button
                       type="button"
@@ -879,7 +879,7 @@ export function PricingPicker(props) {
 
               <Show when={strategies().length || props.onAddStrategy}>
                 <div class="scan-menu-group-head" role="presentation">
-                  <span class="scan-menu-group-label">Price once with a strategy</span>
+                  <span class="scan-menu-group-label">Price</span>
                   <Show when={props.onAddStrategy}>
                     <button
                       type="button"
