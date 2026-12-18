@@ -393,7 +393,7 @@ function ExpansionBulkDesk(props) {
             <input
               id="exp-loc"
               class="pt-input"
-              placeholder="e.g. 151-BOX"
+              placeholder="No location (optional)"
               value={locationBox()}
               onInput={(e) => setLocationBox(e.currentTarget.value)}
             />

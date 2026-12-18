@@ -113,7 +113,7 @@ export function QueueTile(props) {
             <div class="scan-tile-meta-row">
               <span class="c-flags"><FlagControls row={row()} closed={props.closed} onPatch={props.onPatch} /></span>
               <span class="c-loc" title={slotTitle(props.slot)}>
-                <LocationControl row={row()} slot={props.slot} closed={props.closed} onPatch={props.onPatch} />
+                <LocationControl row={row()} slot={props.slot} boxes={props.boxes} closed={props.closed} onPatch={props.onPatch} />
               </span>
             </div>
           </div>
@@ -224,6 +224,7 @@ export function QueueGrid(props) {
       <For each={visible()} keyed={(row) => row.id}>
         {(row) => (
           <QueueTile
+            boxes={props.boxes?.() || []}
             row={row()}
             zoom={zoomLevel()}
             index={props.numbers().get(row().id)}
