@@ -20,10 +20,18 @@ use crate::shared::{card_versions, js, table_presence};
 const READ_CORS: [(&str, &str); 3] = [
     ("access-control-allow-origin", "*"),
     ("access-control-allow-methods", "GET, OPTIONS"),
-    ("access-control-allow-headers", "Content-Type, Authorization"),
+    (
+        "access-control-allow-headers",
+        "Content-Type, Authorization",
+    ),
 ];
 
-fn with_headers(status: StatusCode, body: Value, base: &[(&str, &str)], extra: &[(&str, &str)]) -> Response {
+fn with_headers(
+    status: StatusCode,
+    body: Value,
+    base: &[(&str, &str)],
+    extra: &[(&str, &str)],
+) -> Response {
     let mut h = base.to_vec();
     h.extend_from_slice(extra);
     http::json_with(status, body, &h)
@@ -31,10 +39,20 @@ fn with_headers(status: StatusCode, body: Value, base: &[(&str, &str)], extra: &
 
 fn preflight_or_405(method: &Method, cors: &[(&str, &str)]) -> Option<Response> {
     if *method == Method::OPTIONS {
-        return Some(http::raw(StatusCode::NO_CONTENT, "text/plain", axum::body::Body::empty(), cors));
+        return Some(http::raw(
+            StatusCode::NO_CONTENT,
+            "text/plain",
+            axum::body::Body::empty(),
+            cors,
+        ));
     }
     if *method != Method::GET {
-        return Some(with_headers(StatusCode::METHOD_NOT_ALLOWED, json!({ "error": "Method not allowed." }), cors, &[("allow", "GET, OPTIONS")]));
+        return Some(with_headers(
+            StatusCode::METHOD_NOT_ALLOWED,
+            json!({ "error": "Method not allowed." }),
+            cors,
+            &[("allow", "GET, OPTIONS")],
+        ));
     }
     None
 }
@@ -42,21 +60,36 @@ fn preflight_or_405(method: &Method, cors: &[(&str, &str)]) -> Option<Response> 
 fn db_failure(route: &str, error: &sqlx::Error, fallback: &str, cors: &[(&str, &str)]) -> Response {
     let mut response = util::db_error(route, error, fallback);
     for (k, v) in cors {
-        if let (Ok(k), Ok(v)) = (axum::http::HeaderName::try_from(*k), axum::http::HeaderValue::try_from(*v)) {
+        if let (Ok(k), Ok(v)) = (
+            axum::http::HeaderName::try_from(*k),
+            axum::http::HeaderValue::try_from(*v),
+        ) {
             response.headers_mut().insert(k, v);
         }
     }
     response
 }
 
-async fn read_native_card_sales(state: &RouteState, card_id: &str, limit: i64) -> Result<Vec<Value>, String> {
-    let firestore = state.accounts.firestore().map_err(|e| e.body().to_string())?;
+async fn read_native_card_sales(
+    state: &RouteState,
+    card_id: &str,
+    limit: i64,
+) -> Result<Vec<Value>, String> {
+    let firestore = state
+        .accounts
+        .firestore()
+        .map_err(|e| e.body().to_string())?;
     let mut rows: Vec<Value> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     let mut query_limit = (limit * 12).max(80).min(500);
     while (rows.len() as i64) < limit && query_limit <= 500 {
-        let query = pokoin_accounts::Query::collection("orders").where_eq("paymentStatus", "paid").limit(query_limit);
-        let docs = firestore.run_query(&query).await.map_err(|e| e.body().to_string())?;
+        let query = pokoin_accounts::Query::collection("orders")
+            .where_eq("paymentStatus", "paid")
+            .limit(query_limit);
+        let docs = firestore
+            .run_query(&query)
+            .await
+            .map_err(|e| e.body().to_string())?;
         let size = docs.len() as i64;
         for doc in docs {
             let id = doc.id();
@@ -65,11 +98,18 @@ async fn read_native_card_sales(state: &RouteState, card_id: &str, limit: i64) -
             }
             seen.push(id.clone());
             let data = doc.to_plain_json();
-            let paid_at = iso_of(data.get("paidAt").filter(|v| js::truthy(Some(v))).or(data.get("createdAt")));
+            let paid_at = iso_of(
+                data.get("paidAt")
+                    .filter(|v| js::truthy(Some(v)))
+                    .or(data.get("createdAt")),
+            );
             if let Some(Value::Array(items)) = data.get("items") {
                 for item in items {
                     let sale = normalize_sale_item(&id, &paid_at, item);
-                    if js::string_or_empty(sale.get("cardId")) == card_id && js::number(sale.get("pricePkn")) > 0.0 && js::truthy(sale.get("soldAt")) {
+                    if js::string_or_empty(sale.get("cardId")) == card_id
+                        && js::number(sale.get("pricePkn")) > 0.0
+                        && js::truthy(sale.get("soldAt"))
+                    {
                         rows.push(sale);
                         if rows.len() as i64 >= limit {
                             break;
@@ -86,7 +126,9 @@ async fn read_native_card_sales(state: &RouteState, card_id: &str, limit: i64) -
         }
         query_limit = (query_limit * 2).min(500);
     }
-    rows.sort_by(|a, b| js::string_or_empty(a.get("soldAt")).cmp(&js::string_or_empty(b.get("soldAt"))));
+    rows.sort_by(|a, b| {
+        js::string_or_empty(a.get("soldAt")).cmp(&js::string_or_empty(b.get("soldAt")))
+    });
     let skip = rows.len().saturating_sub(limit as usize);
     Ok(rows.into_iter().skip(skip).collect())
 }
@@ -103,13 +145,41 @@ fn iso_of(value: Option<&Value>) -> Value {
 }
 
 fn normalize_sale_item(order_id: &str, paid_at: &Value, item: &Value) -> Value {
-    let raw = if item.is_object() { item.clone() } else { json!({}) };
-    let card = raw.get("card").filter(|c| c.is_object()).cloned().unwrap_or(json!({}));
+    let raw = if item.is_object() {
+        item.clone()
+    } else {
+        json!({})
+    };
+    let card = raw
+        .get("card")
+        .filter(|c| c.is_object())
+        .cloned()
+        .unwrap_or(json!({}));
     let quantity = (core::number_value(raw.get("quantity"), 1.0).trunc() as i64).max(1);
-    let unit = core::number_value(["unitPricePkn", "pricePkn", "price_pkn"].iter().filter_map(|k| raw.get(*k)).find(|v| !v.is_null()), 0.0);
-    let total = core::number_value(["totalPricePkn", "total_pkn"].iter().filter_map(|k| raw.get(*k)).find(|v| !v.is_null()), unit * quantity as f64);
-    let effective = if unit > 0.0 { unit } else { total / quantity as f64 };
-    let card_id = [card.get("id"), raw.get("cardId"), raw.get("card_id")].into_iter().flatten().find(|v| js::truthy(Some(v))).cloned();
+    let unit = core::number_value(
+        ["unitPricePkn", "pricePkn", "price_pkn"]
+            .iter()
+            .filter_map(|k| raw.get(*k))
+            .find(|v| !v.is_null()),
+        0.0,
+    );
+    let total = core::number_value(
+        ["totalPricePkn", "total_pkn"]
+            .iter()
+            .filter_map(|k| raw.get(*k))
+            .find(|v| !v.is_null()),
+        unit * quantity as f64,
+    );
+    let effective = if unit > 0.0 {
+        unit
+    } else {
+        total / quantity as f64
+    };
+    let card_id = [card.get("id"), raw.get("cardId"), raw.get("card_id")]
+        .into_iter()
+        .flatten()
+        .find(|v| js::truthy(Some(v)))
+        .cloned();
     let condition = js::clean_text(raw.get("condition"), 40);
     json!({
         "orderId": order_id,
@@ -125,12 +195,30 @@ fn normalize_sale_item(order_id: &str, paid_at: &Value, item: &Value) -> Value {
 }
 
 /// `readCardSales({ cardId, limit, includeNative, ...slice })`.
-async fn read_card_sales(pool: &PgPool, state: &RouteState, card_id: &str, limit: i64, include_native: bool, slice: &SoldSlice) -> Result<Vec<Value>, Response> {
+async fn read_card_sales(
+    pool: &PgPool,
+    state: &RouteState,
+    card_id: &str,
+    limit: i64,
+    include_native: bool,
+    slice: &SoldSlice,
+) -> Result<Vec<Value>, Response> {
     let id: i64 = card_id.parse().unwrap_or(0);
     let mut oracle = core::read_oracle_card_sales(pool, id, limit, slice)
         .await
-        .map_err(|e| db_failure("marketplace-card-sales", &e, "Marketplace card sales failed.", &READ_CORS))?;
-    let sort = |rows: &mut Vec<Value>| rows.sort_by(|a, b| js::string_or_empty(a.get("soldAt")).cmp(&js::string_or_empty(b.get("soldAt"))));
+        .map_err(|e| {
+            db_failure(
+                "marketplace-card-sales",
+                &e,
+                "Marketplace card sales failed.",
+                &READ_CORS,
+            )
+        })?;
+    let sort = |rows: &mut Vec<Value>| {
+        rows.sort_by(|a, b| {
+            js::string_or_empty(a.get("soldAt")).cmp(&js::string_or_empty(b.get("soldAt")))
+        })
+    };
     let tail = |rows: Vec<Value>| {
         let skip = rows.len().saturating_sub(limit as usize);
         rows.into_iter().skip(skip).collect::<Vec<_>>()
@@ -141,7 +229,14 @@ async fn read_card_sales(pool: &PgPool, state: &RouteState, card_id: &str, limit
     }
     let native = read_native_card_sales(state, card_id, limit)
         .await
-        .map_err(|message| with_headers(StatusCode::INTERNAL_SERVER_ERROR, json!({ "error": message }), &READ_CORS, &[]))?;
+        .map_err(|message| {
+            with_headers(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({ "error": message }),
+                &READ_CORS,
+                &[],
+            )
+        })?;
     let mut order: Vec<String> = Vec::new();
     let mut merged: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
     for sale in native.into_iter().chain(oracle) {
@@ -158,27 +253,47 @@ async fn read_card_sales(pool: &PgPool, state: &RouteState, card_id: &str, limit
         }
         merged.insert(key, sale);
     }
-    let mut rows: Vec<Value> = order.into_iter().filter_map(|k| merged.remove(&k)).collect();
+    let mut rows: Vec<Value> = order
+        .into_iter()
+        .filter_map(|k| merged.remove(&k))
+        .collect();
     sort(&mut rows);
     Ok(tail(rows))
 }
 
 /// `GET /api/marketplace-card-sales`.
-pub async fn card_sales(State(state): State<RouteState>, method: Method, headers: HeaderMap, uri: Uri) -> Response {
+pub async fn card_sales(
+    State(state): State<RouteState>,
+    method: Method,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
     if let Some(r) = preflight_or_405(&method, &READ_CORS) {
         return r;
     }
     let q = http::Query::from_uri(&uri);
     let card_id = js::clean_text_str(q.search_param("cardId").unwrap_or(""), 80);
     if card_id.is_empty() || !card_id.bytes().all(|b| b.is_ascii_digit()) {
-        return with_headers(StatusCode::BAD_REQUEST, json!({ "error": "cardId is required." }), &READ_CORS, &[]);
+        return with_headers(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "cardId is required." }),
+            &READ_CORS,
+            &[],
+        );
     }
     let game_id = current_game(&headers, &q);
     let satellite = !game::is_pokemon_game(&game_id);
     let pool = if satellite {
         match state.api.game_pool(&game_id).await {
             Some(pool) => pool,
-            None => return with_headers(StatusCode::INTERNAL_SERVER_ERROR, json!({"error": format!("{game_id} marketplace database URL is not configured.")}), &READ_CORS, &[]),
+            None => {
+                return with_headers(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error": format!("{game_id} marketplace database URL is not configured.")}),
+                    &READ_CORS,
+                    &[],
+                )
+            }
         }
     } else {
         state.api.read().clone()
@@ -191,21 +306,45 @@ pub async fn card_sales(State(state): State<RouteState>, method: Method, headers
         return match core::read_oracle_sold_daily_rows(&pool, id, &SoldSlice::default()).await {
             Ok((missing, rows)) => {
                 let mut body = Map::new();
-                body.insert("slices".into(), Value::Array(rows.iter().map(core::compact_sold_daily_slice).collect::<Vec<_>>()));
+                body.insert(
+                    "slices".into(),
+                    Value::Array(
+                        rows.iter()
+                            .map(core::compact_sold_daily_slice)
+                            .collect::<Vec<_>>(),
+                    ),
+                );
                 body.insert("source".into(), json!("cardtrader_removed_sale"));
                 if satellite && missing {
                     body.insert("soldData".into(), json!("unavailable"));
                 }
                 with_headers(StatusCode::OK, Value::Object(body), &READ_CORS, &cache)
             }
-            Err(e) => db_failure("marketplace-card-sales", &e, "Marketplace card sales failed.", &READ_CORS),
+            Err(e) => db_failure(
+                "marketplace-card-sales",
+                &e,
+                "Marketplace card sales failed.",
+                &READ_CORS,
+            ),
         };
     }
     let slice = SoldSlice::from_query(&q);
     let limit = util::js_limit(q.search_param("limit"), 120, 500);
     let (rows, series, filters) = tokio::join!(
         async {
-            if include_rows { read_card_sales(&pool, &state, &card_id, limit, include_native && !satellite, &slice).await } else { Ok(Vec::new()) }
+            if include_rows {
+                read_card_sales(
+                    &pool,
+                    &state,
+                    &card_id,
+                    limit,
+                    include_native && !satellite,
+                    &slice,
+                )
+                .await
+            } else {
+                Ok(Vec::new())
+            }
         },
         core::read_oracle_card_sales_series(&pool, id, &slice),
         core::read_oracle_sales_filters(&pool, id, &slice),
@@ -216,7 +355,14 @@ pub async fn card_sales(State(state): State<RouteState>, method: Method, headers
     };
     let (series, filters) = match (series, filters) {
         (Ok(s), Ok(f)) => (s, f),
-        (Err(e), _) | (_, Err(e)) => return db_failure("marketplace-card-sales", &e, "Marketplace card sales failed.", &READ_CORS),
+        (Err(e), _) | (_, Err(e)) => {
+            return db_failure(
+                "marketplace-card-sales",
+                &e,
+                "Marketplace card sales failed.",
+                &READ_CORS,
+            )
+        }
     };
     let mut body = Map::new();
     body.insert("rows".into(), Value::Array(rows));
@@ -225,7 +371,9 @@ pub async fn card_sales(State(state): State<RouteState>, method: Method, headers
     body.insert("slice".into(), Value::Object(slice.payload()));
     body.insert("source".into(), json!("cardtrader_removed_sale"));
     if satellite {
-        if let Ok((missing, _)) = core::read_oracle_sold_daily_rows(&pool, id, &SoldSlice::default()).await {
+        if let Ok((missing, _)) =
+            core::read_oracle_sold_daily_rows(&pool, id, &SoldSlice::default()).await
+        {
             if missing {
                 body.insert("soldData".into(), json!("unavailable"));
             }
@@ -237,12 +385,20 @@ pub async fn card_sales(State(state): State<RouteState>, method: Method, headers
 const LAST_MEDIAN_CORS: [(&str, &str); 4] = [
     ("access-control-allow-origin", "*"),
     ("access-control-allow-methods", "GET, OPTIONS"),
-    ("access-control-allow-headers", "Content-Type, Authorization"),
+    (
+        "access-control-allow-headers",
+        "Content-Type, Authorization",
+    ),
     ("access-control-max-age", "86400"),
 ];
 
 /// `GET /api/marketplace-card-last-median`.
-pub async fn card_last_median(State(state): State<RouteState>, method: Method, headers: HeaderMap, uri: Uri) -> Response {
+pub async fn card_last_median(
+    State(state): State<RouteState>,
+    method: Method,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
     if let Some(r) = preflight_or_405(&method, &LAST_MEDIAN_CORS) {
         return r;
     }
@@ -269,7 +425,12 @@ pub async fn card_last_median(State(state): State<RouteState>, method: Method, h
         add(part);
     }
     if ids.is_empty() {
-        return with_headers(StatusCode::BAD_REQUEST, json!({ "error": "cardId is required." }), &LAST_MEDIAN_CORS, &[]);
+        return with_headers(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "cardId is required." }),
+            &LAST_MEDIAN_CORS,
+            &[],
+        );
     }
     let game_id = current_game(&headers, &q);
     let pool = if game::is_pokemon_game(&game_id) {
@@ -277,20 +438,39 @@ pub async fn card_last_median(State(state): State<RouteState>, method: Method, h
     } else {
         match state.api.game_pool(&game_id).await {
             Some(pool) => pool,
-            None => return with_headers(StatusCode::INTERNAL_SERVER_ERROR, json!({"error": format!("{game_id} marketplace database URL is not configured.")}), &LAST_MEDIAN_CORS, &[]),
+            None => {
+                return with_headers(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({"error": format!("{game_id} marketplace database URL is not configured.")}),
+                    &LAST_MEDIAN_CORS,
+                    &[],
+                )
+            }
         }
     };
     let slice = SoldSlice::from_query(&q);
-    let futures = ids.iter().map(|id| core::read_oracle_last_median(&pool, id.parse().unwrap_or(0), &slice));
+    let futures = ids
+        .iter()
+        .map(|id| core::read_oracle_last_median(&pool, id.parse().unwrap_or(0), &slice));
     let results = futures_util::future::join_all(futures).await;
     let mut prices = Vec::new();
     for r in results {
         match r {
             Ok(p) => prices.push(p),
-            Err(e) => return db_failure("marketplace-card-last-median", &e, "Marketplace last-day median failed.", &LAST_MEDIAN_CORS),
+            Err(e) => {
+                return db_failure(
+                    "marketplace-card-last-median",
+                    &e,
+                    "Marketplace last-day median failed.",
+                    &LAST_MEDIAN_CORS,
+                )
+            }
         }
     }
-    let first = prices.first().cloned().unwrap_or_else(|| core::last_median_payload(&ids[0], &Value::Null, &slice));
+    let first = prices
+        .first()
+        .cloned()
+        .unwrap_or_else(|| core::last_median_payload(&ids[0], &Value::Null, &slice));
     let body = json!({
         "card_id": first["card_id"], "day": first["day"], "median_pkn": first["median_pkn"], "sample_count": first["sample_count"],
         "currency": "PKN", "source": "cardtrader_removed_sale",
@@ -298,7 +478,12 @@ pub async fn card_last_median(State(state): State<RouteState>, method: Method, h
         "firstEdition": first["firstEdition"], "graded": first["graded"],
         "prices": prices,
     });
-    with_headers(StatusCode::OK, body, &LAST_MEDIAN_CORS, &[("cache-control", "public, max-age=20, s-maxage=120")])
+    with_headers(
+        StatusCode::OK,
+        body,
+        &LAST_MEDIAN_CORS,
+        &[("cache-control", "public, max-age=20, s-maxage=120")],
+    )
 }
 
 // ---------------- cheapest price ----------------
@@ -320,12 +505,15 @@ fn cheapest_card_id(value: &str) -> String {
 
 fn card_id_from_canonical_path(value: &str) -> String {
     let path = util::url_pathname(value);
-    let re = regex::Regex::new(r"(?i)^/marketplace/[a-z]{2}(?:-[a-z]{2})?/cards/(\d+)(?:/|$)").expect("regex");
+    let re = regex::Regex::new(r"(?i)^/marketplace/[a-z]{2}(?:-[a-z]{2})?/cards/(\d+)(?:/|$)")
+        .expect("regex");
     if let Some(c) = re.captures(&path) {
         return cheapest_card_id(&c[1]);
     }
     let root = regex::Regex::new(r"^/(\d+)(?:/|$)").expect("regex");
-    root.captures(&path).map(|c| cheapest_card_id(&c[1])).unwrap_or_default()
+    root.captures(&path)
+        .map(|c| cheapest_card_id(&c[1]))
+        .unwrap_or_default()
 }
 
 fn finite_positive(v: Option<&Value>) -> Option<f64> {
@@ -335,15 +523,27 @@ fn finite_positive(v: Option<&Value>) -> Option<f64> {
 
 fn nullable_number(v: Option<&Value>) -> Value {
     let n = js::number(v);
-    if n.is_finite() { pg::js_number(n) } else { Value::Null }
+    if n.is_finite() {
+        pg::js_number(n)
+    } else {
+        Value::Null
+    }
 }
 
 fn or_null(row: &Value, keys: &[&str]) -> Value {
-    keys.iter().filter_map(|k| row.get(*k)).find(|v| js::truthy(Some(v))).cloned().unwrap_or(Value::Null)
+    keys.iter()
+        .filter_map(|k| row.get(*k))
+        .find(|v| js::truthy(Some(v)))
+        .cloned()
+        .unwrap_or(Value::Null)
 }
 
 fn n0(row: &Value, key: &str) -> Value {
-    pg::js_number(if js::truthy(row.get(key)) { js::number(row.get(key)) } else { 0.0 })
+    pg::js_number(if js::truthy(row.get(key)) {
+        js::number(row.get(key))
+    } else {
+        0.0
+    })
 }
 
 /// `cheapestPriceRow(row)`.
@@ -351,14 +551,45 @@ pub fn cheapest_price_row(row: &Value) -> Value {
     let s = |k: &str| js::string_or_empty(row.get(k));
     let ct_price = finite_positive(row.get("cardtrader_lowest_price_pkn"));
     let native_price = finite_positive(row.get("native_lowest_ask_pkn"));
-    let provider = cheapest_clean_text(&[s("homepage_cache_provider"), s("cardtrader_provider")].into_iter().find(|v| !v.is_empty()).unwrap_or_default(), 80);
-    let cache_source = if provider == "pokoin_native" { "pokoin_native_homepage_cache" } else { "cheapest_homepage_cache_blueprint" };
+    let provider = cheapest_clean_text(
+        &[s("homepage_cache_provider"), s("cardtrader_provider")]
+            .into_iter()
+            .find(|v| !v.is_empty())
+            .unwrap_or_default(),
+        80,
+    );
+    let cache_source = if provider == "pokoin_native" {
+        "pokoin_native_homepage_cache"
+    } else {
+        "cheapest_homepage_cache_blueprint"
+    };
     let uses = ct_price.is_some();
     let price = ct_price;
-    let listing_count = if uses { js::number(row.get("cardtrader_eligible_listing_count")).max(0.0) } else { 0.0 };
-    let listing_count = if listing_count.is_finite() { listing_count } else { 0.0 };
-    let listed_qty = if uses { let n = js::number(row.get("cardtrader_listed_quantity")); if n.is_finite() { n } else { 0.0 } } else { 0.0 };
-    let reference = std::env::var("PKN_CHECKOUT_USDT_PRICE").ok().and_then(|v| http::js_number(&v)).filter(|n| n.is_finite() && *n > 0.0).unwrap_or(0.005);
+    let listing_count = if uses {
+        js::number(row.get("cardtrader_eligible_listing_count")).max(0.0)
+    } else {
+        0.0
+    };
+    let listing_count = if listing_count.is_finite() {
+        listing_count
+    } else {
+        0.0
+    };
+    let listed_qty = if uses {
+        let n = js::number(row.get("cardtrader_listed_quantity"));
+        if n.is_finite() {
+            n
+        } else {
+            0.0
+        }
+    } else {
+        0.0
+    };
+    let reference = std::env::var("PKN_CHECKOUT_USDT_PRICE")
+        .ok()
+        .and_then(|v| http::js_number(&v))
+        .filter(|n| n.is_finite() && *n > 0.0)
+        .unwrap_or(0.005);
     let price_v = price.map(pg::js_number).unwrap_or(Value::Null);
     let language = s("language");
     let ct_count = n0(row, "cardtrader_eligible_listing_count");
@@ -404,11 +635,19 @@ pub fn cheapest_price_row(row: &Value) -> Value {
 }
 
 fn lookup_value(q: &http::Query, keys: &[&str]) -> Value {
-    keys.iter().filter_map(|k| q.search_param(k)).find(|v| !v.is_empty()).map(|v| json!(v)).unwrap_or(Value::Null)
+    keys.iter()
+        .filter_map(|k| q.search_param(k))
+        .find(|v| !v.is_empty())
+        .map(|v| json!(v))
+        .unwrap_or(Value::Null)
 }
 
 /// `GET /api/marketplace-card-cheapest-price`.
-pub async fn card_cheapest_price(State(state): State<RouteState>, method: Method, uri: Uri) -> Response {
+pub async fn card_cheapest_price(
+    State(state): State<RouteState>,
+    method: Method,
+    uri: Uri,
+) -> Response {
     if let Some(r) = preflight_or_405(&method, &LAST_MEDIAN_CORS) {
         return r;
     }
@@ -432,7 +671,11 @@ pub async fn card_cheapest_price(State(state): State<RouteState>, method: Method
         }
     };
     add(&text("cardId"));
-    for part in text("cardIds").split(',').map(str::trim).filter(|p| !p.is_empty()) {
+    for part in text("cardIds")
+        .split(',')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    {
         add(part);
     }
     add(&card_id_from_canonical_path(&text("canonicalPath")));
@@ -441,7 +684,12 @@ pub async fn card_cheapest_price(State(state): State<RouteState>, method: Method
     let number = cheapest_clean_text(&text("number"), 80);
     let language = card_versions::clean_language(lookup.get("language"));
     if ids.is_empty() && name.is_empty() && set_name.is_empty() && number.is_empty() {
-        return with_headers(StatusCode::BAD_REQUEST, json!({ "error": "Provide cardId, cardIds, canonicalPath, or name/set/number lookup fields." }), &LAST_MEDIAN_CORS, &[]);
+        return with_headers(
+            StatusCode::BAD_REQUEST,
+            json!({ "error": "Provide cardId, cardIds, canonicalPath, or name/set/number lookup fields." }),
+            &LAST_MEDIAN_CORS,
+            &[],
+        );
     }
     let limit = match q.search_param("limit").filter(|v| !v.is_empty()) {
         None => 5,
@@ -453,20 +701,64 @@ pub async fn card_cheapest_price(State(state): State<RouteState>, method: Method
     let pool = state.api.read();
     let relation = match card_versions::cheapest_homepage_cache_relation_name(pool).await {
         Ok(r) => r,
-        Err(e) => return db_failure("marketplace-card-cheapest-price", &e, "Marketplace card cheapest price failed.", &LAST_MEDIAN_CORS),
+        Err(e) => {
+            return db_failure(
+                "marketplace-card-cheapest-price",
+                &e,
+                "Marketplace card cheapest price failed.",
+                &LAST_MEDIAN_CORS,
+            )
+        }
     };
-    let sql = format!("{}{}\n      order by candidate_ids.ordinality asc, candidate_ids.card_id asc\n    ", CHEAPEST_SQL, card_versions::card_trader_availability_join("candidate_ids", &relation));
+    let sql = format!(
+        "{}{}\n      order by candidate_ids.ordinality asc, candidate_ids.card_id asc\n    ",
+        CHEAPEST_SQL,
+        card_versions::card_trader_availability_join("candidate_ids", &relation)
+    );
     let numeric: Vec<i64> = ids.iter().filter_map(|id| id.parse().ok()).collect();
-    let rows = match pg::pool_rows(pool, &sql, &[Bind::BigIntArray(numeric), Bind::Text(name), Bind::Text(set_name), Bind::Text(number), Bind::Text(language), Bind::Int(limit)]).await {
+    let rows = match pg::pool_rows(
+        pool,
+        &sql,
+        &[
+            Bind::BigIntArray(numeric),
+            Bind::Text(name),
+            Bind::Text(set_name),
+            Bind::Text(number),
+            Bind::Text(language),
+            Bind::Int(limit),
+        ],
+    )
+    .await
+    {
         Ok(rows) => rows,
-        Err(e) => return db_failure("marketplace-card-cheapest-price", &e, "Marketplace card cheapest price failed.", &LAST_MEDIAN_CORS),
+        Err(e) => {
+            return db_failure(
+                "marketplace-card-cheapest-price",
+                &e,
+                "Marketplace card cheapest price failed.",
+                &LAST_MEDIAN_CORS,
+            )
+        }
     };
     let prices: Vec<Value> = rows.iter().map(cheapest_price_row).collect();
-    let cache = [("cache-control", "public, max-age=10, s-maxage=30, stale-while-revalidate=60")];
+    let cache = [(
+        "cache-control",
+        "public, max-age=10, s-maxage=30, stale-while-revalidate=60",
+    )];
     if prices.is_empty() {
-        return with_headers(StatusCode::NOT_FOUND, json!({ "price": null, "prices": [], "count": 0, "lookup": lookup, "error": "No marketplace price found for this lookup." }), &LAST_MEDIAN_CORS, &cache);
+        return with_headers(
+            StatusCode::NOT_FOUND,
+            json!({ "price": null, "prices": [], "count": 0, "lookup": lookup, "error": "No marketplace price found for this lookup." }),
+            &LAST_MEDIAN_CORS,
+            &cache,
+        );
     }
-    with_headers(StatusCode::OK, json!({ "price": prices[0], "prices": prices, "count": prices.len(), "lookup": lookup }), &LAST_MEDIAN_CORS, &cache)
+    with_headers(
+        StatusCode::OK,
+        json!({ "price": prices[0], "prices": prices, "count": prices.len(), "lookup": lookup }),
+        &LAST_MEDIAN_CORS,
+        &cache,
+    )
 }
 
 const CHEAPEST_SQL: &str = "
@@ -593,25 +885,50 @@ const CHEAPEST_SQL: &str = "
 
 /// `parseRange(params)` of marketplace-tcgplayer-history.js.
 pub fn parse_range(q: &http::Query) -> Result<(String, String, String), String> {
-    let card_id = q.search_param("cardId").filter(|v| !v.is_empty()).unwrap_or("").to_owned();
-    let from = q.search_param("from").filter(|v| !v.is_empty()).unwrap_or("2024-02-08").to_owned();
+    let card_id = q
+        .search_param("cardId")
+        .filter(|v| !v.is_empty())
+        .unwrap_or("")
+        .to_owned();
+    let from = q
+        .search_param("from")
+        .filter(|v| !v.is_empty())
+        .unwrap_or("2024-02-08")
+        .to_owned();
     let today = pg::iso(chrono::Utc::now())[..10].to_owned();
-    let to = q.search_param("to").filter(|v| !v.is_empty()).map(str::to_owned).unwrap_or(today);
+    let to = q
+        .search_param("to")
+        .filter(|v| !v.is_empty())
+        .map(str::to_owned)
+        .unwrap_or(today);
     let valid = |v: &str| v.len() == 10 && chrono::NaiveDate::parse_from_str(v, "%Y-%m-%d").is_ok();
-    let id_ok = !card_id.is_empty() && card_id.len() <= 18 && card_id.bytes().all(|b| b.is_ascii_digit()) && !card_id.starts_with('0');
+    let id_ok = !card_id.is_empty()
+        && card_id.len() <= 18
+        && card_id.bytes().all(|b| b.is_ascii_digit())
+        && !card_id.starts_with('0');
     let span_ok = || {
         let f = chrono::NaiveDate::parse_from_str(&from, "%Y-%m-%d").ok();
         let t = chrono::NaiveDate::parse_from_str(&to, "%Y-%m-%d").ok();
         matches!((f, t), (Some(f), Some(t)) if (t - f).num_days() <= 3660)
     };
-    if !id_ok || !valid(&from) || !valid(&to) || from > to || from.as_str() < "2024-01-01" || !span_ok() {
+    if !id_ok
+        || !valid(&from)
+        || !valid(&to)
+        || from > to
+        || from.as_str() < "2024-01-01"
+        || !span_ok()
+    {
         return Err("Valid cardId and date range required (YYYY-MM-DD, maximum 10 years).".into());
     }
     Ok((card_id, from, to))
 }
 
 fn current_game(headers: &HeaderMap, q: &http::Query) -> String {
-    game::parse_game_from_request(&http::header_pairs(headers), q.first("game").filter(|v| !v.is_empty()), q.first("marketplaceGame").filter(|v| !v.is_empty()))
+    game::parse_game_from_request(
+        &http::header_pairs(headers),
+        q.first("game").filter(|v| !v.is_empty()),
+        q.first("marketplaceGame").filter(|v| !v.is_empty()),
+    )
 }
 
 /// The price-history query's `fields=graph` ask and its `reverse` flag, which
@@ -738,7 +1055,11 @@ fn status_failed(block: &Value) -> bool {
 
 fn count(v: Option<&Value>) -> i64 {
     let n = js::number(v);
-    if n.is_finite() { (n.trunc() as i64).max(0) } else { 0 }
+    if n.is_finite() {
+        (n.trunc() as i64).max(0)
+    } else {
+        0
+    }
 }
 
 fn cardtrader_source(rows: &[Value], status: Option<&str>) -> Value {
@@ -759,7 +1080,12 @@ fn tcgplayer_source(rows: &[Value], rates: &FxRates, status: Option<&str>) -> Va
     let mut order: Vec<String> = Vec::new();
     let mut by: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
     for r in rows {
-        let key = format!("{}:{}:{}", js::js_string(&r["category_id"]), js::js_string(&r["product_id"]), js::js_string(&r["subtype"]));
+        let key = format!(
+            "{}:{}:{}",
+            js::js_string(&r["category_id"]),
+            js::js_string(&r["product_id"]),
+            js::js_string(&r["subtype"])
+        );
         let entry = by.entry(key.clone()).or_insert_with(|| {
             order.push(key.clone());
             json!({ "productId": js::js_string(&r["product_id"]), "categoryId": r["category_id"], "groupId": r["group_id"], "subtype": r["subtype"], "days": [] })
@@ -846,15 +1172,31 @@ async fn cardtrader_history(pool: &PgPool, ct: Option<&str>, from: &str, to: &st
 }
 
 /// `GET /api/marketplace-card-price-history`.
-pub async fn card_price_history(State(state): State<RouteState>, method: Method, headers: HeaderMap, uri: Uri) -> Response {
-    let cors = [("access-control-allow-origin", "*"), ("access-control-allow-methods", "GET, OPTIONS"), ("access-control-allow-headers", "Content-Type")];
+pub async fn card_price_history(
+    State(state): State<RouteState>,
+    method: Method,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
+    let cors = [
+        ("access-control-allow-origin", "*"),
+        ("access-control-allow-methods", "GET, OPTIONS"),
+        ("access-control-allow-headers", "Content-Type"),
+    ];
     if let Some(r) = preflight_or_405(&method, &cors) {
         return r;
     }
     let q = http::Query::from_uri(&uri);
     let (card_id, from, to) = match parse_range(&q) {
         Ok(r) => r,
-        Err(message) => return with_headers(StatusCode::BAD_REQUEST, json!({ "error": message }), &cors, &[]),
+        Err(message) => {
+            return with_headers(
+                StatusCode::BAD_REQUEST,
+                json!({ "error": message }),
+                &cors,
+                &[],
+            )
+        }
     };
     let game_id = current_game(&headers, &q);
     // The graph shape and the Cardmarket offers facet are read off the query
@@ -885,16 +1227,38 @@ pub async fn card_price_history(State(state): State<RouteState>, method: Method,
         }
     };
     let Some(pool) = state.api.game_pool(&game_id).await else {
-        return with_headers(StatusCode::SERVICE_UNAVAILABLE, json!({ "error": "Card price history unavailable." }), &cors, &[]);
+        return with_headers(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({ "error": "Card price history unavailable." }),
+            &cors,
+            &[],
+        );
     };
-    let card = match pg::pool_rows(&pool, CARD_SQL, &[Bind::Int(card_id.parse().unwrap_or(0))]).await {
-        Ok(rows) => rows.into_iter().next(),
-        Err(_) => return with_headers(StatusCode::SERVICE_UNAVAILABLE, json!({ "error": "Card price history unavailable." }), &cors, &[]),
-    };
+    let card =
+        match pg::pool_rows(&pool, CARD_SQL, &[Bind::Int(card_id.parse().unwrap_or(0))]).await {
+            Ok(rows) => rows.into_iter().next(),
+            Err(_) => {
+                return with_headers(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    json!({ "error": "Card price history unavailable." }),
+                    &cors,
+                    &[],
+                )
+            }
+        };
     let Some(card) = card else {
-        return with_headers(StatusCode::NOT_FOUND, json!({ "error": "Card not found." }), &cors, &[]);
+        return with_headers(
+            StatusCode::NOT_FOUND,
+            json!({ "error": "Card not found." }),
+            &cors,
+            &[],
+        );
     };
-    let ct = if card["ct_id"].is_null() { None } else { Some(js::js_string(&card["ct_id"])) };
+    let ct = if card["ct_id"].is_null() {
+        None
+    } else {
+        Some(js::js_string(&card["ct_id"]))
+    };
     // Exchange rates do not depend on the game, and `fx_rates_daily` lives only
     // in the Pokémon database: read them from the replica `state.api` always
     // holds, so a satellite game's TCGplayer days get their `marketPkn` too.
@@ -947,11 +1311,28 @@ pub async fn card_price_history(State(state): State<RouteState>, method: Method,
     } else {
         body
     };
-    with_headers(StatusCode::OK, body, &cors, &[("cache-control", if degraded { "no-store" } else { "public, max-age=20, s-maxage=120" })])
+    with_headers(
+        StatusCode::OK,
+        body,
+        &cors,
+        &[(
+            "cache-control",
+            if degraded {
+                "no-store"
+            } else {
+                "public, max-age=20, s-maxage=120"
+            },
+        )],
+    )
 }
 
 /// `GET /api/marketplace-tcgplayer-history` (signed-in).
-pub async fn tcgplayer_history(State(state): State<RouteState>, method: Method, headers: HeaderMap, uri: Uri) -> Response {
+pub async fn tcgplayer_history(
+    State(state): State<RouteState>,
+    method: Method,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Response {
     if method != Method::GET {
         return util::method_not_allowed("GET");
     }
@@ -965,11 +1346,21 @@ pub async fn tcgplayer_history(State(state): State<RouteState>, method: Method, 
     };
     let game_id = current_game(&headers, &q);
     match tcgcsv::read_tcgplayer_history(&game_id, &card_id, &from, &to).await {
-        Ok(result) => http::json_with(StatusCode::OK, result, &[("cache-control", "private, max-age=60")]),
-        Err(TcgError::Unconfigured) => http::json(StatusCode::SERVICE_UNAVAILABLE, json!({ "error": "TCGplayer history unavailable." })),
+        Ok(result) => http::json_with(
+            StatusCode::OK,
+            result,
+            &[("cache-control", "private, max-age=60")],
+        ),
+        Err(TcgError::Unconfigured) => http::json(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({ "error": "TCGplayer history unavailable." }),
+        ),
         Err(TcgError::Db(error)) => {
             tracing::warn!(%error, "tcgplayer history failed");
-            http::json(StatusCode::SERVICE_UNAVAILABLE, json!({ "error": "TCGplayer history unavailable." }))
+            http::json(
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({ "error": "TCGplayer history unavailable." }),
+            )
         }
     }
 }

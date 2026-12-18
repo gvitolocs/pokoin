@@ -30,11 +30,28 @@ pub const CM_PRODUCT_IDS_SQL: &str = "select cm.id as id_product \
 /// Games whose daily Cardmarket price guide is loaded into
 /// `pokoin_marketplace.cardmarket_price_guide` (mirrors `cardmarket-catalog/src/guides.rs`).
 pub const CM_GUIDE_GAMES: &[&str] = &[
-    "pokemon", "magic", "yugioh", "flesh_and_blood", "digimon",
-    "dragon_ball_super", "vanguard", "one_piece", "lorcana", "star_wars",
-    "riftbound", "cyberpunk", "gundam", "sorcery", "final_fantasy",
-    "star_wars_destiny", "weiss_schwarz", "force_of_will",
-    "world_of_warcraft", "battle_spirits_saga", "my_little_pony", "the_spoils",
+    "pokemon",
+    "magic",
+    "yugioh",
+    "flesh_and_blood",
+    "digimon",
+    "dragon_ball_super",
+    "vanguard",
+    "one_piece",
+    "lorcana",
+    "star_wars",
+    "riftbound",
+    "cyberpunk",
+    "gundam",
+    "sorcery",
+    "final_fantasy",
+    "star_wars_destiny",
+    "weiss_schwarz",
+    "force_of_will",
+    "world_of_warcraft",
+    "battle_spirits_saga",
+    "my_little_pony",
+    "the_spoils",
 ];
 
 /// Each price-guide run day of the range carrying every product's newest guide
@@ -73,13 +90,12 @@ pub fn cm_blueprint_table(game: &str) -> Option<String> {
     if game == "pokemon" {
         return Some("public.cardtrader_pokemon_blueprints".into());
     }
-    let table = if pokoin_api_common::game::ingest_game_config(game)
-        .is_some_and(|g| g.cardmarket_only)
-    {
-        "cardmarket_products"
-    } else {
-        "cardtrader_blueprints"
-    };
+    let table =
+        if pokoin_api_common::game::ingest_game_config(game).is_some_and(|g| g.cardmarket_only) {
+            "cardmarket_products"
+        } else {
+            "cardtrader_blueprints"
+        };
     Some(format!("marketplace_{game}.{table}"))
 }
 
@@ -409,7 +425,15 @@ pub async fn cardmarket_history(
         _ => Presence::ProbeFailed,
     };
     cardmarket_leg(presence, || {
-        cardmarket_block(game_pool, guide_pool, game, &blueprint_table, ct_id, from, to)
+        cardmarket_block(
+            game_pool,
+            guide_pool,
+            game,
+            &blueprint_table,
+            ct_id,
+            from,
+            to,
+        )
     })
     .await
 }
