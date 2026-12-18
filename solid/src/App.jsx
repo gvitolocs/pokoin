@@ -15,6 +15,7 @@ import '@market/chat-dock.css';
 import Chrome from './components/Chrome.jsx';
 import CookieBanner from './components/CookieBanner.jsx';
 import WorkingOnIt from './components/WorkingOnIt.jsx';
+import ScanDeskSkeleton, { isScanDeskPath } from './components/ScanDeskSkeleton.jsx';
 import mascotUrl from '@market/assets/pokoin-mascot@8x.png';
 import { isBarePath } from './lib/bare-pages.js';
 import { chatDock } from './lib/chat-dock-loader.js';
@@ -31,8 +32,15 @@ import { startCartSync } from './stores/cart.js';
 /** Route placeholder: keeps the desk shell, no CLS. */
 // A full viewport: with 55vh the footer showed under a cold route chunk and
 // jumped away when the page painted (CLS 0.1–0.2 on every deep link).
-function RoutePending() {
-  return <div class="page desk" style={{ 'min-height': '100vh' }} role="status" aria-busy="true" />;
+function RoutePending(props) {
+  return (
+    <Show
+      when={isScanDeskPath(props.pathname)}
+      fallback={<div class="page desk" style={{ 'min-height': '100vh' }} role="status" aria-busy="true" />}
+    >
+      <ScanDeskSkeleton />
+    </Show>
+  );
 }
 
 // The placeholder can repaint on the same failure; a route error is one step.
@@ -237,7 +245,7 @@ export default function App(props) {
   }, { defer: true });
   const route = () => (
     <Errored fallback={(err, reset) => <RouteError error={err()} reset={reset} />}>
-      <Loading fallback={<RoutePending />}>{props.children}</Loading>
+      <Loading fallback={<RoutePending pathname={location.pathname} />}>{props.children}</Loading>
     </Errored>
   );
 
