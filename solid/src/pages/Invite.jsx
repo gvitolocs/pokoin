@@ -7,6 +7,7 @@ import {
   inviteLink,
 } from '@market/referral.js';
 import '@market/referral.css';
+import CopyFeedback from '../components/CopyFeedback.jsx';
 import { Alert, DeskPanel } from '../components/Desk.jsx';
 import SignedIn from '../components/SignedIn.jsx';
 import { createReferral } from '../lib/referral.js';
@@ -45,7 +46,9 @@ function ShareLink(props) {
   return (
     <div class="referral-link">
       <input readOnly value={props.link} aria-label="Your invite link" onFocus={(event) => event.target.select()} />
-      <button type="button" class="btn" onClick={copy}>{copied() ? 'Copied' : 'Copy link'}</button>
+      <button type="button" class="btn ui-copy-btn" data-done={copied() ? '' : undefined} onClick={copy}>
+        <CopyFeedback copied={copied()} label="Copy link" doneLabel="Copied" />
+      </button>
       <Show when={typeof navigator !== 'undefined' && navigator.share}>
         <button type="button" class="btn ghost" onClick={share}>Share</button>
       </Show>

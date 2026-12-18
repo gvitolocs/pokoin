@@ -52,6 +52,7 @@ import Avatar from './Avatar.jsx';
 import ChatListingTag from './ChatListingTag.jsx';
 import ChatPhotos from './ChatPhotos.jsx';
 import ChatText from './ChatText.jsx';
+import PokoThinking from './PokoThinking.jsx';
 
 /** The dock's open / view / peer / draft tags (market/src/chat-dock-store.js). */
 const dockState = fromExternalStore(subscribeChatDock, getChatDock);
@@ -632,8 +633,8 @@ export default function ChatDock() {
                 )}
               </For>
               <Show when={poko() && pokoThread.busy()}>
-                <div class="chat-typing" aria-label="Poko is typing">
-                  <span /><span /><span />
+                <div class="chat-typing-row">
+                  <PokoThinking size="sm" />
                 </div>
               </Show>
             </div>

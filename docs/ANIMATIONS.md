@@ -159,3 +159,9 @@ Kept as Pokoin extras (not in their IX2): gold section glows, gold hover on feat
 Hover `translateY` on cards was dropped: it overwrote the 1s slide `transition`.
 
 `prefers-reduced-motion: reduce` still skips reveals, marquee, and the extra hover lifts.
+
+---
+
+## App micro-interactions & repo inventory
+
+See [ANIMATION_REPOS_INVENTORY.md](./ANIMATION_REPOS_INVENTORY.md) for the full 15-repo animation inventory and the shared SolidJS micro-interaction primitives (`PokoThinking`, `CopyFeedback`, `createSmoothNumber`, and cart/copy feedback) used across the marketplace and seller desks.
