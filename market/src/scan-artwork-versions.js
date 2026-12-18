@@ -234,18 +234,22 @@ function bucketRank(row, preferred) {
  * Unknown nationality keeps the preferred code so a just-remapped JP sibling
  * is not stomped back to EN before nationality hydrates.
  */
-export function listingLanguageForPrint(nationality = '', preferred = 'EN') {
+export function listingLanguageForPrint(nationality = '', preferred = 'EN', westernFallback = 'EN') {
   const n = String(nationality || '').trim().toLowerCase();
   const want = String(preferred || 'EN').trim().toUpperCase() || 'EN';
+  const fb = String(westernFallback || 'EN').trim().toUpperCase() || 'EN';
+  const nonAsianFallback = ASIAN.has(fb) ? 'EN' : fb;
   if (n === 'japanese') return 'JP';
   if (n === 'korean') return 'KO';
   if (n === 'chinese') return want === 'ZHT' ? 'ZHT' : 'ZH';
+  if (n === 'indonesian') return 'ID';
+  if (n === 'thai') return 'TH';
   if (!n) return want;
   if (n === 'western' || n === 'european' || n === 'american') {
-    if (ASIAN.has(want)) return 'EN';
+    if (ASIAN.has(want)) return nonAsianFallback;
     return want;
   }
-  if (ASIAN.has(want)) return 'EN';
+  if (ASIAN.has(want)) return nonAsianFallback;
   return want;
 }
 

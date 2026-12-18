@@ -144,6 +144,7 @@ import {
   loadVersionSet,
   perfSink,
   rememberStoppedPositions,
+  cachedVersionSet,
   versionSetCache,
 } from './scan-desk/version-sets.js';
 import { watch } from './scan-desk/watch.js';
@@ -1030,11 +1031,14 @@ function ScanDeskDesk(props) {
   // An explicit version pick is authoritative: pre-mark the artwork-remap
   // guard so the region-remap effect doesn't bounce the row back to the
   // batch-language sibling on the first click.
-  function markPick(row, nextId) {
-    const lang = remapListingLanguage(row.language, defaults().language);
-    const key = `${row.id}\0${lang}\0${String(nextId)}`;
-    remapTried.add(key);
-    remapTried.add(`${key}\0picked`);
+  function markPick(row, nextId, nextLang = '') {
+    const langs = new Set([remapListingLanguage(row.language, defaults().language)]);
+    if (nextLang) langs.add(String(nextLang).trim().toUpperCase());
+    for (const lang of langs) {
+      const key = `${row.id}\0${lang}\0${String(nextId)}`;
+      remapTried.add(key);
+      remapTried.add(`${key}\0picked`);
+    }
   }
 
   /**
@@ -1085,7 +1089,7 @@ function ScanDeskDesk(props) {
   }
 
   /** True only once the server took every patch: a row is settled on that answer. */
-  async function patchRows(ids, changes, { record = true, label = '' } = {}) {
+  async function patchRows(ids, changes, { record = true, label = '', printing = null } = {}) {
     // Prefer displayRows (includes in-flight pending) so a version remap right
     // after Batch Defaults → IT does not stomp language back to stale EN.
     const source = untrack(displayRows);
@@ -1098,34 +1102,52 @@ function ScanDeskDesk(props) {
     if (changes.confirm) optimistic.reviewed = true;
     if (changes.cardId) {
       const nextId = String(changes.cardId);
+      const rowGame = priceGame(targets[0], gameIdFromHost());
       const cand = candidateList(targets[0]).find((c) => c.cardId === nextId);
-      const cached = versionSetCache.get(nextId);
-      const fromVersions = Array.isArray(cached?.printings)
+      const cached = cachedVersionSet(nextId, rowGame);
+      const fromVersions = cached
         ? cached.printings.find((p) => String(p.id || p.card_id) === nextId)
         : null;
+      const picked = printing || fromVersions || cand || null;
+      const sameCard = nextId === String(targets[0].cardId || '');
       const nationality = String(
-        fromVersions?.nationality || cand?.nationality || targets[0].nationality || '',
+        picked?.nationality
+          || fromVersions?.nationality
+          || cand?.nationality
+          || (sameCard ? targets[0].nationality : '')
+          || '',
       ).toLowerCase();
-      const preferredLang = changes.language || targets[0].language || untrack(defaults).language || 'EN';
+      const batchLang = untrack(defaults).language || 'EN';
+      const preferredLang = changes.language || targets[0].language || batchLang;
+      const nextLang = listingLanguageForPrint(nationality, preferredLang, batchLang);
       Object.assign(optimistic, {
-        cardName: cand?.name || fromVersions?.name || targets[0].cardName || '',
-        setName: cand?.setName || fromVersions?.set_name || fromVersions?.setName || fromVersions?.set || '',
-        collectorNumber: cand?.number
+        cardName: picked?.name || fromVersions?.name || cand?.name || targets[0].cardName || '',
+        setName: picked?.set_name || picked?.setName || picked?.set
+          || fromVersions?.set_name || fromVersions?.setName || fromVersions?.set
+          || cand?.setName || '',
+        collectorNumber: picked?.card_number
+          || picked?.collector_number
+          || picked?.collectorNumber
+          || picked?.number
           || fromVersions?.card_number
           || fromVersions?.collector_number
           || fromVersions?.collectorNumber
           || fromVersions?.number
+          || cand?.number
           || '',
         nationality,
-        imageUrl: fromVersions?.image_url || fromVersions?.imageUrl || targets[0].imageUrl || '',
-        // After a version remap, align listing lang to the new print region.
+        imageUrl: picked?.image_url || picked?.imageUrl || picked?.image
+          || fromVersions?.image_url || fromVersions?.imageUrl
+          || targets[0].imageUrl || '',
+        // After a version/printing pick, align listing lang to the new print region.
         // Language-only edits keep the chosen code — expansion remaps separately.
-        language: listingLanguageForPrint(nationality, preferredLang),
+        language: nextLang,
         reviewed: true,
       });
       if (!Object.prototype.hasOwnProperty.call(changes, 'language')) {
         changes.language = optimistic.language;
       }
+      markPick(targets[0], nextId, optimistic.language);
     }
     setPending((current) => {
       const next = { ...current };
@@ -3397,11 +3419,11 @@ function ScanDeskDesk(props) {
             onTogglePick={(id, opts) => togglePicked(id, opts)}
             onFocusRow={rowFocus}
             onPatch={(id, changes) => patchRows([id], changes)}
-            onPick={(id, cardId) => {
+            onPick={(id, cardId, printing) => {
               const live = list().find((r) => r.id === id);
               if (!live) return;
               markPick(live, cardId);
-              patchRows([id], { cardId }, { label: 'Printing' });
+              patchRows([id], { cardId }, { label: 'Printing', printing });
             }}
             onRemove={(id) => removeRows([id])}
             onReplaceDone={() => {
@@ -3671,7 +3693,7 @@ function ScanDeskDesk(props) {
                 onPriceEmptied={restoreDefaultPrice}
                 onFocus={(event) => rowFocus(event, row().id)}
                 onPatch={(changes) => patchRows([row().id], changes)}
-                onPick={(cardId) => { markPick(row(), cardId); patchRows([row().id], { cardId }, { label: 'Printing' }); }}
+                onPick={(cardId, printing) => { markPick(row(), cardId); patchRows([row().id], { cardId }, { label: 'Printing', printing }); }}
                 onRemove={() => removeRows([row().id])}
                 onReplaceDone={() => {
                   setReplaceFor('');

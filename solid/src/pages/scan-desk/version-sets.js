@@ -1,8 +1,17 @@
 import { fetchVersionSet } from '@market/api.js';
 import { sortArtworkVersions } from '@market/scan-artwork-versions.js';
 
-/** CLIP version-set cache keyed by any member card id. */
+/** CLIP version-set cache keyed by any member card id (usually `<game>:<id>`). */
 export const versionSetCache = new Map();
+
+/** Read a resolved (non-Promise) version-set payload from cache, checking game-scoped key first. */
+export function cachedVersionSet(cardId, gameId = '') {
+  const id = String(cardId || '').trim();
+  if (!id) return null;
+  const g = String(gameId || '').trim();
+  const hit = (g && versionSetCache.get(`${g}:${id}`)) || versionSetCache.get(id);
+  return hit && Array.isArray(hit.printings) ? hit : null;
+}
 
 export function loadVersionSet(cardId, gameId = '') {
   const id = String(cardId || '').trim();
