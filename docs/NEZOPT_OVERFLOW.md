@@ -1,4 +1,6 @@
-# Pi overflow on nezopt (k3s)
+# Pi overflow on nespc (k3s; formerly nezopt)
+
+> **Host migration (2026-12-18):** k3s overflow has been **removed from `nezopt`** (container `pokoin-k3s`, image `rancher/k3s`, legacy bridges, `pokoin-overflow-sync.*`, and `~/pokoin-overflow` archived to `mybook/archive/nezopt-20261218/pokoin-overflow/`) and now runs on **`nespc`** (`/home/nes/pokoin-overflow`, container `pokoin-k3s`). `nezopt` is strictly an on-demand AI/GPU/build/storage host with no always-on services. The script filename `scripts/nezopt-k3s.sh` is retained for compatibility; run it on **`nespc`** (`POKOIN_REPO=/home/nes/Projects/pokoin /home/nes/Projects/pokoin/scripts/nezopt-k3s.sh release <40-char-sha>`).
 
 > **2026-10-09:** the overflow runs the native Rust binary (see *What runs on nezopt*); no Node.
 >

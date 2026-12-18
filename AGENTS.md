@@ -21,7 +21,7 @@
 | --- | --- | --- |
 | Website / Solid SPA | **this repo** (`solid/`, shared modules in `market/`, `home/`) | Build: `scripts/build-web.sh`; deploy: [docs/WEB_HOST.md](docs/WEB_HOST.md) |
 | CardVault app | `gvitolocs/cardvault` | Flutter Android/iOS — **not** the shared API |
-| Shared Pokoin API | Pi `api.pokoin.com`, one native Rust binary (`pokoin-rust/`, unit `pokoin-rust-api`); the nezopt k3s overflow runs the same release | Both Web and CardVault call it. Deploy: `scripts/deploy-pokoin-rust.sh` ([docs/RUST_RUNTIME.md](docs/RUST_RUNTIME.md)). The Node backend (`pokoin-oracle-api`, CardVault’s `pokemon_card_vault/api`) is retired; what still runs on Node is listed in [docs/rust-migration/NODE_REMAINING.md](docs/rust-migration/NODE_REMAINING.md). |
+| Shared Pokoin API | Pi `api.pokoin.com`, one native Rust binary (`pokoin-rust/`, unit `pokoin-rust-api`); the nespc k3s overflow (`pokoin-k3s` on `nespc`; removed from `nezopt` 2026-12-18) runs the same release | Both Web and CardVault call it. Deploy: `scripts/deploy-pokoin-rust.sh` ([docs/RUST_RUNTIME.md](docs/RUST_RUNTIME.md)). The Node backend (`pokoin-oracle-api`, CardVault’s `pokemon_card_vault/api`) is retired; what still runs on Node is listed in [docs/rust-migration/NODE_REMAINING.md](docs/rust-migration/NODE_REMAINING.md). |
 
 `/home/nez/Projects/pokoin-web` is the canonical integration/deployment
 checkout. It is **not** a development workspace:
