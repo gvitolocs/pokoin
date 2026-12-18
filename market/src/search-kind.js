@@ -1,7 +1,7 @@
-import { suggestKind } from './identity.js';
+import { isSingleSuggestKind, suggestKind } from './identity.js';
 
-// Top-level search entities: Singles | Product | Users. Jumbo is not a
-// category — product_type 'jumbo' (083) rides inside Product.
+// Top-level search entities: Singles | Product | Users. Oversized printings
+// (product_type 'jumbo') are treated as Singles with an 'Oversized' label.
 export const SEARCH_TABS = [
   { id: 'singles', label: 'Singles' },
   { id: 'product', label: 'Product' },
@@ -10,9 +10,9 @@ export const SEARCH_TABS = [
 
 export function normalizeSearchTab(value) {
   const id = String(value || '').trim().toLowerCase();
-  // Legacy tab=jumbo links normalize into Product; jumbo is a subtype there.
-  if (id === 'jumbo') {
-    return 'product';
+  // Legacy tab=jumbo / tab=oversized links normalize into Singles.
+  if (id === 'jumbo' || id === 'oversized') {
+    return 'singles';
   }
   return SEARCH_TABS.some((tab) => tab.id === id) ? id : 'singles';
 }
@@ -36,7 +36,7 @@ export function searchHref(query, tab = 'singles', resolved = '') {
 }
 
 export function isSearchSingle(card = {}) {
-  return suggestKind(card) === 'Singles';
+  return isSingleSuggestKind(suggestKind(card));
 }
 
 export function printingMatchesSearchTab(card, tab) {
@@ -44,8 +44,8 @@ export function printingMatchesSearchTab(card, tab) {
   if (kind === 'users') {
     return false;
   }
-  // Jumbo rows classify as Product (suggestKind 'Jumbo' is a subtype label,
-  // never a third result universe next to Singles/Product).
+  // Oversized rows classify as Singles (suggestKind 'Oversized' is a single
+  // subtype label, never a Product).
   const single = isSearchSingle(card);
   return kind === 'singles' ? single : !single;
 }
@@ -53,8 +53,7 @@ export function printingMatchesSearchTab(card, tab) {
 export function searchFetchOptions(tab) {
   const kind = normalizeSearchTab(tab);
   if (kind === 'product') {
-    // Product search universe: sealed products plus the jumbo subtype.
-    // The backend clause matches item_kind 'product' OR product_type 'jumbo'.
+    // Product search universe: sealed products & accessories only (no oversized singles).
     return { productSearchOnly: true };
   }
   if (kind === 'singles') {

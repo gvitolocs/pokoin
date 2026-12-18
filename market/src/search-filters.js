@@ -1,6 +1,6 @@
 import { artistPrintRegion } from './locale.js';
 import { printLangBadge } from './card-versions.js';
-import { printingIdentity, suggestKind } from './identity.js';
+import { isOversizedCard, isSingleSuggestKind, printingIdentity, suggestKind } from './identity.js';
 import { pokedexPartnerNumbers, pokedexSortValue } from './pokedex.js';
 import { tilePricePkn } from './pkn.js';
 import { expansionSortValue } from './tcg-eras.js';
@@ -66,9 +66,9 @@ export function filterSearchCards(cards, {
     rows = rows.filter((card) => expansionBlob(card).includes(needle));
   }
   if (type === 'singles') {
-    rows = rows.filter((card) => suggestKind(card) === 'Singles');
+    rows = rows.filter((card) => isSingleSuggestKind(suggestKind(card)));
   } else if (type === 'sealed') {
-    rows = rows.filter((card) => suggestKind(card) !== 'Singles');
+    rows = rows.filter((card) => !isSingleSuggestKind(suggestKind(card)));
   }
   if (rarity) {
     rows = rows.filter((card) => searchRarity(card) === rarity);
@@ -133,6 +133,7 @@ export function sharesReprintArtwork(card) {
 export function groupArtworkRows(cards) {
   const map = new Map();
   for (const card of cards || []) {
+    if (isOversizedCard(card)) continue;
     const id = String(card?.id || card?.card_id || '');
     // A full-art painting is never a reprint of the framed card, even when CLIP gave
     // both the same key (trainer items/supporters: same subject, different art).
@@ -303,7 +304,7 @@ export function expansionBlob(card) {
   return `${card.name || ''} ${card.localized_name || ''} ${identity.number} ${identity.rarity} ${identity.set}`.toLowerCase();
 }
 
-const NOT_SET_SINGLE = /\b(jumbo|oversized|gold metal|mug|glass|tumbler|playmat|plush|figure|keychain|sticker sheet)\b/i;
+const NOT_SET_SINGLE = /\b(gold metal|mug|glass|tumbler|playmat|plush|figure|keychain|sticker sheet)\b/i;
 const SEALED_SET_PRODUCT = /\bpok(?:e|é)mon tcg:\s*holiday calendar(?:\s+20\d{2})?\b/i;
 const MERCH_NAME = /\b(backpack|hoodie|t-?shirts?)\b/i;
 const SET_ACCESSORY = /\b(boxes|box|frames?|markers?|storage|tins?|display frame|condition marker|premium deck set)\b/i;
@@ -315,7 +316,7 @@ function hasPrintedCollectorNumber(card) {
 
 /** Set desk / home tiles: TCG singles. Drop merch, jumbos, and metal replicas. */
 export function isSetDeskCard(card) {
-  if (suggestKind(card) !== 'Singles') {
+  if (!isSingleSuggestKind(suggestKind(card))) {
     return false;
   }
   if (NOT_SET_SINGLE.test(expansionBlob(card))) {
