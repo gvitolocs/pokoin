@@ -740,6 +740,7 @@ fn external_fallback_router() -> Router {
         "/api/marketplace-pricing-strategies",
         "/api/marketplace-pricing-groups",
         "/api/marketplace-price-check",
+        "/api/marketplace-cm-fetch",
         "/api/scan/identify",
         "/api/scan/identify-album",
         "/api/scan/print",

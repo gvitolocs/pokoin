@@ -3631,6 +3631,33 @@ export async function fetchPriceCheck(items, token, { game: gameId, zeroOnly, al
  * One price check per `priceCheckGroups` group, in parallel:
  * `{ [game]: prices }`, a failed game `null` so only its rows lack a comp.
  */
+/**
+ * Silver-only on-demand Cardmarket offer fetch for cards missing from both
+ * the daily top-card dump and the weekly catalog dump (up to 5 items per call).
+ */
+export async function fetchCardmarketLivePrices(items, token, { game: gameId } = {}) {
+  const payload = {
+    game: gameId || game().id,
+    items: (items || []).slice(0, 5).map((item) => ({
+      cardId: String(item.cardId || ''),
+      condition: String(item.condition || 'NM'),
+      language: String(item.language || 'EN'),
+      reverse: Boolean(item.reverse),
+      foil: Boolean(item.foil),
+      firstEdition: Boolean(item.firstEdition),
+      game: item.game || gameId || game().id,
+    })),
+  };
+  return getJson('/api/marketplace-cm-fetch', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function fetchPriceChecksByGame(groups, token, { zeroOnly, allSellers } = {}) {
   const answers = await Promise.all((groups || []).map((group) => fetchPriceCheck(group.items, token, { game: group.game, zeroOnly, allSellers })
     .then((data) => [group.game, data?.prices || {}], () => [group.game, null])));

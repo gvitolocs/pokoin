@@ -18,6 +18,7 @@ import InventoryBoard from '../components/inventory/InventoryBoard.jsx';
 import LocationBoard from '../components/inventory/LocationBoard.jsx';
 import PricerDefaults from '../components/inventory/PricerDefaults.jsx';
 import PricerTab from '../components/pricer/PricerTab.jsx';
+import { SilverPricingGate } from '../components/pricer/PricerProgressBar.jsx';
 import { createPricing } from '../components/pricer/pricing-store.js';
 import WipeAllInventory from '../components/profile/WipeAllInventory.jsx';
 import SignedIn from '../components/SignedIn.jsx';
@@ -32,7 +33,7 @@ import {
   previewStrategies,
 } from './mypokoin-preview.js';
 import { loadOwnerBook } from '../lib/owner-book.js';
-import { accountProfile } from '../stores/account.js';
+import { accountProfile, accountSilver } from '../stores/account.js';
 import { authUid, getBearer, signedIn } from '../stores/auth.js';
 import { sellerCurrency } from '../stores/buyer.js';
 
@@ -481,12 +482,14 @@ function InventoryDesk(props) {
         </div>
       </Show>
       <Show when={tab().pricerTab}>
-        <PricerTab
-          pricing={pricing}
-          rows={rows() || []}
-          preview={props.preview}
-          onApplied={() => (props.preview ? undefined : reload().catch(() => {}))}
-        />
+        <Show when={props.preview || accountSilver()} fallback={<SilverPricingGate />}>
+          <PricerTab
+            pricing={pricing}
+            rows={rows() || []}
+            preview={props.preview}
+            onApplied={() => (props.preview ? undefined : reload().catch(() => {}))}
+          />
+        </Show>
       </Show>
       <Switch>
         <Match when={onListings() && locationName() && (rows() != null || boxRows().length > 0)}>

@@ -4,6 +4,7 @@ import { lastAppliedLine, localizeStrategyName, nameProblem, ungroupedCount } fr
 import { Alert } from '../Desk.jsx';
 import NewGroupForm from './NewGroupForm.jsx';
 import StrategiesPanel from './StrategiesPanel.jsx';
+import { PricerProgressBar } from './PricerProgressBar.jsx';
 import {
   appliedLine,
   applyLabel,
@@ -227,7 +228,19 @@ function GroupPanel(props) {
             </thead>
             <tbody>
               <Show when={!props.plan}>
-                <tr><td colSpan={7} class="pricer-muted">Checking prices…</td></tr>
+                <tr>
+                  <td colSpan={7}>
+                    <PricerProgressBar
+                      compact
+                      progress={{
+                        label: 'Checking weekly & daily dumps…',
+                        detail: 'Matching cards against daily top-card and weekly catalog prices.',
+                        indeterminate: true,
+                        startedAt: Date.now(),
+                      }}
+                    />
+                  </td>
+                </tr>
               </Show>
               <For each={plan()}>
                 {(entry) => (
