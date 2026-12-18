@@ -1574,10 +1574,22 @@
   align-items: center;
   gap: 0.35rem;
   margin-left: auto;
-  padding: 0.22rem 0.34rem 0.22rem 0.22rem;
+  padding: 0.22rem 0.3rem 0.22rem 0.22rem;
   border: 1px solid var(--g5);
-  border-radius: 999px;
+  border-radius: 10px;
   background: #121018;
+}
+
+.inventory-targets > .btn {
+  border-radius: 8px;
+}
+
+.inventory-targets > .btn:disabled {
+  background: #1a1822;
+  border-color: var(--g5);
+  color: var(--muted);
+  box-shadow: none;
+  opacity: 0.72;
 }
 
 .inventory-targets.is-simple {
@@ -1616,14 +1628,15 @@
 .inventory-targets-chips button {
   flex: 0 0 auto;
   border: 1px solid var(--g5);
-  background: #0b0a0e;
-  border-radius: 999px;
+  background: #16141d;
+  border-radius: 8px;
   padding: 0.28rem 0.75rem;
   font-size: 0.78rem;
   font-weight: 800;
   color: var(--muted);
   cursor: pointer;
   white-space: nowrap;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
 .inventory-targets-chips button.on {
@@ -1661,8 +1674,8 @@
 /* The button fills what the LIST ON tile leaves, and the whole row once it
    wraps, so a longer label ("… + CardTrader", "Listing…") never jumps. */
 .sell-targets-row .inventory-targets {
-  border-radius: 14px;
-  padding: 0.3rem 0.5rem 0.3rem 0.3rem;
+  border-radius: 10px;
+  padding: 0.28rem 0.4rem 0.28rem 0.28rem;
 }
 
 .sell-targets-row .inventory-targets .list-btn {
@@ -6786,19 +6799,18 @@ button.sell-quote b {
 }
 
 /* Canonical channel & status colors across InventoryTargets and MyPokoin */
-.inventory-targets-chips button.is-pokoin {
-  border-color: rgb(255 211 61 / 0.38);
-  color: rgb(255 211 61 / 0.78);
+.inventory-targets-chips button.is-pokoin:hover:not(:disabled):not(.on) {
+  border-color: rgb(255 211 61 / 0.45);
+  color: #e5d8a8;
 }
 .inventory-targets-chips button.is-pokoin.on {
   background: var(--yellow);
   border-color: var(--yellow);
   color: #111;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25) inset;
 }
-.inventory-targets-chips button.is-cardtrader {
-  border-color: rgb(91 186 213 / 0.42);
-  color: #9ddff2;
+.inventory-targets-chips button.is-cardtrader:hover:not(:disabled):not(.on) {
+  border-color: rgb(91 186 213 / 0.48);
+  color: #b7e4f2;
 }
 .inventory-targets-chips button.is-cardtrader.on {
   background: var(--ct-blue, #5bbad5);
