@@ -124,7 +124,16 @@ export function printingIdentity(card = {}) {
   if (GENERIC_RARITY.test(rarity)) {
     rarity = '';
   }
+  if (/^jumbo\s+oversized$/i.test(rarity)) {
+    rarity = 'Oversized';
+  } else if (/\bjumbo\s+oversized\b/i.test(rarity)) {
+    rarity = rarity.replace(/\bjumbo\s+oversized\b/ig, 'Oversized');
+  }
 
+  if (/^jumbo\s+oversized$/i.test(number)) {
+    if (!rarity) rarity = 'Oversized';
+    number = '';
+  }
   // "Cosmos Holo 24" is collector 24. A bare language ("English") is not a number.
   // "Mewtwo Stamp" stays — it is the printed collector, not rarity noise.
   if (number && !isCollectorToken(number)) {
@@ -271,9 +280,9 @@ export function suggestKind(card = {}, groupName = '') {
   if (/product/.test(blob) && !/card|single/.test(blob)) {
     return 'Product';
   }
-  if (/\bjumbo\b/.test(blob)) {
-    // product_type 'jumbo' (083): its own Pokémon product type, not a single.
-    return 'Jumbo';
+  if (/\b(?:jumbo|oversized)\b/.test(blob)) {
+    // Oversized printings (product_type 'jumbo') are singles with an Oversized subtype label.
+    return 'Oversized';
   }
   if (/single/.test(blob)) {
     return 'Singles';
@@ -306,10 +315,10 @@ export function suggestKind(card = {}, groupName = '') {
   if (SEALED_SKU.test(nameHay)) {
     return 'Product';
   }
-  if (JUMBO_PRODUCT.test(nameHay)) {
-    // "Jumbo Oversized | 211" and friends: the jumbo product type, detected by
-    // name/number when a row predates the 083 product_type stamp.
-    return 'Jumbo';
+  if (OVERSIZED_CARD.test(nameHay)) {
+    // "Jumbo Oversized | 211" and friends: oversized single printings, detected by
+    // name/number when a row predates the product_type='jumbo' stamp.
+    return 'Oversized';
   }
   if (PRODUCT_NAME.test(nameHay) && !PRINTED_FRACTION.test(identity.number)) {
     return 'Product';
@@ -326,11 +335,23 @@ export function suggestKind(card = {}, groupName = '') {
  * silently drops its text: either the API's itemKind/productType stamp or a
  * real printed collector number on a named card.
  */
+/** Singles universe includes standard Singles and Oversized singles. */
+export function isSingleSuggestKind(kind) {
+  return kind === 'Singles' || kind === 'Oversized';
+}
+
+export function isOversizedCard(card = {}, groupName = '') {
+  if (!card || typeof card !== 'object') return false;
+  return suggestKind(card, groupName) === 'Oversized';
+}
+
 export function isSingleKind(card = {}) {
   if (!card || typeof card !== 'object') return false;
-  if (suggestKind(card) !== 'Singles') return false;
+  const kind = suggestKind(card);
+  if (!isSingleSuggestKind(kind)) return false;
+  if (kind === 'Oversized') return true;
   const stamp = `${card.itemKind || ''} ${card.productType || ''} ${card.item_kind || ''} ${card.product_type || ''}`.toLowerCase();
-  if (/\bsingle\b/.test(stamp) || /\bcard\b/.test(stamp)) return true;
+  if (/\bsingle\b/.test(stamp) || /\bcard\b/.test(stamp) || /\bjumbo\b/.test(stamp)) return true;
   const ident = printingIdentity(card);
   return Boolean(card.name || ident.name) && PRINTED_FRACTION.test(ident.number || '');
 }
@@ -342,7 +363,7 @@ const SEALED_EXPANSION = /\bproducts?\b/i;
 /** Sealed phrases CT files as cards. Ignore fake n/m so 001/001 cannot leak. */
 const SEALED_SKU = /\b(?:theme decks?|league battle|battle decks?|dice sets?|elite trainer|pin collections?|ultra[- ]?premium collections?|build\s*(?:&|and)\s*battle)\b/i;
 const PRODUCT_NAME = /\b(box(?:es)?|etb|elite trainer|tins?|bundle|collections?|pins?|coins?|boosters?|blister|displays?|sleeves?|decks?|playmat|posters?|binders?|dividers?|calendars?|figures?|plush(?:es)?|erasers?|checklane|kits?|gift sets?|starter sets?|special sets?|build\s*(?:&|and)\s*battle|league battle|portfolios?|dice sets?|chests?|cases?|packs?|albums?|toolkits?|one-touch|ultra pro|constructed starter|high[- ]class|wcd\b|world championships?|case files?|premium files?|empty mini|glass(?:es)?|mugs?|tumblers?|keychains?|exclusives?)\b/i;
-const JUMBO_PRODUCT = /\b(jumbo|oversized)\b/i;
+const OVERSIZED_CARD = /\b(?:jumbo\s+oversized|oversized)\b|\bjumbo\b(?!\s*(?:ice\s+cream|pack|box|tin|bundle|collection))/i;
 
 function collectorHash(number) {
   const text = String(number || '').trim();

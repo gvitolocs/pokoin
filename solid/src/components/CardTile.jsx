@@ -4,7 +4,7 @@ import { albumShadeStyle } from '@market/art-shade.js';
 import { createAskFlow } from '@market/cart-add.js';
 import { cardHref, deskArtUrl, formatPkn, imageSrc, rememberCardId } from '@market/api.js';
 import { cardReference, writeListingDrag } from '@market/chat-listing.js';
-import { displayName, isSingleKind, printingIdentity } from '@market/identity.js';
+import { displayName, isOversizedCard, isSingleKind, printingIdentity } from '@market/identity.js';
 import { conditionChipColors, conditionTone, listingLanguageFlag } from '@market/listing-meta.js';
 import { askHalf, bidFromCard, buyQuery, quoteAmount, sellQuery, trendFromCard } from '@market/tile-quote.js';
 import { tileOfferPricePkn, tilePricePkn } from '@market/pkn.js';
@@ -293,6 +293,9 @@ export default function CardTile(props) {
             >
               <span class="sr-only">{hiddenIdentity()}</span>
             </a>
+            <Show when={isOversizedCard(card())}>
+              <span class="quote-oversized" title="Oversized single card">Oversized</span>
+            </Show>
             <Show when={showTrend()}>
               <span
                 class={['quote-trend', trend().dir === 'up' ? 'is-up' : 'is-down']}
