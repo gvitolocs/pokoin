@@ -1,13 +1,26 @@
+-- scripts/sql/160_copy_same_art_artists_trainers.sql
+-- db: writer
+--
 -- Allow Trainer, Item, Supporter, and Stadium cards (pokedex_num IS NULL) to inherit
 -- their illustrator from same-artwork cross-language siblings in marketplace_copy_same_art_artists().
--- Still excludes Basic Energy cards via marketplace_is_energy_name(c.name) and still requires
+-- Still excludes Basic Energy cards via marketplace_is_energy_name(c.name) and requires
 -- a single unambiguous normalized_artist and normalized card name per version cluster.
-CREATE OR REPLACE FUNCTION public.marketplace_copy_same_art_artists(p_version text DEFAULT NULL::text)
- RETURNS integer
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO 'public'
-AS $function$
+--
+-- Undo: scripts/sql-reverts/160_copy_same_art_artists_trainers.revert.sql
+
+begin;
+set local lock_timeout = '5s';
+
+do $$ begin
+  if pg_is_in_recovery() then raise exception 'refusing to run on a replica'; end if;
+end $$;
+
+create or replace function public.marketplace_copy_same_art_artists(p_version text default null::text)
+ returns integer
+ language plpgsql
+ security definer
+ set search_path to 'public'
+as $function$
 declare
   inserted_count integer := 0;
 begin
@@ -86,3 +99,5 @@ begin
   return inserted_count;
 end;
 $function$;
+
+commit;
