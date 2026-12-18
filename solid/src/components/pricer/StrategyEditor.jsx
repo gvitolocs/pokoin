@@ -403,7 +403,7 @@ export default function StrategyEditor(props) {
                     {(entry) => {
                       const active = () => (
                         entry.source === 'cardmarketoffers'
-                          ? editor.draft().source === 'cardmarketoffers'
+                          ? (editor.draft().source === 'cardmarketoffers' || (editor.draft().source === 'cardmarket' && editor.draft().basis === 'low'))
                           : (editor.draft().source === entry.source && editor.draft().basis === entry.id)
                       );
                       return (
