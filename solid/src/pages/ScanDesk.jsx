@@ -1131,7 +1131,11 @@ function ScanDeskDesk(props) {
     if (changes.confirm) optimistic.reviewed = true;
     if (changes.cardId) {
       const nextId = String(changes.cardId);
-      const rowGame = priceGame(targets[0], gameIdFromHost());
+      const pickedGame = String(changes.game || printing?.game || '').trim();
+      const rowGame = pickedGame || priceGame(targets[0], gameIdFromHost());
+      if (pickedGame && !Object.prototype.hasOwnProperty.call(changes, 'game')) {
+        changes.game = pickedGame;
+      }
       const cand = candidateList(targets[0]).find((c) => c.cardId === nextId);
       const cached = cachedVersionSet(nextId, rowGame);
       const fromVersions = cached
@@ -1172,6 +1176,7 @@ function ScanDeskDesk(props) {
         // Language-only edits keep the chosen code — expansion remaps separately.
         language: nextLang,
         reviewed: true,
+        ...(pickedGame ? { defaultsSnapshot: { ...(targets[0].defaultsSnapshot || {}), game: pickedGame } } : {}),
       });
       if (!Object.prototype.hasOwnProperty.call(changes, 'language')) {
         changes.language = optimistic.language;
@@ -1882,6 +1887,7 @@ function ScanDeskDesk(props) {
     const language = draftLanguageForPick(card, d.language);
     setDraft({
       cardId: card.id,
+      game: card.game || game().id,
       name: card.name || '',
       set: card.set || '',
       number: card.number || '',
@@ -1899,6 +1905,7 @@ function ScanDeskDesk(props) {
 
   /** JP/KO/ID/TH/VI → japanese|korean; ZH/ZHT → chinese; western langs → western. */
   async function remapDraftArtwork(fromCardId, language, cardName = '') {
+    if ((untrack(draft)?.game || game().id) !== 'pokemon') return;
     if (!draftArtworkBucket(language)) return;
     const data = await loadVersionSet(fromCardId);
     const clip = data?.printings || [];
@@ -1952,6 +1959,11 @@ function ScanDeskDesk(props) {
       const t = await token();
       const data = await scanApi.add(t, b.id, {
         cardId: current.cardId,
+        game: current.game || game().id,
+        cardName: current.name || '',
+        setName: current.set || '',
+        collectorNumber: current.number || '',
+        imageUrl: current.image || '',
         language: current.language,
         condition: current.condition,
         foilState: current.foilState,

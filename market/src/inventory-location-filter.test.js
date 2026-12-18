@@ -5,6 +5,7 @@ import {
   extractBoxExtraGames,
   filterBoxStacks,
   filterInventoryRows,
+  gamesOf,
   groupBoxStacks,
   INVENTORY_SORTS,
   inventoryFacets,
@@ -189,4 +190,22 @@ test('2-part box positions, 3-part range filter, box buckets, and cross-game mer
     'pokemon',
   );
   assert.deepEqual(merged.map((r) => r.id), ['a', 'b']);
+});
+
+test('gamesOf counts per-TCG listings and filterInventoryRows narrows by game', () => {
+  const mixed = [
+    { id: '1', cardName: 'Marowak', marketplaceGame: 'pokemon' },
+    { id: '2', cardName: 'Jinx', marketplaceGame: 'riftbound' },
+    { id: '3', cardName: 'Kirito', marketplace_game: 'weiss_schwarz' },
+    { id: '4', cardName: 'Pikachu' },
+  ];
+  assert.deepEqual(gamesOf(mixed), [
+    { id: 'pokemon', count: 2 },
+    { id: 'riftbound', count: 1 },
+    { id: 'weiss_schwarz', count: 1 },
+  ]);
+  assert.deepEqual(filterInventoryRows(mixed, { game: 'riftbound' }).map((r) => r.id), ['2']);
+  assert.deepEqual(filterInventoryRows(mixed, { game: 'weiss_schwarz' }).map((r) => r.id), ['3']);
+  assert.deepEqual(filterInventoryRows(mixed, { game: 'pokemon' }).map((r) => r.id), ['1', '4']);
+  assert.deepEqual(filterInventoryRows(mixed, { game: '' }).map((r) => r.id), ['1', '2', '3', '4']);
 });

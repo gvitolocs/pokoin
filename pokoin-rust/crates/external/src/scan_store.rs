@@ -967,9 +967,65 @@ fn ms_to_time(ms: i64) -> OffsetDateTime {
 }
 
 /// `lookupCardsFromCatalog` — candidate metadata for the recognition hits.
+async fn query_satellite_catalog(
+    db: &DbPools,
+    sat_game: &str,
+    sat_ids: &[i64],
+    map: &mut std::collections::HashMap<String, Value>,
+) {
+    if sat_ids.is_empty() || sat_game.is_empty() || sat_game == "pokemon" {
+        return;
+    }
+    let sp = [json!(sat_ids)];
+    if let Ok(sat_rows) = db
+        .query(
+            sat_game,
+            "select card_id::text as card_id,
+                    coalesce(nullif(name, ''), '') as name,
+                    coalesce(nullif(set_name, ''), nullif(expansion_name, ''), '') as set_name,
+                    coalesce(nullif(card_number, ''), '') as number,
+                    coalesce(nullif(cdn_image_url, ''), nullif(preview_image_url, ''), nullif(image_url, ''), '') as image_url
+             from public.marketplace_search_candidates
+             where card_id = any($1::bigint[])",
+            &sp,
+        )
+        .await
+    {
+        for sr in sat_rows {
+            let key = sr
+                .get("card_id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            if key.is_empty() {
+                continue;
+            }
+            map.insert(
+                key,
+                json!({
+                    "name": sr.get("name").cloned().unwrap_or(json!("")),
+                    "setName": sr.get("set_name").cloned().unwrap_or(json!("")),
+                    "number": sr.get("number").cloned().unwrap_or(json!("")),
+                    "imageUrl": sr.get("image_url").cloned().unwrap_or(json!("")),
+                    "nationality": "",
+                    "game": sat_game,
+                }),
+            );
+        }
+    }
+}
+
 pub async fn lookup_cards_from_catalog(
     db: &DbPools,
     card_ids: &[String],
+) -> ApiResult<std::collections::HashMap<String, Value>> {
+    lookup_cards_from_catalog_for_game(db, card_ids, None).await
+}
+
+pub async fn lookup_cards_from_catalog_for_game(
+    db: &DbPools,
+    card_ids: &[String],
+    preferred_game: Option<&str>,
 ) -> ApiResult<std::collections::HashMap<String, Value>> {
     let mut ids: Vec<i64> = Vec::new();
     for id in card_ids {
@@ -987,36 +1043,58 @@ pub async fn lookup_cards_from_catalog(
     if ids.is_empty() {
         return Ok(map);
     }
-    let pool = writer(db).await?;
-    let rows = sqlx::query(
-        "select v.card_id::text as card_id, v.name, v.expansion_name, v.expansion_number,
-                coalesce(nullif(v.cdn_image_url, ''), nullif(v.image_url, ''), '') as image_url,
-                coalesce(e.nationality, '') as nationality
-         from public.marketplace_card_versions v
-         left join public.pokoin_pokemon_expansions e on lower(e.name) = lower(v.expansion_name)
-         where v.card_id = any($1::bigint[])",
-    )
-    .bind(&ids)
-    .fetch_all(&pool)
-    .await?;
-    for row in rows {
-        let value = row_value(&row);
-        let key = value
-            .get("card_id")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        map.insert(
-            key,
-            json!({
-                "name": value.get("name").cloned().unwrap_or(json!("")),
-                "setName": value.get("expansion_name").cloned().unwrap_or(json!("")),
-                "number": value.get("expansion_number").cloned().unwrap_or(json!("")),
-                "imageUrl": value.get("image_url").cloned().unwrap_or(json!("")),
-                "nationality": value.get("nationality").and_then(Value::as_str).unwrap_or("").to_lowercase(),
-                "game": "pokemon",
-            }),
-        );
+    let preferred = preferred_game
+        .map(str::trim)
+        .filter(|g| !g.is_empty())
+        .map(crate::db::normalize_game);
+    // When the caller names a non-Pokemon TCG (e.g. Riftbound, Weiss Schwarz,
+    // Magic), query that game's catalog FIRST so numeric card_ids never collide
+    // with Pokemon and Cardmarket-only or unlisted cards resolve immediately.
+    if let Some(ref sat) = preferred {
+        if sat != "pokemon" {
+            query_satellite_catalog(db, sat, &ids, &mut map).await;
+            if ids.iter().all(|id| map.contains_key(&id.to_string())) {
+                return Ok(map);
+            }
+        }
+    }
+    let remaining_for_pokemon: Vec<i64> = ids
+        .iter()
+        .copied()
+        .filter(|id| !map.contains_key(&id.to_string()))
+        .collect();
+    if !remaining_for_pokemon.is_empty() {
+        let pool = writer(db).await?;
+        let rows = sqlx::query(
+            "select v.card_id::text as card_id, v.name, v.expansion_name, v.expansion_number,
+                    coalesce(nullif(v.cdn_image_url, ''), nullif(v.image_url, ''), '') as image_url,
+                    coalesce(e.nationality, '') as nationality
+             from public.marketplace_card_versions v
+             left join public.pokoin_pokemon_expansions e on lower(e.name) = lower(v.expansion_name)
+             where v.card_id = any($1::bigint[])",
+        )
+        .bind(&remaining_for_pokemon)
+        .fetch_all(&pool)
+        .await?;
+        for row in rows {
+            let value = row_value(&row);
+            let key = value
+                .get("card_id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            map.insert(
+                key,
+                json!({
+                    "name": value.get("name").cloned().unwrap_or(json!("")),
+                    "setName": value.get("expansion_name").cloned().unwrap_or(json!("")),
+                    "number": value.get("expansion_number").cloned().unwrap_or(json!("")),
+                    "imageUrl": value.get("image_url").cloned().unwrap_or(json!("")),
+                    "nationality": value.get("nationality").and_then(Value::as_str).unwrap_or("").to_lowercase(),
+                    "game": "pokemon",
+                }),
+            );
+        }
     }
     let missing: Vec<i64> = ids
         .iter()
@@ -1050,42 +1128,29 @@ pub async fn lookup_cards_from_catalog(
             }
         }
         for (sat_game, sat_ids) in by_game {
-            let sp = [json!(sat_ids)];
-            if let Ok(sat_rows) = db
-                .query(
-                    &sat_game,
-                    "select card_id::text as card_id,
-                            coalesce(nullif(name, ''), '') as name,
-                            coalesce(nullif(set_name, ''), nullif(expansion_name, ''), '') as set_name,
-                            coalesce(nullif(card_number, ''), '') as number,
-                            coalesce(nullif(cdn_image_url, ''), nullif(preview_image_url, ''), nullif(image_url, ''), '') as image_url
-                     from public.marketplace_search_candidates
-                     where card_id = any($1::bigint[])",
-                    &sp,
-                )
-                .await
-            {
-                for sr in sat_rows {
-                    let key = sr
-                        .get("card_id")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string();
-                    if key.is_empty() {
-                        continue;
-                    }
-                    map.insert(
-                        key,
-                        json!({
-                            "name": sr.get("name").cloned().unwrap_or(json!("")),
-                            "setName": sr.get("set_name").cloned().unwrap_or(json!("")),
-                            "number": sr.get("number").cloned().unwrap_or(json!("")),
-                            "imageUrl": sr.get("image_url").cloned().unwrap_or(json!("")),
-                            "nationality": "",
-                            "game": sat_game,
-                        }),
-                    );
+            query_satellite_catalog(db, &sat_game, &sat_ids, &mut map).await;
+        }
+        // Final fallback for Cardmarket-only or unpriced satellite cards when no
+        // game hint was provided (e.g. phone scan or legacy client).
+        let still_missing: Vec<i64> = ids
+            .iter()
+            .copied()
+            .filter(|id| !map.contains_key(&id.to_string()))
+            .collect();
+        if !still_missing.is_empty() && still_missing.len() <= 20 {
+            for (sat_game, _, _) in crate::db::INGEST_GAMES {
+                let rem: Vec<i64> = still_missing
+                    .iter()
+                    .copied()
+                    .filter(|id| !map.contains_key(&id.to_string()))
+                    .collect();
+                if rem.is_empty() {
+                    break;
                 }
+                if preferred.as_deref() == Some(sat_game) {
+                    continue;
+                }
+                query_satellite_catalog(db, sat_game, &rem, &mut map).await;
             }
         }
     }
@@ -1882,15 +1947,28 @@ pub async fn patch_item(
         .iter()
         .find(|(column, _)| column == "card_id")
         .map(|(_, value)| value.as_str().unwrap_or_default().to_string());
-    let meta = match &card_change {
-        Some(card_id) => lookup_cards_from_catalog(db, std::slice::from_ref(card_id))
-            .await
-            .unwrap_or_default(),
-        None => std::collections::HashMap::new(),
-    };
+    let requested_game = patch
+        .get("game")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|g| !g.is_empty())
+        .map(crate::db::normalize_game);
     let pool = writer(db).await?;
     let mut tx = pool.begin().await?;
     let (row, batch_id) = lock_item(&mut tx, seller_uid, item_id).await?;
+    let target_game = requested_game
+        .clone()
+        .or_else(|| rules::row_explicit_game(&row));
+    let meta = match &card_change {
+        Some(card_id) => lookup_cards_from_catalog_for_game(
+            db,
+            std::slice::from_ref(card_id),
+            target_game.as_deref(),
+        )
+        .await
+        .unwrap_or_default(),
+        None => std::collections::HashMap::new(),
+    };
     require_open_batch(&row)?;
     if row.get("status").and_then(Value::as_str) != Some("active") {
         return Err(ApiError::conflict("Only active rows can be edited.").with_code("not_active"));
@@ -1928,6 +2006,25 @@ pub async fn patch_item(
             extra.get("nationality").cloned().unwrap_or(json!("")),
         ));
         changes.push(("reviewed".into(), json!(true)));
+        let resolved_game = extra
+            .get("game")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|g| !g.is_empty())
+            .map(crate::db::normalize_game)
+            .or_else(|| target_game.clone());
+        if let Some(g) = resolved_game {
+            if let Some((_, Value::Object(snap))) = changes
+                .iter_mut()
+                .find(|(column, _)| column == "defaults_snapshot_patch")
+            {
+                snap.insert("game".into(), json!(g));
+            } else {
+                let mut snap = serde_json::Map::new();
+                snap.insert("game".into(), json!(g));
+                changes.push(("defaults_snapshot_patch".into(), Value::Object(snap)));
+            }
+        }
         let has_price = changes.iter().any(|(column, _)| column == "price_pkn");
         if !has_price && row.get("card_id").and_then(Value::as_str) != Some(card_id.as_str()) {
             changes.push(("price_pkn".into(), Value::Null));
@@ -2136,9 +2233,6 @@ pub async fn add_manual(
     if card_id.is_empty() {
         return Err(ApiError::bad_request("cardId must be a public card id."));
     }
-    let meta = lookup_cards_from_catalog(db, std::slice::from_ref(&card_id))
-        .await
-        .unwrap_or_default();
     let pool = writer(db).await?;
     let mut tx = pool.begin().await?;
     let batch = lock_batch(&mut tx, seller_uid, batch_id, true).await?;
@@ -2149,6 +2243,27 @@ pub async fn add_manual(
         &rules::default_batch_defaults(),
     );
     let mut defaults = rules::normalize_defaults(body, &base);
+    let requested_game = body
+        .get("game")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|g| !g.is_empty())
+        .map(crate::db::normalize_game)
+        .or_else(|| {
+            defaults
+                .get("game")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|g| !g.is_empty())
+                .map(crate::db::normalize_game)
+        });
+    let meta = lookup_cards_from_catalog_for_game(
+        db,
+        std::slice::from_ref(&card_id),
+        requested_game.as_deref(),
+    )
+    .await
+    .unwrap_or_default();
     let (seq, position) = bump_batch(&mut tx, batch_id, 1).await?;
     let extra = meta.get(&card_id).cloned().unwrap_or(json!({}));
     if let Some(card_game) = extra
@@ -2158,7 +2273,28 @@ pub async fn add_manual(
         .filter(|s| !s.is_empty())
     {
         defaults["game"] = json!(crate::db::normalize_game(card_game));
+    } else if let Some(ref g) = requested_game {
+        defaults["game"] = json!(g);
     }
+    let pick_meta = |meta_key: &str, body_key: &str| -> String {
+        extra
+            .get(meta_key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .or_else(|| {
+                body.get(body_key)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+            })
+            .unwrap_or("")
+            .to_string()
+    };
+    let card_name = pick_meta("name", "cardName");
+    let set_name = pick_meta("setName", "setName");
+    let collector_number = pick_meta("number", "collectorNumber");
+    let image_url = pick_meta("imageUrl", "imageUrl");
     let inserted = sqlx::query(&format!(
         "insert into public.scan_items (
            batch_id, seller_uid, recognition_state, defaults_version, defaults_snapshot, seq, position, status, reviewed,
@@ -2175,10 +2311,10 @@ pub async fn add_manual(
     .bind(seq)
     .bind(position)
     .bind(&card_id)
-    .bind(extra.get("name").and_then(Value::as_str).unwrap_or(""))
-    .bind(extra.get("setName").and_then(Value::as_str).unwrap_or(""))
-    .bind(extra.get("number").and_then(Value::as_str).unwrap_or(""))
-    .bind(extra.get("imageUrl").and_then(Value::as_str).unwrap_or(""))
+    .bind(&card_name)
+    .bind(&set_name)
+    .bind(&collector_number)
+    .bind(&image_url)
     .bind(extra.get("nationality").and_then(Value::as_str).unwrap_or(""))
     .bind(defaults.get("condition").and_then(Value::as_str).unwrap_or("NM"))
     .bind(defaults.get("language").and_then(Value::as_str).unwrap_or("EN"))
@@ -2474,7 +2610,16 @@ pub async fn submit_batch(
             .bind(&source_listing_id)
             .bind(row.get("card_name").and_then(Value::as_str).unwrap_or(""))
             .bind(row.get("image_url").and_then(Value::as_str).unwrap_or(""))
-            .bind(if row.get("set_name").and_then(Value::as_str).unwrap_or("").is_empty() { "Pokemon" } else { row.get("set_name").and_then(Value::as_str).unwrap_or("Pokemon") })
+            .bind({
+                let raw_set = row.get("set_name").and_then(Value::as_str).unwrap_or("");
+                if raw_set.is_empty() {
+                    pokoin_api_common::game::ingest_game_config(&row_game)
+                        .map(|g| g.display_name)
+                        .unwrap_or("Pokemon")
+                } else {
+                    raw_set
+                }
+            })
             .bind(if row.get("collector_number").and_then(Value::as_str).unwrap_or("").is_empty() { row.get("card_id").and_then(Value::as_str).unwrap_or("") } else { row.get("collector_number").and_then(Value::as_str).unwrap_or("") })
             .bind(&location)
             .bind(row.get("altered") == Some(&Value::Bool(true)))

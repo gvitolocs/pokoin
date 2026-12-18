@@ -16,7 +16,7 @@ import {
   rowsShowGame,
   setItem,
 } from '@market/portfolio-collections.js';
-import { GAMES, game, isPokemonGame } from '@market/game.js';
+import { GAMES, game } from '@market/game.js';
 import { assetsAmountLabel as amount } from '@market/seller-currency.js';
 import { createLiveSuggest } from '../../lib/live-suggest.js';
 import { useDialogFocus } from '../../lib/dialog-focus.js';
@@ -129,14 +129,15 @@ function SearchUi(props) {
 
 /** The header game's own typeahead: the same engine and ranker as the search bar. */
 function HostCardSearch(props) {
-  const found = createLiveSuggest(props.query, { kind: 'singles', limit: SEARCH_LIMIT });
+  const found = createLiveSuggest(props.query, { kind: 'singles', limit: SEARCH_LIMIT, game: () => props.gameId });
+  const label = () => GAMES[props.gameId]?.name || 'Card';
   return (
     <SearchUi
       query={props.query}
       onQuery={props.onQuery}
       bindField={props.bindField}
       rows={searchRows(found(), props.gameId)}
-      placeholder="Pokémon card name, set or number"
+      placeholder={`${label()} card name, set or number`}
       onPick={props.onPick}
       atCap={props.atCap}
       itemLimit={props.itemLimit}
@@ -336,9 +337,8 @@ export default function CollectionEditor(props) {
   // dialog, and what it means depends on whether a search is open.
   const [searchText, setSearchText] = createSignal('');
   const [asking, setAsking] = createSignal(false);
-  // The typeahead ranks one name pool — the page's own game, and Pokémon only.
-  // Any other game the picker offers goes to the marketplace search instead.
-  const liveSearch = () => pickedGame() === (props.hostGame || game().id) && isPokemonGame();
+  // createLiveSuggest handles Pokémon locally and every satellite TCG via Meili.
+  const liveSearch = () => true;
 
   // The page behind a dialog that covers it must not move: the wheel over the
   // scrim scrolled the dashboard out of sight under the editor. Whatever path

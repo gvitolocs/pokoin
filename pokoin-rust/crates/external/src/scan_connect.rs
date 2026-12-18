@@ -934,8 +934,17 @@ pub fn parse_item_patch(patch: &Value) -> ApiResult<Vec<(String, Value)>> {
             json!(clean_scan_text(src.get("location").and_then(Value::as_str).unwrap_or_default(), 64)),
         ));
     }
-    if has("stackSize") || has("stack") || has("startPosition") {
+    if has("stackSize") || has("stack") || has("startPosition") || has("game") {
         let mut snap = Map::new();
+        if has("game") {
+            let raw_game = clean_scan_text(
+                src.get("game").and_then(Value::as_str).unwrap_or_default(),
+                40,
+            );
+            if !raw_game.is_empty() {
+                snap.insert("game".into(), json!(crate::db::normalize_game(&raw_game)));
+            }
+        }
         let stack_size = if has("stackSize") {
             let n = src.get("stackSize").and_then(Value::as_i64).unwrap_or(0);
             if !(1..=9999).contains(&n) {
@@ -1342,6 +1351,17 @@ mod per_card_game_tests {
         assert_eq!(game_from_catalog("magic-en").as_deref(), Some("magic"));
         assert_eq!(game_from_catalog("mtg").as_deref(), Some("magic"));
         assert_eq!(game_from_catalog(""), None);
+    }
+
+    #[test]
+    fn parse_item_patch_normalizes_explicit_game_into_snapshot_patch() {
+        let changes = parse_item_patch(&json!({ "cardId": "200119580", "game": "weiss" })).unwrap();
+        let snap = changes
+            .iter()
+            .find(|(k, _)| k == "defaults_snapshot_patch")
+            .map(|(_, v)| v.clone())
+            .expect("defaults_snapshot_patch present");
+        assert_eq!(snap["game"], json!("weiss_schwarz"));
     }
 
     #[test]

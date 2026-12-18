@@ -616,8 +616,32 @@ pub fn physical_payload_from_scan_row(
         || row.get("reverse").and_then(Json::as_bool).unwrap_or(false);
 
     let quantity = raw_number(row, "quantity").max(1.0) as i64;
+    let row_game_raw = [
+        raw_string(row, "game"),
+        row.get("defaults_snapshot")
+            .and_then(|v| v.get("game"))
+            .and_then(Json::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string(),
+        row.get("recognition")
+            .and_then(|v| v.get("game"))
+            .and_then(Json::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string(),
+    ]
+    .into_iter()
+    .find(|g| !g.is_empty())
+    .unwrap_or_else(|| "pokemon".to_string());
+    let row_game = crate::domain::marketplace_game::normalize_game(&row_game_raw);
+    let default_set_name = crate::domain::marketplace_game::ingest_game_config(&row_game)
+        .map(|g| g.display_name)
+        .unwrap_or("Pokemon");
     let mut data = DocData::new()
         .string("uid", uid.to_string())
+        .string("game", row_game.clone())
+        .string("marketplaceGame", row_game)
         .string("cardId", raw_string(row, "card_id"))
         .string("blueprintId", raw_string(row, "card_id"))
         .int("quantity", quantity)
@@ -640,7 +664,7 @@ pub fn physical_payload_from_scan_row(
         .string("cardImageUrl", raw_string(row, "image_url"))
         .string(
             "setName",
-            non_empty(&raw_string(row, "set_name"), "Pokemon"),
+            non_empty(&raw_string(row, "set_name"), default_set_name),
         )
         .string("collectorNumber", raw_string(row, "collector_number"))
         .string("ownershipType", "physical")
@@ -683,4 +707,39 @@ fn non_empty(value: &str, fallback: &str) -> String {
 
 fn nullable(row: &Map<String, Json>, key: &str) -> Option<String> {
     row.get(key).and_then(Json::as_str).map(str::to_string)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::firestore::{FieldValue, Value};
+    use serde_json::json;
+
+    #[test]
+    fn physical_payload_preserves_satellite_game_and_set_fallback() {
+        let row = json!({
+            "id": "row-1",
+            "card_id": "99999",
+            "card_name": "Jinx",
+            "quantity": 2,
+            "condition": "NM",
+            "language": "EN",
+            "defaults_snapshot": { "game": "riftbound" }
+        });
+        let payload = physical_payload_from_scan_row(
+            "uid-1",
+            row.as_object().unwrap(),
+            "batch-1",
+            None,
+            false,
+        )
+        .expect("payload");
+        let str_field = |k: &str| match payload.data.fields.get(k) {
+            Some(FieldValue::Value(Value::String(s))) => s.clone(),
+            _ => String::new(),
+        };
+        assert_eq!(str_field("game"), "riftbound");
+        assert_eq!(str_field("marketplaceGame"), "riftbound");
+        assert_eq!(str_field("setName"), "Riftbound | League of Legends");
+    }
 }
