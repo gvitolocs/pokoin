@@ -1,3 +1,4 @@
+import { PriceFallbackAlert } from './pickers.jsx';
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js';
 import { clampGridZoom, gridZoomSpec, gridZoomStyle } from '@market/grid-zoom.js';
 import {
@@ -153,14 +154,24 @@ export function QueueTile(props) {
               </Show>
             </div>
 
-            <Show when={!props.hidePrice && props.pricingChip}>
+            <Show when={!props.hidePrice && (props.pricingChip || props.priceFallback)}>
               <div class="c-price-tools scan-tile-price-tools">
-                <PricingChip
-                  chip={props.pricingChip}
-                  reason={props.priceReason}
-                  closed={props.closed}
-                  onClick={props.onPricingChip}
-                />
+                <Show when={props.pricingChip}>
+                  <PricingChip
+                    chip={props.pricingChip}
+                    reason={props.priceReason}
+                    closed={props.closed}
+                    onClick={props.onPricingChip}
+                  />
+                </Show>
+                <Show when={props.priceFallback}>
+                  <PriceFallbackAlert
+                    fallback={props.priceFallback}
+                    priceCurrency={props.priceCurrency}
+                    disabled={props.closed}
+                    onPickFallback={props.onPickFallback}
+                  />
+                </Show>
               </div>
             </Show>
 
@@ -236,6 +247,8 @@ export function QueueGrid(props) {
             pricingChip={props.collection() ? null : props.chipOf(row())}
             marketRef={props.collection() ? null : props.marketOf?.(row())}
             priceReason={props.reasonOf(row())}
+            priceFallback={props.fallbackOf ? props.fallbackOf(row()) : null}
+            onPickFallback={props.onPickFallback ? (pkn, sourceId) => props.onPickFallback(row().id, pkn, sourceId) : undefined}
             image={props.images()[row().id]}
             closed={props.closed()}
             hidePrice={props.collection()}

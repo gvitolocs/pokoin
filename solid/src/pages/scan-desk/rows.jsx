@@ -36,7 +36,7 @@ import { authUser } from '../../stores/auth.js';
 import { scanOwnerBook } from './duplicate-book.js';
 import { scanDuplicateNote } from './duplicates.js';
 import { priceFieldBlur } from './price-run.js';
-import { ScanConditionPicker, ScanFlagPicker, ScanRarityPicker, ScanSlotPicker, SlotBadge } from './pickers.jsx';
+import { PriceFallbackAlert, ScanConditionPicker, ScanFlagPicker, ScanRarityPicker, ScanSlotPicker, SlotBadge } from './pickers.jsx';
 import { loadVersionSet } from './version-sets.js';
 import { watch } from './watch.js';
 
@@ -964,14 +964,24 @@ export function QueueRow(props) {
             onPriceEdited={props.onPriceEdited}
             onPriceEmptied={props.onPriceEmptied}
           />
-          <Show when={props.pricingChip}>
+          <Show when={props.pricingChip || props.priceFallback}>
             <span class="c-price-tools">
-              <PricingChip
-                chip={props.pricingChip}
-                reason={props.priceReason}
-                closed={props.closed}
-                onClick={props.onPricingChip}
-              />
+              <Show when={props.pricingChip}>
+                <PricingChip
+                  chip={props.pricingChip}
+                  reason={props.priceReason}
+                  closed={props.closed}
+                  onClick={props.onPricingChip}
+                />
+              </Show>
+              <Show when={props.priceFallback}>
+                <PriceFallbackAlert
+                  fallback={props.priceFallback}
+                  priceCurrency={props.priceCurrency}
+                  disabled={props.closed}
+                  onPickFallback={props.onPickFallback}
+                />
+              </Show>
             </span>
           </Show>
           <Show when={props.priceReason}>

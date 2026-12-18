@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  cmProFallbackOptions,
   evaluateStrategyPrice,
   isSafeMarketUrl,
   isStrategyPricedRow,
@@ -338,4 +339,49 @@ test('previewSelectedTotal sums quantities, keeps manual prices, and reports par
     pendingRows: 1,
     totalRows: 4,
   });
+});
+
+test('cmProFallbackOptions proposes CardTrader Pro and Cardmarket Private prices when CM Pro is missing', () => {
+  const strategy = {
+    id: 'st-cm-pro',
+    name: 'testcm',
+    source: 'cardmarketoffers',
+    basis: 'pro',
+    match: { condition: true, language: true, finish: true, firstEdition: true },
+    action: 'undercut',
+    amountPct: 1,
+    amountPkn: 0,
+    rounding: 'integer',
+    minPkn: 2,
+  };
+  const row = { id: 'r1', cardId: '287244', condition: 'SP', language: 'JP', foilState: 'standard', firstEdition: false };
+  const comp = {
+    status: 'ok',
+    ctMatch: { CLFE: { pkn: 7000, grossPkn: 7000 } },
+    sources: {
+      cardmarketoffers: {
+        pro: {},
+        private: { CLFE: { pkn: 5998, grossPkn: 5998 } },
+      },
+    },
+  };
+  const fb = cmProFallbackOptions(row, comp, strategy);
+  assert.ok(fb);
+  assert.equal(fb.options.length, 2);
+  assert.equal(fb.options[0].id, 'cardtrader-pro');
+  assert.equal(fb.options[0].available, true);
+  assert.equal(fb.options[0].pricePkn, 6930);
+  assert.equal(fb.options[1].id, 'cardmarket-private');
+  assert.equal(fb.options[1].available, true);
+  assert.equal(fb.options[1].pricePkn, 5938);
+
+  // When CM Pro DOES exist, no fallback prompt is needed.
+  const withPro = {
+    ...comp,
+    sources: {
+      ...comp.sources,
+      cardmarketoffers: { ...comp.sources.cardmarketoffers, pro: { CLFE: { pkn: 13996 } } },
+    },
+  };
+  assert.equal(cmProFallbackOptions(row, withPro, strategy), null);
 });

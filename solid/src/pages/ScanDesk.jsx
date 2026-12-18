@@ -114,6 +114,7 @@ import {
   rowPricingPatch,
 } from './scan-desk/pricing.js';
 import {
+  cmProFallbackOptions,
   evaluateStrategyPrice,
   isStrategyPricedRow,
   marketRefForRow,
@@ -1610,6 +1611,24 @@ function ScanDeskDesk(props) {
     if (!row?.cardId) return null;
     const g = priceGame(row, defaultGame || untrack(defaults).game || gameIdFromHost());
     return marketCompCache.get(`${g}:${priceCheckKey(row)}`) || null;
+  }
+
+  function priceFallbackForRow(row) {
+    if (!row?.cardId || Number(row.pricePkn) > 0) return null;
+    compVersion();
+    const strategy = resolveRowStrategy(row, defaults(), pricingData());
+    if (!strategy) return null;
+    const comp = cachedCompForRow(row, defaults().game || gameIdFromHost());
+    return cmProFallbackOptions(row, comp, strategy);
+  }
+
+  function applyPriceFallback(rowId, pricePkn) {
+    if (!(Number(pricePkn) > 0)) return;
+    const live = untrack(displayRows)[rowId] || untrack(rows)[rowId];
+    if (!live) return;
+    priceTouched.set(rowId, facetSignature(live));
+    writeStrategyNote(rowId, '');
+    patchRows([rowId], { pricePkn: Math.round(Number(pricePkn)), priceSuggested: false }, { label: 'Fallback price' });
   }
 
   function previewSelectedForStrategy(ids, strategy) {
@@ -3460,6 +3479,8 @@ function ScanDeskDesk(props) {
             chipOf={(row) => rowPricingChip(row, defaults(), pricingData(), pricingCtx())}
             marketOf={(row) => (accountSilver() ? marketRefForRow(row, defaults(), pricingData()) : null)}
             reasonOf={(row) => pricingReasons()[row.id] || ''}
+            fallbackOf={(row) => (accountSilver() && submitIntent() === 'list' ? priceFallbackForRow(row) : null)}
+            onPickFallback={(rowId, pricePkn) => applyPriceFallback(rowId, pricePkn)}
             api={(api) => { gridApi = api; }}
             setHost={setQueueEl}
             onTogglePick={(id, opts) => togglePicked(id, opts)}
@@ -3721,6 +3742,8 @@ function ScanDeskDesk(props) {
                 pricingChip={submitIntent() === 'list' ? rowPricingChip(row(), defaults(), pricingData(), pricingCtx()) : null}
                 marketRef={accountSilver() && submitIntent() === 'list' ? marketRefForRow(row(), defaults(), pricingData()) : null}
                 priceReason={pricingReasons()[row().id] || ''}
+                priceFallback={accountSilver() && submitIntent() === 'list' ? priceFallbackForRow(row()) : null}
+                onPickFallback={(pricePkn) => applyPriceFallback(row().id, pricePkn)}
                 onPricingChip={() => setPricingFor([row().id])}
                 onOpenMarket={() => openRowMarket(row())}
                 onOpenMarketSource={(source) => openRowMarketSource(row(), source)}

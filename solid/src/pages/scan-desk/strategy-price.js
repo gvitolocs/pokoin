@@ -129,17 +129,67 @@ function sourceStatusKey(rule) {
  * `pricing::no_number_reason`): the market, not the setting behind it.
  */
 export function strategyMissReason(comp, strategy) {
-  if (strategyZeroOnly(strategy)) {
-    return normalizeStrategy(strategy).zeroSeller === 'normal'
+  const rule = normalizeStrategy(strategy);
+  if (strategyZeroOnly(rule)) {
+    return rule.zeroSeller === 'normal'
       ? 'no normal Zero offer for this card'
       : 'no Zero offer for this card';
   }
-  const market = priceMarketName(normalizeStrategy(strategy).source);
+  const market = priceMarketName(rule.source);
   if (!market) return '';
-  const status = comp?.sourceStatus?.[sourceStatusKey(normalizeStrategy(strategy))];
+  const status = comp?.sourceStatus?.[sourceStatusKey(rule)];
   if (status === 'unavailable') return `${market} data is not available right now`;
   if (status === 'unconfigured') return `${market} is not set up`;
+  if (rule.source === 'cardmarketoffers' && rule.basis === 'pro') {
+    return 'No Cardmarket pro seller data';
+  }
   return `${market} has no price for this card`;
+}
+
+/**
+ * When a Cardmarket Pro sellers strategy finds no pro offer for a row,
+ * compute the two fallback options using the same rule (match toggles,
+ * action, rounding, floor) against already-loaded comps:
+ *   1. CardTrader Pro offers
+ *   2. Cardmarket Private offers
+ * Returns null if the row's strategy is not Cardmarket Pro or if it already has a price.
+ */
+export function cmProFallbackOptions(row, comp, strategy) {
+  if (!row?.cardId || !strategy) return null;
+  const rule = normalizeStrategy(strategy);
+  if (rule.source !== 'cardmarketoffers' || rule.basis !== 'pro') return null;
+  const primary = evaluateStrategyPrice(row, comp, rule);
+  if (primary.ok) return null;
+  const ctPro = evaluateStrategyPrice(row, comp, {
+    ...rule,
+    source: 'cardtrader',
+    basis: 'offers',
+    zeroOnly: false,
+  });
+  const cmPrivate = evaluateStrategyPrice(row, comp, {
+    ...rule,
+    source: 'cardmarketoffers',
+    basis: 'private',
+  });
+  return {
+    message: 'No Cardmarket Pro seller data for this copy.',
+    options: [
+      {
+        id: 'cardtrader-pro',
+        title: 'Use CardTrader Pro',
+        subtitle: 'Cheapest CardTrader Pro offer with the same rule',
+        pricePkn: ctPro.ok ? ctPro.pricePkn : null,
+        available: ctPro.ok,
+      },
+      {
+        id: 'cardmarket-private',
+        title: 'Use Cardmarket Private',
+        subtitle: 'Cheapest Cardmarket private offer with the same rule',
+        pricePkn: cmPrivate.ok ? cmPrivate.pricePkn : null,
+        available: cmPrivate.ok,
+      },
+    ],
+  };
 }
 
 /**

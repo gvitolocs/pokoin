@@ -2,6 +2,7 @@ import { createEffect, createSignal, For, Show } from 'solid-js';
 import { Portal } from '@solidjs/web';
 import { conditionChipSrc, conditionLabel, rarityIconSrc } from '@market/listing-meta.js';
 import { flagSrc } from '@market/locale.js';
+import { formatSellerPrice } from '@market/seller-currency.js';
 import { CONDITIONS, FINISHES, LANGUAGES, STACK_SIZES } from '@market/scan-model.js';
 import { strategyColorHex, withStrategyVisual } from '@market/pricer.js';
 import { GroupIcon, SparkleIcon, StrategyIcon } from '../../components/pricer/icons.jsx';
@@ -393,6 +394,7 @@ export function ScanSlotPicker(props) {
   const [sizeDraft, setSizeDraft] = createSignal('1');
   const [stackDraft, setStackDraft] = createSignal('1');
   const [posDraft, setPosDraft] = createSignal('1');
+  const [sizeMenuOpen, setSizeMenuOpen] = createSignal(false);
   let trigger = null;
   let menu = null;
 
@@ -410,10 +412,14 @@ export function ScanSlotPicker(props) {
   const openMenu = () => {
     if (props.disabled) return;
     seedFromProps();
-    setPos(placeMenu(trigger, 324, 236));
+    setSizeMenuOpen(false);
+    setPos(placeMenu(trigger, 324, 224));
     setOpen(true);
   };
-  const closeMenu = () => setOpen(false);
+  const closeMenu = () => {
+    setSizeMenuOpen(false);
+    setOpen(false);
+  };
   const toggleMenu = (event) => {
     event.stopPropagation();
     if (props.disabled) return;
@@ -468,8 +474,14 @@ export function ScanSlotPicker(props) {
   const chooseSize = (n) => {
     const sz = clampSlotInt(n, 9999);
     setSizeDraft(String(sz));
+    setSizeMenuOpen(false);
     if (sz === 1) setPosDraft('1');
     else setPosDraft(String(Math.min(sz, clampSlotInt(posDraft(), 9999))));
+  };
+
+  const clearLocation = () => {
+    closeMenu();
+    props.onApply?.({ location: '' });
   };
 
   const commit = (event) => {
@@ -531,50 +543,72 @@ export function ScanSlotPicker(props) {
                   </Show>
                 </span>
               </div>
-              <div class="scan-bulk-stack-head">
-                <span>Cards / stack</span>
-                <div class="scan-bulk-stack-chips" role="group" aria-label="Common stack sizes">
-                  <For each={SLOT_STACK_CHIPS}>
-                    {(n) => (
-                      <button
-                        type="button"
-                        class={parsedSize() === n ? 'on' : ''}
-                        onClick={() => chooseSize(n)}
-                      >
-                        {n}
-                      </button>
-                    )}
-                  </For>
-                </div>
-              </div>
               <div class="scan-bulk-stack-nums">
-                <label>
+                <label class="is-size">
                   <span>Size</span>
-                  <input
-                    inputmode="numeric"
-                    value={sizeDraft()}
-                    aria-label="Cards per stack"
-                    onInput={(e) => setSizeDraft(e.currentTarget.value.replace(/[^0-9]/g, ''))}
-                    onKeyDown={onInputKey}
-                  />
+                  <div class="scan-slot-size-wrap">
+                    <input
+                      inputmode="numeric"
+                      value={sizeDraft()}
+                      aria-label="Cards per stack"
+                      aria-expanded={String(sizeMenuOpen())}
+                      onFocus={() => setSizeMenuOpen(true)}
+                      onClick={() => setSizeMenuOpen(true)}
+                      onBlur={() => setTimeout(() => setSizeMenuOpen(false), 120)}
+                      onInput={(e) => {
+                        setSizeDraft(e.currentTarget.value.replace(/[^0-9]/g, ''));
+                        setSizeMenuOpen(true);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape' && sizeMenuOpen()) {
+                          e.stopPropagation();
+                          setSizeMenuOpen(false);
+                          return;
+                        }
+                        onInputKey(e);
+                      }}
+                    />
+                    <Show when={sizeMenuOpen()}>
+                      <div class="scan-slot-size-menu" role="listbox" aria-label="Suggested stack sizes">
+                        <For each={SLOT_STACK_CHIPS}>
+                          {(n) => (
+                            <button
+                              type="button"
+                              role="option"
+                              aria-selected={String(parsedSize() === n)}
+                              class={['scan-slot-size-opt', { on: parsedSize() === n }]}
+                              onMouseDown={(e) => {
+                                e.preventDefault();
+                                chooseSize(n);
+                              }}
+                            >
+                              {n}
+                            </button>
+                          )}
+                        </For>
+                      </div>
+                    </Show>
+                  </div>
                 </label>
                 <label class="is-stack">
-                  <span>Stack</span>
+                  <span>#Stack</span>
                   <input
                     inputmode="numeric"
                     value={stackDraft()}
                     aria-label="Stack number"
+                    onFocus={() => setSizeMenuOpen(false)}
                     onInput={(e) => setStackDraft(e.currentTarget.value.replace(/[^0-9]/g, ''))}
                     onKeyDown={onInputKey}
                   />
                 </label>
                 <Show when={parsedSize() > 1}>
                   <label class="is-pos">
-                    <span>Pos</span>
+                    <span>#Position</span>
                     <input
                       inputmode="numeric"
                       value={posDraft()}
                       aria-label="Position in stack"
+                      onFocus={() => setSizeMenuOpen(false)}
                       onInput={(e) => setPosDraft(e.currentTarget.value.replace(/[^0-9]/g, ''))}
                       onKeyDown={onInputKey}
                     />
@@ -582,8 +616,11 @@ export function ScanSlotPicker(props) {
                 </Show>
               </div>
               <div class="scan-slot-pop-actions">
-                <button type="button" class="btn ghost" onClick={closeMenu}>Cancel</button>
-                <button type="submit" class="btn scan-slot-pop-apply">Apply</button>
+                <button type="button" class="btn ghost scan-slot-pop-clear" onClick={clearLocation}>No location</button>
+                <span class="scan-slot-pop-right">
+                  <button type="button" class="btn ghost" onClick={closeMenu}>Cancel</button>
+                  <button type="submit" class="btn scan-slot-pop-apply">Apply</button>
+                </span>
               </div>
             </form>
           </Portal>
@@ -907,5 +944,136 @@ export function PricingPicker(props) {
         )}
       </Show>
     </>
+  );
+}
+
+
+/**
+ * Exclamation-mark badge + Portal popover shown when a Cardmarket Pro strategy
+ * finds no pro seller offers for a row, proposing CardTrader Pro and Cardmarket
+ * Private fallback prices with one click.
+ */
+export function PriceFallbackAlert(props) {
+  const [open, setOpen] = createSignal(false);
+  const [pos, setPos] = createSignal(null);
+  let trigger = null;
+  let menu = null;
+
+  const closeMenu = () => setOpen(false);
+  const toggleMenu = (event) => {
+    event.stopPropagation();
+    if (props.disabled) return;
+    if (open()) {
+      closeMenu();
+    } else {
+      setPos(placeMenu(trigger, 304, 210));
+      setOpen(true);
+    }
+  };
+
+  createEffect(open, (isOpen) => {
+    if (!isOpen) return undefined;
+    const onDocDown = (event) => {
+      if (trigger?.contains(event.target) || menu?.contains(event.target)) return;
+      closeMenu();
+    };
+    const onKey = (event) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        closeMenu();
+        trigger?.focus();
+      }
+    };
+    const onScroll = (event) => {
+      if (menu && (event.target === menu || menu.contains(event.target))) return;
+      closeMenu();
+    };
+    const onResize = () => closeMenu();
+    document.addEventListener('mousedown', onDocDown, true);
+    document.addEventListener('keydown', onKey, true);
+    window.addEventListener('scroll', onScroll, true);
+    window.addEventListener('resize', onResize);
+    return () => {
+      document.removeEventListener('mousedown', onDocDown, true);
+      document.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', onResize);
+    };
+  });
+
+  const fb = () => props.fallback;
+  const priceLabel = (opt) => (
+    opt.available && opt.pricePkn > 0
+      ? formatSellerPrice(opt.pricePkn, props.priceCurrency || 'EUR')
+      : 'No offer'
+  );
+
+  return (
+    <Show when={fb()}>
+      <button
+        ref={(el) => { trigger = el; }}
+        type="button"
+        class={['c-price-warn-btn', { 'is-open': open() }]}
+        disabled={props.disabled}
+        aria-haspopup="dialog"
+        aria-expanded={String(open())}
+        aria-label="No Cardmarket Pro seller data — click for fallback options"
+        title="No Cardmarket Pro seller data — click to use CardTrader Pro or Cardmarket Private"
+        onClick={toggleMenu}
+      >
+        !
+      </button>
+      <Show when={open() && pos()}>
+        {(box) => (
+          <Portal mount={document.body}>
+            <div
+              ref={(el) => { menu = el; }}
+              class="scan-menu-pop scan-price-fallback-pop"
+              role="dialog"
+              aria-label="No Cardmarket Pro seller data"
+              style={{
+                left: `${box().left}px`,
+                top: `${box().top}px`,
+                width: `${Math.max(304, box().minWidth)}px`,
+                'max-height': `${box().maxHeight}px`,
+              }}
+              onMouseDown={(event) => event.stopPropagation()}
+            >
+              <div class="scan-pf-head">
+                <span class="scan-pf-badge" aria-hidden="true">!</span>
+                <strong>No pro seller data</strong>
+              </div>
+              <p class="scan-pf-copy">
+                {fb().message} Choose a fallback price for this card:
+              </p>
+              <div class="scan-pf-options">
+                <For each={fb().options}>
+                  {(opt) => (
+                    <button
+                      type="button"
+                      class={['scan-pf-opt', { 'is-disabled': !opt.available }]}
+                      disabled={!opt.available}
+                      onClick={() => {
+                        if (!opt.available || !(opt.pricePkn > 0)) return;
+                        closeMenu();
+                        props.onPickFallback?.(opt.pricePkn, opt.id);
+                      }}
+                    >
+                      <span class="scan-pf-opt-text">
+                        <strong>{opt.title}</strong>
+                        <small>{opt.subtitle}</small>
+                      </span>
+                      <span class={['scan-pf-opt-price', { 'is-empty': !opt.available }]}>
+                        {priceLabel(opt)}
+                      </span>
+                    </button>
+                  )}
+                </For>
+              </div>
+            </div>
+          </Portal>
+        )}
+      </Show>
+    </Show>
   );
 }
