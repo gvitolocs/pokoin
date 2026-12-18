@@ -2,6 +2,8 @@ import { createEffect, createMemo, createSignal, For, Match, Show, Switch, untra
 import { cancelListing, fetchPriceChecksByGame, imageSrc } from '@market/api.js';
 import {
   filterInventoryRows,
+  gamesOf,
+  rowMarketplaceGame,
   groupInventoryStacks,
   groupInventoryTitles,
   INVENTORY_SORTS,
@@ -15,7 +17,7 @@ import {
   sumInventoryValuePkn,
 } from '@market/inventory-listings.js';
 import { gridZoomStyle, readGridZoom, writeGridZoom } from '@market/grid-zoom.js';
-import { game } from '@market/game.js';
+import { GAMES, game } from '@market/game.js';
 import { leftGroupLine } from '@market/pricing-group-note.js';
 import { cardtraderLinked, dropsUnsavedEdits, listingRowNode } from '@market/listing-row-edit.js';
 import { localizeStrategyName, strategyZeroOnly } from '@market/pricer.js';
@@ -295,11 +297,12 @@ function ListingTile(props) {
   const flag = () => listingLanguageFlag(row()?.language);
   const href = () => inventoryListingHref(row());
   const title = () => row()?.cardName || row()?.name || 'Listing';
+  const rowGame = () => rowMarketplaceGame(row());
   const src = () => imageSrc({
     id: row()?.cardId || row()?.card_id,
     imageUrl: row()?.cardImageUrl || row()?.card_image_url || '',
     heroImageUrl: row()?.cardImageUrl || row()?.card_image_url || '',
-  }, 'hero');
+  }, 'hero', rowGame());
   return (
     <>
       <div class="inv-tile-media">
@@ -326,7 +329,12 @@ function ListingTile(props) {
           <a class="inv-tile-title-link" href={href()} draggable="false">
             <strong class="thread-title">{title()}</strong>
           </a>
-          <span class="thread-meta">{[setName(), collector() ? `#${collector()}` : ''].filter(Boolean).join(' · ')}</span>
+          <span class="thread-meta">
+            <Show when={props.showGameBadge || rowGame() !== 'pokemon'}>
+              <span class="inv-game-chip">{GAMES[rowGame()]?.name || rowGame()}</span>
+            </Show>
+            {[setName(), collector() ? `#${collector()}` : ''].filter(Boolean).join(' · ')}
+          </span>
           <span class="inv-tile-facets">
             <CondChip condition={row()?.condition} width="32" height="22" />
             <Show when={flag()}>
@@ -557,6 +565,7 @@ export default function InventoryBoard(props) {
   };
   // Pricing groups: the Group filter, the row chips and the selection bar.
   const [locationFilter, setLocationFilter] = createSignal('');
+  const [gameFilter, setGameFilter] = createSignal('');
   const [gridZoom, setGridZoom] = createSignal(readGridZoom());
   const chooseGridZoom = (next) => setGridZoom(writeGridZoom(next));
   const [groupPick, setGroupPick] = createSignal('');
@@ -615,6 +624,7 @@ export default function InventoryBoard(props) {
   const facets = createMemo(() => facetsOf(props.rows));
   const conditionCounts = createMemo(() => countByConditionGrade(props.rows));
   const origins = createMemo(() => originsOf(props.rows));
+  const gamesInStock = createMemo(() => gamesOf(props.rows));
   // One pass over the whole book; rows look their flag up by id.
   const duplicates = createMemo(() => duplicatesOf(props.rows));
   const summary = createMemo(() => summaryOf(props.rows));
@@ -632,6 +642,7 @@ export default function InventoryBoard(props) {
   const hasActiveFilters = () => Boolean(
     query().trim()
     || locationFilter()
+    || gameFilter()
     || status()
     || conditions().length
     || language()
@@ -642,6 +653,7 @@ export default function InventoryBoard(props) {
   function clearFilters() {
     setQuery('');
     setLocationFilter('');
+    setGameFilter('');
     setStatus('');
     setConditions([]);
     setLanguage('');
@@ -652,6 +664,7 @@ export default function InventoryBoard(props) {
   const filteredView = createMemo(() => filterInventoryRows(props.rows, {
     query: query(),
     location: locationFilter(),
+    game: gameFilter(),
     status: status(),
     conditions: conditions(),
     language: language(),
@@ -679,7 +692,7 @@ export default function InventoryBoard(props) {
   });
   // Filter the full book, but mount only one page, as the seller shop does.
   const [page, setPage] = createSignal(() => {
-    query(); locationFilter(); status(); conditions(); language(); origin(); groupPick(); duplicatesOnly(); sort(); mode();
+    query(); locationFilter(); gameFilter(); status(); conditions(); language(); origin(); groupPick(); duplicatesOnly(); sort(); mode();
     return 1;
   });
   let board;
@@ -1002,6 +1015,14 @@ export default function InventoryBoard(props) {
             boxes={facets().boxes}
             unlocatedCount={facets().unlocatedCount}
           />
+          <Show when={gamesInStock().length > 1 || gameFilter()}>
+            <select class="inv-select" value={gameFilter()} onChange={(event) => setGameFilter(event.target.value)} aria-label="Game">
+              <option value="">All games</option>
+              <For each={gamesInStock()} keyed={(entry) => entry.id}>
+                {(entry) => <option value={entry().id}>{`${GAMES[entry().id]?.name || entry().id} (${entry().count})`}</option>}
+              </For>
+            </select>
+          </Show>
           <Show when={facets().languages.length > 1}>
             <select class="inv-select" value={language()} onChange={(event) => setLanguage(event.target.value)} aria-label="Language">
               <option value="">All languages</option>
@@ -1103,7 +1124,7 @@ export default function InventoryBoard(props) {
         {(row) => (
           <ListingEditDrawer
             row={row()}
-            game={game().id}
+            game={rowMarketplaceGame(row())}
             preview={props.preview}
             previewComps={props.previewComps}
             pricing={props.pricing}
@@ -1237,6 +1258,7 @@ export default function InventoryBoard(props) {
                     >
                       <ListingTile
                         row={row}
+                        showGameBadge={gamesInStock().length > 1}
                         formatPrice={props.formatPrice}
                         duplicates={duplicates()}
                         showPick={Boolean(props.pricing)}
@@ -1307,6 +1329,9 @@ export default function InventoryBoard(props) {
                           <Show when={loc}><LocLink loc={loc} /></Show>
                         </span>
                         <span class="inv-row-tags">
+                          <Show when={gamesInStock().length > 1 || rowMarketplaceGame(row) !== 'pokemon'}>
+                            <span class="inv-game-chip">{GAMES[rowMarketplaceGame(row)]?.name || rowMarketplaceGame(row)}</span>
+                          </Show>
                           <OriginTags row={row} duplicates={duplicates()} />
                           <Show when={groupName(row)}>
                             {(name) => <span class="inv-group-chip" title={`Pricing group ${name()}`}>{name()}</span>}

@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js';
 import { fetchExactNameCards, imageSrc, preferFullImage } from '@market/api.js';
-import { game, gameIdFromHost, publicGamePath } from '@market/game.js';
+import { GAMES, game, gameIdFromHost, publicGamePath } from '@market/game.js';
 import { priceGame } from '@market/inventory-price.js';
 import { cardReference, writeListingDrag } from '@market/chat-listing.js';
 import { conditionChipSrc, rarityIconSrc } from '@market/listing-meta.js';
@@ -54,13 +54,15 @@ function thumbFor(cardId, name, imageUrl, rowGame) {
   }
 }
 
-function suggestHeroSrc(card) {
+const SCAN_GAMES = Object.values(GAMES);
+
+function suggestHeroSrc(card, fallbackGame = gameIdFromHost()) {
   if (!card) return '';
   const id = String(card.id || card.cardId || '').trim();
   const raw = card.image || card.imageUrl || '';
   if (id) {
     try {
-      const hero = imageSrc({ id, card_id: id, name: card.name, imageUrl: raw }, 'hero', priceGame(card, gameIdFromHost()));
+      const hero = imageSrc({ id, card_id: id, name: card.name, imageUrl: raw }, 'hero', priceGame(card, fallbackGame));
       if (hero) return hero;
     } catch (_) { /* fall back */ }
   }
@@ -100,6 +102,10 @@ function ArtworkVersionSelect(props) {
       }
       (async () => {
         const rowGame = priceGame(props.row, gameIdFromHost());
+        if (rowGame !== 'pokemon') {
+          setPrintings([]);
+          return;
+        }
         const data = await loadVersionSet(cardId, rowGame);
         if (cancelled) return;
         let rows = sortArtworkVersions(data?.printings || [], lang);
@@ -114,7 +120,7 @@ function ArtworkVersionSelect(props) {
         } else if (!currentMatchesLanguageBucket(rows, cardId, lang) && cardName) {
           // CLIP often misses a JP/CN sibling that still exists under the same
           // English name (Wondrous Patch → Nihil Zero). Exact-name fills that gap.
-          const nameRows = await fetchExactNameCards(cardName).catch(() => []);
+          const nameRows = await fetchExactNameCards(cardName, { game: rowGame }).catch(() => []);
           if (cancelled) return;
           if (nameRows.length) {
             const merged = mergeArtworkCandidates(rows, nameRows);
@@ -187,8 +193,13 @@ function CandidateAlts(props) {
         setMapped([]);
         return undefined;
       }
+      const rowGame = priceGame(props.row, gameIdFromHost());
+      if (rowGame !== 'pokemon') {
+        setMapped(untrack(raw));
+        return undefined;
+      }
       Promise.all(untrack(raw).map(async (cand) => {
-        const data = await loadVersionSet(cand.cardId, priceGame(props.row, gameIdFromHost()));
+        const data = await loadVersionSet(cand.cardId, rowGame);
         const rows = sortArtworkVersions(data?.printings || [], language);
         if (!rows.length) return cand;
         const preferred = preferArtworkPrinting(rows, cand.cardId, language);
@@ -375,6 +386,7 @@ export function CardIdentity(props) {
     scanOwnerBook(authUser()?.uid || accountProfile()?.uid || '', priceGame(row(), gameIdFromHost())),
     row(),
   ));
+  const rowGame = () => priceGame(row(), gameIdFromHost());
   const cardTitle = () => row().cardName || (row().cardId ? `#${row().cardId}` : 'Not identified');
   return (
     <span class="c-card">
@@ -399,6 +411,9 @@ export function CardIdentity(props) {
                   {cardTitle()}
                 </a>
               )}
+            </Show>
+            <Show when={rowGame() !== 'pokemon'}>
+              <span class="scan-game-badge">{GAMES[rowGame()]?.name || rowGame()}</span>
             </Show>
             <Show when={row().cardId && props.onOpenMarketSource}>
               <span class="c-card-jumps" aria-label="Open on marketplace">
@@ -443,7 +458,7 @@ export function CardIdentity(props) {
           </span>
         )}
       >
-        <ReplacePrinting inline onPick={pick} onClose={() => props.onReplaceDone()} seed="" />
+        <ReplacePrinting inline game={rowGame()} onPick={pick} onClose={() => props.onReplaceDone()} seed="" />
       </Show>
       <ArtworkVersionSelect
         row={row()}
@@ -456,7 +471,7 @@ export function CardIdentity(props) {
         <CandidateAlts row={row()} preferredLanguage={remapLang()} onPick={(id) => props.onPick(id)} />
       </Show>
       <Show when={props.replacing && !unidentified()}>
-        <ReplacePrinting onPick={pick} onClose={() => props.onReplaceDone()} seed={untrack(() => row().cardName)} />
+        <ReplacePrinting game={rowGame()} onPick={pick} onClose={() => props.onReplaceDone()} seed={untrack(() => row().cardName)} />
       </Show>
       <Show when={duplicateNote()}>
         <small class="scan-dup-note" role="note" title={duplicateNote()}>{duplicateNote()}</small>
@@ -1065,8 +1080,8 @@ function suggestKeyDown(e, { results, active, setActive, onPick, onEscape }) {
 }
 
 /** Header typeahead engine (liveSuggestGroups + fetchSuggestRanked). */
-function createScanPrintingSuggest(query) {
-  const results = createLiveSuggest(query, { kind: 'singles', limit: 20 });
+function createScanPrintingSuggest(query, { game: gameSource = null } = {}) {
+  const results = createLiveSuggest(query, { kind: 'singles', limit: 20, game: gameSource });
   const [active, setActive] = createSignal(0);
   createEffect(query, () => { setActive(0); }, { defer: true });
   createEffect(results, (list) => {
@@ -1128,10 +1143,14 @@ function DraftHotkeyLegend(props) {
  */
 export function ManualAddBar(props) {
   const [query, setQuery] = createSignal('');
-  const { results, active, setActive } = createScanPrintingSuggest(() => (props.draft ? '' : query()));
+  const [addGame, setAddGame] = createSignal(game().id);
+  createEffect(() => game().id, (next) => {
+    setAddGame(next);
+  }, { defer: true });
+  const { results, active, setActive } = createScanPrintingSuggest(() => (props.draft ? '' : query()), { game: addGame });
   const pick = (cardId) => {
-    const card = results().find((row) => row.id === cardId) || { id: cardId };
-    props.onPickCard(card);
+    const found = results().find((row) => row.id === cardId) || { id: cardId };
+    props.onPickCard({ ...found, game: found.game || addGame() });
     setQuery('');
     setActive(0);
   };
@@ -1142,6 +1161,11 @@ export function ManualAddBar(props) {
     draft().signed ? 'Signed' : null,
     draft().altered ? 'Altered' : null,
   ].filter(Boolean).join(' · ');
+  const searchPlaceholder = () => (
+    addGame() === 'pokemon'
+      ? 'Same as header search — name, set, number…'
+      : `Search ${GAMES[addGame()]?.name || addGame()} cards — name, set, number…`
+  );
 
   return (
     <Show
@@ -1149,11 +1173,24 @@ export function ManualAddBar(props) {
       fallback={(
         <section class="scan-manual-add" aria-label="Add card by name">
           <span class="scan-manual-add-label">Add card</span>
+          <select
+            class="scan-manual-game"
+            aria-label="TCG for adding cards"
+            value={addGame()}
+            onChange={(e) => {
+              setAddGame(e.currentTarget.value);
+              setActive(0);
+            }}
+          >
+            <For each={SCAN_GAMES}>
+              {(entry) => <option value={entry.id}>{entry.name}</option>}
+            </For>
+          </select>
           <div class="scan-manual-add-field">
             <input
               ref={(el) => props.searchRef?.(el)}
               value={query()}
-              placeholder="Same as header search — name, set, number…"
+              placeholder={searchPlaceholder()}
               aria-label="Search to add a card"
               autocomplete="off"
               onInput={(e) => setQuery(e.currentTarget.value)}
@@ -1193,7 +1230,12 @@ export function ManualAddBar(props) {
             </ThumbZoom>
           </Show>
           <div class="scan-draft-copy">
-            <strong>{draft().name || `#${draft().cardId}`}</strong>
+            <span class="scan-draft-head">
+              <strong>{draft().name || `#${draft().cardId}`}</strong>
+              <Show when={draft().game && draft().game !== 'pokemon'}>
+                <span class="scan-game-badge">{GAMES[draft().game]?.name || draft().game}</span>
+              </Show>
+            </span>
             <em class="scan-draft-meta">
               <Show when={draft().set}>
                 <span class="scan-replace-set-icon" aria-hidden="true">
@@ -1256,31 +1298,51 @@ export function ManualAddBar(props) {
 
 function ReplacePrinting(props) {
   const [query, setQuery] = createSignal(untrack(() => props.seed || ''));
+  const [replaceGame, setReplaceGame] = createSignal(untrack(() => props.game || game().id));
   let input;
-  const { results, active, setActive } = createScanPrintingSuggest(query);
+  const { results, active, setActive } = createScanPrintingSuggest(query, { game: replaceGame });
+  const pickHit = (id) => {
+    const hit = results().find((row) => String(row.id) === String(id)) || null;
+    props.onPick(id, hit ? { ...hit, game: hit.game || replaceGame() } : { id, game: replaceGame() });
+  };
   onSettled(() => {
     input?.focus();
     input?.select();
   });
   return (
     <span class={props.inline ? 'scan-replace inline' : 'scan-replace'} role="dialog" aria-label="Replace printing">
-      <input
-        ref={(el) => { input = el; }}
-        value={query()}
-        placeholder="Same as header search — name, set, number…"
-        onInput={(e) => setQuery(e.currentTarget.value)}
-        onKeyDown={(e) => suggestKeyDown(e, {
-          results: results(),
-          active: active(),
-          setActive,
-          onPick: (id) => props.onPick(id, results().find((row) => String(row.id) === String(id)) || null),
-          onEscape: () => props.onClose(),
-        })}
-      />
+      <span class="scan-replace-row">
+        <select
+          class="scan-manual-game is-compact"
+          aria-label="TCG for replacement search"
+          value={replaceGame()}
+          onChange={(e) => {
+            setReplaceGame(e.currentTarget.value);
+            setActive(0);
+          }}
+        >
+          <For each={SCAN_GAMES}>
+            {(entry) => <option value={entry.id}>{entry.name}</option>}
+          </For>
+        </select>
+        <input
+          ref={(el) => { input = el; }}
+          value={query()}
+          placeholder={replaceGame() === 'pokemon' ? 'Same as header search — name, set, number…' : `Search ${GAMES[replaceGame()]?.name || replaceGame()} cards…`}
+          onInput={(e) => setQuery(e.currentTarget.value)}
+          onKeyDown={(e) => suggestKeyDown(e, {
+            results: results(),
+            active: active(),
+            setActive,
+            onPick: pickHit,
+            onEscape: () => props.onClose(),
+          })}
+        />
+      </span>
       <PrintingSuggestList
         results={results()}
         active={active()}
-        onPick={(id) => props.onPick(id, results().find((row) => String(row.id) === String(id)) || null)}
+        onPick={pickHit}
       />
     </span>
   );

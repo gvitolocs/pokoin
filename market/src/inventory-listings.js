@@ -244,11 +244,27 @@ function inventoryRowHaystack(row) {
  * `duplicatesOnly` with `duplicates` (the findCrossSourceDuplicates map, or a
  * Set of listing ids).
  */
+export function rowMarketplaceGame(row) {
+  return String(row?.marketplaceGame || row?.marketplace_game || row?.game || 'pokemon').trim().toLowerCase() || 'pokemon';
+}
+
+export function gamesOf(rows) {
+  const counts = new Map();
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const id = rowMarketplaceGame(row);
+    counts.set(id, (counts.get(id) || 0) + 1);
+  }
+  return [...counts.entries()]
+    .map(([id, count]) => ({ id, count }))
+    .sort((a, b) => (b.count - a.count) || (a.id === 'pokemon' ? -1 : b.id === 'pokemon' ? 1 : a.id.localeCompare(b.id)));
+}
+
 export function filterInventoryRows(rows, {
-  query = '', location = '', status = '', condition = '', conditions = null, language = '', origin = '', duplicatesOnly = false, duplicates = null,
+  query = '', location = '', status = '', condition = '', conditions = null, language = '', origin = '', game = '', duplicatesOnly = false, duplicates = null,
 } = {}) {
   const list = Array.isArray(rows) ? rows : [];
   const wantOrigin = String(origin || '').toLowerCase();
+  const wantGame = String(game || '').trim().toLowerCase();
   const needle = String(query || '').trim().toLowerCase();
   const needleFold = normalizeLocationToken(needle);
   const wantStatus = String(status || '').toLowerCase();
@@ -279,6 +295,7 @@ export function filterInventoryRows(rows, {
       if (rowLanguage !== wantLanguage) return false;
     }
     if (wantOrigin && listingOrigin(row) !== wantOrigin) return false;
+    if (wantGame && rowMarketplaceGame(row) !== wantGame) return false;
     if (duplicatesOnly && !duplicates?.has?.(String(row?.id ?? ''))) return false;
     return true;
   });
