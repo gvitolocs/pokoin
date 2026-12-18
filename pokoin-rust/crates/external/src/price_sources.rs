@@ -33,6 +33,65 @@
 //! are bulk, one per feed per page, run concurrently with the existing ones.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{OnceLock, RwLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const CM_FLOORS_CACHE_TTL: Duration = Duration::from_secs(30);
+const CM_PRODUCTS_CACHE_TTL: Duration = Duration::from_secs(600);
+const RUN_CACHE_TTL: Duration = Duration::from_secs(60);
+const CM_ENGINE_MISSING_RECHECK_SECS: u64 = 300;
+const MAX_CACHED_PRODUCTS: usize = 50_000;
+
+fn unix_secs_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn cm_engine_missing_at() -> &'static AtomicU64 {
+    static MISSING_AT: AtomicU64 = AtomicU64::new(0);
+    &MISSING_AT
+}
+
+type RunCacheMap = HashMap<String, (Instant, Option<String>)>;
+type CmProductsCacheMap = HashMap<(String, i64), (Instant, Vec<i64>)>;
+type CmFloorsCacheMap = HashMap<i64, (Instant, Vec<CmFloor>)>;
+
+fn cm_run_cache() -> &'static RwLock<RunCacheMap> {
+    static CACHE: OnceLock<RwLock<RunCacheMap>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+fn tcgnotify_run_cache() -> &'static RwLock<RunCacheMap> {
+    static CACHE: OnceLock<RwLock<RunCacheMap>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+fn cm_products_cache() -> &'static RwLock<CmProductsCacheMap> {
+    static CACHE: OnceLock<RwLock<CmProductsCacheMap>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+fn cm_floors_cache() -> &'static RwLock<CmFloorsCacheMap> {
+    static CACHE: OnceLock<RwLock<CmFloorsCacheMap>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+/// Immediately evict newly probed Cardmarket product IDs from the in-memory
+/// floor cache so the very next price-check reads the freshly upserted rows.
+pub fn invalidate_cm_floors(product_ids: &[i64]) {
+    if product_ids.is_empty() {
+        return;
+    }
+    let mut guard = cm_floors_cache()
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    for pid in product_ids {
+        guard.remove(pid);
+    }
+}
 
 use serde_json::{json, Map, Value};
 
@@ -373,39 +432,145 @@ pub enum CardmarketOutcome {
 
 /// The game's last fresh guide run day, or `None` (stale, missing or error).
 pub async fn fetch_cm_run(db: &DbPools, game: &str) -> Option<String> {
-    match db.query("pokemon", CM_RUN_SQL, &[json!(game)]).await {
-        Ok(rows) => match rows.first().and_then(|row| row.get("day")).and_then(Value::as_str) {
+    fetch_cm_run_inner(db, game, false).await
+}
+
+pub async fn fetch_cm_run_cached(db: &DbPools, game: &str) -> Option<String> {
+    fetch_cm_run_inner(db, game, true).await
+}
+
+async fn fetch_cm_run_inner(db: &DbPools, game: &str, use_cache: bool) -> Option<String> {
+    if use_cache {
+        if let Ok(guard) = cm_run_cache().read() {
+            if let Some((at, val)) = guard.get(game) {
+                if at.elapsed() < RUN_CACHE_TTL {
+                    return val.clone();
+                }
+            }
+        }
+    }
+    let out = match db.query("pokemon", CM_RUN_SQL, &[json!(game)]).await {
+        Ok(rows) => match rows
+            .first()
+            .and_then(|row| row.get("day"))
+            .and_then(Value::as_str)
+        {
             Some(day) if !day.is_empty() => Some(day.to_string()),
             _ => {
-                tracing::warn!(game, "cardmarket price guide run is stale or missing; source unavailable");
+                tracing::warn!(
+                    game,
+                    "cardmarket price guide run is stale or missing; source unavailable"
+                );
                 None
             }
         },
         Err(error) => {
             if error.is_table_missing() {
-                tracing::warn!("cardmarket_price_guide_runs is not migrated; cardmarket source unavailable");
+                tracing::warn!(
+                    "cardmarket_price_guide_runs is not migrated; cardmarket source unavailable"
+                );
             } else {
                 tracing::warn!(game, error = %error, "cardmarket run query failed; source unavailable");
             }
             None
         }
+    };
+    if use_cache {
+        if let Ok(mut guard) = cm_run_cache().write() {
+            guard.insert(game.to_string(), (Instant::now(), out.clone()));
+        }
     }
+    out
 }
 
 /// Blueprint → Cardmarket products of the page, in the game's own pool.
-pub async fn fetch_cm_products(db: &DbPools, game: &str, table: &str, ct_ids: &[i64]) -> Option<HashMap<i64, Vec<i64>>> {
+pub async fn fetch_cm_products(
+    db: &DbPools,
+    game: &str,
+    table: &str,
+    ct_ids: &[i64],
+) -> Option<HashMap<i64, Vec<i64>>> {
+    fetch_cm_products_inner(db, game, table, ct_ids, false).await
+}
+
+pub async fn fetch_cm_products_cached(
+    db: &DbPools,
+    game: &str,
+    table: &str,
+    ct_ids: &[i64],
+) -> Option<HashMap<i64, Vec<i64>>> {
+    fetch_cm_products_inner(db, game, table, ct_ids, true).await
+}
+
+async fn fetch_cm_products_inner(
+    db: &DbPools,
+    game: &str,
+    table: &str,
+    ct_ids: &[i64],
+    use_cache: bool,
+) -> Option<HashMap<i64, Vec<i64>>> {
     if ct_ids.is_empty() {
         return Some(HashMap::new());
     }
-    match db.query(game, &cm_products_sql(table), &[json!(ct_ids)]).await {
+    let mut map: HashMap<i64, Vec<i64>> = HashMap::with_capacity(ct_ids.len());
+    let mut missing: Vec<i64> = Vec::new();
+    if use_cache {
+        if let Ok(guard) = cm_products_cache().read() {
+            for &ct in ct_ids {
+                if let Some((at, pids)) = guard.get(&(game.to_string(), ct)) {
+                    if at.elapsed() < CM_PRODUCTS_CACHE_TTL {
+                        if !pids.is_empty() {
+                            map.insert(ct, pids.clone());
+                        }
+                        continue;
+                    }
+                }
+                missing.push(ct);
+            }
+        } else {
+            missing.extend_from_slice(ct_ids);
+        }
+    } else {
+        missing.extend_from_slice(ct_ids);
+    }
+    if missing.is_empty() {
+        return Some(map);
+    }
+    match db
+        .query(game, &cm_products_sql(table), &[json!(&missing)])
+        .await
+    {
         Ok(rows) => {
-            let mut map: HashMap<i64, Vec<i64>> = HashMap::new();
+            let mut fetched: HashMap<i64, Vec<i64>> = HashMap::new();
             for row in &rows {
                 if let (Some(blueprint), Some(product)) = (int(row.get("blueprint_id")), int(row.get("id_product"))) {
-                    let entry = map.entry(blueprint).or_default();
+                    let entry = fetched.entry(blueprint).or_default();
                     if !entry.contains(&product) {
                         entry.push(product);
                     }
+                }
+            }
+            let now = Instant::now();
+            if use_cache {
+                if let Ok(mut guard) = cm_products_cache().write() {
+                    if guard.len() > MAX_CACHED_PRODUCTS {
+                        guard.clear();
+                    }
+                    for &ct in &missing {
+                        let pids = fetched.get(&ct).cloned().unwrap_or_default();
+                        if !pids.is_empty() {
+                            map.insert(ct, pids.clone());
+                        }
+                        guard.insert((game.to_string(), ct), (now, pids));
+                    }
+                } else {
+                    for (bp, pids) in fetched {
+                        map.insert(bp, pids);
+                    }
+                }
+            } else {
+                for (bp, pids) in fetched {
+                    map.insert(bp, pids);
                 }
             }
             Some(map)
@@ -466,20 +631,71 @@ pub async fn overlay_tcgnotify_low(
     product_ids: &[i64],
     guide: &mut HashMap<i64, GuideRow>,
 ) {
+    overlay_tcgnotify_low_inner(db, game, product_ids, guide, false).await;
+}
+
+pub async fn overlay_tcgnotify_low_cached(
+    db: &DbPools,
+    game: &str,
+    product_ids: &[i64],
+    guide: &mut HashMap<i64, GuideRow>,
+) {
+    overlay_tcgnotify_low_inner(db, game, product_ids, guide, true).await;
+}
+
+async fn overlay_tcgnotify_low_inner(
+    db: &DbPools,
+    game: &str,
+    product_ids: &[i64],
+    guide: &mut HashMap<i64, GuideRow>,
+    use_cache: bool,
+) {
     if product_ids.is_empty() {
         return;
     }
-    let day = match db.query("pokemon", TCGNOTIFY_RUN_SQL, &[json!(game)]).await {
-        Ok(rows) => match rows.first().and_then(|row| row.get("day")).and_then(Value::as_str) {
-            Some(day) if !day.is_empty() => day.to_string(),
-            _ => return,
-        },
-        Err(error) => {
-            if !error.is_table_missing() {
-                tracing::warn!(game, error = %error, "tcgnotify run query failed; keeping the official guide");
+    let cached_run = if use_cache {
+        tcgnotify_run_cache().read().ok().and_then(|g| {
+            g.get(game)
+                .filter(|(at, _)| at.elapsed() < RUN_CACHE_TTL)
+                .map(|(_, v)| v.clone())
+        })
+    } else {
+        None
+    };
+    let day = match cached_run {
+        Some(Some(d)) => d,
+        Some(None) => return,
+        None => match db.query("pokemon", TCGNOTIFY_RUN_SQL, &[json!(game)]).await {
+            Ok(rows) => {
+                let found = rows
+                    .first()
+                    .and_then(|row| row.get("day"))
+                    .and_then(Value::as_str)
+                    .filter(|d| !d.is_empty())
+                    .map(str::to_string);
+                if use_cache {
+                    if let Ok(mut g) = tcgnotify_run_cache().write() {
+                        g.insert(game.to_string(), (Instant::now(), found.clone()));
+                    }
+                }
+                match found {
+                    Some(d) => d,
+                    None => return,
+                }
             }
-            return;
-        }
+            Err(error) => {
+                if error.is_table_missing() {
+                    if use_cache {
+                        if let Ok(mut g) = tcgnotify_run_cache().write() {
+                            g.insert(game.to_string(), (Instant::now(), None));
+                        }
+                    }
+                } else {
+                    tracing::warn!(game, error = %error, "tcgnotify run query failed; keeping the official guide");
+                }
+                return;
+            }
+        },
     };
     let rows = match db.query("pokemon", TCGNOTIFY_LOW_SQL, &[json!(game), json!(product_ids)]).await {
         Ok(rows) => rows,
@@ -642,7 +858,7 @@ pub fn cm_floor_sql() -> String {
          extract(epoch from m.observed_at)::bigint as observed_epoch \
        from public.cardmarket_offer_minimums m \
        where m.cm_product_id = any($1::bigint[]) \
-         and m.observed_at::date >= current_date - {CM_FLOOR_MAX_AGE_DAYS}"
+         and m.observed_at >= (current_date - {CM_FLOOR_MAX_AGE_DAYS})::timestamptz"
     )
 }
 
@@ -766,35 +982,132 @@ fn cm_floor_outcome(
 /// engine's published snapshot merged with the hand-loaded scan table. The two
 /// queries run apart so that a database with only one of them still gives the
 /// floors it has.
-pub async fn fetch_cm_floors(db: &DbPools, game: &str, product_ids: &[i64]) -> Option<HashMap<i64, Vec<CmFloor>>> {
+pub async fn fetch_cm_floors(
+    db: &DbPools,
+    game: &str,
+    product_ids: &[i64],
+) -> Option<HashMap<i64, Vec<CmFloor>>> {
+    fetch_cm_floors_inner(db, game, product_ids, false).await
+}
+
+pub async fn fetch_cm_floors_cached(
+    db: &DbPools,
+    game: &str,
+    product_ids: &[i64],
+) -> Option<HashMap<i64, Vec<CmFloor>>> {
+    fetch_cm_floors_inner(db, game, product_ids, true).await
+}
+
+async fn fetch_cm_floors_inner(
+    db: &DbPools,
+    game: &str,
+    product_ids: &[i64],
+    use_cache: bool,
+) -> Option<HashMap<i64, Vec<CmFloor>>> {
     if product_ids.is_empty() {
         return Some(HashMap::new());
     }
-    let (engine, engine_floors) = match db.query("pokemon", &cm_engine_floor_sql(), &[json!(product_ids)]).await {
-        Ok(rows) => (FloorQuery::Rows, quoted_floors(&rows)),
-        Err(error) => {
-            let outcome = floor_query_outcome(&error);
-            if outcome == FloorQuery::Missing {
-                tracing::warn!("cm_prices.current_minimums is not published; cardmarket offer floors use the hand-loaded table only");
-            } else {
-                tracing::warn!(game, error = %error, "cardmarket price engine floors query failed; offer floors unavailable");
+    let mut out: HashMap<i64, Vec<CmFloor>> = HashMap::with_capacity(product_ids.len());
+    let mut missing: Vec<i64> = Vec::new();
+    if use_cache {
+        if let Ok(guard) = cm_floors_cache().read() {
+            for &pid in product_ids {
+                if let Some((at, floors)) = guard.get(&pid) {
+                    if at.elapsed() < CM_FLOORS_CACHE_TTL {
+                        if !floors.is_empty() {
+                            out.insert(pid, floors.clone());
+                        }
+                        continue;
+                    }
+                }
+                missing.push(pid);
             }
-            (outcome, Vec::new())
+        } else {
+            missing.extend_from_slice(product_ids);
+        }
+    } else {
+        missing.extend_from_slice(product_ids);
+    }
+    if missing.is_empty() {
+        return Some(out);
+    }
+
+    let now_secs = unix_secs_now();
+    let engine_missing_recently = use_cache && {
+        let ts = cm_engine_missing_at().load(Ordering::Relaxed);
+        ts > 0 && now_secs.saturating_sub(ts) < CM_ENGINE_MISSING_RECHECK_SECS
+    };
+    let engine_fut = async {
+        if engine_missing_recently {
+            return (FloorQuery::Missing, Vec::new());
+        }
+        match db
+            .query("pokemon", &cm_engine_floor_sql(), &[json!(&missing)])
+            .await
+        {
+            Ok(rows) => {
+                cm_engine_missing_at().store(0, Ordering::Relaxed);
+                (FloorQuery::Rows, quoted_floors(&rows))
+            }
+            Err(error) => {
+                let outcome = floor_query_outcome(&error);
+                if outcome == FloorQuery::Missing {
+                    cm_engine_missing_at().store(now_secs, Ordering::Relaxed);
+                    tracing::warn!("cm_prices.current_minimums is not published; cardmarket offer floors use the hand-loaded table only");
+                } else {
+                    tracing::warn!(game, error = %error, "cardmarket price engine floors query failed; offer floors unavailable");
+                }
+                (outcome, Vec::new())
+            }
         }
     };
-    let (legacy, legacy_floors) = match db.query("pokemon", &cm_floor_sql(), &[json!(product_ids)]).await {
-        Ok(rows) => (FloorQuery::Rows, quoted_floors(&rows)),
-        Err(error) => {
-            let outcome = floor_query_outcome(&error);
-            if outcome == FloorQuery::Missing {
-                tracing::warn!("cardmarket_offer_minimums is not migrated; cardmarket offer floors unavailable");
-            } else {
-                tracing::warn!(game, error = %error, "cardmarket offer minimums query failed; offer floors unavailable");
+    let legacy_fut = async {
+        match db
+            .query("pokemon", &cm_floor_sql(), &[json!(&missing)])
+            .await
+        {
+            Ok(rows) => (FloorQuery::Rows, quoted_floors(&rows)),
+            Err(error) => {
+                let outcome = floor_query_outcome(&error);
+                if outcome == FloorQuery::Missing {
+                    tracing::warn!("cardmarket_offer_minimums is not migrated; cardmarket offer floors unavailable");
+                } else {
+                    tracing::warn!(game, error = %error, "cardmarket offer minimums query failed; offer floors unavailable");
+                }
+                (outcome, Vec::new())
             }
-            (outcome, Vec::new())
         }
     };
-    cm_floor_outcome(engine, legacy, merge_quoted_floors(&engine_floors, &legacy_floors))
+    let ((engine, engine_floors), (legacy, legacy_floors)) = tokio::join!(engine_fut, legacy_fut);
+    let merged = cm_floor_outcome(
+        engine,
+        legacy,
+        merge_quoted_floors(&engine_floors, &legacy_floors),
+    )?;
+    let now = Instant::now();
+    if use_cache {
+        if let Ok(mut guard) = cm_floors_cache().write() {
+            if guard.len() > MAX_CACHED_PRODUCTS {
+                guard.clear();
+            }
+            for &pid in &missing {
+                let floors = merged.get(&pid).cloned().unwrap_or_default();
+                if !floors.is_empty() {
+                    out.insert(pid, floors.clone());
+                }
+                guard.insert(pid, (now, floors));
+            }
+        } else {
+            for (pid, floors) in merged {
+                out.insert(pid, floors);
+            }
+        }
+    } else {
+        for (pid, floors) in merged {
+            out.insert(pid, floors);
+        }
+    }
+    Some(out)
 }
 
 /// Whether a captured facet answers the question the item asks. An item that

@@ -5619,6 +5619,26 @@ html.is-pointer-dragging body {
   width: 100%;
 }
 
+.pricer-tile-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.pricer-tile-preview {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(246, 201, 69, 0.14);
+  border: 1px solid rgba(246, 201, 69, 0.42);
+  color: var(--yellow);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .pricer-tile-icon {
   display: inline-flex;
   align-items: center;

@@ -7,8 +7,8 @@ import {
   fetchCheapestPricePknMap,
   fetchExactNameCards,
   fetchCardmarketLivePrices,
-  fetchPriceCheck,
   fetchPricingStrategies,
+  fetchScanPriceComps,
   fetchSellerBoxSlots,
   savePricingGroup,
   savePricingStrategies,
@@ -64,7 +64,7 @@ import { connectScanStream } from '@market/scan-stream.js';
 import { trackJourney } from '@market/ux-journey.js';
 import { gameIdFromHost } from '@market/game.js';
 import { currencyContext, normalizeStrategy,
-  strategyComp, strategyZeroOnly } from '@market/pricer.js';
+  strategyComp } from '@market/pricer.js';
 import { readGridZoom, writeGridZoom } from '@market/grid-zoom.js';
 import { clearScanPokoContext, setScanPokoContext } from '@market/scan-poko-context.js';
 import {
@@ -266,6 +266,9 @@ function ScanDeskDesk(props) {
   // new scan never re-queries what a slow request already covers.
   const slicesCache = new Map();
   const marketCompCache = new Map();
+  const marketCompInFlight = new Map();
+  const cmPrefetched = new Set();
+  const [compVersion, setCompVersion] = createSignal(0);
   const cheapestCache = new Map();
   const cheapestInFlight = new Map();
   // rowId → the shape whose price field the seller typed in (see rowNeedsPrice).
@@ -1554,25 +1557,92 @@ function ScanDeskDesk(props) {
     return rowPricingChip({}, defaults(), pricingData(), pricingCtx()).label;
   };
 
+  function cachedCompForRow(row, defaultGame) {
+    if (!row?.cardId) return null;
+    const g = priceGame(row, defaultGame || untrack(defaults).game || gameIdFromHost());
+    return marketCompCache.get(`${g}:${priceCheckKey(row)}`) || null;
+  }
+
+  function previewPriceForRowStrategy(row, strategy) {
+    if (!row?.cardId || !strategy) return null;
+    // Subscribe to compVersion so previews populate live as prefetches land.
+    compVersion();
+    const comp = cachedCompForRow(row, defaults().game || gameIdFromHost());
+    if (!comp) return null;
+    const res = evaluateStrategyPrice(row, comp, strategy);
+    if (!res.ok || res.pricePkn == null) return null;
+    return formatSellerPrice(res.pricePkn, sellerCurrency());
+  }
+
+  /**
+   * Instant (<1ms) strategy evaluation when the row's unified comp is already
+   * cached in browser RAM: returns the combined price patch + bookkeeping so
+   * `choosePricing` paints the new price in the same frame and persists
+   * `{ pricing, pricePkn, priceSuggested }` in one single request instead of
+   * waiting on a 3-hop network waterfall.
+   */
+  function computeInstantStrategyPatch(row, nextPricing, liveDefaults, liveData) {
+    if (!untrack(canUseCustomPricing) || !isStrategyPricedRow(row)) return null;
+    const synthetic = { ...row, pricing: nextPricing };
+    const strategy = resolveRowStrategy(synthetic, liveDefaults, liveData);
+    if (!strategy) return null;
+    const comp = cachedCompForRow(row, liveDefaults.game || gameIdFromHost());
+    if (!comp) return null;
+    const norm = normalizeStrategy(strategy);
+    if (norm.source === 'cardmarketoffers' && strategyComp(comp, strategy) == null) {
+      // Missing Cardmarket offer facet: let priceStrategyRows trigger live CM fetch.
+      return null;
+    }
+    const res = evaluateStrategyPrice(synthetic, comp, strategy);
+    const nextPkn = res.ok ? res.pricePkn : null;
+    return {
+      pricePatch: { pricePkn: nextPkn, priceSuggested: res.ok },
+      written: {
+        signature: facetSignature(row),
+        key: rowStrategyKey(synthetic, liveDefaults, liveData),
+        pkn: nextPkn,
+      },
+      reason: res.ok ? '' : res.reason,
+    };
+  }
+
   function choosePricing(choice) {
     const ids = pricingFor() || [];
     setPricingFor(null);
     setPicked(new Set());
     if (!ids.length) return;
-    const patch = { pricing: rowPricingPatch(choice) };
+    const nextPricing = rowPricingPatch(choice);
+    const live = untrack(displayRows);
+    const committed = untrack(rows);
+    const liveDefaults = untrack(defaults);
+    const liveData = untrack(pricingData);
     if (ids.length === 1) {
+      const row = live[ids[0]] || committed[ids[0]];
+      const instant = row ? computeInstantStrategyPatch(row, nextPricing, liveDefaults, liveData) : null;
+      const patch = instant ? { pricing: nextPricing, ...instant.pricePatch } : { pricing: nextPricing };
+      if (instant) {
+        strategyWritten.set(row.id, instant.written);
+        writeStrategyNote(row.id, instant.reason);
+      }
       patchRows(ids, patch, { label: 'Pricing' });
       return;
     }
-    const live = untrack(displayRows);
-    const committed = untrack(rows);
     const edits = [];
     const undo = [];
     for (const id of ids) {
       const row = live[id] || committed[id];
       if (!row || row.status !== 'active') continue;
-      edits.push({ itemId: row.id, patch });
-      undo.push({ itemId: row.id, patch: { pricing: row.pricing ?? null } });
+      const instant = computeInstantStrategyPatch(row, nextPricing, liveDefaults, liveData);
+      const rowPatch = instant ? { pricing: nextPricing, ...instant.pricePatch } : { pricing: nextPricing };
+      const undoPatch = instant
+        ? { pricing: row.pricing ?? null, pricePkn: row.pricePkn ?? null, priceSuggested: row.priceSuggested ?? false }
+        : { pricing: row.pricing ?? null };
+      if (instant) {
+        strategyWritten.set(row.id, instant.written);
+        writeStrategyNote(row.id, instant.reason);
+      }
+      edits.push({ itemId: row.id, patch: rowPatch });
+      undo.push({ itemId: row.id, patch: undoPatch });
     }
     if (edits.length) void applyBulkEdits({ edits, undo });
   }
@@ -2015,17 +2085,31 @@ function ScanDeskDesk(props) {
    * rows of one TCG, cached per (game, facet-key) for the mount so repeated
    * scans of the same printing shape reuse one API round trip.
    */
-  async function loadMarketPrices(groupRows, rowGame) {
+  /**
+   * Unified ScanDesk comp loader (`GET /api/scan-price-comps`): one cached
+   * payload per `(game, card-facet)` feeds `Suggested`, every live pricing
+   * strategy (CardTrader Pro/Zero/All, Cardmarket Offers/Guide, Pokoin, TCG),
+   * modal price previews, and background scan prefetching. Concurrent callers
+   * for the same facet share one in-flight promise.
+   */
+  async function loadMarketPrices(groupRows, rowGame, { force = false } = {}) {
     const g = priceGame({ game: rowGame }, untrack(defaults).game || gameIdFromHost());
     const prices = {};
+    const pendingPromises = [];
     const missing = [];
     const seen = new Set();
+    const wantKeys = [];
     for (const row of groupRows) {
       const itemKey = priceCheckKey(row);
       const cacheKey = `${g}:${itemKey}`;
-      if (marketCompCache.has(cacheKey)) {
+      wantKeys.push({ itemKey, cacheKey });
+      if (!force && marketCompCache.has(cacheKey)) {
         const cached = marketCompCache.get(cacheKey);
         if (cached) prices[itemKey] = cached;
+        continue;
+      }
+      if (!force && marketCompInFlight.has(cacheKey)) {
+        pendingPromises.push(marketCompInFlight.get(cacheKey));
         continue;
       }
       if (seen.has(itemKey)) continue;
@@ -2033,29 +2117,134 @@ function ScanDeskDesk(props) {
       missing.push({ itemKey, cacheKey, item: priceCheckItem(row) });
     }
     if (missing.length) {
-      try {
-        const bearer = await token();
-        for (let at = 0; at < missing.length; at += PRICE_CHECK_LIMIT) {
-          const chunk = missing.slice(at, at + PRICE_CHECK_LIMIT);
-          const answer = await fetchPriceCheck(chunk.map((entry) => entry.item), bearer, {
-            game: g,
-            allSellers: true,
-          });
-          if (!answer?.prices || typeof answer.prices !== 'object') {
-            return { ok: false, prices: null };
+      let ok = true;
+      const batchPromise = (async () => {
+        try {
+          const bearer = await token();
+          for (let at = 0; at < missing.length; at += PRICE_CHECK_LIMIT) {
+            const chunk = missing.slice(at, at + PRICE_CHECK_LIMIT);
+            const answer = await fetchScanPriceComps(chunk.map((entry) => entry.item), bearer, { game: g });
+            if (!answer?.prices || typeof answer.prices !== 'object') {
+              ok = false;
+              return;
+            }
+            for (const entry of chunk) {
+              const comp = answer.prices[entry.itemKey] || answer.prices[String(entry.item.cardId)] || null;
+              marketCompCache.set(entry.cacheKey, comp);
+              if (comp) prices[entry.itemKey] = comp;
+            }
           }
-          for (const entry of chunk) {
-            const comp = answer.prices[entry.itemKey] || answer.prices[String(entry.item.cardId)] || null;
-            marketCompCache.set(entry.cacheKey, comp);
-            if (comp) prices[entry.itemKey] = comp;
+          setCompVersion((n) => n + 1);
+        } catch (_) {
+          ok = false;
+        } finally {
+          for (const entry of missing) {
+            if (marketCompInFlight.get(entry.cacheKey) === batchPromise) {
+              marketCompInFlight.delete(entry.cacheKey);
+            }
           }
         }
-      } catch (_) {
-        return { ok: false, prices: null };
+      })();
+      for (const entry of missing) marketCompInFlight.set(entry.cacheKey, batchPromise);
+      pendingPromises.push(batchPromise);
+      await Promise.all(pendingPromises);
+      if (!ok) return { ok: false, prices: null };
+    } else if (pendingPromises.length) {
+      await Promise.all(pendingPromises);
+    }
+    for (const { itemKey, cacheKey } of wantKeys) {
+      if (!prices[itemKey] && marketCompCache.has(cacheKey)) {
+        const cached = marketCompCache.get(cacheKey);
+        if (cached) prices[itemKey] = cached;
       }
     }
     return { ok: true, prices };
   }
+
+  /**
+   * Background prefetch for every active card in the batch (on initial load
+   * and as each card is scanned): warms `marketCompCache` immediately so
+   * opening the Price modal and switching strategies takes ~1ms, and for
+   * Silver sellers with a Cardmarket offers strategy also pre-warms cold
+   * Cardmarket cards via the live backend probe before they ever switch.
+   */
+  const prefetchIntent = createMemo(() => {
+    const defGame = defaults().game || gameIdFromHost() || 'pokemon';
+    return storageList()
+      .filter((row) => row.status === 'active' && row.cardId)
+      .map((row) => `${priceGame(row, defGame)}:${priceCheckKey(row)}`)
+      .join(';');
+  });
+
+  watch(
+    () => [prefetchIntent(), canUseCustomPricing(), pricingData(), closed(), submitIntent(), batch()?.id],
+    ([, silverOn, data, isClosed, intent]) => {
+      if (props.preview || isClosed || intent === 'collection') return undefined;
+      const rowsNow = untrack(storageList).filter((row) => row.status === 'active' && row.cardId);
+      if (!rowsNow.length) return undefined;
+      const defGame = String(untrack(defaults).game || gameIdFromHost() || 'pokemon');
+      const byGame = new Map();
+      for (const row of rowsNow) {
+        const g = priceGame(row, defGame);
+        const itemKey = priceCheckKey(row);
+        const cacheKey = `${g}:${itemKey}`;
+        if (marketCompCache.has(cacheKey) || marketCompInFlight.has(cacheKey)) continue;
+        if (!byGame.has(g)) byGame.set(g, []);
+        byGame.get(g).push(row);
+      }
+      const hasCmOffersStrategy = Boolean(
+        silverOn && Array.isArray(data?.strategies)
+        && data.strategies.some((s) => normalizeStrategy(s).source === 'cardmarketoffers'),
+      );
+      if (!byGame.size && !hasCmOffersStrategy) return undefined;
+      void (async () => {
+        for (const [g, gRows] of byGame.entries()) {
+          await loadMarketPrices(gRows, g);
+        }
+        if (!hasCmOffersStrategy || untrack(closed)) return;
+        const coldByGame = new Map();
+        for (const row of untrack(storageList)) {
+          if (row.status !== 'active' || !row.cardId) continue;
+          const g = priceGame(row, defGame);
+          const itemKey = priceCheckKey(row);
+          const cacheKey = `${g}:${itemKey}`;
+          if (cmPrefetched.has(cacheKey)) continue;
+          const comp = marketCompCache.get(cacheKey);
+          if (!comp) continue;
+          const cmOffers = comp?.sources?.cardmarketoffers;
+          const hasAnyOffer = cmOffers && (
+            (cmOffers.pro && Object.keys(cmOffers.pro).length > 0)
+            || (cmOffers.private && Object.keys(cmOffers.private).length > 0)
+          );
+          if (hasAnyOffer) {
+            cmPrefetched.add(cacheKey);
+            continue;
+          }
+          cmPrefetched.add(cacheKey);
+          if (!coldByGame.has(g)) coldByGame.set(g, []);
+          coldByGame.get(g).push(row);
+        }
+        for (const [g, coldRows] of coldByGame.entries()) {
+          for (let i = 0; i < coldRows.length; i += 5) {
+            if (untrack(closed)) return;
+            const chunk = coldRows.slice(i, i + 5);
+            try {
+              const liveRes = await fetchCardmarketLivePrices(
+                chunk.map((r) => ({ ...priceCheckItem(r), game: g })),
+                await token(),
+                { game: g },
+              );
+              await loadMarketPrices(chunk, g, { force: true });
+              if (liveRes?.challenge) return;
+            } catch (_) {
+              break;
+            }
+          }
+        }
+      })();
+      return undefined;
+    },
+  );
 
   /**
    * Sold comps for one printing, once for the mount: the promise itself is
@@ -2292,58 +2481,73 @@ function ScanDeskDesk(props) {
       }
     }
     if (!todo.length) return;
-    // A Zero-only rule reads a comp an ordinary price check does not return, and
-    // rows from different games query different catalogs, so group by (zeroOnly, game).
-    const groups = new Map();
     const defaultGame = String(picked.game || gameIdFromHost() || 'pokemon');
-    for (const one of todo) {
-      const zeroOnly = strategyZeroOnly(one.strategy);
-      const rowGame = priceGame(one.row, defaultGame);
-      const groupKey = `${zeroOnly ? '1' : '0'}:${rowGame}`;
-      const existing = groups.get(groupKey);
-      if (existing) existing.items.push(one);
-      else groups.set(groupKey, { zeroOnly, game: rowGame, items: [one] });
-    }
-    const startedAt = Date.now();
-    let checkedCount = 0;
-    const totalCount = todo.length;
-    setPricingProgress({
-      phase: 'dump',
-      label: 'Checking weekly & daily dumps…',
-      detail: 'Reading cached Cardmarket & CardTrader prices before fetching live.',
-      done: 0,
-      total: totalCount,
-      startedAt,
-    });
-    let anyFailed = false;
-    const missingCmLive = [];
     const handedToSave = new Set();
     const handOffWrites = (writes) => {
       if (!writes.length) return;
       for (const w of writes) handedToSave.add(`${w.itemId}\0${w.ask}`);
       void saveStrategyPriceWrites(writes);
     };
+    let anyFailed = false;
+    const missingCmLive = [];
+    const uncachedGroups = new Map();
+    const instantWrites = [];
+
+    // Fast path (~0.1ms): evaluate any row whose unified comp is already in RAM
+    // without touching the network or flashing the loading bar.
+    for (const one of todo) {
+      const rowGame = priceGame(one.row, defaultGame);
+      const itemReq = priceCheckItem(one.row);
+      const itemKey = priceCheckKey(itemReq);
+      const cacheKey = `${rowGame}:${itemKey}`;
+      if (marketCompCache.has(cacheKey)) {
+        const comp = marketCompCache.get(cacheKey);
+        const norm = normalizeStrategy(one.strategy);
+        const missingCmOffers = norm.source === 'cardmarketoffers'
+          && strategyComp(comp, one.strategy) == null;
+        if (missingCmOffers && !props.preview) {
+          missingCmLive.push({ one, rowGame, itemReq });
+          continue;
+        }
+        const write = evaluateStrategyChunkRow(one, comp ? { [itemKey]: comp } : {});
+        if (write) instantWrites.push(write);
+        continue;
+      }
+      const existing = uncachedGroups.get(rowGame);
+      if (existing) existing.push(one);
+      else uncachedGroups.set(rowGame, [one]);
+    }
+    if (instantWrites.length) {
+      strategyRetryAttempt = 0;
+      handOffWrites(instantWrites);
+    }
+
+    const startedAt = Date.now();
+    let checkedCount = 0;
+    const uncachedTotal = [...uncachedGroups.values()].reduce((sum, list) => sum + list.length, 0);
+    if (uncachedTotal > 0) {
+      setPricingProgress({
+        phase: 'dump',
+        label: 'Checking weekly & daily dumps…',
+        detail: 'Reading cached Cardmarket & CardTrader prices before fetching live.',
+        done: 0,
+        total: uncachedTotal,
+        startedAt,
+      });
+    }
     try {
-      for (const { zeroOnly, game: rowGame, items } of groups.values()) {
+      for (const [rowGame, items] of uncachedGroups.entries()) {
         for (let at = 0; at < items.length; at += PRICE_CHECK_LIMIT) {
           const chunk = items.slice(at, at + PRICE_CHECK_LIMIT);
-          let prices = null;
-          try {
-            const answer = await fetchPriceCheck(chunk.map((one) => priceCheckItem(one.row)), await token(), {
-              game: rowGame,
-              zeroOnly,
-            });
-            prices = answer?.prices || null;
-          } catch (_) {
-            prices = null;
-          }
+          const loaded = await loadMarketPrices(chunk.map((one) => one.row), rowGame);
+          const prices = loaded.ok ? loaded.prices : null;
           checkedCount += chunk.length;
           setPricingProgress({
             phase: 'dump',
             label: 'Checking weekly & daily dumps…',
             detail: 'Reading cached Cardmarket & CardTrader prices before fetching live.',
             done: checkedCount,
-            total: totalCount,
+            total: uncachedTotal,
             startedAt,
           });
           if (!prices) {
@@ -2360,7 +2564,7 @@ function ScanDeskDesk(props) {
             const missingCmOffers = norm.source === 'cardmarketoffers'
               && strategyComp(comp, one.strategy) == null;
             if (missingCmOffers && !props.preview) {
-              missingCmLive.push({ one, rowGame, zeroOnly, itemReq });
+              missingCmLive.push({ one, rowGame, itemReq });
               continue;
             }
             const write = evaluateStrategyChunkRow(one, prices);
@@ -2401,16 +2605,8 @@ function ScanDeskDesk(props) {
             } catch (_) {
               // Fall through to re-check whatever is available.
             }
-            let refreshed = null;
-            try {
-              const ans = await fetchPriceCheck(entries.map((e) => e.itemReq), await token(), {
-                game: g,
-                zeroOnly: entries[0].zeroOnly,
-              });
-              refreshed = ans?.prices || {};
-            } catch (_) {
-              refreshed = {};
-            }
+            const refreshedRes = await loadMarketPrices(entries.map((e) => e.one.row), g, { force: true });
+            const refreshed = refreshedRes.ok && refreshedRes.prices ? refreshedRes.prices : {};
             const writes = [];
             for (const entry of entries) {
               const write = evaluateStrategyChunkRow(entry.one, refreshed);
@@ -2706,6 +2902,8 @@ function ScanDeskDesk(props) {
     priceRetryAt = new Map();
     lastSuggested = new Map();
     marketCompCache.clear();
+    marketCompInFlight.clear();
+    cmPrefetched.clear();
     strategyWritten = new Map();
     strategyInFlight = new Map();
     clearTimeout(strategyRetryTimer);
@@ -3120,6 +3318,9 @@ function ScanDeskDesk(props) {
             ctx={pricingCtx()}
             current={pricingCurrent()}
             batchLabel={batchPricingLabel()}
+            previewPriceFor={ids().length === 1
+              ? (strategy) => previewPriceForRowStrategy(displayRows()[ids()[0]], strategy)
+              : null}
             onChoose={choosePricing}
             onCreateStrategy={createPricingStrategy}
             onCreateGroup={createPricingGroup}

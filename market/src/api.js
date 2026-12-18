@@ -3628,6 +3628,35 @@ export async function fetchPriceCheck(items, token, { game: gameId, zeroOnly, al
 }
 
 /**
+ * Fast unified ScanDesk price comps (`GET /api/scan-price-comps`): returns all
+ * strategy baselines (CardTrader Pro, Zero, All Sellers, Cardmarket Offers,
+ * Cardmarket Guide, TCGplayer, Pokoin) in one payload so strategy switches
+ * evaluate locally in <1ms. Falls back cleanly to `/api/marketplace-price-check`
+ * if an older server does not expose the dedicated route yet.
+ */
+export async function fetchScanPriceComps(items, token, { game: gameId } = {}) {
+  const params = new URLSearchParams({
+    items: (items || []).slice(0, 100).map((item) => (
+      item.condition || item.language || item.reverse || item.firstEdition
+        || item.foil || item.graded || item.signed || item.altered
+        ? priceCheckKey(item)
+        : String(item.cardId || item)
+    )).join(','),
+  });
+  try {
+    return await getJson(`/api/scan-price-comps?${params}`, {
+      ...(gameId ? { game: gameId } : {}),
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+  } catch (err) {
+    if (err?.status === 404) {
+      return fetchPriceCheck(items, token, { game: gameId, allSellers: true, zeroOnly: true });
+    }
+    throw err;
+  }
+}
+
+/**
  * One price check per `priceCheckGroups` group, in parallel:
  * `{ [game]: prices }`, a failed game `null` so only its rows lack a comp.
  */

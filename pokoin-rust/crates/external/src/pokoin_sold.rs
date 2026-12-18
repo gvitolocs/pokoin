@@ -13,7 +13,7 @@
 //! limit [`MAX_SALES`]); concurrent callers share one refresh, and a failed
 //! refresh keeps serving the previous load.
 
-use std::sync::{OnceLock, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -92,6 +92,7 @@ pub fn window_start_iso() -> String {
 struct Cache {
     sales: Vec<PokoinSale>,
     loaded_at: Option<Instant>,
+    refreshing: bool,
 }
 
 fn cache() -> &'static RwLock<Cache> {
@@ -188,6 +189,43 @@ pub async fn recent(store: &dyn FirestoreStore) -> SoldFeed {
         Ok(docs.into_iter().map(|doc| doc.data).collect::<Vec<_>>())
     })
     .await
+}
+
+/// Non-blocking stale-while-revalidate variant of [`recent`]: once warm in RAM,
+/// serves the cached snapshot in ~1µs and refreshes Firestore in the background
+/// whenever [`REFRESH_AFTER`] elapses.
+pub async fn recent_arc(store: Arc<dyn FirestoreStore>) -> SoldFeed {
+    {
+        let mut guard = cache()
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if fresh(&guard) {
+            return SoldFeed::Available(guard.sales.clone());
+        }
+        if guard.loaded_at.is_some() {
+            let stale = guard.sales.clone();
+            if !guard.refreshing {
+                guard.refreshing = true;
+                let store_bg = store.clone();
+                tokio::spawn(async move {
+                    let since = window_start_iso();
+                    let _ = recent_from(async move {
+                        let docs = store_bg
+                            .query_where_gte(SALES_COLLECTION, "soldAt", &since, MAX_SALES)
+                            .await?;
+                        Ok(docs.into_iter().map(|doc| doc.data).collect::<Vec<_>>())
+                    })
+                    .await;
+                    let mut g = cache()
+                        .write()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    g.refreshing = false;
+                });
+            }
+            return SoldFeed::Available(stale);
+        }
+    }
+    recent(store.as_ref()).await
 }
 
 #[cfg(test)]
