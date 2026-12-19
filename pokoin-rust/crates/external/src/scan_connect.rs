@@ -1090,6 +1090,54 @@ pub fn box_slots(rows: &[Value]) -> Map<String, Value> {
 }
 
 /// `parseItemPatch` — whitelisted row columns a desk edit may set.
+
+/// Sanitize up to 2 listing photo URLs belonging to Pokoin's user-photos storage.
+pub fn clean_scan_photo_urls(raw: &Value) -> Vec<String> {
+    let Some(items) = raw.as_array() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in items {
+        let Some(text) = item.as_str() else {
+            continue;
+        };
+        let trimmed = text.trim();
+        if trimmed.is_empty() || trimmed.len() > 400 {
+            continue;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        let valid_listing_path = lower.contains("/user-photos/listing/")
+            && (lower.ends_with(".jpg")
+                || lower.ends_with(".jpeg")
+                || lower.ends_with(".webp")
+                || lower.ends_with(".png"))
+            && (lower.starts_with("https://") || lower.starts_with("/api/user-photos/listing/"));
+        if !valid_listing_path {
+            continue;
+        }
+        if !out.iter().any(|existing: &String| existing == trimmed) {
+            out.push(trimmed.to_string());
+        }
+        if out.len() >= 2 {
+            break;
+        }
+    }
+    out
+}
+
+/// Extract up to 2 listing photo URLs stored on a scan item row.
+pub fn row_photo_urls(row: &Value) -> Vec<String> {
+    if let Some(arr) = row
+        .get("defaults_snapshot")
+        .and_then(|s| s.get("photoUrls"))
+        .or_else(|| row.get("photoUrls"))
+        .or_else(|| row.get("photo_urls"))
+    {
+        return clean_scan_photo_urls(arr);
+    }
+    Vec::new()
+}
+
 pub fn parse_item_patch(patch: &Value) -> ApiResult<Vec<(String, Value)>> {
     let src = patch.as_object().cloned().unwrap_or_default();
     let has = |key: &str| src.contains_key(key);
@@ -1280,6 +1328,19 @@ pub fn parse_item_patch(patch: &Value) -> ApiResult<Vec<(String, Value)>> {
                 500
             )),
         ));
+    }
+    if has("photoUrls") {
+        let urls = clean_scan_photo_urls(src.get("photoUrls").unwrap_or(&Value::Null));
+        if let Some((_, Value::Object(snap))) = out
+            .iter_mut()
+            .find(|(column, _)| column == "defaults_snapshot_patch")
+        {
+            snap.insert("photoUrls".into(), json!(urls));
+        } else {
+            let mut snap = serde_json::Map::new();
+            snap.insert("photoUrls".into(), json!(urls));
+            out.push(("defaults_snapshot_patch".into(), Value::Object(snap)));
+        }
     }
     if has("pricing") {
         let raw = src.get("pricing").unwrap_or(&Value::Null);
@@ -1512,6 +1573,7 @@ pub fn item_view(row: &Value) -> Value {
     // The row's own pricing choice (`row_pricing`); null = the batch's.
     view["pricing"] = clean_row_pricing(row.get("pricing").unwrap_or(&Value::Null));
     view["game"] = json!(explicit_game);
+    view["photoUrls"] = json!(row_photo_urls(row));
     view
 }
 
@@ -1747,5 +1809,52 @@ mod merge_repeats_tests {
             "en.pokemon.sv1.4",
             &snapshot
         ));
+    }
+}
+
+#[cfg(test)]
+mod scan_photo_comment_tests {
+    use super::*;
+
+    #[test]
+    fn clean_scan_photo_urls_keeps_at_most_two_valid_listing_photos() {
+        let raw = json!([
+            "https://api.pokoin.com/api/user-photos/listing/uid123/front.jpg",
+            "/api/user-photos/listing/uid123/back.jpg",
+            "https://api.pokoin.com/api/user-photos/listing/uid123/third.jpg",
+            "https://evil.example/foo.jpg",
+            "javascript:alert(1)"
+        ]);
+        let clean = clean_scan_photo_urls(&raw);
+        assert_eq!(
+            clean,
+            vec![
+                "https://api.pokoin.com/api/user-photos/listing/uid123/front.jpg",
+                "/api/user-photos/listing/uid123/back.jpg",
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_item_patch_stores_photo_urls_in_defaults_snapshot_patch() {
+        let patch = json!({
+            "sellerComment": "Clean holo, tiny whitening on back",
+            "photoUrls": [
+                "https://api.pokoin.com/api/user-photos/listing/uid123/front.jpg"
+            ]
+        });
+        let changes = parse_item_patch(&patch).expect("valid patch");
+        assert!(changes
+            .iter()
+            .any(|(k, v)| k == "seller_comment" && v == "Clean holo, tiny whitening on back"));
+        let snap = changes
+            .iter()
+            .find(|(k, _)| k == "defaults_snapshot_patch")
+            .map(|(_, v)| v.clone())
+            .expect("defaults_snapshot_patch present");
+        assert_eq!(
+            snap["photoUrls"],
+            json!(["https://api.pokoin.com/api/user-photos/listing/uid123/front.jpg"])
+        );
     }
 }

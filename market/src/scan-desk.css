@@ -1005,12 +1005,12 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 }
 
 .scan-queue.intent-collection .scan-row {
-  grid-template-columns: 2.4rem minmax(11.5rem, 1fr) 2.8rem 3.2rem 7.3rem 6rem 8.2rem 2.6rem 7rem 2.2rem;
+  grid-template-columns: 2.4rem minmax(11.5rem, 1fr) 2.8rem 3.2rem 7.3rem 6rem 8.2rem 2.6rem 7rem 5.8rem;
 }
 
 .scan-row {
   display: grid;
-  grid-template-columns: 2.4rem minmax(11.5rem, 1fr) 2.8rem 3.2rem 7.3rem 6rem 8.2rem 2.6rem 5.4rem 7rem 2.2rem;
+  grid-template-columns: 2.4rem minmax(11.5rem, 1fr) 2.8rem 3.2rem 7.3rem 6rem 8.2rem 2.6rem 5.4rem 7rem 5.8rem;
   align-items: center;
   gap: 0.45rem;
   min-height: var(--scan-row-h);
@@ -1667,12 +1667,12 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 
 /* The desk is a desktop tool; phones get the connect flow on scan.pokoin.com. */
 @media (max-width: 1100px) {
-  .scan-row { grid-template-columns: 2rem minmax(9rem, 1fr) 2.6rem 3rem 5.6rem 5.4rem 5.6rem 2.2rem 4.6rem 5rem 2rem; font-size: 0.82rem; }
+  .scan-row { grid-template-columns: 2rem minmax(9rem, 1fr) 2.6rem 3rem 5.6rem 5.4rem 5.6rem 2.2rem 4.6rem 5rem 5.4rem; font-size: 0.82rem; }
 }
 
 @media (max-width: 720px) {
   .scan-connect { flex-direction: column; align-items: flex-start; }
-  .scan-row { grid-template-columns: minmax(0, 1fr) 2.6rem 3rem 2.4rem 2rem; }
+  .scan-row { grid-template-columns: minmax(0, 1fr) 2.6rem 3rem 2.4rem 5.2rem; }
   .scan-row > .c-num,
   .scan-row > .c-finish,
   .scan-row > .c-flags,
@@ -2053,12 +2053,12 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   .scan-bulk-apply { margin-left: 0; }
 }
 @media (max-width: 1100px) {
-  .scan-row { grid-template-columns: 2.8rem minmax(9rem, 1fr) 2.6rem 3rem 5.6rem 5.4rem 5.6rem 2.2rem 6.4rem 5rem 2rem; }
-  .scan-queue.intent-collection .scan-row { grid-template-columns: 2.8rem minmax(9rem, 1fr) 2.6rem 3rem 5.6rem 5.4rem 5.6rem 2.2rem 5rem 2rem; }
+  .scan-row { grid-template-columns: 2.8rem minmax(9rem, 1fr) 2.6rem 3rem 5.6rem 5.4rem 5.6rem 2.2rem 6.4rem 5rem 5.4rem; }
+  .scan-queue.intent-collection .scan-row { grid-template-columns: 2.8rem minmax(9rem, 1fr) 2.6rem 3rem 5.6rem 5.4rem 5.6rem 2.2rem 5rem 5.4rem; }
 }
 @media (max-width: 720px) {
   .scan-row,
-  .scan-queue.intent-collection .scan-row { grid-template-columns: minmax(0, 1fr) 2.6rem 3rem 2.4rem 2rem; }
+  .scan-queue.intent-collection .scan-row { grid-template-columns: minmax(0, 1fr) 2.6rem 3rem 2.4rem 5.2rem; }
 }
 .scan-pricing-note { margin: 0.25rem 0 0; font-size: 0.85rem; color: var(--muted); }
 .scan-pricing-note.bad { color: var(--scan-bad); }
@@ -4038,3 +4038,203 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 }
 .scan-ct-progress.is-done .scan-ct-progress-bar { background: linear-gradient(90deg, #22c55e, #4ade80); }
 .scan-ct-progress.is-warn .scan-ct-progress-bar { background: linear-gradient(90deg, #f59e0b, #fbbf24); }
+
+
+/* Right-side row actions: photo (up to 2) + comment + remove */
+.scan-row .c-remove,
+.scan-tile-head .c-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.24rem;
+}
+.scan-row-action {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.65rem;
+  height: 1.65rem;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--muted);
+  cursor: pointer;
+  transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+.scan-row-action:hover:not(:disabled) {
+  color: #fff;
+  border-color: rgba(255, 211, 61, 0.45);
+  background: rgba(255, 211, 61, 0.08);
+}
+.scan-row-action.has-data {
+  color: var(--yellow);
+  border-color: rgba(255, 211, 61, 0.5);
+  background: rgba(255, 211, 61, 0.14);
+}
+.scan-row-action:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.scan-row-action-badge {
+  position: absolute;
+  top: -0.28rem;
+  right: -0.28rem;
+  min-width: 0.92rem;
+  height: 0.92rem;
+  padding: 0 0.18rem;
+  border-radius: 999px;
+  background: var(--yellow);
+  color: #111;
+  font-size: 0.62rem;
+  font-weight: 800;
+  line-height: 0.92rem;
+  text-align: center;
+}
+.scan-row-action-dot {
+  position: absolute;
+  top: -0.16rem;
+  right: -0.16rem;
+  width: 0.42rem;
+  height: 0.42rem;
+  border-radius: 999px;
+  background: var(--yellow);
+  box-shadow: 0 0 0 1.5px #111;
+}
+
+/* Compact Photos & Comment modals */
+.scan-extras-modal {
+  width: min(29rem, 92vw);
+}
+.scan-extras-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+.scan-extras-head h2 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+.scan-extras-sub {
+  margin: 0.2rem 0 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.scan-extras-pill {
+  flex: none;
+  padding: 0.18rem 0.52rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 211, 61, 0.35);
+  background: rgba(255, 211, 61, 0.1);
+  color: var(--yellow);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+.scan-photo-slots {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.7rem;
+  padding: 0.35rem;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.scan-photo-slots.is-drag {
+  border-color: var(--yellow);
+  background: rgba(255, 211, 61, 0.08);
+}
+.scan-photo-slot {
+  position: relative;
+  aspect-ratio: 3 / 4;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.scan-photo-slot.is-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  border: 1.5px dashed rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+.scan-photo-slot.is-empty:hover:not(:disabled) {
+  border-color: rgba(255, 211, 61, 0.55);
+  color: var(--yellow);
+  background: rgba(255, 211, 61, 0.06);
+}
+.scan-photo-slot.is-filled {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #0d0e12;
+}
+.scan-photo-slot.is-filled img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.scan-photo-slot-tag {
+  position: absolute;
+  left: 0.4rem;
+  bottom: 0.4rem;
+  padding: 0.12rem 0.42rem;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+.scan-photo-slot-remove {
+  position: absolute;
+  top: 0.35rem;
+  right: 0.35rem;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(0, 0, 0, 0.78);
+  color: #fff;
+  font-size: 0.95rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.scan-photo-slot-remove:hover:not(:disabled) {
+  background: #dc2626;
+  border-color: #ef4444;
+}
+.scan-comment-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.65rem 0.75rem;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: #fff;
+  font: inherit;
+  font-size: 0.88rem;
+  line-height: 1.4;
+  resize: vertical;
+}
+.scan-comment-textarea:focus {
+  outline: none;
+  border-color: rgba(255, 211, 61, 0.65);
+  box-shadow: 0 0 0 2px rgba(255, 211, 61, 0.14);
+}
+.scan-extras-hint {
+  margin: 0.55rem 0 0;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+.scan-extras-err {
+  margin: 0.45rem 0 0;
+  font-size: 0.8rem;
+  color: #f87171;
+}

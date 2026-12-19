@@ -31,16 +31,18 @@ fn export_timeout_from(raw: Option<&str>) -> Duration {
 }
 
 fn export_timeout_from_env() -> Duration {
-    export_timeout_from(std::env::var("CARDTRADER_EXPORT_TIMEOUT_SECS").ok().as_deref())
+    export_timeout_from(
+        std::env::var("CARDTRADER_EXPORT_TIMEOUT_SECS")
+            .ok()
+            .as_deref(),
+    )
 }
 
 /// CardTrader names a 1-Day Ready app "<user> 1-Day Ready App <stamp>".
 pub fn is_one_day_ready_name(name: &str) -> bool {
     static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"(?i)\b(?:1|one)[\s-]*day[\s-]*ready\b").expect("1dr regex")
-    })
-    .is_match(name)
+    RE.get_or_init(|| Regex::new(r"(?i)\b(?:1|one)[\s-]*day[\s-]*ready\b").expect("1dr regex"))
+        .is_match(name)
 }
 
 /// `cleanToken` — strip copy noise (soft hyphen, ZWSP, quotes, BOM), find the
@@ -53,32 +55,57 @@ pub fn clean_token(value: &str) -> String {
     let noise = NOISE.get_or_init(|| {
         Regex::new(r"[\s\x{00AD}\x{200B}-\x{200D}\x{2060}\x{FEFF}]").expect("noise regex")
     });
-    let jwt_re = JWT.get_or_init(|| Regex::new(r"eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+").expect("jwt regex"));
+    let jwt_re = JWT.get_or_init(|| {
+        Regex::new(r"eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+").expect("jwt regex")
+    });
     let compact: String = noise.replace_all(value, "").to_string();
     if let Some(found) = jwt_re.find(&compact) {
         return found.as_str().to_string();
     }
-    let bearer = BEARER.get_or_init(|| Regex::new(r"(?i)^(?:authorization:)?bearer").expect("bearer regex"));
+    let bearer =
+        BEARER.get_or_init(|| Regex::new(r"(?i)^(?:authorization:)?bearer").expect("bearer regex"));
     let without_bearer = bearer.replace(&compact, "").to_string();
-    let quotes = QUOTES.get_or_init(|| {
-        Regex::new(r#"^["'`]+|["'`]+$"#).expect("quote regex")
-    });
+    let quotes = QUOTES.get_or_init(|| Regex::new(r#"^["'`]+|["'`]+$"#).expect("quote regex"));
     quotes.replace_all(&without_bearer, "").to_string()
 }
 
 /// Non-secret token fingerprint for logs (`tokenFingerprint`).
 pub fn token_fingerprint(token: &str) -> Value {
     let parts: Vec<&str> = token.split('.').collect();
-    let header = if parts.len() == 3 { decode_jwt_segment(parts[0]) } else { None };
-    let claims = header.as_ref().and_then(|_h| decode_jwt_segment(parts.get(1).copied().unwrap_or("")));
+    let header = if parts.len() == 3 {
+        decode_jwt_segment(parts[0])
+    } else {
+        None
+    };
+    let claims = header
+        .as_ref()
+        .and_then(|_h| decode_jwt_segment(parts.get(1).copied().unwrap_or("")));
     let jwt = header.is_some() && claims.is_some();
-    let alg = clean_text(header.as_ref().and_then(|h| h.get("alg")).and_then(Value::as_str), 20);
-    let signature_bytes = if jwt { URL_SAFE_NO_PAD.decode(parts[2]).map(|b| b.len()).unwrap_or(0) } else { 0 };
+    let alg = clean_text(
+        header
+            .as_ref()
+            .and_then(|h| h.get("alg"))
+            .and_then(Value::as_str),
+        20,
+    );
+    let signature_bytes = if jwt {
+        URL_SAFE_NO_PAD
+            .decode(parts[2])
+            .map(|b| b.len())
+            .unwrap_or(0)
+    } else {
+        0
+    };
     let rsa_alg = {
         static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
         RE.get_or_init(|| Regex::new(r"^(RS|PS)\d+$").expect("rsa alg regex"))
     };
-    let complete = jwt && (if rsa_alg.is_match(&alg) { [256usize, 384, 512].contains(&signature_bytes) } else { signature_bytes > 0 });
+    let complete = jwt
+        && (if rsa_alg.is_match(&alg) {
+            [256usize, 384, 512].contains(&signature_bytes)
+        } else {
+            signature_bytes > 0
+        });
     json!({
         "length": token.len(),
         "sha256": crate::crypto::sha256_hex(token.as_bytes()).get(..12).unwrap_or_default(),
@@ -93,8 +120,16 @@ pub fn token_fingerprint(token: &str) -> Value {
 
 /// `normalizeInfo` — flat or nested /info payload into the stable shape.
 pub fn normalize_info(info: &Value) -> Value {
-    let user = info.get("user").filter(|v| v.is_object()).cloned().unwrap_or(json!({}));
-    let app = info.get("app").filter(|v| v.is_object()).cloned().unwrap_or(json!({}));
+    let user = info
+        .get("user")
+        .filter(|v| v.is_object())
+        .cloned()
+        .unwrap_or(json!({}));
+    let app = info
+        .get("app")
+        .filter(|v| v.is_object())
+        .cloned()
+        .unwrap_or(json!({}));
     let pick = |keys: &[&str]| -> String {
         for key in keys {
             if let Some(value) = info.get(*key) {
@@ -243,19 +278,41 @@ impl CardTraderClient {
     }
 
     /// `cardTraderRequest` — one JSON call with the reference error ladder.
-    pub async fn request(&self, path: &str, token: &str, method: Method, body: Option<Value>) -> ApiResult<Value> {
+    pub async fn request(
+        &self,
+        path: &str,
+        token: &str,
+        method: Method,
+        body: Option<Value>,
+    ) -> ApiResult<Value> {
         let sent = self.send(path, token, method, body).await?;
         let status = sent.response.status().as_u16();
         let text = sent.response.text().await.unwrap_or_default();
-        let payload: Option<Value> = if text.trim().is_empty() { None } else { serde_json::from_str(&text).ok() };
+        let payload: Option<Value> = if text.trim().is_empty() {
+            None
+        } else {
+            serde_json::from_str(&text).ok()
+        };
         if status >= 400 {
-            return Err(cardtrader_response_error(status, payload.as_ref(), &sent.path, &sent.token));
+            return Err(cardtrader_response_error(
+                status,
+                payload.as_ref(),
+                &sent.path,
+                &sent.token,
+            ));
         }
         Ok(payload.unwrap_or(Value::Null))
     }
 
-    async fn send(&self, path: &str, token: &str, method: Method, body: Option<Value>) -> ApiResult<Sent> {
-        self.send_with_timeout(path, token, method, body, None).await
+    async fn send(
+        &self,
+        path: &str,
+        token: &str,
+        method: Method,
+        body: Option<Value>,
+    ) -> ApiResult<Sent> {
+        self.send_with_timeout(path, token, method, body, None)
+            .await
     }
 
     /// [`send`](Self::send) with `timeout` replacing the client's 20 s total
@@ -268,7 +325,11 @@ impl CardTraderClient {
         body: Option<Value>,
         timeout: Option<Duration>,
     ) -> ApiResult<Sent> {
-        let clean_path = if path.starts_with('/') { path.to_string() } else { format!("/{path}") };
+        let clean_path = if path.starts_with('/') {
+            path.to_string()
+        } else {
+            format!("/{path}")
+        };
         let token = clean_token(token);
         let mut request = self
             .http
@@ -284,11 +345,14 @@ impl CardTraderClient {
             request = request.timeout(timeout);
         }
         // No answer: CardTrader may still have applied a write (TRANSPORT_ERROR).
-        let response = request
-            .send()
-            .await
-            .map_err(|e| ApiError::new(502, format!("CardTrader request failed: {e}")).with_code(TRANSPORT_ERROR))?;
-        Ok(Sent { response, path: clean_path, token })
+        let response = request.send().await.map_err(|e| {
+            ApiError::new(502, format!("CardTrader request failed: {e}")).with_code(TRANSPORT_ERROR)
+        })?;
+        Ok(Sent {
+            response,
+            path: clean_path,
+            token,
+        })
     }
 
     pub async fn get(&self, path: &str, token: &str) -> ApiResult<Value> {
@@ -311,18 +375,36 @@ impl CardTraderClient {
     pub async fn fetch_products_export(&self, token: &str) -> ApiResult<ProductsExport> {
         let started = std::time::Instant::now();
         let sent = self
-            .send_with_timeout("/products/export", token, Method::GET, None, Some(self.export_timeout))
+            .send_with_timeout(
+                "/products/export",
+                token,
+                Method::GET,
+                None,
+                Some(self.export_timeout),
+            )
             .await?;
         let status = sent.response.status().as_u16();
         if status >= 400 {
             let text = sent.response.text().await.unwrap_or_default();
-            let payload: Option<Value> = if text.trim().is_empty() { None } else { serde_json::from_str(&text).ok() };
-            return Err(cardtrader_response_error(status, payload.as_ref(), &sent.path, &sent.token));
+            let payload: Option<Value> = if text.trim().is_empty() {
+                None
+            } else {
+                serde_json::from_str(&text).ok()
+            };
+            return Err(cardtrader_response_error(
+                status,
+                payload.as_ref(),
+                &sent.path,
+                &sent.token,
+            ));
         }
         let mut response = sent.response;
         let (chunks, reader) = tokio::sync::mpsc::channel(EXPORT_CHUNKS_IN_FLIGHT);
         let parser = tokio::task::spawn_blocking(move || {
-            let reader = ChunkReader { chunks: reader, current: bytes::Bytes::new() };
+            let reader = ChunkReader {
+                chunks: reader,
+                current: bytes::Bytes::new(),
+            };
             ProductsExport::from_reader(std::io::BufReader::with_capacity(64 * 1024, reader))
         });
         let mut transport_error = None;
@@ -344,7 +426,10 @@ impl CardTraderClient {
         drop(chunks);
         let parsed = parser.await;
         if let Some(error) = transport_error {
-            return Err(ApiError::new(502, format!("CardTrader request failed: {error}")).with_code(TRANSPORT_ERROR));
+            return Err(
+                ApiError::new(502, format!("CardTrader request failed: {error}"))
+                    .with_code(TRANSPORT_ERROR),
+            );
         }
         match parsed {
             Ok(Ok(export)) => {
@@ -357,17 +442,37 @@ impl CardTraderClient {
             }
             Ok(Err(error)) => {
                 tracing::warn!("cardtrader products/export unreadable: {error}");
-                Err(ApiError::new(502, "CardTrader products/export did not return an array."))
+                Err(ApiError::new(
+                    502,
+                    "CardTrader products/export did not return an array.",
+                ))
             }
-            Err(error) => Err(ApiError::new(502, format!("CardTrader products/export parser failed: {error}"))),
+            Err(error) => Err(ApiError::new(
+                502,
+                format!("CardTrader products/export parser failed: {error}"),
+            )),
         }
     }
 
-    pub async fn fetch_marketplace_products(&self, token: &str, params: &[(&str, &str)]) -> ApiResult<Value> {
+    pub async fn fetch_marketplace_products(
+        &self,
+        token: &str,
+        params: &[(&str, &str)],
+    ) -> ApiResult<Value> {
         let query: Vec<String> = params.iter().map(|(k, v)| format!("{k}={v}")).collect();
-        let suffix = if query.is_empty() { String::new() } else { format!("?{}", query.join("&")) };
-        let payload = self.get(&format!("/marketplace/products{suffix}"), token).await?;
-        Ok(if payload.is_object() { payload } else { json!({}) })
+        let suffix = if query.is_empty() {
+            String::new()
+        } else {
+            format!("?{}", query.join("&"))
+        };
+        let payload = self
+            .get(&format!("/marketplace/products{suffix}"), token)
+            .await?;
+        Ok(if payload.is_object() {
+            payload
+        } else {
+            json!({})
+        })
     }
 
     pub async fn fetch_seller_orders(
@@ -378,14 +483,22 @@ impl CardTraderClient {
         page_size: u32,
         max_pages: u32,
     ) -> ApiResult<Vec<Value>> {
-        self.fetch_order_pages(token, from, state, page_size, max_pages, |order| order).await
+        self.fetch_order_pages(token, from, state, page_size, max_pages, |order| order)
+            .await
     }
 
     /// Seller orders of every state cut page by page to what sale evidence
     /// and sale records read ([`slim_sale_order`]): up to 50 pages of full
     /// orders (buyer, addresses, totals) were held for the whole reconcile.
-    pub async fn fetch_seller_sale_orders(&self, token: &str, from: &str, page_size: u32, max_pages: u32) -> ApiResult<Vec<Value>> {
-        self.fetch_order_pages(token, from, "", page_size, max_pages, slim_sale_order).await
+    pub async fn fetch_seller_sale_orders(
+        &self,
+        token: &str,
+        from: &str,
+        page_size: u32,
+        max_pages: u32,
+    ) -> ApiResult<Vec<Value>> {
+        self.fetch_order_pages(token, from, "", page_size, max_pages, slim_sale_order)
+            .await
     }
 
     async fn fetch_order_pages(
@@ -399,7 +512,8 @@ impl CardTraderClient {
     ) -> ApiResult<Vec<Value>> {
         let mut orders = Vec::new();
         for page in 1..=max_pages {
-            let mut suffix = format!("?order_as=seller&sort=date.desc&limit={page_size}&page={page}");
+            let mut suffix =
+                format!("?order_as=seller&sort=date.desc&limit={page_size}&page={page}");
             if !from.is_empty() {
                 suffix.push_str(&format!("&from={from}"));
             }
@@ -409,7 +523,12 @@ impl CardTraderClient {
             let payload = self.get(&format!("/orders{suffix}"), token).await?;
             let rows = match payload {
                 Value::Array(rows) => rows,
-                _ => return Err(ApiError::new(502, "CardTrader orders did not return an array.")),
+                _ => {
+                    return Err(ApiError::new(
+                        502,
+                        "CardTrader orders did not return an array.",
+                    ))
+                }
             };
             let filled = rows.len();
             orders.extend(rows.into_iter().map(keep));
@@ -431,14 +550,74 @@ impl CardTraderClient {
     }
 
     pub async fn create_product(&self, token: &str, payload: Value) -> ApiResult<Value> {
-        self.request("/products", token, Method::POST, Some(payload)).await
+        self.request("/products", token, Method::POST, Some(payload))
+            .await
     }
 
-    pub async fn update_product(&self, token: &str, product_id: &str, payload: Value) -> ApiResult<Value> {
-        self.request(&format!("/products/{}", urlencode(product_id)), token, Method::PUT, Some(payload)).await
+    /// Upload a listing photo to a CardTrader product via `POST /products/:id/upload_image`.
+    #[allow(clippy::result_large_err)]
+    pub async fn upload_product_image(
+        &self,
+        token: &str,
+        product_id: &str,
+        jpeg_bytes: Vec<u8>,
+    ) -> ApiResult<Value> {
+        let path = format!("/products/{}/upload_image", urlencode(product_id));
+        let token_clean = clean_token(token);
+        let part = reqwest::multipart::Part::bytes(jpeg_bytes)
+            .file_name("card.jpg")
+            .mime_str("image/jpeg")
+            .map_err(|err| ApiError::new(500, format!("Invalid photo mime type: {err}")))?;
+        let form = reqwest::multipart::Form::new().part("uploaded_image[image]", part);
+        let response = self
+            .http
+            .post(format!("{}{}", self.base, path))
+            .header("Accept", "application/json")
+            .header("Authorization", format!("Bearer {token_clean}"))
+            .timeout(Duration::from_secs(20))
+            .multipart(form)
+            .send()
+            .await
+            .map_err(|err| ApiError::new(502, format!("CardTrader image upload failed: {err}")))?;
+        let status = response.status().as_u16();
+        let text = response.text().await.unwrap_or_default();
+        let payload: Option<Value> = if text.trim().is_empty() {
+            None
+        } else {
+            serde_json::from_str(&text).ok()
+        };
+        if status >= 400 {
+            return Err(cardtrader_response_error(
+                status,
+                payload.as_ref(),
+                &path,
+                &token_clean,
+            ));
+        }
+        Ok(payload.unwrap_or(Value::Null))
     }
 
-    pub async fn increment_product(&self, token: &str, product_id: &str, delta: i64) -> ApiResult<Value> {
+    pub async fn update_product(
+        &self,
+        token: &str,
+        product_id: &str,
+        payload: Value,
+    ) -> ApiResult<Value> {
+        self.request(
+            &format!("/products/{}", urlencode(product_id)),
+            token,
+            Method::PUT,
+            Some(payload),
+        )
+        .await
+    }
+
+    pub async fn increment_product(
+        &self,
+        token: &str,
+        product_id: &str,
+        delta: i64,
+    ) -> ApiResult<Value> {
         self.request(
             &format!("/products/{}/increment", urlencode(product_id)),
             token,
@@ -449,20 +628,32 @@ impl CardTraderClient {
     }
 
     pub async fn destroy_product(&self, token: &str, product_id: &str) -> ApiResult<Value> {
-        self.request(&format!("/products/{}", urlencode(product_id)), token, Method::DELETE, None).await
+        self.request(
+            &format!("/products/{}", urlencode(product_id)),
+            token,
+            Method::DELETE,
+            None,
+        )
+        .await
     }
 
     pub async fn add_product_to_cart(&self, token: &str, payload: Value) -> ApiResult<Value> {
-        self.request("/cart/add", token, Method::POST, Some(payload)).await
+        self.request("/cart/add", token, Method::POST, Some(payload))
+            .await
     }
 
     pub async fn purchase_cart(&self, token: &str) -> ApiResult<Value> {
-        self.request("/cart/purchase", token, Method::POST, Some(json!({}))).await
+        self.request("/cart/purchase", token, Method::POST, Some(json!({})))
+            .await
     }
 
     pub async fn fetch_cart(&self, token: &str) -> ApiResult<Value> {
         let payload = self.get("/cart", token).await?;
-        Ok(if payload.is_object() { payload } else { json!({}) })
+        Ok(if payload.is_object() {
+            payload
+        } else {
+            json!({})
+        })
     }
 }
 
@@ -503,7 +694,12 @@ fn urlencode(value: &str) -> String {
 }
 
 /// `cardTraderResponseError` — the exact status/hint ladder.
-fn cardtrader_response_error(status: u16, payload: Option<&Value>, path: &str, token: &str) -> ApiError {
+fn cardtrader_response_error(
+    status: u16,
+    payload: Option<&Value>,
+    path: &str,
+    token: &str,
+) -> ApiError {
     let error_code = payload
         .and_then(|p| p.get("error_code"))
         .and_then(Value::as_str)
@@ -525,11 +721,18 @@ fn cardtrader_response_error(status: u16, payload: Option<&Value>, path: &str, t
         } else {
             "The pasted value is not a complete CardTrader token. Clear the field and paste it again with CardTrader's Copy button."
         };
-        return ApiError::new(400, format!("CardTrader rejected this API token (HTTP {status}). {hint}"))
-            .with_code("cardtrader_token_rejected");
+        return ApiError::new(
+            400,
+            format!("CardTrader rejected this API token (HTTP {status}). {hint}"),
+        )
+        .with_code("cardtrader_token_rejected");
     }
     tracing::warn!(path, status, "cardtrader request failed");
-    ApiError::new(502, format!("CardTrader request failed with HTTP {status}.")).with_code(format!("{HTTP_ERROR_PREFIX}{status}"))
+    ApiError::new(
+        502,
+        format!("CardTrader request failed with HTTP {status}."),
+    )
+    .with_code(format!("{HTTP_ERROR_PREFIX}{status}"))
 }
 
 /// Error code of a request that got no HTTP answer.
@@ -578,7 +781,11 @@ pub fn import_dry_run_summary(export: &ProductsExport) -> Value {
 }
 
 fn safe_product_sample(row: &Value) -> Value {
-    let blueprint = row.get("blueprint").filter(|v| v.is_object()).cloned().unwrap_or_default();
+    let blueprint = row
+        .get("blueprint")
+        .filter(|v| v.is_object())
+        .cloned()
+        .unwrap_or_default();
     json!({
         "id": crate::error::clean_text_value(row.get("id").unwrap_or(&Value::Null), 80),
         "blueprintId": clean_text(
