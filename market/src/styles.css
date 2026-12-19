@@ -4160,10 +4160,33 @@ html:root:root .card-page.flutter-page .asset-header.shaded {
   margin: 0;
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 0.48rem;
+  row-gap: 0.15rem;
   font-size: clamp(1.45rem, 3vw, 2.15rem);
   font-weight: 900;
   letter-spacing: -0.03em;
   line-height: 1.15;
+}
+
+.asset-native-name {
+  font-size: 0.62em;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: rgb(255 255 255 / 0.84);
+  background: rgb(255 255 255 / 0.09);
+  border: 1px solid rgb(255 255 255 / 0.16);
+  border-radius: 8px;
+  padding: 0.1em 0.44em;
+  line-height: 1.25;
+  vertical-align: middle;
+}
+
+.asset-native-set {
+  color: rgb(255 255 255 / 0.72);
+  font-weight: 600;
 }
 
 .asset-title-tools,

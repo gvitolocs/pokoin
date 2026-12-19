@@ -213,14 +213,22 @@ export function dropCatalogIdNumber(number, cardId) {
   return cleaned;
 }
 
-export function cardDocumentTitle(card = {}, seoTitle = '') {
+export function cardDocumentTitle(card = {}, seoTitle = '', nativeName = '') {
   const identity = printingIdentity(card);
   const raw = String(seoTitle || '').trim();
   const catalogIds = [identity.publicId, leftoverCdnId(identity.publicId)].filter(Boolean);
   if (raw && !catalogIds.some((id) => raw.includes(id))) {
     return raw;
   }
-  const parts = [displayName(card), identity.set, identity.number].filter(Boolean);
+  const name = displayName(card);
+  const jp = sanitizeCardName(
+    nativeName
+    || (String(card.nationality || '').toLowerCase() === 'japanese' ? (card.japaneseName || card.japanese_name || '') : ''),
+  );
+  const titleName = name && jp && jp.toLowerCase() !== name.toLowerCase()
+    ? `${name} (${jp})`
+    : name;
+  const parts = [titleName, identity.set, identity.number].filter(Boolean);
   return parts.length
     ? `${parts.join(' ')} Price & Cards for Sale | Pokoin`
     : 'Pokémon Cards for Sale | Pokoin';
