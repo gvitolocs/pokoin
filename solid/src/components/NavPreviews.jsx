@@ -6,7 +6,7 @@ import { POKO_DISPLAY, POKO_PEER, pokoPreview, readPokoHistory } from '@market/p
 import mascotUrl from '@market/assets/pokoin-mascot@8x.png';
 import { chatPersonName, chatPersonPhoto, chatTime } from '@market/chat-format.js';
 import { paintableChatPreviews, readChatPreviews, writeChatPreviews } from '@market/chat-history.js';
-import { GAMES, game, gamePreviewHref } from '@market/game.js';
+import { GAMES, game, gamePreviewHref, setPreferredGame } from '@market/game.js';
 import {
   loadPortfolioHistory,
   peekPortfolioHistory,
@@ -86,6 +86,8 @@ export function MarketPreview() {
               <a
                 class={{ 'nav-game': true, 'is-active': row.id === currentId() }}
                 href={gamePreviewHref(row.id)}
+                data-public-path="1"
+                onClick={() => setPreferredGame(row.id)}
                 aria-current={row.id === currentId() ? 'page' : undefined}
               >
                 <GameIcon game={row} />

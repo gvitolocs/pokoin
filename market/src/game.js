@@ -222,30 +222,51 @@ function currentPath() {
   return String(window.location.pathname || '');
 }
 
+/** First path segments the router serves per game; account and site pages live on the apex. */
+const GAME_SCOPED_SEGMENTS = new Set(['marketplace', 'product']);
+
+/**
+ * Explicit Pokémon marketplace prefix (`/pokemon/marketplace`, `/pokemon/product/...`).
+ * Bare `/pokemon` and `/pokemon/<species>` stay unprefixed so species hub redirects keep working.
+ */
+export function isPokemonPrefixedPath(pathname = '') {
+  const clean = String(pathname || '').split(/[?#]/)[0];
+  const parts = clean.split('/').filter(Boolean);
+  return parts[0] === 'pokemon' && GAME_SCOPED_SEGMENTS.has(parts[1] || '');
+}
+
 export function gameIdFromPath(pathname = '') {
-  const slug = String(pathname || '').split('/').filter(Boolean)[0] || '';
+  const clean = String(pathname || '').split(/[?#]/)[0];
+  const parts = clean.split('/').filter(Boolean);
+  const slug = parts[0] || '';
+  if (slug === 'pokemon' && GAME_SCOPED_SEGMENTS.has(parts[1] || '')) return 'pokemon';
   return SLUG_TO_ID[slug] || '';
 }
 
 /**
- * Path the router matches. A leading known game slug is removed
- * (`/one-piece/marketplace/x` → `/marketplace/x`); Pokémon and unknown first
- * segments stay as they are.
+ * Path the router matches. A leading known game slug (or `/pokemon` before
+ * `/marketplace` or `/product`) is removed (`/one-piece/marketplace/x` → `/marketplace/x`,
+ * `/pokemon/marketplace` → `/marketplace`).
  */
 export function stripGamePrefix(pathname = '') {
   const raw = String(pathname || '');
   const parts = raw.split('/');
-  if (!SLUG_TO_ID[parts[1] || '']) return raw;
+  const first = parts[1] || '';
+  const second = (parts[2] || '').split(/[?#]/)[0];
+  const hasPrefix = Boolean(SLUG_TO_ID[first]) || (first === 'pokemon' && GAME_SCOPED_SEGMENTS.has(second));
+  if (!hasPrefix) return raw;
   const rest = parts.slice(2);
   return rest.length ? `/${rest.join('/')}` : '/';
 }
 
-/** True for `/marketplace` and `/<known-slug>/marketplace`, with or without a trailing slash. */
+/** True for `/marketplace`, `/pokemon/marketplace`, and `/<known-slug>/marketplace`. */
 export function isMarketplaceHomePath(pathname = '') {
   const path = String(pathname || '').split(/[?#]/)[0].replace(/\/+$/, '') || '/';
   if (path === '/marketplace') return true;
   const parts = path.split('/').filter(Boolean);
-  return parts.length === 2 && Boolean(SLUG_TO_ID[parts[0]]) && parts[1] === 'marketplace';
+  return parts.length === 2
+    && (parts[0] === 'pokemon' || Boolean(SLUG_TO_ID[parts[0]]))
+    && parts[1] === 'marketplace';
 }
 
 /**
@@ -255,10 +276,11 @@ export function isMarketplaceHomePath(pathname = '') {
  */
 function gameIds(fromPath, toPath) {
   const target = String(toPath || '').split(/[?#]/)[0];
+  const host = hostName();
   return {
     target,
-    fromId: gameIdFromPath(fromPath) || 'pokemon',
-    toId: gameIdFromPath(target) || 'pokemon',
+    fromId: gameIdFromHost(host, fromPath),
+    toId: gameIdFromHost(host, target),
   };
 }
 
@@ -274,16 +296,19 @@ export function gameSwitchReloads(fromPath, toPath) {
   return !isMarketplaceHomePath(target);
 }
 
-/** React Router basename. Empty on the Pokemon apex. */
+/** Router basename when the URL carries an explicit game prefix (`/pokemon`, `/one-piece`, …). */
 export function gameBasename(pathname = currentPath()) {
-  const slug = String(pathname || '').split('/').filter(Boolean)[0] || '';
+  const clean = String(pathname || '').split(/[?#]/)[0];
+  const parts = clean.split('/').filter(Boolean);
+  const slug = parts[0] || '';
+  if (slug === 'pokemon' && GAME_SCOPED_SEGMENTS.has(parts[1] || '')) return '/pokemon';
   return SLUG_TO_ID[slug] ? `/${slug}` : '';
 }
 
-/** Marketplace home path for a game. Pokémon stays unprefixed. */
+/** Explicit marketplace home path for a game (`/pokemon/marketplace`, `/one-piece/marketplace`, …). */
 export function gamePublicPath(gameId) {
   const row = GAMES[gameId] || GAMES.pokemon;
-  if (!row.slug) return '/marketplace';
+  if (!row.slug) return '/pokemon/marketplace';
   return `/${row.slug}/marketplace`;
 }
 
@@ -333,27 +358,49 @@ export function publicGamePath(path, gameId) {
   return `${apply(raw.slice(0, cut))}${raw.slice(cut)}`;
 }
 
-/** First path segments the router serves per game; account and site pages live on the apex. */
-const GAME_SCOPED_SEGMENTS = new Set(['marketplace', 'product']);
-
 /**
- * Href for a plain <a> on the current site. Router paths are unprefixed and the
- * router base only applies to navigate(): a raw `/marketplace/...` href on
- * /riftbound left the game (the click and a new tab both opened it as a Pokémon
- * page). Under a game basename, marketplace and product paths get the slug;
- * everything else (apex pages, other origins, mailto, #hash) is returned as is.
+ * Href for a plain <a> on the current site. Router paths are unprefixed:
+ * under a game basename (or when an unprefixed page such as `/marketplace` or
+ * `/mypokoin` has a non-Pokémon TCG selected in the searchbar), marketplace
+ * and product links get the active game's slug so clicks stay in that TCG.
  */
-export function gameHref(href, base = gameBasename()) {
-  if (!base || typeof href !== 'string' || href[0] !== '/' || href[1] === '/') return href;
-  if (href === base || href.startsWith(`${base}/`)) return href;
+export function gameHref(href, base) {
+  if (typeof href !== 'string' || href[0] !== '/' || href[1] === '/') return href;
+  let effectiveBase = base !== undefined ? String(base || '') : gameBasename();
+  if (!effectiveBase && base === undefined) {
+    const activeSlug = game()?.slug || '';
+    if (activeSlug) effectiveBase = `/${activeSlug}`;
+  }
+  if (!effectiveBase) return href;
+  if (href === effectiveBase || href.startsWith(`${effectiveBase}/`)) return href;
   const segment = href.split(/[/?#]/)[1] || '';
-  return GAME_SCOPED_SEGMENTS.has(segment) ? `${base}${href}` : href;
+  return GAME_SCOPED_SEGMENTS.has(segment) ? `${effectiveBase}${href}` : href;
 }
 
 const SCAN_GAME_KEY = 'pokoin.scanGame';
+const prefListeners = new Set();
+let prefSource = null;
 
-/** Optional desk override (dashboard host has no game subdomain). */
+/** Optional reactive signal reader (Solid App installs one so `game()` tracks searchbar TCG changes). */
+export function setGamePrefSource(fn) {
+  prefSource = typeof fn === 'function' ? fn : null;
+}
+
+export function subscribePreferredGame(fn) {
+  if (typeof fn !== 'function') return () => {};
+  prefListeners.add(fn);
+  return () => prefListeners.delete(fn);
+}
+
+/** Active searchbar TCG preference (persisted in localStorage; empty when default Pokémon). */
 export function readScanGameOverride() {
+  if (prefSource) {
+    try {
+      prefSource();
+    } catch (_) {
+      /* ignore disposed owner */
+    }
+  }
   try {
     if (typeof window === 'undefined' || !window.localStorage) return '';
     const id = String(window.localStorage.getItem(SCAN_GAME_KEY) || '').trim();
@@ -365,13 +412,48 @@ export function readScanGameOverride() {
 
 export function setScanGameOverride(gameId) {
   const id = String(gameId || '').trim();
+  const next = id && id !== 'pokemon' && GAMES[id] ? id : '';
+  let changed = false;
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return;
-    if (!id || id === 'pokemon') window.localStorage.removeItem(SCAN_GAME_KEY);
-    else if (GAMES[id]) window.localStorage.setItem(SCAN_GAME_KEY, id);
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const prev = String(window.localStorage.getItem(SCAN_GAME_KEY) || '').trim();
+      changed = prev !== next;
+      if (!next) window.localStorage.removeItem(SCAN_GAME_KEY);
+      else window.localStorage.setItem(SCAN_GAME_KEY, next);
+    }
   } catch (_) {
     // private mode
   }
+  if (changed) {
+    for (const listener of prefListeners) {
+      try {
+        listener(next || 'pokemon');
+      } catch (_) {
+        /* listener errors do not block navigation */
+      }
+    }
+  }
+}
+
+export const readPreferredGame = readScanGameOverride;
+export const setPreferredGame = setScanGameOverride;
+
+/**
+ * Unprefixed paths that inherit the active searchbar TCG:
+ * - `/` and `/marketplace` (marketplace home defaults to the TCG in the searchbar)
+ * - `/marketplace/search` (search from the searchbar)
+ * - Apex account/seller/site pages (`/mypokoin`, `/wallet`, `/messages`, `/scan`, …)
+ *
+ * Deep unprefixed catalog URLs (`/marketplace/en/cards/...`, `/marketplace/sets/...`,
+ * `/product/...`) stay Pokémon so shared/indexed Pokémon links never break.
+ */
+export function pathUsesPreferredGame(pathname = '') {
+  const bare = String(pathname || '').split(/[?#]/)[0].replace(/\/+$/, '') || '/';
+  if (bare === '/' || bare === '/marketplace' || bare === '/marketplace/search') return true;
+  if (bare.startsWith('/marketplace/') || bare === '/product' || bare.startsWith('/product/')) {
+    return false;
+  }
+  return true;
 }
 
 /** Private stock desks keep their route and select the catalog through the Game picker. */
@@ -382,9 +464,7 @@ export function sellerDeskUsesGameOverride(hostname, pathname = '') {
     (root) => bare === root || bare.startsWith(`${root}/`),
   );
   return host === 'dashboard.pokoin.com'
-    || host === 'localhost'
-    || host.endsWith('.localhost')
-    || ((host === 'pokoin.com' || host === 'www.pokoin.com' || host === '127.0.0.1') && sellerDesk);
+    || ((host === 'pokoin.com' || host === 'www.pokoin.com' || host === 'localhost' || host.endsWith('.localhost') || host === '127.0.0.1') && sellerDesk);
 }
 
 export function gameIdFromHost(hostname = hostName(), pathname) {
@@ -398,7 +478,7 @@ export function gameIdFromHost(hostname = hostName(), pathname) {
   if (host === 'riftbound.pokoin.com' || host.startsWith('riftbound.')) {
     return 'riftbound';
   }
-  if (sellerDeskUsesGameOverride(host, path)) {
+  if (sellerDeskUsesGameOverride(host, path) || pathUsesPreferredGame(path)) {
     const override = readScanGameOverride();
     if (override) return override;
   }
@@ -437,7 +517,7 @@ export function gamePreviewHref(id, hostname = hostName()) {
 function sellerDeskRest(pathname = '') {
   let path = String(pathname || '');
   const parts = path.split('/').filter(Boolean);
-  if (parts[0] && SLUG_TO_ID[parts[0]]) {
+  if (parts[0] && (SLUG_TO_ID[parts[0]] || (parts[0] === 'pokemon' && GAME_SCOPED_SEGMENTS.has(parts[1] || '')))) {
     path = `/${parts.slice(1).join('/')}`;
   }
   const match = path.match(/^\/marketplace\/([^/]+)\/users\/([^/?#]+)(.*)$/);

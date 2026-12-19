@@ -3,7 +3,7 @@ import { useLocation } from '@solidjs/router';
 import { useGameNavigate } from './lib/game-navigate.js';
 import { hasFullCookieConsent } from '@market/cookie-consent.js';
 import { framedByChromeExtension } from '@market/extension-auth-bridge.js';
-import { gameBasename, gameHref, gameSwitchReloads, setGamePathSource } from '@market/game.js';
+import { gameBasename, gameHref, gameIdFromPath, gameSwitchReloads, setGamePathSource, setGamePrefSource, setPreferredGame, subscribePreferredGame } from '@market/game.js';
 import { isGamePrivatePath } from '@market/game-private-path.js';
 import { legacyDashboardHref } from '@market/punchouts.js';
 import { warmRecentsRail } from '@market/recents-rail.js';
@@ -175,8 +175,18 @@ export default function App(props) {
   // Before Chrome renders: game() follows the router, so a TCG switch does not
   // reload the document. Unset on teardown so a later tree is not stuck on a
   // disposed location.
+  const [gamePrefTick, setGamePrefTick] = createSignal(0);
+  const stopPrefSub = subscribePreferredGame(() => setGamePrefTick((n) => n + 1));
   setGamePathSource(() => location.pathname);
-  onCleanup(() => setGamePathSource(null));
+  setGamePrefSource(() => gamePrefTick());
+  // Sync searchbar TCG preference whenever the URL explicitly names a game (`/pokemon/marketplace`, `/one-piece/...`).
+  const initialExplicitGame = gameIdFromPath(untrack(() => location.pathname));
+  if (initialExplicitGame) setPreferredGame(initialExplicitGame);
+  onCleanup(() => {
+    stopPrefSub();
+    setGamePathSource(null);
+    setGamePrefSource(null);
+  });
   const framed = framedByChromeExtension();
   const [originDown, setOriginDown] = createSignal(typeof window !== 'undefined' && Boolean(window.__pokoinOriginDown));
   const [messagesUnread, setMessagesUnread] = createSignal(0);
@@ -248,6 +258,8 @@ export default function App(props) {
     if (pathname === seenPath) return;
     const prev = seenPath;
     seenPath = pathname;
+    const explicitGame = gameIdFromPath(pathname);
+    if (explicitGame) setPreferredGame(explicitGame);
     trackPageView(pathname);
     if (gameSwitchReloads(prev, pathname)) window.location.reload();
   }, { defer: true });

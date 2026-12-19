@@ -301,7 +301,7 @@ export default function Chrome(props) {
           >
             <span /><span /><span />
           </button>
-          <AppLink class="brand" to="/marketplace" aria-label={site().title}>
+          <AppLink class="brand" to="/marketplace" publicPath aria-label={site().title}>
             {/* Flyer wordmark: the coin mascot is the "o" in Pokoin. Phone keeps the round badge. */}
             <img class="brand-badge" src="/home/logo.png" alt="" width="40" height="40" />
             <PokoinWordmark />
@@ -337,7 +337,7 @@ export default function Chrome(props) {
           <SearchBox onNavigate={closeMenu} extensionDesk={extensionDesk} />
           <nav class="nav icon-nav" aria-label="Marketplace">
             <NavHover id="market" pop={navPop()} setPop={setNavPop} preview="MarketPreview">
-              <AppLink to="/marketplace" aria-label="Marketplace"><Svg d={ICO.storefront} /></AppLink>
+              <AppLink to="/marketplace" publicPath aria-label="Marketplace"><Svg d={ICO.storefront} /></AppLink>
             </NavHover>
             <NavHover id="messages" pop={navPop()} setPop={setNavPop} preview="MessagesPreview">
               <AppLink

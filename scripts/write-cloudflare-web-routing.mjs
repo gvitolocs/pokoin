@@ -61,6 +61,9 @@ export function redirectLines() {
   // so growing past 50+ TCGs never trips Workers Static Assets 100-dynamic / 2,000-static _redirects caps.
   // /sitemap is the human graph. /sitemap.xml and /sitemap-cards-001.xml are files.
   // Leaf prefixes are two exact rewrites. A rewrite to index.html loops in the assets router.
+  lines.push('# Explicit Pokémon marketplace home before dynamic /pokemon* species redirect.');
+  lines.push('/pokemon/marketplace /market/app 200');
+  lines.push('/pokemon/marketplace/ /market/app 200');
   lines.push('# Leaf SPA prefixes. Two exact rewrites; no splat.');
   for (const prefix of spa) {
     if (testBoards.includes(prefix) || SPA_WILDCARD.has(prefix)) continue;
@@ -69,6 +72,8 @@ export function redirectLines() {
   }
 
   lines.push('# Dynamic rules. The first * or :placeholder makes every following rule dynamic.');
+  lines.push('/pokemon/marketplace/* /market/app 200');
+  lines.push('/pokemon/product/* /market/app 200');
   lines.push('/pokemon* /marketplace/en/pokemon/:splat 301');
   lines.push('/sets* /marketplace/sets/:splat 301');
   lines.push('/eras* /marketplace/eras/:splat 301');

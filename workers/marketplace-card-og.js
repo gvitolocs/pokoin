@@ -131,13 +131,13 @@ export function parseCardPath(pathname) {
     return null;
   }
   const slug = match[1] ? match[1].toLowerCase() : '';
-  if (slug && !GAME_SLUGS[slug]) {
+  if (slug && slug !== 'pokemon' && !GAME_SLUGS[slug]) {
     return null;
   }
   return {
     language: (match[2] || 'en').toLowerCase(),
     cardId: realPublicCardId(match[3]),
-    game: slug ? GAME_SLUGS[slug] : '',
+    game: slug && slug !== 'pokemon' ? GAME_SLUGS[slug] : '',
   };
 }
 
@@ -151,7 +151,7 @@ export function languageLessCardRedirectPath(pathname) {
   const match = path.match(/^\/(?:([a-z0-9-]+)\/)?marketplace\/cards\/(\d+)\/([^/?#]+)\/?$/i);
   if (!match) return '';
   const gameSlug = match[1] ? match[1].toLowerCase() : '';
-  if (gameSlug && !GAME_SLUGS[gameSlug]) return '';
+  if (gameSlug && gameSlug !== 'pokemon' && !GAME_SLUGS[gameSlug]) return '';
   const prefix = gameSlug ? `/${gameSlug}` : '';
   return `${prefix}/marketplace/en/cards/${match[2]}/${match[3]}`;
 }
@@ -161,7 +161,8 @@ function languageLessCardsTree(pathname) {
   let path = String(pathname || '').split(/[?#]/)[0];
   if (path.length > 1 && path.endsWith('/')) path = path.slice(0, -1);
   const parts = path.split('/').filter(Boolean);
-  if (parts[0] && GAME_SLUGS[String(parts[0]).toLowerCase()]) parts.shift();
+  const firstSlug = String(parts[0] || '').toLowerCase();
+  if (firstSlug && (firstSlug === 'pokemon' || GAME_SLUGS[firstSlug])) parts.shift();
   return parts[0] === 'marketplace' && String(parts[1] || '').toLowerCase() === 'cards';
 }
 

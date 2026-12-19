@@ -74,9 +74,10 @@ function onClick(event) {
   }
   event.preventDefault();
   const state = anchor.getAttribute('state');
-  // A pokemon home link is the public path `/marketplace`. gameHref would
-  // prefix the current slug onto it; the public navigator leaves it alone.
-  const go = crossGameHome(here, path) && publicNavigator ? publicNavigator : navigator;
+  // Explicit public paths (e.g. Pokoin logo -> `/marketplace`, or cross-game
+  // home links) must not have the current game slug re-prefixed onto them.
+  const isPublic = anchor.hasAttribute('data-public-path') || crossGameHome(here, path);
+  const go = isPublic && publicNavigator ? publicNavigator : navigator;
   afterPaint(() => go(path, {
     resolve: false,
     replace: anchor.hasAttribute('replace'),

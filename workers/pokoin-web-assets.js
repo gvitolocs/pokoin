@@ -75,7 +75,8 @@ export default {
     const trimmed = pathname.replace(/^\/+|\/+$/g, '');
     if (trimmed) {
       const parts = trimmed.split('/');
-      if (GAME_SLUGS.has(parts[0])) {
+      const isPokemonPrefixed = parts[0] === 'pokemon' && (parts[1] === 'marketplace' || parts[1] === 'product');
+      if (GAME_SLUGS.has(parts[0]) || isPokemonPrefixed) {
         if (parts.length === 2 && GAME_PRIVATE_EXACT.has(parts[1])) {
           const target = new URL(`/${parts[1]}`, url);
           target.search = url.search;
