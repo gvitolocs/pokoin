@@ -1,3 +1,5 @@
+#![allow(clippy::result_large_err)]
+
 //! Native CardTrader product push (`_cardtrader_seller_listings.js`
 //! `pushListingToCardTrader` / `pushAndLinkListing`), shared by the listings
 //! sync engine and Scan Connect submit.
@@ -30,7 +32,11 @@ fn truthy(value: &Value) -> bool {
 
 /// `String(value || '').trim().slice(0, max)` (UTF-16 units).
 fn text(value: &Value, max: usize) -> String {
-    let raw = if truthy(value) { js_string(value) } else { String::new() };
+    let raw = if truthy(value) {
+        js_string(value)
+    } else {
+        String::new()
+    };
     raw.trim()
         .chars()
         .scan(0usize, |used, ch| {
@@ -66,7 +72,9 @@ fn json_number(n: f64) -> Value {
     if n.is_finite() && n.fract() == 0.0 && n.abs() < 9.007_199_254_740_992e15 {
         json!(n as i64)
     } else {
-        serde_json::Number::from_f64(n).map(Value::Number).unwrap_or(Value::Null)
+        serde_json::Number::from_f64(n)
+            .map(Value::Number)
+            .unwrap_or(Value::Null)
     }
 }
 
@@ -91,7 +99,9 @@ pub fn eur_price(pkn: f64) -> Option<f64> {
 /// commission a second time (2026-10-21: Spiderling 26 PKN went up at €0.13
 /// and netted €0.1178; at €0.14 it nets €0.1278 = 26 PKN).
 pub fn ct_ask_eur(pkn: f64, channel: crate::ct_fees::Channel) -> Option<f64> {
-    crate::ct_fees::rule().gross_eur(pkn, channel).filter(|price| *price > 0.0)
+    crate::ct_fees::rule()
+        .gross_eur(pkn, channel)
+        .filter(|price| *price > 0.0)
 }
 
 /// The seller's CardTrader channel a listing carries for a write
@@ -195,7 +205,11 @@ pub fn product_body(listing: &Value) -> ApiResult<Value> {
 
 /// A listing's game (`marketplace_game`); Pokémon when unset.
 pub fn listing_game(listing: &Value) -> String {
-    let raw = first(listing, &["marketplace_game", "marketplaceGame", "game"], 40);
+    let raw = first(
+        listing,
+        &["marketplace_game", "marketplaceGame", "game"],
+        40,
+    );
     crate::db::normalize_game(if raw.is_empty() { "pokemon" } else { &raw })
 }
 
@@ -206,7 +220,8 @@ pub fn listing_game(listing: &Value) -> String {
 /// listings group only when their products would carry the same finish.
 pub fn push_foil(listing: &Value) -> bool {
     if listing_game(listing) == "pokemon" {
-        first(listing, &["foilState", "foil_state"], 40).eq_ignore_ascii_case("reverse") || listing["reverse"] == true
+        first(listing, &["foilState", "foil_state"], 40).eq_ignore_ascii_case("reverse")
+            || listing["reverse"] == true
     } else {
         other_game_foil(listing)
     }
@@ -217,13 +232,19 @@ pub fn push_foil(listing: &Value) -> bool {
 pub fn is_graded(listing: &Value) -> bool {
     listing["graded"] == true
         || listing["graded"] == "t"
-        || ["grading_company", "gradingCompany", "grade", "certification_id", "certificationId"]
-            .iter()
-            .any(|key| match &listing[*key] {
-                Value::String(text) => !text.trim().is_empty(),
-                Value::Number(_) => true,
-                _ => false,
-            })
+        || [
+            "grading_company",
+            "gradingCompany",
+            "grade",
+            "certification_id",
+            "certificationId",
+        ]
+        .iter()
+        .any(|key| match &listing[*key] {
+            Value::String(text) => !text.trim().is_empty(),
+            Value::Number(_) => true,
+            _ => false,
+        })
 }
 
 /// A Pokoin listing's foil on a game other than Pokémon: imports store it as
@@ -231,7 +252,9 @@ pub fn is_graded(listing: &Value) -> bool {
 fn other_game_foil(listing: &Value) -> bool {
     listing["reverse"] == true
         || matches!(
-            first(listing, &["foilState", "foil_state"], 40).to_lowercase().as_str(),
+            first(listing, &["foilState", "foil_state"], 40)
+                .to_lowercase()
+                .as_str(),
             "reverse" | "foil" | "holo"
         )
 }
@@ -281,7 +304,11 @@ pub fn ct_condition(condition: &str, possible: &[Value]) -> Option<String> {
         return wanted.first().map(|value| value.to_string());
     }
     wanted.iter().find_map(|want| {
-        possible.iter().filter_map(Value::as_str).find(|value| value == want).map(str::to_string)
+        possible
+            .iter()
+            .filter_map(Value::as_str)
+            .find(|value| value == want)
+            .map(str::to_string)
     })
 }
 
@@ -298,41 +325,72 @@ pub fn blueprint_properties(
     editable: &[Value],
 ) -> ApiResult<serde_json::Map<String, Value>> {
     let named = |test: &dyn Fn(&str) -> bool| {
-        editable.iter().find(|property| property["name"].as_str().is_some_and(|name| test(name)))
+        editable
+            .iter()
+            .find(|property| property["name"].as_str().is_some_and(test))
     };
-    let possible = |property: &Value| property["possible_values"].as_array().cloned().unwrap_or_default();
+    let possible = |property: &Value| {
+        property["possible_values"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+    };
     let refuse = |what: &str| {
-        ApiError::bad_request(format!("CardTrader has no {what} for this card.")).with_code("cardtrader_facet_unsupported")
+        ApiError::bad_request(format!("CardTrader has no {what} for this card."))
+            .with_code("cardtrader_facet_unsupported")
     };
     let mut properties = serde_json::Map::new();
     let condition = field(listing, "condition", 20);
     let condition = match named(&|name| name == "condition") {
-        Some(property) => ct_condition(&condition, &possible(property)).ok_or_else(|| refuse("such condition"))?,
+        Some(property) => {
+            ct_condition(&condition, &possible(property)).ok_or_else(|| refuse("such condition"))?
+        }
         None => ct_condition(&condition, &[]).unwrap_or_else(|| "Near Mint".into()),
     };
     properties.insert("condition".into(), json!(condition));
     if let Some(property) = named(&|name| name.ends_with("_language")) {
         let language = field(listing, "language", 10);
-        let code = ct_language(&language, &possible(property)).ok_or_else(|| refuse("such language"))?;
-        properties.insert(property["name"].as_str().unwrap_or_default().to_string(), json!(code));
+        let code =
+            ct_language(&language, &possible(property)).ok_or_else(|| refuse("such language"))?;
+        properties.insert(
+            property["name"].as_str().unwrap_or_default().to_string(),
+            json!(code),
+        );
     }
     let boolean = |property: &Value| property["type"] == "boolean";
     let flags: [(bool, &dyn Fn(&str) -> bool, &str); 4] = [
-        (other_game_foil(listing), &|name: &str| name.ends_with("_foil"), "foil"),
+        (
+            other_game_foil(listing),
+            &|name: &str| name.ends_with("_foil"),
+            "foil",
+        ),
         (
             listing["firstEdition"] == true || listing["first_edition"] == true,
             &|name: &str| name == "first_edition" || name.ends_with("_first_edition"),
             "first edition",
         ),
-        (listing["signed"] == true, &|name: &str| name == "signed", "signed copy"),
-        (listing["altered"] == true, &|name: &str| name == "altered", "altered copy"),
+        (
+            listing["signed"] == true,
+            &|name: &str| name == "signed",
+            "signed copy",
+        ),
+        (
+            listing["altered"] == true,
+            &|name: &str| name == "altered",
+            "altered copy",
+        ),
     ];
     for (on, test, what) in flags {
         if !on {
             continue;
         }
-        let property = named(test).filter(|property| boolean(property)).ok_or_else(|| refuse(what))?;
-        properties.insert(property["name"].as_str().unwrap_or_default().to_string(), json!(true));
+        let property = named(test)
+            .filter(|property| boolean(property))
+            .ok_or_else(|| refuse(what))?;
+        properties.insert(
+            property["name"].as_str().unwrap_or_default().to_string(),
+            json!(true),
+        );
     }
     Ok(properties)
 }
@@ -428,7 +486,12 @@ pub enum PushOutcome {
 }
 
 /// `pushListingToCardTrader`, telling a rejected create from one in doubt.
-pub async fn push_product_outcome(fs: &dyn FirestoreStore, ct: &CardTraderClient, uid: &str, listing: &Value) -> PushOutcome {
+pub async fn push_product_outcome(
+    fs: &dyn FirestoreStore,
+    ct: &CardTraderClient,
+    uid: &str,
+    listing: &Value,
+) -> PushOutcome {
     push_product_outcome_on(fs, ct, uid, listing, None).await
 }
 
@@ -492,22 +555,35 @@ pub async fn create_with_token_for(
 async fn create_body(ct: &CardTraderClient, token: &str, body: Value) -> PushOutcome {
     let payload = match ct.create_product(token, body).await {
         Ok(payload) => payload,
-        Err(error) if crate::cardtrader::client::write_in_doubt(&error) => return PushOutcome::InDoubt(error),
+        Err(error) if crate::cardtrader::client::write_in_doubt(&error) => {
+            return PushOutcome::InDoubt(error)
+        }
         Err(error) => return PushOutcome::Rejected(error),
     };
-    let resource = payload.get("resource").or_else(|| payload.get("product")).unwrap_or(&payload);
+    let resource = payload
+        .get("resource")
+        .or_else(|| payload.get("product"))
+        .unwrap_or(&payload);
     let mut id = first(resource, &["id"], 80);
     if id.is_empty() {
         id = field(&payload, "id", 80);
     }
     if id.is_empty() {
-        return PushOutcome::InDoubt(ApiError::new(502, "CardTrader did not return a product id."));
+        return PushOutcome::InDoubt(ApiError::new(
+            502,
+            "CardTrader did not return a product id.",
+        ));
     }
     PushOutcome::Created(json!({ "productId": id, "sourceListingId": format!("ct:{id}") }))
 }
 
 /// `pushListingToCardTrader`: create the product with the seller's token.
-pub async fn push_product(fs: &dyn FirestoreStore, ct: &CardTraderClient, uid: &str, listing: &Value) -> ApiResult<Value> {
+pub async fn push_product(
+    fs: &dyn FirestoreStore,
+    ct: &CardTraderClient,
+    uid: &str,
+    listing: &Value,
+) -> ApiResult<Value> {
     push_product_on(fs, ct, uid, listing, None).await
 }
 
@@ -543,8 +619,18 @@ pub fn off_sale(status: &str) -> bool {
 }
 
 /// Upsert the push link row (`marketplace_cardtrader_product_links`).
-pub async fn upsert_push_link(writer: &PgPool, uid: &str, listing: &Value, pushed: &Value, id: uuid::Uuid, seller: &str, qty: i32) -> ApiResult<()> {
-    let bp = blueprint(&first(listing, &["cardId", "card_id"], 80)).map(|n| n.to_string()).unwrap_or_default();
+pub async fn upsert_push_link(
+    writer: &PgPool,
+    uid: &str,
+    listing: &Value,
+    pushed: &Value,
+    id: uuid::Uuid,
+    seller: &str,
+    qty: i32,
+) -> ApiResult<()> {
+    let bp = blueprint(&first(listing, &["cardId", "card_id"], 80))
+        .map(|n| n.to_string())
+        .unwrap_or_default();
     let freed = sqlx::query(crate::cardtrader::sync::FREE_STALE_LINK_SQL)
         .bind(if uid.is_empty() { seller } else { uid })
         .bind(field(pushed, "productId", 80))
@@ -580,6 +666,62 @@ fn is_missing_table(error: &sqlx::Error) -> bool {
 }
 
 /// `pushAndLinkListing`: push, then link the Pokoin listing to the product.
+/// Create a CardTrader product using an already-decrypted seller token, retrying
+/// once on HTTP 429 rate-limit responses.
+#[allow(clippy::result_large_err)]
+pub async fn create_with_token_retry(
+    ct: &CardTraderClient,
+    token: &str,
+    listing: &Value,
+) -> ApiResult<Value> {
+    let body = product_body(listing)?;
+    let first_attempt = create_body(ct, token, body.clone()).await;
+    match first_attempt {
+        PushOutcome::Created(pushed) => Ok(pushed),
+        PushOutcome::Rejected(err) | PushOutcome::InDoubt(err) if err.status == 429 => {
+            tokio::time::sleep(std::time::Duration::from_millis(750)).await;
+            match create_body(ct, token, body).await {
+                PushOutcome::Created(pushed) => Ok(pushed),
+                PushOutcome::Rejected(e) | PushOutcome::InDoubt(e) => Err(e),
+            }
+        }
+        PushOutcome::Rejected(err) | PushOutcome::InDoubt(err) => Err(err),
+    }
+}
+
+/// Push a listing to CardTrader using an already-decrypted token and link the
+/// created product id to the Pokoin listing row when `listing["id"]` is present.
+#[allow(clippy::result_large_err)]
+pub async fn push_and_link_with_token(
+    ct: &CardTraderClient,
+    writer: &PgPool,
+    uid: &str,
+    token: &str,
+    listing: &Value,
+) -> ApiResult<Value> {
+    let pushed = create_with_token_retry(ct, token, listing).await?;
+    let raw_id = field(listing, "id", 80);
+    if raw_id.is_empty() {
+        return Ok(pushed);
+    }
+    let id =
+        uuid::Uuid::parse_str(&raw_id).map_err(|_| ApiError::bad_request("Listing id invalid."))?;
+    let row = sqlx::query(
+        "update public.marketplace_user_listings set source_listing_id = $2, updated_at = now() where id = $1          returning id, source_listing_id, card_id, seller_uid, quantity_available",
+    )
+    .bind(id)
+    .bind(field(&pushed, "sourceListingId", 160))
+    .fetch_optional(writer)
+    .await?;
+    if let Some(row) = row {
+        use sqlx::Row;
+        let qty = row.try_get::<i32, _>("quantity_available").unwrap_or(0);
+        let seller = row.try_get::<String, _>("seller_uid").unwrap_or_default();
+        upsert_push_link(writer, uid, listing, &pushed, id, &seller, qty).await?;
+    }
+    Ok(pushed)
+}
+
 pub async fn push_and_link(
     fs: &dyn FirestoreStore,
     ct: &CardTraderClient,
@@ -592,7 +734,8 @@ pub async fn push_and_link(
     if raw_id.is_empty() {
         return Ok(pushed);
     }
-    let id = uuid::Uuid::parse_str(&raw_id).map_err(|_| ApiError::bad_request("Listing id invalid."))?;
+    let id =
+        uuid::Uuid::parse_str(&raw_id).map_err(|_| ApiError::bad_request("Listing id invalid."))?;
     let row = sqlx::query(
         "update public.marketplace_user_listings set source_listing_id = $2, updated_at = now() where id = $1 \
          returning id, source_listing_id, card_id, seller_uid, quantity_available",

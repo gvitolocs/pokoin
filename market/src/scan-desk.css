@@ -3968,3 +3968,72 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   border-color: rgba(247, 211, 84, 0.55);
   color: var(--yellow, #ffd33d);
 }
+
+/* Submit modal animated loading bar & reactive CardTrader progress banner. */
+.scan-submit-progress {
+  margin: 0.75rem 0 0.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.scan-submit-progress-label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--yellow);
+}
+.scan-submit-progress-track,
+.scan-ct-progress-track {
+  position: relative;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+.scan-submit-progress-bar {
+  position: absolute;
+  inset: 0;
+  width: 42%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f5c542, #ffe380);
+  animation: scan-indeterminate 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+@keyframes scan-indeterminate {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(260%); }
+}
+.scan-ct-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin: 0.5rem 0 0.75rem;
+  padding: 0.7rem 0.9rem;
+  border-radius: 10px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: rgba(14, 165, 233, 0.1);
+}
+.scan-ct-progress.is-done {
+  border-color: rgba(74, 222, 128, 0.35);
+  background: rgba(34, 197, 94, 0.1);
+}
+.scan-ct-progress.is-warn {
+  border-color: rgba(251, 191, 36, 0.4);
+  background: rgba(245, 158, 11, 0.12);
+}
+.scan-ct-progress-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.85rem;
+  font-size: 0.84rem;
+}
+.scan-ct-progress-head strong { color: #fff; }
+.scan-ct-progress-note { color: var(--muted); font-size: 0.78rem; margin-right: auto; }
+.scan-ct-progress-bar {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #38bdf8, #818cf8);
+  transition: width 0.35s ease;
+}
+.scan-ct-progress.is-done .scan-ct-progress-bar { background: linear-gradient(90deg, #22c55e, #4ade80); }
+.scan-ct-progress.is-warn .scan-ct-progress-bar { background: linear-gradient(90deg, #f59e0b, #fbbf24); }

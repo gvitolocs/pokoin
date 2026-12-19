@@ -248,6 +248,60 @@ function ScanDeskDesk(props) {
   const [confirmOverwriteAll, setConfirmOverwriteAll] = createSignal(false);
   const [replaceFor, setReplaceFor] = createSignal('');
   const [submitting, setSubmitting] = createSignal(false);
+  // Reactive CardTrader push progress for large batches (survives switching to a new batch).
+  const [ctPush, setCtPush] = createSignal(null);
+  let ctPollTimer = 0;
+  function stopCtPoll() {
+    if (ctPollTimer) {
+      window.clearTimeout(ctPollTimer);
+      ctPollTimer = 0;
+    }
+  }
+  function trackCardTraderPush(batchId, initialCt, rowsSnapshot) {
+    stopCtPoll();
+    if (!batchId || !initialCt) return;
+    const total = Number(initialCt.total) || Number(initialCt.done) || 0;
+    setCtPush({
+      batchId,
+      pending: Boolean(initialCt.pending),
+      ok: initialCt.ok !== false,
+      total,
+      done: Number(initialCt.done) || 0,
+      succeeded: Number(initialCt.succeeded ?? initialCt.productIds?.length ?? 0),
+      failed: Number(initialCt.failed ?? initialCt.errors?.length ?? 0),
+      errorLine: initialCt.ok === false ? cardtraderRefusalLine(initialCt.errors, rowsSnapshot || list()) : '',
+    });
+    if (!initialCt.pending) return;
+    const poll = async () => {
+      try {
+        const t = await token();
+        const snap = await scanApi.batch(t, batchId);
+        const ct = snap?.batch?.submitResult?.cardtrader;
+        if (!ct) return;
+        const nextTotal = Number(ct.total) || total;
+        const nextDone = Number(ct.done) || 0;
+        const nextSucceeded = Number(ct.succeeded ?? ct.productIds?.length ?? 0);
+        const nextFailed = Number(ct.failed ?? ct.errors?.length ?? 0);
+        setCtPush({
+          batchId,
+          pending: Boolean(ct.pending),
+          ok: ct.ok !== false,
+          total: nextTotal,
+          done: nextDone,
+          succeeded: nextSucceeded,
+          failed: nextFailed,
+          errorLine: ct.ok === false ? cardtraderRefusalLine(ct.errors, rowsSnapshot || snap.items || []) : '',
+        });
+        if (ct.pending) {
+          ctPollTimer = window.setTimeout(poll, 1500);
+        }
+      } catch (_) {
+        ctPollTimer = window.setTimeout(poll, 2500);
+      }
+    };
+    ctPollTimer = window.setTimeout(poll, 1200);
+  }
+  onCleanup(() => stopCtPoll());
   const [problems, setProblems] = createSignal({});
   /** Finalize intent: list → listings+ownership; collection → ownership only; safe → Trade Safe binder. */
   const [submitIntent, setSubmitIntent] = createSignal('list');
@@ -3151,7 +3205,10 @@ function ScanDeskDesk(props) {
       setBatch((current) => ({ ...current, ...data.batch }));
       setConfirmOpen(false);
       setProblems({});
-      if (data.cardtrader && data.cardtrader.ok === false) {
+      if (data.cardtrader && !data.cardtrader.skipped) {
+        trackCardTraderPush(b.id, data.cardtrader, list());
+      }
+      if (data.cardtrader && data.cardtrader.ok === false && !data.cardtrader.pending) {
         setError(cardtraderRefusalLine(data.cardtrader.errors, list()));
       }
       // Pricing runs once per group and once per strategy the rows named
@@ -3356,6 +3413,37 @@ function ScanDeskDesk(props) {
             + New tab
           </button>
         </nav>
+      </Show>
+
+      <Show when={ctPush()}>
+        {(job) => {
+          const pct = () => (job().total > 0 ? Math.min(100, Math.round((job().done / job().total) * 100)) : 0);
+          return (
+            <div class={['scan-ct-progress', { 'is-done': !job().pending && job().ok, 'is-warn': !job().pending && !job().ok }]} role="status" aria-live="polite">
+              <div class="scan-ct-progress-head">
+                <strong>
+                  <Show
+                    when={job().pending}
+                    fallback={job().ok
+                      ? `Listed ${job().succeeded}/${job().total} on CardTrader`
+                      : `CardTrader finished: ${job().succeeded}/${job().total} listed (${job().failed} failed)`}
+                  >
+                    {`Listing on CardTrader: ${job().done}/${job().total} (${pct()}%)`}
+                  </Show>
+                </strong>
+                <span class="scan-ct-progress-note">
+                  {job().pending ? 'Pokoin listings are live — you can start a new batch now' : (job().errorLine || 'All synced')}
+                </span>
+                <Show when={!job().pending}>
+                  <button type="button" class="linkish" onClick={() => setCtPush(null)}>Dismiss</button>
+                </Show>
+              </div>
+              <div class="scan-ct-progress-track">
+                <div class={['scan-ct-progress-bar', { 'is-active': job().pending }]} style={{ width: `${job().pending ? Math.max(4, pct()) : 100}%` }} />
+              </div>
+            </div>
+          );
+        }}
       </Show>
 
       <Show when={error()}>
@@ -4174,8 +4262,20 @@ function ScanDeskDesk(props) {
           <div class="scan-modal-box">
             <h2>{submitLabel(counts(), { intent: submitIntent(), targets: pendingTargets })}?</h2>
             <p>{confirmCopy()}</p>
+            <Show when={submitting()}>
+              <div class="scan-submit-progress" role="status" aria-live="polite">
+                <div class="scan-submit-progress-label">
+                  {pendingTargets?.cardtrader
+                    ? `Creating ${counts().ready} Pokoin listings & queueing CardTrader…`
+                    : `Saving ${counts().ready} ${counts().ready === 1 ? 'listing' : 'listings'}…`}
+                </div>
+                <div class="scan-submit-progress-track">
+                  <div class="scan-submit-progress-bar" />
+                </div>
+              </div>
+            </Show>
             <div class="scan-modal-actions">
-              <button type="button" class="btn ghost" onClick={() => setConfirmOpen(false)}>Cancel (Esc)</button>
+              <button type="button" class="btn ghost" onClick={() => setConfirmOpen(false)} disabled={submitting()}>Cancel (Esc)</button>
               <AutoFocusButton class="btn" onClick={() => submit(pendingTargets)} disabled={submitting()}>
                 {submitting() ? 'Adding…' : 'Add (Enter)'}
               </AutoFocusButton>
