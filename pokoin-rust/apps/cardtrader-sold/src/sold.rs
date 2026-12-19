@@ -1150,4 +1150,122 @@ mod tests {
             SalePrice::Skipped
         );
     }
+
+    #[test]
+    fn quantity_decreased_survives_subsequent_nights_and_later_vanish() {
+        let mut shaper = Shaper::new(0.005, HashMap::new());
+        let mut engine = Engine::default();
+        engine.pokemon = true;
+
+        // Days 100..=103: warmup so listing 3 (qty 3) is >= MIN_AGE_DAYS old.
+        for day in 100..=103 {
+            let rows = vec![
+                make_listing(&mut shaper, 2, 20, 1, 0.11, "NM", true, false),
+                make_listing(&mut shaper, 3, 30, 3, 0.33, "Near Mint", true, false),
+            ];
+            let night = Night::new(day);
+            engine.expansion(night, 1, rows);
+            engine.finalize(night);
+        }
+
+        // Day 104: listing 3 drips 3 -> 2 (QuantityDecreased).
+        // Day 105: listing 3 stays live at qty 2 (must NOT retract day 104).
+        // Day 106: listing 3 drips 2 -> 1 (second QuantityDecreased; must NOT retract day 104).
+        // Day 107: listing 3 sells its last copy 1 -> 0 (vanished InferredSale; must NOT be
+        //          suppressed by earlier QuantityDecreased episodes on the same listing id).
+        // Days 108..=109: listing 3 stays absent so day 107 confirms across 3 absences.
+        for day in 104..=109 {
+            let mut rows = vec![make_listing(&mut shaper, 2, 20, 1, 0.11, "NM", true, false)];
+            match day {
+                104 | 105 => {
+                    rows.push(make_listing(
+                        &mut shaper,
+                        3,
+                        30,
+                        2,
+                        0.33,
+                        "Near Mint",
+                        true,
+                        false,
+                    ));
+                }
+                106 => {
+                    rows.push(make_listing(
+                        &mut shaper,
+                        3,
+                        30,
+                        1,
+                        0.33,
+                        "Near Mint",
+                        true,
+                        false,
+                    ));
+                }
+                _ => {}
+            }
+            let night = Night::new(day);
+            engine.expansion(night, 1, rows);
+            engine.finalize(night);
+        }
+
+        let rows = sold_rows(&engine, &shaper.strings, 104, 109);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].key.day, 104);
+        assert_eq!(rows[0].sold_qty, 1);
+        assert_eq!(rows[0].median_pkn, 22.0);
+        assert_eq!(rows[1].key.day, 106);
+        assert_eq!(rows[1].sold_qty, 1);
+        assert_eq!(rows[1].median_pkn, 22.0);
+        assert_eq!(rows[2].key.day, 107);
+        assert_eq!(rows[2].sold_qty, 1);
+        assert_eq!(rows[2].median_pkn, 22.0);
+    }
+
+    #[test]
+    fn inferred_sale_still_retracts_when_listing_returns() {
+        let mut shaper = Shaper::new(0.005, HashMap::new());
+        let mut engine = Engine::default();
+        engine.pokemon = true;
+
+        for day in 100..=103 {
+            let rows = vec![
+                make_listing(&mut shaper, 1, 10, 1, 0.11, "Near Mint", true, false),
+                make_listing(&mut shaper, 2, 20, 1, 0.14, "Near Mint", true, false),
+            ];
+            let night = Night::new(day);
+            engine.expansion(night, 1, rows);
+            engine.finalize(night);
+        }
+        // Day 104: listing 1 disappears; Day 105: listing 1 returns -> must retract.
+        for day in 104..=107 {
+            let mut rows = vec![make_listing(
+                &mut shaper,
+                2,
+                20,
+                1,
+                0.14,
+                "Near Mint",
+                true,
+                false,
+            )];
+            if day >= 105 {
+                rows.push(make_listing(
+                    &mut shaper,
+                    1,
+                    10,
+                    1,
+                    0.11,
+                    "Near Mint",
+                    true,
+                    false,
+                ));
+            }
+            let night = Night::new(day);
+            engine.expansion(night, 1, rows);
+            engine.finalize(night);
+        }
+
+        let rows = sold_rows(&engine, &shaper.strings, 104, 107);
+        assert!(rows.is_empty());
+    }
 }

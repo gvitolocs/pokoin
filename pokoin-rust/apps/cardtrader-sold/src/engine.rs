@@ -137,6 +137,15 @@ impl Episode {
         matches!(self.status, Status::Pending | Status::Provisional)
             && self.removed_day >= window_from
     }
+
+    /// An open disappearance episode (vanished listing/stack) that should be
+    /// retracted if the listing or seller stack reappears, and that suppresses
+    /// duplicate vanish rows for the same listing inside the correction window.
+    /// Same-id `QuantityDecreased` drips stay live on the book with their
+    /// remaining quantity, so they are never open disappearances.
+    fn open_disappearance(&self, window_from: Day) -> bool {
+        self.open(window_from) && self.reason != Reason::QuantityDecreased
+    }
 }
 
 /// One night: removed on `removed`, imported on `removed + 1`.
@@ -330,12 +339,15 @@ impl Engine {
 
         let keys: FxSet<StackKey> = incoming.iter().map(StackKey::of).collect();
 
-        // Corrections: open episodes whose listing id or seller stack is back.
+        // Corrections: open disappearance episodes whose listing id or seller stack is back.
+        // Same-id `QuantityDecreased` drips belong to listings that remained live on the book,
+        // so seeing the listing or seller stack again on later nights must not retract them.
         let mut retract: BTreeSet<usize> = BTreeSet::new();
         for row in &incoming {
             for &index in self.by_listing.get(&row.id).into_iter().flatten() {
                 let episode = &self.episodes[index];
-                if episode.open(night.window_from) && episode.listing.seller != EMPTY {
+                if episode.open_disappearance(night.window_from) && episode.listing.seller != EMPTY
+                {
                     retract.insert(index);
                 }
             }
@@ -344,7 +356,7 @@ impl Engine {
         for blueprint in &incoming_blueprints {
             for &index in self.by_blueprint.get(blueprint).into_iter().flatten() {
                 let episode = &self.episodes[index];
-                if episode.open(night.window_from)
+                if episode.open_disappearance(night.window_from)
                     && episode.listing.seller != EMPTY
                     && episode.continuity.is_none()
                     && keys.contains(&StackKey::of(&episode.listing))
@@ -501,7 +513,7 @@ impl Engine {
                 .get(&snap.listing.id)
                 .into_iter()
                 .flatten()
-                .any(|&index| self.episodes[index].open(night.window_from));
+                .any(|&index| self.episodes[index].open_disappearance(night.window_from));
             if has_open {
                 continue;
             }
