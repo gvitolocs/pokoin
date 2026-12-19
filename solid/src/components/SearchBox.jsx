@@ -485,20 +485,31 @@ export default function SearchBox(props) {
   });
 
   // Global `/` focuses the main header searchbar (ignored in inputs & dialogs).
+  // Focusing on the next frame (after preventDefault in capture phase) ensures
+  // Chromium / CDP never leaks the literal `/` char into the newly focused input.
   if (!props.hero && !props.extensionDesk) {
     onSettled(() => {
-      if (typeof window === 'undefined') return undefined;
+      if (typeof document === 'undefined') return undefined;
+      let focusTimer = 0;
       const onSlash = (event) => {
         if (!shouldFocusSearchOnSlash(event, document.activeElement)) return;
         if (!inputEl) return;
         event.preventDefault();
+        event.stopPropagation();
         onIntent();
-        inputEl.focus();
-        inputEl.select();
-        setOpen(true);
+        clearTimeout(focusTimer);
+        focusTimer = setTimeout(() => {
+          if (!inputEl) return;
+          inputEl.focus();
+          inputEl.select();
+          setOpen(true);
+        }, 0);
       };
-      window.addEventListener('keydown', onSlash);
-      return () => window.removeEventListener('keydown', onSlash);
+      document.addEventListener('keydown', onSlash, true);
+      return () => {
+        clearTimeout(focusTimer);
+        document.removeEventListener('keydown', onSlash, true);
+      };
     });
   }
 
