@@ -11,13 +11,14 @@ import { gameHref } from '@market/game.js';
 export default function AppLink(props) {
   const href = () => marketUrl(props.to);
   const external = () => String(href()).startsWith('http');
-  const prefixed = () => gameHref(href());
+  const prefixed = () => (props.publicPath ? href() : gameHref(href()));
   const rel = () => [props.rel, authAnchorRel(props.to)].filter(Boolean).join(' ') || undefined;
   const link = useLinkState(() => (external() ? '' : prefixed()));
   return (
     <a
       class={[props.class, { active: !external() && link.active() }]}
       href={prefixed()}
+      data-public-path={props.publicPath ? '1' : undefined}
       title={props.title}
       aria-label={props['aria-label']}
       rel={rel()}
