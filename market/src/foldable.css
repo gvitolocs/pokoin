@@ -34,6 +34,11 @@
     font-size: 16px;
   }
 
+  .search-input-wrap:has(> input:focus) .search-kbd-hint,
+  .search-input-wrap:has(> input:not(:placeholder-shown)) .search-kbd-hint {
+    opacity: 0;
+  }
+
   .search-lead {
     gap: 0;
   }
