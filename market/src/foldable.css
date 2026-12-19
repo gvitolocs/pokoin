@@ -1,0 +1,253 @@
+/*
+ * Foldable-phone & dual-screen optimizations for pokoin-web.
+ *
+ * Covers four real foldable form factors:
+ * 1. Narrow outer cover displays (<= 380px, e.g. Galaxy Z Fold 344px, Pixel Fold 360px).
+ * 2. Unfolded near-square inner screens (721px–960px, e.g. Z Fold 768x904 / 884x1104).
+ * 3. Book posture (2 side-by-side viewport segments around a vertical hinge).
+ * 4. Tabletop / flex posture (2 stacked viewport segments around a horizontal hinge).
+ */
+
+/* ==========================================================================
+   1. Narrow Outer Cover Screens (<= 380px)
+   ========================================================================== */
+@media (max-width: 380px) {
+  .topbar-row {
+    --topbar-logo: 32px;
+    --topbar-flag: 26px;
+    gap: 0.3rem;
+    padding: 0 0.45rem;
+  }
+
+  .burger {
+    width: 32px;
+    height: 32px;
+    padding: 6px;
+  }
+
+  .search-pill {
+    min-height: 40px;
+  }
+
+  .search-pill input {
+    padding: 0 0.4rem 0 0.5rem;
+    font-size: 16px;
+  }
+
+  .search-lead {
+    gap: 0;
+  }
+
+  .game-select > button,
+  .lang-toggle > button,
+  .print-lang-toggle > button {
+    padding-inline: 0.3rem;
+  }
+
+  main {
+    padding: 0.65rem 0.6rem 1.4rem;
+  }
+
+  /* Prevent Card Desk header & condition chips from overflowing 344px width */
+  .asset-title-row {
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+
+  .asset-header .offer-wrap {
+    flex: 1 1 100%;
+    max-width: 100%;
+  }
+
+  .desk-band .deal-facet-row[aria-label="Condition"] {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .desk-band .deal-chip {
+    padding: 0.22rem 0.32rem;
+    font-size: 0.72rem;
+  }
+
+  .grid.search-grid,
+  .home-browse-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+
+  .promo-slide {
+    padding: 0.2rem 0.75rem 1.2rem;
+  }
+
+  .foot-grid {
+    grid-template-columns: 1fr;
+    gap: 1.15rem;
+  }
+
+  /* Keep ScanDesk toolbar usable on narrow cover displays */
+  .scan-bar,
+  .scan-head-actions {
+    gap: 0.35rem;
+  }
+
+  .scan-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.55rem;
+  }
+}
+
+/* ==========================================================================
+   2. Unfolded Near-Square Inner Displays (721px–960px, e.g. Z Fold / Pixel Fold)
+   ========================================================================== */
+@media (min-width: 721px) and (max-width: 960px) {
+  .topbar-row {
+    gap: 0.45rem;
+    padding: 0 0.85rem;
+  }
+
+  .brand-word {
+    font-size: 1.65rem;
+  }
+
+  /* Give Card Desk artwork, chart, and listings breathing room instead of cramped 3-col */
+  .card-desk {
+    grid-template-columns: minmax(210px, 255px) minmax(0, 1fr);
+    grid-template-areas:
+      "art band"
+      "art graph"
+      "cheap offers"
+      "sell sell";
+    gap: 0.9rem;
+  }
+
+  .prod-layout {
+    grid-template-columns: minmax(220px, 260px) minmax(0, 1fr);
+    gap: 1rem;
+  }
+
+  .grid.search-grid,
+  .home-browse-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.8rem;
+  }
+
+  /* Web scanner: keep side-by-side on unfolded inner screens (>= 760px) */
+  .scan-layout {
+    grid-template-columns: minmax(0, 1.15fr) minmax(260px, 0.85fr);
+    gap: 1rem;
+  }
+
+  /* Keep modal overlays comfortably framed on near-square displays */
+  .modal-card,
+  .scan-modal-box {
+    max-width: min(34rem, calc(100vw - 2rem));
+  }
+}
+
+/* ==========================================================================
+   3. Book Posture — Dual Side-by-Side Screens (Vertical Hinge)
+   ========================================================================== */
+@media (horizontal-viewport-segments: 2) {
+  :root {
+    --fold-left-w: env(viewport-segment-width 0 0);
+    --fold-right-w: env(viewport-segment-width 1 0);
+    --fold-right-x: env(viewport-segment-left 1 0);
+    --fold-hinge-w: calc(env(viewport-segment-left 1 0) - env(viewport-segment-right 0 0));
+  }
+
+  /* Card Detail Desk: Artwork on left screen, pricing & listings on right screen */
+  .card-desk {
+    grid-template-columns: calc(var(--fold-left-w) - 2rem) minmax(0, 1fr);
+    column-gap: calc(var(--fold-hinge-w) + 1.5rem);
+    grid-template-areas:
+      "art band"
+      "art graph"
+      "art cheap"
+      "art offers"
+      "art sell";
+  }
+
+  .card-desk > .vault-panel,
+  .card-desk > .shop-terminal {
+    grid-column: 2;
+  }
+
+  /* Web Scanner (/scan): Camera stage on left screen, results & actions on right screen */
+  .scan-layout {
+    grid-template-columns: calc(var(--fold-left-w) - 2rem) minmax(0, 1fr);
+    column-gap: calc(var(--fold-hinge-w) + 1.5rem);
+    align-items: start;
+  }
+
+  .scan-stage {
+    max-height: calc(100dvh - var(--topbar-h, 58px) - 8rem);
+  }
+
+  /* Keep modals, dialogs, and centered pickers cleanly off the fold crease */
+  .modal-backdrop,
+  .scan-modal {
+    justify-items: center;
+    padding-left: calc(var(--fold-right-x) + 1rem);
+    padding-right: 1rem;
+  }
+
+  .modal-card,
+  .scan-modal-box {
+    max-width: calc(var(--fold-right-w) - 2rem);
+  }
+
+  .search-lead .lang-menu.game-menu,
+  .lang-menu.game-menu,
+  .search-lead .lang-toggle > .lang-menu,
+  .lang-toggle > .lang-menu {
+    left: calc(var(--fold-left-w) / 2);
+    max-width: calc(var(--fold-left-w) - 1.5rem);
+  }
+}
+
+/* ==========================================================================
+   4. Tabletop / Flex Posture — Stacked Screens (Horizontal Hinge)
+   ========================================================================== */
+@media (vertical-viewport-segments: 2) {
+  :root {
+    --fold-top-h: env(viewport-segment-height 0 0);
+    --fold-bottom-y: env(viewport-segment-top 1 0);
+    --fold-bottom-h: env(viewport-segment-height 1 0);
+    --fold-hinge-h: calc(env(viewport-segment-top 1 0) - env(viewport-segment-bottom 0 0));
+  }
+
+  /* Hands-free tabletop card scanning: camera in upper half, results in lower half */
+  .scan-page .scan-head,
+  .scan-page .scan-catalogs {
+    margin-bottom: 0.45rem;
+  }
+
+  .scan-layout {
+    grid-template-columns: 1fr;
+    row-gap: calc(var(--fold-hinge-h) + 0.75rem);
+  }
+
+  .scan-stage {
+    aspect-ratio: auto;
+    height: max(200px, calc(var(--fold-top-h) - var(--topbar-h, 58px) - 7.5rem));
+    max-height: calc(var(--fold-top-h) - var(--topbar-h, 58px) - 2rem);
+  }
+
+  .scan-side {
+    min-height: calc(var(--fold-bottom-h) - 2rem);
+  }
+
+  /* Modals stay inside the lower interactive segment so controls stay reachable */
+  .modal-backdrop,
+  .scan-modal {
+    align-items: end;
+    padding-top: calc(var(--fold-bottom-y) + 0.75rem);
+    padding-bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  .modal-card,
+  .scan-modal-box {
+    max-height: calc(var(--fold-bottom-h) - 2rem);
+    overflow-y: auto;
+  }
+}
