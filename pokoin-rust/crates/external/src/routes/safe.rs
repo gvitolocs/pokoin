@@ -1,5 +1,6 @@
 //! `/api/marketplace-safe` — Trade Safe binder and live trade completion.
 
+#![allow(clippy::result_large_err)]
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, Uri};

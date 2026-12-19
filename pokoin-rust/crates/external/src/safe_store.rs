@@ -4,6 +4,7 @@
 //! `user_card_collections` (personal keeper binder), built specifically for
 //! live peer-to-peer trading and side-by-side card valuation.
 
+#![allow(clippy::result_large_err)]
 use serde_json::{json, Value};
 use sqlx::{PgPool, Row};
 

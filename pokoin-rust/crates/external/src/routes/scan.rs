@@ -1,5 +1,6 @@
 //! `/api/scan/*` recognition proxies and the Scan Connect gap markers.
 
+#![allow(clippy::result_large_err)]
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::Uri;
