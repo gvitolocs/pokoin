@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, flush, For, onSettled, Show, untrack } from 'solid-js';
+import { createEffect, createMemo, createSignal, flush, For, onCleanup, onSettled, Show, untrack } from 'solid-js';
 import { useLocation, useSearchParams } from '@solidjs/router';
 import StockNav from '../components/StockNav.jsx';
 import { createSmoothNumber } from '../lib/smooth-number.js';

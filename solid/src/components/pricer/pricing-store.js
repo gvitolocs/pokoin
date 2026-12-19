@@ -57,8 +57,15 @@ export function createPricing(options = {}) {
     setVersion(versionValue);
   }
 
+  const pendingDeleteIds = new Set();
+
   function publish(data) {
-    if (data.strategies) setStrategies(() => data.strategies);
+    if (data.strategies) {
+      const filtered = pendingDeleteIds.size
+        ? data.strategies.filter((entry) => !pendingDeleteIds.has(entry.id))
+        : data.strategies;
+      setStrategies(() => filtered);
+    }
     if (data.groups) setGroups(() => data.groups);
     if (data.memberships) setPairs(() => data.memberships);
     bump();
@@ -153,8 +160,50 @@ export function createPricing(options = {}) {
       commitPreview(local.deleteStrategy(previewState, id));
       return;
     }
-    const token = await getBearer();
-    await settle(await deletePricingStrategy(id, token));
+    const uid = authUid();
+    const prevList = untrack(strategies);
+    const removedIdx = prevList.findIndex((entry) => entry.id === id);
+    const removedEntry = removedIdx >= 0 ? prevList[removedIdx] : null;
+    pendingDeleteIds.add(id);
+    setError('');
+    setStrategies((list) => list.filter((entry) => entry.id !== id));
+    const cached = pricingCache.get(uid);
+    if (cached?.data?.strategies) {
+      pricingCache.set(uid, {
+        ...cached,
+        data: { ...cached.data, strategies: cached.data.strategies.filter((entry) => entry.id !== id) },
+      });
+    }
+    bump();
+
+    // Finish deletion in the background so the strategy disappears immediately.
+    void (async () => {
+      try {
+        const token = await getBearer();
+        const data = await deletePricingStrategy(id, token);
+        pendingDeleteIds.delete(id);
+        if (authUid() !== uid) return;
+        publish(data);
+        if (pendingDeleteIds.size === 0) {
+          await refresh({ force: true }).catch((err) => setError(err.message || 'Could not reload your pricing groups.'));
+        }
+      } catch (err) {
+        pendingDeleteIds.delete(id);
+        if (authUid() === uid) {
+          pricingCache.delete(uid);
+          if (removedEntry) {
+            setStrategies((list) => {
+              if (list.some((entry) => entry.id === id)) return list;
+              const next = list.slice();
+              next.splice(Math.min(removedIdx, next.length), 0, removedEntry);
+              return next;
+            });
+            bump();
+          }
+          setError(err.message || 'Could not delete the strategy.');
+        }
+      }
+    })();
   }
 
   /**
