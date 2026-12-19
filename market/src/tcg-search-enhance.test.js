@@ -1,0 +1,141 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { GAMES } from './game.js';
+import {
+  TCG_SEARCH_PROFILES,
+  clearRecentSearches,
+  expandCommunityQuery,
+  formatExpansionSummary,
+  readRecentSearches,
+  rememberRecentSearch,
+  shouldFocusSearchOnSlash,
+  tcgPopularChips,
+  tcgSearchPlaceholder,
+  tcgSearchTip,
+} from './tcg-search-enhance.js';
+
+test('every single game in market/src/game.js has a tailored community search profile', () => {
+  const games = Object.values(GAMES);
+  assert.ok(games.length >= 54, `expected at least 54 games, got ${games.length}`);
+  for (const g of games) {
+    const profile = TCG_SEARCH_PROFILES[g.id];
+    assert.ok(profile, `missing TCG_SEARCH_PROFILES entry for game "${g.id}" (${g.name})`);
+    assert.ok(profile.placeholder && profile.placeholder.length >= 12, `placeholder too short for ${g.id}`);
+    assert.ok(profile.tip && profile.tip.length >= 12, `tip too short for ${g.id}`);
+    assert.ok(Array.isArray(profile.chips) && profile.chips.length >= 4, `expected >= 4 chips for ${g.id}`);
+    assert.equal(tcgSearchPlaceholder(g.id, g.name), profile.placeholder);
+    assert.equal(tcgPopularChips(g.id).length, profile.chips.length);
+    assert.equal(tcgSearchTip(g.id), profile.tip);
+  }
+});
+
+test('One Piece card codes and community shortcuts expand cleanly without cross-game bleed', () => {
+  const code = expandCommunityQuery('op5 119', 'one_piece');
+  assert.equal(code.didExpand, true);
+  assert.equal(code.expanded, 'OP05-119');
+
+  const padded = expandCommunityQuery('op05 119', 'one_piece');
+  assert.equal(padded.didExpand, true);
+  assert.equal(padded.expanded, 'OP05-119');
+
+  const aa = expandCommunityQuery('luffy aa', 'one_piece');
+  assert.equal(aa.didExpand, true);
+  assert.equal(aa.expanded, 'luffy Alternate Art');
+
+  const g5 = expandCommunityQuery('gear 5 manga', 'one_piece');
+  assert.equal(g5.didExpand, true);
+  assert.equal(g5.expanded, 'Monkey.D.Luffy manga');
+
+  // Lone 2-char token must NOT hijack mid-word typing!
+  const lone = expandCommunityQuery('aa', 'one_piece');
+  assert.equal(lone.didExpand, false);
+  assert.equal(lone.expanded, 'aa');
+
+  // One Piece slang must not bleed into Magic.
+  const cross = expandCommunityQuery('doffy', 'magic');
+  assert.equal(cross.didExpand, false);
+});
+
+test('Magic set codes, nicknames, and paired variant abbreviations expand cleanly', () => {
+  assert.equal(expandCommunityQuery('mh3', 'magic').expanded, 'Modern Horizons 3');
+  assert.equal(expandCommunityQuery('bob', 'magic').expanded, 'Dark Confidant');
+  assert.equal(expandCommunityQuery('sad robot', 'magic').expanded, 'Solemn Simulacrum');
+  assert.equal(expandCommunityQuery('sheoldred bl', 'magic').expanded, 'sheoldred Borderless');
+  assert.equal(expandCommunityQuery('bl', 'magic').didExpand, false);
+});
+
+test('Yu-Gi-Oh! QCR, Starlight, staples, and set-card codes expand cleanly', () => {
+  assert.equal(expandCommunityQuery('bewd', 'yugioh').expanded, 'Blue-Eyes White Dragon');
+  assert.equal(expandCommunityQuery('blue eyes qcr', 'yugioh').expanded, 'Blue-Eyes White Dragon Quarter Century');
+  assert.equal(expandCommunityQuery('ash', 'yugioh').expanded, 'Ash Blossom');
+  assert.equal(expandCommunityQuery('lob 001', 'yugioh').expanded, 'LOB-001');
+  assert.equal(expandCommunityQuery('dm girl', 'yugioh').expanded, 'Dark Magician girl');
+  assert.equal(expandCommunityQuery('dm', 'yugioh').didExpand, false);
+});
+
+test('Lorcana, Riftbound, FAB, SWU, Digimon, Union Arena, Gundam, Weiss, Hololive, FF expand cleanly', () => {
+  assert.equal(expandCommunityQuery('tfc', 'lorcana').expanded, 'The First Chapter');
+  assert.equal(expandCommunityQuery('elsa ench', 'lorcana').expanded, 'elsa Enchanted');
+  assert.equal(expandCommunityQuery('ogn 303', 'riftbound').expanded, 'OGN-303');
+  assert.equal(expandCommunityQuery('ahri on', 'riftbound').expanded, 'ahri Overnumbered');
+  assert.equal(expandCommunityQuery('cnc', 'flesh_and_blood').expanded, 'Command and Conquer');
+  assert.equal(expandCommunityQuery('tunic cf', 'flesh_and_blood').expanded, "Fyendal's Spring Tunic Cold Foil");
+  assert.equal(expandCommunityQuery('wtr 1', 'flesh_and_blood').expanded, 'WTR001');
+  assert.equal(expandCommunityQuery('vader sc', 'star_wars').expanded, 'Darth Vader Showcase');
+  assert.equal(expandCommunityQuery('sor', 'star_wars').expanded, 'Spark of Rebellion');
+  assert.equal(expandCommunityQuery('bt1 84', 'digimon').expanded, 'BT1-084');
+  assert.equal(expandCommunityQuery('jjk', 'union_arena').expanded, 'Jujutsu Kaisen');
+  assert.equal(expandCommunityQuery('rx-78', 'gundam').expanded, 'Gundam');
+  assert.equal(expandCommunityQuery('frieren sig', 'weiss_schwarz').expanded, 'frieren SP');
+  assert.equal(expandCommunityQuery('hbp1 41', 'hololive').expanded, 'hBP01-041');
+  assert.equal(expandCommunityQuery('17 037c', 'final_fantasy').expanded, '17-037C');
+  assert.equal(expandCommunityQuery('dz bt1', 'vanguard').expanded, 'DZ-BT01');
+});
+
+test('Pokémon iconic nicknames expand while normal prefix typing stays untouched', () => {
+  assert.equal(expandCommunityQuery('moonbreon', 'pokemon').expanded, 'Umbreon VMAX 215');
+  assert.equal(expandCommunityQuery('bubble mew', 'pokemon').expanded, 'Mew ex 232');
+  assert.equal(expandCommunityQuery('zard', 'pokemon').expanded, 'Charizard');
+  // Normal prefix typing must not be rewritten
+  assert.equal(expandCommunityQuery('pika', 'pokemon').didExpand, false);
+  assert.equal(expandCommunityQuery('charizard sir', 'pokemon').didExpand, false);
+});
+
+test('formatExpansionSummary deduplicates and formats cleanly', () => {
+  const res = expandCommunityQuery('bewd qcr', 'yugioh');
+  assert.equal(formatExpansionSummary(res.matches), 'bewd → Blue-Eyes White Dragon · qcr → Quarter Century');
+});
+
+test('recent searches store per-game, deduplicate case-insensitively, cap at 5, and clear cleanly', () => {
+  const mem = new Map();
+  const storage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+  };
+  rememberRecentSearch('one_piece', 'Luffy Manga', storage);
+  rememberRecentSearch('one_piece', 'OP05-119', storage);
+  rememberRecentSearch('one_piece', 'luffy manga', storage);
+  rememberRecentSearch('magic', 'Rhystic Study', storage);
+
+  assert.deepEqual(readRecentSearches('one_piece', storage), ['luffy manga', 'OP05-119']);
+  assert.deepEqual(readRecentSearches('magic', storage), ['Rhystic Study']);
+
+  for (let i = 1; i <= 7; i += 1) {
+    rememberRecentSearch('one_piece', `Query ${i}`, storage);
+  }
+  assert.equal(readRecentSearches('one_piece', storage).length, 5);
+  assert.equal(readRecentSearches('one_piece', storage)[0], 'Query 7');
+
+  clearRecentSearches('one_piece', storage);
+  assert.deepEqual(readRecentSearches('one_piece', storage), []);
+  assert.deepEqual(readRecentSearches('magic', storage), ['Rhystic Study']);
+});
+
+test('shouldFocusSearchOnSlash respects inputs, modifiers, and dialogs', () => {
+  assert.equal(shouldFocusSearchOnSlash({ key: '/' }, { tagName: 'BODY' }), true);
+  assert.equal(shouldFocusSearchOnSlash({ key: '/', ctrlKey: true }, { tagName: 'BODY' }), false);
+  assert.equal(shouldFocusSearchOnSlash({ key: '/' }, { tagName: 'INPUT' }), false);
+  assert.equal(shouldFocusSearchOnSlash({ key: '/' }, { tagName: 'TEXTAREA' }), false);
+  assert.equal(shouldFocusSearchOnSlash({ key: '/' }, { tagName: 'DIV', isContentEditable: true }), false);
+  assert.equal(shouldFocusSearchOnSlash({ key: '/' }, { tagName: 'DIV', closest: () => ({}) }), false);
+});
