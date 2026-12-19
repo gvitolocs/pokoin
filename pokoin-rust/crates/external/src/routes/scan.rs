@@ -363,6 +363,7 @@ async fn phone_inner(
         "heartbeat" => crate::scan_store::heartbeat(&state.db, &token).await?,
         "scan" => crate::scan_store::ingest_scan(&state.db, &token, &payload).await?,
         "leave" => crate::scan_store::leave(&state.db, &token).await?,
+        "defaults" => crate::scan_store::phone_set_defaults(&state.db, &token, &payload).await?,
         _ => return Err(ApiError::bad_request("Unknown action.")),
     };
     let mut response = json_response(200, out);
