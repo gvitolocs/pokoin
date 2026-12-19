@@ -245,6 +245,7 @@ function ScanDeskDesk(props) {
   const [removingAll, setRemovingAll] = createSignal(false);
   /** A defaults change held for the seller's choice: `{ patch, stackOff }`. */
   const [pendingDefaults, setPendingDefaults] = createSignal(null);
+  const [confirmOverwriteAll, setConfirmOverwriteAll] = createSignal(false);
   const [replaceFor, setReplaceFor] = createSignal('');
   const [submitting, setSubmitting] = createSignal(false);
   const [problems, setProblems] = createSignal({});
@@ -1262,6 +1263,7 @@ function ScanDeskDesk(props) {
     const current = untrack(batch);
     if (!current?.id) return;
     if (defaultsHoldNeeded(patch)) {
+      setConfirmOverwriteAll(false);
       setPendingDefaults({ patch, stackOff: nextStackOff });
       return;
     }
@@ -1371,6 +1373,7 @@ function ScanDeskDesk(props) {
   /** "Apply to newly added cards only": the default, and no card in the batch moves. */
   async function chooseDefaultsNewOnly() {
     const held = untrack(pendingDefaults);
+    setConfirmOverwriteAll(false);
     setPendingDefaults(null);
     if (!held) return;
     await applyDefaults(held.patch, held.stackOff);
@@ -1383,6 +1386,7 @@ function ScanDeskDesk(props) {
    */
   async function chooseDefaultsAll() {
     const held = untrack(pendingDefaults);
+    setConfirmOverwriteAll(false);
     setPendingDefaults(null);
     if (!held) return;
     await applyDefaults(held.patch, held.stackOff);
@@ -1444,6 +1448,7 @@ function ScanDeskDesk(props) {
 
   /** Cancel: nothing is sent, and the bar shows the defaults the batch still has. */
   function cancelDefaults() {
+    setConfirmOverwriteAll(false);
     setPendingDefaults(null);
     defaultsBar?.restoreLocation();
   }
@@ -3923,6 +3928,22 @@ function ScanDeskDesk(props) {
         {(held) => {
           const patch = held().patch;
           const cards = heldCardCount();
+          const plan = applyToAllEdits(activeRows(), patch);
+          const editIds = new Set(plan.edits.map((e) => e.itemId));
+          const affectedCards = activeRows()
+            .filter((row) => editIds.has(row.id))
+            .reduce((sum, row) => sum + (Number(row.quantity) || 1), 0);
+          const replacedSummary = Object.keys(patch)
+            .filter((key) => BATCH_ROW_FIELDS.includes(key) && FIELD_NAME[key])
+            .map((key) => {
+              const vals = [...new Set(
+                plan.undo
+                  .filter((u) => Object.prototype.hasOwnProperty.call(u.patch, key))
+                  .map((u) => defaultsValueText(u.patch[key])),
+              )];
+              return vals.length ? `${FIELD_NAME[key]} (${vals.slice(0, 6).join(', ')})` : '';
+            })
+            .filter(Boolean);
           let modalEl;
           useDialogFocusTrap(() => Boolean(pendingDefaults()), () => modalEl, () => cancelDefaults());
           return (
@@ -3941,14 +3962,26 @@ function ScanDeskDesk(props) {
                     <span>Apply to newly added cards only</span>
                     <span class="scan-modal-badge">Recommended</span>
                   </AutoFocusButton>
-                  <div class="scan-modal-choice-group">
-                    <button type="button" class="btn ghost scan-modal-choice is-overwrite" onClick={() => chooseDefaultsAll()} disabled={submitting()}>
-                      Apply to all cards in this batch
-                    </button>
-                    <p class="scan-modal-hint">
-                      Overwrites {heldFieldNames(patch).join(', ')} on {cards} {cards === 1 ? 'card' : 'cards'}. You can undo this.
-                    </p>
-                  </div>
+                  <Show when={affectedCards > 0}>
+                    <div class="scan-modal-choice-group">
+                      <button
+                        type="button"
+                        class="btn ghost scan-modal-choice is-overwrite"
+                        classList={{ 'is-armed': confirmOverwriteAll() }}
+                        onClick={() => (confirmOverwriteAll() ? chooseDefaultsAll() : setConfirmOverwriteAll(true))}
+                        disabled={submitting()}
+                      >
+                        {confirmOverwriteAll()
+                          ? `Confirm: overwrite ${heldFieldNames(patch).join(', ')} on ${affectedCards} ${affectedCards === 1 ? 'card' : 'cards'}`
+                          : `Overwrite ${affectedCards} existing ${affectedCards === 1 ? 'card' : 'cards'} in this batch…`}
+                      </button>
+                      <p class="scan-modal-hint">
+                        {confirmOverwriteAll()
+                          ? `Click again to replace ${replacedSummary.join('; ')} on ${affectedCards} ${affectedCards === 1 ? 'card' : 'cards'}. You can undo this.`
+                          : `Replaces ${replacedSummary.join('; ')} on ${affectedCards} ${affectedCards === 1 ? 'card' : 'cards'} (requires confirmation).`}
+                      </p>
+                    </div>
+                  </Show>
                   <Show when={!closed() && counts().ready}>
                     <button type="button" class="btn ghost scan-modal-choice" onClick={() => chooseDefaultsSubmitAndNew()} disabled={submitting()}>
                       {submitting() ? 'Adding…' : 'Submit current batch & start new'}

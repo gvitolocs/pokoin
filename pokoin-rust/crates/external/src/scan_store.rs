@@ -2693,21 +2693,29 @@ pub async fn submit_batch(
     tx.commit().await?;
 
     // Phase 2: ownership (Firestore) — accounts-owned writer via the seam.
+    // Run with bounded concurrency so large batches (140+ cards) complete in a
+    // few seconds instead of timing out under serial per-card round-trips.
+    const OWNERSHIP_CONCURRENCY: usize = 16;
     let mut ownership_count = 0usize;
-    for entry in &created {
-        let written = ownership
-            .upsert(ScanOwnershipArgs {
-                uid: seller_uid.to_string(),
-                row: entry.row.clone(),
-                batch_id: batch_id.to_string(),
-                listing_id: entry.listing_id.clone(),
+    for chunk in created.chunks(OWNERSHIP_CONCURRENCY) {
+        let futs: Vec<_> = chunk
+            .iter()
+            .map(|entry| {
+                ownership.upsert(ScanOwnershipArgs {
+                    uid: seller_uid.to_string(),
+                    row: entry.row.clone(),
+                    batch_id: batch_id.to_string(),
+                    listing_id: entry.listing_id.clone(),
+                })
             })
-            .await;
-        if let Err(error) = written {
-            rollback_created_listings(&pool, &inserted_ids, &inserted_sources).await;
-            return Err(error);
+            .collect();
+        match futures_util::future::try_join_all(futs).await {
+            Ok(done) => ownership_count += done.len(),
+            Err(error) => {
+                rollback_created_listings(&pool, &inserted_ids, &inserted_sources).await;
+                return Err(error);
+            }
         }
-        ownership_count += 1;
     }
 
     // Phase 3: activate + mark submitted in one transaction.

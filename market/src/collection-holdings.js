@@ -57,18 +57,15 @@ function listingIdOf(listing) {
   return String(listing?.id || listing?.listingId || '');
 }
 
-function listingCardId(listing) {
-  return String(listing?.cardId || listing?.card_id || '');
-}
-
 function listingSourceId(listing) {
   return String(listing?.sourceListingId || listing?.source_listing_id || '');
 }
 
 /**
  * Left side is owned and not for sale. Right side is a live or paused listing.
- * A listed card stays owned: it is the same holding, linked by listing id,
- * the listing's source id, or one unmatched copy of the same card.
+ * A listed card stays owned only when explicitly linked by listing id or the
+ * listing's source id — never by bare cardId, so holding a separate physical
+ * copy of a card you also sell never disappears from Collection into Listed.
  */
 export function splitOwnedDesk(holdings = [], listings = []) {
   const live = (Array.isArray(listings) ? listings : []).filter(isLiveInventoryListing);
@@ -105,16 +102,6 @@ export function splitOwnedDesk(holdings = [], listings = []) {
       const [holding] = free.splice(sourceIndex, 1);
       usedListings.add(id);
       listed.push({ kind: 'linked', holding, listing });
-      continue;
-    }
-    const cardId = listingCardId(listing);
-    const cardIndex = cardId
-      ? free.findIndex((holding) => String(holding.cardId || holding.blueprintId || '') === cardId)
-      : -1;
-    if (cardIndex >= 0) {
-      const [holding] = free.splice(cardIndex, 1);
-      usedListings.add(id);
-      listed.push({ kind: 'matched', holding, listing });
       continue;
     }
     listed.push({ kind: 'listing', listing });

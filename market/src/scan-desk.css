@@ -1572,6 +1572,12 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 .scan-modal-actions.is-stacked .scan-modal-choice.is-overwrite:hover:not(:disabled) {
   background: rgba(247, 211, 84, 0.1);
 }
+.scan-modal-actions.is-stacked .scan-modal-choice.is-overwrite.is-armed {
+  border-color: var(--error, #f87171);
+  background: color-mix(in srgb, var(--error, #f87171) 14%, transparent);
+  color: var(--error, #f87171);
+  font-weight: 600;
+}
 .scan-modal-hint {
   margin: 0;
   padding: 0 0.25rem;
