@@ -99,6 +99,11 @@ import {
   STACK_SETUP_OFF_ENABLED,
 } from './scan-desk/defaults-state.js';
 import { applyBatchFrame, applyDefaultsResponse, defaultsFailureMessage, FIELD_NAME, rollbackDefaults, stockAnswerIsForBox } from './scan-desk/defaults-write.js';
+import {
+  defaultsChoiceLabel,
+  loadRememberedDefaultsChoice,
+  saveRememberedDefaultsChoice,
+} from './scan-desk/defaults-choice.js';
 import { ManualAddBar, QueueRow, RowCommentModal, RowPhotosModal } from './scan-desk/rows.jsx';
 import { QueueGrid } from './scan-desk/grid.jsx';
 import { nextPriceRetry, priceKey, releaseUnsettled } from './scan-desk/price-requests.js';
@@ -246,6 +251,10 @@ function ScanDeskDesk(props) {
   /** A defaults change held for the seller's choice: `{ patch, stackOff }`. */
   const [pendingDefaults, setPendingDefaults] = createSignal(null);
   const [confirmOverwriteAll, setConfirmOverwriteAll] = createSignal(false);
+  /** The scope the seller asked to be remembered (`''`: ask about every change). */
+  const [savedDefaultsChoice, setSavedDefaultsChoice] = createSignal(loadRememberedDefaultsChoice());
+  /** "Remember this choice" in the modal; off again every time it opens. */
+  const [rememberDefaultsChoice, setRememberDefaultsChoice] = createSignal(false);
   const [replaceFor, setReplaceFor] = createSignal('');
   const [photoModalRowId, setPhotoModalRowId] = createSignal('');
   const [commentModalRowId, setCommentModalRowId] = createSignal('');
@@ -1489,7 +1498,19 @@ function ScanDeskDesk(props) {
     const current = untrack(batch);
     if (!current?.id) return;
     if (defaultsHoldNeeded(patch)) {
+      // A scope the seller already asked to be remembered skips the question.
+      const remembered = untrack(savedDefaultsChoice);
+      if (remembered === 'new_only') {
+        await applyDefaults(patch, nextStackOff);
+        return;
+      }
+      if (remembered === 'all') {
+        await applyDefaults(patch, nextStackOff);
+        await applyDefaultsToAll(patch);
+        return;
+      }
       setConfirmOverwriteAll(false);
+      setRememberDefaultsChoice(false);
       setPendingDefaults({ patch, stackOff: nextStackOff });
       return;
     }
@@ -1599,6 +1620,7 @@ function ScanDeskDesk(props) {
   /** "Apply to newly added cards only": the default, and no card in the batch moves. */
   async function chooseDefaultsNewOnly() {
     const held = untrack(pendingDefaults);
+    rememberDefaultsChoiceNow('new_only');
     setConfirmOverwriteAll(false);
     setPendingDefaults(null);
     if (!held) return;
@@ -1612,11 +1634,30 @@ function ScanDeskDesk(props) {
    */
   async function chooseDefaultsAll() {
     const held = untrack(pendingDefaults);
+    rememberDefaultsChoiceNow('all');
     setConfirmOverwriteAll(false);
     setPendingDefaults(null);
     if (!held) return;
     await applyDefaults(held.patch, held.stackOff);
-    const { edits, undo } = applyToAllEdits(activeRows(), held.patch);
+    await applyDefaultsToAll(held.patch);
+  }
+
+  /** Store the scope the seller ticked "Remember this choice" for. */
+  function rememberDefaultsChoiceNow(choice) {
+    if (!untrack(rememberDefaultsChoice)) return;
+    saveRememberedDefaultsChoice(choice);
+    setSavedDefaultsChoice(choice);
+  }
+
+  /** One click on the pill forgets the remembered scope: the desk asks again. */
+  function clearRememberedDefaultsChoice() {
+    saveRememberedDefaultsChoice('');
+    setSavedDefaultsChoice('');
+  }
+
+  /** The "all cards" half of a defaults change: the bulk write and its undo. */
+  async function applyDefaultsToAll(patch) {
+    const { edits, undo } = applyToAllEdits(activeRows(), patch);
     if (!edits.length) return;
     if (props.preview) {
       undoStack.push({
@@ -3320,6 +3361,16 @@ function ScanDeskDesk(props) {
           <Show when={streamStatus() === 'reconnecting'}><span class="scan-sub">· dashboard reconnecting</span></Show>
           <Show when={counts().cards}><span class="scan-sub">· {counts().cards} in queue</span></Show>
         </div>
+        <Show when={savedDefaultsChoice() && !closed()}>
+          <button
+            type="button"
+            class="scan-defaults-auto"
+            title="Clear remembered batch default choice"
+            onClick={clearRememberedDefaultsChoice}
+          >
+            Auto: {defaultsChoiceLabel(savedDefaultsChoice())} ×
+          </button>
+        </Show>
         <div class="scan-head-actions">
           <Show when={session()?.status === 'connected'}>
             <button type="button" class="btn ghost" onClick={togglePause}>{session().paused ? 'Resume' : 'Pause'}</button>
@@ -4364,6 +4415,14 @@ function ScanDeskDesk(props) {
                 <For each={heldChanges(patch)}>
                   {(line) => <p class="scan-sub">{line}</p>}
                 </For>
+                <label class="scan-modal-remember">
+                  <input
+                    type="checkbox"
+                    checked={rememberDefaultsChoice()}
+                    onChange={(e) => setRememberDefaultsChoice(e.currentTarget.checked)}
+                  />
+                  <span>Remember this choice</span>
+                </label>
                 <div class="scan-modal-actions is-stacked">
                   <AutoFocusButton class="btn scan-modal-choice is-primary" onClick={() => chooseDefaultsNewOnly()} disabled={submitting()}>
                     <span>Apply to newly added cards only</span>

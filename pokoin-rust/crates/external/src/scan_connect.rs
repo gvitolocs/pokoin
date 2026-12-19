@@ -1357,6 +1357,55 @@ pub fn parse_item_patch(patch: &Value) -> ApiResult<Vec<(String, Value)>> {
     Ok(out)
 }
 
+/// The batch defaults a phone may set: the card shape a scan is stamped with,
+/// never the location, stack, quantity or pricing of a row.
+const PHONE_DEFAULTS_FIELDS: [&str; 7] = [
+    "game",
+    "language",
+    "condition",
+    "foilState",
+    "firstEdition",
+    "signed",
+    "altered",
+];
+
+/// The card-row columns a defaults patch may hand to [`parse_item_patch`]: the
+/// same shape without `game`, which is a batch field, not a row one.
+const PHONE_ROW_FIELDS: [&str; 6] = [
+    "language",
+    "condition",
+    "foilState",
+    "firstEdition",
+    "signed",
+    "altered",
+];
+
+fn keep_keys(raw: &Value, keys: &[&str]) -> Value {
+    let mut out = Map::new();
+    let Some(src) = raw.as_object() else {
+        return Value::Object(out);
+    };
+    for key in keys {
+        if let Some(value) = src.get(*key) {
+            out.insert((*key).to_string(), value.clone());
+        }
+    }
+    Value::Object(out)
+}
+
+/// `phoneDefaultsPatch` — the phone-updatable half of a defaults input. A
+/// location, a stack, a quantity, a pricing choice and any unknown key are
+/// dropped, so a phone can never rewrite a field only the desk may set.
+pub fn phone_defaults_patch(raw: &Value) -> Value {
+    keep_keys(raw, &PHONE_DEFAULTS_FIELDS)
+}
+
+/// `phoneRowPatch` — the card-row half of a defaults patch, ready to go into
+/// [`parse_item_patch`] for a `scope = "all"` write over the batch's rows.
+pub fn phone_row_patch(defaults_patch: &Value) -> Value {
+    keep_keys(defaults_patch, &PHONE_ROW_FIELDS)
+}
+
 /// `submitProblem` — `""` means the row may be submitted. With
 /// `batch_priced` (the batch names a pricing group or strategy) a row with
 /// no price is listed paused at 0 and priced after submit, so it is no
@@ -1808,6 +1857,110 @@ mod merge_repeats_tests {
             "en.pokemon.sv1.4",
             &snapshot
         ));
+    }
+}
+
+#[cfg(test)]
+mod phone_defaults_patch_tests {
+    use super::*;
+
+    #[test]
+    fn phone_defaults_patch_keeps_only_the_phone_updatable_keys() {
+        assert_eq!(
+            phone_defaults_patch(&json!({
+                "game": "one_piece",
+                "language": "IT",
+                "condition": "MP",
+                "foilState": "reverse",
+                "firstEdition": true,
+                "signed": false,
+                "altered": true,
+            })),
+            json!({
+                "game": "one_piece",
+                "language": "IT",
+                "condition": "MP",
+                "foilState": "reverse",
+                "firstEdition": true,
+                "signed": false,
+                "altered": true,
+            })
+        );
+    }
+
+    #[test]
+    fn phone_defaults_patch_drops_location_stack_and_pricing_keys() {
+        assert_eq!(
+            phone_defaults_patch(&json!({
+                "language": "EN",
+                "location": "box1",
+                "stack": 3,
+                "stackSize": 4,
+                "startPosition": 2,
+                "quantity": 5,
+                "mergeRepeats": true,
+                "pricingGroupId": "grp1",
+                "pricingStrategyId": "str1",
+                "unknown": 1,
+            })),
+            json!({ "language": "EN" })
+        );
+    }
+
+    #[test]
+    fn phone_defaults_patch_of_a_non_object_is_empty() {
+        assert_eq!(phone_defaults_patch(&json!([])), json!({}));
+        assert_eq!(phone_defaults_patch(&Value::Null), json!({}));
+        assert_eq!(phone_defaults_patch(&json!("pokemon")), json!({}));
+    }
+
+    #[test]
+    fn phone_row_patch_drops_game_and_everything_but_the_card_columns() {
+        assert_eq!(
+            phone_row_patch(&json!({
+                "game": "pokemon",
+                "language": "JP",
+                "condition": "NM",
+                "foilState": "holo",
+                "firstEdition": false,
+                "signed": true,
+                "altered": false,
+                "location": "box1",
+                "quantity": 2,
+                "pricingGroupId": "grp1",
+            })),
+            json!({
+                "language": "JP",
+                "condition": "NM",
+                "foilState": "holo",
+                "firstEdition": false,
+                "signed": true,
+                "altered": false,
+            })
+        );
+    }
+
+    #[test]
+    fn phone_row_patch_feeds_parse_item_patch_without_game_or_location() {
+        let changes = parse_item_patch(&phone_row_patch(&json!({
+            "game": "one_piece",
+            "language": "JP",
+            "foilState": "reverse",
+            "signed": true,
+            "location": "box1",
+        })))
+        .expect("a row patch is a valid item patch");
+        let columns: Vec<&str> = changes.iter().map(|(column, _)| column.as_str()).collect();
+        assert_eq!(columns, vec!["language", "foil_state", "signed"]);
+    }
+
+    #[test]
+    fn phone_row_patch_of_a_game_only_patch_is_empty() {
+        let patch = phone_row_patch(&json!({ "game": "pokemon", "location": "box1" }));
+        assert_eq!(patch, json!({}));
+        assert!(parse_item_patch(&patch)
+            .expect("an empty row patch")
+            .is_empty());
     }
 }
 
