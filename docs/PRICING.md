@@ -107,33 +107,22 @@ fee = max(1 cent, ask × rate)    rate: 5 % direct (Pokémon pro floor, sold med
 net = ask − fee × (1 + 22 % VAT)
 ```
 
-A connected seller's own sales use their own rate from CardTrader's full
-table (`ct_fees::Tier`, `Channel::Plan`): EU direct / Zero 5.0 / 7.0 % for
-subscriptions before March 2026 (kept by active sellers until 2026-12-31),
-5.3 / 7.3 % from March 2026; outside the EU 6 / 8 % (7 / 10 %); 1-Day Ready
-16.5 %. The country and Zero status come from the seller's own offers in the market
-book (`country_code`, `can_sell_via_hub`). VAT on the commission is per seller
-(`ct_fees::vat_of`): a private EU seller pays their own country's rate (a
-Danish one: 25 %); a VAT-registered business pays none outside Italy (reverse
-charge) and 22 % in Italy (a domestic sale); outside the EU, none. Whether a
-seller is a VAT-registered business is only the integration's
-`metadata.vatRegistered` (`seller_integrations/{uid}__cardtrader`), set when the
-seller confirms it; unset is private, the costlier case. On 2026-10-22 PeppeV /
-Flareon99 (Denmark) confirmed a VAT-registered business: 5 % direct, no VAT.
-redshakkio (Italy) pays 22 % either way.
+Pokoin prices all connected sellers' CardTrader listings at the **Zero**
+commission for their subscription tier, including accounts that report Direct.
+For EU accounts the base is 7% for eligible pre-March 2026 subscriptions
+through 2026-12-31 and 7.3% otherwise. Outside the EU the rates are 8% and
+10%. CardTrader manages 1-Day Ready stock separately.
 
-```bash
-# on the Pi, with the API's environment: show the plan, then set the flag
-/srv/pokoin/rust/current job cardtrader-fee-profile --seller=<uid>
-/srv/pokoin/rust/current job cardtrader-fee-profile --seller=<uid> --vat-registered=true --apply
-```
+Apply VAT to the commission using the Pokoin seller profile's
+`shipFromCountry` (legacy `ship_from_country`). A missing or unsupported
+country uses the maximum table rate of 27%. The integration's VAT registration
+flag has no effect on this pricing allowance. The market book country can
+determine the subscription tier only. An unknown tier uses the higher base.
 
-An unknown country is
-priced, at each price, at the worse of outside the EU (7 / 10 %, no VAT) and
-the EU at 27 % VAT (Hungary): on the 1-cent minimum the VAT costs more (a
-14 c ask nets 12.73 c, Denmark's 5 % + 25 % nets 12.75 c), on dearer cards
-the outside-EU rate does. The gross-up is the larger of the two asks. The
-subscription date
+For example, 1,609 PKN with a 7% base requires €8.82 with Danish VAT
+(25% on the fee), €8.80 with Italian VAT (22%), or €8.83 at 27%.
+
+The subscription date
 comes from the integration's `metadata.feeEra` (`before-2026-03`), else
 `CARDTRADER_FEE_ERA`, else the current, higher rate. CardTrader shows no
 account date anywhere Pokoin reads, so this is set when the seller confirms
@@ -159,19 +148,14 @@ subscriptions before March 2026 (guaranteed to active sellers until
   still sets a linked CardTrader product to the floor itself, so the seller's
   CardTrader ask is not cut by the commission.
 - A connected seller's own CardTrader products: the reconcile gives an import
-  or a link the product's ask net of the commission the seller pays
-  (`ct_fees::resolve_seller_channel`: 7 % for an account that can sell
-  through CardTrader Zero, 5 % otherwise. The stored `/info` user has no such
-  flag, so it is read from `can_sell_via_hub` on the seller's own offers in
-  the market book; unknown is 7 %. On 2026-10-21 redshakkio, CardTrader user
-  180405, was Zero-enabled and PeppeV, 595699, was not). Listings linked before this change are set once with
+  or a link the product's ask net of Zero commission and profile VAT.
+  Listings linked before this change are set once with
   `pokoin-api job cardtrader-net-prices --seller=<uid> [--csv=…] [--apply]`: one
   `/products/export` read, the target always computed from the CardTrader
   ask (a rerun changes nothing), compare-and-set per listing, nothing
   written to CardTrader. Only the seller's own products (`import`, `match`);
   `--origin=push` does the products Pokoin pushed instead: they keep their
-  CardTrader ask and Pokoin takes its net (PeppeV, 2026-10-22: Spiderling
-  stays €0.13 on CardTrader, 5 % without VAT, Pokoin 24 PKN).
+  CardTrader ask and Pokoin takes its net.
 
 ## Writing to CardTrader: the fee once (2026-10-21)
 
@@ -184,12 +168,12 @@ is at least the Pokoin price, at the seller's own rate
 the listing as `ctChannel`). Before this, the push listed the net as the ask
 and CardTrader took its fee a second time.
 
-Worked row, Spiderling, PeppeV (direct, 5 %), Pokoin 26 PKN:
+An Italian profile with a 7% Zero rate and a 26 PKN listing gives the following amounts.
 
 | | cents | PKN |
 | --- | --- | --- |
 | CardTrader ask (gross-up) | 14 | 28 |
-| commission: max(1 c, 5 % × 14 c) = 1 c, + 22 % VAT | 1.22 | 2.44 |
+| commission: max(1 c, 7 % × 14 c) = 1 c, + 22 % VAT | 1.22 | 2.44 |
 | the seller nets | 12.78 | 25.56 → 26 |
 | the buyer pays: ask + Safeguard (€0.09 up to €0.25) | 23 | 46 |
 
@@ -197,8 +181,8 @@ Listing €0.13 instead (the old push) nets 11.78 c = 24 PKN: 2 PKN short.
 
 - The board shows the net with the ask under it (`ask 28`) when they differ.
 - The price check, the Seller API quote and the Card Rails price check net a
-  connected seller's comps at the seller's own channel (5 % or 7 %);
-  everyone else sees the 5 % pro floor and the 7 % Zero file as before.
+  connected seller's comps at the Zero rate with profile VAT.
+  Everyone else sees the 5 % pro floor and the 7 % Zero file as before.
 - A Pokoin reprice while a CardTrader create is in flight is caught after
   the create links: the repriced copy leaves the product and the next
   reconcile pushes it at its new price (`detachedAfterPush` in the reconcile

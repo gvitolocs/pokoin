@@ -2,8 +2,7 @@
 //!
 //! Sets one connected seller's CardTrader-linked Pokoin listings (`ct:<product
 //! id>`) to their CardTrader ask net of the commission the seller pays on it
-//! (`ct_fees`: 7 % + VAT for a CardTrader Zero seller, 5 % + VAT otherwise;
-//! `resolve_seller_channel` reads the Zero flag from the seller's own offers in the market book),
+//! (Zero commission with Pokoin profile VAT),
 //! the price the reconcile now gives every import and link
 //! (docs/PRICING.md "Net of CardTrader's commission"). Only the seller's own
 //! products (an `import` or `match` link row): a product Pokoin pushed was
@@ -93,7 +92,7 @@ pub fn changes(current: f64, target: f64) -> bool {
 pub(super) async fn run(options: &Options) -> Result<()> {
     let seller = options.seller.clone().context("--seller=<uid> is required")?;
     let state = pokoin_external::DomainState::from_env(2).await?;
-    let doc = integration::read_integration_doc(state.firestore.as_ref(), &seller).await?;
+    let doc = integration::read_pricing_doc(state.firestore.as_ref(), &seller).await?;
     if integration::is_one_day_ready_integration(&doc) {
         bail!("1-Day Ready accounts are priced by CardTrader; nothing to do.");
     }

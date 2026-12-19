@@ -53,12 +53,16 @@ pub(super) async fn run(options: &Options) -> Result<()> {
     let db = pokoin_external::db::DbPools::from_env(2).await?;
     let game_filter = options.game.clone().unwrap_or_default();
     // Priced at what this seller nets after their own CardTrader commission
-    // (Zero or direct, from the market book), when the seller is connected.
+    // (Zero plus Pokoin profile VAT), when the seller is connected.
     let seller_channel = match pokoin_external::firebase::FirestoreRest::from_env() {
-        Some(fs) => match pokoin_external::cardtrader::integration::read_integration_doc(&fs, &seller).await {
-            Ok(doc) if doc.exists => Some(pokoin_external::ct_fees::resolve_seller_channel(&db, &doc.data).await),
-            _ => None,
-        },
+        Some(fs) => {
+            match pokoin_external::cardtrader::integration::read_pricing_doc(&fs, &seller).await {
+                Ok(doc) if doc.exists => {
+                    Some(pokoin_external::ct_fees::resolve_seller_channel(&db, &doc.data).await)
+                }
+                _ => None,
+            }
+        }
         None => None,
     };
     let rows = db.query("pokemon", UNPRICED_SQL, &[json!(seller), json!(game_filter)]).await?;

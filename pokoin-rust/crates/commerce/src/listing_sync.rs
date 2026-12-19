@@ -663,7 +663,7 @@ pub trait StepMarks: Send + Sync {
     async fn claim(&self, step: &str, value: &str) -> Result<bool, ApiError>;
     async fn mark(&self, step: &str, value: &str) -> Result<(), ApiError>;
     /// The seller's CardTrader channel, for the ask a price edit sends
-    /// (`ct_fees`): the stored flag, else Zero; the outbox reads the market book.
+    /// using Zero and Pokoin profile VAT. The outbox can also look up the tier.
     async fn channel(&self, integration_data: &Value) -> pokoin_external::ct_fees::Channel {
         pokoin_external::ct_fees::seller_channel(integration_data)
     }
@@ -723,7 +723,9 @@ pub async fn edit_cardtrader(
 ) -> Result<(), ApiError> {
     let edit = payload["cardtraderEdit"].clone();
     let product = field(&edit, "productId", 80);
-    let doc = integration::read_integration_doc(fs, seller).await.map_err(external_error)?;
+    let doc = integration::read_pricing_doc(fs, seller)
+        .await
+        .map_err(external_error)?;
     if let Some(reason) = link::edit_skip_reason(&doc) {
         payload["steps"]["cardtraderEdit"] = json!(reason);
         return Ok(());

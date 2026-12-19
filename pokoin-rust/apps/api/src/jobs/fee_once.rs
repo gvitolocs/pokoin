@@ -64,7 +64,7 @@ pub fn raise_to(current_cents: i128, price_pkn: f64, rule: ct_fees::FeeRule, cha
 pub(super) async fn run(options: &Options) -> Result<()> {
     let seller = options.seller.clone().context("--seller=<uid> is required")?;
     let state = pokoin_external::DomainState::from_env(2).await?;
-    let doc = integration::read_integration_doc(state.firestore.as_ref(), &seller).await?;
+    let doc = integration::read_pricing_doc(state.firestore.as_ref(), &seller).await?;
     if let Some(reason) = link::edit_skip_reason(&doc) {
         bail!("Pokoin does not write this seller's CardTrader prices ({reason}); nothing to do.");
     }

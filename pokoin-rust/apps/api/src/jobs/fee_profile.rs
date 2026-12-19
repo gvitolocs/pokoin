@@ -1,15 +1,8 @@
 //! `job cardtrader-fee-profile --seller=<uid> [--vat-registered=true|false] [--apply]`
 //!
-//! Shows the CardTrader commission plan Pokoin prices a connected seller at
-//! (`ct_fees::resolve_seller_channel`: tier, Zero or direct, VAT) and, with
-//! `--vat-registered`, sets whether the seller is a VAT-registered business
-//! (`seller_integrations/{uid}__cardtrader` `metadata.vatRegistered`). A
-//! VAT-registered business outside Italy pays no VAT on CardTrader's
-//! commission (reverse charge); a private seller pays their country's rate.
-//! Nothing CardTrader returns says which a seller is, so it is set here when
-//! the seller confirms it (2026-10-22: PeppeV / Flareon99, a Danish business).
-//! A dry run unless `--apply`: it prints the plan now and the plan it would
-//! become.
+//! Shows the Zero commission and Pokoin profile VAT used for pricing.
+//! The optional VAT registration flag records account information only.
+//! Changing it does not change the pricing allowance.
 use super::Options;
 use anyhow::{bail, Context, Result};
 use pokoin_external::cardtrader::integration::{self, integration_doc_id, COLLECTION};
@@ -36,7 +29,7 @@ pub(super) async fn run(options: &Options) -> Result<()> {
     let seller = options.seller.clone().context("--seller=<uid> is required")?;
     let registered = flag_arg()?;
     let state = pokoin_external::DomainState::from_env(2).await?;
-    let doc = integration::read_integration_doc(state.firestore.as_ref(), &seller).await?;
+    let doc = integration::read_pricing_doc(state.firestore.as_ref(), &seller).await?;
     if !doc.exists {
         bail!("seller {seller} has no CardTrader integration");
     }
