@@ -1,5 +1,6 @@
 import { ARTOFPKM_FIGURE_MASK_REV, ARTOFPKM_FIGURE_MASK_VERSIONS } from './figure-masks-artofpkm.js';
 import { FIGURE_CUTOUT_REV, HEALED_FIGURE_CUTOUT_VERSIONS } from './figure-cutouts-manifest.js';
+import { SUPPRESSED_LEGACY_MASK_VERSIONS } from './figure-masks-suppressed.js';
 import { resolveArtLayout } from './art-layout.js';
 
 const FIGURE_MASK_REV = 'biref-21';
@@ -18,6 +19,9 @@ export function artworkFigureMaskSrc(card = {}) {
   }
   if (ARTOFPKM_FIGURE_MASK_VERSIONS.has(version)) {
     return `/card-images/figure-masks-artofpkm/${version}.webp?v=${ARTOFPKM_FIGURE_MASK_REV}`;
+  }
+  if (!HEALED_FIGURE_CUTOUT_VERSIONS.has(version) && SUPPRESSED_LEGACY_MASK_VERSIONS.has(version)) {
+    return '';
   }
   return `/card-images/figure-masks-clean/${version}.webp?v=${FIGURE_MASK_REV}`;
 }
