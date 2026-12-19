@@ -410,86 +410,295 @@ pub async fn card_tiles(State(state):State<AppState>,headers:HeaderMap,uri:axum:
         "public, max-age=30, s-maxage=120",
     )
 }
-pub async fn card_page(State(state):State<AppState>,headers:HeaderMap,uri:axum::http::Uri)->Response{
-
- let p=params(&uri);let game=game_from(&headers,p.get("game").map(String::as_str));
- let Some(id)=positive_id(p.get("cardId").or_else(||p.get("id")).map(String::as_str).unwrap_or("")) else{return response(StatusCode::BAD_REQUEST,json!({"error":"cardId is required (public marketplace id)."}),"")};
- let Some(pool)=game_pool(&state,&game).await else{return response(StatusCode::SERVICE_UNAVAILABLE,json!({"error":"Marketplace database unavailable."}),"no-store")};
- use pokoin_api_common::stages::{timed,SQL};
- let primary=match timed(SQL,cards(&pool,&[id],&game)).await{Ok(mut r)=>match r.pop(){Some(r)=>r,None=>{
-  let mut body=json!({"error":"Card not found.","cardId":id.to_string()});
-  // A game-less link to another TCG's card: name its catalog(s) so the desk
-  // can move to /{slug}/marketplace/... instead of "Card market not found."
-  if game=="pokemon"{name_holders(&mut body,&satellite_holders(id).await)}
-  return response(StatusCode::NOT_FOUND,body,"")
- }},Err(e)=>return failure(&e)};
- let name=text(&primary,&["name"]);let set=text(&primary,&["set_name"]);
- let version=text(&primary,&["version"]);
- // `related` rides along: one primary-key read of the prebuilt neighbours.
- let ((version_ids,rarity_ids,neighbors,meta),related)=tokio::join!(
-  timed(SQL,async{tokio::join!(
-   version_ids(&pool,id,&name,&set,&version,&game),
-   name_set_ids(&pool,&name,&set,24),
-   neighbors(&pool,&set,id,6),
-   version_meta(&pool,id,&game)
-  )}),
-  crate::related::for_card_page(&pool,id,&game)
- );
- let version_ids=match version_ids{Ok(r)=>r,Err(e)=>return failure(&e)};
- let rarity_ids=match rarity_ids{Ok(mut r)=>{if r.is_empty(){r.push(id)}r},Err(e)=>return failure(&e)};
- let neighbors=match neighbors{Ok(r)=>r,Err(e)=>return failure(&e)};
- let meta=match meta{Ok(r)=>r,Err(e)=>return failure(&e)};
- let mut wanted=version_ids.clone();wanted.extend(&rarity_ids);wanted.extend(neighbors.iter().map(|(id,_,_)|*id));wanted.sort_unstable();wanted.dedup();
- let packed=match timed(SQL,cards(&pool,&wanted,&game)).await{Ok(r)=>r,Err(e)=>return failure(&e)};
- let map:HashMap<i64,Value>=packed.into_iter().filter_map(|r|Some((positive_id(&text(&r,&["card_id"]))?,pokoin_catalog::react_record(&r)))).collect();
- let mut card=pokoin_catalog::react_record(&primary);
- let version_count=meta.as_ref().map(|m|number(m,&["member_count"]) as usize).filter(|n|*n>0).unwrap_or(version_ids.len());
- card["versionCount"]=json!(version_count);
- let version=meta.as_ref().map(|m|text(m,&["version"])).filter(|v|!v.is_empty()).unwrap_or(version);
- card["version"]=json!(version);
- // The exact hero scan URL the desk requests, so card-url-boot.js preloads it.
- card["deskArtUrl"]=json!(pokoin_catalog::desk_art::desk_art_url(&card,&game));
- // A verified reverse-holo / mirror scan of this printing: the desk's sparkles toggle.
- if let Some(url)=pokoin_catalog::reverse_scan::reverse_scan_url(&text(&primary,&["ct_id"]),&game){card["reverseScan"]=json!(url)}
- let versions=version_ids.iter().filter_map(|i|map.get(i).cloned()).collect::<Vec<_>>();
- let rarities=rarity_ids.iter().filter_map(|i|map.get(i).cloned()).collect::<Vec<_>>();
- let mut prev=neighbors.iter().filter(|(_,_,d)|*d<=6).map(|(id,_,d)|(*d,*id)).collect::<Vec<_>>();prev.sort_unstable();
- let mut next=neighbors.iter().filter(|(_,d,_)|*d<=6).map(|(id,d,_)|(*d,*id)).collect::<Vec<_>>();next.sort_unstable();
- let lang=p.get("lang").or_else(||p.get("language")).or_else(||p.get("search_language")).map(String::as_str).unwrap_or("en");
- let slug=p.get("cardSlug").or_else(||p.get("slug")).map(String::as_str).unwrap_or("");
- let cheapest=if card["price"].is_null(){Value::Null}else{json!({"cardId":id.to_string(),"pricePkn":card["price"],"available":true,"cardtrader":{"available":card["hasCardTraderListing"]}})};
- let requested = |key: &str| p.get(key).is_some_and(|v| ["1", "true", "yes"].contains(&v.trim().to_lowercase().as_str()));
- let offers = if requested("includeOffers") {
-  let Some(commerce) = state.commerce.read().await.clone() else { return response(StatusCode::SERVICE_UNAVAILABLE,json!({"error":"Service temporarily unavailable."}),"no-store") };
-  let native_only = !requested("liveOffers");
-  let budget = std::time::Duration::from_millis(if native_only {800} else {8000});
-  match tokio::time::timeout(budget,pokoin_commerce::handlers::listings::read_public_offers_for_card(&commerce,&id.to_string(),limit(&p,"offerLimit",40,80),&game,native_only)).await {
-   Ok(Ok(rows))=>rows,
-   Ok(Err(e))=>{tracing::warn!(card_id=id,error=%e,"card offers fallback");vec![]},
-   Err(_)=>{tracing::warn!(card_id=id,"card offers timeout fallback");vec![]},
-  }
- } else {vec![]};
- let sales = if requested("includeSales") {
-  let slice = pokoin_catalog_api::sales::core::SoldSlice::default();
-  let mut rows = match pokoin_catalog_api::sales::core::read_oracle_card_sales(&pool,id,limit(&p,"salesLimit",40,120),&slice).await {Ok(r)=>r,Err(e)=>return failure(&e)};
-  rows.sort_by_key(|r|text(r,&["soldAt"]));rows
- } else {vec![]};
- let same_as = if requested("includeSameAs") {
-  let args = pokoin_catalog_api::shared::card_versions::RowsForVersionsArgs {query:String::new(),expansion_name:String::new(),card_id:String::new(),card_slug:String::new(),same_as_card_id:id.to_string(),limit:24,product_type:text(&card,&["productType"]),product_category:String::new(),search_language:"en".into()};
-  match pokoin_catalog_api::shared::card_versions::rows_for_versions(&pool,&args).await {Ok(rows)=>rows.iter().map(pokoin_catalog::react_record).filter(|r|text(r,&["id"])!=id.to_string()).collect::<Vec<_>>(),Err(e)=>return failure(&e)}
- } else {vec![]};
- let path=text(&card,&["canonicalPath"]);
- let title=[text(&card,&["name"]),text(&card,&["set"]),text(&card,&["number"])].into_iter().filter(|s|!s.is_empty()).collect::<Vec<_>>().join(" ");
- let description=[text(&card,&["name"]),text(&card,&["rarity"]),text(&card,&["number"]),text(&card,&["set"])].into_iter().filter(|s|!s.is_empty()).collect::<Vec<_>>().join(" · ");
- let theme=crate::visual_theme::visual_theme(primary.get("visual_theme_row").unwrap_or(&Value::Null),&text(&primary,&["art_shade"]),&text(&primary,&["current_artwork_identity"]));
- response(StatusCode::OK,json!({
-  "card":card,"game":game,"version":version,"visualTheme":theme,"versions":versions,"rarities":rarities,"versionCount":version_count,
-  "sameAs":same_as,"neighbors":{"prev":prev.iter().filter_map(|(_,id)|map.get(id)).collect::<Vec<_>>(),"next":next.iter().filter_map(|(_,id)|map.get(id)).collect::<Vec<_>>()},
-  "offers":offers,"sales":sales,"cheapest":cheapest,"artist":{"name":card["artist"],"illustrator":card["illustrator"]},
-  "canonicalPath":path,"seo":{"title":format!("{title} Price & Cards for Sale | Pokoin"),"description":description,"imageUrl":card["heroImageUrl"],"canonicalPath":path},
-  "lookup":{"cardId":id.to_string(),"lang":lang,"slug":slug},
-  "related":related
- }),"public, max-age=10, s-maxage=30, stale-while-revalidate=60")
+pub async fn card_page(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    uri: axum::http::Uri,
+) -> Response {
+    let p = params(&uri);
+    let game = game_from(&headers, p.get("game").map(String::as_str));
+    let Some(id) = positive_id(
+        p.get("cardId")
+            .or_else(|| p.get("id"))
+            .map(String::as_str)
+            .unwrap_or(""),
+    ) else {
+        return response(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"cardId is required (public marketplace id)."}),
+            "",
+        );
+    };
+    let Some(pool) = game_pool(&state, &game).await else {
+        return response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"error":"Marketplace database unavailable."}),
+            "no-store",
+        );
+    };
+    use pokoin_api_common::stages::{timed, SQL};
+    let primary = match timed(SQL, cards(&pool, &[id], &game)).await {
+        Ok(mut r) => match r.pop() {
+            Some(r) => r,
+            None => {
+                let mut body = json!({"error":"Card not found.","cardId":id.to_string()});
+                // A game-less link to another TCG's card: name its catalog(s) so the desk
+                // can move to /{slug}/marketplace/... instead of "Card market not found."
+                if game == "pokemon" {
+                    name_holders(&mut body, &satellite_holders(id).await)
+                }
+                return response(StatusCode::NOT_FOUND, body, "");
+            }
+        },
+        Err(e) => return failure(&e),
+    };
+    let name = text(&primary, &["name"]);
+    let set = text(&primary, &["set_name"]);
+    let version = text(&primary, &["version"]);
+    let lang = p
+        .get("lang")
+        .or_else(|| p.get("language"))
+        .or_else(|| p.get("search_language"))
+        .map(String::as_str)
+        .unwrap_or("en");
+    // `related` rides along: one primary-key read of the prebuilt neighbours.
+    let ((version_ids, rarity_ids, neighbors, meta, loc), related) = tokio::join!(
+        timed(SQL, async {
+            tokio::join!(
+                version_ids(&pool, id, &name, &set, &version, &game),
+                name_set_ids(&pool, &name, &set, 24),
+                neighbors(&pool, &set, id, 6),
+                version_meta(&pool, id, &game),
+                card_page_localizations(&pool, &name, &set, lang, &game)
+            )
+        }),
+        crate::related::for_card_page(&pool, id, &game)
+    );
+    let version_ids = match version_ids {
+        Ok(r) => r,
+        Err(e) => return failure(&e),
+    };
+    let rarity_ids = match rarity_ids {
+        Ok(mut r) => {
+            if r.is_empty() {
+                r.push(id)
+            }
+            r
+        }
+        Err(e) => return failure(&e),
+    };
+    let neighbors = match neighbors {
+        Ok(r) => r,
+        Err(e) => return failure(&e),
+    };
+    let meta = match meta {
+        Ok(r) => r,
+        Err(e) => return failure(&e),
+    };
+    let mut wanted = version_ids.clone();
+    wanted.extend(&rarity_ids);
+    wanted.extend(neighbors.iter().map(|(id, _, _)| *id));
+    wanted.sort_unstable();
+    wanted.dedup();
+    let packed = match timed(SQL, cards(&pool, &wanted, &game)).await {
+        Ok(r) => r,
+        Err(e) => return failure(&e),
+    };
+    let map: HashMap<i64, Value> = packed
+        .into_iter()
+        .filter_map(|r| {
+            Some((
+                positive_id(&text(&r, &["card_id"]))?,
+                pokoin_catalog::react_record(&r),
+            ))
+        })
+        .collect();
+    let mut card = pokoin_catalog::react_record(&primary);
+    let version_count = meta
+        .as_ref()
+        .map(|m| number(m, &["member_count"]) as usize)
+        .filter(|n| *n > 0)
+        .unwrap_or(version_ids.len());
+    card["versionCount"] = json!(version_count);
+    let version = meta
+        .as_ref()
+        .map(|m| text(m, &["version"]))
+        .filter(|v| !v.is_empty())
+        .unwrap_or(version);
+    card["version"] = json!(version);
+    // The exact hero scan URL the desk requests, so card-url-boot.js preloads it.
+    card["deskArtUrl"] = json!(pokoin_catalog::desk_art::desk_art_url(&card, &game));
+    // A verified reverse-holo / mirror scan of this printing: the desk's sparkles toggle.
+    if let Some(url) =
+        pokoin_catalog::reverse_scan::reverse_scan_url(&text(&primary, &["ct_id"]), &game)
+    {
+        card["reverseScan"] = json!(url)
+    }
+    let versions = version_ids
+        .iter()
+        .filter_map(|i| map.get(i).cloned())
+        .collect::<Vec<_>>();
+    let rarities = rarity_ids
+        .iter()
+        .filter_map(|i| map.get(i).cloned())
+        .collect::<Vec<_>>();
+    let mut prev = neighbors
+        .iter()
+        .filter(|(_, _, d)| *d <= 6)
+        .map(|(id, _, d)| (*d, *id))
+        .collect::<Vec<_>>();
+    prev.sort_unstable();
+    let mut next = neighbors
+        .iter()
+        .filter(|(_, d, _)| *d <= 6)
+        .map(|(id, d, _)| (*d, *id))
+        .collect::<Vec<_>>();
+    next.sort_unstable();
+    if let Some(jp_name) = loc.jp_name.as_deref() {
+        card["japaneseName"] = json!(jp_name)
+    }
+    if let Some(jp_set) = loc.jp_set.as_deref() {
+        card["japaneseSet"] = json!(jp_set)
+    }
+    if let Some(loc_name) = loc.lang_name.as_deref() {
+        card["localized_name"] = json!(loc_name)
+    }
+    if let Some(loc_set) = loc.lang_set.as_deref() {
+        card["localized_set"] = json!(loc_set)
+    }
+    let slug = p
+        .get("cardSlug")
+        .or_else(|| p.get("slug"))
+        .map(String::as_str)
+        .unwrap_or("");
+    let cheapest = if card["price"].is_null() {
+        Value::Null
+    } else {
+        json!({"cardId":id.to_string(),"pricePkn":card["price"],"available":true,"cardtrader":{"available":card["hasCardTraderListing"]}})
+    };
+    let requested = |key: &str| {
+        p.get(key)
+            .is_some_and(|v| ["1", "true", "yes"].contains(&v.trim().to_lowercase().as_str()))
+    };
+    let offers = if requested("includeOffers") {
+        let Some(commerce) = state.commerce.read().await.clone() else {
+            return response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error":"Service temporarily unavailable."}),
+                "no-store",
+            );
+        };
+        let native_only = !requested("liveOffers");
+        let budget = std::time::Duration::from_millis(if native_only { 800 } else { 8000 });
+        match tokio::time::timeout(
+            budget,
+            pokoin_commerce::handlers::listings::read_public_offers_for_card(
+                &commerce,
+                &id.to_string(),
+                limit(&p, "offerLimit", 40, 80),
+                &game,
+                native_only,
+            ),
+        )
+        .await
+        {
+            Ok(Ok(rows)) => rows,
+            Ok(Err(e)) => {
+                tracing::warn!(card_id=id,error=%e,"card offers fallback");
+                vec![]
+            }
+            Err(_) => {
+                tracing::warn!(card_id = id, "card offers timeout fallback");
+                vec![]
+            }
+        }
+    } else {
+        vec![]
+    };
+    let sales = if requested("includeSales") {
+        let slice = pokoin_catalog_api::sales::core::SoldSlice::default();
+        let mut rows = match pokoin_catalog_api::sales::core::read_oracle_card_sales(
+            &pool,
+            id,
+            limit(&p, "salesLimit", 40, 120),
+            &slice,
+        )
+        .await
+        {
+            Ok(r) => r,
+            Err(e) => return failure(&e),
+        };
+        rows.sort_by_key(|r| text(r, &["soldAt"]));
+        rows
+    } else {
+        vec![]
+    };
+    let same_as = if requested("includeSameAs") {
+        let args = pokoin_catalog_api::shared::card_versions::RowsForVersionsArgs {
+            query: String::new(),
+            expansion_name: String::new(),
+            card_id: String::new(),
+            card_slug: String::new(),
+            same_as_card_id: id.to_string(),
+            limit: 24,
+            product_type: text(&card, &["productType"]),
+            product_category: String::new(),
+            search_language: "en".into(),
+        };
+        match pokoin_catalog_api::shared::card_versions::rows_for_versions(&pool, &args).await {
+            Ok(rows) => rows
+                .iter()
+                .map(pokoin_catalog::react_record)
+                .filter(|r| text(r, &["id"]) != id.to_string())
+                .collect::<Vec<_>>(),
+            Err(e) => return failure(&e),
+        }
+    } else {
+        vec![]
+    };
+    let path = text(&card, &["canonicalPath"]);
+    let title_name = match (text(&card, &["name"]), loc.jp_name.as_deref()) {
+        (en, Some(jp))
+            if !en.is_empty()
+                && (text(&card, &["nationality"]).eq_ignore_ascii_case("japanese")
+                    || lang.eq_ignore_ascii_case("jp")) =>
+        {
+            format!("{en} ({jp})")
+        }
+        (en, _) => en,
+    };
+    let title = [title_name, text(&card, &["set"]), text(&card, &["number"])]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let description = [
+        text(&card, &["name"]),
+        text(&card, &["rarity"]),
+        text(&card, &["number"]),
+        text(&card, &["set"]),
+    ]
+    .into_iter()
+    .filter(|s| !s.is_empty())
+    .collect::<Vec<_>>()
+    .join(" · ");
+    let theme = crate::visual_theme::visual_theme(
+        primary.get("visual_theme_row").unwrap_or(&Value::Null),
+        &text(&primary, &["art_shade"]),
+        &text(&primary, &["current_artwork_identity"]),
+    );
+    response(
+        StatusCode::OK,
+        json!({
+         "card":card,"game":game,"version":version,"visualTheme":theme,"versions":versions,"rarities":rarities,"versionCount":version_count,
+         "sameAs":same_as,"neighbors":{"prev":prev.iter().filter_map(|(_,id)|map.get(id)).collect::<Vec<_>>(),"next":next.iter().filter_map(|(_,id)|map.get(id)).collect::<Vec<_>>()},
+         "offers":offers,"sales":sales,"cheapest":cheapest,"artist":{"name":card["artist"],"illustrator":card["illustrator"]},
+         "canonicalPath":path,"seo":{"title":format!("{title} Price & Cards for Sale | Pokoin"),"description":description,"imageUrl":card["heroImageUrl"],"canonicalPath":path},
+         "lookup":{"cardId":id.to_string(),"lang":lang,"slug":slug},
+         "related":related
+        }),
+        "public, max-age=10, s-maxage=30, stale-while-revalidate=60",
+    )
 }
 /// One satellite catalog holding a public id the Pokemon catalog lacks, with
 /// that card's name and set so a desk can tell same-id cards apart.
@@ -930,6 +1139,67 @@ async fn neighbors(pool:&PgPool,set:&str,id:i64,radius:i64)->Result<Vec<(i64,i64
     }
 }
 
+#[derive(Default)]
+struct CardPageLocalizations {
+    jp_name: Option<String>,
+    jp_set: Option<String>,
+    lang_name: Option<String>,
+    lang_set: Option<String>,
+}
+async fn card_page_localizations(
+    pool: &PgPool,
+    name: &str,
+    set: &str,
+    lang: &str,
+    game: &str,
+) -> CardPageLocalizations {
+    if game != "pokemon" || (name.is_empty() && set.is_empty()) {
+        return CardPageLocalizations::default();
+    }
+    let req_lang = lang.trim().to_lowercase();
+    let mut langs = vec!["jp".to_string()];
+    if !req_lang.is_empty() && req_lang != "en" && req_lang != "jp" {
+        langs.push(req_lang.clone())
+    }
+    let (names_res,sets_res)=tokio::join!(
+  sqlx::query_as::<_,(String,String)>(
+   "select language,localized_name from public.card_name_languages where language=any($1::text[]) and lower(name)=lower($2)"
+  ).bind(&langs).bind(name).fetch_all(pool),
+  sqlx::query_as::<_,(String,String)>(
+   "select l.language,l.localized_name from public.expansion_languages l join public.pokoin_pokemon_expansions e on e.expansion_id=l.expansion_id where l.language=any($1::text[]) and lower(e.name)=lower($2)"
+  ).bind(&langs).bind(set).fetch_all(pool)
+ );
+    let mut out = CardPageLocalizations::default();
+    if let Ok(rows) = names_res {
+        for (code, val) in rows {
+            let v = val.trim();
+            if v.is_empty() || v.eq_ignore_ascii_case(name) {
+                continue;
+            }
+            if code == "jp" {
+                out.jp_name = Some(v.to_string())
+            }
+            if code == req_lang {
+                out.lang_name = Some(v.to_string())
+            }
+        }
+    }
+    if let Ok(rows) = sets_res {
+        for (code, val) in rows {
+            let v = val.trim();
+            if v.is_empty() || v.eq_ignore_ascii_case(set) {
+                continue;
+            }
+            if code == "jp" {
+                out.jp_set = Some(v.to_string())
+            }
+            if code == req_lang {
+                out.lang_set = Some(v.to_string())
+            }
+        }
+    }
+    out
+}
 pub async fn localize(pool:&PgPool,rows:&mut [Value],lang:&str,game:&str)->Result<(),sqlx::Error>{
  if game!="pokemon" || lang.eq_ignore_ascii_case("en"){return Ok(())}
  let lang=match lang.to_lowercase().as_str(){"ja"=>"jp","zh-cn"|"zh-hans"=>"zh","zh-tw"|"zh-hant"=>"zht",x=>x}.to_owned();
