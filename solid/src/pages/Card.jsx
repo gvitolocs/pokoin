@@ -42,6 +42,7 @@ import {
   neighborsOrPeek,
   omitListings,
   peekCanonicalPath,
+  isCardSessionFresh,
   peekCard,
   peekListings,
   peekRecentTile,
@@ -306,6 +307,7 @@ function CardDesk(props) {
   });
 
   const cached = peekCard(cardId, { lang });
+  const sessionFresh = Boolean(cached) && isCardSessionFresh(cardId, { lang });
   const listed = peekListings(cardId);
   // An answer of `[]` is an answer — nobody is selling it — so the cell says so
   // in this frame instead of opening blank and repainting when the read lands.
@@ -519,8 +521,21 @@ function CardDesk(props) {
       setListingsFailed(true);
     });
   }
-  // Not painted from a peek: a stored copy of any age paints at once, and the
-  // revalidated page merges in place through showCard.
+  // When this card was already loaded in this browser session, paint straight
+  // from the session cache with zero redundant network refresh / re-render.
+  // Older localStorage copies from a prior session still paint immediately and
+  // revalidate once in the background.
+  if (sessionFresh) {
+    warmNeighbors(cached.neighbors);
+    if (cached.card) {
+      rememberCardId(cached.card);
+      rememberDeskIdentity({ ...cached.card, id: cached.card.id || cached.card.card_id || cardId });
+      noteCardView(cached.card, { print: cached.card?.nationality });
+      if (!viewed) track(Action.viewCard, cached.card);
+      viewed = true;
+      if (cached.card.canonicalPath) replaceToCanonical(cached.card.canonicalPath);
+    }
+  } else {
   fetchCard(cardId, {
     lang,
     slug: untrack(() => props.slug || ''),
@@ -570,6 +585,7 @@ function CardDesk(props) {
       }
       if (!cached && !untrack(stubCard)) setError(err.message || 'Card not found.');
     });
+  }
   // The other price sources join the graph, they do not replace it. Their
   // history is read with the sales, not after the hero, and kept beside them in
   // localStorage (market/src/price-history-cache.js), so a card seen before
@@ -731,9 +747,11 @@ function CardDesk(props) {
     const rows = rowsFrom(data?.printings);
     if (rows.length) setArtPrintings(rows);
   }
-  fetchVersionSet(cardId, { onUpdate: showVersionSet }).then(showVersionSet).catch(() => {
-    /* Keep marketplace-card-page `versions` so 2–6 reprints still paint. */
-  });
+  if (!(sessionFresh && rowsFrom(cached?.versions).length)) {
+    fetchVersionSet(cardId, { onUpdate: showVersionSet }).then(showVersionSet).catch(() => {
+      /* Keep marketplace-card-page `versions` so 2–6 reprints still paint. */
+    });
+  }
   if (cached) rememberNeighbors(cached.card, cached.neighbors);
   // Arrows painted from the cache: warm the next hop now, not after this
   // card's own page loads, so fast clicking keeps finding neighbours.
@@ -1224,9 +1242,10 @@ function CardDesk(props) {
     return '';
   });
   createEffect(nativeCardLang, (code) => {
-    if (!code || !hasLocalizedNames(code)) return;
+    const target = code && hasLocalizedNames(code) ? code : (deskGame === 'pokemon' ? 'jp' : '');
+    if (!target || !hasLocalizedNames(target)) return;
     let alive = true;
-    loadLocalizedNames(code).then((ready) => {
+    loadLocalizedNames(target).then((ready) => {
       if (alive && ready) setLocalizedTick((n) => n + 1);
     });
     return () => { alive = false; };

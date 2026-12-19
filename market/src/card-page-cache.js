@@ -3,12 +3,12 @@
 import { cardPageMatchesId } from './card-response.js';
 import { game as currentGame } from './game.js';
 
-const PREFIX = 'pokoin.cardPage.v2.';
+const PREFIX = 'pokoin.cardPage.v3.';
 export const CARD_PAGE_TTL_MS = 12 * 60 * 60 * 1000;
-const MEMORY_CAP = 24;
+const MEMORY_CAP = 160;
 /** localStorage copies (~20–40 KB each). Uncapped they filled the 5 MB quota,
  * after which every setItem on the site threw — the cart's crashed the app. */
-export const CARD_PAGE_STORE_CAP = 40;
+export const CARD_PAGE_STORE_CAP = 80;
 const memory = new Map();
 const cleanedStores = new WeakSet();
 
@@ -20,7 +20,7 @@ function store() {
         const retired = [];
         for (let i = 0; i < local.length; i += 1) {
           const key = local.key(i);
-          if (key?.startsWith("pokoin.cardPage.v1.")) retired.push(key);
+          if (key?.startsWith("pokoin.cardPage.v1.") || key?.startsWith("pokoin.cardPage.v2.")) retired.push(key);
         }
         retired.forEach((key) => local.removeItem(key));
         cleanedStores.add(local);
@@ -148,4 +148,73 @@ export function pruneStoredCardPages(keep = CARD_PAGE_STORE_CAP) {
   } catch {
     return 0;
   }
+}
+const SESSION_KEY = 'pokoin.cardSession.v1';
+export const CARD_SESSION_TTL_MS = 30 * 60 * 1000;
+const SESSION_CAP = 240;
+let sessionFreshMap = null;
+
+function readSessionMap() {
+  if (sessionFreshMap) return sessionFreshMap;
+  sessionFreshMap = new Map();
+  try {
+    const raw = globalThis.sessionStorage?.getItem(SESSION_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        const now = Date.now();
+        for (const [k, at] of Object.entries(parsed)) {
+          const ts = Number(at) || 0;
+          if (ts > 0 && now - ts <= CARD_SESSION_TTL_MS) {
+            sessionFreshMap.set(k, ts);
+          }
+        }
+      }
+    }
+  } catch {
+    /* private mode */
+  }
+  return sessionFreshMap;
+}
+
+function flushSessionMap(map) {
+  try {
+    if (!globalThis.sessionStorage) return;
+    globalThis.sessionStorage.setItem(SESSION_KEY, JSON.stringify(Object.fromEntries(map)));
+  } catch {
+    /* quota / private mode */
+  }
+}
+
+/** Mark a card page as freshly fetched from the network during this browser session. */
+export function markCardSessionFresh(cardId, { lang = 'en', gameId = currentGame().id } = {}) {
+  const key = keyOf(cardId, lang, gameId);
+  if (!key) return;
+  const map = readSessionMap();
+  map.delete(key);
+  map.set(key, Date.now());
+  while (map.size > SESSION_CAP) {
+    map.delete(map.keys().next().value);
+  }
+  flushSessionMap(map);
+}
+
+/** True when this card was already fetched from the network in this session (within 30 min). */
+export function isCardSessionFresh(cardId, { lang = 'en', gameId = currentGame().id } = {}) {
+  const key = keyOf(cardId, lang, gameId);
+  if (!key) return false;
+  const map = readSessionMap();
+  const ts = map.get(key) || 0;
+  if (!ts) return false;
+  if (Date.now() - ts > CARD_SESSION_TTL_MS) {
+    map.delete(key);
+    return false;
+  }
+  return true;
+}
+
+/** Test hook. */
+export function resetCardSessionCache() {
+  memory.clear();
+  sessionFreshMap = null;
 }

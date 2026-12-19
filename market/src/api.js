@@ -35,7 +35,14 @@ import { expansionNationality } from './expansion-nationality.js';
 import { collectPrintingThumbUrls, preloadSuggestThumbs } from './suggest-images.js';
 import { leftoverCdnId, realPublicCardId, rewriteCanonicalCardPath } from './card-stub.js';
 export { artistNameFromSlug, artistSlug } from './artist-name.js';
-import { peekStoredCardPage, rememberStoredCardPage } from './card-page-cache.js';
+import {
+  isCardSessionFresh,
+  markCardSessionFresh,
+  peekStoredCardPage,
+  rememberStoredCardPage,
+} from './card-page-cache.js';
+import { rememberDeskIdentity } from './art-shade.js';
+export { isCardSessionFresh };
 import { printingSlugFromCanonicalPath } from './card-path.js';
 import { assertCardPageIdentity } from './card-response.js';
 import {
@@ -488,8 +495,23 @@ export async function fetchExactNameCards(name, {
  * contributes nothing and the other answers alone, and both failing is exactly
  * today's failed name read.
  */
+const speciesCardsCache = new Map();
+
+function speciesCardsKey(dex, lang = 'en', gameId = game().id) {
+  return `${String(gameId || game().id)}:${String(lang || 'en').toLowerCase()}:${Number(dex) || 0}`;
+}
+
+/** Synchronous session cache read for a Pokémon species hub (e.g. Umbreon). */
+export function peekSpeciesCards(dex, { lang = 'en' } = {}) {
+  return speciesCardsCache.get(speciesCardsKey(dex, lang)) || null;
+}
+
 export async function fetchSpeciesCards(dex, { name = '', lang, signal } = {}) {
   const number = Number(dex);
+  const cacheKey = speciesCardsKey(number, lang || 'en');
+  if (speciesCardsCache.has(cacheKey)) {
+    return speciesCardsCache.get(cacheKey);
+  }
   // Species snapshots are English titles, like the `name` lists; a page in
   // another title language keeps the localized live search.
   const speciesRead = Number.isInteger(number) && number > 0 && (!lang || lang === 'en')
@@ -518,6 +540,13 @@ export async function fetchSpeciesCards(dex, { name = '', lang, signal } = {}) {
     }
     seen.add(id);
     cards.push(card);
+    rememberDeskIdentity(card);
+    if (card.nationality && (card.set || card.set_name)) {
+      rememberPrintNationality(setSlug(card.set || card.set_name), card.nationality);
+    }
+  }
+  if (cards.length) {
+    rememberMap(speciesCardsCache, cacheKey, cards, 32);
   }
   return cards;
 }
@@ -636,7 +665,7 @@ export function peekCard(cardId, { lang = 'en' } = {}) {
   }
   const stored = peekStoredCardPage(cardId, { lang });
   if (stored) {
-    rememberMap(cardCache, key, stored, 24);
+    rememberMap(cardCache, key, stored, 160);
     return stored;
   }
   return null;
@@ -910,9 +939,26 @@ function acceptCardPage(cardId, data, { lang, persist, gameId }) {
       next = { ...data, neighbors: peeked };
     }
   }
-  rememberMap(cardCache, cardCacheKey(cardId, lang, catalogGame), next, 24);
+  rememberMap(cardCache, cardCacheKey(cardId, lang, catalogGame), next, 160);
+  // Pre-index first-paint desk identity & print nationality for this card AND
+  // every sibling version / neighbor / related card so navigating across prints
+  // (e.g. Umbreon -> Umbreon) shows Japanese names & sets on frame 0.
+  const indexRow = (row) => {
+    if (!row || typeof row !== 'object') return;
+    rememberDeskIdentity(row);
+    const nat = String(row.nationality || '').trim();
+    const setName = String(row.set || row.set_name || '').trim();
+    if (nat && setName) rememberPrintNationality(setSlug(setName), nat);
+  };
+  indexRow(next.card);
+  (next.versions || []).forEach(indexRow);
+  (next.rarities || []).forEach(indexRow);
+  (next.neighbors?.prev || []).forEach(indexRow);
+  (next.neighbors?.next || []).forEach(indexRow);
+  (next.related || []).forEach(indexRow);
   if (persist) {
     rememberStoredCardPage(cardId, next, { lang, gameId: catalogGame });
+    markCardSessionFresh(cardId, { lang, gameId: catalogGame });
   }
   return next;
 }
@@ -982,12 +1028,17 @@ export function fetchCard(cardId, {
         /* a mismatched revalidation keeps the page it has */
       }
     },
-  }).then((data) => markStored(acceptCardPage(cardId, data, {
-    lang,
-    gameId: catalogGame,
-    // localStorage keeps network copies only: an old stored one would get a new TTL.
-    persist: persist && localReader.fresh(url),
-  }), url));
+  }).then((data) => {
+    const isFreshNet = localReader.fresh(url);
+    const out = markStored(acceptCardPage(cardId, data, {
+      lang,
+      gameId: catalogGame,
+      // localStorage keeps network copies only: an old stored one would get a new TTL.
+      persist: persist && isFreshNet,
+    }), url);
+    if (isFreshNet) markCardSessionFresh(cardId, { lang, gameId: catalogGame });
+    return out;
+  });
   // A plain read never adopts an onUpdate one: it may answer with a copy older than FRESH_MS.
   if (prefetch || (onUpdate && !fresh)) {
     return pending;
@@ -1757,6 +1808,15 @@ function storeNationality(slug, value) {
 }
 
 /** The print nationality already known on this browser, synchronously ('' when not). */
+/** Seed the synchronous set-nationality store from an already-hydrated card row. */
+export function rememberPrintNationality(slug, value) {
+  const key = String(slug || '').trim();
+  const nat = String(value || '').trim();
+  if (!key || !nat) return;
+  printNationalityCache.set(key, nat);
+  storeNationality(key, nat);
+}
+
 export function peekPrintNationality(slug) {
   const key = String(slug || '').trim();
   if (!key) return '';

@@ -212,7 +212,10 @@ pub fn score(a: &Card, b: &Card) -> f32 {
     s + if b.listed { LISTED } else { 0.0 } + POPULAR * b.popularity
 }
 
-fn buckets<K: std::hash::Hash + Eq>(cards: &[Card], key: impl Fn(&Card) -> Option<K>) -> HashMap<K, Vec<u32>> {
+fn buckets<K: std::hash::Hash + Eq>(
+    cards: &[Card],
+    key: impl Fn(&Card) -> Option<K>,
+) -> HashMap<K, Vec<u32>> {
     let mut map: HashMap<K, Vec<u32>> = HashMap::new();
     for (i, card) in cards.iter().enumerate() {
         if let Some(k) = key(card) {
@@ -257,7 +260,11 @@ pub fn neighbours(cards: &[Card]) -> Vec<Vec<u32>> {
         scored.clear();
         seen[i] = i as u32;
         let mut propose = |bucket: Option<&Vec<u32>>| -> usize {
-            for &j in bucket.filter(|b| b.len() <= BUCKET_CAP).into_iter().flatten() {
+            for &j in bucket
+                .filter(|b| b.len() <= BUCKET_CAP)
+                .into_iter()
+                .flatten()
+            {
                 if seen[j as usize] != i as u32 {
                     seen[j as usize] = i as u32;
                     let s = score(card, &cards[j as usize]);
@@ -295,7 +302,10 @@ pub fn neighbours(cards: &[Card]) -> Vec<Vec<u32>> {
             }
         }
         // Total order: score, then the lower public id (stable across builds).
-        scored.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then_with(|| cards[a.1 as usize].id.cmp(&cards[b.1 as usize].id)));
+        scored.sort_unstable_by(|a, b| {
+            b.0.total_cmp(&a.0)
+                .then_with(|| cards[a.1 as usize].id.cmp(&cards[b.1 as usize].id))
+        });
         out.push(scored.iter().take(RELATED_MAX).map(|(_, j)| *j).collect());
     }
     out
@@ -411,7 +421,11 @@ pub async fn changed_since(pool: &PgPool, since: &str) -> anyhow::Result<HashSet
 
 /// Tile rows in the list-snapshot `cards` shape (expansion-page row, daily
 /// median where no ask, one key order), serialised, by public card id.
-pub async fn tile_rows(pool: &PgPool, ids: &[i64], language: &HashMap<i64, &str>) -> anyhow::Result<HashMap<i64, String>> {
+pub async fn tile_rows(
+    pool: &PgPool,
+    ids: &[i64],
+    language: &HashMap<i64, &str>,
+) -> anyhow::Result<HashMap<i64, String>> {
     let mut out = HashMap::with_capacity(ids.len());
     for chunk in ids.chunks(2_000) {
         let rows = react_sql::read_candidates_by_card_ids(pool, true, chunk).await?;
@@ -438,7 +452,12 @@ pub async fn tile_rows(pool: &PgPool, ids: &[i64], language: &HashMap<i64, &str>
         let mut body = json!({ "cards": cards });
         crate::lists::fill_medians(pool, &mut body).await;
         let body = crate::lists::canonical_rows(&body);
-        for card in body.get("cards").and_then(Value::as_array).into_iter().flatten() {
+        for card in body
+            .get("cards")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
             out.insert(card_id(card), page_snapshot::text(card));
         }
     }
@@ -448,13 +467,20 @@ pub async fn tile_rows(pool: &PgPool, ids: &[i64], language: &HashMap<i64, &str>
 fn card_id(card: &Value) -> i64 {
     card.get("id")
         .or_else(|| card.get("card_id"))
-        .and_then(|v| v.as_str().and_then(|s| s.parse().ok()).or_else(|| v.as_i64()))
+        .and_then(|v| {
+            v.as_str()
+                .and_then(|s| s.parse().ok())
+                .or_else(|| v.as_i64())
+        })
         .unwrap_or(0)
 }
 
 /// `/api/marketplace-related` body for one card.
 pub fn related_bytes(card_id: &str, rows: &[String]) -> Vec<u8> {
-    page_snapshot::Body::with_capacity(rows).value("cardId", &json!(card_id)).rows("related", rows).finish()
+    page_snapshot::Body::with_capacity(rows)
+        .value("cardId", &json!(card_id))
+        .rows("related", rows)
+        .finish()
 }
 
 /// The stored `c1` of [`related_bytes`].
@@ -634,12 +660,13 @@ pub async fn for_card_page(pool: &PgPool, card_id: i64, game: &str) -> Vec<Value
         )
         .await
         {
-            let rows: Vec<Value> = page
+            let mut rows: Vec<Value> = page
                 .rows
                 .iter()
                 .filter_map(|row| serde_json::from_str(row).ok())
                 .collect();
             if !rows.is_empty() {
+                crate::catalog_api::stamp_pokemon_japanese(pool, &mut rows, game).await;
                 return rows;
             }
         }
@@ -658,20 +685,41 @@ pub async fn handler(
     headers: axum::http::HeaderMap,
     uri: axum::http::Uri,
 ) -> axum::response::Response {
-    use axum::http::StatusCode;
     use crate::catalog_api;
+    use axum::http::StatusCode;
     let p = catalog_api::params(&uri);
-    let Some(id) = catalog_api::positive_id(p.get("cardId").or_else(|| p.get("id")).map(String::as_str).unwrap_or("")) else {
-        return catalog_api::response(StatusCode::BAD_REQUEST, json!({"error": "cardId is required (public marketplace id)."}), "");
+    let Some(id) = catalog_api::positive_id(
+        p.get("cardId")
+            .or_else(|| p.get("id"))
+            .map(String::as_str)
+            .unwrap_or(""),
+    ) else {
+        return catalog_api::response(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "cardId is required (public marketplace id)."}),
+            "",
+        );
     };
     let game = crate::suggest::game_from(&headers, p.get("game").map(String::as_str));
     let Some(pool) = catalog_api::game_pool(&state, &game).await else {
-        return catalog_api::response(StatusCode::SERVICE_UNAVAILABLE, json!({"error": "Marketplace database unavailable."}), "no-store");
+        return catalog_api::response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"error": "Marketplace database unavailable."}),
+            "no-store",
+        );
     };
     let wanted = catalog_api::wanted(&headers, &uri);
     let key = id.to_string();
     let page = if game == "pokemon" {
-        page_snapshot::read(&pool, page_snapshot::RELATED, &key, 0, RELATED_MAX as i64, wanted.c1()).await
+        page_snapshot::read(
+            &pool,
+            page_snapshot::RELATED,
+            &key,
+            0,
+            RELATED_MAX as i64,
+            wanted.c1(),
+        )
+        .await
     } else {
         None
     };
@@ -680,7 +728,12 @@ pub async fn handler(
         Some(page) => {
             let mut headers = cors;
             headers.push(("cache-control", RELATED_CACHE));
-            compact::prebuilt(wanted, related_bytes(&key, &page.rows), page.c1.filter(|c| !c.is_empty()), &headers)
+            compact::prebuilt(
+                wanted,
+                related_bytes(&key, &page.rows),
+                page.c1.filter(|c| !c.is_empty()),
+                &headers,
+            )
         }
         None => {
             let live_rows: Vec<String> = live_related_for_id(&pool, id, &game)
@@ -697,12 +750,19 @@ pub async fn handler(
 
 /// Which cards a delta build rewrites: changed cards, cards showing a changed
 /// card, and cards that have no snapshot yet.
-pub fn affected(cards: &[Card], lists: &[Vec<u32>], changed: &HashSet<i64>, stored: &HashSet<i64>) -> Vec<usize> {
+pub fn affected(
+    cards: &[Card],
+    lists: &[Vec<u32>],
+    changed: &HashSet<i64>,
+    stored: &HashSet<i64>,
+) -> Vec<usize> {
     (0..cards.len())
         .filter(|&i| {
             !stored.contains(&cards[i].id)
                 || changed.contains(&cards[i].id)
-                || lists[i].iter().any(|&j| changed.contains(&cards[j as usize].id))
+                || lists[i]
+                    .iter()
+                    .any(|&j| changed.contains(&cards[j as usize].id))
         })
         .collect()
 }

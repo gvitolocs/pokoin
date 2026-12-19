@@ -256,9 +256,18 @@ export default function CardTile(props) {
 
   // Visually-hidden identity so screen readers, the DOM and hover title keep the
   // name / rarity / number / set the visible footer no longer shows.
+  const jpTileName = () => {
+    const row = card();
+    if (String(row?.nationality || '').toLowerCase() !== 'japanese') return '';
+    const jp = String(row?.japaneseName || row?.japanese_name || '').trim();
+    const en = displayName(row);
+    return jp && jp.toLowerCase() !== en.toLowerCase() ? jp : '';
+  };
   const hiddenIdentity = () => {
     const line = identity().tileLine;
-    return [displayName(card()), line].filter(Boolean).join(' · ');
+    const jp = jpTileName();
+    const title = jp ? `${displayName(card())} (${jp})` : displayName(card());
+    return [title, line].filter(Boolean).join(' · ');
   };
 
   return (
@@ -448,7 +457,13 @@ export default function CardTile(props) {
           )}
         >
           <div class="tile-meta">
-            <strong>{displayName(card())}</strong>
+            <strong>
+              {displayName(card())}
+              <Show when={jpTileName()}>
+                {' '}
+                <span class="tile-native-name" lang="ja">{jpTileName()}</span>
+              </Show>
+            </strong>
             <Show when={identity().tileLine}><em class="tile-id">{identity().tileLine}</em></Show>
             <Show when={!list()}>
               <span class={price() ? 'price' : 'oos'} title={price() ? priceTitle() : undefined}>{priceLabel()}</span>

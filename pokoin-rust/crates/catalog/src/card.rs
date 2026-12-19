@@ -311,6 +311,8 @@ pub fn react_record(row: &Value) -> Value {
         ("localized_name", ["localized_name", "localizedName"]),
         ("localized_set", ["localized_set", "localizedSet"]),
         ("localized_rarity", ["localized_rarity", "localizedRarity"]),
+        ("japaneseName", ["japaneseName", "japanese_name"]),
+        ("japaneseSet", ["japaneseSet", "japanese_set"]),
     ] {
         let v = text(row, &keys);
         if !v.is_empty() {

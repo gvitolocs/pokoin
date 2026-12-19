@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, Match, onSettled, Repeat, Show, Switch, untrack } from 'solid-js';
 import { useParams } from '@solidjs/router';
-import { fetchSpeciesCards } from '@market/api.js';
+import { fetchSpeciesCards, peekSpeciesCards } from '@market/api.js';
 import { pokedexNumber } from '@market/pokedex.js';
 import { pokemonGenerations, pokemonHref, speciesFromSlug } from '@market/pokemon-hubs.js';
 import { filterSearchCards } from '@market/search-filters.js';
@@ -58,19 +58,24 @@ function SpeciesCards(props) {
   const lang = untrack(() => props.lang);
   // Plain rows (one load): the Pokédex sort reads many fields of every card,
   // which a store would track one by one.
-  const [cards, setCards] = createSignal(null);
+  const cachedRows = peekSpeciesCards(species.n, { lang });
+  const [cards, setCards] = createSignal(
+    cachedRows ? cachedRows.filter((card) => pokedexNumber(card) === species.n) : null,
+  );
   const [error, setError] = createSignal('');
   const ready = () => cards() != null;
   let disposed = false;
-  fetchSpeciesCards(species.n, { name: species.name, lang })
-    .then((rows) => {
-      if (disposed) return;
-      setCards(() => rows.filter((card) => pokedexNumber(card) === species.n));
-      setError('');
-    })
-    .catch((err) => {
-      if (!disposed) setError(err.message || 'Pokémon cards failed.');
-    });
+  if (!cachedRows) {
+    fetchSpeciesCards(species.n, { name: species.name, lang })
+      .then((rows) => {
+        if (disposed) return;
+        setCards(() => rows.filter((card) => pokedexNumber(card) === species.n));
+        setError('');
+      })
+      .catch((err) => {
+        if (!disposed) setError(err.message || 'Pokémon cards failed.');
+      });
+  }
   onSettled(() => () => {
     disposed = true;
   });
