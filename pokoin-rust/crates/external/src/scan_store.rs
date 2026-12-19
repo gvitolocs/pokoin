@@ -521,7 +521,7 @@ async fn session_for_token(
         return Ok(None);
     }
     let sql = format!(
-        "select s.*, b.status as batch_status, b.defaults as batch_defaults
+        "select s.*, b.status as batch_status, b.defaults as batch_defaults, b.defaults_version as batch_defaults_version
          from public.scan_sessions s join public.scan_batches b on b.id = s.batch_id
          where s.phone_token_hash = $1 {}",
         if lock { "for update of s" } else { "" }
@@ -673,15 +673,20 @@ pub async fn claim_pairing(
     .await?;
     let updated = row_value(&updated);
     let batch_id = updated["batch_id"].as_str().unwrap_or_default().to_string();
-    let batch_row = sqlx::query("select defaults from public.scan_batches where id = $1::uuid")
-        .bind(&batch_id)
-        .fetch_optional(&mut *tx)
-        .await?;
+    let batch_row = sqlx::query(
+        "select defaults, defaults_version,
+                (select count(*) from public.scan_items where batch_id = $1::uuid and status = 'active') as active_cards
+           from public.scan_batches where id = $1::uuid",
+    )
+    .bind(&batch_id)
+    .fetch_optional(&mut *tx)
+    .await?;
     tx.commit().await?;
 
-    let defaults = batch_row
-        .map(|row| row_value(&row))
-        .and_then(|value| value.get("defaults").cloned())
+    let batch_value = batch_row.map(|row| row_value(&row)).unwrap_or(Value::Null);
+    let defaults = batch_value
+        .get("defaults")
+        .cloned()
         .unwrap_or_else(rules::default_batch_defaults);
     let normalized = rules::normalize_defaults(&defaults, &rules::default_batch_defaults());
     let game = normalized
@@ -697,6 +702,9 @@ pub async fn claim_pairing(
         "defaultsLabel": rules::defaults_label(&defaults),
         "game": game,
         "scanCatalog": rules::scan_phone_catalog(&game),
+        "defaults": normalized,
+        "defaultsVersion": rules::row_i64(&batch_value, "defaults_version").unwrap_or(1),
+        "activeCards": rules::row_i64(&batch_value, "active_cards").unwrap_or(0),
     }))
 }
 
@@ -736,6 +744,16 @@ pub async fn heartbeat(db: &DbPools, token: &str) -> ApiResult<Value> {
         .bind(session["id"].as_str().unwrap_or_default())
         .execute(&mut *tx)
         .await?;
+    let active_cards = sqlx::query(
+        "select count(*) as active_cards from public.scan_items where batch_id = $1::uuid and status = 'active'",
+    )
+    .bind(session["batch_id"].as_str().unwrap_or_default())
+    .fetch_optional(&mut *tx)
+    .await?
+    .as_ref()
+    .map(|row| rules::row_i64(&row_value(row), "active_cards"))
+    .flatten()
+    .unwrap_or(0);
     tx.commit().await?;
     let batch_defaults = session
         .get("batch_defaults")
@@ -758,6 +776,9 @@ pub async fn heartbeat(db: &DbPools, token: &str) -> ApiResult<Value> {
         "scanCatalog": rules::scan_phone_catalog(&game),
         "received": session.get("phone_scans").and_then(Value::as_i64).unwrap_or(0),
         "wasLost": was_lost,
+        "defaults": normalized,
+        "defaultsVersion": rules::row_i64(&session, "batch_defaults_version").unwrap_or(1),
+        "activeCards": active_cards,
     }))
 }
 
@@ -1932,6 +1953,171 @@ pub async fn set_defaults(
     Ok(json!({
         "batch": rules::batch_view(&row_value(&updated)),
         "items": [],
+        "serverTime": now_ms,
+    }))
+}
+
+/// `phoneSetDefaults` — the phone answers the defaults question with its own
+/// scope: `new_only` leaves the cards already scanned alone (the desktop
+/// default), `all` rewrites every active row of the batch in one write. The
+/// session gates are the heartbeat's, so a phone that lost its connection can
+/// never move a batch.
+pub async fn phone_set_defaults(db: &DbPools, token: &str, body: &Value) -> ApiResult<Value> {
+    let pool = writer(db).await?;
+    let mut tx = pool.begin().await?;
+    let now = OffsetDateTime::now_utc();
+    let now_ms = crate::time_util::now_ms();
+    let Some(session) = session_for_token(&mut tx, token, true).await? else {
+        tx.commit().await?;
+        return Err(session_gone(false));
+    };
+    if rules::is_scan_idle_expired(&session, now_ms) {
+        let _ =
+            disconnect_phone_row(&mut tx, session["id"].as_str().unwrap_or_default(), now).await?;
+        tx.commit().await?;
+        return Err(session_gone(true));
+    }
+    if rules::is_idle_expired(&session, now_ms) {
+        let _ = end_session_row(
+            &mut tx,
+            session["id"].as_str().unwrap_or_default(),
+            "expired",
+        )
+        .await?;
+        tx.commit().await?;
+        return Err(session_gone(false));
+    }
+    let session_id = session["id"].as_str().unwrap_or_default().to_string();
+    let batch_id = session["batch_id"].as_str().unwrap_or_default().to_string();
+    let batch = sqlx::query("select * from public.scan_batches where id = $1::uuid for update")
+        .bind(&batch_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .map(|row| row_value(&row));
+    let Some(batch) = batch else {
+        return Err(ApiError::not_found("Batch not found."));
+    };
+    if batch.get("status").and_then(Value::as_str) != Some("open") {
+        return Err(ApiError::new(409, "This batch is already closed.").with_code("batch_closed"));
+    }
+
+    let defaults_input = body.get("defaults").unwrap_or(body);
+    let patch = rules::phone_defaults_patch(defaults_input);
+    if patch.as_object().map_or(true, |map| map.is_empty()) {
+        return Err(ApiError::bad_request("Nothing to change."));
+    }
+    let scope = body
+        .get("scope")
+        .and_then(Value::as_str)
+        .unwrap_or("new_only");
+    if scope != "new_only" && scope != "all" {
+        return Err(ApiError::bad_request("Invalid scope."));
+    }
+
+    let prev = rules::normalize_defaults(
+        batch
+            .get("defaults")
+            .unwrap_or(&rules::default_batch_defaults()),
+        &rules::default_batch_defaults(),
+    );
+    let next = rules::normalize_defaults(&patch, &prev);
+    let version = rules::row_i64(&batch, "defaults_version").unwrap_or(1) + 1;
+    let history = rules::append_defaults(
+        batch.get("defaults_history").unwrap_or(&json!([])),
+        &next,
+        version,
+        now_ms,
+        500,
+    );
+    sqlx::query(
+        "update public.scan_batches
+           set defaults = $2, defaults_version = $3, defaults_history = $4, updated_at = now()
+         where id = $1::uuid",
+    )
+    .bind(&batch_id)
+    .bind(sqlx::types::Json(&next))
+    .bind(version)
+    .bind(sqlx::types::Json(&history))
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "update public.scan_sessions set phone_last_seen_at = now(), last_activity_at = now()
+         where id = $1::uuid",
+    )
+    .bind(&session_id)
+    .execute(&mut *tx)
+    .await?;
+    touch_sessions(&mut tx, &batch_id).await?;
+
+    let mut updated_cards = 0i64;
+    if scope == "all" {
+        let changes = rules::parse_item_patch(&rules::phone_row_patch(&patch))
+            .map_err(|error| ApiError::bad_request(error.message))?;
+        if !changes.is_empty() {
+            sqlx::query(
+                "select id from public.scan_items where batch_id = $1::uuid and status = 'active' for update",
+            )
+            .bind(&batch_id)
+            .fetch_all(&mut *tx)
+            .await?;
+            // One seq for the whole write, like `bulk_patch_items`: the phone's
+            // stream cursor is that seq, so a row left behind it never replays.
+            let (seq, _) = bump_batch(&mut tx, &batch_id, 0).await?;
+            let mut sets: Vec<String> = vec!["seq = $2".into(), "updated_at = now()".into()];
+            let mut values: Vec<Value> = vec![json!(batch_id.as_str()), json!(seq)];
+            for (column, value) in &changes {
+                values.push(value.clone());
+                if column == "defaults_snapshot_patch" {
+                    sets.push(format!(
+                        "defaults_snapshot = coalesce(defaults_snapshot, '{{}}'::jsonb) || ${}::jsonb",
+                        values.len()
+                    ));
+                    continue;
+                }
+                let cast = match column.as_str() {
+                    "price_pkn" => "::numeric",
+                    "pricing" => "::jsonb",
+                    _ => "",
+                };
+                sets.push(format!("{column} = ${}{cast}", values.len()));
+            }
+            let sql = format!(
+                "update public.scan_items set {} where batch_id = $1::uuid and status = 'active'",
+                sets.join(", ")
+            );
+            updated_cards = i64::try_from(
+                crate::db::bound_query(&sql, &values)
+                    .execute(&mut *tx)
+                    .await?
+                    .rows_affected(),
+            )
+            .unwrap_or(0);
+        }
+    }
+
+    let active_cards = sqlx::query(
+        "select count(*) as active_cards from public.scan_items where batch_id = $1::uuid and status = 'active'",
+    )
+    .bind(&batch_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let active_cards = rules::row_i64(&row_value(&active_cards), "active_cards").unwrap_or(0);
+
+    tx.commit().await?;
+    let game = next
+        .get("game")
+        .and_then(Value::as_str)
+        .unwrap_or("pokemon")
+        .to_string();
+    let label = rules::defaults_label(&next);
+    Ok(json!({
+        "ok": true,
+        "defaults": next.clone(),
+        "defaultsVersion": version,
+        "defaultsLabel": label,
+        "game": game,
+        "activeCards": active_cards,
+        "updatedCards": updated_cards,
         "serverTime": now_ms,
     }))
 }

@@ -44,6 +44,23 @@
 .scan-status.tone-wait .dot { background: var(--yellow); animation: scan-blink 1.4s steps(2) infinite; }
 .scan-sub { color: var(--muted); font-weight: 500; }
 
+/* The remembered batch-defaults scope: one click forgets it and the desk asks again. */
+.scan-defaults-auto {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.3rem 0.7rem;
+  border: 1px solid rgba(247, 211, 84, 0.45);
+  border-radius: 999px;
+  background: rgba(247, 211, 84, 0.08);
+  color: var(--yellow);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.scan-defaults-auto:hover { background: rgba(247, 211, 84, 0.16); }
+
 @keyframes scan-blink { 50% { opacity: 0.35; } }
 
 .scan-head-actions {
@@ -1619,6 +1636,16 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   color: var(--muted);
   line-height: 1.35;
 }
+.scan-modal-remember {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.9rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+.scan-modal-remember input { accent-color: var(--yellow); cursor: pointer; }
 
 .scan-help { width: min(52rem, 94vw); max-height: 88vh; overflow: auto; }
 .scan-help-note { color: var(--muted); margin: 0 0 0.8rem; }
