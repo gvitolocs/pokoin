@@ -374,3 +374,10 @@ test('Double Crisis Team Aqua Kyogre-EX and Team Magma Groudon-EX resolve to ful
     'bleed',
   );
 });
+
+test('artworkFigureMaskSrc cache-busts healed cutout versions with FIGURE_CUTOUT_REV', () => {
+  assert.match(
+    artworkFigureMaskSrc({ name: 'Sawk', version: 'v673056', art_layout: 'bleed' }),
+    /^\/card-images\/figure-masks-clean\/v673056\.webp\?v=heal-\d+$/,
+  );
+});

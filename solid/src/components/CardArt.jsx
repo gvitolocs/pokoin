@@ -267,28 +267,24 @@ export default function CardArt(props) {
         }
       }
       const cutoutRaw = figureCutout();
-      if (cutoutRaw) {
-        const cutoutUrl = cdnFetchUrl(cutoutRaw);
-        if (loadedCleanFullArt.has(cutoutUrl)) {
-          setFigureCutoutLoadedUrl(cutoutUrl);
-        } else if (!missingCleanFullArt.has(cutoutUrl)) {
-          preloadCleanFullArt(cutoutUrl).then((ok) => {
-            if (ok && figureCutout() === cutoutRaw) setFigureCutoutLoadedUrl(cutoutUrl);
-          });
-        }
-      }
+      const boxSource = cutoutRaw || mask;
+      const boxUrl = cdnFetchUrl(boxSource);
       window.clearTimeout(exitTimer);
       exitTimer = 0;
       const hit = figureHit();
-      if (hit && hit.mask === mask) {
+      if (hit && hit.mask === mask && (!cutoutRaw || loadedCleanFullArt.has(boxUrl) || figureCutoutLoadedUrl() === boxUrl)) {
         setFigurePhase('in');
         setShowFigure(true);
         if (event && 'clientX' in event) applyTilt(event);
         return;
       }
-      loadFigureBox(cdnFetchUrl(mask)).then((box) => {
+      loadFigureBox(boxUrl).then((box) => {
         if (!box) {
-          emptyFigureMasks.add(mask);
+          if (cutoutRaw) {
+            missingCleanFullArt.add(boxUrl);
+          } else {
+            emptyFigureMasks.add(mask);
+          }
           if (figureMask() === mask) {
             clearTilt();
             setShowFigure(false);
@@ -296,6 +292,10 @@ export default function CardArt(props) {
           return;
         }
         if (figureMask() !== mask || gen !== exitGen) return;
+        if (cutoutRaw && figureCutout() === cutoutRaw) {
+          loadedCleanFullArt.add(boxUrl);
+          setFigureCutoutLoadedUrl(boxUrl);
+        }
         setFigureHit({ mask, box });
         setFigurePhase('in');
         setShowFigure(true);
@@ -408,7 +408,7 @@ export default function CardArt(props) {
             <img
               class="art-figure-layer art-figure-shadow"
               data-figure={figurePhase()}
-              src={cdnFetchUrl(figureMask())}
+              src={activeFigureCutout() || cdnFetchUrl(figureMask())}
               alt=""
               aria-hidden="true"
               draggable="false"
@@ -419,7 +419,7 @@ export default function CardArt(props) {
             <img
               class="art-figure-layer art-figure-hover"
               data-figure={figurePhase()}
-              src={activeFigureCutout() || activeCleanArt() || shown()}
+              src={activeFigureCutout() || shown()}
               alt=""
               aria-hidden="true"
               draggable="false"
