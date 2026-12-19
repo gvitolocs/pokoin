@@ -15,6 +15,8 @@ import {
   QuantityControl,
   recognitionState,
   RemoveButton,
+  RowCommentButton,
+  RowPhotoButton,
   slotTitle,
 } from './rows.jsx';
 import { watch } from './watch.js';
@@ -83,6 +85,8 @@ export function QueueTile(props) {
         </span>
         <span class={`c-state tone-${state().tone}`}>{state().label}</span>
         <span class="c-remove">
+          <RowPhotoButton row={row()} closed={props.closed} onClick={() => props.onOpenPhotos?.()} />
+          <RowCommentButton row={row()} closed={props.closed} onClick={() => props.onOpenComment?.()} />
           <RemoveButton row={row()} closed={props.closed} onRemove={props.onRemove} />
         </span>
       </div>
@@ -261,6 +265,8 @@ export function QueueGrid(props) {
             onFocus={(event) => props.onFocusRow(event, row().id)}
             onPatch={(changes) => props.onPatch(row().id, changes)}
             onPick={(cardId, printing) => props.onPick(row().id, cardId, printing)}
+            onOpenPhotos={() => props.onOpenPhotos?.(row().id)}
+            onOpenComment={() => props.onOpenComment?.(row().id)}
             onRemove={() => props.onRemove(row().id)}
             onReplaceDone={() => props.onReplaceDone()}
             onPriceEdited={props.onPriceEdited}

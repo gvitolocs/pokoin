@@ -99,7 +99,7 @@ import {
   STACK_SETUP_OFF_ENABLED,
 } from './scan-desk/defaults-state.js';
 import { applyBatchFrame, applyDefaultsResponse, defaultsFailureMessage, FIELD_NAME, rollbackDefaults, stockAnswerIsForBox } from './scan-desk/defaults-write.js';
-import { ManualAddBar, QueueRow } from './scan-desk/rows.jsx';
+import { ManualAddBar, QueueRow, RowCommentModal, RowPhotosModal } from './scan-desk/rows.jsx';
 import { QueueGrid } from './scan-desk/grid.jsx';
 import { nextPriceRetry, priceKey, releaseUnsettled } from './scan-desk/price-requests.js';
 import { selectPriceRows, startPriceRun } from './scan-desk/price-run.js';
@@ -247,6 +247,8 @@ function ScanDeskDesk(props) {
   const [pendingDefaults, setPendingDefaults] = createSignal(null);
   const [confirmOverwriteAll, setConfirmOverwriteAll] = createSignal(false);
   const [replaceFor, setReplaceFor] = createSignal('');
+  const [photoModalRowId, setPhotoModalRowId] = createSignal('');
+  const [commentModalRowId, setCommentModalRowId] = createSignal('');
   const [submitting, setSubmitting] = createSignal(false);
   // Reactive CardTrader push progress for large batches (survives switching to a new batch).
   const [ctPush, setCtPush] = createSignal(null);
@@ -2318,6 +2320,8 @@ function ScanDeskDesk(props) {
         if (pendingDefaults()) cancelDefaults();
         else if (confirmRemoveAll()) setConfirmRemoveAll(false);
         else if (confirmOpen()) setConfirmOpen(false);
+        else if (photoModalRowId()) setPhotoModalRowId('');
+        else if (commentModalRowId()) setCommentModalRowId('');
         else if (replaceFor()) setReplaceFor('');
         else if (helpOpen()) setHelpOpen(false);
         else if (current) {
@@ -2436,7 +2440,7 @@ function ScanDeskDesk(props) {
       // The confirm dialog's button has focus, so Enter there is a native click.
       const cmd = shortcutFor(event, {
         helpOpen: helpOpen(),
-        modalOpen: confirmOpen() || confirmRemoveAll() || Boolean(pendingDefaults()) || Boolean(replaceFor()) || Boolean(pricingFor()),
+        modalOpen: confirmOpen() || confirmRemoveAll() || Boolean(pendingDefaults()) || Boolean(replaceFor()) || Boolean(pricingFor()) || Boolean(photoModalRowId()) || Boolean(commentModalRowId()),
         draftActive: Boolean(draft()),
         gridView: view() === 'grid',
       });
@@ -3932,6 +3936,8 @@ function ScanDeskDesk(props) {
               markPick(live, cardId);
               patchRows([id], { cardId }, { label: 'Printing', printing });
             }}
+            onOpenPhotos={(id) => setPhotoModalRowId(id)}
+            onOpenComment={(id) => setCommentModalRowId(id)}
             onRemove={(id) => removeRows([id])}
             onReplaceDone={() => {
               setReplaceFor('');
@@ -4211,6 +4217,8 @@ function ScanDeskDesk(props) {
                 onFocus={(event) => rowFocus(event, row().id)}
                 onPatch={(changes) => patchRows([row().id], changes)}
                 onPick={(cardId, printing) => { markPick(row(), cardId); patchRows([row().id], { cardId }, { label: 'Printing', printing }); }}
+                onOpenPhotos={() => setPhotoModalRowId(row().id)}
+                onOpenComment={() => setCommentModalRowId(row().id)}
                 onRemove={() => removeRows([row().id])}
                 onReplaceDone={() => {
                   setReplaceFor('');
@@ -4241,6 +4249,27 @@ function ScanDeskDesk(props) {
           )}
         </For>
       </div>
+
+      <Show when={photoModalRowId() && displayRows()[photoModalRowId()]}>
+        {(row) => (
+          <RowPhotosModal
+            row={row()}
+            preview={props.preview}
+            onSave={(photoUrls) => patchRows([row().id], { photoUrls }, { label: 'Photos' })}
+            onClose={() => setPhotoModalRowId('')}
+          />
+        )}
+      </Show>
+
+      <Show when={commentModalRowId() && displayRows()[commentModalRowId()]}>
+        {(row) => (
+          <RowCommentModal
+            row={row()}
+            onSave={(sellerComment) => patchRows([row().id], { sellerComment }, { label: 'Comment' })}
+            onClose={() => setCommentModalRowId('')}
+          />
+        )}
+      </Show>
 
       <Show when={confirmRemoveAll()}>
         {(() => {
