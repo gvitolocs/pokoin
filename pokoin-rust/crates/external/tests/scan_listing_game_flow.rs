@@ -239,7 +239,14 @@ async fn a_scan_batch_lists_its_own_game_and_never_the_column_default() {
     .expect("submit session")
     .get(0);
     scan_store::submit_batch(
-        &db, &OWNED, SELLER, &with_session, "k4", "Seller", "list", &targets,
+        &db,
+        &OWNED,
+        SELLER,
+        &with_session,
+        "k4",
+        "Seller",
+        "list",
+        &targets,
     )
     .await
     .expect("submit with active scan_session");
