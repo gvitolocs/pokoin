@@ -121,7 +121,7 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   pokemon: {
     placeholder: 'Search Pokémon: Charizard 151, Umbreon SIR, 199/165…',
     tip: 'Try collector numbers (199/165), rarities (SIR, FA, AA, TG), artists, or nicknames (Moonbreon, Zard).',
-    chips: ['Charizard 151', 'Umbreon VMAX', 'Pikachu SIR', 'Gengar', 'Prismatic Evolutions'],
+    chips: ['Charizard 151', 'Umbreon VMAX', 'Pikachu Illustration', 'Gengar', 'Prismatic Evolutions'],
     phrases: {
       'bubble mew': 'Mew ex 232',
       'evo skies': 'Evolving Skies',
@@ -532,7 +532,7 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   world_of_warcraft: {
     placeholder: 'Search WoW TCG: Spectral Tiger, Arthas, Illidan, Loot…',
     tip: 'Try Loot cards, Hero names, Raid bosses, or expansion sets.',
-    chips: ['Spectral Tiger', 'Illidan', 'Arthas', 'Loot', 'Sylvanas'],
+    chips: ['Spectral Tiger', 'Illidan', 'Arthas', 'Wrathgate', 'Sylvanas'],
     phrases: {},
     terms: {
       lich: 'Lich King',
@@ -587,7 +587,7 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   the_spoils: {
     placeholder: 'Search The Spoils: card names, factions, or sets…',
     tip: 'Search by card name, faction (Arcanist, Banker, Gearsmith, Rogue, Warlord), or set.',
-    chips: ['Banker', 'Arcanist', 'Warlord', 'Rogue', 'Gearsmith'],
+    chips: ['Banker', 'Arcanist', 'Warlord', 'Ungodly Mess', 'Gearsmith'],
     phrases: {},
     terms: {},
     pairedTerms: {},
@@ -608,7 +608,7 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   dragon_born: {
     placeholder: 'Search Dragoborne: banner, dragon, or card name…',
     tip: 'Search by card name, color banner, or booster set.',
-    chips: ['Dragon', 'Banner', 'Angel', 'Vampire', 'Knight'],
+    chips: ['Dragon', 'Surge of Titans', 'Angel', 'Vampire', 'Knight'],
     phrases: {},
     terms: {},
     pairedTerms: {},
@@ -649,7 +649,7 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   universus: {
     placeholder: 'Search UniVersus: All Might, Deku, Godzilla, Attack on Titan…',
     tip: 'Try series shortcuts (MHA, AOT, YYH, Critical Role), Character, or XR.',
-    chips: ['All Might', 'Deku', 'Bakugo', 'Godzilla', 'Attack on Titan'],
+    chips: ['All Might', 'Izuku Midoriya', 'Bakugo', 'Godzilla', 'Attack on Titan'],
     phrases: {},
     terms: {
       mha: 'My Hero Academia',
@@ -683,7 +683,7 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   hololive: {
     placeholder: 'Search hololive OCG: Suisei, Pekora, hBP01-041, Oshi…',
     tip: 'Try card codes (hBP01-041), Oshi, OUR, OSR, or talent nicknames (Suisei, Pekora, Gura).',
-    chips: ['Hoshimachi Suisei', 'Usada Pekora', 'Oshi', 'hBP01', 'Gawr Gura'],
+    chips: ['Hoshimachi Suisei', 'Usada Pekora', 'Nekomata Okayu', 'Takanashi Kiara', 'hBP01'],
     phrases: {},
     terms: {
       suisei: 'Hoshimachi Suisei',
@@ -776,7 +776,7 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   naruto: {
     placeholder: 'Search Naruto Card Game: Naruto, Sasuke, Itachi, Kakashi…',
     tip: 'Try shinobi names, Super Rare, or classic CCG sets.',
-    chips: ['Naruto', 'Sasuke', 'Itachi', 'Kakashi', 'Minato'],
+    chips: ['Chakra Card', 'NYCC', 'Gen Con', 'Promotion Cards'],
     phrases: {},
     terms: {},
     pairedTerms: {},
@@ -785,7 +785,7 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   kryptik: {
     placeholder: 'Search Kryptik TCG: Genesis, Wicked Prophecy, Alternate Art…',
     tip: 'Search by creature name, set, or Alternate Art.',
-    chips: ['Genesis', 'Wicked Prophecy', 'Kryptik', 'Alternate Art', 'Promo'],
+    chips: ['Genesis', 'Wicked Prophecy', 'Kryptik', 'Wikolia', 'Promo'],
     phrases: {
       'alt art': 'Alternate Art',
     },
@@ -809,7 +809,7 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   lightseekers: {
     placeholder: 'Search Lightseekers TCG: Hero, Order, Awakening…',
     tip: 'Search by Hero, Order, Action card, or set.',
-    chips: ['Awakening', 'Mythical', 'Kindred', 'Hero', 'Dragon'],
+    chips: ['Awakening', 'Mythical', 'Kindred', 'Hero', 'Gatox'],
     phrases: {},
     terms: {},
     pairedTerms: {},
@@ -829,7 +829,7 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   age_of_sigmar_champions: {
     placeholder: 'Search Warhammer Champions: Stormcast, Chaos, Death, Destruction…',
     tip: 'Search by Grand Alliance, Champion, Blessing, or Unit.',
-    chips: ['Stormcast', 'Chaos', 'Death', 'Destruction', 'Champion'],
+    chips: ['Savagery', 'Chaos', 'Death', 'Destruction', 'Champion'],
     phrases: {},
     terms: {},
     pairedTerms: {},
@@ -874,7 +874,7 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   exodus: {
     placeholder: 'Search Exodus TCG: Drifter, Symmetry, Energy…',
     tip: 'Search by card name, set, or rarity.',
-    chips: ['Drifter', 'Dragon', 'Symmetry', 'Promo', 'Full Art'],
+    chips: ['Drifter', 'Dragon', 'Threshold of Time', 'Torn Asunder', 'Promo'],
     phrases: {},
     terms: {},
     pairedTerms: {},
@@ -903,7 +903,7 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   hellbreak: {
     placeholder: 'Search Hellbreak: card names, factions, or rarities…',
     tip: 'Search by card name, type, or set.',
-    chips: ['Demon', 'Angel', 'Promo', 'Rare', 'Foil'],
+    chips: ['Demon', 'Angel', 'Promo', 'Dawn of Terror', 'Jason'],
     phrases: {},
     terms: {},
     pairedTerms: {},
@@ -912,7 +912,7 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   chrono_clash: {
     placeholder: 'Search Chrono Clash System: Naruto, Eva, Godzilla, Battler…',
     tip: 'Search by franchise, Battler, Guardian, or set.',
-    chips: ['Naruto', 'Godzilla', 'Evangelion', 'Sasuke', 'Promo'],
+    chips: ['Naruto', 'Godzilla', 'Evangelion', 'Sasuke', 'Team 7'],
     phrases: {},
     terms: {
       eva: 'Evangelion',
@@ -923,7 +923,7 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   zombie_world_order: {
     placeholder: 'Search Zombie World Order: Survivor, Zombie, Gear…',
     tip: 'Search by card name, type, or set.',
-    chips: ['Zombie', 'Survivor', 'Weapon', 'Promo', 'Rare'],
+    chips: ['Zombie', 'Foxy Idol', 'Master Ninja', 'Immortal', 'Foil'],
     phrases: {},
     terms: {},
     pairedTerms: {},
@@ -993,6 +993,7 @@ export function expandCommunityQuery(rawQuery, gameId = 'pokemon') {
   // 2. Multi-word community phrases (e.g. `bubble mew`, `sad robot`, `gear 5`).
   const phrases = profile.phrases || {};
   for (const [phrase, replacement] of Object.entries(phrases)) {
+    if (text.toLowerCase().includes(replacement.toLowerCase())) continue;
     const re = new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(phrase)}(?![\\p{L}\\p{N}])`, 'giu');
     text = text.replace(re, (matched) => {
       matches.push({ from: matched, to: replacement });
@@ -1006,12 +1007,15 @@ export function expandCommunityQuery(rawQuery, gameId = 'pokemon') {
   const tokens = text.split(/\s+/).filter(Boolean);
   const allowPaired = tokens.length >= 2;
 
+  const rawLower = text.toLowerCase();
   const rewritten = tokens.map((token) => {
     const key = token.toLowerCase();
     const mapped = Object.prototype.hasOwnProperty.call(terms, key)
       ? terms[key]
       : (allowPaired && Object.prototype.hasOwnProperty.call(pairedTerms, key) ? pairedTerms[key] : null);
-    if (!mapped || mapped.toLowerCase() === key) return token;
+    if (!mapped) return token;
+    const mappedLower = mapped.toLowerCase();
+    if (mappedLower === key || rawLower.includes(mappedLower)) return token;
     matches.push({ from: token, to: mapped });
     return mapped;
   });

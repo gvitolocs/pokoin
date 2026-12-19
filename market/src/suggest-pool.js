@@ -22,6 +22,7 @@ import {
   isBareCollectorQuery,
   isModifierWord,
   isNumberAwareQuery,
+  isSetAwareQuery,
   isSetOnlyQuery,
   orderSuggestGroups,
   parseTypedQuery,
@@ -77,12 +78,13 @@ export function catalogRecall(query, { limit = 6, lang = 'en' } = {}) {
   const ranked = rankNames(token);
   const accepted = ranked.filter((row) => row.withinCap !== false);
   const stem = String(token).trim();
-  const full = words.length >= 2 && compactQuery(raw) !== compactQuery(stem) ? raw : '';
-  if (full && parsed.exactCompoundName) {
-    // The query IS a card name, so the name itself is asked before any prefix
-    // of it — a prefix that merely contains it (`dark` inside `dark jolteon`)
-    // tops up the answer, it does not own it (PH-05 §5.2). Its pages are bounded
-    // by `recallChunkBudget`.
+  const setAware = isSetAwareQuery(parsed);
+  const full = (words.length >= 2 || setAware) && compactQuery(raw) !== compactQuery(stem) ? raw : '';
+  if (full && (parsed.exactCompoundName || setAware)) {
+    // Either the query IS a compound card name (`dark jolteon`) or carries an
+    // explicit set filter (`charizard 151`): ask the exact query first so its
+    // real matches land on page 1 instead of being buried under generic stem
+    // pages (PH-05 §5.2). The stem fallback is bounded by `recallChunkBudget`.
     return [full, stem];
   }
   if (accepted.some((row) => row.distance === 0)) {
@@ -120,7 +122,8 @@ const STEM_RECALL_ROWS = FIRST_CHUNK + FOLLOW_CHUNK * (STEM_RECALL_CHUNKS - 1);
 
 export function recallChunkBudget(query, lookup) {
   const raw = String(query || '').trim();
-  if (!parseTypedQuery(raw).exactCompoundName || compactQuery(lookup) === compactQuery(raw)) {
+  const parsed = parseTypedQuery(raw);
+  if ((!parsed.exactCompoundName && !isSetAwareQuery(parsed)) || compactQuery(lookup) === compactQuery(raw)) {
     return { chunks: MAX_CHUNKS, rows: SAFETY_BUDGET };
   }
   return { chunks: STEM_RECALL_CHUNKS, rows: STEM_RECALL_ROWS };
