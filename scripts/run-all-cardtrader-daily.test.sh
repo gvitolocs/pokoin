@@ -1133,4 +1133,23 @@ env "${scoped[@]}" POKOIN_DAILY_ANALYTICS=on DOCKER_STAGE_EXIT=7 bash "$runner" 
 notify_line="$(grep 'cardtrader-daily-notify.py' "$log")"
 [[ "$notify_line" == *"analytics=7"* && "$notify_line" == *"--exit-code 1"* ]]   || fail "analytics failure: summary $notify_line"
 
+# 28. POKOIN_DAILY_ANALYTICS uses the YYYY-MM-DD run root basename and skips when prices fail.
+dated_root="$tmp/daily/2026-12-18"
+mkdir -p "$dated_root"
+: >"$log"
+code=0
+env "${scoped[@]}" POKOIN_CATALOG_RUN_ROOT="$dated_root" POKOIN_DAILY_ANALYTICS=on bash "$runner" >/dev/null 2>"$tmp/err" || code=$?
+[[ "$code" == 0 ]] || fail "analytics dated root: runner exited $code: $(cat "$tmp/err")"
+grep -q "refresh_cardtrader_blueprint_daily_analytics(date '2026-12-18')" "$log" \
+  || fail "analytics dated root: expected explicit date '2026-12-18': $(grep 'analytics' "$log")"
+
+: >"$log"
+code=0
+env "${scoped[@]}" POKOIN_CATALOG_RUN_ROOT="$dated_root" POKOIN_DAILY_ANALYTICS=on POKOIN_CT_PRICE_BIN="$tmp/bin/missing-price-bin" bash "$runner" >/dev/null 2>"$tmp/err" || code=$?
+(( code != 0 )) || fail "analytics skip on price fail: runner exited 0"
+grep -q 'refresh_cardtrader_blueprint_daily_analytics' "$log" \
+  && fail "analytics skip on price fail: should not invoke analytics when prices failed"
+grep -q 'analytics: skipped (prices stage exited 127)' "$tmp/err" \
+  || fail "analytics skip on price fail: missing skip message: $(cat "$tmp/err")"
+
 echo "run-all-cardtrader-daily: ok"
