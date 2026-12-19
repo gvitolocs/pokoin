@@ -43,6 +43,13 @@ struct BookFile {
     path: std::path::PathBuf,
 }
 
+struct WorkerPartial {
+    books_read: u64,
+    books_failed: u64,
+    expansions: Vec<i64>,
+    tallies: HashMap<i64, Tally>,
+}
+
 fn worker_threads(book_count: usize) -> usize {
     if book_count <= 4 {
         return 1;
@@ -138,7 +145,7 @@ pub fn ingest_books(
                     }
                 }
             }
-            if progress && total > 50 && (index + 1) % 100 == 0 {
+            if progress && total > 50 && (index + 1).is_multiple_of(100) {
                 eprintln!(
                     "pokoin-cardtrader-price-cache: game {game_id} books {}/{total}",
                     index + 1
@@ -150,7 +157,7 @@ pub fn ingest_books(
 
     let next_idx = AtomicUsize::new(0);
     let done_count = AtomicUsize::new(0);
-    let partials: Vec<(u64, u64, Vec<i64>, HashMap<i64, Tally>)> = std::thread::scope(|s| {
+    let partials: Vec<WorkerPartial> = std::thread::scope(|s| {
         let mut handles = Vec::with_capacity(threads);
         for _ in 0..threads {
             let books_ref = &books;
@@ -194,13 +201,18 @@ pub fn ingest_books(
                         }
                     }
                     let done = done_ref.fetch_add(1, Ordering::Relaxed) + 1;
-                    if progress && total > 50 && done % 100 == 0 {
+                    if progress && total > 50 && done.is_multiple_of(100) {
                         eprintln!(
                             "pokoin-cardtrader-price-cache: game {game_id} books {done}/{total}"
                         );
                     }
                 }
-                (local_read, local_failed, local_exps, local_tallies)
+                WorkerPartial {
+                    books_read: local_read,
+                    books_failed: local_failed,
+                    expansions: local_exps,
+                    tallies: local_tallies,
+                }
             }));
         }
         handles
@@ -209,11 +221,11 @@ pub fn ingest_books(
             .collect()
     });
 
-    for (read, failed, exps, tallies) in partials {
-        ingest.books_read += read;
-        ingest.books_failed += failed;
-        ingest.expansions.extend(exps);
-        for (bp, tally) in tallies {
+    for part in partials {
+        ingest.books_read += part.books_read;
+        ingest.books_failed += part.books_failed;
+        ingest.expansions.extend(part.expansions);
+        for (bp, tally) in part.tallies {
             match ingest.tallies.entry(bp) {
                 std::collections::hash_map::Entry::Vacant(slot) => {
                     slot.insert(tally);

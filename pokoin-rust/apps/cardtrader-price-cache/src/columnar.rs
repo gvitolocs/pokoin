@@ -44,7 +44,9 @@ impl SellerIndex {
 
     #[inline]
     pub fn get(&self, reference: u64) -> Option<&SellerMeta> {
-        self.entries.get(reference as usize).and_then(Option::as_ref)
+        self.entries
+            .get(reference as usize)
+            .and_then(Option::as_ref)
     }
 }
 
@@ -482,7 +484,12 @@ fn process_row(
         return;
     }
     let product_id = {
-        let text = eval_first_text(book, pos, &[plan.product_id, plan.product_id_camel, plan.id], 160);
+        let text = eval_first_text(
+            book,
+            pos,
+            &[plan.product_id, plan.product_id_camel, plan.id],
+            160,
+        );
         if text.is_empty() {
             listing_id.clone()
         } else {
@@ -585,16 +592,30 @@ fn eval_shipping_mode(
 
     let hub = seller_meta
         .and_then(|m| m.can_sell_via_hub)
-        .or_else(|| plan.user_inline.can_sell_via_hub.and_then(|c| col_flag(book, hints, pos, c)))
-        .or_else(|| plan.prod_can_sell_via_hub.and_then(|c| col_flag(book, hints, pos, c)))
+        .or_else(|| {
+            plan.user_inline
+                .can_sell_via_hub
+                .and_then(|c| col_flag(book, hints, pos, c))
+        })
+        .or_else(|| {
+            plan.prod_can_sell_via_hub
+                .and_then(|c| col_flag(book, hints, pos, c))
+        })
         .unwrap_or(false);
     if hub {
         return Some("zero");
     }
     let sealed = seller_meta
         .and_then(|m| m.can_sell_sealed)
-        .or_else(|| plan.user_inline.can_sell_sealed.and_then(|c| col_flag(book, hints, pos, c)))
-        .or_else(|| plan.prod_can_sell_sealed.and_then(|c| col_flag(book, hints, pos, c)))
+        .or_else(|| {
+            plan.user_inline
+                .can_sell_sealed
+                .and_then(|c| col_flag(book, hints, pos, c))
+        })
+        .or_else(|| {
+            plan.prod_can_sell_sealed
+                .and_then(|c| col_flag(book, hints, pos, c))
+        })
         .unwrap_or(false);
     if sealed {
         return Some("zero");
@@ -618,7 +639,12 @@ fn eval_quantity(book: &ColumnarBook, plan: &ShapePlan, pos: &[usize]) -> i64 {
 }
 
 #[inline]
-fn eval_cur_col(book: &ColumnarBook, hints: &[ColHints], pos: &[usize], col: usize) -> Option<bool> {
+fn eval_cur_col(
+    book: &ColumnarBook,
+    hints: &[ColHints],
+    pos: &[usize],
+    col: usize,
+) -> Option<bool> {
     let idx = pos[col];
     if let Some(ref table_eur) = hints[col].dict_eur {
         if let ColumnData::Dict { codes, .. } = &book.columns[col] {
@@ -643,7 +669,12 @@ fn eval_cur_col(book: &ColumnarBook, hints: &[ColHints], pos: &[usize], col: usi
 }
 
 #[inline]
-fn is_eur_currency(book: &ColumnarBook, plan: &ShapePlan, hints: &[ColHints], pos: &[usize]) -> bool {
+fn is_eur_currency(
+    book: &ColumnarBook,
+    plan: &ShapePlan,
+    hints: &[ColHints],
+    pos: &[usize],
+) -> bool {
     for c in [plan.price_currency, plan.currency, plan.price_dot_currency]
         .into_iter()
         .flatten()
@@ -745,7 +776,12 @@ fn eval_blueprint_id(
         .filter(|&id| id > 0)
 }
 
-fn eval_first_text(book: &ColumnarBook, pos: &[usize], cols: &[Option<usize>], max: usize) -> String {
+fn eval_first_text(
+    book: &ColumnarBook,
+    pos: &[usize],
+    cols: &[Option<usize>],
+    max: usize,
+) -> String {
     for c in cols.iter().copied().flatten() {
         let idx = pos[c];
         match &book.columns[c] {

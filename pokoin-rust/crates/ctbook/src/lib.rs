@@ -156,7 +156,10 @@ impl Sellers {
             .map_err(io)?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).map_err(io)?;
-        let complete = bytes.iter().rposition(|&byte| byte == b'\n').map_or(0, |at| at + 1);
+        let complete = bytes
+            .iter()
+            .rposition(|&byte| byte == b'\n')
+            .map_or(0, |at| at + 1);
         if complete < bytes.len() {
             file.set_len(complete as u64).map_err(io)?;
         }
@@ -177,10 +180,17 @@ impl Sellers {
     /// Load `path` read-only (decoding): nothing is created or changed, and a
     /// torn last line is ignored.
     pub fn load(path: &Path) -> Result<Self, Error> {
-        let bytes = std::fs::read(path).map_err(|error| Error::new(format!("{}: {error}", path.display())))?;
-        let complete = bytes.iter().rposition(|&byte| byte == b'\n').map_or(0, |at| at + 1);
+        let bytes = std::fs::read(path)
+            .map_err(|error| Error::new(format!("{}: {error}", path.display())))?;
+        let complete = bytes
+            .iter()
+            .rposition(|&byte| byte == b'\n')
+            .map_or(0, |at| at + 1);
         let mut sellers = Self::in_memory();
-        for line in bytes[..complete].split(|&byte| byte == b'\n').filter(|line| !line.is_empty()) {
+        for line in bytes[..complete]
+            .split(|&byte| byte == b'\n')
+            .filter(|line| !line.is_empty())
+        {
             let id = sellers.records.len() as u32;
             sellers.index.insert(line.to_vec(), id);
             sellers.records.push(line.to_vec());
@@ -242,11 +252,19 @@ pub fn write(book: &Value, quality: u32) -> Result<Vec<u8>, Error> {
 
 /// Encode a book, moving `user` objects to the seller dictionary (`CTB2`
 /// when the book has any).
-pub fn write_with_sellers(book: &Value, quality: u32, sellers: &RwLock<Sellers>) -> Result<Vec<u8>, Error> {
+pub fn write_with_sellers(
+    book: &Value,
+    quality: u32,
+    sellers: &RwLock<Sellers>,
+) -> Result<Vec<u8>, Error> {
     write_with(book, quality, Some(sellers))
 }
 
-fn write_with(book: &Value, quality: u32, sellers: Option<&RwLock<Sellers>>) -> Result<Vec<u8>, Error> {
+fn write_with(
+    book: &Value,
+    quality: u32,
+    sellers: Option<&RwLock<Sellers>>,
+) -> Result<Vec<u8>, Error> {
     let (doc, uses_sellers) = encode_doc_with(book, sellers)?;
     let payload = brotli_compress(&doc, quality)?;
     let counts = counts(book);
@@ -446,7 +464,8 @@ impl<'a> Encoder<'a> {
                     }
                     serde_json::to_writer(&mut self.scratch, key).expect("vec write");
                     self.scratch.push(b':');
-                    if root && self.sellers_enabled && key == SELLER_KEY && child_value.is_object() {
+                    if root && self.sellers_enabled && key == SELLER_KEY && child_value.is_object()
+                    {
                         let column = self.seller(child_value);
                         push_uint(&mut self.scratch, column as u64);
                         continue;
@@ -485,7 +504,10 @@ pub fn encode_doc(book: &Value) -> Result<Vec<u8>, Error> {
 }
 
 /// Encode a book to the `doc` JSON; also says whether it references sellers.
-pub fn encode_doc_with(book: &Value, sellers: Option<&RwLock<Sellers>>) -> Result<(Vec<u8>, bool), Error> {
+pub fn encode_doc_with(
+    book: &Value,
+    sellers: Option<&RwLock<Sellers>>,
+) -> Result<(Vec<u8>, bool), Error> {
     let map = book
         .as_object()
         .ok_or_else(|| Error::new("a listing book must be a JSON object"))?;
@@ -616,7 +638,10 @@ fn write_column(out: &mut Vec<u8>, values: &[&Value]) {
     plain_len += separators + "{\"v\":[]}".len();
     let dict_len = distinct.iter().map(Vec::len).sum::<usize>()
         + distinct.len().saturating_sub(1)
-        + codes.iter().map(|&code| uint_len(code as u64)).sum::<usize>()
+        + codes
+            .iter()
+            .map(|&code| uint_len(code as u64))
+            .sum::<usize>()
         + separators
         + "{\"t\":[],\"c\":[]}".len();
 
@@ -645,9 +670,7 @@ fn write_column(out: &mut Vec<u8>, values: &[&Value]) {
         }
     }
     let delta_len = deltas.as_ref().map(|list| {
-        list.iter().map(|&delta| int_len(delta)).sum::<usize>()
-            + separators
-            + "{\"d\":[]}".len()
+        list.iter().map(|&delta| int_len(delta)).sum::<usize>() + separators + "{\"d\":[]}".len()
     });
 
     match delta_len {
@@ -695,8 +718,15 @@ fn write_column(out: &mut Vec<u8>, values: &[&Value]) {
 
 enum Column {
     Plain(std::vec::IntoIter<Value>),
-    Dict { table: Vec<Value>, codes: std::vec::IntoIter<u64> },
-    Delta { deltas: std::vec::IntoIter<i64>, current: i64, started: bool },
+    Dict {
+        table: Vec<Value>,
+        codes: std::vec::IntoIter<u64>,
+    },
+    Delta {
+        deltas: std::vec::IntoIter<i64>,
+        current: i64,
+        started: bool,
+    },
 }
 
 impl Column {
@@ -707,10 +737,15 @@ impl Column {
         if let Some(Value::Array(values)) = map.remove("v") {
             return Ok(Column::Plain(values.into_iter()));
         }
-        if let (Some(Value::Array(table)), Some(Value::Array(codes))) = (map.remove("t"), map.remove("c")) {
+        if let (Some(Value::Array(table)), Some(Value::Array(codes))) =
+            (map.remove("t"), map.remove("c"))
+        {
             let codes = codes
                 .iter()
-                .map(|code| code.as_u64().ok_or_else(|| Error::new("bad dictionary code")))
+                .map(|code| {
+                    code.as_u64()
+                        .ok_or_else(|| Error::new("bad dictionary code"))
+                })
                 .collect::<Result<Vec<_>, _>>()?;
             return Ok(Column::Dict {
                 table,
@@ -774,9 +809,7 @@ impl Decoder<'_> {
     fn build(&mut self, shape: &Value) -> Result<Value, Error> {
         match shape {
             Value::Number(number) => {
-                let column = number
-                    .as_u64()
-                    .ok_or_else(|| Error::new("bad column id"))? as usize;
+                let column = number.as_u64().ok_or_else(|| Error::new("bad column id"))? as usize;
                 let value = self
                     .columns
                     .get_mut(column)
@@ -795,9 +828,11 @@ impl Decoder<'_> {
                     .sellers
                     .ok_or_else(|| Error::new(format!("this book needs its {SELLERS_FILE}")))?
                     .get(reference)
-                    .ok_or_else(|| Error::new(format!("seller {reference} missing from {SELLERS_FILE}")))?;
-                let record: Value =
-                    serde_json::from_slice(bytes).map_err(|error| Error::new(format!("seller {reference}: {error}")))?;
+                    .ok_or_else(|| {
+                        Error::new(format!("seller {reference} missing from {SELLERS_FILE}"))
+                    })?;
+                let record: Value = serde_json::from_slice(bytes)
+                    .map_err(|error| Error::new(format!("seller {reference}: {error}")))?;
                 self.seller_cache.insert(reference, record.clone());
                 Ok(record)
             }
@@ -820,8 +855,8 @@ pub fn decode_doc(doc: &[u8]) -> Result<Value, Error> {
 
 /// Decode a `doc` JSON document back to the book.
 pub fn decode_doc_with(doc: &[u8], sellers: Option<&Sellers>) -> Result<Value, Error> {
-    let Value::Object(mut root) =
-        serde_json::from_slice::<Value>(doc).map_err(|error| Error::new(format!("doc: {error}")))?
+    let Value::Object(mut root) = serde_json::from_slice::<Value>(doc)
+        .map_err(|error| Error::new(format!("doc: {error}")))?
     else {
         return Err(Error::new("doc is not an object"));
     };
@@ -836,11 +871,18 @@ pub fn decode_doc_with(doc: &[u8], sellers: Option<&Sellers>) -> Result<Value, E
     let runs = take_array(&mut root, "runs")?;
     let other = take_array(&mut root, "other")?;
     let shapes = take_array(&mut root, "shapes")?;
-    let mut shape_column = Column::parse(root.remove("shape").ok_or_else(|| Error::new("doc.shape missing"))?)?;
+    let mut shape_column = Column::parse(
+        root.remove("shape")
+            .ok_or_else(|| Error::new("doc.shape missing"))?,
+    )?;
     let seller_columns = match root.remove("sellers") {
         Some(Value::Array(ids)) => ids
             .iter()
-            .map(|id| id.as_u64().map(|id| id as usize).ok_or_else(|| Error::new("bad seller column")))
+            .map(|id| {
+                id.as_u64()
+                    .map(|id| id as usize)
+                    .ok_or_else(|| Error::new("bad seller column"))
+            })
             .collect::<Result<HashSet<_>, _>>()?,
         Some(_) => return Err(Error::new("bad doc.sellers")),
         None => HashSet::new(),
@@ -873,7 +915,8 @@ pub fn decode_doc_with(doc: &[u8], sellers: Option<&Sellers>) -> Result<Value, E
                 let index = shape_column
                     .next()?
                     .as_u64()
-                    .ok_or_else(|| Error::new("bad shape index"))? as usize;
+                    .ok_or_else(|| Error::new("bad shape index"))?
+                    as usize;
                 let shape = shapes
                     .get(index)
                     .ok_or_else(|| Error::new("shape index out of range"))?;
@@ -1098,7 +1141,8 @@ pub fn decode_columnar(doc: &[u8], header: Header) -> Result<ColumnarBook, Error
 
 /// Read a `.json` or `.json.gz` book (CLI and tests).
 pub fn read_json_book(path: &Path) -> Result<Value, Error> {
-    let bytes = std::fs::read(path).map_err(|error| Error::new(format!("{}: {error}", path.display())))?;
+    let bytes =
+        std::fs::read(path).map_err(|error| Error::new(format!("{}: {error}", path.display())))?;
     let raw = if bytes.starts_with(&[0x1f, 0x8b]) {
         let mut out = Vec::with_capacity(bytes.len() * 8);
         flate2::read::GzDecoder::new(&bytes[..])
