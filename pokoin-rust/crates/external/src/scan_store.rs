@@ -2485,13 +2485,13 @@ pub async fn discard_batch(db: &DbPools, seller_uid: &str, batch_id: &str) -> Ap
     let mut tx = pool.begin().await?;
     let _ = lock_batch(&mut tx, seller_uid, batch_id, true).await?;
     let sessions = sqlx::query(
-        "select id from public.scan_sessions where batch_id = $1::uuid and status <> 'ended'",
+        "select id::text as id from public.scan_sessions where batch_id = $1::uuid and status <> 'ended'",
     )
     .bind(batch_id)
     .fetch_all(&mut *tx)
     .await?;
     for session in sessions {
-        let id: String = session.try_get("id").unwrap_or_default();
+        let id: String = session.try_get("id")?;
         let _ = end_session_row(&mut tx, &id, "discarded").await?;
     }
     let updated = sqlx::query(
@@ -3295,13 +3295,13 @@ pub async fn submit_batch(
     .fetch_one(&mut *tx)
     .await?;
     let sessions = sqlx::query(
-        "select id from public.scan_sessions where batch_id = $1::uuid and status <> 'ended'",
+        "select id::text as id from public.scan_sessions where batch_id = $1::uuid and status <> 'ended'",
     )
     .bind(batch_id)
     .fetch_all(&mut *tx)
     .await?;
     for session in sessions {
-        let id: String = session.try_get("id").unwrap_or_default();
+        let id: String = session.try_get("id")?;
         let _ = end_session_row(&mut tx, &id, "completed").await?;
     }
     tx.commit().await?;
