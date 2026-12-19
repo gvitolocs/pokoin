@@ -199,32 +199,54 @@ export function GameIcon(props) {
   );
 }
 
+const FEATURED_GAME_COUNT = 11;
+
 /** Game switcher (market Chrome.jsx GameSelect): another game is another host or path. */
 export function GameSelect() {
   const navigate = useGameNavigate();
   const location = useLocation();
   const current = () => game();
   const [open, setOpen] = createSignal(false);
+  const [expanded, setExpanded] = createSignal(false);
   const [query, setQuery] = createSignal('');
   let box;
   let trigger;
   let list;
   let filterInput;
-  const close = () => { setOpen(false); setQuery(''); };
+  const allGames = Object.values(GAMES);
+  const featuredGames = allGames.slice(0, FEATURED_GAME_COUNT);
+  const extraGames = allGames.slice(FEATURED_GAME_COUNT);
+  const close = () => {
+    setOpen(false);
+    setExpanded(false);
+    setQuery('');
+  };
   dismissWhileOpen(open, () => box, close);
   createEffect(open, (isOpen) => {
     if (!isOpen) return undefined;
+    const raf = requestAnimationFrame(() => focusSelectedOption(list));
+    return () => cancelAnimationFrame(raf);
+  });
+  createEffect(expanded, (isExpanded) => {
+    if (!isExpanded || !open()) return undefined;
     const raf = requestAnimationFrame(() => filterInput?.focus());
     return () => cancelAnimationFrame(raf);
   });
+  const filtering = () => query().trim().length > 0;
   const filteredGames = () => {
     const q = query().trim().toLowerCase();
-    const all = Object.values(GAMES);
-    if (!q) return all;
-    return all.filter((item) => item.name.toLowerCase().includes(q) || item.id.includes(q) || item.slug.includes(q));
+    if (!q) return allGames;
+    return allGames.filter((item) => item.name.toLowerCase().includes(q) || item.id.includes(q) || item.slug.includes(q));
   };
+  function toggleExpanded() {
+    setExpanded((prev) => {
+      if (prev) setQuery('');
+      return !prev;
+    });
+  }
   function pick(id) {
     setOpen(false);
+    setExpanded(false);
     setQuery('');
     if (id === current().id) return;
     const pathname = location.pathname;
@@ -240,6 +262,20 @@ export function GameSelect() {
     }
     window.location.assign(gameSiteHref(id, pathname));
   }
+  const renderGameButton = (item) => (
+    <button
+      type="button"
+      role="option"
+      data-game={item.id}
+      style={gameThemeStyle(item)}
+      aria-selected={(item.id === current().id) ? 'true' : 'false'}
+      class={{ 'is-active': item.id === current().id }}
+      onClick={() => pick(item.id)}
+    >
+      <GameIcon game={item} />
+      <span>{item.name}</span>
+    </button>
+  );
   return (
     <div class="game-select" ref={(node) => { box = node; }}>
       <button
@@ -258,7 +294,7 @@ export function GameSelect() {
       <Show when={open()}>
         <ul
           ref={(node) => { list = node; }}
-          class="lang-menu game-menu"
+          class={['lang-menu', 'game-menu', { 'is-expanded': expanded(), 'is-filtering': filtering() }]}
           role="listbox"
           aria-label="Game"
           onKeyDown={(event) => {
@@ -277,36 +313,73 @@ export function GameSelect() {
             handleListboxKeyDown(event, list, { onClose: close, triggerEl: trigger });
           }}
         >
-          <li class="game-menu-filter-row" role="presentation">
-            <input
-              ref={(node) => { filterInput = node; }}
-              type="search"
-              class="game-picker-search"
-              placeholder={`Filter ${Object.keys(GAMES).length} TCGs…`}
-              aria-label="Filter trading card games"
-              value={query()}
-              onInput={(e) => setQuery(e.currentTarget.value)}
-              onClick={(e) => e.stopPropagation()}
-            />
+          <li class="game-menu-filter-row" role="presentation" aria-hidden={expanded() ? undefined : 'true'}>
+            <div class="game-menu-filter-inner">
+              <input
+                ref={(node) => { filterInput = node; }}
+                type="search"
+                class="game-picker-search"
+                tabIndex={expanded() ? 0 : -1}
+                placeholder={`Filter ${allGames.length} TCGs…`}
+                aria-label="Filter trading card games"
+                value={query()}
+                onInput={(e) => setQuery(e.currentTarget.value)}
+                onClick={(e) => e.stopPropagation()}
+              />
+            </div>
           </li>
-          <For each={filteredGames()}>
-            {(item) => (
-              <li role="presentation">
-                <button
-                  type="button"
-                  role="option"
-                  data-game={item.id}
-                  style={gameThemeStyle(item)}
-                  aria-selected={(item.id === current().id) ? 'true' : 'false'}
-                  class={{ 'is-active': item.id === current().id }}
-                  onClick={() => pick(item.id)}
-                >
-                  <GameIcon game={item} />
-                  <span>{item.name}</span>
-                </button>
-              </li>
+          <Show
+            when={!filtering()}
+            fallback={(
+              <For each={filteredGames()}>
+                {(item) => (
+                  <li role="presentation">
+                    {renderGameButton(item)}
+                  </li>
+                )}
+              </For>
             )}
-          </For>
+          >
+            <For each={featuredGames}>
+              {(item) => (
+                <li role="presentation">
+                  {renderGameButton(item)}
+                </li>
+              )}
+            </For>
+            <li class="game-menu-more-slot" role="presentation">
+              <button
+                type="button"
+                class={['game-menu-more-btn', { 'is-expanded': expanded() }]}
+                aria-expanded={expanded() ? 'true' : 'false'}
+                onClick={toggleExpanded}
+              >
+                <span class="game-menu-more-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 5v14M5 12h14" />
+                  </svg>
+                </span>
+                <span>{expanded() ? 'Show less' : `+${extraGames.length} TCGs`}</span>
+              </button>
+            </li>
+            <li
+              class="game-menu-extra-wrap"
+              role="presentation"
+              aria-hidden={expanded() ? undefined : 'true'}
+            >
+              <div class="game-menu-extra-inner" inert={expanded() ? undefined : true}>
+                <ul class="game-menu-extra-grid" role="presentation">
+                  <For each={extraGames}>
+                    {(item) => (
+                      <li role="presentation">
+                        {renderGameButton(item)}
+                      </li>
+                    )}
+                  </For>
+                </ul>
+              </div>
+            </li>
+          </Show>
         </ul>
       </Show>
     </div>
