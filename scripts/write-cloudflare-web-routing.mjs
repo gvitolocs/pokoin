@@ -19,7 +19,6 @@ const spa = [
   'marketplace', 'messages', 'mypokoin', 'nft', 'ocr', 'orders', 'poko', 'privacy', 'product',
   'profile', 'protection', 'sales', 'sanitize', 'scan', 'scancard', 'shipping', 'sitemap', 'stock',
   'swap', 'tests', 'wallet', 'whitepaper',
-  ...games,
 ];
 
 const testBoards = ['tests', 'sanitize', 'espurr', 'ocr', 'artwork', 'jumbos', 'poko'];
@@ -28,7 +27,6 @@ const testBoards = ['tests', 'sanitize', 'espurr', 'ocr', 'artwork', 'jumbos', '
 const SPA_WILDCARD = new Set([
   'marketplace', 'product', 'extension', 'messages', 'forum', 'mypokoin',
   'inventory', 'join', 'dashboard', 'buysell', 'cardgts',
-  ...games,
 ]);
 
 // The extension zip (~31 MB) is over the 25 MiB static-asset file limit and the
@@ -59,15 +57,8 @@ export function redirectLines() {
     '# that downloads it from api.pokoin.com /api/extension-download (token + Silver checked there).',
     '/extension.zip /market/app 200',
   ];
-  // Exact /{game}/{private} before any wildcard so they stay static and still
-  // win over the later /{game}* SPA catch-all (first match in this file).
-  lines.push('# /{game}/{private} and /{game}/{private}/ → unprefixed.');
-  for (const game of games) {
-    for (const segment of GAME_PRIVATE_SEGMENTS) {
-      lines.push(`/${game}/${segment} /${segment} 301`);
-      lines.push(`/${game}/${segment}/ /${segment} 301`);
-    }
-  }
+  // Per-game /{game}* and /{game}/{private} are routed by workers/pokoin-web-assets.js
+  // so growing past 50+ TCGs never trips Workers Static Assets 100-dynamic / 2,000-static _redirects caps.
   // /sitemap is the human graph. /sitemap.xml and /sitemap-cards-001.xml are files.
   // Leaf prefixes are two exact rewrites. A rewrite to index.html loops in the assets router.
   lines.push('# Leaf SPA prefixes. Two exact rewrites; no splat.');
@@ -210,6 +201,20 @@ export function applyRedirect(pathname, lines = redirectLines()) {
       code: Number(code),
       location: dest.includes(':splat') ? dest.replaceAll(':splat', splat) : dest,
     };
+  }
+  const trimmed = pathOnly.replace(/^\/+|\/+$/g, '');
+  if (trimmed) {
+    const parts = trimmed.split('/');
+    const gameSlug = parts[0];
+    if (games.includes(gameSlug)) {
+      if (parts.length === 2 && GAME_PRIVATE_SEGMENTS.includes(parts[1])) {
+        return { source: `/${gameSlug}/${parts[1]}`, code: 301, location: `/${parts[1]}` };
+      }
+      if (parts.length > 2 && GAME_PRIVATE_CHILD_SEGMENTS.includes(parts[1])) {
+        return { source: `/:game/${parts[1]}/*`, code: 301, location: `/${parts.slice(1).join('/')}` };
+      }
+      return { source: `/${gameSlug}*`, code: 200, location: '/market/app' };
+    }
   }
   return null;
 }

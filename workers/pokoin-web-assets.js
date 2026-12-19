@@ -9,6 +9,15 @@
 import { handleMarketplaceHomeRequest } from './marketplace-home.js';
 import { handleMarketplaceCardOgRequest } from './marketplace-card-og.js';
 import { handleMarketplaceHubOgRequest } from './marketplace-hub-og.js';
+import { GAMES } from '../market/src/game.js';
+import {
+  GAME_PRIVATE_CHILD_SEGMENTS,
+  GAME_PRIVATE_SEGMENTS,
+} from '../market/src/game-private-path.js';
+
+const GAME_SLUGS = new Set(Object.values(GAMES).map((game) => game.slug).filter(Boolean));
+const GAME_PRIVATE_EXACT = new Set(GAME_PRIVATE_SEGMENTS);
+const GAME_PRIVATE_CHILD = new Set(GAME_PRIVATE_CHILD_SEGMENTS);
 
 async function proxy(request, origin, pathname) {
   const incoming = new URL(request.url);
@@ -62,6 +71,26 @@ export default {
       if (hubHtml) return hubHtml;
     } catch (_) {
       /* hub API failure falls through to the SPA shell */
+    }
+    const trimmed = pathname.replace(/^\/+|\/+$/g, '');
+    if (trimmed) {
+      const parts = trimmed.split('/');
+      if (GAME_SLUGS.has(parts[0])) {
+        if (parts.length === 2 && GAME_PRIVATE_EXACT.has(parts[1])) {
+          const target = new URL(`/${parts[1]}`, url);
+          target.search = url.search;
+          return Response.redirect(target.toString(), 301);
+        }
+        if (parts.length > 2 && GAME_PRIVATE_CHILD.has(parts[1])) {
+          const target = new URL(`/${parts.slice(1).join('/')}`, url);
+          target.search = url.search;
+          return Response.redirect(target.toString(), 301);
+        }
+        if (env?.ASSETS?.fetch) {
+          const appUrl = new URL('/market/app.html', url);
+          return env.ASSETS.fetch(new Request(appUrl, { method: request.method, headers: request.headers }));
+        }
+      }
     }
     if (env?.ASSETS?.fetch) return env.ASSETS.fetch(request);
     return new Response('Not Found', {
