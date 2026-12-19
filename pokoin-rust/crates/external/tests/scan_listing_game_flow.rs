@@ -213,4 +213,71 @@ async fn a_scan_batch_lists_its_own_game_and_never_the_column_default() {
             "active".to_string()
         )]
     );
+
+    // Active scan_sessions rows have a uuid `id` column. Both submit_batch and
+    // discard_batch must cast `id::text as id` when ending sessions so
+    // end_session_row never receives an empty string.
+    sqlx::raw_sql(
+        "create table if not exists public.scan_pairings (
+            id uuid primary key default gen_random_uuid(),
+            session_id uuid not null references public.scan_sessions(id) on delete cascade
+        );",
+    )
+    .execute(&pool)
+    .await
+    .expect("scan_pairings table");
+
+    let (with_session, _) = batch_with_priced_rows(&pool, json!({}), &["220966"]).await;
+    let submit_session_id: String = sqlx::query(
+        "insert into public.scan_sessions (seller_uid, batch_id, status)
+         values ($1, $2::uuid, 'connected') returning id::text",
+    )
+    .bind(SELLER)
+    .bind(&with_session)
+    .fetch_one(&pool)
+    .await
+    .expect("submit session")
+    .get(0);
+    scan_store::submit_batch(
+        &db, &OWNED, SELLER, &with_session, "k4", "Seller", "list", &targets,
+    )
+    .await
+    .expect("submit with active scan_session");
+    let s_row =
+        sqlx::query("select status, end_reason from public.scan_sessions where id = $1::uuid")
+            .bind(&submit_session_id)
+            .fetch_one(&pool)
+            .await
+            .expect("session after submit");
+    assert_eq!(s_row.get::<String, _>(0), "ended");
+    assert_eq!(
+        s_row.get::<Option<String>, _>(1).as_deref(),
+        Some("completed")
+    );
+
+    let (to_discard, _) = batch_with_priced_rows(&pool, json!({}), &["220967"]).await;
+    let discard_session_id: String = sqlx::query(
+        "insert into public.scan_sessions (seller_uid, batch_id, status)
+         values ($1, $2::uuid, 'waiting') returning id::text",
+    )
+    .bind(SELLER)
+    .bind(&to_discard)
+    .fetch_one(&pool)
+    .await
+    .expect("discard session")
+    .get(0);
+    scan_store::discard_batch(&db, SELLER, &to_discard)
+        .await
+        .expect("discard with active scan_session");
+    let d_row =
+        sqlx::query("select status, end_reason from public.scan_sessions where id = $1::uuid")
+            .bind(&discard_session_id)
+            .fetch_one(&pool)
+            .await
+            .expect("session after discard");
+    assert_eq!(d_row.get::<String, _>(0), "ended");
+    assert_eq!(
+        d_row.get::<Option<String>, _>(1).as_deref(),
+        Some("discarded")
+    );
 }
