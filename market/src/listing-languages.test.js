@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   deskLanguageChips,
+  defaultTrendLanguage,
   deskLanguageChoice,
   releaseLanguagesForSet,
   sellLanguages,
@@ -278,4 +279,13 @@ test('Pokémon lists exactly what it listed before a game table existed', () => 
       `${label} as pokemon`,
     );
   }
+});
+
+test('defaultTrendLanguage always picks EN for western, JP for Japanese, and ZH/ZHT for Chinese', () => {
+  assert.equal(defaultTrendLanguage({ nationality: 'western' }), 'EN');
+  assert.equal(defaultTrendLanguage({ nationality: '' }), 'EN');
+  assert.equal(defaultTrendLanguage({ nationality: 'japanese' }), 'JP');
+  assert.equal(defaultTrendLanguage({ nationality: 'chinese' }), 'ZH');
+  assert.equal(defaultTrendLanguage({ nationality: 'chinese', printLanguage: 'ZHT' }), 'ZHT');
+  assert.equal(defaultTrendLanguage({ game: 'riftbound', printLanguage: 'KO' }), 'KO');
 });

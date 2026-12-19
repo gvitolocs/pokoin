@@ -120,6 +120,23 @@ export function deskLanguageChips({ game, nationality, setName, releaseLanguages
  * when this printing exists in it, else the first chip with data, else the
  * printing's first language — ZH for a Chinese one, EN for a western one.
  */
+/**
+ * Default language for a card's price trend before the visitor presses a chip:
+ * EN for western printings, JP for Japanese, ZH/ZHT for Chinese, or the card's
+ * exclusive printed language (e.g. a Korean-only promo). Never hijacked by
+ * whatever random language happens to have a live listing.
+ */
+export function defaultTrendLanguage({ game, nationality, setName, releaseLanguages, printLanguage } = {}) {
+  const nation = String(nationality || '').trim().toLowerCase();
+  const printed = cleanCodes([printLanguage])[0] || '';
+  if (nation === 'japanese') return 'JP';
+  if (nation === 'chinese') return printed === 'ZHT' ? 'ZHT' : 'ZH';
+  const chips = sellLanguages({ game, nationality, setName, releaseLanguages });
+  if (printed && chips.includes(printed)) return printed;
+  if (chips.includes('EN')) return 'EN';
+  return chips[0] || 'EN';
+}
+
 export function deskLanguageChoice({ game, nationality, setName, releaseLanguages, data, chosen, printLanguage, pinned = false } = {}) {
   const chips = deskLanguageChips({ game, nationality, setName, releaseLanguages, data });
   const have = new Set(cleanCodes(data));
