@@ -76,8 +76,7 @@ async fn seller_ct_profile(
     let Some(fs) = FirestoreRest::from_env() else {
         return (None, Vec::new());
     };
-    let Ok(doc) = pokoin_external::cardtrader::integration::read_integration_doc(&fs, uid).await
-    else {
+    let Ok(doc) = pokoin_external::cardtrader::integration::read_pricing_doc(&fs, uid).await else {
         return (None, Vec::new());
     };
     if !doc.exists {

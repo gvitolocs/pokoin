@@ -495,10 +495,8 @@ pub async fn push_product_outcome(
     push_product_outcome_on(fs, ct, uid, listing, None).await
 }
 
-/// [`push_product_outcome`] with a pool of the shared database, so the
-/// seller's CardTrader channel comes from the market book
-/// (`ct_fees::resolve_seller_channel_pool`); without one it is the stored
-/// flag, else Zero.
+/// The market book can supply the base tier. Always resolve profile VAT
+/// at write time, including retries carrying a previously stored channel.
 pub async fn push_product_outcome_on(
     fs: &dyn FirestoreStore,
     ct: &CardTraderClient,
@@ -507,7 +505,7 @@ pub async fn push_product_outcome_on(
     pool: Option<&PgPool>,
 ) -> PushOutcome {
     let prepared = async {
-        let doc = integration::read_integration_doc(fs, uid).await?;
+        let doc = integration::read_pricing_doc(fs, uid).await?;
         if integration::is_one_day_ready_integration(&doc) {
             return Err(ApiError::conflict(
                 "CardTrader 1-Day Ready accounts are stocked by CardTrader. List this card on Pokoin only.",
@@ -518,7 +516,7 @@ pub async fn push_product_outcome_on(
             None => crate::ct_fees::seller_channel(&doc.data),
         };
         let mut listing = listing.clone();
-        if listing.is_object() && listing.get("ctChannel").is_none() {
+        if listing.is_object() {
             listing["ctChannel"] = json!(channel.code());
         }
         let token = integration::decrypt_integration_token(fs, uid).await?;
