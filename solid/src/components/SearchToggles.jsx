@@ -14,6 +14,7 @@ import {
   setSearchLang,
 } from '@market/locale.js';
 import { dismissWhileOpen } from '../lib/dismiss.js';
+import { focusSelectedOption, handleListboxKeyDown } from '../lib/a11y.js';
 import { afterPaint } from '../lib/yield-nav.js';
 import { printLang, searchLang } from '../stores/locale.js';
 
@@ -44,7 +45,14 @@ export function LangToggle() {
   const location = useLocation();
   const [open, setOpen] = createSignal(false);
   let box;
+  let trigger;
+  let list;
   dismissWhileOpen(open, () => box, () => setOpen(false));
+  createEffect(open, (isOpen) => {
+    if (!isOpen) return undefined;
+    const raf = requestAnimationFrame(() => focusSelectedOption(list));
+    return () => cancelAnimationFrame(raf);
+  });
   createEffect(() => searchLangFromPath(location.pathname), (fromPath) => {
     if (fromPath) setSearchLang(fromPath);
   });
@@ -52,12 +60,14 @@ export function LangToggle() {
   function pick(code) {
     setSearchLang(code);
     setOpen(false);
+    trigger?.focus();
     const nextPath = searchLanguageNavigationPath(location.pathname, code);
     if (nextPath !== location.pathname) navigate(`${nextPath}${location.search || ''}`);
   }
   return (
     <div class="lang-toggle" ref={(node) => { box = node; }}>
       <button
+        ref={(node) => { trigger = node; }}
         type="button"
         aria-label={`Card names & scans in ${current().native || current().label}`}
         aria-haspopup="listbox"
@@ -69,12 +79,24 @@ export function LangToggle() {
         <Caret />
       </button>
       <Show when={open()}>
-        <ul class="lang-menu" role="listbox" aria-label="Card names & scans in">
+        <ul
+          ref={(node) => { list = node; }}
+          class="lang-menu"
+          role="listbox"
+          aria-label="Card names & scans in"
+          onKeyDown={(event) => handleListboxKeyDown(event, list, { onClose: () => setOpen(false), triggerEl: trigger })}
+        >
           <li class="lang-menu-head" role="presentation">Card names & scans in</li>
           <For each={SEARCH_LANGS}>
             {(item) => (
-              <li role="option" aria-selected={(item.code === searchLang()) ? 'true' : 'false'}>
-                <button type="button" class={{ 'is-active': item.code === searchLang() }} onClick={() => pick(item.code)}>
+              <li role="presentation">
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={(item.code === searchLang()) ? 'true' : 'false'}
+                  class={{ 'is-active': item.code === searchLang() }}
+                  onClick={() => pick(item.code)}
+                >
                   <img src={flagSrc(item.code)} alt="" width="22" height="22" />
                   <span lang={item.code === 'jp' ? 'ja' : item.code === 'zht' ? 'zh-Hant' : item.code}>{item.native || item.label}</span>
                 </button>
@@ -91,11 +113,19 @@ export function LangToggle() {
 export function PrintLangToggle() {
   const [open, setOpen] = createSignal(false);
   let box;
+  let trigger;
+  let list;
   dismissWhileOpen(open, () => box, () => setOpen(false));
+  createEffect(open, (isOpen) => {
+    if (!isOpen) return undefined;
+    const raf = requestAnimationFrame(() => focusSelectedOption(list));
+    return () => cancelAnimationFrame(raf);
+  });
   const current = () => printLangMeta(printLang());
   return (
     <div class="print-lang-toggle" ref={(node) => { box = node; }}>
       <button
+        ref={(node) => { trigger = node; }}
         type="button"
         aria-label={`Card print language, ${current().label}`}
         aria-haspopup="listbox"
@@ -117,16 +147,25 @@ export function PrintLangToggle() {
         <Caret />
       </button>
       <Show when={open()}>
-        <ul class="lang-menu" role="listbox" aria-label="Card print language">
+        <ul
+          ref={(node) => { list = node; }}
+          class="lang-menu"
+          role="listbox"
+          aria-label="Card print language"
+          onKeyDown={(event) => handleListboxKeyDown(event, list, { onClose: () => setOpen(false), triggerEl: trigger })}
+        >
           <For each={PRINT_LANGS}>
             {(item) => (
-              <li role="option" aria-selected={(item.code === printLang()) ? 'true' : 'false'}>
+              <li role="presentation">
                 <button
                   type="button"
+                  role="option"
+                  aria-selected={(item.code === printLang()) ? 'true' : 'false'}
                   class={{ 'is-active': item.code === printLang() }}
                   onClick={() => {
                     setPrintLang(item.code);
                     setOpen(false);
+                    trigger?.focus();
                   }}
                 >
                   <Show when={item.flag} fallback={<GlobeIcon size="22" />}>
@@ -167,7 +206,16 @@ export function GameSelect() {
   const [open, setOpen] = createSignal(false);
   const [query, setQuery] = createSignal('');
   let box;
-  dismissWhileOpen(open, () => box, () => { setOpen(false); setQuery(''); });
+  let trigger;
+  let list;
+  let filterInput;
+  const close = () => { setOpen(false); setQuery(''); };
+  dismissWhileOpen(open, () => box, close);
+  createEffect(open, (isOpen) => {
+    if (!isOpen) return undefined;
+    const raf = requestAnimationFrame(() => filterInput?.focus());
+    return () => cancelAnimationFrame(raf);
+  });
   const filteredGames = () => {
     const q = query().trim().toLowerCase();
     const all = Object.values(GAMES);
@@ -194,6 +242,7 @@ export function GameSelect() {
   return (
     <div class="game-select" ref={(node) => { box = node; }}>
       <button
+        ref={(node) => { trigger = node; }}
         type="button"
         aria-label={`Game, ${current().name}`}
         aria-haspopup="listbox"
@@ -205,9 +254,30 @@ export function GameSelect() {
         <Caret />
       </button>
       <Show when={open()}>
-        <ul class="lang-menu game-menu" role="listbox" aria-label="Game">
+        <ul
+          ref={(node) => { list = node; }}
+          class="lang-menu game-menu"
+          role="listbox"
+          aria-label="Game"
+          onKeyDown={(event) => {
+            if (event.target === filterInput) {
+              if (event.key === 'ArrowDown') {
+                event.preventDefault();
+                list?.querySelector('[role="option"]:not([disabled])')?.focus();
+              } else if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                close();
+                trigger?.focus();
+              }
+              return;
+            }
+            handleListboxKeyDown(event, list, { onClose: close, triggerEl: trigger });
+          }}
+        >
           <li class="game-menu-filter-row" role="presentation">
             <input
+              ref={(node) => { filterInput = node; }}
               type="search"
               class="game-picker-search"
               placeholder={`Filter ${Object.keys(GAMES).length} TCGs…`}
@@ -219,8 +289,14 @@ export function GameSelect() {
           </li>
           <For each={filteredGames()}>
             {(item) => (
-              <li role="option" aria-selected={(item.id === current().id) ? 'true' : 'false'}>
-                <button type="button" class={{ 'is-active': item.id === current().id }} onClick={() => pick(item.id)}>
+              <li role="presentation">
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={(item.id === current().id) ? 'true' : 'false'}
+                  class={{ 'is-active': item.id === current().id }}
+                  onClick={() => pick(item.id)}
+                >
                   <GameIcon game={item} />
                   <span>{item.name}</span>
                 </button>

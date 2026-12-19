@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js';
+import { useDialogFocusTrap } from '../../lib/a11y.js';
 import { encodeQr, qrLogoLayout, qrPath } from '@market/qr.js';
 import { phoneConnectUrl } from '@market/scan-api.js';
 import { CONDITIONS, STACK_SIZES } from '@market/scan-model.js';
@@ -588,8 +589,10 @@ export function DefaultsBar(props) {
 }
 
 export function HelpOverlay(props) {
+  let modalEl;
+  useDialogFocusTrap(() => true, () => modalEl, () => props.onClose?.());
   return (
-    <div class="scan-modal" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" onMouseDown={() => props.onClose()}>
+    <div class="scan-modal" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" ref={(el) => { modalEl = el; }} onMouseDown={() => props.onClose()}>
       <div class="scan-modal-box scan-help" onMouseDown={(e) => e.stopPropagation()}>
         <h2>Keyboard shortcuts</h2>
         <p class="scan-help-note">

@@ -6,6 +6,7 @@ import { formatSellerPrice } from '@market/seller-currency.js';
 import { CONDITIONS, FINISHES, LANGUAGES, STACK_SIZES } from '@market/scan-model.js';
 import { strategyColorHex, withStrategyVisual } from '@market/pricer.js';
 import { GroupIcon, SparkleIcon, StrategyIcon } from '../../components/pricer/icons.jsx';
+import { focusSelectedOption, handleListboxKeyDown } from '../../lib/a11y.js';
 
 const LANGUAGE_NAME = Object.freeze({
   EN: 'English',
@@ -77,12 +78,14 @@ export function ScanIconMenu(props) {
 
   createEffect(open, (isOpen) => {
     if (!isOpen) return undefined;
+    const raf = requestAnimationFrame(() => focusSelectedOption(menu));
     const onDocDown = (event) => {
       if (trigger?.contains(event.target) || menu?.contains(event.target)) return;
       closeMenu();
     };
     const onKey = (event) => {
       if (event.key === 'Escape') {
+        event.preventDefault();
         event.stopPropagation();
         closeMenu();
         trigger?.focus();
@@ -98,6 +101,7 @@ export function ScanIconMenu(props) {
     window.addEventListener('scroll', onScroll, true);
     window.addEventListener('resize', onResize);
     return () => {
+      cancelAnimationFrame(raf);
       document.removeEventListener('mousedown', onDocDown, true);
       document.removeEventListener('keydown', onKey, true);
       window.removeEventListener('scroll', onScroll, true);
@@ -107,6 +111,7 @@ export function ScanIconMenu(props) {
 
   const pick = (value) => {
     closeMenu();
+    trigger?.focus();
     if (value !== props.value) props.onChange?.(value);
   };
 
@@ -144,6 +149,7 @@ export function ScanIconMenu(props) {
                 'max-height': `${box().maxHeight}px`,
               }}
               onMouseDown={(event) => event.stopPropagation()}
+              onKeyDown={(event) => handleListboxKeyDown(event, menu, { onClose: closeMenu, triggerEl: trigger })}
             >
               <Show when={props.keepLabel}>
                 <button

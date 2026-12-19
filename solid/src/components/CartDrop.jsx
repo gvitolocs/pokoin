@@ -98,7 +98,7 @@ export default function CartDrop() {
                     <path d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
                   </svg>
                 </button>
-                <a href={gameHref(row().href || '/cart')} title={row().name} draggable="false">
+                <a href={gameHref(row().href || '/cart')} title={row().name} aria-label={row().name || 'View card'} draggable="false">
                   <Show when={row().image} fallback={<span class="suggest-ph" />}>
                     <CardArt src={row().image} alt="" full={fullArt()} />
                   </Show>

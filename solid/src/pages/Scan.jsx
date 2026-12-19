@@ -383,11 +383,11 @@ export default function Scan() {
               </select>
             </Show>
           </div>
-          <input ref={(el) => { fileInput = el; }} class="scan-file" type="file" accept="image/*" onChange={pickFile} />
+          <input ref={(el) => { fileInput = el; }} class="scan-file" type="file" accept="image/*" tabindex="-1" aria-hidden="true" onChange={pickFile} />
         </section>
 
         <aside class="scan-side" ref={(el) => { results = el; }}>
-          <section class="scan-panel scan-results" aria-label="Scan results">
+          <section class="scan-panel scan-results" aria-label="Scan results" aria-live="polite" aria-atomic="true">
             <Switch fallback={(
               <div class="scan-empty">
                 <h2>Results</h2>
@@ -402,7 +402,7 @@ export default function Scan() {
               <Match when={top()}>
                 {(hit) => (
                   <div class="scan-match">
-                    <a class="scan-match-art" href={hit().href}>
+                    <a class="scan-match-art" href={hit().href} tabindex="-1" aria-hidden="true">
                       <Show when={hit().image}>
                         <img src={hit().image} alt={hit().name} decoding="async" />
                       </Show>

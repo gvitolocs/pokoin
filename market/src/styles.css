@@ -18525,3 +18525,52 @@ button.sold-graph-key.is-source:hover { color: var(--text); }
   border-color: rgb(255 211 61 / 0.65);
   background: rgb(255 255 255 / 0.08);
 }
+
+/* Accessible skip-to-content link for keyboard users */
+.skip-link {
+  position: fixed;
+  left: 1rem;
+  top: -6rem;
+  z-index: 400;
+  padding: 0.7rem 1.2rem;
+  border-radius: 8px;
+  background: var(--yellow, #ffd33d);
+  color: #111;
+  font-weight: 700;
+  text-decoration: none;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
+}
+.skip-link:focus,
+.skip-link:focus-visible {
+  top: 0.75rem;
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+main#main-content:focus {
+  outline: none;
+}
+
+.sold-graph-plot:focus-visible {
+  outline: 2px solid var(--yellow, #ffd33d);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+.zoom-close {
+  position: fixed;
+  top: 1rem;
+  right: 1rem;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 0.25);
+  background: rgb(14 14 18 / 0.85);
+  color: #fff;
+  font-size: 1.4rem;
+  line-height: 1;
+  cursor: pointer;
+  z-index: 2;
+}
+.zoom-close:focus-visible {
+  outline: 2px solid var(--yellow, #ffd33d);
+  outline-offset: 2px;
+}

@@ -1619,9 +1619,11 @@ function CardDesk(props) {
                     type="button"
                     class={watched() ? 'icon-btn on' : 'icon-btn'}
                     onClick={onWatch}
+                    aria-label="Watchlist"
+                    aria-pressed={watched() ? 'true' : 'false'}
                     title={watched() ? 'Remove from watchlist' : 'Add to watchlist'}
                   >
-                    {watched() ? '♥' : '♡'}
+                    <span aria-hidden="true">{watched() ? '♥' : '♡'}</span>
                   </button>
                   <button
                     type="button"
@@ -1972,7 +1974,12 @@ function CardDesk(props) {
                           ? `No ${pickedLabel()}${dealReverse() ? ' reverse' : ''} listing right now`
                           : 'No Pokoin seller has this card right now'}
                       >
-                        —
+                        <span aria-hidden="true">—</span>
+                        <span class="sr-only">
+                          {nativeLive().length
+                            ? `No ${pickedLabel()}${dealReverse() ? ' reverse' : ''} listing right now`
+                            : 'No Pokoin seller has this card right now'}
+                        </span>
                       </div>
                     </Show>
                   </div>
@@ -2276,11 +2283,20 @@ function CardDesk(props) {
               <dialog
                 ref={(el) => { zoomEl = el; }}
                 class={['zoom', { 'is-landscape': isLandscapeDesk(card()) }]}
+                aria-label={`${displayName(card())} full-size artwork`}
                 onClose={() => setZoom(false)}
                 onClick={(event) => {
                   if (event.target === zoomEl) setZoom(false);
                 }}
               >
+                <button
+                  type="button"
+                  class="zoom-close"
+                  aria-label="Close artwork preview"
+                  onClick={() => setZoom(false)}
+                >
+                  ×
+                </button>
                 <Show when={heroArt()}>
                   <CardArt
                     src={heroArt()}

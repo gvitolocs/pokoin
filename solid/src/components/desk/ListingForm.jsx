@@ -72,6 +72,7 @@ import { authSession, profile } from '../../stores/session.js';
 import { sellerNameOf } from '@market/auth-session.js';
 import InventoryTargets from './InventoryTargets.jsx';
 import ListingLangPick, { dismissWhileOpen } from './ListingLangPick.jsx';
+import { focusSelectedOption, handleListboxKeyDown } from '../../lib/a11y.js';
 import ShipFromCountryGate from './ShipFromCountryGate.jsx';
 import BoxNameAsk from '../BoxNameAsk.jsx';
 import QtyStepper from '../QtyStepper.jsx';
@@ -88,11 +89,19 @@ function TrashIcon() {
 function ConditionPick(props) {
   const [open, setOpen] = createSignal(false);
   let root;
+  let trigger;
+  let list;
   dismissWhileOpen(open, setOpen, () => root);
+  createEffect(open, (isOpen) => {
+    if (!isOpen) return undefined;
+    const raf = requestAnimationFrame(() => focusSelectedOption(list));
+    return () => cancelAnimationFrame(raf);
+  });
   const current = () => MOOD_CONDS.find((row) => row.value === props.value) || MOOD_CONDS[0];
   return (
     <div class={['lang-pick', { 'is-open': open() }]} ref={(el) => { root = el; }}>
       <button
+        ref={(el) => { trigger = el; }}
         type="button"
         class="lang-pick-btn"
         aria-haspopup="listbox"
@@ -103,10 +112,16 @@ function ConditionPick(props) {
         <img class="shop-cond" src={conditionChipSrc(current().value)} alt="" width="40" height="28" draggable="false" />
       </button>
       <Show when={open()}>
-        <ul class="lang-pick-menu" role="listbox" aria-label="Condition">
+        <ul
+          ref={(el) => { list = el; }}
+          class="lang-pick-menu"
+          role="listbox"
+          aria-label="Condition"
+          onKeyDown={(event) => handleListboxKeyDown(event, list, { onClose: () => setOpen(false), triggerEl: trigger })}
+        >
           <For each={MOOD_CONDS}>
             {(row) => (
-              <li>
+              <li role="presentation">
                 <button
                   type="button"
                   role="option"
@@ -114,6 +129,7 @@ function ConditionPick(props) {
                   aria-label={row.label}
                   onClick={() => {
                     setOpen(false);
+                    trigger?.focus();
                     props.onChange(row.value);
                   }}
                 >
@@ -1180,11 +1196,11 @@ export default function ListingForm(props) {
     return (
       <>
         <Show when={error()}>
-          <p class="sell-msg error" role={drawer() ? 'alert' : undefined} tabindex={drawer() ? '-1' : undefined} ref={(el) => { errorEl = el; }}>
+          <p class="sell-msg error" role="alert" tabindex="-1" ref={(el) => { errorEl = el; }}>
             {error()}
           </p>
         </Show>
-        <Show when={done()}><p class="sell-msg ok">{done()}</p></Show>
+        <Show when={done()}><p class="sell-msg ok" role="status" aria-live="polite">{done()}</p></Show>
       </>
     );
   }

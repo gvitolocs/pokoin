@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, flush, For, onSettled, Show, un
 import { useLocation, useSearchParams } from '@solidjs/router';
 import StockNav from '../components/StockNav.jsx';
 import { createSmoothNumber } from '../lib/smooth-number.js';
+import { useDialogFocusTrap } from '../lib/a11y.js';
 import {
   applyPricing,
   fetchCardSales,
@@ -3099,7 +3100,7 @@ function ScanDeskDesk(props) {
               Connect the phone
             </button>
           </Show>
-          <button type="button" class="btn ghost icon-btn" onClick={() => setHelpOpen(true)} title="Keyboard shortcuts (?)">?</button>
+          <button type="button" class="btn ghost icon-btn" onClick={() => setHelpOpen(true)} aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">?</button>
           <a class="btn ghost" href="/mypokoin">MyPokoin</a>
         </div>
       </header>
@@ -3600,7 +3601,6 @@ function ScanDeskDesk(props) {
                 <input
                   type="checkbox"
                   class="scan-head-check"
-                  tabindex={-1}
                   aria-label="Select every row"
                   checked={list().length > 0 && list().every((row) => picked().has(row.id))}
                   prop:indeterminate={picked().size > 0 && !list().every((row) => picked().has(row.id))}
@@ -3872,7 +3872,11 @@ function ScanDeskDesk(props) {
       </div>
 
       <Show when={confirmRemoveAll()}>
-        <div class="scan-modal" role="dialog" aria-modal="true" aria-label="Remove all cards">
+        {(() => {
+          let modalEl;
+          useDialogFocusTrap(confirmRemoveAll, () => modalEl, () => setConfirmRemoveAll(false));
+          return (
+        <div class="scan-modal" role="dialog" aria-modal="true" aria-label="Remove all cards" ref={(el) => { modalEl = el; }}>
           <div class="scan-modal-box">
             <h2>
               Remove all {list().length} {queueFilterOn() ? 'filtered ' : ''}{list().length === 1 ? 'row' : 'rows'}?
@@ -3890,10 +3894,16 @@ function ScanDeskDesk(props) {
             </div>
           </div>
         </div>
+          );
+        })()}
       </Show>
 
       <Show when={confirmOpen()}>
-        <div class="scan-modal" role="dialog" aria-modal="true" aria-label="Add to inventory">
+        {(() => {
+          let modalEl;
+          useDialogFocusTrap(confirmOpen, () => modalEl, () => setConfirmOpen(false));
+          return (
+        <div class="scan-modal" role="dialog" aria-modal="true" aria-label="Add to inventory" ref={(el) => { modalEl = el; }}>
           <div class="scan-modal-box">
             <h2>{submitLabel(counts(), { intent: submitIntent(), targets: pendingTargets })}?</h2>
             <p>{confirmCopy()}</p>
@@ -3905,14 +3915,18 @@ function ScanDeskDesk(props) {
             </div>
           </div>
         </div>
+          );
+        })()}
       </Show>
 
       <Show when={pendingDefaults()}>
         {(held) => {
           const patch = held().patch;
           const cards = heldCardCount();
+          let modalEl;
+          useDialogFocusTrap(() => Boolean(pendingDefaults()), () => modalEl, () => cancelDefaults());
           return (
-            <div class="scan-modal" role="dialog" aria-modal="true" aria-label="Change batch defaults?">
+            <div class="scan-modal" role="dialog" aria-modal="true" aria-label="Change batch defaults?" ref={(el) => { modalEl = el; }}>
               <div class="scan-modal-box">
                 <h2>Change batch defaults?</h2>
                 <p>
