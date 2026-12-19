@@ -156,7 +156,10 @@ impl Sellers {
             .map_err(io)?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).map_err(io)?;
-        let complete = bytes.iter().rposition(|&byte| byte == b'\n').map_or(0, |at| at + 1);
+        let complete = bytes
+            .iter()
+            .rposition(|&byte| byte == b'\n')
+            .map_or(0, |at| at + 1);
         if complete < bytes.len() {
             file.set_len(complete as u64).map_err(io)?;
         }
@@ -177,10 +180,17 @@ impl Sellers {
     /// Load `path` read-only (decoding): nothing is created or changed, and a
     /// torn last line is ignored.
     pub fn load(path: &Path) -> Result<Self, Error> {
-        let bytes = std::fs::read(path).map_err(|error| Error::new(format!("{}: {error}", path.display())))?;
-        let complete = bytes.iter().rposition(|&byte| byte == b'\n').map_or(0, |at| at + 1);
+        let bytes = std::fs::read(path)
+            .map_err(|error| Error::new(format!("{}: {error}", path.display())))?;
+        let complete = bytes
+            .iter()
+            .rposition(|&byte| byte == b'\n')
+            .map_or(0, |at| at + 1);
         let mut sellers = Self::in_memory();
-        for line in bytes[..complete].split(|&byte| byte == b'\n').filter(|line| !line.is_empty()) {
+        for line in bytes[..complete]
+            .split(|&byte| byte == b'\n')
+            .filter(|line| !line.is_empty())
+        {
             let id = sellers.records.len() as u32;
             sellers.index.insert(line.to_vec(), id);
             sellers.records.push(line.to_vec());
@@ -242,11 +252,19 @@ pub fn write(book: &Value, quality: u32) -> Result<Vec<u8>, Error> {
 
 /// Encode a book, moving `user` objects to the seller dictionary (`CTB2`
 /// when the book has any).
-pub fn write_with_sellers(book: &Value, quality: u32, sellers: &RwLock<Sellers>) -> Result<Vec<u8>, Error> {
+pub fn write_with_sellers(
+    book: &Value,
+    quality: u32,
+    sellers: &RwLock<Sellers>,
+) -> Result<Vec<u8>, Error> {
     write_with(book, quality, Some(sellers))
 }
 
-fn write_with(book: &Value, quality: u32, sellers: Option<&RwLock<Sellers>>) -> Result<Vec<u8>, Error> {
+fn write_with(
+    book: &Value,
+    quality: u32,
+    sellers: Option<&RwLock<Sellers>>,
+) -> Result<Vec<u8>, Error> {
     let (doc, uses_sellers) = encode_doc_with(book, sellers)?;
     let payload = brotli_compress(&doc, quality)?;
     let counts = counts(book);
@@ -446,7 +464,8 @@ impl<'a> Encoder<'a> {
                     }
                     serde_json::to_writer(&mut self.scratch, key).expect("vec write");
                     self.scratch.push(b':');
-                    if root && self.sellers_enabled && key == SELLER_KEY && child_value.is_object() {
+                    if root && self.sellers_enabled && key == SELLER_KEY && child_value.is_object()
+                    {
                         let column = self.seller(child_value);
                         push_uint(&mut self.scratch, column as u64);
                         continue;
@@ -485,7 +504,10 @@ pub fn encode_doc(book: &Value) -> Result<Vec<u8>, Error> {
 }
 
 /// Encode a book to the `doc` JSON; also says whether it references sellers.
-pub fn encode_doc_with(book: &Value, sellers: Option<&RwLock<Sellers>>) -> Result<(Vec<u8>, bool), Error> {
+pub fn encode_doc_with(
+    book: &Value,
+    sellers: Option<&RwLock<Sellers>>,
+) -> Result<(Vec<u8>, bool), Error> {
     let map = book
         .as_object()
         .ok_or_else(|| Error::new("a listing book must be a JSON object"))?;
@@ -616,7 +638,10 @@ fn write_column(out: &mut Vec<u8>, values: &[&Value]) {
     plain_len += separators + "{\"v\":[]}".len();
     let dict_len = distinct.iter().map(Vec::len).sum::<usize>()
         + distinct.len().saturating_sub(1)
-        + codes.iter().map(|&code| uint_len(code as u64)).sum::<usize>()
+        + codes
+            .iter()
+            .map(|&code| uint_len(code as u64))
+            .sum::<usize>()
         + separators
         + "{\"t\":[],\"c\":[]}".len();
 
@@ -645,9 +670,7 @@ fn write_column(out: &mut Vec<u8>, values: &[&Value]) {
         }
     }
     let delta_len = deltas.as_ref().map(|list| {
-        list.iter().map(|&delta| int_len(delta)).sum::<usize>()
-            + separators
-            + "{\"d\":[]}".len()
+        list.iter().map(|&delta| int_len(delta)).sum::<usize>() + separators + "{\"d\":[]}".len()
     });
 
     match delta_len {
@@ -695,8 +718,15 @@ fn write_column(out: &mut Vec<u8>, values: &[&Value]) {
 
 enum Column {
     Plain(std::vec::IntoIter<Value>),
-    Dict { table: Vec<Value>, codes: std::vec::IntoIter<u64> },
-    Delta { deltas: std::vec::IntoIter<i64>, current: i64, started: bool },
+    Dict {
+        table: Vec<Value>,
+        codes: std::vec::IntoIter<u64>,
+    },
+    Delta {
+        deltas: std::vec::IntoIter<i64>,
+        current: i64,
+        started: bool,
+    },
 }
 
 impl Column {
@@ -707,10 +737,15 @@ impl Column {
         if let Some(Value::Array(values)) = map.remove("v") {
             return Ok(Column::Plain(values.into_iter()));
         }
-        if let (Some(Value::Array(table)), Some(Value::Array(codes))) = (map.remove("t"), map.remove("c")) {
+        if let (Some(Value::Array(table)), Some(Value::Array(codes))) =
+            (map.remove("t"), map.remove("c"))
+        {
             let codes = codes
                 .iter()
-                .map(|code| code.as_u64().ok_or_else(|| Error::new("bad dictionary code")))
+                .map(|code| {
+                    code.as_u64()
+                        .ok_or_else(|| Error::new("bad dictionary code"))
+                })
                 .collect::<Result<Vec<_>, _>>()?;
             return Ok(Column::Dict {
                 table,
@@ -774,9 +809,7 @@ impl Decoder<'_> {
     fn build(&mut self, shape: &Value) -> Result<Value, Error> {
         match shape {
             Value::Number(number) => {
-                let column = number
-                    .as_u64()
-                    .ok_or_else(|| Error::new("bad column id"))? as usize;
+                let column = number.as_u64().ok_or_else(|| Error::new("bad column id"))? as usize;
                 let value = self
                     .columns
                     .get_mut(column)
@@ -795,9 +828,11 @@ impl Decoder<'_> {
                     .sellers
                     .ok_or_else(|| Error::new(format!("this book needs its {SELLERS_FILE}")))?
                     .get(reference)
-                    .ok_or_else(|| Error::new(format!("seller {reference} missing from {SELLERS_FILE}")))?;
-                let record: Value =
-                    serde_json::from_slice(bytes).map_err(|error| Error::new(format!("seller {reference}: {error}")))?;
+                    .ok_or_else(|| {
+                        Error::new(format!("seller {reference} missing from {SELLERS_FILE}"))
+                    })?;
+                let record: Value = serde_json::from_slice(bytes)
+                    .map_err(|error| Error::new(format!("seller {reference}: {error}")))?;
                 self.seller_cache.insert(reference, record.clone());
                 Ok(record)
             }
@@ -820,8 +855,8 @@ pub fn decode_doc(doc: &[u8]) -> Result<Value, Error> {
 
 /// Decode a `doc` JSON document back to the book.
 pub fn decode_doc_with(doc: &[u8], sellers: Option<&Sellers>) -> Result<Value, Error> {
-    let Value::Object(mut root) =
-        serde_json::from_slice::<Value>(doc).map_err(|error| Error::new(format!("doc: {error}")))?
+    let Value::Object(mut root) = serde_json::from_slice::<Value>(doc)
+        .map_err(|error| Error::new(format!("doc: {error}")))?
     else {
         return Err(Error::new("doc is not an object"));
     };
@@ -836,11 +871,18 @@ pub fn decode_doc_with(doc: &[u8], sellers: Option<&Sellers>) -> Result<Value, E
     let runs = take_array(&mut root, "runs")?;
     let other = take_array(&mut root, "other")?;
     let shapes = take_array(&mut root, "shapes")?;
-    let mut shape_column = Column::parse(root.remove("shape").ok_or_else(|| Error::new("doc.shape missing"))?)?;
+    let mut shape_column = Column::parse(
+        root.remove("shape")
+            .ok_or_else(|| Error::new("doc.shape missing"))?,
+    )?;
     let seller_columns = match root.remove("sellers") {
         Some(Value::Array(ids)) => ids
             .iter()
-            .map(|id| id.as_u64().map(|id| id as usize).ok_or_else(|| Error::new("bad seller column")))
+            .map(|id| {
+                id.as_u64()
+                    .map(|id| id as usize)
+                    .ok_or_else(|| Error::new("bad seller column"))
+            })
             .collect::<Result<HashSet<_>, _>>()?,
         Some(_) => return Err(Error::new("bad doc.sellers")),
         None => HashSet::new(),
@@ -873,7 +915,8 @@ pub fn decode_doc_with(doc: &[u8], sellers: Option<&Sellers>) -> Result<Value, E
                 let index = shape_column
                     .next()?
                     .as_u64()
-                    .ok_or_else(|| Error::new("bad shape index"))? as usize;
+                    .ok_or_else(|| Error::new("bad shape index"))?
+                    as usize;
                 let shape = shapes
                     .get(index)
                     .ok_or_else(|| Error::new("shape index out of range"))?;
@@ -886,9 +929,220 @@ pub fn decode_doc_with(doc: &[u8], sellers: Option<&Sellers>) -> Result<Value, E
     Ok(Value::Object(book))
 }
 
+/// Typed, decoded columnar representation of a `.ctb` listing book.
+///
+/// Avoids reconstructing one `serde_json::Map` per listing and avoids cloning
+/// seller objects when readers only inspect a subset of leaf columns.
+pub enum ColumnData {
+    Plain(Vec<Value>),
+    Dict { table: Vec<Value>, codes: Vec<u32> },
+    Delta(Vec<i64>),
+}
+
+impl ColumnData {
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Plain(v) => v.len(),
+            Self::Dict { codes, .. } => codes.len(),
+            Self::Delta(v) => v.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Borrow a `Value` at `idx` when the column is `Plain` or `Dict`.
+    /// Returns `None` for `Delta` columns (call [`Self::get_i64`] first) or out-of-range.
+    #[inline]
+    pub fn get_value(&self, idx: usize) -> Option<&Value> {
+        match self {
+            Self::Plain(v) => v.get(idx),
+            Self::Dict { table, codes } => {
+                let code = *codes.get(idx)? as usize;
+                table.get(code)
+            }
+            Self::Delta(_) => None,
+        }
+    }
+
+    /// Read an `i64` directly without allocating a `Value` for `Delta` columns.
+    #[inline]
+    pub fn get_i64(&self, idx: usize) -> Option<i64> {
+        match self {
+            Self::Delta(v) => v.get(idx).copied(),
+            Self::Plain(_) | Self::Dict { .. } => self.get_value(idx).and_then(|v| match v {
+                Value::Number(n) => n
+                    .as_i64()
+                    .or_else(|| n.as_u64().and_then(|u| i64::try_from(u).ok()))
+                    .or_else(|| {
+                        let f = n.as_f64()?;
+                        if f.fract() == 0.0 && (i64::MIN as f64..=i64::MAX as f64).contains(&f) {
+                            Some(f as i64)
+                        } else {
+                            None
+                        }
+                    }),
+                Value::String(s) => s.trim().parse().ok(),
+                _ => None,
+            }),
+        }
+    }
+
+    /// Read a `u64` directly (used for seller references and shape indices).
+    #[inline]
+    pub fn get_u64(&self, idx: usize) -> Option<u64> {
+        match self {
+            Self::Delta(v) => v.get(idx).and_then(|&n| u64::try_from(n).ok()),
+            Self::Plain(_) | Self::Dict { .. } => self.get_value(idx).and_then(Value::as_u64),
+        }
+    }
+}
+
+pub struct ColumnarBook {
+    pub header: Header,
+    pub keys: Vec<String>,
+    pub runs: Vec<i64>,
+    pub shapes: Vec<Value>,
+    pub shape_indices: Vec<u32>,
+    pub seller_columns: HashSet<usize>,
+    pub columns: Vec<ColumnData>,
+}
+
+#[derive(serde::Deserialize)]
+struct WireCol {
+    #[serde(default)]
+    v: Option<Vec<Value>>,
+    #[serde(default)]
+    t: Option<Vec<Value>>,
+    #[serde(default)]
+    c: Option<Vec<u32>>,
+    #[serde(default)]
+    d: Option<Vec<i64>>,
+}
+
+#[derive(serde::Deserialize)]
+struct WireDoc {
+    ctb: u64,
+    keys: Vec<String>,
+    runs: Vec<i64>,
+    shapes: Vec<Value>,
+    shape: WireCol,
+    #[serde(default)]
+    sellers: Vec<usize>,
+    cols: Vec<WireCol>,
+}
+
+impl WireCol {
+    fn into_column_data(self) -> Result<ColumnData, Error> {
+        if let Some(v) = self.v {
+            return Ok(ColumnData::Plain(v));
+        }
+        if let (Some(table), Some(codes)) = (self.t, self.c) {
+            return Ok(ColumnData::Dict { table, codes });
+        }
+        if let Some(mut d) = self.d {
+            let mut cur = 0i64;
+            for (i, slot) in d.iter_mut().enumerate() {
+                if i == 0 {
+                    cur = *slot;
+                } else {
+                    cur = cur
+                        .checked_add(*slot)
+                        .ok_or_else(|| Error::new("delta overflow"))?;
+                    *slot = cur;
+                }
+            }
+            return Ok(ColumnData::Delta(d));
+        }
+        Err(Error::new("unknown column encoding"))
+    }
+
+    fn into_u32_vec(self) -> Result<Vec<u32>, Error> {
+        match self.into_column_data()? {
+            ColumnData::Plain(vals) => vals
+                .into_iter()
+                .map(|v| {
+                    v.as_u64()
+                        .and_then(|n| u32::try_from(n).ok())
+                        .ok_or_else(|| Error::new("bad shape index"))
+                })
+                .collect(),
+            ColumnData::Dict { table, codes } => {
+                let mapped: Vec<u32> = table
+                    .into_iter()
+                    .map(|v| {
+                        v.as_u64()
+                            .and_then(|n| u32::try_from(n).ok())
+                            .ok_or_else(|| Error::new("bad shape index"))
+                    })
+                    .collect::<Result<_, _>>()?;
+                codes
+                    .into_iter()
+                    .map(|c| {
+                        mapped
+                            .get(c as usize)
+                            .copied()
+                            .ok_or_else(|| Error::new("shape dict code out of range"))
+                    })
+                    .collect()
+            }
+            ColumnData::Delta(vals) => vals
+                .into_iter()
+                .map(|n| u32::try_from(n).map_err(|_| Error::new("bad shape index")))
+                .collect(),
+        }
+    }
+}
+
+/// Decode a `.ctb` file into its typed columnar representation without
+/// reconstructing per-listing `serde_json::Map` objects.
+pub fn read_columnar(bytes: &[u8]) -> Result<ColumnarBook, Error> {
+    let header = read_header(bytes)?;
+    let total = HEADER_LEN as u64 + header.payload_len;
+    if bytes.len() as u64 != total {
+        return Err(Error::new(format!(
+            "ctb file is {} bytes, header says {total}",
+            bytes.len()
+        )));
+    }
+    let mut doc = Vec::with_capacity((header.payload_len as usize).saturating_mul(6));
+    brotli::BrotliDecompress(&mut &bytes[HEADER_LEN..], &mut doc)
+        .map_err(|error| Error::new(format!("brotli: {error}")))?;
+    decode_columnar(&doc, header)
+}
+
+pub fn decode_columnar(doc: &[u8], header: Header) -> Result<ColumnarBook, Error> {
+    let wire: WireDoc =
+        serde_json::from_slice(doc).map_err(|error| Error::new(format!("doc: {error}")))?;
+    if wire.ctb != 1 {
+        return Err(Error::new("unsupported ctb version"));
+    }
+    if wire.keys.len() != wire.runs.len() {
+        return Err(Error::new("keys and runs differ in length"));
+    }
+    let shape_indices = wire.shape.into_u32_vec()?;
+    let seller_columns: HashSet<usize> = wire.sellers.into_iter().collect();
+    let columns: Vec<ColumnData> = wire
+        .cols
+        .into_iter()
+        .map(WireCol::into_column_data)
+        .collect::<Result<_, _>>()?;
+    Ok(ColumnarBook {
+        header,
+        keys: wire.keys,
+        runs: wire.runs,
+        shapes: wire.shapes,
+        shape_indices,
+        seller_columns,
+        columns,
+    })
+}
+
 /// Read a `.json` or `.json.gz` book (CLI and tests).
 pub fn read_json_book(path: &Path) -> Result<Value, Error> {
-    let bytes = std::fs::read(path).map_err(|error| Error::new(format!("{}: {error}", path.display())))?;
+    let bytes =
+        std::fs::read(path).map_err(|error| Error::new(format!("{}: {error}", path.display())))?;
     let raw = if bytes.starts_with(&[0x1f, 0x8b]) {
         let mut out = Vec::with_capacity(bytes.len() * 8);
         flate2::read::GzDecoder::new(&bytes[..])
