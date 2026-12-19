@@ -1,7 +1,7 @@
 import { createEffect, createSignal, For, Show } from 'solid-js';
 import { useLocation } from '@solidjs/router';
 import { useGameNavigate } from '../lib/game-navigate.js';
-import { GAMES, game, gameIconSrc, gameSiteHref, gameSitePath, isMarketplaceHomePath, sellerDeskUsesGameOverride, setScanGameOverride } from '@market/game.js';
+import { GAMES, game, gameIconSrc, gameSiteHref, gameSitePath, isMarketplaceHomePath, sellerDeskUsesGameOverride, setPreferredGame } from '@market/game.js';
 import { gameThemeStyle } from '@market/game-themes.js';
 import {
   PRINT_LANGS,
@@ -248,10 +248,15 @@ export function GameSelect() {
     setOpen(false);
     setExpanded(false);
     setQuery('');
-    if (id === current().id) return;
     const pathname = location.pathname;
+    setPreferredGame(id);
+    if (id === current().id) {
+      if (id === 'pokemon' && pathname.replace(/\/+$/, '') === '/marketplace') {
+        afterPaint(() => navigate('/pokemon/marketplace', { gamePath: true }));
+      }
+      return;
+    }
     if (sellerDeskUsesGameOverride(window.location.hostname, pathname)) {
-      setScanGameOverride(id);
       window.location.reload();
       return;
     }

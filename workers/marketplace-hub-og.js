@@ -73,7 +73,7 @@ function marketplaceParts(pathname) {
   let path = String(pathname || '').split(/[?#]/)[0];
   if (path.length > 1 && path.endsWith('/')) path = path.slice(0, -1);
   const parts = path.split('/').filter(Boolean);
-  const prefix = parts[0] && SLUG_TO_GAME[parts[0]] ? `/${parts.shift()}` : '';
+  const prefix = parts[0] && (SLUG_TO_GAME[parts[0]] || (parts[0] === 'pokemon' && parts[1] === 'marketplace')) ? `/${parts.shift()}` : '';
   return { prefix, parts };
 }
 
@@ -275,6 +275,8 @@ export function parseCatalogPath(pathname) {
   let game = '';
   if (parts[0] && SLUG_TO_GAME[parts[0]]) {
     game = SLUG_TO_GAME[parts[0]];
+    parts.shift();
+  } else if (parts[0] === 'pokemon' && parts[1] === 'marketplace') {
     parts.shift();
   }
   if (parts[0] !== 'marketplace') return null;
