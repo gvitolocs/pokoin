@@ -73,6 +73,9 @@ export const scanApi = {
   session: (token, sessionId) => get(`/api/scan-session?sessionId=${encodeURIComponent(sessionId)}`, token),
   batch: (token, batchId) => get(`/api/scan-batch?batchId=${encodeURIComponent(batchId)}`, token),
   openBatches: (token) => get('/api/scan-batch?list=open', token),
+  createBatch: (token, { title = '', defaults = {} } = {}) => post('/api/scan-batch?action=create', { title, defaults }, token),
+  renameBatch: (token, batchId, title) => post('/api/scan-batch?action=rename', { batchId, title }, token),
+  switchSession: (token, sessionId, batchId) => post('/api/scan-session?action=switch', { sessionId, batchId }, token),
   defaults: (token, batchId, defaults) => post('/api/scan-batch?action=defaults', { batchId, defaults }, token),
   patch: (token, itemId, patch, batchId) => post('/api/scan-batch?action=item', withBatch({ itemId, patch }, batchId), token),
   bulkPatch: (token, batchId, edits) => post('/api/scan-batch?action=items', { batchId, edits }, token),
@@ -84,7 +87,7 @@ export const scanApi = {
   submit: (token, batchId, submitKey, intent = 'list', targets = null) => post('/api/scan-batch?action=submit', {
     batchId,
     submitKey,
-    intent: intent === 'collection' ? 'collection' : 'list',
+    intent: (intent === 'collection' || intent === 'safe') ? intent : 'list',
     ...(targets ? { targets } : {}),
   }, token),
   discard: (token, batchId) => post('/api/scan-batch?action=discard', { batchId }, token),

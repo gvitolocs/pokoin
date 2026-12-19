@@ -64,6 +64,7 @@ export default [
   { path: '/mypokoin/settings', component: Inventory },
   { path: '/mypokoin/pricer', component: Inventory },
   { path: '/mypokoin/collection', component: Inventory },
+  { path: '/mypokoin/safe', component: Inventory },
   { path: '/mypokoin/location/:location', component: Inventory },
   { path: '/mypokoin', component: Inventory },
   { path: '/associate', component: Associate },
@@ -72,6 +73,7 @@ export default [
   { path: '/dashboard', component: SellerHome },
   { path: '/inventory', component: RedirectTo, info: { to: '/mypokoin' } },
   { path: '/collection', component: RedirectTo, info: { to: '/mypokoin/collection' } },
+  { path: '/safe', component: RedirectTo, info: { to: '/mypokoin/safe' } },
   { path: '/ambassador', component: RedirectTo, info: { to: '/ambassadorprogram' } },
   // Dev-only fixture layout of the dashboard, as in React.
   ...(import.meta.env.DEV ? [{ path: '/dash-preview', component: SellerHome }] : []),

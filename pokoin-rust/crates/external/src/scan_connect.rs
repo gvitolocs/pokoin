@@ -23,8 +23,7 @@ pub const MAX_IMAGE_BYTES: usize = 45_000;
 
 pub const CONDITIONS: [&str; 5] = ["NM", "SP", "MP", "PL", "Poor"];
 pub const LANGUAGES: [&str; 16] = [
-    "EN", "IT", "FR", "DE", "ES", "JP", "PT", "NL", "PL", "RU", "KO", "ZH", "ZHT", "ID", "TH",
-    "VI",
+    "EN", "IT", "FR", "DE", "ES", "JP", "PT", "NL", "PL", "RU", "KO", "ZH", "ZHT", "ID", "TH", "VI",
 ];
 pub const FINISHES: [&str; 6] = ["standard", "holo", "reverse", "stamped", "promo", "other"];
 pub const GAMES: [&str; 3] = ["pokemon", "one_piece", "riftbound"];
@@ -36,12 +35,30 @@ pub struct Limit {
     pub window_ms: i64,
 }
 
-pub const LIMIT_PAIR_FAIL_PER_IP: Limit = Limit { max: 8, window_ms: 10 * 60_000 };
-pub const LIMIT_PAIR_TRY_PER_IP: Limit = Limit { max: 30, window_ms: 10 * 60_000 };
-pub const LIMIT_PAIR_FAIL_GLOBAL: Limit = Limit { max: 300, window_ms: 10 * 60_000 };
-pub const LIMIT_SESSION_START_PER_SELLER: Limit = Limit { max: 12, window_ms: 10 * 60_000 };
-pub const LIMIT_PAIRING_REGEN_PER_SESSION: Limit = Limit { max: 30, window_ms: 10 * 60_000 };
-pub const LIMIT_SCAN_PER_SESSION: Limit = Limit { max: 1200, window_ms: 10 * 60_000 };
+pub const LIMIT_PAIR_FAIL_PER_IP: Limit = Limit {
+    max: 8,
+    window_ms: 10 * 60_000,
+};
+pub const LIMIT_PAIR_TRY_PER_IP: Limit = Limit {
+    max: 30,
+    window_ms: 10 * 60_000,
+};
+pub const LIMIT_PAIR_FAIL_GLOBAL: Limit = Limit {
+    max: 300,
+    window_ms: 10 * 60_000,
+};
+pub const LIMIT_SESSION_START_PER_SELLER: Limit = Limit {
+    max: 12,
+    window_ms: 10 * 60_000,
+};
+pub const LIMIT_PAIRING_REGEN_PER_SESSION: Limit = Limit {
+    max: 30,
+    window_ms: 10 * 60_000,
+};
+pub const LIMIT_SCAN_PER_SESSION: Limit = Limit {
+    max: 1200,
+    window_ms: 10 * 60_000,
+};
 
 /// `DEFAULT_BATCH_DEFAULTS`.
 pub fn default_batch_defaults() -> Value {
@@ -68,7 +85,11 @@ pub fn default_batch_defaults() -> Value {
 /// most 40 chars of `[A-Za-z0-9_-]`; anything else is "".
 pub fn clean_pricing_id(value: Option<&Value>) -> String {
     let text = value.and_then(Value::as_str).unwrap_or("").trim();
-    if text.len() <= 40 && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
+    if text.len() <= 40
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
         text.to_string()
     } else {
         String::new()
@@ -121,7 +142,13 @@ pub fn batch_pricing(defaults: &Value) -> Value {
 pub fn clean_scan_text(value: &str, max: usize) -> String {
     let cleaned: String = value
         .chars()
-        .map(|ch| if (ch as u32) < 0x20 || ch as u32 == 0x7f { ' ' } else { ch })
+        .map(|ch| {
+            if (ch as u32) < 0x20 || ch as u32 == 0x7f {
+                ' '
+            } else {
+                ch
+            }
+        })
         .collect();
     clean_text(Some(&cleaned), max)
 }
@@ -234,7 +261,10 @@ pub fn normalize_defaults(input: &Value, base: &Value) -> Value {
         return Value::Object(base_obj);
     }
 
-    let base_stack_size = base_obj.get("stackSize").and_then(Value::as_i64).unwrap_or(1);
+    let base_stack_size = base_obj
+        .get("stackSize")
+        .and_then(Value::as_i64)
+        .unwrap_or(1);
     let stack_size = if has(&src, "stackSize") {
         clamp_int(src.get("stackSize"), 1, 9999, base_stack_size)
     } else {
@@ -247,9 +277,20 @@ pub fn normalize_defaults(input: &Value, base: &Value) -> Value {
         base_stack
     };
     let mut start_position = if has(&src, "startPosition") {
-        clamp_int(src.get("startPosition"), 1, 9999, base_obj.get("startPosition").and_then(Value::as_i64).unwrap_or(1))
+        clamp_int(
+            src.get("startPosition"),
+            1,
+            9999,
+            base_obj
+                .get("startPosition")
+                .and_then(Value::as_i64)
+                .unwrap_or(1),
+        )
     } else {
-        base_obj.get("startPosition").and_then(Value::as_i64).unwrap_or(1)
+        base_obj
+            .get("startPosition")
+            .and_then(Value::as_i64)
+            .unwrap_or(1)
     };
     if stack_size == 1 {
         if has(&src, "startPosition") && !has(&src, "stack") {
@@ -261,7 +302,11 @@ pub fn normalize_defaults(input: &Value, base: &Value) -> Value {
     }
 
     let str_of = |key: &str, fallback: &str| -> String {
-        base_obj.get(key).and_then(Value::as_str).unwrap_or(fallback).to_string()
+        base_obj
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or(fallback)
+            .to_string()
     };
     let boolean_of = |key: &str| -> bool {
         if has(&src, key) {
@@ -272,7 +317,11 @@ pub fn normalize_defaults(input: &Value, base: &Value) -> Value {
     };
 
     let pricing_of = |key: &str| -> String {
-        if has(&src, key) { clean_pricing_id(src.get(key)) } else { clean_pricing_id(base_obj.get(key)) }
+        if has(&src, key) {
+            clean_pricing_id(src.get(key))
+        } else {
+            clean_pricing_id(base_obj.get(key))
+        }
     };
     let mut pricing_group_id = pricing_of("pricingGroupId");
     let mut pricing_strategy_id = pricing_of("pricingStrategyId");
@@ -358,12 +407,24 @@ pub fn location_defaults_text(defaults: &Value) -> String {
     if location.is_empty() {
         return String::new();
     }
-    let size = defaults.get("stackSize").and_then(Value::as_i64).unwrap_or(1).max(1);
-    let stack = defaults.get("stack").and_then(Value::as_i64).unwrap_or(1).max(1);
+    let size = defaults
+        .get("stackSize")
+        .and_then(Value::as_i64)
+        .unwrap_or(1)
+        .max(1);
+    let stack = defaults
+        .get("stack")
+        .and_then(Value::as_i64)
+        .unwrap_or(1)
+        .max(1);
     if size == 1 {
         return format!("{location}·{stack}");
     }
-    let pos = defaults.get("startPosition").and_then(Value::as_i64).unwrap_or(1).max(1);
+    let pos = defaults
+        .get("startPosition")
+        .and_then(Value::as_i64)
+        .unwrap_or(1)
+        .max(1);
     format!("{location}·{stack}·{pos}")
 }
 
@@ -374,15 +435,21 @@ pub fn slot_text(slot: &Value, stack_size: i64) -> String {
     if size == 1 {
         let a = number(slot.get("stack").or_else(|| slot.get("start")));
         let b = number(
-            slot
-                .get("endStack")
+            slot.get("endStack")
                 .or_else(|| slot.get("stack"))
                 .or_else(|| slot.get("end")),
         );
-        return if b > a { format!("·{a}-{b}") } else { format!("·{a}") };
+        return if b > a {
+            format!("·{a}-{b}")
+        } else {
+            format!("·{a}")
+        };
     }
     let stack = slot.get("stack").and_then(Value::as_i64).unwrap_or(1);
-    let end_stack = slot.get("endStack").and_then(Value::as_i64).unwrap_or(stack);
+    let end_stack = slot
+        .get("endStack")
+        .and_then(Value::as_i64)
+        .unwrap_or(stack);
     let start = slot.get("start").and_then(Value::as_i64).unwrap_or(1);
     let end = slot.get("end").and_then(Value::as_i64).unwrap_or(start);
     if end_stack != stack {
@@ -398,7 +465,10 @@ pub fn slot_text(slot: &Value, stack_size: i64) -> String {
 /// `defaultsLabel`.
 pub fn defaults_label(defaults: &Value) -> String {
     let d = normalize_defaults(defaults, &default_batch_defaults());
-    let foil = d.get("foilState").and_then(Value::as_str).unwrap_or("standard");
+    let foil = d
+        .get("foilState")
+        .and_then(Value::as_str)
+        .unwrap_or("standard");
     let finish = if foil == "standard" {
         String::new()
     } else {
@@ -416,11 +486,31 @@ pub fn defaults_label(defaults: &Value) -> String {
         language.to_string(),
         condition.to_string(),
         finish,
-        if d.get("firstEdition") == Some(&Value::Bool(true)) { "1st".into() } else { String::new() },
-        if d.get("signed") == Some(&Value::Bool(true)) { "Signed".into() } else { String::new() },
-        if d.get("altered") == Some(&Value::Bool(true)) { "Altered".into() } else { String::new() },
-        if location.is_empty() { String::new() } else { location_defaults_text(&d) },
-        if quantity > 1 { format!("Qty {quantity}") } else { String::new() },
+        if d.get("firstEdition") == Some(&Value::Bool(true)) {
+            "1st".into()
+        } else {
+            String::new()
+        },
+        if d.get("signed") == Some(&Value::Bool(true)) {
+            "Signed".into()
+        } else {
+            String::new()
+        },
+        if d.get("altered") == Some(&Value::Bool(true)) {
+            "Altered".into()
+        } else {
+            String::new()
+        },
+        if location.is_empty() {
+            String::new()
+        } else {
+            location_defaults_text(&d)
+        },
+        if quantity > 1 {
+            format!("Qty {quantity}")
+        } else {
+            String::new()
+        },
     ]
     .into_iter()
     .filter(|part| !part.is_empty())
@@ -431,14 +521,24 @@ pub fn defaults_label(defaults: &Value) -> String {
 /// `scanPhoneCatalog`.
 pub fn scan_phone_catalog(game: &str) -> Value {
     match game {
-        "one_piece" => json!({ "family": "one_piece", "variant": "singles", "catalogId": "one_piece_singles" }),
-        "riftbound" => json!({ "family": "riftbound", "variant": "western", "catalogId": "riftbound_western" }),
+        "one_piece" => {
+            json!({ "family": "one_piece", "variant": "singles", "catalogId": "one_piece_singles" })
+        }
+        "riftbound" => {
+            json!({ "family": "riftbound", "variant": "western", "catalogId": "riftbound_western" })
+        }
         _ => json!({ "family": "pokemon", "variant": "generic", "catalogId": "pokemon_generic" }),
     }
 }
 
 /// `appendDefaults`.
-pub fn append_defaults(history: &Value, defaults: &Value, version: i64, now_ms: i64, keep: usize) -> Value {
+pub fn append_defaults(
+    history: &Value,
+    defaults: &Value,
+    version: i64,
+    now_ms: i64,
+    keep: usize,
+) -> Value {
     let mut list = history.as_array().cloned().unwrap_or_default();
     list.push(json!({ "version": version, "changedAt": now_ms, "defaults": normalize_defaults(defaults, &default_batch_defaults()) }));
     if list.len() > keep {
@@ -470,7 +570,12 @@ pub fn pick_defaults(history: &Value, captured_at_ms: i64) -> Value {
 }
 
 /// `capturedAtServer` — clamp phone clock into `[floor, receivedAt]`.
-pub fn captured_at_server(captured_at: f64, clock_offset_ms: f64, received_at_ms: i64, floor_ms: i64) -> i64 {
+pub fn captured_at_server(
+    captured_at: f64,
+    clock_offset_ms: f64,
+    received_at_ms: i64,
+    floor_ms: i64,
+) -> i64 {
     if !captured_at.is_finite()
         || captured_at <= 0.0
         || !clock_offset_ms.is_finite()
@@ -494,7 +599,11 @@ pub fn candidates_from_hits(hits: &[Value], limit: usize) -> Vec<Value> {
                 .and_then(Value::as_str)
                 .unwrap_or_default(),
         );
-        let Some(score) = hit.get("score").and_then(Value::as_f64).filter(|s| s.is_finite()) else {
+        let Some(score) = hit
+            .get("score")
+            .and_then(Value::as_f64)
+            .filter(|s| s.is_finite())
+        else {
             continue;
         };
         if card_id.is_empty() || seen.contains(&card_id) {
@@ -508,7 +617,10 @@ pub fn candidates_from_hits(hits: &[Value], limit: usize) -> Vec<Value> {
         }));
     }
     out.sort_by(|a, b| {
-        pokoin_sort::cmp_f64_desc(a.get("score").and_then(Value::as_f64).unwrap_or(0.0), b.get("score").and_then(Value::as_f64).unwrap_or(0.0))
+        pokoin_sort::cmp_f64_desc(
+            a.get("score").and_then(Value::as_f64).unwrap_or(0.0),
+            b.get("score").and_then(Value::as_f64).unwrap_or(0.0),
+        )
     });
     out.truncate(limit);
     out
@@ -519,7 +631,11 @@ pub fn classify_recognition(hits: &[Value]) -> Value {
     let candidates = candidates_from_hits(hits, MAX_CANDIDATES);
     let top = candidates.first().cloned();
     let second = candidates.get(1).cloned();
-    let top_score = top.as_ref().and_then(|c| c.get("score")).and_then(Value::as_f64).unwrap_or(0.0);
+    let top_score = top
+        .as_ref()
+        .and_then(|c| c.get("score"))
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
     if top.is_none() || top_score < CANDIDATE_FLOOR {
         let filtered: Vec<Value> = candidates
             .iter()
@@ -560,7 +676,11 @@ pub fn device_label(user_agent: &str, provided: &str) -> String {
         return "iPad".into();
     }
     if user_agent.contains("Android") {
-        return if user_agent.contains("Mobile") { "Android phone".into() } else { "Android tablet".into() };
+        return if user_agent.contains("Mobile") {
+            "Android phone".into()
+        } else {
+            "Android tablet".into()
+        };
     }
     "Phone".into()
 }
@@ -591,8 +711,13 @@ pub fn decode_image(value: Option<&Value>) -> ApiResult<Option<Vec<u8>>> {
     if text.is_empty() {
         return Ok(None);
     }
-    let text = text.strip_prefix("data:image/jpeg;base64,").unwrap_or(&text);
-    if !text.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=' | '_' | '-')) {
+    let text = text
+        .strip_prefix("data:image/jpeg;base64,")
+        .unwrap_or(&text);
+    if !text
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=' | '_' | '-'))
+    {
         return Err(ApiError::bad_request("Image must be base64 JPEG."));
     }
     let bytes = base64::engine::general_purpose::STANDARD
@@ -618,14 +743,24 @@ pub fn parse_scan_event(body: &Value) -> ApiResult<ScanEvent> {
         return Err(ApiError::bad_request("scanEventId must be a UUID."));
     }
     let client_sequence = match body.get("clientSequence") {
-        Some(Value::Number(number)) => number.as_f64().map(|n| (n.trunc() as i64).clamp(0, 2_000_000_000)),
-        Some(Value::String(text)) => text.trim().parse::<f64>().ok().map(|n| (n.trunc() as i64).clamp(0, 2_000_000_000)),
+        Some(Value::Number(number)) => number
+            .as_f64()
+            .map(|n| (n.trunc() as i64).clamp(0, 2_000_000_000)),
+        Some(Value::String(text)) => text
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .map(|n| (n.trunc() as i64).clamp(0, 2_000_000_000)),
         _ => None,
     };
     let Some(client_sequence) = client_sequence else {
         return Err(ApiError::bad_request("clientSequence is required."));
     };
-    let recognition = body.get("recognition").filter(|value| value.is_object()).cloned().unwrap_or(json!({}));
+    let recognition = body
+        .get("recognition")
+        .filter(|value| value.is_object())
+        .cloned()
+        .unwrap_or(json!({}));
     let hits: Vec<Value> = recognition
         .get("hits")
         .and_then(Value::as_array)
@@ -633,7 +768,12 @@ pub fn parse_scan_event(body: &Value) -> ApiResult<ScanEvent> {
         .unwrap_or_default();
     let mut timings = Map::new();
     if let Some(source) = body.get("timings").and_then(Value::as_object) {
-        for key in ["captureToRequestMs", "identifyMs", "uploadQueuedMs", "attempt"] {
+        for key in [
+            "captureToRequestMs",
+            "identifyMs",
+            "uploadQueuedMs",
+            "attempt",
+        ] {
             if let Some(number) = source.get(key).and_then(Value::as_f64) {
                 if number.is_finite() && number >= 0.0 && number < 3_600_000.0 {
                     timings.insert(key.to_string(), json!(number.round() as i64));
@@ -644,17 +784,28 @@ pub fn parse_scan_event(body: &Value) -> ApiResult<ScanEvent> {
     Ok(ScanEvent {
         scan_event_id,
         client_sequence,
-        captured_at: body.get("capturedAt").and_then(Value::as_f64).unwrap_or(0.0),
-        clock_offset_ms: body.get("clockOffsetMs").and_then(Value::as_f64).unwrap_or(0.0),
+        captured_at: body
+            .get("capturedAt")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0),
+        clock_offset_ms: body
+            .get("clockOffsetMs")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0),
         catalog: clean_scan_text(
-            recognition.get("catalog").and_then(Value::as_str).unwrap_or_default(),
+            recognition
+                .get("catalog")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
             64,
         ),
         hits,
         image: decode_image(body.get("image"))?,
         timings: Value::Object(timings),
         printing_choice: clean_card_id(
-            body.pointer("/printing/cardId").and_then(Value::as_str).unwrap_or_default(),
+            body.pointer("/printing/cardId")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
         ),
     })
 }
@@ -673,7 +824,9 @@ pub fn print_bucket(nationality: &str) -> &'static str {
         "indonesian" | "id" => "indonesian",
         "thai" | "th" => "thai",
         "idth" => "idth",
-        "western" | "european" | "eu" | "american" | "us" | "french" | "fr" | "german" | "de" => "western",
+        "western" | "european" | "eu" | "american" | "us" | "french" | "fr" | "german" | "de" => {
+            "western"
+        }
         _ => "unknown",
     }
 }
@@ -702,7 +855,12 @@ pub fn scope_candidates_to_print_family(candidates: &[Value], language: &str) ->
                 .iter()
                 .map(|tier| {
                     tier.as_array()
-                        .map(|items| items.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+                        .map(|items| {
+                            items
+                                .iter()
+                                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                                .collect()
+                        })
                         .unwrap_or_default()
                 })
                 .collect()
@@ -711,8 +869,15 @@ pub fn scope_candidates_to_print_family(candidates: &[Value], language: &str) ->
     let in_family: Vec<Value> = candidates
         .iter()
         .filter(|candidate| {
-            let bucket = print_bucket(candidate.get("nationality").and_then(Value::as_str).unwrap_or_default());
-            tiers.iter().any(|tier| tier.iter().any(|entry| entry == bucket))
+            let bucket = print_bucket(
+                candidate
+                    .get("nationality")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+            );
+            tiers
+                .iter()
+                .any(|tier| tier.iter().any(|entry| entry == bucket))
         })
         .cloned()
         .collect();
@@ -728,9 +893,16 @@ pub fn provisional_candidate(candidates: &[Value], language: &str) -> Option<Val
     let family = print_family(language);
     if let Some(tiers) = family.get("tiers").and_then(Value::as_array) {
         for tier in tiers {
-            let Some(tier) = tier.as_array() else { continue };
+            let Some(tier) = tier.as_array() else {
+                continue;
+            };
             for candidate in candidates {
-                let bucket = print_bucket(candidate.get("nationality").and_then(Value::as_str).unwrap_or_default());
+                let bucket = print_bucket(
+                    candidate
+                        .get("nationality")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
+                );
                 if tier.iter().any(|entry| entry.as_str() == Some(bucket)) {
                     return Some(candidate.clone());
                 }
@@ -744,14 +916,30 @@ pub fn provisional_candidate(candidates: &[Value], language: &str) -> Option<Val
 pub fn listing_language_for_print(nationality: &str, preferred: &str) -> String {
     let bucket = print_bucket(nationality);
     let want = clean_text(Some(preferred), 8).to_uppercase();
-    let want = if want.is_empty() { "EN".to_string() } else { want };
+    let want = if want.is_empty() {
+        "EN".to_string()
+    } else {
+        want
+    };
     match bucket {
         "japanese" => "JP".into(),
         "korean" => "KO".into(),
-        "chinese" => if want == "ZHT" { "ZHT".into() } else { "ZH".into() },
+        "chinese" => {
+            if want == "ZHT" {
+                "ZHT".into()
+            } else {
+                "ZH".into()
+            }
+        }
         "indonesian" => "ID".into(),
         "thai" => "TH".into(),
-        "idth" => if want == "TH" { "TH".into() } else { "ID".into() },
+        "idth" => {
+            if want == "TH" {
+                "TH".into()
+            } else {
+                "ID".into()
+            }
+        }
         "unknown" => want,
         "western" => {
             if ["JP", "KO", "ZH", "ZHT", "ID", "TH", "VI"].contains(&want.as_str()) {
@@ -790,7 +978,10 @@ pub fn listing_slot_end(raw: &str) -> Value {
         return json!({"box": text, "stack": Value::Null, "position": Value::Null});
     };
     let box_name = text[..sep].trim().to_string();
-    let tail: String = text[sep + 1..].split_whitespace().collect::<Vec<_>>().join("");
+    let tail: String = text[sep + 1..]
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join("");
     let numbers: Vec<i64> = tail
         .split(|ch| ch == '·' || ch == '•' || ch == '-' || ch == '–' || ch == '—')
         .filter_map(|part| part.trim().parse::<i64>().ok())
@@ -808,11 +999,17 @@ pub fn last_occupied_index(stock_rows: &[Value], box_name: &str, stack_size: i64
     let size = stack_size.max(1);
     let mut max = 0;
     for row in stock_rows {
-        let end = listing_slot_end(row.get("location").and_then(Value::as_str).unwrap_or_default());
+        let end = listing_slot_end(
+            row.get("location")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+        );
         if end.get("box").and_then(Value::as_str).unwrap_or_default() != box_name {
             continue;
         }
-        let Some(stack) = end.get("stack").and_then(Value::as_i64) else { continue };
+        let Some(stack) = end.get("stack").and_then(Value::as_i64) else {
+            continue;
+        };
         let abs = if size == 1 {
             stack
         } else {
@@ -843,9 +1040,21 @@ pub fn box_slots(rows: &[Value]) -> Map<String, Value> {
             .or_else(|| row.get("defaultsSnapshot"))
             .cloned()
             .unwrap_or(json!({}));
-        let size = snap.get("stackSize").and_then(Value::as_i64).unwrap_or(1).max(1);
-        let stack = snap.get("stack").and_then(Value::as_i64).unwrap_or(1).max(1);
-        let pos_raw = snap.get("startPosition").and_then(Value::as_i64).unwrap_or(1).max(1);
+        let size = snap
+            .get("stackSize")
+            .and_then(Value::as_i64)
+            .unwrap_or(1)
+            .max(1);
+        let stack = snap
+            .get("stack")
+            .and_then(Value::as_i64)
+            .unwrap_or(1)
+            .max(1);
+        let pos_raw = snap
+            .get("startPosition")
+            .and_then(Value::as_i64)
+            .unwrap_or(1)
+            .max(1);
         let anchor = if snap.get("stack").is_some() || snap.get("stackSize").is_some() {
             stack_pos_to_index(stack, if size == 1 { 1 } else { pos_raw }, size)
         } else {
@@ -857,7 +1066,11 @@ pub fn box_slots(rows: &[Value]) -> Map<String, Value> {
         let start = index_to_stack_pos(start_abs, size);
         let end = index_to_stack_pos(end_abs, size);
         let filled = size > 1 && (end.0 > start.0 || end.1 == size);
-        let id = row.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
+        let id = row
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
         slots.insert(
             id,
             json!({
@@ -882,7 +1095,11 @@ pub fn parse_item_patch(patch: &Value) -> ApiResult<Vec<(String, Value)>> {
     let has = |key: &str| src.contains_key(key);
     let mut out: Vec<(String, Value)> = Vec::new();
     if has("cardId") {
-        let card_id = clean_card_id(src.get("cardId").and_then(Value::as_str).unwrap_or_default());
+        let card_id = clean_card_id(
+            src.get("cardId")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+        );
         if card_id.is_empty() {
             return Err(ApiError::bad_request("cardId must be a public card id."));
         }
@@ -917,21 +1134,60 @@ pub fn parse_item_patch(patch: &Value) -> ApiResult<Vec<(String, Value)>> {
         }
     }
     if has("gradingCompany") {
-        let value = clean_scan_text(src.get("gradingCompany").and_then(Value::as_str).unwrap_or_default(), 80);
-        out.push(("grading_company".into(), if value.is_empty() { Value::Null } else { json!(value) }));
+        let value = clean_scan_text(
+            src.get("gradingCompany")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            80,
+        );
+        out.push((
+            "grading_company".into(),
+            if value.is_empty() {
+                Value::Null
+            } else {
+                json!(value)
+            },
+        ));
     }
     if has("grade") {
-        let value = clean_scan_text(src.get("grade").and_then(Value::as_str).unwrap_or_default(), 40);
-        out.push(("grade".into(), if value.is_empty() { Value::Null } else { json!(value) }));
+        let value = clean_scan_text(
+            src.get("grade").and_then(Value::as_str).unwrap_or_default(),
+            40,
+        );
+        out.push((
+            "grade".into(),
+            if value.is_empty() {
+                Value::Null
+            } else {
+                json!(value)
+            },
+        ));
     }
     if has("certificationId") {
-        let value = clean_scan_text(src.get("certificationId").and_then(Value::as_str).unwrap_or_default(), 120);
-        out.push(("certification_id".into(), if value.is_empty() { Value::Null } else { json!(value) }));
+        let value = clean_scan_text(
+            src.get("certificationId")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            120,
+        );
+        out.push((
+            "certification_id".into(),
+            if value.is_empty() {
+                Value::Null
+            } else {
+                json!(value)
+            },
+        ));
     }
     if has("location") {
         out.push((
             "location".into(),
-            json!(clean_scan_text(src.get("location").and_then(Value::as_str).unwrap_or_default(), 64)),
+            json!(clean_scan_text(
+                src.get("location")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+                64
+            )),
         ));
     }
     if has("stackSize") || has("stack") || has("startPosition") || has("game") {
@@ -997,7 +1253,9 @@ pub fn parse_item_patch(patch: &Value) -> ApiResult<Vec<(String, Value)>> {
     if has("pricePkn") {
         match src.get("pricePkn") {
             Some(Value::Null) => out.push(("price_pkn".into(), Value::Null)),
-            Some(Value::String(text)) if text.is_empty() => out.push(("price_pkn".into(), Value::Null)),
+            Some(Value::String(text)) if text.is_empty() => {
+                out.push(("price_pkn".into(), Value::Null))
+            }
             Some(value) => {
                 let price = value.as_f64().unwrap_or(f64::NAN);
                 if !price.is_finite() || price <= 0.0 || price > 1e9 {
@@ -1007,19 +1265,29 @@ pub fn parse_item_patch(patch: &Value) -> ApiResult<Vec<(String, Value)>> {
             }
             None => {}
         }
-        out.push(("price_suggested".into(), json!(src.get("priceSuggested") == Some(&Value::Bool(true)))));
+        out.push((
+            "price_suggested".into(),
+            json!(src.get("priceSuggested") == Some(&Value::Bool(true))),
+        ));
     }
     if has("sellerComment") {
         out.push((
             "seller_comment".into(),
-            json!(clean_scan_text(src.get("sellerComment").and_then(Value::as_str).unwrap_or_default(), 500)),
+            json!(clean_scan_text(
+                src.get("sellerComment")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+                500
+            )),
         ));
     }
     if has("pricing") {
         let raw = src.get("pricing").unwrap_or(&Value::Null);
         let clean = clean_row_pricing(raw);
         if clean.is_null() && !raw.is_null() {
-            return Err(ApiError::bad_request("pricing must be a group, a strategy, none or null."));
+            return Err(ApiError::bad_request(
+                "pricing must be a group, a strategy, none or null.",
+            ));
         }
         out.push(("pricing".into(), clean));
     }
@@ -1037,17 +1305,34 @@ pub fn submit_problem(row: &Value, intent: &str, batch_priced: bool) -> &'static
     if row.get("status").and_then(Value::as_str) != Some("active") {
         return "";
     }
-    let card_id = clean_card_id(row.get("card_id").and_then(Value::as_str).unwrap_or_default());
+    let card_id = clean_card_id(
+        row.get("card_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+    );
     if card_id.is_empty() {
         return "no_printing";
     }
-    let state = row.get("recognition_state").and_then(Value::as_str).unwrap_or("");
-    if (state == "ambiguous" || state == "unmatched") && row.get("reviewed") != Some(&Value::Bool(true)) {
+    let state = row
+        .get("recognition_state")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if (state == "ambiguous" || state == "unmatched")
+        && row.get("reviewed") != Some(&Value::Bool(true))
+    {
         return "needs_review";
     }
     if row.get("graded") == Some(&Value::Bool(true))
-        && (row.get("grading_company").and_then(Value::as_str).unwrap_or("").is_empty()
-            || row.get("grade").and_then(Value::as_str).unwrap_or("").is_empty())
+        && (row
+            .get("grading_company")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .is_empty()
+            || row
+                .get("grade")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .is_empty())
     {
         return "grading_incomplete";
     }
@@ -1055,7 +1340,7 @@ pub fn submit_problem(row: &Value, intent: &str, batch_priced: bool) -> &'static
     if !(1..=99).contains(&quantity) {
         return "bad_quantity";
     }
-    if intent != "collection" && !batch_priced {
+    if intent != "collection" && intent != "safe" && !batch_priced {
         let price = row_f64(row, "price_pkn").unwrap_or(0.0);
         if !price.is_finite() || price <= 0.0 {
             return "no_price";
@@ -1234,10 +1519,9 @@ pub fn item_view(row: &Value) -> Value {
 // Views
 // ---------------------------------------------------------------------------
 
-
 /// `batchView`.
 pub fn batch_view(row: &Value) -> Value {
-    json!({
+    let mut out = json!({
         "id": row.get("id"),
         "status": row.get("status"),
         "title": row.get("title").cloned().unwrap_or(json!("")),
@@ -1248,12 +1532,24 @@ pub fn batch_view(row: &Value) -> Value {
         "createdAt": row.get("created_at").cloned().unwrap_or(Value::Null),
         "updatedAt": row.get("updated_at").cloned().unwrap_or(Value::Null),
         "submittedAt": row.get("submitted_at").cloned().unwrap_or(Value::Null),
-    })
+    });
+    if let Some(obj) = out.as_object_mut() {
+        if let Some(active) = row_i64(row, "active_count") {
+            obj.insert("activeCount".into(), json!(active));
+        }
+        if let Some(cards) = row_i64(row, "card_count") {
+            obj.insert("cardCount".into(), json!(cards));
+        }
+    }
+    out
 }
 
 /// `sessionView` — phase from phone presence + recent scan.
 pub fn session_view(row: &Value, now_ms: i64) -> Value {
-    let status = row.get("status").and_then(Value::as_str).unwrap_or("waiting");
+    let status = row
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("waiting");
     let last_seen = ms_of(row.get("phone_last_seen_at"));
     let last_scan = ms_of(row.get("last_scan_at"));
     let mut phase = status.to_string();

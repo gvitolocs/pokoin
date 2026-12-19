@@ -67,6 +67,19 @@ const WORKSPACE_ITEMS = [
     ),
   },
   {
+    to: '/mypokoin/safe',
+    label: 'Trade Safe',
+    end: true,
+    accent: 'gold',
+    svg: () => (
+      <>
+        <rect x="4" y="4.5" width="16" height="15" rx="2.5" class="rail-icon-fill" />
+        <circle cx="12" cy="12" r="3.2" />
+        <path d="M12 8.8v1.2M12 14v1.2M8.8 12h1.2M14 12h1.2" />
+      </>
+    ),
+  },
+  {
     to: '/mypokoin/pricer',
     label: 'Pricer & Bot',
     end: true,

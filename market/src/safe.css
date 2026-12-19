@@ -1,0 +1,252 @@
+/* Trade Safe binder & Live Trade Valuator */
+.safe-desk {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+.safe-mode-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.safe-search-add {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.safe-search-add input {
+  min-width: 15rem;
+  flex: 1 1 15rem;
+}
+.safe-search-results {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 40;
+  max-height: 22rem;
+  overflow-y: auto;
+  background: var(--g1, #0f0d17);
+  border: 1px solid var(--g4, #282433);
+  border-radius: 12px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+  padding: 0.35rem;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.safe-search-hit {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  padding: 0.4rem 0.5rem;
+  color: var(--text, #fff);
+  cursor: pointer;
+}
+.safe-search-hit:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+.safe-search-hit img {
+  width: 32px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+.safe-search-hit-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.safe-search-hit-meta strong {
+  font-size: 0.86rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.safe-search-hit-meta span {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.safe-trade-banner {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.75rem;
+  padding: 0.9rem 1rem;
+  border-radius: 14px;
+  border: 1px solid var(--g4, #282433);
+  background: linear-gradient(135deg, rgba(247, 211, 84, 0.06), rgba(34, 197, 94, 0.05));
+  align-items: center;
+}
+.safe-trade-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.safe-trade-stat span {
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.safe-trade-stat strong {
+  font-size: 1.18rem;
+  font-weight: 800;
+}
+.safe-trade-stat.is-even strong { color: #4ade80; }
+.safe-trade-stat.is-they strong { color: var(--yellow, #ffd33d); }
+.safe-trade-stat.is-you strong { color: #f87171; }
+
+.safe-pct-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.safe-pct-pill {
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--g4, #282433);
+  background: var(--g2, #14121c);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.safe-pct-pill.on {
+  border-color: rgba(247, 211, 84, 0.6);
+  background: rgba(247, 211, 84, 0.14);
+  color: var(--yellow, #ffd33d);
+}
+
+.safe-trade-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+@media (max-width: 900px) {
+  .safe-trade-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.safe-trade-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+.safe-trade-row {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.55rem 0.65rem;
+  border-radius: 10px;
+  border: 1px solid var(--g4, #282433);
+  background: var(--g2, #14121c);
+}
+.safe-trade-row img,
+.safe-trade-row .safe-trade-art {
+  width: 42px;
+  height: 58px;
+  border-radius: 5px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+.safe-trade-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.safe-trade-row-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.safe-trade-row-head strong {
+  font-size: 0.88rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.safe-trade-row-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+.safe-trade-row-controls select,
+.safe-trade-row-controls input {
+  padding: 3px 6px;
+  font-size: 0.78rem;
+  border-radius: 6px;
+  border: 1px solid var(--g4, #282433);
+  background: var(--g1, #0d0b14);
+  color: var(--text, #fff);
+}
+.safe-trade-val-input {
+  width: 5.5rem;
+}
+.safe-qty-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid var(--g4, #282433);
+  border-radius: 6px;
+  background: var(--g1, #0d0b14);
+}
+.safe-qty-stepper button {
+  background: none;
+  border: 0;
+  color: var(--text, #fff);
+  width: 22px;
+  height: 22px;
+  cursor: pointer;
+  font-weight: 700;
+}
+.safe-qty-stepper span {
+  min-width: 18px;
+  text-align: center;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+.safe-trade-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+.safe-share-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.85rem;
+  border-radius: 12px;
+  border: 1px solid rgba(247, 211, 84, 0.35);
+  background: rgba(247, 211, 84, 0.05);
+}
+.safe-share-url {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.safe-share-url input {
+  flex: 1;
+  font-size: 0.8rem;
+}

@@ -1,5 +1,6 @@
 //! `/api/scan/*` recognition proxies and the Scan Connect gap markers.
 
+#![allow(clippy::result_large_err)]
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::Uri;
@@ -7,7 +8,9 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde_json::{json, Value};
 
-use crate::error::{no_store, header_value, json_response, scan_client_ip, set_cors_open, ApiError, ApiResult};
+use crate::error::{
+    header_value, json_response, no_store, scan_client_ip, set_cors_open, ApiError, ApiResult,
+};
 use crate::routes::util::{body_json, query_first, query_pairs, require_token};
 use crate::scan::WorkerReply;
 use crate::state::DomainState;
@@ -24,9 +27,19 @@ fn scan_error(mut error: ApiError) -> ApiError {
     error
 }
 
-async fn require_desktop(state: &DomainState, headers: &HeaderMap) -> ApiResult<crate::firebase::DecodedToken> {
-    require_token(state, headers).await
-        .and_then(|identity| if identity.uid.is_empty() { Err(ApiError::new(401, "Sign in again to use Scan.").with_code("auth")) } else { Ok(identity) })
+async fn require_desktop(
+    state: &DomainState,
+    headers: &HeaderMap,
+) -> ApiResult<crate::firebase::DecodedToken> {
+    require_token(state, headers)
+        .await
+        .and_then(|identity| {
+            if identity.uid.is_empty() {
+                Err(ApiError::new(401, "Sign in again to use Scan.").with_code("auth"))
+            } else {
+                Ok(identity)
+            }
+        })
         .map_err(|_| ApiError::new(401, "Sign in again to use Scan.").with_code("auth"))
 }
 
@@ -46,7 +59,9 @@ fn worker_response(reply: WorkerReply) -> Response {
         .header("Content-Type", reply.content_type)
         .header("X-Scan-Worker", reply.worker.as_str())
         .body(axum::body::Body::from(reply.body))
-        .unwrap_or_else(|_| json_response(502, json!({ "error": "Recognition worker reply failed." })));
+        .unwrap_or_else(|_| {
+            json_response(502, json!({ "error": "Recognition worker reply failed." }))
+        });
     set_cors_open(&mut response);
     no_store(response)
 }
@@ -79,7 +94,9 @@ async fn forward_upload(
     body: Bytes,
 ) -> ApiResult<Response> {
     if body.is_empty() {
-        return Err(ApiError::bad_request("Send the photo as multipart field \"file\"."));
+        return Err(ApiError::bad_request(
+            "Send the photo as multipart field \"file\".",
+        ));
     }
     if body.len() > MAX_UPLOAD_BYTES {
         return Err(ApiError::new(413, "Photo too large."));
@@ -94,7 +111,12 @@ async fn forward_upload(
             content_type(headers).as_deref(),
             &scan_client_ip(headers),
         )
-        .await.map_err(|_| ApiError::unavailable("Card recognition is unavailable right now. Try again in a moment."))?;
+        .await
+        .map_err(|_| {
+            ApiError::unavailable(
+                "Card recognition is unavailable right now. Try again in a moment.",
+            )
+        })?;
     Ok(worker_response(reply))
 }
 
@@ -124,8 +146,20 @@ async fn forward_get(
 ) -> ApiResult<Response> {
     let reply = state
         .recognition
-        .forward(route, "GET", &query_pairs(uri), None, None, &scan_client_ip(headers))
-        .await.map_err(|_| ApiError::unavailable("Card recognition is unavailable right now. Try again in a moment."))?;
+        .forward(
+            route,
+            "GET",
+            &query_pairs(uri),
+            None,
+            None,
+            &scan_client_ip(headers),
+        )
+        .await
+        .map_err(|_| {
+            ApiError::unavailable(
+                "Card recognition is unavailable right now. Try again in a moment.",
+            )
+        })?;
     Ok(worker_response(reply))
 }
 
@@ -147,12 +181,22 @@ pub async fn preflight() -> Response {
 /// Row actions find their batch through the seller-owned row (`lock_item`),
 /// so the desk sends only `itemId` for them.
 fn is_row_action(action: &str) -> bool {
-    matches!(action, "item" | "remove" | "restore" | "duplicate" | "unmerge")
+    matches!(
+        action,
+        "item" | "remove" | "restore" | "duplicate" | "unmerge"
+    )
 }
 
 /// `GET|POST /api/scan-batch` — staged batch snapshot, image and row actions.
-pub async fn batch(state: State<DomainState>, headers: HeaderMap, uri: Uri, body: Bytes) -> ApiResult<Response> {
-    batch_inner(state, headers, uri, body).await.map_err(scan_error)
+pub async fn batch(
+    state: State<DomainState>,
+    headers: HeaderMap,
+    uri: Uri,
+    body: Bytes,
+) -> ApiResult<Response> {
+    batch_inner(state, headers, uri, body)
+        .await
+        .map_err(scan_error)
 }
 
 async fn batch_inner(
@@ -162,19 +206,35 @@ async fn batch_inner(
     body: Bytes,
 ) -> ApiResult<Response> {
     let identity = require_desktop(&state, &headers).await?;
-    let method_post = !body.is_empty() || query_first(&uri, "action").is_some() && query_first(&uri, "batchId").is_none();
-    let payload = if body.is_empty() { json!({}) } else { body_json(&body).await? };
+    let method_post = !body.is_empty()
+        || query_first(&uri, "action").is_some() && query_first(&uri, "batchId").is_none();
+    let payload = if body.is_empty() {
+        json!({})
+    } else {
+        body_json(&body).await?
+    };
     let batch_id = query_first(&uri, "batchId")
-        .or_else(|| payload.get("batchId").and_then(Value::as_str).map(|s| s.to_string()))
+        .or_else(|| {
+            payload
+                .get("batchId")
+                .and_then(Value::as_str)
+                .map(|s| s.to_string())
+        })
         .unwrap_or_default();
     let action = query_first(&uri, "action")
-        .or_else(|| payload.get("action").and_then(Value::as_str).map(|s| s.to_string()))
+        .or_else(|| {
+            payload
+                .get("action")
+                .and_then(Value::as_str)
+                .map(|s| s.to_string())
+        })
         .unwrap_or_default();
     let _ = method_post;
 
     if action == "image" {
         let item_id = query_first(&uri, "itemId").unwrap_or_default();
-        let Some(bytes) = crate::scan_store::read_image(&state.db, &identity.uid, &item_id).await? else {
+        let Some(bytes) = crate::scan_store::read_image(&state.db, &identity.uid, &item_id).await?
+        else {
             return Err(ApiError::not_found("Scan image not found."));
         };
         let mut response = Response::builder()
@@ -189,22 +249,50 @@ async fn batch_inner(
 
     if batch_id.is_empty() && query_first(&uri, "list").as_deref() == Some("open") {
         let batches = crate::scan_store::list_open_batches(&state.db, &identity.uid).await?;
-        return Ok(json_response(200, json!({ "ok": true, "batches": batches })));
+        return Ok(json_response(
+            200,
+            json!({ "ok": true, "batches": batches }),
+        ));
+    }
+    if action == "create" {
+        let title = payload
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let defaults = payload
+            .get("defaults")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        let out =
+            crate::scan_store::create_batch(&state.db, &identity.uid, title, &defaults).await?;
+        return Ok(json_response(200, out));
     }
     if batch_id.is_empty() && !is_row_action(&action) {
         return Err(ApiError::bad_request("batchId is required."));
     }
     if action.is_empty() {
-        let snapshot = crate::scan_store::read_batch_snapshot(&state.db, &identity.uid, &batch_id).await?;
+        let snapshot =
+            crate::scan_store::read_batch_snapshot(&state.db, &identity.uid, &batch_id).await?;
         return Ok(json_response(200, snapshot));
     }
-    crate::scan_store::mutate_batch(&state.db, state.scan_ownership.as_ref(), &identity.uid, &batch_id, &action, &payload)
-        .await
-        .map(|payload| json_response(200, payload))
+    crate::scan_store::mutate_batch(
+        &state.db,
+        state.scan_ownership.as_ref(),
+        &identity.uid,
+        &batch_id,
+        &action,
+        &payload,
+    )
+    .await
+    .map(|payload| json_response(200, payload))
 }
 
 /// `POST /api/scan-pair` — phone claims a PIN/QR and receives a phone token.
-pub async fn pair(state: State<DomainState>, headers: HeaderMap, body: Bytes) -> ApiResult<Response> {
+pub async fn pair(
+    state: State<DomainState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult<Response> {
     pair_inner(state, headers, body).await.map_err(scan_error)
 }
 
@@ -214,20 +302,37 @@ async fn pair_inner(
     body: Bytes,
 ) -> ApiResult<Response> {
     let payload = body_json(&body).await?;
-    let pin = payload.get("pin").and_then(Value::as_str).unwrap_or_default();
-    let qr = payload.get("qr").and_then(Value::as_str).unwrap_or_default();
-    let device = payload.get("device").and_then(Value::as_str).unwrap_or_default();
+    let pin = payload
+        .get("pin")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let qr = payload
+        .get("qr")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let device = payload
+        .get("device")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     let ip = scan_client_ip(&headers);
     let user_agent = header_value(&headers, "user-agent");
-    let out = crate::scan_store::claim_pairing(&state.db, pin, qr, &ip, &user_agent, device).await?;
+    let out =
+        crate::scan_store::claim_pairing(&state.db, pin, qr, &ip, &user_agent, device).await?;
     let mut response = json_response(200, out);
     set_cors_open(&mut response);
     Ok(response)
 }
 
 /// `POST /api/scan-phone` — heartbeat / idempotent scan event / leave.
-pub async fn phone(state: State<DomainState>, headers: HeaderMap, uri: Uri, body: Bytes) -> ApiResult<Response> {
-    phone_inner(state, headers, uri, body).await.map_err(scan_error)
+pub async fn phone(
+    state: State<DomainState>,
+    headers: HeaderMap,
+    uri: Uri,
+    body: Bytes,
+) -> ApiResult<Response> {
+    phone_inner(state, headers, uri, body)
+        .await
+        .map_err(scan_error)
 }
 
 async fn phone_inner(
@@ -244,11 +349,16 @@ async fn phone_inner(
         .trim()
         .to_string();
     if token.is_empty() {
-        return Err(ApiError::new(401, "This scanner is no longer connected.")
-            .with_code("session_ended"));
+        return Err(
+            ApiError::new(401, "This scanner is no longer connected.").with_code("session_ended")
+        );
     }
     let action = query_first(&uri, "action").unwrap_or_else(|| "heartbeat".to_string());
-    let payload = if body.is_empty() { json!({}) } else { body_json(&body).await? };
+    let payload = if body.is_empty() {
+        json!({})
+    } else {
+        body_json(&body).await?
+    };
     let out = match action.as_str() {
         "heartbeat" => crate::scan_store::heartbeat(&state.db, &token).await?,
         "scan" => crate::scan_store::ingest_scan(&state.db, &token, &payload).await?,
@@ -261,8 +371,15 @@ async fn phone_inner(
 }
 
 /// `GET|POST /api/scan-session` — desktop session lifecycle.
-pub async fn session(state: State<DomainState>, headers: HeaderMap, uri: Uri, body: Bytes) -> ApiResult<Response> {
-    session_inner(state, headers, uri, body).await.map_err(scan_error)
+pub async fn session(
+    state: State<DomainState>,
+    headers: HeaderMap,
+    uri: Uri,
+    body: Bytes,
+) -> ApiResult<Response> {
+    session_inner(state, headers, uri, body)
+        .await
+        .map_err(scan_error)
 }
 
 async fn session_inner(
@@ -277,23 +394,61 @@ async fn session_inner(
         let out = crate::scan_store::get_session(&state.db, &identity.uid, &session_id).await?;
         return Ok(json_response(200, out));
     }
-    let payload = if body.is_empty() { json!({}) } else { body_json(&body).await? };
+    let payload = if body.is_empty() {
+        json!({})
+    } else {
+        body_json(&body).await?
+    };
     let action = query_first(&uri, "action")
-        .or_else(|| payload.get("action").and_then(Value::as_str).map(|s| s.to_string()))
+        .or_else(|| {
+            payload
+                .get("action")
+                .and_then(Value::as_str)
+                .map(|s| s.to_string())
+        })
         .unwrap_or_default();
     let session_id = query_first(&uri, "sessionId")
-        .or_else(|| payload.get("sessionId").and_then(Value::as_str).map(|s| s.to_string()))
+        .or_else(|| {
+            payload
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .map(|s| s.to_string())
+        })
         .unwrap_or_default();
     let out = match action.as_str() {
         "start" => {
-            let batch_id = payload.get("batchId").and_then(Value::as_str).unwrap_or_default();
+            let batch_id = payload
+                .get("batchId")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             crate::scan_store::start_session(&state.db, &identity.uid, batch_id).await?
         }
-        "pairing" => crate::scan_store::regenerate_pairing(&state.db, &identity.uid, &session_id).await?,
+        "pairing" => {
+            crate::scan_store::regenerate_pairing(&state.db, &identity.uid, &session_id).await?
+        }
+        "switch" => {
+            let batch_id = payload
+                .get("batchId")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            crate::scan_store::switch_session_batch(&state.db, &identity.uid, &session_id, batch_id)
+                .await?
+        }
         "disconnect" | "pause" | "end" => {
-            let reason = payload.get("reason").and_then(Value::as_str).unwrap_or_default();
+            let reason = payload
+                .get("reason")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
             let paused = payload.get("paused") == Some(&Value::Bool(true));
-            crate::scan_store::update_session(&state.db, &identity.uid, &session_id, &action, reason, paused).await?
+            crate::scan_store::update_session(
+                &state.db,
+                &identity.uid,
+                &session_id,
+                &action,
+                reason,
+                paused,
+            )
+            .await?
         }
         _ => return Err(ApiError::bad_request("Unknown action.")),
     };
@@ -327,7 +482,10 @@ fn session_signature(session: &Value) -> String {
     if session.is_null() {
         return "none".into();
     }
-    format!("{}:{}:{}:{}", session["id"], session["version"], session["phase"], session["phoneLastSeenAt"])
+    format!(
+        "{}:{}:{}:{}",
+        session["id"], session["version"], session["phase"], session["phoneLastSeenAt"]
+    )
 }
 
 async fn stream_session(db: &crate::db::DbPools, batch_id: &str) -> Value {
@@ -340,7 +498,11 @@ async fn stream_session(db: &crate::db::DbPools, batch_id: &str) -> Value {
 }
 
 /// `GET /api/scan-stream` — SSE change stream, closes after 55 s.
-pub async fn stream(state: State<DomainState>, headers: HeaderMap, uri: Uri) -> ApiResult<Response> {
+pub async fn stream(
+    state: State<DomainState>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> ApiResult<Response> {
     stream_inner(state, headers, uri).await.map_err(scan_error)
 }
 
@@ -361,8 +523,13 @@ async fn stream_inner(
     let cursor = crate::routes::util::query_i64(&uri, "after", 0, 0, i64::MAX);
     // Ownership is checked before the stream opens: an unknown batch is a 404,
     // which the desk reads as "gone" and stops reconnecting.
-    let batch_row = crate::scan_store::batch_for_stream(&state.db, &identity.uid, &batch_id).await?;
-    let batch_id = batch_row.get("id").and_then(Value::as_str).unwrap_or(&batch_id).to_string();
+    let batch_row =
+        crate::scan_store::batch_for_stream(&state.db, &identity.uid, &batch_id).await?;
+    let batch_id = batch_row
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or(&batch_id)
+        .to_string();
     let session = stream_session(&state.db, &batch_id).await;
     let hello = json!({
         "serverTime": crate::time_util::now_ms(),
@@ -378,7 +545,9 @@ async fn stream_inner(
         batch_sig: batch_signature(&batch_row),
         session_sig: session_signature(&session),
         deadline: Instant::now() + Duration::from_secs(55),
-        queue: std::collections::VecDeque::from([Event::default().event("hello").data(hello.to_string())]),
+        queue: std::collections::VecDeque::from([Event::default()
+            .event("hello")
+            .data(hello.to_string())]),
         done: false,
     };
     // Frames are the desk's protocol (market/src/scan-stream.js): `hello`,
@@ -394,33 +563,47 @@ async fn stream_inner(
             if Instant::now() >= st.deadline {
                 st.done = true;
                 let bye = json!({ "cursor": st.cursor, "reconnect": true });
-                st.queue.push_back(Event::default().event("bye").data(bye.to_string()));
+                st.queue
+                    .push_back(Event::default().event("bye").data(bye.to_string()));
                 continue;
             }
             tokio::time::sleep(Duration::from_millis(1000)).await;
             loop {
-                let items = crate::scan_store::items_after(&st.db, &st.batch_id, st.cursor, STREAM_PAGE)
-                    .await
-                    .unwrap_or_else(|_| json!([]));
+                let items =
+                    crate::scan_store::items_after(&st.db, &st.batch_id, st.cursor, STREAM_PAGE)
+                        .await
+                        .unwrap_or_else(|_| json!([]));
                 let rows = items.as_array().map(Vec::len).unwrap_or(0);
-                let last = items
-                    .as_array()
-                    .and_then(|rows| rows.iter().filter_map(|row| row.get("seq").and_then(Value::as_i64)).max());
+                let last = items.as_array().and_then(|rows| {
+                    rows.iter()
+                        .filter_map(|row| row.get("seq").and_then(Value::as_i64))
+                        .max()
+                });
                 // No readable seq would replay the same page forever.
-                let Some(last) = last.filter(|last| *last > st.cursor) else { break };
+                let Some(last) = last.filter(|last| *last > st.cursor) else {
+                    break;
+                };
                 st.cursor = last;
                 let frame = json!({ "items": items, "cursor": st.cursor });
-                st.queue.push_back(Event::default().event("items").id(st.cursor.to_string()).data(frame.to_string()));
+                st.queue.push_back(
+                    Event::default()
+                        .event("items")
+                        .id(st.cursor.to_string())
+                        .data(frame.to_string()),
+                );
                 if (rows as i64) < STREAM_PAGE {
                     break;
                 }
             }
-            if let Ok(fresh) = crate::scan_store::batch_for_stream(&st.db, &st.uid, &st.batch_id).await {
+            if let Ok(fresh) =
+                crate::scan_store::batch_for_stream(&st.db, &st.uid, &st.batch_id).await
+            {
                 let sig = batch_signature(&fresh);
                 if sig != st.batch_sig {
                     st.batch_sig = sig;
                     let frame = json!({ "batch": crate::scan_connect::batch_view(&fresh) });
-                    st.queue.push_back(Event::default().event("batch").data(frame.to_string()));
+                    st.queue
+                        .push_back(Event::default().event("batch").data(frame.to_string()));
                 }
             }
             let session = stream_session(&st.db, &st.batch_id).await;
@@ -428,7 +611,8 @@ async fn stream_inner(
             if sig != st.session_sig {
                 st.session_sig = sig;
                 let frame = json!({ "session": session, "serverTime": crate::time_util::now_ms() });
-                st.queue.push_back(Event::default().event("session").data(frame.to_string()));
+                st.queue
+                    .push_back(Event::default().event("session").data(frame.to_string()));
             }
         }
     });

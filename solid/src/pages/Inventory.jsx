@@ -14,6 +14,7 @@ import { formatSellerPrice } from '@market/seller-currency.js';
 import '@market/export-preview.css';
 import { Alert, DeskPanel, EmptyDesk, SkeletonThreads } from '../components/Desk.jsx';
 import CollectionHoldings from '../components/inventory/CollectionHoldings.jsx';
+import SafeHoldings from '../components/inventory/SafeHoldings.jsx';
 import InventoryBoard from '../components/inventory/InventoryBoard.jsx';
 import LocationBoard from '../components/inventory/LocationBoard.jsx';
 import PricerDefaults from '../components/inventory/PricerDefaults.jsx';
@@ -109,6 +110,7 @@ function tabOf(pathname) {
     settingsTab: path === '/mypokoin/settings',
     pricerTab: path === '/mypokoin/pricer',
     collectionTab: path === '/mypokoin/collection',
+    safeTab: path === '/mypokoin/safe',
     locationName,
   };
 }
@@ -117,7 +119,7 @@ function InventoryDesk(props) {
   const location = useLocation();
   const tab = createMemo(() => tabOf(location.pathname), {
     equals: (a, b) => a.importTab === b.importTab && a.settingsTab === b.settingsTab && a.pricerTab === b.pricerTab
-      && a.collectionTab === b.collectionTab && a.locationName === b.locationName,
+      && a.collectionTab === b.collectionTab && a.safeTab === b.safeTab && a.locationName === b.locationName,
   });
   // Sellers read their prices in local currency; the market column of the
   // board prints in the same unit as the Price cell beside it.
@@ -134,6 +136,7 @@ function InventoryDesk(props) {
   const [previewBlob, setPreviewBlob] = createSignal(null);
   const [busy, setBusy] = createSignal('');
   const [collectionStats, setCollectionStats] = createSignal(null);
+  const [safeStats, setSafeStats] = createSignal(null);
   // Cross-game rows for the active physical box (`/mypokoin/location/<box>`),
   // keyed by extra game slug (everything besides `selectedGame`).
   const [boxExtraByGame, setBoxExtraByGame] = createSignal({});
@@ -308,7 +311,7 @@ function InventoryDesk(props) {
     },
   );
 
-  const onListings = () => !tab().importTab && !tab().settingsTab && !tab().pricerTab && !tab().collectionTab;
+  const onListings = () => !tab().importTab && !tab().settingsTab && !tab().pricerTab && !tab().collectionTab && !tab().safeTab;
   const locationName = () => tab().locationName;
   const boxRows = createMemo(() => {
     const loc = locationName();
@@ -323,6 +326,15 @@ function InventoryDesk(props) {
         { value: stats.owned, label: 'Cards owned' },
         { value: stats.held, label: 'Held back' },
         { value: stats.listed, label: 'Listed' },
+      ];
+    }
+    if (tab().safeTab) {
+      const stats = safeStats();
+      if (!stats) return [];
+      return [
+        { value: stats.cards, label: 'Safe cards' },
+        { value: formatPrice(stats.valuePkn), label: 'Live value' },
+        { value: stats.inTrade, label: 'In trade' },
       ];
     }
     const live = rows();
@@ -417,6 +429,7 @@ function InventoryDesk(props) {
       </Show>
 
       <Show when={tab().collectionTab}><CollectionHoldings preview={props.preview} onStats={setCollectionStats} /></Show>
+      <Show when={tab().safeTab}><SafeHoldings preview={props.preview} onStats={setSafeStats} /></Show>
 
       <Show when={onListings() && rows() == null && !error()}>
         {/* First visit only (later visits paint the stored book): holds the
