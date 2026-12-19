@@ -2,9 +2,10 @@ import { createEffect, createSignal, For, Show, untrack } from 'solid-js';
 import { fetchPortfolioHistory } from '@market/api.js';
 import { listConversations } from '@market/chat-client.js';
 import { openThread } from '@market/chat-dock-store.js';
-import { POKO_DISPLAY, POKO_PEER } from '@market/poko-chat.js';
+import { POKO_DISPLAY, POKO_PEER, pokoPreview, readPokoHistory } from '@market/poko-chat.js';
 import mascotUrl from '@market/assets/pokoin-mascot@8x.png';
-import { chatPersonName } from '@market/chat-format.js';
+import { chatPersonName, chatPersonPhoto, chatTime } from '@market/chat-format.js';
+import { paintableChatPreviews, readChatPreviews, writeChatPreviews } from '@market/chat-history.js';
 import { GAMES, game, gamePreviewHref } from '@market/game.js';
 import {
   loadPortfolioHistory,
@@ -18,7 +19,8 @@ import {
   historyWindowChange,
   previewHistoryMonth,
 } from '@market/portfolio-history.js';
-import { DASHBOARD_HOME, DASHBOARD_SCAN } from '@market/punchouts.js';
+import { APP, DASHBOARD_HOME, DASHBOARD_SCAN } from '@market/punchouts.js';
+import Avatar from './Avatar.jsx';
 import { formatAssetsValue } from '@market/seller-currency.js';
 import BuySellIcon from './buysell/BuySellIcon.jsx';
 import { GameIcon } from './SearchToggles.jsx';
@@ -98,15 +100,35 @@ export function MarketPreview() {
 }
 
 export function MessagesPreview() {
-  const [rows, setRows] = createSignal([]);
-  const [ready, setReady] = createSignal(false);
+  const initial = untrack(() => (signedIn() ? paintableChatPreviews(readChatPreviews()).slice(0, 6) : []));
+  const [rows, setRows] = createSignal(initial);
+  const [ready, setReady] = createSignal(initial.length > 0);
+
+  const uid = () => String(authUser()?.uid || accountProfile()?.uid || '');
+  const pokoSubtitle = () => {
+    const owner = uid();
+    if (!owner) return 'Ask about cards, prices, and liquidity';
+    return pokoPreview(readPokoHistory(owner).events);
+  };
+  const totalUnread = () => rows().reduce((sum, row) => sum + (Number(row?.unread) > 0 ? Number(row.unread) : 0), 0);
 
   createEffect(signedIn, (on) => {
-    if (!on) return undefined;
+    if (!on) {
+      setRows([]);
+      setReady(false);
+      return undefined;
+    }
     let live = true;
+    const cached = paintableChatPreviews(readChatPreviews()).slice(0, 6);
+    if (cached.length && !untrack(rows).length) {
+      setRows(cached);
+      setReady(true);
+    }
     getBearer().then((token) => listConversations(token)).then((result) => {
       if (!live) return;
-      setRows((result?.conversations || []).slice(0, 6));
+      const list = result?.conversations || [];
+      writeChatPreviews(list);
+      setRows(list.slice(0, 6));
       setReady(true);
     }).catch(() => {
       if (live) setReady(true);
@@ -118,47 +140,108 @@ export function MessagesPreview() {
 
   return (
     <div class="nav-preview nav-preview-messages" role="region" aria-label="Recent messages">
-      <strong>Messages</strong>
+      <div class="nav-msg-head">
+        <span class="nav-msg-head-left">
+          <span class="nav-msg-title">Messages</span>
+          <Show when={totalUnread() > 0}>
+            <span class="nav-msg-count" aria-label={`${totalUnread()} unread`}>
+              {totalUnread() > 99 ? '99+' : totalUnread()}
+            </span>
+          </Show>
+        </span>
+        <Show when={signedIn()}>
+          <a class="nav-msg-all" href={APP.messages}>
+            Inbox
+            <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+              <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M6 3.5 10.5 8 6 12.5" />
+            </svg>
+          </a>
+        </Show>
+      </div>
+
       <Show when={signedIn()}>
         <button
           type="button"
-          class="nav-preview-poko"
+          class="nav-msg-poko"
           onClick={() => {
             openThread(POKO_PEER, POKO_DISPLAY);
             chatDock.warm();
           }}
         >
-          <span class="nav-preview-poko-orb" aria-hidden="true">
+          <span class="nav-msg-poko-orb" aria-hidden="true">
             <img src={mascotUrl} alt="" />
+            <span class="nav-msg-poko-dot" />
           </span>
-          <span class="nav-preview-poko-copy">
-            <strong>{POKO_DISPLAY} <span class="chat-dock-ai-pill">AI</span></strong>
-            <span>Ask about cards or prices</span>
+          <span class="nav-msg-poko-copy">
+            <span class="nav-msg-poko-top">
+              <span class="nav-msg-poko-name">{POKO_DISPLAY}</span>
+              <span class="nav-msg-ai-pill">AI</span>
+            </span>
+            <span class="nav-msg-poko-sub">{pokoSubtitle()}</span>
           </span>
+          <svg class="nav-msg-chevron" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+            <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M6 3.5 10.5 8 6 12.5" />
+          </svg>
         </button>
       </Show>
-      <Show when={!signedIn()}><p>Sign in to see your messages.</p></Show>
-      <Show when={signedIn() && ready() && !rows().length}><p>No conversations yet.</p></Show>
+
+      <Show when={!signedIn()}>
+        <div class="nav-msg-empty">Sign in to message traders and chat with Poko AI.</div>
+      </Show>
+
+      <Show when={signedIn() && !ready() && !rows().length}>
+        <div class="nav-msg-skeleton" aria-hidden="true">
+          <div class="nav-msg-skel-row"><span class="nav-msg-skel-av" /><span class="nav-msg-skel-lines"><i /><i /></span></div>
+          <div class="nav-msg-skel-row"><span class="nav-msg-skel-av" /><span class="nav-msg-skel-lines"><i /><i /></span></div>
+        </div>
+      </Show>
+
+      <Show when={signedIn() && ready() && !rows().length}>
+        <div class="nav-msg-empty">No conversations yet — message any seller from a card page.</div>
+      </Show>
+
       <Show when={rows().length}>
-        <ul>
+        <div class="nav-msg-section">Recent</div>
+        <ul class="nav-msg-list">
           <For each={rows()}>
-            {(row) => (
-              <li>
-                <button
-                  type="button"
-                  onClick={() => {
-                    openThread(row.peerUid, row.peerUsername, undefined, {
-                      displayName: row.peerDisplayName,
-                      photoUrl: row.peerPhotoUrl,
-                    });
-                    chatDock.warm();
-                  }}
-                >
-                  <strong>{chatPersonName(row)}</strong>
-                  <span>{row.preview || 'No messages yet'}</span>
-                </button>
-              </li>
-            )}
+            {(row) => {
+              const unread = () => Number(row?.unread || 0);
+              const when = () => chatTime(row?.updatedAt);
+              return (
+                <li>
+                  <button
+                    type="button"
+                    class={['nav-msg-row', { 'is-unread': unread() > 0 }]}
+                    onClick={() => {
+                      openThread(row.peerUid, row.peerUsername, undefined, {
+                        displayName: row.peerDisplayName,
+                        photoUrl: row.peerPhotoUrl,
+                      });
+                      chatDock.warm();
+                    }}
+                  >
+                    <Avatar
+                      src={chatPersonPhoto(row)}
+                      seed={row.peerUid}
+                      name={chatPersonName(row)}
+                      size={36}
+                    />
+                    <span class="nav-msg-copy">
+                      <span class="nav-msg-name">{chatPersonName(row)}</span>
+                      <span class="nav-msg-preview">{row.preview || 'No messages yet'}</span>
+                    </span>
+                    <span class="nav-msg-meta">
+                      <Show when={when()}><time class="nav-msg-time">{when()}</time></Show>
+                      <Show when={unread() > 0}>
+                        <span class="nav-msg-unread" aria-label={`${unread()} unread`}>
+                          {unread() > 9 ? '9+' : unread()}
+                        </span>
+                      </Show>
+                    </span>
+                  </button>
+                </li>
+              );
+            }}
           </For>
         </ul>
       </Show>
