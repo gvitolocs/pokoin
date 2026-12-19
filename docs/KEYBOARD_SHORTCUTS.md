@@ -117,3 +117,5 @@ list immediately; the most common attributes are one keystroke on the
 active row; the list is reviewed and priced as a whole before it is
 committed; nothing blocks the next scan. Pokoin's own design system and keys
 above implement those patterns.
+
+Standard Tab reachability, modal focus traps, and screen-reader standards for ScanDesk: [ACCESSIBILITY.md](ACCESSIBILITY.md).
