@@ -43,7 +43,7 @@ literal() { printf "'%s'" "${1//\'/\'\'}"; }
 games=(magic yugioh flesh_and_blood digimon dragon_ball_super vanguard one_piece lorcana
   star_wars union_arena riftbound gundam sorcery palworld cyberpunk weiss_schwarz final_fantasy
   force_of_will world_of_warcraft battle_spirits_saga star_wars_destiny dragon_born
-  my_little_pony the_spoils)
+  my_little_pony the_spoils shadowverse_evolve grand_archive universus buddyfight wixoss hololive elestrals metazoo alpha_clash rush_of_ikorr cookierun godzilla dragon_ball_z naruto kryptik akora lightseekers bakugan age_of_sigmar_champions gate_ruler argent_saga metax caster_chronicles exodus transformers munchkin hellbreak chrono_clash zombie_world_order)
 
 filters=""
 [ -n "$seller" ] && filters+=" and l.seller_uid = $(literal "$seller")"

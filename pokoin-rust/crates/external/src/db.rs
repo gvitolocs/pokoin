@@ -12,7 +12,7 @@ use sqlx::postgres::{PgPool, PgPoolOptions, PgRow};
 use crate::error::{ApiError, ApiResult};
 
 /// The ingest-game table from `_cardtrader_game_ingest.js` (id → env / db).
-pub const INGEST_GAMES: [(&str, &str, &str); 24] = [
+pub const INGEST_GAMES: [(&str, &str, &str); 53] = [
     ("magic", "MAGIC_MARKETPLACE_DATABASE_URL", "pokoin_magic"),
     ("yugioh", "YUGIOH_MARKETPLACE_DATABASE_URL", "pokoin_yugioh"),
     (
@@ -120,6 +120,131 @@ pub const INGEST_GAMES: [(&str, &str, &str); 24] = [
         "the_spoils",
         "THE_SPOILS_MARKETPLACE_DATABASE_URL",
         "pokoin_the_spoils",
+    ),
+    (
+        "shadowverse_evolve",
+        "SHADOWVERSE_EVOLVE_MARKETPLACE_DATABASE_URL",
+        "pokoin_shadowverse_evolve",
+    ),
+    (
+        "grand_archive",
+        "GRAND_ARCHIVE_MARKETPLACE_DATABASE_URL",
+        "pokoin_grand_archive",
+    ),
+    (
+        "universus",
+        "UNIVERSUS_MARKETPLACE_DATABASE_URL",
+        "pokoin_universus",
+    ),
+    (
+        "buddyfight",
+        "BUDDYFIGHT_MARKETPLACE_DATABASE_URL",
+        "pokoin_buddyfight",
+    ),
+    ("wixoss", "WIXOSS_MARKETPLACE_DATABASE_URL", "pokoin_wixoss"),
+    (
+        "hololive",
+        "HOLOLIVE_MARKETPLACE_DATABASE_URL",
+        "pokoin_hololive",
+    ),
+    (
+        "elestrals",
+        "ELESTRALS_MARKETPLACE_DATABASE_URL",
+        "pokoin_elestrals",
+    ),
+    (
+        "metazoo",
+        "METAZOO_MARKETPLACE_DATABASE_URL",
+        "pokoin_metazoo",
+    ),
+    (
+        "alpha_clash",
+        "ALPHA_CLASH_MARKETPLACE_DATABASE_URL",
+        "pokoin_alpha_clash",
+    ),
+    (
+        "rush_of_ikorr",
+        "RUSH_OF_IKORR_MARKETPLACE_DATABASE_URL",
+        "pokoin_rush_of_ikorr",
+    ),
+    (
+        "cookierun",
+        "COOKIERUN_MARKETPLACE_DATABASE_URL",
+        "pokoin_cookierun",
+    ),
+    (
+        "godzilla",
+        "GODZILLA_MARKETPLACE_DATABASE_URL",
+        "pokoin_godzilla",
+    ),
+    (
+        "dragon_ball_z",
+        "DRAGON_BALL_Z_MARKETPLACE_DATABASE_URL",
+        "pokoin_dragon_ball_z",
+    ),
+    ("naruto", "NARUTO_MARKETPLACE_DATABASE_URL", "pokoin_naruto"),
+    (
+        "kryptik",
+        "KRYPTIK_MARKETPLACE_DATABASE_URL",
+        "pokoin_kryptik",
+    ),
+    ("akora", "AKORA_MARKETPLACE_DATABASE_URL", "pokoin_akora"),
+    (
+        "lightseekers",
+        "LIGHTSEEKERS_MARKETPLACE_DATABASE_URL",
+        "pokoin_lightseekers",
+    ),
+    (
+        "bakugan",
+        "BAKUGAN_MARKETPLACE_DATABASE_URL",
+        "pokoin_bakugan",
+    ),
+    (
+        "age_of_sigmar_champions",
+        "AGE_OF_SIGMAR_CHAMPIONS_MARKETPLACE_DATABASE_URL",
+        "pokoin_age_of_sigmar_champions",
+    ),
+    (
+        "gate_ruler",
+        "GATE_RULER_MARKETPLACE_DATABASE_URL",
+        "pokoin_gate_ruler",
+    ),
+    (
+        "argent_saga",
+        "ARGENT_SAGA_MARKETPLACE_DATABASE_URL",
+        "pokoin_argent_saga",
+    ),
+    ("metax", "METAX_MARKETPLACE_DATABASE_URL", "pokoin_metax"),
+    (
+        "caster_chronicles",
+        "CASTER_CHRONICLES_MARKETPLACE_DATABASE_URL",
+        "pokoin_caster_chronicles",
+    ),
+    ("exodus", "EXODUS_MARKETPLACE_DATABASE_URL", "pokoin_exodus"),
+    (
+        "transformers",
+        "TRANSFORMERS_MARKETPLACE_DATABASE_URL",
+        "pokoin_transformers",
+    ),
+    (
+        "munchkin",
+        "MUNCHKIN_MARKETPLACE_DATABASE_URL",
+        "pokoin_munchkin",
+    ),
+    (
+        "hellbreak",
+        "HELLBREAK_MARKETPLACE_DATABASE_URL",
+        "pokoin_hellbreak",
+    ),
+    (
+        "chrono_clash",
+        "CHRONO_CLASH_MARKETPLACE_DATABASE_URL",
+        "pokoin_chrono_clash",
+    ),
+    (
+        "zombie_world_order",
+        "ZOMBIE_WORLD_ORDER_MARKETPLACE_DATABASE_URL",
+        "pokoin_zombie_world_order",
     ),
 ];
 

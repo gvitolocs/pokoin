@@ -58,10 +58,27 @@ function formatPreviewDelta(change, currency) {
  */
 export function MarketPreview() {
   const currentId = () => game().id;
+  const [query, setQuery] = createSignal('');
+  const filteredGames = () => {
+    const q = query().trim().toLowerCase();
+    const all = Object.values(GAMES);
+    if (!q) return all;
+    return all.filter((row) => row.name.toLowerCase().includes(q) || row.id.includes(q) || row.slug.includes(q));
+  };
   return (
     <div class="nav-preview nav-preview-market" role="region" aria-label="Card games">
+      <div class="game-picker-filter">
+        <input
+          type="search"
+          class="game-picker-search"
+          placeholder={`Filter ${Object.keys(GAMES).length} TCGs…`}
+          aria-label="Filter trading card games"
+          value={query()}
+          onInput={(e) => setQuery(e.currentTarget.value)}
+        />
+      </div>
       <ul class="nav-preview-games">
-        <For each={Object.values(GAMES)}>
+        <For each={filteredGames()}>
           {(row) => (
             <li>
               <a

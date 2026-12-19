@@ -49,9 +49,20 @@ pub async fn game_pool(state:&AppState,game:&str)->Option<PgPool>{
  pokoin_db::satellite_pool(&game_db_url(game)?).ok()
 }
 /// `<GAME>_MARKETPLACE_DATABASE_URL` for a satellite game.
-pub fn game_db_url(game:&str)->Option<String>{
- let env_name=format!("{}_MARKETPLACE_DATABASE_URL",game.to_ascii_uppercase().replace('-',"_"));
- std::env::var(&env_name).ok().filter(|s|!s.trim().is_empty())
+pub fn game_db_url(game: &str) -> Option<String> {
+    let env_name = format!(
+        "{}_MARKETPLACE_DATABASE_URL",
+        game.to_ascii_uppercase().replace('-', "_")
+    );
+    if let Some(explicit) = std::env::var(&env_name)
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+    {
+        return Some(explicit);
+    }
+    let derived =
+        pokoin_api_common::game::database_url_for_game(game, &pokoin_api_common::game::env_pairs());
+    (!derived.trim().is_empty()).then_some(derived)
 }
 // JSON projections tolerate satellite catalogs without Pokemon-only columns.
 // Price preference is explicit and deterministic: cheapest provider wins.

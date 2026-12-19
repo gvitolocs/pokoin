@@ -393,7 +393,7 @@ fn options(args: &[String]) -> Options {
 fn configured_games() -> Vec<String> {
     let mut games = vec!["pokemon".to_owned()];
     for g in pokoin_api_common::game::INGEST_GAMES {
-        if std::env::var(g.database_url_env).is_ok_and(|v| !v.trim().is_empty()) {
+        if crate::catalog_api::game_db_url(g.id).is_some() {
             games.push(g.id.to_owned());
         }
     }

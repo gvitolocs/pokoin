@@ -662,6 +662,16 @@ function cleanWeissSearchName(raw) {
   return picked.replace(/[《》【】「」『』]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+const CARDTRADER_GAMES = new Set([
+  'pokemon', 'one_piece', 'riftbound', 'magic', 'yugioh', 'lorcana',
+  'flesh_and_blood', 'digimon', 'dragon_ball_super', 'vanguard', 'star_wars',
+  'union_arena', 'gundam', 'sorcery', 'palworld', 'cyberpunk',
+]);
+
+export function hasCardtraderGame(gameId = 'pokemon') {
+  return CARDTRADER_GAMES.has(String(gameId || 'pokemon'));
+}
+
 export function hasCardmarketGame(gameId = 'pokemon') {
   const id = String(gameId || 'pokemon');
   return id === 'pokemon' || Boolean(CARDMARKET_GAME_PATH[id]);
