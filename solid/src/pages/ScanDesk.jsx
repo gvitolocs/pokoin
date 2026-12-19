@@ -249,8 +249,13 @@ function ScanDeskDesk(props) {
   const [replaceFor, setReplaceFor] = createSignal('');
   const [submitting, setSubmitting] = createSignal(false);
   const [problems, setProblems] = createSignal({});
-  /** Finalize intent: list → listings+ownership; collection → ownership only. */
+  /** Finalize intent: list → listings+ownership; collection → ownership only; safe → Trade Safe binder. */
   const [submitIntent, setSubmitIntent] = createSignal('list');
+  const isPriceOptionalIntent = (intent = submitIntent()) => intent === 'collection' || intent === 'safe';
+  const [openTabs, setOpenTabs] = createSignal([]);
+  const [tabBusy, setTabBusy] = createSignal(false);
+  const [renamingTabId, setRenamingTabId] = createSignal('');
+  const [renameDraft, setRenameDraft] = createSignal('');
   /** `fetchPricingStrategies` answer for the Pricing select (null until loaded). */
   const [pricingData, setPricingData] = createSignal(fixture?.pricing ?? null);
   /** The seller's currency, as the strategies answer states it: for every pricing label. */
@@ -361,6 +366,10 @@ function ScanDeskDesk(props) {
       // initial page boot stays on ScanDeskSkeleton until items + pricing settle.
       setSession(() => data.session);
       setBatch(() => data.batch);
+      setSubmitIntent(readSavedTabIntent(data.batch?.id));
+      if (data.batch?.id && data.batch?.status === 'open') {
+        setOpenTabs((prev) => (prev.some((row) => row.id === data.batch.id) ? prev : [...prev, data.batch]));
+      }
       setPairing(() => data.pairing);
       setServerOffset(Number(data.serverTime) - Date.now());
       if (!silentBoot) flush();
@@ -393,6 +402,7 @@ function ScanDeskDesk(props) {
     dispatch({ type: 'reset', items: [] });
     Promise.allSettled([
       startSession(undefined, { silentBoot: true }),
+      loadOpenTabs(),
       loadPricing(),
     ]).finally(() => {
       if (gen === bootGen) setBooting(false);
@@ -409,6 +419,166 @@ function ScanDeskDesk(props) {
     } catch (_) {
       /* the select still offers "No pricing"; a saved choice shows as not found */
       setPricingData(null);
+    }
+  }
+
+  function readSavedTabIntent(batchId) {
+    if (!batchId) return 'list';
+    try {
+      const v = globalThis.localStorage?.getItem(`pokoin.scanTabIntent:${batchId}`);
+      if (v === 'list' || v === 'collection' || v === 'safe') return v;
+    } catch (_) { /* ignore */ }
+    return 'list';
+  }
+
+  function writeSavedTabIntent(batchId, intent) {
+    if (!batchId) return;
+    try {
+      globalThis.localStorage?.setItem(`pokoin.scanTabIntent:${batchId}`, intent);
+    } catch (_) { /* ignore */ }
+  }
+
+  function chooseSubmitIntent(next) {
+    setSubmitIntent(next);
+    const id = untrack(batch)?.id;
+    if (id) writeSavedTabIntent(id, next);
+  }
+
+  async function loadOpenTabs() {
+    if (props.preview) return;
+    try {
+      const t = await token();
+      const data = await scanApi.openBatches(t);
+      const listNow = Array.isArray(data?.batches) ? data.batches : [];
+      setOpenTabs(listNow);
+    } catch (_) { /* best-effort */ }
+  }
+
+  function resetBatchLocalState() {
+    submitKey = newSubmitKey();
+    setPricingNote({ text: '', failed: false });
+    setPricingReasons({});
+    setConfirmOpen(false);
+    setPendingDefaults(null);
+    setConfirmOverwriteAll(false);
+    setPicked(new Set());
+    setFocusId('');
+    undoStack = [];
+    redoStack = [];
+    pricesAsked = new Set();
+    priceTouched = new Map();
+    suggestedFor = new Map();
+    priceFailures = new Map();
+    priceRetryAt = new Map();
+    lastSuggested = new Map();
+    marketCompCache.clear();
+    marketCompInFlight.clear();
+    cmPrefetched.clear();
+    strategyWritten = new Map();
+    strategyInFlight = new Map();
+    clearTimeout(strategyRetryTimer);
+    strategyRetryTimer = null;
+    strategyRetryAttempt = 0;
+    lastStrategyIntent = '';
+  }
+
+  async function switchTab(targetBatchId) {
+    if (props.preview || !targetBatchId || tabBusy() || targetBatchId === untrack(batch)?.id) return;
+    const prevId = untrack(batch)?.id;
+    if (prevId) writeSavedTabIntent(prevId, untrack(submitIntent));
+    setTabBusy(true);
+    setError('');
+    try {
+      const t = await token();
+      resetBatchLocalState();
+      setSubmitIntent(readSavedTabIntent(targetBatchId));
+      const curSess = untrack(session);
+      if (curSess?.id && (curSess.status === 'connected' || curSess.status === 'waiting')) {
+        try {
+          const switched = await scanApi.switchSession(t, curSess.id, targetBatchId);
+          setSession(() => switched.session);
+          setBatch(() => switched.batch);
+          if (switched.pairing) setPairing(() => switched.pairing);
+          if (switched.serverTime) setServerOffset(Number(switched.serverTime) - Date.now());
+          const snapshot = await scanApi.batch(t, targetBatchId);
+          dispatch({ type: 'reset', items: snapshot.items });
+          if (snapshot.batch) setBatch((cur) => ({ ...cur, ...snapshot.batch }));
+          return;
+        } catch (err) {
+          if (err?.code !== 'session_ended') throw err;
+        }
+      }
+      await startSession(targetBatchId);
+    } catch (err) {
+      setError(err?.message || 'Could not switch scan tab.');
+    } finally {
+      setTabBusy(false);
+      void loadOpenTabs();
+    }
+  }
+
+  async function createNewTab() {
+    if (props.preview || tabBusy()) return;
+    setTabBusy(true);
+    setError('');
+    try {
+      const t = await token();
+      const idx = untrack(openTabs).length + 1;
+      const created = await scanApi.createBatch(t, { title: `Tab ${idx}`, defaults: { game: untrack(defaults)?.game || gameIdFromHost() } });
+      const createdBatch = created?.batch;
+      if (!createdBatch?.id) return;
+      setOpenTabs((prev) => [...prev, createdBatch]);
+      setTabBusy(false);
+      await switchTab(createdBatch.id);
+    } catch (err) {
+      setError(err?.message || 'Could not create scan tab.');
+      setTabBusy(false);
+    }
+  }
+
+  async function commitRenameTab(tabId) {
+    const next = String(untrack(renameDraft) || '').trim();
+    setRenamingTabId('');
+    if (!tabId || !next) return;
+    try {
+      const t = await token();
+      const res = await scanApi.renameBatch(t, tabId, next);
+      const updated = res?.batch;
+      if (updated) {
+        setOpenTabs((prev) => prev.map((row) => (row.id === tabId ? { ...row, title: updated.title } : row)));
+        if (untrack(batch)?.id === tabId) setBatch((cur) => (cur ? { ...cur, title: updated.title } : cur));
+      }
+    } catch (err) {
+      setError(err?.message || 'Could not rename tab.');
+    }
+  }
+
+  async function closeTab(tab, event) {
+    event?.stopPropagation();
+    if (props.preview || tabBusy() || !tab?.id) return;
+    const isCurrent = tab.id === untrack(batch)?.id;
+    const cardCount = isCurrent ? counts().cards : Number(tab.cardCount || 0);
+    if (cardCount > 0 && !globalThis.confirm?.(`Close "${tab.title || 'this tab'}" and discard its ${cardCount} staged card${cardCount === 1 ? '' : 's'}?`)) {
+      return;
+    }
+    setTabBusy(true);
+    setError('');
+    try {
+      const t = await token();
+      await scanApi.discard(t, tab.id);
+      const remaining = untrack(openTabs).filter((row) => row.id !== tab.id);
+      setOpenTabs(remaining);
+      setTabBusy(false);
+      if (isCurrent) {
+        if (remaining.length > 0) {
+          await switchTab(remaining[remaining.length - 1].id);
+        } else {
+          await newBatch();
+        }
+      }
+    } catch (err) {
+      setError(err?.message || 'Could not close tab.');
+      setTabBusy(false);
     }
   }
 
@@ -579,9 +749,9 @@ function ScanDeskDesk(props) {
   const defaults = () => batch()?.defaults || DEFAULTS;
   /** Listing, and the row's own pricing choice or the batch's names a group or strategy: an unpriced row is priced on load. */
   const rowPriced = (row) => submitIntent() === 'list' && rowIsPriced(row, defaults());
-  const effectiveSort = createMemo(() => normalizeScanSort(sort(), { isCollection: submitIntent() === 'collection' }));
+  const effectiveSort = createMemo(() => normalizeScanSort(sort(), { isCollection: isPriceOptionalIntent() }));
   const sortDropdownOptions = createMemo(() => {
-    const isCollection = submitIntent() === 'collection';
+    const isCollection = isPriceOptionalIntent();
     const base = scanSortOptions({ isCollection });
     const currentVal = scanSortValue(effectiveSort(), { isCollection });
     if (base.some((opt) => opt.value === currentVal)) return base;
@@ -631,7 +801,7 @@ function ScanDeskDesk(props) {
   const list = createMemo(() => sortScanRows(filteredStorageList(), effectiveSort(), {
     numbers: rowNumbers(),
     slots: rowSlots(),
-    isCollection: submitIntent() === 'collection',
+    isCollection: isPriceOptionalIntent(),
     problemOf: (row) => problems()[row.id] || rowProblem(row, { intent: submitIntent(), priced: rowPriced }),
     reasonOf: (row) => pricingReasons()[row.id] || '',
     pricingLabelOf: (row) => rowPricingChip(row, defaults(), pricingData(), pricingCtx()).label,
@@ -654,11 +824,11 @@ function ScanDeskDesk(props) {
   const smoothBatchPkn = createSmoothNumber(() => value().totalPkn, { duration: 280 });
   const smoothSelectedPkn = createSmoothNumber(() => selectedValue().totalPkn, { duration: 240 });
   const valueLabel = createMemo(() => {
-    if (submitIntent() === 'collection' || !(value().totalPkn > 0)) return '';
+    if (isPriceOptionalIntent() || !(value().totalPkn > 0)) return '';
     return `Batch ${formatSellerPrice(smoothBatchPkn(), priceCurrency())}`;
   });
   const selectedValueLabel = createMemo(() => {
-    if (submitIntent() === 'collection' || !picked().size) return '';
+    if (isPriceOptionalIntent() || !picked().size) return '';
     return `Selected (${picked().size}) ${formatSellerPrice(smoothSelectedPkn(), priceCurrency())}`;
   });
   const phaseInfo = createMemo(() => phaseText(sessionPhase(session(), now(), serverOffset()), session()));
@@ -678,7 +848,7 @@ function ScanDeskDesk(props) {
         batchId,
         intent,
         view: viewMode,
-        sort: scanSortValue(activeSort, { isCollection: intent === 'collection' }),
+        sort: scanSortValue(activeSort, { isCollection: isPriceOptionalIntent(intent) }),
         currency,
         focusedItemId,
         selectedItemIds: [...pickedSet],
@@ -2325,7 +2495,7 @@ function ScanDeskDesk(props) {
   watch(
     () => [prefetchIntent(), canUseCustomPricing(), pricingData(), closed(), submitIntent(), batch()?.id],
     ([, silverOn, data, isClosed, intent]) => {
-      if (props.preview || isClosed || intent === 'collection') return undefined;
+      if (props.preview || isClosed || isPriceOptionalIntent(intent)) return undefined;
       const rowsNow = untrack(storageList).filter((row) => row.status === 'active' && row.cardId);
       if (!rowsNow.length) return undefined;
       const defGame = String(untrack(defaults).game || gameIdFromHost() || 'pokemon');
@@ -2464,7 +2634,7 @@ function ScanDeskDesk(props) {
 
   watch(() => [priceIntent(), closed(), submitIntent(), priceRetry(), batch()?.id], ([, isClosed, intent]) => {
     // The preview's unpriced rows stay unpriced: they show "on load".
-    if (props.preview || isClosed || intent === 'collection') return undefined;
+    if (props.preview || isClosed || isPriceOptionalIntent(intent)) return undefined;
     const picked = untrack(defaults);
     const books = priceBooks();
     // Only the rows no rule owns. A row whose batch or own choice names a group
@@ -2518,7 +2688,7 @@ function ScanDeskDesk(props) {
   watch(
     () => [strategyIntent(), pricingChoiceValue(defaults()), defaults().game, pricingData(), canUseCustomPricing(), closed(), submitIntent(), batch()?.id, strategyRetry()],
     ([intentKey, , , , , isClosed, intent]) => {
-      if (props.preview || isClosed || intent === 'collection') return undefined;
+      if (props.preview || isClosed || isPriceOptionalIntent(intent)) return undefined;
       if (intentKey !== lastStrategyIntent) {
         lastStrategyIntent = intentKey;
         strategyRetryAttempt = 0;
@@ -2964,7 +3134,7 @@ function ScanDeskDesk(props) {
     const b = batch();
     if (submitting() || !b?.id) return;
     const intent = submitIntent();
-    const nextTargets = intent === 'collection'
+    const nextTargets = isPriceOptionalIntent(intent)
       ? { pokoin: true, cardtrader: false }
       : {
         pokoin: targets?.pokoin !== false,
@@ -3017,7 +3187,7 @@ function ScanDeskDesk(props) {
         const first = rowsNow.findIndex((row) => err.problems.some((p) => p.itemId === row.id));
         if (first >= 0) setFocusId(rowsNow[first].id);
       }
-      setError(err.message || (intent === 'collection' ? 'Could not add to collection.' : 'Could not add to inventory.'));
+      setError(err.message || (intent === 'safe' ? 'Could not add to Safe.' : intent === 'collection' ? 'Could not add to collection.' : 'Could not add to inventory.'));
     } finally {
       setSubmitting(false);
     }
@@ -3046,6 +3216,7 @@ function ScanDeskDesk(props) {
     dispatch({ type: 'reset', items: [] });
     setBatch(null);
     await startSession();
+    await loadOpenTabs();
   }
 
   // ---------------------------------------------------------------- render
@@ -3059,6 +3230,7 @@ function ScanDeskDesk(props) {
   const confirmCopy = () => {
     const rowsCount = counts().rows;
     if (submitIntent() === 'collection') return `${rowsCount} cards go into your collection.`;
+    if (submitIntent() === 'safe') return `${rowsCount} cards go into your Trade Safe for live trading and valuation.`;
     if (pendingTargets.cardtrader && pendingTargets.pokoin) return `${rowsCount} listings go live on Pokoin and CardTrader now.`;
     if (pendingTargets.cardtrader) return `${rowsCount} products go to CardTrader now.`;
     return `${rowsCount} listings go live on Pokoin now.`;
@@ -3109,6 +3281,82 @@ function ScanDeskDesk(props) {
           <a class="btn ghost" href="/mypokoin">MyPokoin</a>
         </div>
       </header>
+
+      <Show when={!props.preview && (openTabs().length > 0 || batch()?.id)}>
+        <nav class="scan-tabs pt-tabs" role="tablist" aria-label="Scan tabs">
+          <For each={openTabs()}>
+            {(tab, index) => {
+              const isCurrent = () => tab.id === batch()?.id;
+              const tabCards = () => (isCurrent() ? counts().cards : Number(tab.cardCount || 0));
+              const tabLabel = () => (tab.title && String(tab.title).trim()) || `Tab ${index() + 1}`;
+              return (
+                <div class={['pt-tab scan-tab', { on: isCurrent() }]} role="tab" aria-selected={String(isCurrent())}>
+                  <Show
+                    when={renamingTabId() === tab.id}
+                    fallback={(
+                      <button
+                        type="button"
+                        class="scan-tab-main"
+                        disabled={tabBusy()}
+                        onClick={() => switchTab(tab.id)}
+                        onDblClick={() => { setRenamingTabId(tab.id); setRenameDraft(tabLabel()); }}
+                        title="Click to switch tab · double-click to rename"
+                      >
+                        <span class="scan-tab-title">{tabLabel()}</span>
+                        <Show when={tabCards() > 0}>
+                          <b>{tabCards()}</b>
+                        </Show>
+                      </button>
+                    )}
+                  >
+                    <input
+                      type="text"
+                      class="scan-tab-input"
+                      value={renameDraft()}
+                      maxlength={60}
+                      autofocus
+                      onInput={(e) => setRenameDraft(e.currentTarget.value)}
+                      onBlur={() => commitRenameTab(tab.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') commitRenameTab(tab.id);
+                        else if (e.key === 'Escape') setRenamingTabId('');
+                      }}
+                    />
+                  </Show>
+                  <Show when={isCurrent() && renamingTabId() !== tab.id}>
+                    <button
+                      type="button"
+                      class="scan-tab-act"
+                      aria-label={`Rename ${tabLabel()}`}
+                      title="Rename tab"
+                      onClick={(e) => { e.stopPropagation(); setRenamingTabId(tab.id); setRenameDraft(tabLabel()); }}
+                    >✎</button>
+                  </Show>
+                  <Show when={openTabs().length > 1 || tabCards() > 0}>
+                    <button
+                      type="button"
+                      class="scan-tab-act is-close"
+                      aria-label={`Close ${tabLabel()}`}
+                      title="Close tab"
+                      disabled={tabBusy()}
+                      onClick={(e) => closeTab(tab, e)}
+                    >×</button>
+                  </Show>
+                </div>
+              );
+            }}
+          </For>
+          <button
+            type="button"
+            class="pt-tab scan-tab-new"
+            disabled={tabBusy() || openTabs().length >= 20}
+            onClick={createNewTab}
+            title="Open a new isolated scan tab (keeps your phone paired)"
+          >
+            + New tab
+          </button>
+        </nav>
+      </Show>
 
       <Show when={error()}>
         <p class="scan-alert" role="alert">{error()} <button type="button" onClick={() => setError('')}>Dismiss</button></p>
@@ -3189,7 +3437,7 @@ function ScanDeskDesk(props) {
                   class={submitIntent() === 'list' ? 'on' : ''}
                   aria-pressed={String(submitIntent() === 'list')}
                   data-testid="scan-intent-list"
-                  onClick={() => setSubmitIntent('list')}
+                  onClick={() => chooseSubmitIntent('list')}
                 >
                   List for sale
                 </button>
@@ -3198,9 +3446,18 @@ function ScanDeskDesk(props) {
                   class={submitIntent() === 'collection' ? 'on' : ''}
                   aria-pressed={String(submitIntent() === 'collection')}
                   data-testid="scan-intent-collection"
-                  onClick={() => setSubmitIntent('collection')}
+                  onClick={() => chooseSubmitIntent('collection')}
                 >
                   Add to collection
+                </button>
+                <button
+                  type="button"
+                  class={submitIntent() === 'safe' ? 'on' : ''}
+                  aria-pressed={String(submitIntent() === 'safe')}
+                  data-testid="scan-intent-safe"
+                  onClick={() => chooseSubmitIntent('safe')}
+                >
+                  Add to Safe
                 </button>
               </div>
             </section>
@@ -3252,8 +3509,13 @@ function ScanDeskDesk(props) {
             <p class={['scan-pricing-note', { bad: pricingNote().failed }]} role="status" data-testid="scan-pricing-note">{pricingNote().text}</p>
           </Show>
           <div class="scan-done-actions">
-            <a class="btn ghost" href={marketUrl('/mypokoin/collection')}>View collection</a>
-            <Show when={batch().submitResult?.intent !== 'collection'}>
+            <Show
+              when={batch().submitResult?.intent === 'safe'}
+              fallback={<a class="btn ghost" href={marketUrl('/mypokoin/collection')}>View collection</a>}
+            >
+              <a class="btn ghost" href={marketUrl('/mypokoin/safe')}>Open Trade Safe</a>
+            </Show>
+            <Show when={batch().submitResult?.intent !== 'collection' && batch().submitResult?.intent !== 'safe'}>
               <a class="btn ghost" href="/mypokoin">Open MyPokoin</a>
             </Show>
             <button type="button" class="btn" onClick={newBatch}>Scan another batch</button>
@@ -3297,7 +3559,7 @@ function ScanDeskDesk(props) {
               <Show when={selectedValueLabel()}><span class="scan-val-pill is-selected">{selectedValueLabel()}</span></Show>
             </span>
           </Show>
-          <Show when={submitIntent() !== 'collection' && value().unpricedRows > 0}>
+          <Show when={!isPriceOptionalIntent() && value().unpricedRows > 0}>
             <span class="chip warn">· {value().unpricedCards} not priced yet</span>
           </Show>
           <Show when={counts().needsReview}>
@@ -3337,8 +3599,8 @@ function ScanDeskDesk(props) {
             <span class="scan-sort-icon" aria-hidden="true">⇅</span>
             <select
               aria-label="Sort cards"
-              prop:value={scanSortValue(effectiveSort(), { isCollection: submitIntent() === 'collection' })}
-              onChange={(event) => chooseSort(parseScanSort(event.currentTarget.value, { isCollection: submitIntent() === 'collection' }))}
+              prop:value={scanSortValue(effectiveSort(), { isCollection: isPriceOptionalIntent() })}
+              onChange={(event) => chooseSort(parseScanSort(event.currentTarget.value, { isCollection: isPriceOptionalIntent() }))}
             >
               <For each={sortDropdownOptions()}>
                 {(opt) => (
@@ -3542,7 +3804,7 @@ function ScanDeskDesk(props) {
             focusedId={focusId}
             selected={selection}
             closed={closed}
-            collection={() => submitIntent() === 'collection'}
+            collection={() => isPriceOptionalIntent()}
             priceCurrency={priceCurrency}
             replacing={replaceFor}
             remapTried={remapTried}
@@ -3590,7 +3852,7 @@ function ScanDeskDesk(props) {
         )}
       >
         <div
-          class={['scan-queue', { 'intent-collection': submitIntent() === 'collection' }]}
+          class={['scan-queue', { 'intent-collection': isPriceOptionalIntent() }]}
           role="grid"
           aria-label="Scan queue"
           tabindex={0}
@@ -3831,7 +4093,7 @@ function ScanDeskDesk(props) {
                 onOpenMarketSource={(source) => openRowMarketSource(row(), source)}
                 image={images()[row().id]}
                 closed={closed()}
-                hidePrice={submitIntent() === 'collection'}
+                hidePrice={isPriceOptionalIntent()}
                 priceCurrency={priceCurrency()}
                 slot={rowSlots().get(row().id)}
                 replacing={replaceFor() === row().id}

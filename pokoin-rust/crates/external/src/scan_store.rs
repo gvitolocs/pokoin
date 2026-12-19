@@ -875,11 +875,23 @@ pub async fn latest_session(db: &DbPools, batch_id: &str) -> ApiResult<Option<Va
     Ok(row.as_ref().map(row_value))
 }
 
-/// `listOpenBatches`.
+/// `listOpenBatches` — includes active row/card counts for multi-batch scan tabs.
 pub async fn list_open_batches(db: &DbPools, seller_uid: &str) -> ApiResult<Value> {
     let pool = writer(db).await?;
     let rows = sqlx::query(
-        "select * from public.scan_batches where seller_uid = $1 and status = 'open' order by updated_at desc limit 20",
+        "select b.*,
+                coalesce(c.active_count, 0)::bigint as active_count,
+                coalesce(c.card_count, 0)::bigint as card_count
+           from public.scan_batches b
+           left join (
+             select batch_id, count(*)::bigint as active_count, coalesce(sum(quantity), 0)::bigint as card_count
+               from public.scan_items
+              where seller_uid = $1 and status = 'active'
+              group by batch_id
+           ) c on c.batch_id = b.id
+          where b.seller_uid = $1 and b.status = 'open'
+          order by b.created_at asc
+          limit 20",
     )
     .bind(seller_uid)
     .fetch_all(&pool)
@@ -889,6 +901,124 @@ pub async fn list_open_batches(db: &DbPools, seller_uid: &str) -> ApiResult<Valu
             .map(|row| rules::batch_view(&row_value(row)))
             .collect(),
     ))
+}
+
+/// Create a fresh open scan batch (PowerTools-style "+ New tab").
+pub async fn create_batch(
+    db: &DbPools,
+    seller_uid: &str,
+    title: &str,
+    defaults: &Value,
+) -> ApiResult<Value> {
+    let pool = writer(db).await?;
+    let open_count: i64 = sqlx::query_scalar(
+        "select count(*) from public.scan_batches where seller_uid = $1 and status = 'open'",
+    )
+    .bind(seller_uid)
+    .fetch_one(&pool)
+    .await?;
+    if open_count >= 20 {
+        return Err(ApiError::conflict(
+            "You already have 20 open scan tabs. Close or submit one first.",
+        )
+        .with_code("too_many_tabs"));
+    }
+    let clean_title = rules::clean_scan_text(title, 60);
+    let normalized = rules::normalize_defaults(defaults, &rules::default_batch_defaults());
+    let row = sqlx::query(
+        "insert into public.scan_batches (seller_uid, status, title, defaults, defaults_version, defaults_history)
+         values ($1, 'open', $2, $3::jsonb, 1, jsonb_build_array(jsonb_build_object('version', 1, 'defaults', $3::jsonb, 'changedAt', $4)))
+         returning *",
+    )
+    .bind(seller_uid)
+    .bind(&clean_title)
+    .bind(&normalized)
+    .bind(crate::time_util::now_ms())
+    .fetch_one(&pool)
+    .await?;
+    let mut val = row_value(&row);
+    if let Some(obj) = val.as_object_mut() {
+        obj.insert("active_count".into(), json!(0));
+        obj.insert("card_count".into(), json!(0));
+    }
+    Ok(json!({ "ok": true, "batch": rules::batch_view(&val) }))
+}
+
+/// Rename an open scan batch tab.
+pub async fn rename_batch(
+    db: &DbPools,
+    seller_uid: &str,
+    batch_id: &str,
+    title: &str,
+) -> ApiResult<Value> {
+    if !rules::is_uuid(batch_id) {
+        return Err(ApiError::bad_request("Valid batchId is required."));
+    }
+    let clean_title = rules::clean_scan_text(title, 60);
+    let pool = writer(db).await?;
+    let row = sqlx::query(
+        "update public.scan_batches
+            set title = $3, updated_at = now()
+          where id = $1::uuid and seller_uid = $2 and status = 'open'
+          returning *",
+    )
+    .bind(batch_id)
+    .bind(seller_uid)
+    .bind(&clean_title)
+    .fetch_optional(&pool)
+    .await?;
+    let Some(row) = row else {
+        return Err(ApiError::not_found("Scan tab not found."));
+    };
+    Ok(json!({ "ok": true, "batch": rules::batch_view(&row_value(&row)) }))
+}
+
+/// Retarget an active phone scan session to a different open batch tab so
+/// switching tabs automatically routes subsequent phone scans to the active tab.
+pub async fn switch_session_batch(
+    db: &DbPools,
+    seller_uid: &str,
+    session_id: &str,
+    batch_id: &str,
+) -> ApiResult<Value> {
+    if !rules::is_uuid(session_id) || !rules::is_uuid(batch_id) {
+        return Err(ApiError::bad_request(
+            "Valid sessionId and batchId are required.",
+        ));
+    }
+    let pool = writer(db).await?;
+    let mut tx = pool.begin().await?;
+    let batch = lock_batch(&mut tx, seller_uid, batch_id, false).await?;
+    if batch.get("status").and_then(Value::as_str) != Some("open") {
+        return Err(ApiError::conflict("Target scan tab is not open.").with_code("batch_closed"));
+    }
+    let updated = sqlx::query(
+        "update public.scan_sessions
+            set batch_id = $3::uuid,
+                version = version + 1,
+                last_activity_at = now(),
+                updated_at = now()
+          where id = $1::uuid and seller_uid = $2 and status in ('waiting', 'connected')
+          returning *",
+    )
+    .bind(session_id)
+    .bind(seller_uid)
+    .bind(batch_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some(updated) = updated else {
+        return Err(ApiError::conflict("Session is no longer active.").with_code("session_ended"));
+    };
+    let pairing = pairing_for_session(&mut tx, session_id).await?;
+    tx.commit().await?;
+    let now = crate::time_util::now_ms();
+    Ok(json!({
+        "ok": true,
+        "session": rules::session_view(&row_value(&updated), now),
+        "batch": rules::batch_view(&batch),
+        "pairing": pairing,
+        "serverTime": now,
+    }))
 }
 
 /// `readImage` — raw scan JPEG for a batch item owned by the seller.
@@ -2430,12 +2560,12 @@ pub async fn submit_batch(
     intent: &str,
     targets: &Value,
 ) -> ApiResult<Value> {
-    let intent = if intent == "collection" {
-        "collection"
-    } else {
-        "list"
+    let intent = match intent {
+        "collection" => "collection",
+        "safe" => "safe",
+        _ => "list",
     };
-    let targets = if intent == "collection" {
+    let targets = if intent == "collection" || intent == "safe" {
         json!({"pokoin": true, "cardtrader": false})
     } else {
         normalize_targets(targets)
@@ -2693,27 +2823,29 @@ pub async fn submit_batch(
     tx.commit().await?;
 
     // Phase 2: ownership (Firestore) — accounts-owned writer via the seam.
-    // Run with bounded concurrency so large batches (140+ cards) complete in a
-    // few seconds instead of timing out under serial per-card round-trips.
+    // Safe items live in Postgres `marketplace_safe_items` (written atomically in
+    // Phase 3), keeping live-trade stock completely separate from Collection.
     const OWNERSHIP_CONCURRENCY: usize = 16;
     let mut ownership_count = 0usize;
-    for chunk in created.chunks(OWNERSHIP_CONCURRENCY) {
-        let futs: Vec<_> = chunk
-            .iter()
-            .map(|entry| {
-                ownership.upsert(ScanOwnershipArgs {
-                    uid: seller_uid.to_string(),
-                    row: entry.row.clone(),
-                    batch_id: batch_id.to_string(),
-                    listing_id: entry.listing_id.clone(),
+    if intent != "safe" {
+        for chunk in created.chunks(OWNERSHIP_CONCURRENCY) {
+            let futs: Vec<_> = chunk
+                .iter()
+                .map(|entry| {
+                    ownership.upsert(ScanOwnershipArgs {
+                        uid: seller_uid.to_string(),
+                        row: entry.row.clone(),
+                        batch_id: batch_id.to_string(),
+                        listing_id: entry.listing_id.clone(),
+                    })
                 })
-            })
-            .collect();
-        match futures_util::future::try_join_all(futs).await {
-            Ok(done) => ownership_count += done.len(),
-            Err(error) => {
-                rollback_created_listings(&pool, &inserted_ids, &inserted_sources).await;
-                return Err(error);
+                .collect();
+            match futures_util::future::try_join_all(futs).await {
+                Ok(done) => ownership_count += done.len(),
+                Err(error) => {
+                    rollback_created_listings(&pool, &inserted_ids, &inserted_sources).await;
+                    return Err(error);
+                }
             }
         }
     }
@@ -2774,6 +2906,53 @@ pub async fn submit_batch(
                     .with_code("listing_activate_failed"));
                 }
             }
+        }
+        if intent == "safe" {
+            let row = &entry.row;
+            let row_game = rules::item_game(row, batch_defaults);
+            let foil = row
+                .get("foil_state")
+                .and_then(Value::as_str)
+                .unwrap_or("standard");
+            let price_opt = rules::row_f64(row, "price_pkn").filter(|v| v.is_finite() && *v > 0.0);
+            sqlx::query(
+                "insert into public.marketplace_safe_items (
+                   owner_uid, card_id, marketplace_game, card_name, set_name,
+                   collector_number, card_image_url, condition, language, foil_state,
+                   reverse, first_edition, signed, altered, graded, grading_company,
+                   grade, certification_id, quantity, trade_value_pkn, notes,
+                   source, source_scan_batch_id, source_scan_item_id
+                 ) values (
+                   $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,'pokoin_scan_batch',$22::uuid,$23::uuid
+                 )
+                 on conflict (source_scan_item_id) where source_scan_item_id is not null do nothing",
+            )
+            .bind(seller_uid)
+            .bind(&entry.card_id)
+            .bind(&row_game)
+            .bind(row.get("card_name").and_then(Value::as_str).unwrap_or(""))
+            .bind(row.get("set_name").and_then(Value::as_str).unwrap_or(""))
+            .bind(row.get("collector_number").and_then(Value::as_str).unwrap_or(""))
+            .bind(row.get("image_url").and_then(Value::as_str).unwrap_or(""))
+            .bind(row.get("condition").and_then(Value::as_str).unwrap_or("NM"))
+            .bind(row.get("language").and_then(Value::as_str).unwrap_or("EN"))
+            .bind(foil)
+            .bind(foil == "reverse")
+            .bind(row.get("first_edition") == Some(&Value::Bool(true)))
+            .bind(row.get("signed") == Some(&Value::Bool(true)))
+            .bind(row.get("altered") == Some(&Value::Bool(true)))
+            .bind(row.get("graded") == Some(&Value::Bool(true)))
+            .bind(row.get("grading_company").and_then(Value::as_str))
+            .bind(row.get("grade").and_then(Value::as_str))
+            .bind(row.get("certification_id").and_then(Value::as_str))
+            .bind(entry.quantity.clamp(1, 999) as i32)
+            .bind(price_opt)
+            .bind(row.get("seller_comment").and_then(Value::as_str).unwrap_or(""))
+            .bind(batch_id)
+            .bind(&entry.item_id)
+            .execute(&mut *tx)
+            .await?;
+            ownership_count += 1;
         }
         let (seq, _) = bump_batch(&mut tx, batch_id, 0).await?;
         sqlx::query(
@@ -3055,6 +3234,13 @@ pub async fn mutate_batch(
         "restore" => set_status(db, seller_uid, item_id, "removed", "active").await,
         "duplicate" => duplicate_item(db, seller_uid, item_id).await,
         "unmerge" => unmerge_item(db, seller_uid, item_id).await,
+        "rename" => {
+            let title = payload
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            rename_batch(db, seller_uid, batch_id, title).await
+        }
         "discard" => discard_batch(db, seller_uid, batch_id).await,
         "submit" => {
             let submit_key = payload

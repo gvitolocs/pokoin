@@ -3875,4 +3875,96 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 }
 .c-price-calc-preview.is-invalid {
   color: var(--scan-bad, #f87171);
+
+/* PowerTools-style multi-batch Scan tabs */
+.scan-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0.25rem 0 0.75rem;
+}
+.scan-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--g4, #282433);
+  background: var(--g2, #14121c);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+  transition: border-color 150ms ease, background 150ms ease, color 150ms ease;
+}
+.scan-tab:hover {
+  border-color: rgb(255 255 255 / 0.22);
+  color: var(--text, #fff);
+}
+.scan-tab.on {
+  border-color: rgba(247, 211, 84, 0.55);
+  background: rgba(247, 211, 84, 0.12);
+  color: var(--yellow, #ffd33d);
+}
+.scan-tab-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  padding: 2px 2px;
+}
+.scan-tab-main b {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: inherit;
+}
+.scan-tab-input {
+  width: 9rem;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--yellow, #ffd33d);
+  background: var(--g1, #0d0b14);
+  color: var(--text, #fff);
+  font: inherit;
+  font-size: 12px;
+}
+.scan-tab-act {
+  background: none;
+  border: 0;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0 4px;
+  font-size: 13px;
+  line-height: 1;
+  border-radius: 999px;
+}
+.scan-tab-act:hover {
+  color: var(--text, #fff);
+}
+.scan-tab-act.is-close:hover {
+  color: var(--error, #f87171);
+}
+.scan-tab-new {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px dashed var(--g4, #282433);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.scan-tab-new:hover:not(:disabled) {
+  border-color: rgba(247, 211, 84, 0.55);
+  color: var(--yellow, #ffd33d);
 }
