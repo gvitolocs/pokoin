@@ -1154,6 +1154,36 @@ button, input, select { font: inherit; color: inherit; }
   height: 100%;
 }
 
+.cart-drop-card .cart-drop-remove {
+  position: absolute;
+  top: 0.3rem;
+  left: 0.3rem;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.35rem;
+  height: 1.35rem;
+  padding: 0;
+  border: 1.5px solid rgb(255 255 255 / 0.32);
+  border-radius: 50%;
+  background: #dc2626;
+  color: #fff;
+  box-shadow: 0 3px 10px rgb(0 0 0 / 0.55);
+  cursor: pointer;
+  transition: background-color 120ms ease, transform 120ms ease;
+}
+
+.cart-drop-card .cart-drop-remove:hover,
+.cart-drop-card .cart-drop-remove:focus-visible {
+  background: #ef4444;
+  transform: scale(1.08);
+}
+
+.cart-drop-card .cart-drop-remove:active {
+  transform: scale(0.94);
+}
+
 .cart-drop-card img,
 .cart-drop-card .card-art {
   display: block;
