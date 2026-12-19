@@ -1753,6 +1753,24 @@ pub trait ScanOwnership: Send + Sync {
         &'a self,
         args: ScanOwnershipArgs,
     ) -> futures_util::future::BoxFuture<'a, ApiResult<Value>>;
+
+    /// Batch ownership upsert; production overrides with Firestore `get_all` + `commit_batch`
+    /// so 150-card batches complete in ~2 HTTP roundtrips instead of 300.
+    fn upsert_batch<'a>(
+        &'a self,
+        items: Vec<ScanOwnershipArgs>,
+    ) -> futures_util::future::BoxFuture<'a, ApiResult<usize>> {
+        Box::pin(async move {
+            const CHUNK: usize = 16;
+            let mut count = 0usize;
+            for chunk in items.chunks(CHUNK) {
+                let futs: Vec<_> = chunk.iter().cloned().map(|a| self.upsert(a)).collect();
+                let done = futures_util::future::try_join_all(futs).await?;
+                count += done.len();
+            }
+            Ok(count)
+        })
+    }
 }
 
 /// Default: no ownership writer wired → submit fails closed (503).
@@ -2689,96 +2707,274 @@ pub async fn submit_batch(
     let mut inserted_sources: Vec<String> = Vec::new();
     let mut created: Vec<Created> = Vec::new();
     let batch_defaults = batch.get("defaults");
-    for row in &rows {
-        let row_game = rules::item_game(row, batch_defaults);
-        let mut listing_id: Option<String> = None;
-        if write_pokoin {
+    let seller_label = if seller_name.trim().is_empty() {
+        "Pokoin seller"
+    } else {
+        seller_name
+    };
+    // Compute all box slots ONCE in memory from `&rows` instead of querying
+    // `scan_items` N times inside the loop.
+    let batch_slots = rules::box_slots(&rows);
+
+    let mut listing_by_source: std::collections::HashMap<String, (String, String)> =
+        std::collections::HashMap::new();
+    if write_pokoin && !rows.is_empty() {
+        let mut v_card_id: Vec<String> = Vec::with_capacity(rows.len());
+        let mut v_cond: Vec<String> = Vec::with_capacity(rows.len());
+        let mut v_lang: Vec<String> = Vec::with_capacity(rows.len());
+        let mut v_price: Vec<f64> = Vec::with_capacity(rows.len());
+        let mut v_qty: Vec<i32> = Vec::with_capacity(rows.len());
+        let mut v_signed: Vec<bool> = Vec::with_capacity(rows.len());
+        let mut v_reverse: Vec<bool> = Vec::with_capacity(rows.len());
+        let mut v_first_ed: Vec<bool> = Vec::with_capacity(rows.len());
+        let mut v_foil: Vec<String> = Vec::with_capacity(rows.len());
+        let mut v_graded: Vec<bool> = Vec::with_capacity(rows.len());
+        let mut v_gcomp: Vec<Option<String>> = Vec::with_capacity(rows.len());
+        let mut v_grade: Vec<Option<String>> = Vec::with_capacity(rows.len());
+        let mut v_cert: Vec<Option<String>> = Vec::with_capacity(rows.len());
+        let mut v_comment: Vec<String> = Vec::with_capacity(rows.len());
+        let mut v_src_id: Vec<String> = Vec::with_capacity(rows.len());
+        let mut v_cname: Vec<String> = Vec::with_capacity(rows.len());
+        let mut v_cimg: Vec<String> = Vec::with_capacity(rows.len());
+        let mut v_set: Vec<String> = Vec::with_capacity(rows.len());
+        let mut v_cnum: Vec<String> = Vec::with_capacity(rows.len());
+        let mut v_loc: Vec<String> = Vec::with_capacity(rows.len());
+        let mut v_altered: Vec<bool> = Vec::with_capacity(rows.len());
+        let mut v_game: Vec<String> = Vec::with_capacity(rows.len());
+
+        for row in &rows {
+            let row_game = rules::item_game(row, batch_defaults);
             let item_id = row
                 .get("id")
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string();
-            let source_listing_id = format!("scan:{item_id}");
-            let location = scan_listing_location(db, row, &batch_id).await;
-            let inserted = sqlx::query(
-                "insert into public.marketplace_user_listings (
-                   card_id, seller_uid, seller_name, condition, language, price_pkn, quantity_available, signed, reverse,
-                   first_edition, foil_state, graded, grading_company, grade, certification_id, seller_comment, source,
-                   source_listing_id, card_name, card_image_url, set_name, collector_number, location, altered,
-                   marketplace_game, status
-                 ) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'pokoin_scan_batch',$17,$18,$19,$20,$21,$22,$23,$24,'inactive')
-                 on conflict (source_listing_id) where source = 'pokoin_scan_batch' and source_listing_id <> '' and source_listing_id not like 'ct:%'
-                 do update set
-                   card_id = excluded.card_id, seller_name = excluded.seller_name, condition = excluded.condition,
-                   language = excluded.language, price_pkn = excluded.price_pkn, quantity_available = excluded.quantity_available,
-                   signed = excluded.signed, reverse = excluded.reverse, first_edition = excluded.first_edition,
-                   foil_state = excluded.foil_state, graded = excluded.graded, grading_company = excluded.grading_company,
-                   grade = excluded.grade, certification_id = excluded.certification_id, seller_comment = excluded.seller_comment,
-                   card_name = excluded.card_name, card_image_url = excluded.card_image_url, set_name = excluded.set_name,
-                   collector_number = excluded.collector_number, location = excluded.location, altered = excluded.altered,
-                   marketplace_game = excluded.marketplace_game,
-                   status = 'inactive', updated_at = now()
-                 where public.marketplace_user_listings.status = 'inactive'
-                 returning id::text as id, status",
-            )
-            .bind(row.get("card_id").and_then(Value::as_str).unwrap_or_default())
-            .bind(seller_uid)
-            .bind(if seller_name.trim().is_empty() { "Pokoin seller" } else { seller_name })
-            .bind(row.get("condition").and_then(Value::as_str).unwrap_or("NM"))
-            .bind(row.get("language").and_then(Value::as_str).unwrap_or("EN"))
-            .bind(if rules::row_priced(row) { rules::row_f64(row, "price_pkn").unwrap_or(0.0) } else { 0.0 })
-            .bind(row.get("quantity").and_then(Value::as_i64).unwrap_or(1))
-            .bind(row.get("signed") == Some(&Value::Bool(true)))
-            .bind(row.get("foil_state").and_then(Value::as_str) == Some("reverse"))
-            .bind(row.get("first_edition") == Some(&Value::Bool(true)))
-            .bind(row.get("foil_state").and_then(Value::as_str).unwrap_or("standard"))
-            .bind(row.get("graded") == Some(&Value::Bool(true)))
-            .bind(row.get("grading_company").and_then(Value::as_str))
-            .bind(row.get("grade").and_then(Value::as_str))
-            .bind(row.get("certification_id").and_then(Value::as_str))
-            .bind(row.get("seller_comment").and_then(Value::as_str).unwrap_or(""))
-            .bind(&source_listing_id)
-            .bind(row.get("card_name").and_then(Value::as_str).unwrap_or(""))
-            .bind(row.get("image_url").and_then(Value::as_str).unwrap_or(""))
-            .bind({
-                let raw_set = row.get("set_name").and_then(Value::as_str).unwrap_or("");
-                if raw_set.is_empty() {
-                    pokoin_api_common::game::ingest_game_config(&row_game)
-                        .map(|g| g.display_name)
-                        .unwrap_or("Pokemon")
-                } else {
-                    raw_set
-                }
-            })
-            .bind(if row.get("collector_number").and_then(Value::as_str).unwrap_or("").is_empty() { row.get("card_id").and_then(Value::as_str).unwrap_or("") } else { row.get("collector_number").and_then(Value::as_str).unwrap_or("") })
-            .bind(&location)
-            .bind(row.get("altered") == Some(&Value::Bool(true)))
-            .bind(&row_game)
-            .fetch_optional(&mut *tx)
-            .await?;
-            let (id, status) = match inserted {
-                Some(row) => (
-                    row.try_get::<String, _>("id").ok(),
-                    row.try_get::<String, _>("status").ok(),
-                ),
-                None => {
-                    let existing = sqlx::query(
-                        "select id::text as id, status from public.marketplace_user_listings
-                          where source = 'pokoin_scan_batch' and source_listing_id = $1",
-                    )
-                    .bind(&source_listing_id)
-                    .fetch_optional(&mut *tx)
-                    .await?;
-                    match existing {
-                        Some(row) => (
-                            row.try_get::<String, _>("id").ok(),
-                            row.try_get::<String, _>("status").ok(),
-                        ),
-                        None => (None, None),
-                    }
+            let raw_loc = row
+                .get("location")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let location = if raw_loc.is_empty() {
+                raw_loc
+            } else {
+                match batch_slots.get(item_id.as_str()) {
+                    Some(slot) => format!(
+                        "{raw_loc}{}",
+                        rules::slot_text(
+                            slot,
+                            slot.get("stackSize").and_then(Value::as_i64).unwrap_or(1)
+                        )
+                    ),
+                    None => raw_loc,
                 }
             };
-            listing_id = id.clone();
+            let foil = row
+                .get("foil_state")
+                .and_then(Value::as_str)
+                .unwrap_or("standard");
+            let raw_set = row.get("set_name").and_then(Value::as_str).unwrap_or("");
+            let set_name = if raw_set.is_empty() {
+                pokoin_api_common::game::ingest_game_config(&row_game)
+                    .map(|g| g.display_name)
+                    .unwrap_or("Pokemon")
+                    .to_string()
+            } else {
+                raw_set.to_string()
+            };
+            let card_id = row
+                .get("card_id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let cnum_raw = row
+                .get("collector_number")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let cnum = if cnum_raw.is_empty() {
+                card_id.clone()
+            } else {
+                cnum_raw.to_string()
+            };
+
+            v_card_id.push(card_id);
+            v_cond.push(
+                row.get("condition")
+                    .and_then(Value::as_str)
+                    .unwrap_or("NM")
+                    .to_string(),
+            );
+            v_lang.push(
+                row.get("language")
+                    .and_then(Value::as_str)
+                    .unwrap_or("EN")
+                    .to_string(),
+            );
+            v_price.push(if rules::row_priced(row) {
+                rules::row_f64(row, "price_pkn").unwrap_or(0.0)
+            } else {
+                0.0
+            });
+            v_qty.push(
+                row.get("quantity")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(1)
+                    .clamp(1, 100_000) as i32,
+            );
+            v_signed.push(row.get("signed") == Some(&Value::Bool(true)));
+            v_reverse.push(foil == "reverse");
+            v_first_ed.push(row.get("first_edition") == Some(&Value::Bool(true)));
+            v_foil.push(foil.to_string());
+            v_graded.push(row.get("graded") == Some(&Value::Bool(true)));
+            v_gcomp.push(
+                row.get("grading_company")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+            );
+            v_grade.push(row.get("grade").and_then(Value::as_str).map(str::to_string));
+            v_cert.push(
+                row.get("certification_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+            );
+            v_comment.push(
+                row.get("seller_comment")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+            );
+            v_src_id.push(format!("scan:{item_id}"));
+            v_cname.push(
+                row.get("card_name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+            );
+            v_cimg.push(
+                row.get("image_url")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+            );
+            v_set.push(set_name);
+            v_cnum.push(cnum);
+            v_loc.push(location);
+            v_altered.push(row.get("altered") == Some(&Value::Bool(true)));
+            v_game.push(row_game);
+        }
+
+        let upserted = sqlx::query(
+            "insert into public.marketplace_user_listings (
+               card_id, seller_uid, seller_name, condition, language, price_pkn, quantity_available, signed, reverse,
+               first_edition, foil_state, graded, grading_company, grade, certification_id, seller_comment, source,
+               source_listing_id, card_name, card_image_url, set_name, collector_number, location, altered,
+               marketplace_game, status
+             )
+             select u.card_id, $1, $2, u.condition, u.language, u.price_pkn, u.quantity_available, u.signed, u.reverse,
+                    u.first_edition, u.foil_state, u.graded, u.grading_company, u.grade, u.certification_id, u.seller_comment,
+                    'pokoin_scan_batch', u.source_listing_id, u.card_name, u.card_image_url, u.set_name, u.collector_number,
+                    u.location, u.altered, u.marketplace_game, 'inactive'
+               from unnest(
+                 $3::text[], $4::text[], $5::text[], $6::double precision[], $7::integer[], $8::boolean[], $9::boolean[],
+                 $10::boolean[], $11::text[], $12::boolean[], $13::text[], $14::text[], $15::text[], $16::text[],
+                 $17::text[], $18::text[], $19::text[], $20::text[], $21::text[], $22::text[], $23::boolean[], $24::text[]
+               ) as u(
+                 card_id, condition, language, price_pkn, quantity_available, signed, reverse,
+                 first_edition, foil_state, graded, grading_company, grade, certification_id, seller_comment,
+                 source_listing_id, card_name, card_image_url, set_name, collector_number, location, altered, marketplace_game
+               )
+             on conflict (source_listing_id) where source = 'pokoin_scan_batch' and source_listing_id <> '' and source_listing_id not like 'ct:%'
+             do update set
+               card_id = excluded.card_id, seller_name = excluded.seller_name, condition = excluded.condition,
+               language = excluded.language, price_pkn = excluded.price_pkn, quantity_available = excluded.quantity_available,
+               signed = excluded.signed, reverse = excluded.reverse, first_edition = excluded.first_edition,
+               foil_state = excluded.foil_state, graded = excluded.graded, grading_company = excluded.grading_company,
+               grade = excluded.grade, certification_id = excluded.certification_id, seller_comment = excluded.seller_comment,
+               card_name = excluded.card_name, card_image_url = excluded.card_image_url, set_name = excluded.set_name,
+               collector_number = excluded.collector_number, location = excluded.location, altered = excluded.altered,
+               marketplace_game = excluded.marketplace_game,
+               status = 'inactive', updated_at = now()
+             where public.marketplace_user_listings.status = 'inactive'
+             returning id::text as id, source_listing_id, status",
+        )
+        .bind(seller_uid)
+        .bind(seller_label)
+        .bind(&v_card_id)
+        .bind(&v_cond)
+        .bind(&v_lang)
+        .bind(&v_price)
+        .bind(&v_qty)
+        .bind(&v_signed)
+        .bind(&v_reverse)
+        .bind(&v_first_ed)
+        .bind(&v_foil)
+        .bind(&v_graded)
+        .bind(&v_gcomp)
+        .bind(&v_grade)
+        .bind(&v_cert)
+        .bind(&v_comment)
+        .bind(&v_src_id)
+        .bind(&v_cname)
+        .bind(&v_cimg)
+        .bind(&v_set)
+        .bind(&v_cnum)
+        .bind(&v_loc)
+        .bind(&v_altered)
+        .bind(&v_game)
+        .fetch_all(&mut *tx)
+        .await?;
+
+        for r in upserted {
+            if let (Ok(id), Ok(src), Ok(status)) = (
+                r.try_get::<String, _>("id"),
+                r.try_get::<String, _>("source_listing_id"),
+                r.try_get::<String, _>("status"),
+            ) {
+                listing_by_source.insert(src, (id, status));
+            }
+        }
+        // Any row skipped by the `where status = 'inactive'` guard already exists in a
+        // non-inactive state — look them up in one batch so conflict errors match verbatim.
+        let missing: Vec<String> = v_src_id
+            .iter()
+            .filter(|src| !listing_by_source.contains_key(src.as_str()))
+            .cloned()
+            .collect();
+        if !missing.is_empty() {
+            let existing = sqlx::query(
+                "select id::text as id, source_listing_id, status
+                   from public.marketplace_user_listings
+                  where source = 'pokoin_scan_batch' and source_listing_id = any($1::text[])",
+            )
+            .bind(&missing)
+            .fetch_all(&mut *tx)
+            .await?;
+            for r in existing {
+                if let (Ok(id), Ok(src), Ok(status)) = (
+                    r.try_get::<String, _>("id"),
+                    r.try_get::<String, _>("source_listing_id"),
+                    r.try_get::<String, _>("status"),
+                ) {
+                    listing_by_source.insert(src, (id, status));
+                }
+            }
+        }
+    }
+
+    for row in &rows {
+        let item_id = row
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let mut listing_id: Option<String> = None;
+        if write_pokoin {
+            let source_listing_id = format!("scan:{item_id}");
+            let (id, status) = match listing_by_source.get(&source_listing_id) {
+                Some((id, status)) => (Some(id.clone()), Some(status.clone())),
+                None => (None, None),
+            };
+            listing_id = id;
             if listing_id.is_none() {
                 return Err(ApiError::new(500, "Listing insert did not return an id.")
                     .with_code("listing_missing"));
@@ -2801,15 +2997,11 @@ pub async fn submit_batch(
             }
             if let Some(id) = &listing_id {
                 inserted_ids.push(id.clone());
-                inserted_sources.push(source_listing_id.clone());
+                inserted_sources.push(source_listing_id);
             }
         }
         created.push(Created {
-            item_id: row
-                .get("id")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string(),
+            item_id,
             listing_id,
             card_id: row
                 .get("card_id")
@@ -2825,32 +3017,27 @@ pub async fn submit_batch(
     // Phase 2: ownership (Firestore) — accounts-owned writer via the seam.
     // Safe items live in Postgres `marketplace_safe_items` (written atomically in
     // Phase 3), keeping live-trade stock completely separate from Collection.
-    const OWNERSHIP_CONCURRENCY: usize = 16;
     let mut ownership_count = 0usize;
-    if intent != "safe" {
-        for chunk in created.chunks(OWNERSHIP_CONCURRENCY) {
-            let futs: Vec<_> = chunk
-                .iter()
-                .map(|entry| {
-                    ownership.upsert(ScanOwnershipArgs {
-                        uid: seller_uid.to_string(),
-                        row: entry.row.clone(),
-                        batch_id: batch_id.to_string(),
-                        listing_id: entry.listing_id.clone(),
-                    })
-                })
-                .collect();
-            match futures_util::future::try_join_all(futs).await {
-                Ok(done) => ownership_count += done.len(),
-                Err(error) => {
-                    rollback_created_listings(&pool, &inserted_ids, &inserted_sources).await;
-                    return Err(error);
-                }
+    if intent != "safe" && !created.is_empty() {
+        let ownership_args: Vec<ScanOwnershipArgs> = created
+            .iter()
+            .map(|entry| ScanOwnershipArgs {
+                uid: seller_uid.to_string(),
+                row: entry.row.clone(),
+                batch_id: batch_id.to_string(),
+                listing_id: entry.listing_id.clone(),
+            })
+            .collect();
+        match ownership.upsert_batch(ownership_args).await {
+            Ok(done) => ownership_count = done,
+            Err(error) => {
+                rollback_created_listings(&pool, &inserted_ids, &inserted_sources).await;
+                return Err(error);
             }
         }
     }
 
-    // Phase 3: activate + mark submitted in one transaction.
+    // Phase 3: activate + mark submitted in one transaction (bulk SQL).
     let mut tx = pool.begin().await?;
     let batch = lock_batch(&mut tx, seller_uid, batch_id, false).await?;
     if batch.get("status").and_then(Value::as_str) == Some("submitted") {
@@ -2875,39 +3062,69 @@ pub async fn submit_batch(
         }
     }
     let mut paused = 0usize;
-    for entry in &created {
-        if write_pokoin {
+    if write_pokoin && !created.is_empty() {
+        let mut active_ids: Vec<uuid::Uuid> = Vec::new();
+        let mut active_srcs: Vec<String> = Vec::new();
+        let mut paused_ids: Vec<uuid::Uuid> = Vec::new();
+        let mut paused_srcs: Vec<String> = Vec::new();
+        for entry in &created {
             if let Some(listing_id) = &entry.listing_id {
-                // Unpriced stock (only possible with batch pricing) is listed
-                // paused at 0, as Card Rails lists an unquoted copy.
-                let status = if rules::row_priced(&entry.row) {
-                    "active"
+                let uid = uuid::Uuid::parse_str(listing_id).map_err(|_| {
+                    ApiError::conflict("Could not activate scan listing (invalid id).")
+                        .with_code("listing_activate_failed")
+                })?;
+                let src = format!("scan:{}", entry.item_id);
+                if rules::row_priced(&entry.row) {
+                    active_ids.push(uid);
+                    active_srcs.push(src);
                 } else {
-                    "paused"
-                };
-                if status == "paused" {
                     paused += 1;
-                }
-                let activated = sqlx::query(
-                    "update public.marketplace_user_listings
-                       set status = $3, updated_at = now()
-                     where id = $1::uuid and source = 'pokoin_scan_batch' and source_listing_id = $2 and status = 'inactive'
-                     returning id",
-                )
-                .bind(listing_id)
-                .bind(format!("scan:{}", entry.item_id))
-                .bind(status)
-                .fetch_optional(&mut *tx)
-                .await?;
-                if activated.is_none() {
-                    return Err(ApiError::conflict(
-                        "Could not activate scan listing (not pending).",
-                    )
-                    .with_code("listing_activate_failed"));
+                    paused_ids.push(uid);
+                    paused_srcs.push(src);
                 }
             }
         }
-        if intent == "safe" {
+        if !active_ids.is_empty() {
+            let n = sqlx::query(
+                "update public.marketplace_user_listings as l
+                    set status = 'active', updated_at = now()
+                   from unnest($1::uuid[], $2::text[]) as u(id, src)
+                  where l.id = u.id and l.source = 'pokoin_scan_batch' and l.source_listing_id = u.src and l.status = 'inactive'",
+            )
+            .bind(&active_ids)
+            .bind(&active_srcs)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected() as usize;
+            if n != active_ids.len() {
+                return Err(
+                    ApiError::conflict("Could not activate scan listing (not pending).")
+                        .with_code("listing_activate_failed"),
+                );
+            }
+        }
+        if !paused_ids.is_empty() {
+            let n = sqlx::query(
+                "update public.marketplace_user_listings as l
+                    set status = 'paused', updated_at = now()
+                   from unnest($1::uuid[], $2::text[]) as u(id, src)
+                  where l.id = u.id and l.source = 'pokoin_scan_batch' and l.source_listing_id = u.src and l.status = 'inactive'",
+            )
+            .bind(&paused_ids)
+            .bind(&paused_srcs)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected() as usize;
+            if n != paused_ids.len() {
+                return Err(
+                    ApiError::conflict("Could not activate scan listing (not pending).")
+                        .with_code("listing_activate_failed"),
+                );
+            }
+        }
+    }
+    if intent == "safe" {
+        for entry in &created {
             let row = &entry.row;
             let row_game = rules::item_game(row, batch_defaults);
             let foil = row
@@ -2954,13 +3171,43 @@ pub async fn submit_batch(
             .await?;
             ownership_count += 1;
         }
-        let (seq, _) = bump_batch(&mut tx, batch_id, 0).await?;
-        sqlx::query(
-            "update public.scan_items set status = 'submitted', listing_id = $2::uuid, seq = $3, updated_at = now() where id = $1::uuid",
+    }
+    if !created.is_empty() {
+        let count_i64 = created.len() as i64;
+        let bumped = sqlx::query(
+            "update public.scan_batches
+                set item_seq = item_seq + $2, updated_at = now()
+              where id = $1::uuid
+              returning item_seq",
         )
-        .bind(&entry.item_id)
-        .bind(&entry.listing_id)
-        .bind(seq)
+        .bind(batch_id)
+        .bind(count_i64)
+        .fetch_one(&mut *tx)
+        .await?;
+        let end_seq = pokoin_api_common::pg::number_i64(&bumped, "item_seq").unwrap_or(count_i64);
+        let start_seq = end_seq - count_i64;
+        let item_uuids: Vec<uuid::Uuid> = created
+            .iter()
+            .filter_map(|e| uuid::Uuid::parse_str(&e.item_id).ok())
+            .collect();
+        let listing_uuids: Vec<Option<uuid::Uuid>> = created
+            .iter()
+            .map(|e| {
+                e.listing_id
+                    .as_deref()
+                    .and_then(|s| uuid::Uuid::parse_str(s).ok())
+            })
+            .collect();
+        let seqs: Vec<i64> = (1..=count_i64).map(|k| start_seq + k).collect();
+        sqlx::query(
+            "update public.scan_items as i
+                set status = 'submitted', listing_id = u.listing_id, seq = u.seq, updated_at = now()
+               from unnest($1::uuid[], $2::uuid[], $3::bigint[]) as u(id, listing_id, seq)
+              where i.id = u.id",
+        )
+        .bind(&item_uuids)
+        .bind(&listing_uuids)
+        .bind(&seqs)
         .execute(&mut *tx)
         .await?;
     }
@@ -3337,6 +3584,7 @@ async fn run_cardtrader_push_chunks(
 }
 
 /// Listing location with the box slot suffix (`listingLocationOf`).
+#[allow(dead_code)]
 async fn scan_listing_location(db: &DbPools, row: &Value, batch_id: &str) -> String {
     let location = row
         .get("location")
@@ -3364,6 +3612,7 @@ async fn scan_listing_location(db: &DbPools, row: &Value, batch_id: &str) -> Str
     }
 }
 
+#[allow(dead_code)]
 async fn active_items(db: &DbPools, batch_id: &str) -> ApiResult<Vec<Value>> {
     let pool = writer(db).await?;
     let rows = sqlx::query(
