@@ -107,6 +107,7 @@ import { applyListingLive, subscribeListingLive } from '@market/listing-live.js'
 import { conditionChipSrc, publicShopSellerLabel, sellerHref } from '@market/listing-meta.js';
 import { listingsKnown, rememberListingRows } from '@market/listings-cache.js';
 import { flagSrc, languagesForNationality } from '@market/locale.js';
+import { hasLocalizedNames, loadLocalizedNames, localizedCardName } from '@market/localized-names.js';
 import { currencyFromSearch, fiatFromPkn, pknRateLabel } from '@market/pkn.js';
 import { pokemonHref, speciesFromCard } from '@market/pokemon-hubs.js';
 import { clearActiveDeskCard, setActiveDeskCard } from '@market/poko-chat.js';
@@ -1209,6 +1210,58 @@ function CardDesk(props) {
         neighborWindow().prev,
         neighborWindow().next,
       ], 12)));
+  const [localizedTick, setLocalizedTick] = createSignal(0);
+  const nativeCardLang = createMemo(() => {
+    if (deskGame !== 'pokemon') return '';
+    const row = card();
+    const nat = String(row?.nationality || '').trim().toLowerCase();
+    const activeChip = String(shownLang() || '').trim().toLowerCase();
+    const routeLang = String(lang || '').trim().toLowerCase();
+    if (nat === 'japanese' || activeChip === 'jp' || routeLang === 'jp') return 'jp';
+    const chipCode = activeChip === 'zh-cn' ? 'zh' : activeChip === 'zh-tw' ? 'zht' : activeChip;
+    if (chipCode && chipCode !== 'en' && hasLocalizedNames(chipCode)) return chipCode;
+    if (routeLang && routeLang !== 'en' && hasLocalizedNames(routeLang)) return routeLang;
+    return '';
+  });
+  createEffect(nativeCardLang, (code) => {
+    if (!code || !hasLocalizedNames(code)) return;
+    let alive = true;
+    loadLocalizedNames(code).then((ready) => {
+      if (alive && ready) setLocalizedTick((n) => n + 1);
+    });
+    return () => { alive = false; };
+  });
+  const nativeCardName = createMemo(() => {
+    localizedTick();
+    const code = nativeCardLang();
+    if (!code) return '';
+    const row = card();
+    const eng = displayName(row);
+    if (!eng) return '';
+    let found = '';
+    if (code === 'jp') {
+      found = String(row?.japaneseName || row?.japanese_name || '').trim()
+        || (String(lang || '').toLowerCase() === 'jp' ? String(row?.localized_name || row?.localizedName || '').trim() : '')
+        || localizedCardName(eng, 'jp');
+    } else {
+      found = (String(lang || '').toLowerCase() === code ? String(row?.localized_name || row?.localizedName || '').trim() : '')
+        || localizedCardName(eng, code);
+    }
+    if (!found || found.toLowerCase() === eng.toLowerCase()) return '';
+    return found;
+  });
+  const nativeSetName = createMemo(() => {
+    const code = nativeCardLang();
+    if (!code) return '';
+    const row = card();
+    const engSet = setName();
+    const found = code === 'jp'
+      ? String(row?.japaneseSet || row?.japanese_set || (String(lang || '').toLowerCase() === 'jp' ? (row?.localized_set || row?.localizedSet || '') : '')).trim()
+      : (String(lang || '').toLowerCase() === code ? String(row?.localized_set || row?.localizedSet || '').trim() : '');
+    if (!found || (engSet && found.toLowerCase() === engSet.toLowerCase())) return '';
+    return found;
+  });
+
   const cardPath = createMemo(() => card().canonicalPath || cardHref(card()));
   const publicCardPath = createMemo(() => publicGamePath(cardPath(), game().id) || cardPath());
   const speciesHref = () => (species() ? pokemonHref(card(), lang) : '');
@@ -1572,7 +1625,7 @@ function CardDesk(props) {
         <article class="card-page flutter-page">
           <CardSelectGrid class="card-desk-select" contents cards={card()?.id ? [card(), ...related()] : related()}>
             <SeoHead
-              title={cardDocumentTitle(card())}
+              title={cardDocumentTitle(card(), '', nativeCardName())}
               description={cardSeoDescription(card())}
               canonical={publicCardPath()}
               image={art()}
@@ -1601,6 +1654,9 @@ function CardDesk(props) {
                       }));
                     }}
                   >{displayName(card())}</span>
+                  <Show when={nativeCardName()}>
+                    <span class="asset-native-name" lang={nativeCardLang() === 'jp' ? 'ja' : nativeCardLang()}>{nativeCardName()}</span>
+                  </Show>
                   <Show when={identityEmoji()}><span class="asset-emoji"> {identityEmoji()}</span></Show>
                 </h1>
                 <OfferBar
@@ -1656,6 +1712,9 @@ function CardDesk(props) {
                         }));
                       }}
                     >{setName()}</a>
+                    <Show when={nativeSetName()}>
+                      <span class="asset-native-set" lang={nativeCardLang() === 'jp' ? 'ja' : nativeCardLang()}> · {nativeSetName()}</span>
+                    </Show>
                   </Show>
                   <Show when={collector()}>
                     {setName() ? ' ' : ''}

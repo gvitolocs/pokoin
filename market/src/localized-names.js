@@ -58,20 +58,85 @@ function priorOf(english) {
 export function buildLocalizedPool(rows) {
   const pool = [];
   const exact = new Map();
+  const byEnglish = new Map();
+  const byEnglishExact = new Map();
   const seen = new Set();
   for (const [localized, english] of rows || []) {
-    const compact = compactQuery(foldKana(localized));
-    if (!compact || !english || compact === compactQuery(english)) continue;
-    const key = `${compact}\0${english}`;
+    const loc = String(localized || '').trim();
+    const eng = String(english || '').trim();
+    const compact = compactQuery(foldKana(loc));
+    if (!compact || !eng || compact === compactQuery(eng)) continue;
+    if (!byEnglishExact.has(eng)) byEnglishExact.set(eng, loc);
+    const engKey = eng.toLowerCase();
+    if (!byEnglish.has(engKey)) byEnglish.set(engKey, loc);
+    const key = `${compact}\0${eng}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const row = { display: String(localized), compact, prior: priorOf(english), slug: String(english) };
+    const row = { display: loc, compact, prior: priorOf(eng), slug: eng };
     pool.push(row);
     // One localized title can name several English blueprints (`Dracaufeu-ex`
     // is Charizard EX and Charizard ex): the most printed one answers.
     if (!exact.has(compact) || exact.get(compact).prior < row.prior) exact.set(compact, row);
   }
-  return { rows: pool, exact };
+  return { rows: pool, exact, byEnglish, byEnglishExact };
+}
+
+const JP_PREFIXES = [
+  [/^team rocket's\s+/i, 'ロケット団の'],
+  [/^rocket's\s+/i, 'ロケット団の'],
+  [/^shining\s+/i, 'ひかる'],
+  [/^radiant\s+/i, 'かがやく'],
+  [/^dark\s+/i, 'わるい'],
+  [/^light\s+/i, 'やさしい'],
+  [/^alolan\s+/i, 'アローラ'],
+  [/^galarian\s+/i, 'ガラル'],
+  [/^hisuian\s+/i, 'ヒスイ'],
+  [/^paldean\s+/i, 'パルデア'],
+  [/^(?:mega|m)\s+/i, 'M'],
+];
+
+const JP_SUFFIX_RE = /(?:\s+|(?=-))((?:-?EX|-?GX|ex|VMAX|VSTAR|V-UNION|V|BREAK|LV\.X|Lv\.X|Prime|LEGEND|☆|Star|δ|C|G|FB|GL|E4|4))$/;
+
+function composeJapaneseName(english, byEnglish) {
+  let body = String(english || '').trim();
+  if (!body) return '';
+  let prefixJa = '';
+  for (const [re, ja] of JP_PREFIXES) {
+    if (re.test(body)) {
+      prefixJa = ja;
+      body = body.replace(re, '').trim();
+      break;
+    }
+  }
+  const suffixes = [];
+  for (let i = 0; i < 2; i += 1) {
+    const match = body.match(JP_SUFFIX_RE);
+    if (!match) break;
+    suffixes.unshift(match[1].replace(/^-/, ''));
+    body = body.slice(0, match.index).trim();
+  }
+  const baseJa = byEnglish.get(body.toLowerCase()) || '';
+  if (!baseJa) return '';
+  const suffixPart = suffixes.length ? ` ${suffixes.join(' ')}` : '';
+  return `${prefixJa}${baseJa}${suffixPart}`;
+}
+
+/**
+ * Look up the localized card name for an English catalog name once `lang`'s
+ * table is loaded (e.g. `localizedCardName('Arcanine', 'jp') -> 'ウインディ'`).
+ * For Japanese (`jp`), also deterministically composes common Pokémon card
+ * prefixes/suffixes (`Dark Arcanine` -> `わるいウインディ`, `Hisuian Arcanine V`
+ * -> `ヒスイウインディ V`) when the base species is an exact catalog match.
+ */
+export function localizedCardName(englishName, lang) {
+  const code = normLang(lang);
+  const table = pools.get(code);
+  const raw = String(englishName || '').replace(/\s+/g, ' ').trim();
+  if (code === 'en' || !table?.byEnglish?.size || !raw) return '';
+  const direct = table.byEnglishExact?.get(raw) || table.byEnglish.get(raw.toLowerCase());
+  if (direct) return direct;
+  if (code === 'jp') return composeJapaneseName(raw, table.byEnglish);
+  return '';
 }
 
 let englishCompacts = null;
