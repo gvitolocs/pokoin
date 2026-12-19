@@ -1505,8 +1505,7 @@ function ScanDeskDesk(props) {
         return;
       }
       if (remembered === 'all') {
-        await applyDefaults(patch, nextStackOff);
-        await applyDefaultsToAll(patch);
+        if (await applyDefaults(patch, nextStackOff)) await applyDefaultsToAll(patch);
         return;
       }
       setConfirmOverwriteAll(false);
@@ -1602,18 +1601,20 @@ function ScanDeskDesk(props) {
     setBatch((prev) => ({ ...prev, defaults: { ...prev.defaults, ...nextPatch } }));
     try {
       // The preview keeps its defaults on the page only.
-      if (props.preview) return;
+      if (props.preview) return true;
       const t = await token();
       const data = await scanApi.defaults(t, current.id, nextPatch);
       // Only the keys this write set, and never an answer older than the
       // newest default applied: the batch view is a whole snapshot of the
       // moment the server took it, not of what the desk has since chosen.
       setBatch((prev) => applyDefaultsResponse(prev, { patch: nextPatch, view: data?.batch }));
+      return true;
     } catch (err) {
       // A default the server never took must not stay on screen: the next scan
       // takes the defaults in force on the server, not the ones shown here.
       setBatch((prev) => rollbackDefaults(prev, before, nextPatch));
       setError(`${err.message || 'Defaults not saved.'} ${defaultsFailureMessage(nextPatch)}`);
+      return false;
     }
   }
 
@@ -1638,8 +1639,9 @@ function ScanDeskDesk(props) {
     setConfirmOverwriteAll(false);
     setPendingDefaults(null);
     if (!held) return;
-    await applyDefaults(held.patch, held.stackOff);
-    await applyDefaultsToAll(held.patch);
+    if (await applyDefaults(held.patch, held.stackOff)) {
+      await applyDefaultsToAll(held.patch);
+    }
   }
 
   /** Store the scope the seller ticked "Remember this choice" for. */
