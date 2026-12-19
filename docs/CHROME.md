@@ -347,3 +347,5 @@ credentialless desk iframe has the same rule: `publicApiUrl()` rewrites SPA
 Forum, Signal, Competitive, Wallet, Profile, and Cart on
 `https://pokoin.com/marketplace` are same-origin SPA routes. They must not
 open `app.pokoin.com`.
+
+Keyboard & screen-reader chrome standards (skip link, `NavHover`, `GameSelect`/`LangToggle` listboxes): [ACCESSIBILITY.md](ACCESSIBILITY.md).
