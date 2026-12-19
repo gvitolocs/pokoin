@@ -1,3 +1,5 @@
+#![allow(clippy::result_large_err)]
+
 //! Native CardTrader product push (`_cardtrader_seller_listings.js`
 //! `pushListingToCardTrader` / `pushAndLinkListing`), shared by the listings
 //! sync engine and Scan Connect submit.
@@ -325,7 +327,7 @@ pub fn blueprint_properties(
     let named = |test: &dyn Fn(&str) -> bool| {
         editable
             .iter()
-            .find(|property| property["name"].as_str().is_some_and(|name| test(name)))
+            .find(|property| property["name"].as_str().is_some_and(test))
     };
     let possible = |property: &Value| {
         property["possible_values"]
