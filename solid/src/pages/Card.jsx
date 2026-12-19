@@ -595,16 +595,16 @@ function CardDesk(props) {
   // released chip, which `condAny`/`langAny` say: before the chip effect has run
   // nothing was released, and the desk's first selection is Near Mint English —
   // the window the arrow warmer left on this device.
-  const defaultTrendLang = createMemo(() => {
-    const row = card();
+  const defaultTrendLang = () => {
+    const row = page()?.card || stubCard() || {};
     return defaultTrendLanguage({
       game: deskGame,
-      nationality: row.nationality,
-      setName: identity().set || row.set,
+      nationality: row.nationality || setNationality(),
+      setName: row.set || row.set_name || '',
       releaseLanguages: row.releaseLanguages,
-      printLanguage: row.printLanguage,
+      printLanguage: row.printLanguage || exclusivePrintLanguage(deskGame, row),
     });
-  });
+  };
   const graphFacet = () => pkOfferFacet(
     (condAny() || salesCondition()) ? salesCondition() : 'NM',
     (langAny() || salesLanguage()) ? salesLanguage() : defaultTrendLang(),
