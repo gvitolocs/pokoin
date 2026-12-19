@@ -1,5 +1,8 @@
 //! Native catalog lookups. All SQL clauses are fixed here; client values are bound.
 use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+use tokio::sync::RwLock;
 use axum::{extract::State,http::{HeaderMap,StatusCode},response::{IntoResponse,Response}};
 use serde_json::{json,Value};
 use sqlx::PgPool;
@@ -66,19 +69,24 @@ pub fn game_db_url(game: &str) -> Option<String> {
 }
 // JSON projections tolerate satellite catalogs without Pokemon-only columns.
 // Price preference is explicit and deterministic: cheapest provider wins.
-pub async fn cards(pool:&PgPool,ids:&[i64],game:&str)->Result<Vec<Value>,sqlx::Error>{
- if ids.is_empty(){return Ok(vec![])}
- let rows=sqlx::query_scalar::<_,sqlx::types::Json<Value>>(r#"
+pub async fn cards(pool: &PgPool, ids: &[i64], game: &str) -> Result<Vec<Value>, sqlx::Error> {
+    if ids.is_empty() {
+        return Ok(vec![]);
+    }
+    let rows=sqlx::query_scalar::<_,sqlx::types::Json<Value>>(r#"
  select to_jsonb(c) || jsonb_build_object('canonical_path',coalesce(u.canonical_path,'')) as card
  from public.marketplace_search_candidates c
  left join lateral (select canonical_path from public.marketplace_card_urls where card_id=c.card_id and language='en' order by canonical_path limit 1) u on true
  where c.card_id=any($1::bigint[])"#).bind(ids).fetch_all(pool).await?;
- let mut rows=rows.into_iter().map(|r|r.0).collect::<Vec<_>>();
- // The pool is already this game's database. Every game reads its own cache;
+    let mut rows = rows.into_iter().map(|r| r.0).collect::<Vec<_>>();
+    // The pool is already this game's database. Every game reads its own cache;
     // a database without the quote function is "no prices", not a failed request.
- let ct_ids=rows.iter().filter_map(|r|positive_id(&text(r,&["ct_id"]))).collect::<Vec<_>>();
- let public_ids=ids.iter().map(i64::to_string).collect::<Vec<_>>();
- let prices=if game=="pokemon"{
+    let ct_ids = rows
+        .iter()
+        .filter_map(|r| positive_id(&text(r, &["ct_id"])))
+        .collect::<Vec<_>>();
+    let public_ids = ids.iter().map(i64::to_string).collect::<Vec<_>>();
+    let prices = if game == "pokemon" {
         let (prices,shades,themes,scans,quotes)=tokio::join!(
    cache_prices(pool,&ct_ids,&public_ids),
    optional_rows(pool,"marketplace_leftover_art_shades","select to_jsonb(s) from public.marketplace_leftover_art_shades s where ct_id=any($1::bigint[])",&ct_ids),
@@ -86,19 +94,30 @@ pub async fn cards(pool:&PgPool,ids:&[i64],game:&str)->Result<Vec<Value>,sqlx::E
    optional_rows(pool,"marketplace_leftover_lang_scans",LANG_SCANS_SQL,&ct_ids),
    tile_quote(pool,&public_ids)
   );
-  let shades:HashMap<_,_>=shades?.into_iter().map(|r|(text(&r,&["ct_id"]),r)).collect();
-  let themes:HashMap<_,_>=themes?.into_iter().map(|r|(text(&r,&["ct_id"]),r)).collect();
-  let scans:HashMap<_,_>=scans?.into_iter().map(|r|(text(&r,&["ct_id"]),text(&r,&["scans"]))).collect();
+        let shades: HashMap<_, _> = shades?
+            .into_iter()
+            .map(|r| (text(&r, &["ct_id"]), r))
+            .collect();
+        let themes: HashMap<_, _> = themes?
+            .into_iter()
+            .map(|r| (text(&r, &["ct_id"]), r))
+            .collect();
+        let scans: HashMap<_, _> = scans?
+            .into_iter()
+            .map(|r| (text(&r, &["ct_id"]), text(&r, &["scans"])))
+            .collect();
         let quotes = quotes;
-  for row in &mut rows{
-   let ct=text(row,&["ct_id"]);
-   if let Some(scans)=scans.get(&ct){row["lang_scans"]=json!(scans)}
-   if let Some(shade)=shades.get(&ct){
-    row["art_shade"]=shade["shade"].clone();
-    row["current_artwork_identity"]=json!(text(shade,&["artwork_identity"]));
-   }
-   row["visual_theme_row"]=themes.get(&ct).cloned().unwrap_or(Value::Null);
-  }
+        for row in &mut rows {
+            let ct = text(row, &["ct_id"]);
+            if let Some(scans) = scans.get(&ct) {
+                row["lang_scans"] = json!(scans)
+            }
+            if let Some(shade) = shades.get(&ct) {
+                row["art_shade"] = shade["shade"].clone();
+                row["current_artwork_identity"] = json!(text(shade, &["artwork_identity"]));
+            }
+            row["visual_theme_row"] = themes.get(&ct).cloned().unwrap_or(Value::Null);
+        }
         if let Some(quotes) = quotes {
             apply_tile_quote(&mut rows, &quotes);
             // A row cannot tell a quote read that ran and found nothing from one
@@ -107,13 +126,17 @@ pub async fn cards(pool:&PgPool,ids:&[i64],game:&str)->Result<Vec<Value>,sqlx::E
                 row[TILE_QUOTE_READ] = json!(true);
             }
         }
-  prices?
- }else{
-  cache_prices(pool,&ct_ids,&public_ids).await?
- };
- apply_cache_prices(&mut rows,&prices);
- let mut by_id:HashMap<i64,Value>=rows.into_iter().filter_map(|r|Some((positive_id(&text(&r,&["card_id"]))?,r))).collect();
- Ok(ids.iter().filter_map(|id|by_id.remove(id)).collect())
+        prices?
+    } else {
+        cache_prices(pool, &ct_ids, &public_ids).await?
+    };
+    apply_cache_prices(&mut rows, &prices);
+    stamp_pokemon_japanese(pool, &mut rows, game).await;
+    let mut by_id: HashMap<i64, Value> = rows
+        .into_iter()
+        .filter_map(|r| Some((positive_id(&text(&r, &["card_id"]))?, r)))
+        .collect();
+    Ok(ids.iter().filter_map(|id| by_id.remove(id)).collect())
 }
 /// One compact string per western leftover with TCGdex language scans:
 /// `de,fr,it:swsh/swsh3/136`. Every language of a printing shares the path
@@ -462,7 +485,7 @@ pub async fn card_page(
         .map(String::as_str)
         .unwrap_or("en");
     // `related` rides along: one primary-key read of the prebuilt neighbours.
-    let ((version_ids, rarity_ids, neighbors, meta, loc), related) = tokio::join!(
+    let ((version_ids, rarity_ids, neighbors, meta, loc), mut related) = tokio::join!(
         timed(SQL, async {
             tokio::join!(
                 version_ids(&pool, id, &name, &set, &version, &game),
@@ -474,6 +497,7 @@ pub async fn card_page(
         }),
         crate::related::for_card_page(&pool, id, &game)
     );
+    stamp_pokemon_japanese(&pool, &mut related, &game).await;
     let version_ids = match version_ids {
         Ok(r) => r,
         Err(e) => return failure(&e),
@@ -657,15 +681,17 @@ pub async fn card_page(
         vec![]
     };
     let path = text(&card, &["canonicalPath"]);
-    let title_name = match (text(&card, &["name"]), loc.jp_name.as_deref()) {
-        (en, Some(jp))
-            if !en.is_empty()
-                && (text(&card, &["nationality"]).eq_ignore_ascii_case("japanese")
-                    || lang.eq_ignore_ascii_case("jp")) =>
-        {
-            format!("{en} ({jp})")
-        }
-        (en, _) => en,
+    let jp_title = text(&card, &["japaneseName", "japanese_name"]);
+    let en_title = text(&card, &["name"]);
+    let title_name = if !en_title.is_empty()
+        && !jp_title.is_empty()
+        && !jp_title.eq_ignore_ascii_case(&en_title)
+        && (text(&card, &["nationality"]).eq_ignore_ascii_case("japanese")
+            || lang.eq_ignore_ascii_case("jp"))
+    {
+        format!("{en_title} ({jp_title})")
+    } else {
+        en_title
     };
     let title = [title_name, text(&card, &["set"]), text(&card, &["number"])]
         .into_iter()
@@ -1139,6 +1165,252 @@ async fn neighbors(pool:&PgPool,set:&str,id:i64,radius:i64)->Result<Vec<(i64,i64
     }
 }
 
+const JP_INDEX_TTL: Duration = Duration::from_secs(600);
+
+#[derive(Default)]
+struct PokemonJapaneseIndex {
+    names_exact: HashMap<String, String>,
+    names_lower: HashMap<String, String>,
+    sets_lower: HashMap<String, String>,
+    nationalities_lower: HashMap<String, String>,
+}
+
+type JpIndexSlot = RwLock<Option<(Instant, Arc<PokemonJapaneseIndex>)>>;
+static JP_INDEX: OnceLock<JpIndexSlot> = OnceLock::new();
+
+async fn pokemon_japanese_index(pool: &PgPool) -> Arc<PokemonJapaneseIndex> {
+    let lock = JP_INDEX.get_or_init(|| RwLock::new(None));
+    {
+        let guard = lock.read().await;
+        if let Some((at, ref cached)) = *guard {
+            if at.elapsed() < JP_INDEX_TTL {
+                return Arc::clone(cached);
+            }
+        }
+    }
+    let (names_res, sets_res, nats_res) = tokio::join!(
+        sqlx::query_as::<_, (String, String)>(
+            "select name, localized_name from public.card_name_languages where language = 'jp'"
+        )
+        .fetch_all(pool),
+        sqlx::query_as::<_, (String, String, String)>(
+            "select e.name, coalesce(e.normalized_name, ''), l.localized_name from public.expansion_languages l join public.pokoin_pokemon_expansions e on e.expansion_id = l.expansion_id where l.language = 'jp'"
+        )
+        .fetch_all(pool),
+        sqlx::query_as::<_, (String, String, String)>(
+            "select name, coalesce(normalized_name, ''), coalesce(nationality, '') from public.pokoin_pokemon_expansions where coalesce(nationality, '') <> ''"
+        )
+        .fetch_all(pool)
+    );
+    let mut index = PokemonJapaneseIndex::default();
+    if let Ok(rows) = names_res {
+        for (en, ja) in rows {
+            let en = en.trim();
+            let ja = ja.trim();
+            if en.is_empty() || ja.is_empty() || ja.eq_ignore_ascii_case(en) {
+                continue;
+            }
+            index
+                .names_exact
+                .entry(en.to_string())
+                .or_insert_with(|| ja.to_string());
+            index
+                .names_lower
+                .entry(en.to_lowercase())
+                .or_insert_with(|| ja.to_string());
+        }
+    }
+    if let Ok(rows) = sets_res {
+        for (en, norm, ja) in rows {
+            let ja = ja.trim();
+            if ja.is_empty() {
+                continue;
+            }
+            let en_l = en.trim().to_lowercase();
+            if !en_l.is_empty() && !ja.eq_ignore_ascii_case(en.trim()) {
+                index
+                    .sets_lower
+                    .entry(en_l)
+                    .or_insert_with(|| ja.to_string());
+            }
+            let norm_l = norm.trim().to_lowercase();
+            if !norm_l.is_empty() && !ja.eq_ignore_ascii_case(norm.trim()) {
+                index
+                    .sets_lower
+                    .entry(norm_l)
+                    .or_insert_with(|| ja.to_string());
+            }
+        }
+    }
+    if let Ok(rows) = nats_res {
+        for (en, norm, nat) in rows {
+            let nat = nat.trim().to_lowercase();
+            if nat.is_empty() {
+                continue;
+            }
+            let en_l = en.trim().to_lowercase();
+            if !en_l.is_empty() {
+                index
+                    .nationalities_lower
+                    .entry(en_l)
+                    .or_insert_with(|| nat.clone());
+            }
+            let norm_l = norm.trim().to_lowercase();
+            if !norm_l.is_empty() {
+                index
+                    .nationalities_lower
+                    .entry(norm_l)
+                    .or_insert_with(|| nat.clone());
+            }
+        }
+    }
+    let built = Arc::new(index);
+    if !built.names_lower.is_empty() || !built.sets_lower.is_empty() {
+        *lock.write().await = Some((Instant::now(), Arc::clone(&built)));
+    }
+    built
+}
+
+fn lookup_japanese_card_name(index: &PokemonJapaneseIndex, english: &str) -> Option<String> {
+    let raw = english.split_whitespace().collect::<Vec<_>>().join(" ");
+    if raw.is_empty() {
+        return None;
+    }
+    if let Some(hit) = index.names_exact.get(&raw) {
+        return Some(hit.clone());
+    }
+    if let Some(hit) = index.names_lower.get(&raw.to_lowercase()) {
+        return Some(hit.clone());
+    }
+    let prefixes: &[(&str, &str)] = &[
+        ("team rocket's ", "ロケット団の"),
+        ("rocket's ", "ロケット団の"),
+        ("shining ", "ひかる"),
+        ("radiant ", "かがやく"),
+        ("dark ", "わるい"),
+        ("light ", "やさしい"),
+        ("alolan ", "アローラ"),
+        ("galarian ", "ガラル"),
+        ("hisuian ", "ヒスイ"),
+        ("paldean ", "パルデア"),
+        ("mega ", "M"),
+        ("m ", "M"),
+    ];
+    let mut body = raw.as_str();
+    let mut prefix_ja = "";
+    let body_lower = body.to_lowercase();
+    for (en_pref, ja_pref) in prefixes {
+        if body_lower.starts_with(en_pref) {
+            prefix_ja = ja_pref;
+            body = body[en_pref.len()..].trim();
+            break;
+        }
+    }
+    let suffixes: &[&str] = &[
+        "V-UNION", "VSTAR", "VMAX", "BREAK", "LEGEND", "LV.X", "Lv.X", "Prime", "Star", "-EX",
+        "-GX", "EX", "GX", "ex", "V", "☆", "δ", "FB", "GL", "E4", "C", "G", "4",
+    ];
+    let mut found_suffixes: Vec<&str> = Vec::new();
+    for _ in 0..2 {
+        let mut matched = false;
+        for suf in suffixes {
+            if let Some(head) = body.strip_suffix(suf) {
+                let boundary = suf.starts_with('-') || head.ends_with(' ') || head.ends_with('-');
+                if boundary {
+                    let trimmed = head.trim_end_matches([' ', '-']).trim();
+                    if !trimmed.is_empty() {
+                        found_suffixes.push(suf.trim_start_matches('-'));
+                        body = trimmed;
+                        matched = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if !matched {
+            break;
+        }
+    }
+    let base_ja = index
+        .names_exact
+        .get(body)
+        .or_else(|| index.names_lower.get(&body.to_lowercase()))?;
+    found_suffixes.reverse();
+    if found_suffixes.is_empty() {
+        Some(format!("{prefix_ja}{base_ja}"))
+    } else {
+        Some(format!("{prefix_ja}{base_ja} {}", found_suffixes.join(" ")))
+    }
+}
+
+/// Stamp `japaneseName`, `japaneseSet`, and expansion `nationality` onto every
+/// Pokémon card row using the process-wide cached index (zero SQL per request).
+pub(crate) async fn stamp_pokemon_japanese(pool: &PgPool, rows: &mut [Value], game: &str) {
+    if game != "pokemon" || rows.is_empty() {
+        return;
+    }
+    let index = pokemon_japanese_index(pool).await;
+    if index.names_lower.is_empty()
+        && index.sets_lower.is_empty()
+        && index.nationalities_lower.is_empty()
+    {
+        return;
+    }
+    for row in rows {
+        let Some(obj) = row.as_object_mut() else {
+            continue;
+        };
+        let en_name = obj
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let en_set = obj
+            .get("set_name")
+            .or_else(|| obj.get("set"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let set_key = en_set.to_lowercase();
+        let cur_nat = obj
+            .get("nationality")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if cur_nat.is_empty() && !set_key.is_empty() {
+            if let Some(nat) = index.nationalities_lower.get(&set_key) {
+                obj.insert("nationality".into(), json!(nat));
+            }
+        }
+        let has_jp_name = obj
+            .get("japaneseName")
+            .or_else(|| obj.get("japanese_name"))
+            .and_then(Value::as_str)
+            .is_some_and(|v| !v.trim().is_empty());
+        if !has_jp_name && !en_name.is_empty() {
+            if let Some(jp) = lookup_japanese_card_name(&index, &en_name) {
+                if !jp.eq_ignore_ascii_case(&en_name) {
+                    obj.insert("japaneseName".into(), json!(jp));
+                }
+            }
+        }
+        let has_jp_set = obj
+            .get("japaneseSet")
+            .or_else(|| obj.get("japanese_set"))
+            .and_then(Value::as_str)
+            .is_some_and(|v| !v.trim().is_empty());
+        if !has_jp_set && !set_key.is_empty() {
+            if let Some(jp_set) = index.sets_lower.get(&set_key) {
+                if !jp_set.eq_ignore_ascii_case(&en_set) {
+                    obj.insert("japaneseSet".into(), json!(jp_set));
+                }
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 struct CardPageLocalizations {
     jp_name: Option<String>,
@@ -1157,44 +1429,39 @@ async fn card_page_localizations(
         return CardPageLocalizations::default();
     }
     let req_lang = lang.trim().to_lowercase();
-    let mut langs = vec!["jp".to_string()];
-    if !req_lang.is_empty() && req_lang != "en" && req_lang != "jp" {
-        langs.push(req_lang.clone())
+    // Japanese names & sets are stamped via the process-wide cached index in
+    // `cards()`; only hit SQL here when a non-English, non-JP locale is requested.
+    if req_lang.is_empty() || req_lang == "en" || req_lang == "jp" {
+        return CardPageLocalizations::default();
     }
-    let (names_res,sets_res)=tokio::join!(
-  sqlx::query_as::<_,(String,String)>(
-   "select language,localized_name from public.card_name_languages where language=any($1::text[]) and lower(name)=lower($2)"
-  ).bind(&langs).bind(name).fetch_all(pool),
-  sqlx::query_as::<_,(String,String)>(
-   "select l.language,l.localized_name from public.expansion_languages l join public.pokoin_pokemon_expansions e on e.expansion_id=l.expansion_id where l.language=any($1::text[]) and lower(e.name)=lower($2)"
-  ).bind(&langs).bind(set).fetch_all(pool)
- );
+    let (names_res, sets_res) = tokio::join!(
+        sqlx::query_as::<_, (String, String)>(
+            "select language,localized_name from public.card_name_languages where language=$1 and lower(name)=lower($2)"
+        )
+        .bind(&req_lang)
+        .bind(name)
+        .fetch_all(pool),
+        sqlx::query_as::<_, (String, String)>(
+            "select l.language,l.localized_name from public.expansion_languages l join public.pokoin_pokemon_expansions e on e.expansion_id=l.expansion_id where l.language=$1 and lower(e.name)=lower($2)"
+        )
+        .bind(&req_lang)
+        .bind(set)
+        .fetch_all(pool)
+    );
     let mut out = CardPageLocalizations::default();
     if let Ok(rows) = names_res {
-        for (code, val) in rows {
+        for (_code, val) in rows {
             let v = val.trim();
-            if v.is_empty() || v.eq_ignore_ascii_case(name) {
-                continue;
-            }
-            if code == "jp" {
-                out.jp_name = Some(v.to_string())
-            }
-            if code == req_lang {
-                out.lang_name = Some(v.to_string())
+            if !v.is_empty() && !v.eq_ignore_ascii_case(name) {
+                out.lang_name = Some(v.to_string());
             }
         }
     }
     if let Ok(rows) = sets_res {
-        for (code, val) in rows {
+        for (_code, val) in rows {
             let v = val.trim();
-            if v.is_empty() || v.eq_ignore_ascii_case(set) {
-                continue;
-            }
-            if code == "jp" {
-                out.jp_set = Some(v.to_string())
-            }
-            if code == req_lang {
-                out.lang_set = Some(v.to_string())
+            if !v.is_empty() && !v.eq_ignore_ascii_case(set) {
+                out.lang_set = Some(v.to_string());
             }
         }
     }

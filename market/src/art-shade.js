@@ -313,18 +313,31 @@ export function rememberDeskIdentity(card) {
   if (!/^\d+$/.test(id)) return;
   const artist = String(card?.artist || card?.illustrator || '').trim();
   const emoji = String(card?.emoji || card?.cardIdentityEmoji || '').trim();
+  const japaneseName = String(card?.japaneseName || card?.japanese_name || '').trim();
+  const japaneseSet = String(card?.japaneseSet || card?.japanese_set || '').trim();
+  const nationality = String(card?.nationality || '').trim();
   const rarityKind = storedKind(card);
   const shade = albumShade(card);
-  if (!artist && !emoji && !shade && !rarityKind) return;
+  if (!artist && !emoji && !shade && !rarityKind && !japaneseName && !japaneseSet && !nationality) return;
   const map = loadIdentity();
   const prev = map[id] && typeof map[id] === 'object' ? map[id] : {};
   const next = {
     artist: artist || prev.artist || '',
     emoji: emoji || prev.emoji || '',
     rarityKind: rarityKind || prev.rarityKind || '',
+    japaneseName: japaneseName || prev.japaneseName || '',
+    japaneseSet: japaneseSet || prev.japaneseSet || '',
+    nationality: nationality || prev.nationality || '',
   };
   if (shade) rememberCardBucket(id, shade);
-  if (prev.artist === next.artist && prev.emoji === next.emoji && prev.rarityKind === next.rarityKind) return;
+  if (
+    prev.artist === next.artist
+    && prev.emoji === next.emoji
+    && prev.rarityKind === next.rarityKind
+    && prev.japaneseName === next.japaneseName
+    && prev.japaneseSet === next.japaneseSet
+    && prev.nationality === next.nationality
+  ) return;
   map[id] = next;
   writeMap(IDENTITY_KEY, map);
 }
@@ -336,8 +349,11 @@ export function peekDeskIdentity(cardId) {
   if (!row || typeof row !== 'object') return null;
   const artist = String(row.artist || '').trim();
   const emoji = String(row.emoji || '').trim();
+  const japaneseName = String(row.japaneseName || '').trim();
+  const japaneseSet = String(row.japaneseSet || '').trim();
+  const nationality = String(row.nationality || '').trim();
   const rarityKind = storedKind(row);
-  if (!artist && !emoji && !rarityKind) return null;
+  if (!artist && !emoji && !rarityKind && !japaneseName && !japaneseSet && !nationality) return null;
   return {
     id,
     card_id: id,
@@ -345,6 +361,9 @@ export function peekDeskIdentity(cardId) {
     illustrator: artist,
     emoji,
     cardIdentityEmoji: emoji,
+    ...(japaneseName ? { japaneseName } : {}),
+    ...(japaneseSet ? { japaneseSet } : {}),
+    ...(nationality ? { nationality } : {}),
     ...(rarityKind ? { rarityKind } : {}),
   };
 }

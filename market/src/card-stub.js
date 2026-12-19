@@ -228,6 +228,11 @@ export function mergeDeskCard(base, overlay) {
     artist: overlay.artist || overlay.illustrator || base.artist || base.illustrator || '',
     illustrator: overlay.illustrator || overlay.artist || base.illustrator || base.artist || '',
     version: overlay.version || base.version || '',
+    nationality: overlay.nationality || base.nationality || '',
+    japaneseName: overlay.japaneseName || overlay.japanese_name || base.japaneseName || base.japanese_name || '',
+    japaneseSet: overlay.japaneseSet || overlay.japanese_set || base.japaneseSet || base.japanese_set || '',
+    localized_name: overlay.localized_name || overlay.localizedName || base.localized_name || base.localizedName || '',
+    localized_set: overlay.localized_set || overlay.localizedSet || base.localized_set || base.localizedSet || '',
   };
 }
 
