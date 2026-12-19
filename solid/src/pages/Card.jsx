@@ -101,7 +101,7 @@ import { offerPriceLabel, selectionBid, sellIntoProblem, sellableBid } from '@ma
 import { writeDealLanguage } from '@market/deal-pref.js';
 import { game, gameHref, publicGamePath } from '@market/game.js';
 import { cardDocumentTitle, displayName, isSingleKind, printingIdentity } from '@market/identity.js';
-import { deskLanguageChips, deskLanguageChoice } from '@market/listing-languages.js';
+import { defaultTrendLanguage, deskLanguageChips, deskLanguageChoice } from '@market/listing-languages.js';
 import { exclusivePrintLanguage, exclusivePrintLabel } from '@market/exclusive-print-language.js';
 import { applyListingLive, subscribeListingLive } from '@market/listing-live.js';
 import { conditionChipSrc, publicShopSellerLabel, sellerHref } from '@market/listing-meta.js';
