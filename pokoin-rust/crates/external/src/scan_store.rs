@@ -2741,6 +2741,7 @@ pub async fn submit_batch(
         let mut v_loc: Vec<String> = Vec::with_capacity(rows.len());
         let mut v_altered: Vec<bool> = Vec::with_capacity(rows.len());
         let mut v_game: Vec<String> = Vec::with_capacity(rows.len());
+        let mut v_photo_urls: Vec<Value> = Vec::with_capacity(rows.len());
 
         for row in &rows {
             let row_game = rules::item_game(row, batch_defaults);
@@ -2861,6 +2862,7 @@ pub async fn submit_batch(
             v_loc.push(location);
             v_altered.push(row.get("altered") == Some(&Value::Bool(true)));
             v_game.push(row_game);
+            v_photo_urls.push(json!(rules::row_photo_urls(row)));
         }
 
         let upserted = sqlx::query(
@@ -2868,20 +2870,22 @@ pub async fn submit_batch(
                card_id, seller_uid, seller_name, condition, language, price_pkn, quantity_available, signed, reverse,
                first_edition, foil_state, graded, grading_company, grade, certification_id, seller_comment, source,
                source_listing_id, card_name, card_image_url, set_name, collector_number, location, altered,
-               marketplace_game, status
+               marketplace_game, photo_urls, status
              )
              select u.card_id, $1, $2, u.condition, u.language, u.price_pkn, u.quantity_available, u.signed, u.reverse,
                     u.first_edition, u.foil_state, u.graded, u.grading_company, u.grade, u.certification_id, u.seller_comment,
                     'pokoin_scan_batch', u.source_listing_id, u.card_name, u.card_image_url, u.set_name, u.collector_number,
-                    u.location, u.altered, u.marketplace_game, 'inactive'
+                    u.location, u.altered, u.marketplace_game,
+                    coalesce(array(select jsonb_array_elements_text(u.photo_urls)), '{}'::text[]),
+                    'inactive'
                from unnest(
                  $3::text[], $4::text[], $5::text[], $6::double precision[], $7::integer[], $8::boolean[], $9::boolean[],
                  $10::boolean[], $11::text[], $12::boolean[], $13::text[], $14::text[], $15::text[], $16::text[],
-                 $17::text[], $18::text[], $19::text[], $20::text[], $21::text[], $22::text[], $23::boolean[], $24::text[]
+                 $17::text[], $18::text[], $19::text[], $20::text[], $21::text[], $22::text[], $23::boolean[], $24::text[], $25::jsonb[]
                ) as u(
                  card_id, condition, language, price_pkn, quantity_available, signed, reverse,
                  first_edition, foil_state, graded, grading_company, grade, certification_id, seller_comment,
-                 source_listing_id, card_name, card_image_url, set_name, collector_number, location, altered, marketplace_game
+                 source_listing_id, card_name, card_image_url, set_name, collector_number, location, altered, marketplace_game, photo_urls
                )
              on conflict (source_listing_id) where source = 'pokoin_scan_batch' and source_listing_id <> '' and source_listing_id not like 'ct:%'
              do update set
@@ -2892,7 +2896,7 @@ pub async fn submit_batch(
                grade = excluded.grade, certification_id = excluded.certification_id, seller_comment = excluded.seller_comment,
                card_name = excluded.card_name, card_image_url = excluded.card_image_url, set_name = excluded.set_name,
                collector_number = excluded.collector_number, location = excluded.location, altered = excluded.altered,
-               marketplace_game = excluded.marketplace_game,
+               marketplace_game = excluded.marketplace_game, photo_urls = excluded.photo_urls,
                status = 'inactive', updated_at = now()
              where public.marketplace_user_listings.status = 'inactive'
              returning id::text as id, source_listing_id, status",
@@ -2921,6 +2925,7 @@ pub async fn submit_batch(
         .bind(&v_loc)
         .bind(&v_altered)
         .bind(&v_game)
+        .bind(&v_photo_urls)
         .fetch_all(&mut *tx)
         .await?;
 
@@ -3353,6 +3358,7 @@ fn build_scan_ct_listing(listing_id: Option<&str>, row: &Value, channel_code: &s
         "graded": row.get("graded").cloned().unwrap_or(Value::Null),
         "altered": row.get("altered").cloned().unwrap_or(Value::Null),
         "sellerComment": row.get("seller_comment").cloned().unwrap_or(Value::Null),
+        "photoUrls": json!(rules::row_photo_urls(row)),
         "ctChannel": channel_code,
     });
     if let Some(id) = listing_id {

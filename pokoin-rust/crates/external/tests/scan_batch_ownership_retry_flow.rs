@@ -33,7 +33,7 @@ create table public.marketplace_user_listings (
   price_pkn numeric not null default 0 check (price_pkn >= 0), quantity_available integer not null default 1,
   signed boolean not null default false, reverse boolean not null default false, first_edition boolean not null default false,
   foil_state text not null default 'standard', graded boolean not null default false,
-  grading_company text, grade text, certification_id text, seller_comment text not null default '',
+  grading_company text, grade text, certification_id text, seller_comment text not null default '', photo_urls text[] not null default '{}',
   source text not null default 'pokoin_user_listing', source_listing_id text not null default '',
   card_name text not null default '', card_image_url text not null default '', set_name text not null default '',
   collector_number text not null default '', location text not null default '', altered boolean not null default false,

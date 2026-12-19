@@ -529,7 +529,14 @@ pub async fn push_product_outcome_on(
         Ok(prepared) => prepared,
         Err(error) => return PushOutcome::Rejected(error),
     };
-    create_body(ct, &token, body).await
+    let outcome = create_body(ct, &token, body).await;
+    if let PushOutcome::Created(ref pushed) = outcome {
+        let pid = field(pushed, "productId", 80);
+        if !pid.is_empty() {
+            sync_listing_photos_to_cardtrader(ct, &token, &pid, listing).await;
+        }
+    }
+    outcome
 }
 
 /// Create `listing` with a token the caller already holds (the reconcile's
@@ -665,9 +672,142 @@ fn is_missing_table(error: &sqlx::Error) -> bool {
     error.as_database_error().and_then(|e| e.code()).as_deref() == Some("42P01")
 }
 
-/// `pushAndLinkListing`: push, then link the Pokoin listing to the product.
+fn extract_listing_photo_urls(listing: &Value) -> Vec<String> {
+    let raw = listing
+        .get("photoUrls")
+        .or_else(|| listing.get("photo_urls"))
+        .and_then(Value::as_array);
+    let Some(arr) = raw else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for v in arr {
+        let Some(s) = v.as_str() else { continue };
+        let trimmed = s.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let url = if trimmed.starts_with("/api/user-photos/") {
+            format!("https://api.pokoin.com{trimmed}")
+        } else if trimmed.starts_with("https://") {
+            trimmed.to_string()
+        } else {
+            continue;
+        };
+        if !out.iter().any(|e| e == &url) {
+            out.push(url);
+        }
+        if out.len() >= 2 {
+            break;
+        }
+    }
+    out
+}
+
+fn stitch_two_photos_jpeg(left_bytes: &[u8], right_bytes: &[u8]) -> Option<Vec<u8>> {
+    use image::imageops::FilterType;
+    use image::{GenericImage, Rgba, RgbaImage};
+    let left = image::load_from_memory(left_bytes).ok()?.to_rgba8();
+    let right = image::load_from_memory(right_bytes).ok()?.to_rgba8();
+    let target_h = left.height().max(right.height()).clamp(200, 1200);
+    let scale_w = |w: u32, h: u32| -> u32 {
+        (((w as f64) * (target_h as f64) / (h.max(1) as f64)).round() as u32).clamp(100, 1200)
+    };
+    let lw = scale_w(left.width(), left.height());
+    let rw = scale_w(right.width(), right.height());
+    let l_res = image::imageops::resize(&left, lw, target_h, FilterType::Lanczos3);
+    let r_res = image::imageops::resize(&right, rw, target_h, FilterType::Lanczos3);
+    let gap = 10u32;
+    let mut canvas = RgbaImage::from_pixel(lw + gap + rw, target_h, Rgba([16, 17, 22, 255]));
+    let _ = canvas.copy_from(&l_res, 0, 0);
+    let _ = canvas.copy_from(&r_res, lw + gap, 0);
+    let rgb = image::DynamicImage::ImageRgba8(canvas).to_rgb8();
+    let mut out = std::io::Cursor::new(Vec::new());
+    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 88);
+    enc.encode_image(&rgb).ok()?;
+    Some(out.into_inner())
+}
+
+/// Best-effort upload of 1 or 2 listing photos to a newly created CardTrader product.
+/// When 2 photos (front + back) are attached, stitches them side-by-side into a single
+/// JPEG so CardTrader buyers see both sides in CardTrader's single product image slot.
+async fn sync_listing_photos_to_cardtrader(
+    ct: &CardTraderClient,
+    token: &str,
+    product_id: &str,
+    listing: &Value,
+) {
+    let urls = extract_listing_photo_urls(listing);
+    if product_id.is_empty() || urls.is_empty() {
+        return;
+    }
+    let http = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+    {
+        Ok(c) => c,
+        Err(_) => return,
+    };
+    let mut fetched: Vec<Vec<u8>> = Vec::with_capacity(urls.len());
+    for url in &urls {
+        let Ok(resp) = http.get(url).send().await else {
+            continue;
+        };
+        if !resp.status().is_success() {
+            continue;
+        }
+        let Ok(bytes) = resp.bytes().await else {
+            continue;
+        };
+        if !bytes.is_empty() && bytes.len() <= 10 * 1024 * 1024 {
+            fetched.push(bytes.to_vec());
+        }
+    }
+    let upload_bytes = match fetched.len() {
+        0 => return,
+        1 => fetched.remove(0),
+        _ => {
+            let b0 = fetched[0].clone();
+            let b1 = fetched[1].clone();
+            tokio::task::spawn_blocking(move || stitch_two_photos_jpeg(&b0, &b1))
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| fetched.remove(0))
+        }
+    };
+    match ct
+        .upload_product_image(token, product_id, upload_bytes.clone())
+        .await
+    {
+        Ok(_) => {}
+        Err(err) if err.status == 429 => {
+            tokio::time::sleep(std::time::Duration::from_millis(750)).await;
+            if let Err(retry_err) = ct
+                .upload_product_image(token, product_id, upload_bytes)
+                .await
+            {
+                tracing::warn!(
+                    product_id,
+                    status = retry_err.status,
+                    message = %retry_err.message,
+                    "cardtrader photo upload retry failed"
+                );
+            }
+        }
+        Err(err) => {
+            tracing::warn!(
+                product_id,
+                status = err.status,
+                message = %err.message,
+                "cardtrader photo upload failed"
+            );
+        }
+    }
+}
+
 /// Create a CardTrader product using an already-decrypted seller token, retrying
-/// once on HTTP 429 rate-limit responses.
+/// once on HTTP 429 rate-limit responses, and syncing attached listing photos.
 #[allow(clippy::result_large_err)]
 pub async fn create_with_token_retry(
     ct: &CardTraderClient,
@@ -676,17 +816,22 @@ pub async fn create_with_token_retry(
 ) -> ApiResult<Value> {
     let body = product_body(listing)?;
     let first_attempt = create_body(ct, token, body.clone()).await;
-    match first_attempt {
-        PushOutcome::Created(pushed) => Ok(pushed),
+    let pushed = match first_attempt {
+        PushOutcome::Created(pushed) => pushed,
         PushOutcome::Rejected(err) | PushOutcome::InDoubt(err) if err.status == 429 => {
             tokio::time::sleep(std::time::Duration::from_millis(750)).await;
             match create_body(ct, token, body).await {
-                PushOutcome::Created(pushed) => Ok(pushed),
-                PushOutcome::Rejected(e) | PushOutcome::InDoubt(e) => Err(e),
+                PushOutcome::Created(pushed) => pushed,
+                PushOutcome::Rejected(e) | PushOutcome::InDoubt(e) => return Err(e),
             }
         }
-        PushOutcome::Rejected(err) | PushOutcome::InDoubt(err) => Err(err),
+        PushOutcome::Rejected(err) | PushOutcome::InDoubt(err) => return Err(err),
+    };
+    let pid = field(&pushed, "productId", 80);
+    if !pid.is_empty() {
+        sync_listing_photos_to_cardtrader(ct, token, &pid, listing).await;
     }
+    Ok(pushed)
 }
 
 /// Push a listing to CardTrader using an already-decrypted token and link the

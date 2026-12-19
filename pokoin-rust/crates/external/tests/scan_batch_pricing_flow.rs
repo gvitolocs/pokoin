@@ -32,7 +32,7 @@ create table public.marketplace_user_listings (
   price_pkn numeric not null default 0 check (price_pkn >= 0), quantity_available integer not null default 1,
   signed boolean not null default false, reverse boolean not null default false, first_edition boolean not null default false,
   foil_state text not null default 'standard', graded boolean not null default false,
-  grading_company text, grade text, certification_id text, seller_comment text not null default '',
+  grading_company text, grade text, certification_id text, seller_comment text not null default '', photo_urls text[] not null default '{}',
   source text not null default 'pokoin_user_listing', source_listing_id text not null default '',
   card_name text not null default '', card_image_url text not null default '', set_name text not null default '',
   collector_number text not null default '', location text not null default '', altered boolean not null default false,
@@ -80,7 +80,11 @@ async fn an_unpriced_row_is_listed_paused_and_joins_the_batch_group() {
         eprintln!("skipped: POKOIN_TEST_DATABASE_URL is not set");
         return;
     };
-    let pool = PgPoolOptions::new().max_connections(4).connect(&url).await.expect("connect");
+    let pool = PgPoolOptions::new()
+        .max_connections(4)
+        .connect(&url)
+        .await
+        .expect("connect");
     sqlx::raw_sql(
         "drop table if exists public.seller_pricing_group_members, public.seller_pricing_groups,
            public.marketplace_user_listings, public.scan_items, public.scan_sessions, public.scan_batches cascade",
@@ -88,9 +92,18 @@ async fn an_unpriced_row_is_listed_paused_and_joins_the_batch_group() {
     .execute(&pool)
     .await
     .expect("drop");
-    sqlx::raw_sql(SCAN_SCHEMA).execute(&pool).await.expect("scan schema");
-    sqlx::raw_sql(LISTINGS).execute(&pool).await.expect("listings");
-    sqlx::raw_sql(MIGRATION).execute(&pool).await.expect("migration");
+    sqlx::raw_sql(SCAN_SCHEMA)
+        .execute(&pool)
+        .await
+        .expect("scan schema");
+    sqlx::raw_sql(LISTINGS)
+        .execute(&pool)
+        .await
+        .expect("listings");
+    sqlx::raw_sql(MIGRATION)
+        .execute(&pool)
+        .await
+        .expect("migration");
     sqlx::query("insert into public.seller_pricing_groups (id, seller_uid, name, strategy_id) values ('pg_bulk', $1, 'Bulk', 'st_a')")
         .bind(SELLER)
         .execute(&pool)
@@ -101,18 +114,36 @@ async fn an_unpriced_row_is_listed_paused_and_joins_the_batch_group() {
 
     // Without pricing, the unpriced row still blocks the submit.
     let plain = batch_with_rows(&pool, json!({})).await;
-    let refused = scan_store::submit_batch(&db, &Owned, SELLER, &plain, "k0", "Seller", "list", &targets).await.unwrap_err();
+    let refused = scan_store::submit_batch(
+        &db, &Owned, SELLER, &plain, "k0", "Seller", "list", &targets,
+    )
+    .await
+    .unwrap_err();
     assert_eq!(refused.code.as_deref(), Some("not_ready"));
 
     // A group that is not the seller's is refused before anything is written.
     let foreign = batch_with_rows(&pool, json!({"pricingGroupId": "pg_other"})).await;
-    let refused = scan_store::submit_batch(&db, &Owned, SELLER, &foreign, "k1", "Seller", "list", &targets).await.unwrap_err();
-    assert_eq!((refused.status, refused.code.as_deref()), (409, Some("pricing_group_unknown")));
-    let written: i64 = sqlx::query_scalar("select count(*) from public.marketplace_user_listings").fetch_one(&pool).await.unwrap();
+    let refused = scan_store::submit_batch(
+        &db, &Owned, SELLER, &foreign, "k1", "Seller", "list", &targets,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        (refused.status, refused.code.as_deref()),
+        (409, Some("pricing_group_unknown"))
+    );
+    let written: i64 = sqlx::query_scalar("select count(*) from public.marketplace_user_listings")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert_eq!(written, 0);
 
     let priced = batch_with_rows(&pool, json!({"pricingGroupId": "pg_bulk"})).await;
-    let out = scan_store::submit_batch(&db, &Owned, SELLER, &priced, "k2", "Seller", "list", &targets).await.expect("submit");
+    let out = scan_store::submit_batch(
+        &db, &Owned, SELLER, &priced, "k2", "Seller", "list", &targets,
+    )
+    .await
+    .expect("submit");
     assert_eq!(out["result"]["pricing"], json!({"groupId": "pg_bulk"}));
     assert_eq!(out["result"]["paused"], json!(1));
     let rows: Vec<(String, String, f64, Option<String>)> = sqlx::query_as(
@@ -127,34 +158,72 @@ async fn an_unpriced_row_is_listed_paused_and_joins_the_batch_group() {
     assert_eq!(
         rows,
         vec![
-            ("220962".into(), "active".into(), 12.5, Some("pg_bulk".into())),
-            ("222410".into(), "paused".into(), 0.0, Some("pg_bulk".into())),
+            (
+                "220962".into(),
+                "active".into(),
+                12.5,
+                Some("pg_bulk".into())
+            ),
+            (
+                "222410".into(),
+                "paused".into(),
+                0.0,
+                Some("pg_bulk".into())
+            ),
         ]
     );
 
     // A strategy alone: listed the same way, in no group.
     let alone = batch_with_rows(&pool, json!({"pricingStrategyId": "st_a"})).await;
-    sqlx::query("update public.scan_items set card_id = card_id || '0' where batch_id = $1::uuid").bind(&alone).execute(&pool).await.unwrap();
-    let out = scan_store::submit_batch(&db, &Owned, SELLER, &alone, "k3", "Seller", "list", &targets).await.expect("submit");
+    sqlx::query("update public.scan_items set card_id = card_id || '0' where batch_id = $1::uuid")
+        .bind(&alone)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let out = scan_store::submit_batch(
+        &db, &Owned, SELLER, &alone, "k3", "Seller", "list", &targets,
+    )
+    .await
+    .expect("submit");
     assert_eq!(out["result"]["pricing"], json!({"strategyId": "st_a"}));
-    let grouped: i64 = sqlx::query_scalar("select count(*) from public.seller_pricing_group_members").fetch_one(&pool).await.unwrap();
+    let grouped: i64 =
+        sqlx::query_scalar("select count(*) from public.seller_pricing_group_members")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(grouped, 2, "a strategy batch joins no group");
 
     // One batch, several pricings: the batch's group, a row's own strategy,
     // and a row that must stay unpriced (so it needs a price to submit).
     let mixed = batch_with_rows(&pool, json!({"pricingGroupId": "pg_bulk"})).await;
-    sqlx::query("update public.scan_items set card_id = card_id || '1' where batch_id = $1::uuid").bind(&mixed).execute(&pool).await.unwrap();
+    sqlx::query("update public.scan_items set card_id = card_id || '1' where batch_id = $1::uuid")
+        .bind(&mixed)
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::query("update public.scan_items set pricing = '{\"strategyId\": \"st_b\"}' where batch_id = $1::uuid and price_pkn is null")
         .bind(&mixed)
         .execute(&pool)
         .await
         .unwrap();
-    let out = scan_store::submit_batch(&db, &Owned, SELLER, &mixed, "k4", "Seller", "list", &targets).await.expect("submit");
+    let out = scan_store::submit_batch(
+        &db, &Owned, SELLER, &mixed, "k4", "Seller", "list", &targets,
+    )
+    .await
+    .expect("submit");
     let rows = out["result"]["rowPricing"].as_array().unwrap().clone();
     assert_eq!(rows.len(), 2);
-    assert!(rows.iter().any(|r| r["groupId"] == "pg_bulk" && r["priced"] == true));
-    assert!(rows.iter().any(|r| r["strategyId"] == "st_b" && r["priced"] == false));
-    let grouped: i64 = sqlx::query_scalar("select count(*) from public.seller_pricing_group_members").fetch_one(&pool).await.unwrap();
+    assert!(rows
+        .iter()
+        .any(|r| r["groupId"] == "pg_bulk" && r["priced"] == true));
+    assert!(rows
+        .iter()
+        .any(|r| r["strategyId"] == "st_b" && r["priced"] == false));
+    let grouped: i64 =
+        sqlx::query_scalar("select count(*) from public.seller_pricing_group_members")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(grouped, 3, "only the row priced by the group joins it");
 
     let opted_out = batch_with_rows(&pool, json!({"pricingGroupId": "pg_bulk"})).await;
@@ -163,6 +232,14 @@ async fn an_unpriced_row_is_listed_paused_and_joins_the_batch_group() {
         .execute(&pool)
         .await
         .unwrap();
-    let refused = scan_store::submit_batch(&db, &Owned, SELLER, &opted_out, "k5", "Seller", "list", &targets).await.unwrap_err();
-    assert_eq!(refused.code.as_deref(), Some("not_ready"), "a row set to no pricing still needs its own price");
+    let refused = scan_store::submit_batch(
+        &db, &Owned, SELLER, &opted_out, "k5", "Seller", "list", &targets,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        refused.code.as_deref(),
+        Some("not_ready"),
+        "a row set to no pricing still needs its own price"
+    );
 }

@@ -34,7 +34,10 @@ import ExpansionMark from '../../components/ExpansionMark.jsx';
 import ThumbZoom from '../../components/ThumbZoom.jsx';
 import { createLiveSuggest } from '../../lib/live-suggest.js';
 import { accountProfile } from '../../stores/account.js';
-import { authUser } from '../../stores/auth.js';
+import { uploadChatPhoto } from '@market/chat-client.js';
+import { MAX_LISTING_PHOTOS, photoFileToJpeg } from '@market/user-photos.js';
+import { authUser, getBearer } from '../../stores/auth.js';
+import { useDialogFocusTrap } from '../../lib/a11y.js';
 import { scanOwnerBook } from './duplicate-book.js';
 import { scanDuplicateNote } from './duplicates.js';
 import { priceFieldBlur } from './price-run.js';
@@ -1015,6 +1018,16 @@ export function QueueRow(props) {
       </Show>
       <span class={`c-state tone-${state().tone}`}>{state().label}</span>
       <span class="c-remove">
+        <RowPhotoButton
+          row={row()}
+          closed={props.closed}
+          onClick={() => props.onOpenPhotos?.()}
+        />
+        <RowCommentButton
+          row={row()}
+          closed={props.closed}
+          onClick={() => props.onOpenComment?.()}
+        />
         <RemoveButton row={row()} closed={props.closed} onRemove={props.onRemove} />
       </span>
     </div>
@@ -1354,5 +1367,314 @@ function ReplacePrinting(props) {
         onPick={pickHit}
       />
     </span>
+  );
+}
+
+
+/** Right-side camera button: opens the up-to-2 photos modal for this row. */
+export function RowPhotoButton(props) {
+  const count = () => (Array.isArray(props.row?.photoUrls) ? props.row.photoUrls.length : 0);
+  const title = () => (
+    count() > 0
+      ? `${count()}/${MAX_LISTING_PHOTOS} ${count() === 1 ? 'photo' : 'photos'} attached — click to edit (synced to Pokoin & CardTrader)`
+      : 'Add up to 2 photos (synced to Pokoin & CardTrader)'
+  );
+  return (
+    <button
+      type="button"
+      class={['scan-row-action', 'is-photo', { 'has-data': count() > 0 }]}
+      tabindex={-1}
+      disabled={props.closed}
+      title={title()}
+      aria-label={title()}
+      onClick={(event) => {
+        event.stopPropagation();
+        props.onClick?.();
+      }}
+    >
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+        <circle cx="12" cy="13" r="4" />
+      </svg>
+      <Show when={count() > 0}>
+        <span class="scan-row-action-badge">{count()}</span>
+      </Show>
+    </button>
+  );
+}
+
+/** Right-side comment button: opens the listing comment modal for this row. */
+export function RowCommentButton(props) {
+  const text = () => String(props.row?.sellerComment || '').trim();
+  const hasComment = () => text().length > 0;
+  const title = () => (
+    hasComment()
+      ? `Comment: ${text()} — click to edit`
+      : 'Add listing comment (synced to Pokoin & CardTrader)'
+  );
+  return (
+    <button
+      type="button"
+      class={['scan-row-action', 'is-comment', { 'has-data': hasComment() }]}
+      tabindex={-1}
+      disabled={props.closed}
+      title={title()}
+      aria-label={title()}
+      onClick={(event) => {
+        event.stopPropagation();
+        props.onClick?.();
+      }}
+    >
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+      </svg>
+      <Show when={hasComment()}>
+        <span class="scan-row-action-dot" aria-hidden="true" />
+      </Show>
+    </button>
+  );
+}
+
+/** Compact modal for adding/removing up to 2 listing photos on a scan row. */
+export function RowPhotosModal(props) {
+  let modalEl;
+  let fileInputEl;
+  const [uploading, setUploading] = createSignal(false);
+  const [uploadError, setUploadError] = createSignal('');
+  const [dragOver, setDragOver] = createSignal(false);
+  const photos = () => (Array.isArray(props.row?.photoUrls) ? props.row.photoUrls.slice(0, MAX_LISTING_PHOTOS) : []);
+
+  useDialogFocusTrap(() => Boolean(props.row), () => modalEl, () => props.onClose?.());
+
+  async function addFiles(fileList) {
+    const files = [...(fileList || [])].filter((f) => f && f.type && f.type.startsWith('image/'));
+    const current = photos();
+    const room = MAX_LISTING_PHOTOS - current.length;
+    if (!files.length || room <= 0 || uploading()) return;
+    setUploading(true);
+    setUploadError('');
+    try {
+      const added = [];
+      if (props.preview) {
+        for (const file of files.slice(0, room)) {
+          const dataUrl = await photoFileToJpeg(file);
+          added.push(dataUrl);
+        }
+      } else {
+        const token = await getBearer();
+        for (const file of files.slice(0, room)) {
+          const dataUrl = await photoFileToJpeg(file);
+          const saved = await uploadChatPhoto(token, dataUrl, 'listing');
+          if (saved?.url) added.push(saved.url);
+        }
+      }
+      if (added.length) {
+        const next = [...current, ...added].slice(0, MAX_LISTING_PHOTOS);
+        await props.onSave?.(next);
+      }
+    } catch (err) {
+      setUploadError(err?.message || 'Could not upload photo.');
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  function removeAt(index) {
+    if (uploading()) return;
+    const next = photos().filter((_, i) => i !== index);
+    props.onSave?.(next);
+  }
+
+  return (
+    <div
+      class="scan-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Listing photos"
+      ref={(el) => { modalEl = el; }}
+      onClick={(event) => { if (event.target === event.currentTarget) props.onClose?.(); }}
+      onPaste={(event) => {
+        const items = [...(event.clipboardData?.files || [])];
+        if (items.length) addFiles(items);
+      }}
+    >
+      <div class="scan-modal-box scan-extras-modal">
+        <div class="scan-extras-head">
+          <div>
+            <h2>Listing photos</h2>
+            <p class="scan-extras-sub">
+              {props.row?.cardName || 'Card'}
+              <Show when={props.row?.setName}> · {props.row.setName}</Show>
+            </p>
+          </div>
+          <span class="scan-extras-pill">{photos().length}/{MAX_LISTING_PHOTOS}</span>
+        </div>
+
+        <input
+          ref={(el) => { fileInputEl = el; }}
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          onChange={(event) => {
+            addFiles(event.currentTarget.files);
+            event.currentTarget.value = '';
+          }}
+        />
+
+        <div
+          class={['scan-photo-slots', { 'is-drag': dragOver() }]}
+          onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragOver(false);
+            addFiles(e.dataTransfer?.files);
+          }}
+        >
+          {[0, 1].map((idx) => {
+            const url = () => photos()[idx] || '';
+            const slotLabel = idx === 0 ? 'Photo 1 · Front' : 'Photo 2 · Back';
+            return (
+              <Show
+                when={url()}
+                fallback={(
+                  <button
+                    type="button"
+                    class="scan-photo-slot is-empty"
+                    disabled={uploading() || photos().length >= MAX_LISTING_PHOTOS}
+                    onClick={() => fileInputEl?.click()}
+                  >
+                    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+                      <path d="M12 5v14M5 12h14" stroke-linecap="round" />
+                    </svg>
+                    <span>{uploading() ? 'Uploading…' : slotLabel}</span>
+                  </button>
+                )}
+              >
+                <div class="scan-photo-slot is-filled">
+                  <img src={url()} alt={slotLabel} />
+                  <span class="scan-photo-slot-tag">{idx === 0 ? 'Front' : 'Back'}</span>
+                  <button
+                    type="button"
+                    class="scan-photo-slot-remove"
+                    title="Remove photo"
+                    aria-label={`Remove ${slotLabel}`}
+                    disabled={uploading()}
+                    onClick={() => removeAt(idx)}
+                  >
+                    ×
+                  </button>
+                </div>
+              </Show>
+            );
+          })}
+        </div>
+
+        <Show when={uploadError()}>
+          <p class="scan-extras-err" role="alert">{uploadError()}</p>
+        </Show>
+
+        <p class="scan-extras-hint">
+          Click a slot, drop, or paste (Ctrl+V). Synced to Pokoin &amp; CardTrader (both sides combined on CardTrader).
+        </p>
+
+        <div class="scan-modal-actions">
+          <Show when={photos().length < MAX_LISTING_PHOTOS}>
+            <button type="button" class="btn ghost" disabled={uploading()} onClick={() => fileInputEl?.click()}>
+              {uploading() ? 'Uploading…' : 'Upload photo'}
+            </button>
+          </Show>
+          <button type="button" class="btn" disabled={uploading()} onClick={() => props.onClose?.()}>
+            Done
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Compact modal for editing the listing comment on a scan row. */
+export function RowCommentModal(props) {
+  let modalEl;
+  let textareaEl;
+  const [draft, setDraft] = createSignal(untrack(() => String(props.row?.sellerComment || '')));
+
+  useDialogFocusTrap(() => Boolean(props.row), () => modalEl, () => props.onClose?.());
+  onSettled(() => {
+    textareaEl?.focus();
+    const len = textareaEl?.value?.length || 0;
+    textareaEl?.setSelectionRange?.(len, len);
+  });
+
+  function commit() {
+    props.onSave?.(draft().trim());
+    props.onClose?.();
+  }
+
+  return (
+    <div
+      class="scan-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Listing comment"
+      ref={(el) => { modalEl = el; }}
+      onClick={(event) => { if (event.target === event.currentTarget) props.onClose?.(); }}
+    >
+      <div class="scan-modal-box scan-extras-modal">
+        <div class="scan-extras-head">
+          <div>
+            <h2>Listing comment</h2>
+            <p class="scan-extras-sub">
+              {props.row?.cardName || 'Card'}
+              <Show when={props.row?.setName}> · {props.row.setName}</Show>
+            </p>
+          </div>
+          <span class="scan-extras-pill">{draft().length}/500</span>
+        </div>
+
+        <textarea
+          ref={(el) => { textareaEl = el; }}
+          class="scan-comment-textarea"
+          rows={4}
+          maxLength={500}
+          placeholder="e.g. Tiny whitening on top-left back corner, clean holo surface…"
+          value={draft()}
+          onInput={(event) => setDraft(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+              event.preventDefault();
+              commit();
+            }
+          }}
+        />
+
+        <p class="scan-extras-hint">
+          Shown on the Pokoin listing and synced as the CardTrader description.
+        </p>
+
+        <div class="scan-modal-actions">
+          <Show when={draft().trim().length > 0}>
+            <button
+              type="button"
+              class="btn ghost"
+              onClick={() => {
+                setDraft('');
+                props.onSave?.('');
+                props.onClose?.();
+              }}
+            >
+              Clear
+            </button>
+          </Show>
+          <button type="button" class="btn ghost" onClick={() => props.onClose?.()}>
+            Cancel (Esc)
+          </button>
+          <button type="button" class="btn" onClick={commit}>
+            Save
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
