@@ -1,30 +1,11 @@
 import { ARTOFPKM_FIGURE_MASK_REV, ARTOFPKM_FIGURE_MASK_VERSIONS } from './figure-masks-artofpkm.js';
+import { FIGURE_CUTOUT_REV, HEALED_FIGURE_CUTOUT_VERSIONS } from './figure-cutouts-manifest.js';
 import { resolveArtLayout } from './art-layout.js';
 
 const FIGURE_MASK_REV = 'biref-20';
 const CLEAN_FULLART_REV = 'clean-1';
-const FIGURE_CUTOUT_REV = 'heal-1';
 
-/** Versions that ship an AI-completed, pixel-locked RGBA cutout in figure-cutouts/
- * healing foreground occlusions (flowers, vines, roses) and clipped frame edges. */
-export const HEALED_FIGURE_CUTOUT_VERSIONS = new Set([
-  'v727338', // Erika's Oddish (Ascended Heroes)
-  'v502564', // Parasect (151)
-  'v567070', // Tangela (Twilight Masquerade)
-  'v609300', // Meowstic (Surging Sparks)
-  'v528764', // Exeggutor (Paldean Fates)
-  'v782994', // Bastiodon IR (Pitch Black)
-  'v254084', // Venusaur & Snivy GX (Yuka Morii SM229)
-  'v224034', // Charizard GX (Burning Shadows)
-  'v226562', // Silvally GX (Cosmic Eclipse)
-  'v259656', // Celebi & Venusaur GX (Team Up)
-  'v264380', // Pikachu EX (XY124)
-  'v739304', // Venusaur & Snivy GX (Cosmic Eclipse 210/236)
-  'v525274', // Shauntal (Paradox Rift)
-  'v550338', // Bianca's Devotion (Temporal Forces)
-  'v550340', // Salvatore (Temporal Forces)
-  'v626540', // Eri (Prismatic Evolutions)
-]);
+export { FIGURE_CUTOUT_REV, HEALED_FIGURE_CUTOUT_VERSIONS };
 
 const figureBoxLoads = new Map();
 
