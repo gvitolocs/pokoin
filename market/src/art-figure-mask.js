@@ -23,7 +23,8 @@ export function artworkFigureMaskSrc(card = {}) {
   if (!HEALED_FIGURE_CUTOUT_VERSIONS.has(version) && SUPPRESSED_LEGACY_MASK_VERSIONS.has(version)) {
     return '';
   }
-  return `/card-images/figure-masks-clean/${version}.webp?v=${FIGURE_MASK_REV}`;
+  const rev = HEALED_FIGURE_CUTOUT_VERSIONS.has(version) ? FIGURE_CUTOUT_REV : FIGURE_MASK_REV;
+  return `/card-images/figure-masks-clean/${version}.webp?v=${rev}`;
 }
 
 
