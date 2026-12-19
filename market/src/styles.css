@@ -18499,19 +18499,19 @@ button.sold-graph-key.is-source:hover { color: var(--text); }
 
 .game-menu-filter-row {
   grid-column: 1 / -1;
-  padding-bottom: 0.25rem;
+  padding-bottom: 0.15rem;
 }
 
 .game-picker-search {
   width: 100%;
   box-sizing: border-box;
-  height: 2.1rem;
-  padding: 0 0.75rem;
-  border-radius: 10px;
+  height: 1.9rem;
+  padding: 0 0.7rem;
+  border-radius: 9px;
   border: 1px solid rgb(255 255 255 / 0.14);
   background: rgb(255 255 255 / 0.05);
   color: #f3f0e8;
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   font-weight: 500;
   outline: none;
   transition: border-color 120ms ease, background-color 120ms ease;
