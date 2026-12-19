@@ -1089,8 +1089,6 @@ pub fn box_slots(rows: &[Value]) -> Map<String, Value> {
     slots
 }
 
-/// `parseItemPatch` — whitelisted row columns a desk edit may set.
-
 /// Sanitize up to 2 listing photo URLs belonging to Pokoin's user-photos storage.
 pub fn clean_scan_photo_urls(raw: &Value) -> Vec<String> {
     let Some(items) = raw.as_array() else {
@@ -1138,6 +1136,7 @@ pub fn row_photo_urls(row: &Value) -> Vec<String> {
     Vec::new()
 }
 
+/// `parseItemPatch` — whitelisted row columns a desk edit may set.
 pub fn parse_item_patch(patch: &Value) -> ApiResult<Vec<(String, Value)>> {
     let src = patch.as_object().cloned().unwrap_or_default();
     let has = |key: &str| src.contains_key(key);

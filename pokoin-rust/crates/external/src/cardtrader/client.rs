@@ -278,6 +278,7 @@ impl CardTraderClient {
     }
 
     /// `cardTraderRequest` — one JSON call with the reference error ladder.
+    #[allow(clippy::result_large_err)]
     pub async fn request(
         &self,
         path: &str,
@@ -304,6 +305,7 @@ impl CardTraderClient {
         Ok(payload.unwrap_or(Value::Null))
     }
 
+    #[allow(clippy::result_large_err)]
     async fn send(
         &self,
         path: &str,
@@ -454,6 +456,7 @@ impl CardTraderClient {
         }
     }
 
+    #[allow(clippy::result_large_err)]
     pub async fn fetch_marketplace_products(
         &self,
         token: &str,
@@ -490,6 +493,7 @@ impl CardTraderClient {
     /// Seller orders of every state cut page by page to what sale evidence
     /// and sale records read ([`slim_sale_order`]): up to 50 pages of full
     /// orders (buyer, addresses, totals) were held for the whole reconcile.
+    #[allow(clippy::result_large_err)]
     pub async fn fetch_seller_sale_orders(
         &self,
         token: &str,
@@ -597,6 +601,7 @@ impl CardTraderClient {
         Ok(payload.unwrap_or(Value::Null))
     }
 
+    #[allow(clippy::result_large_err)]
     pub async fn update_product(
         &self,
         token: &str,
@@ -612,6 +617,7 @@ impl CardTraderClient {
         .await
     }
 
+    #[allow(clippy::result_large_err)]
     pub async fn increment_product(
         &self,
         token: &str,

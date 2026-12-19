@@ -672,10 +672,6 @@ fn is_missing_table(error: &sqlx::Error) -> bool {
     error.as_database_error().and_then(|e| e.code()).as_deref() == Some("42P01")
 }
 
-/// `pushAndLinkListing`: push, then link the Pokoin listing to the product.
-/// Create a CardTrader product using an already-decrypted seller token, retrying
-/// once on HTTP 429 rate-limit responses.
-
 fn extract_listing_photo_urls(listing: &Value) -> Vec<String> {
     let raw = listing
         .get("photoUrls")
@@ -810,6 +806,8 @@ async fn sync_listing_photos_to_cardtrader(
     }
 }
 
+/// Create a CardTrader product using an already-decrypted seller token, retrying
+/// once on HTTP 429 rate-limit responses, and syncing attached listing photos.
 #[allow(clippy::result_large_err)]
 pub async fn create_with_token_retry(
     ct: &CardTraderClient,
