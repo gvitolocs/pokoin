@@ -3966,8 +3966,7 @@ function ScanDeskDesk(props) {
                     <div class="scan-modal-choice-group">
                       <button
                         type="button"
-                        class="btn ghost scan-modal-choice is-overwrite"
-                        classList={{ 'is-armed': confirmOverwriteAll() }}
+                        class={['btn ghost scan-modal-choice is-overwrite', { 'is-armed': confirmOverwriteAll() }]}
                         onClick={() => (confirmOverwriteAll() ? chooseDefaultsAll() : setConfirmOverwriteAll(true))}
                         disabled={submitting()}
                       >
