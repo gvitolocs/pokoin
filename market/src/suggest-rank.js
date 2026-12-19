@@ -419,10 +419,16 @@ export const ART_ALIAS_COMPACT = new Map([
   ['ir', 'illustration'],
   ['sir', 'illustration'],
   ['fa', 'illustration'],
+  ['aa', 'illustration'],
+  ['altart', 'illustration'],
   ['fullart', 'illustration'],
   ['ar', 'illustration'],
   ['sar', 'illustration'],
   ['artrare', 'illustration'],
+  ['tg', 'illustration'],
+  ['gg', 'illustration'],
+  ['trainergallery', 'illustration'],
+  ['galariangallery', 'illustration'],
   ['raraillustrazione', 'illustration'],
   ['rarailustracion', 'illustration'],
   ['illustrationspecialerare', 'illustration'],
@@ -430,7 +436,7 @@ export const ART_ALIAS_COMPACT = new Map([
   ['seltenbesondereillustration', 'illustration'],
 ]);
 
-const ART_PRINTING_RE = /illustration|full\s*art|full-art|fullart|art rare|special art|special illustration|illustrazione|ilustraci[oó]n|besondere illustration/i;
+const ART_PRINTING_RE = /illustration|full\s*art|full-art|fullart|alt\s*art|alternate\s*art|trainer\s*gallery|galarian\s*gallery|art rare|special art|special illustration|illustrazione|ilustraci[oó]n|besondere illustration/i;
 
 export function isArtAwareQuery(parsed) {
   return Boolean(parsed?.artTokens?.length);

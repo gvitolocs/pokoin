@@ -1169,3 +1169,221 @@ html.is-card-dragging .zoom::backdrop { display: none; }
     overflow: hidden;
   }
 }
+
+
+/* ---------------------------------------------------------------------------
+ * Community-enhanced searchbar: Clear button, empty-focus discovery panel,
+ * and community shortcut match banners (all 54 TCGs).
+ * --------------------------------------------------------------------------- */
+.search-pill input::-webkit-search-cancel-button,
+.search-pill input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.search-input-wrap.has-value > input {
+  padding-right: 2.15rem;
+}
+
+.search-clear {
+  position: absolute;
+  right: 0.4rem;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.08);
+  color: rgb(255 255 255 / 0.72);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.search-clear:hover,
+.search-clear:focus-visible {
+  background: rgb(255 211 61 / 0.22);
+  color: var(--yellow, #ffd33d);
+}
+
+.suggest-discover {
+  padding: 0.65rem 0.85rem 0.7rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.suggest-discover-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.suggest-discover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted, #a7a3b4);
+}
+
+.suggest-discover-clear {
+  border: 0;
+  background: transparent;
+  color: var(--muted, #a7a3b4);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0.1rem 0.35rem;
+  border-radius: 6px;
+}
+
+.suggest-discover-clear:hover,
+.suggest-discover-clear:focus-visible {
+  color: var(--yellow, #ffd33d);
+  background: rgb(255 211 61 / 0.1);
+}
+
+.suggest-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.suggest-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0.25rem 0.68rem;
+  border-radius: 999px;
+  border: 1px solid rgb(255 211 61 / 0.28);
+  background: rgb(255 211 61 / 0.07);
+  color: #f4f1e6;
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 120ms ease;
+}
+
+.suggest-chip:hover,
+.suggest-chip:focus-visible {
+  background: rgb(255 211 61 / 0.18);
+  border-color: rgb(255 211 61 / 0.72);
+  color: #fff;
+  transform: translateY(-1px);
+}
+
+.suggest-chip.is-recent {
+  border-color: rgb(255 255 255 / 0.18);
+  background: rgb(255 255 255 / 0.05);
+  color: #dcd8e6;
+}
+
+.suggest-chip.is-recent:hover,
+.suggest-chip.is-recent:focus-visible {
+  border-color: rgb(255 211 61 / 0.52);
+  background: rgb(255 211 61 / 0.12);
+  color: #fff;
+}
+
+.suggest-tip {
+  margin: 0.1rem 0 0;
+  padding-top: 0.5rem;
+  border-top: 1px solid rgb(255 255 255 / 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  font-size: 0.76rem;
+  line-height: 1.35;
+  color: var(--muted, #a7a3b4);
+}
+
+.suggest-tip-kbd {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.45rem;
+  height: 1.45rem;
+  padding: 0 0.35rem;
+  border-radius: 6px;
+  border: 1px solid rgb(255 211 61 / 0.35);
+  background: rgb(255 211 61 / 0.08);
+  color: var(--yellow, #ffd33d);
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.suggest-alias-hint {
+  color: #f3e4ad;
+  background: rgb(255 211 61 / 0.08);
+  border-bottom: 1px solid rgb(255 211 61 / 0.2);
+}
+
+.search-alias-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.75rem;
+  padding: 0.45rem 0.75rem;
+  border-radius: 10px;
+  border: 1px solid rgb(255 211 61 / 0.3);
+  background: rgb(255 211 61 / 0.08);
+  color: #f3e7bd;
+  font-size: 0.84rem;
+}
+
+.search-alias-raw {
+  border: 0;
+  background: transparent;
+  color: var(--yellow, #ffd33d);
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  padding: 0.1rem 0.2rem;
+}
+
+.search-alias-raw:hover,
+.search-alias-raw:focus-visible {
+  color: #fff;
+}
+
+@media (max-width: 720px) {
+  .suggest-tip-kbd {
+    display: none;
+  }
+
+  .suggest-discover {
+    padding: 0.6rem 0.7rem;
+  }
+
+  .suggest-chip {
+    min-height: 36px;
+    font-size: 0.84rem;
+  }
+}
+
+@media (max-width: 380px) {
+  .search-input-wrap.has-value > input {
+    padding-right: 1.85rem;
+  }
+
+  .search-clear {
+    right: 0.22rem;
+    width: 22px;
+    height: 22px;
+  }
+}
