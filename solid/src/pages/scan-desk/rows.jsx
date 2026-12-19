@@ -29,6 +29,7 @@ import {
 } from '@market/scan-model.js';
 import { DRAFT_HOTKEY_LEGEND, dispatchDraftHotkey, draftLegendActive } from '@market/scan-shortcuts.js';
 import { formatSellerPrice, priceInputFromPkn, sellerListCurrency } from '@market/seller-currency.js';
+import { evaluatePriceExpression, hasPriceExpression } from '@market/price-calc.js';
 import ExpansionMark from '../../components/ExpansionMark.jsx';
 import ThumbZoom from '../../components/ThumbZoom.jsx';
 import { createLiveSuggest } from '../../lib/live-suggest.js';
@@ -767,17 +768,25 @@ export function PriceControl(props) {
       priceField.value = text;
     },
   );
+  const calcPreview = () => {
+    const raw = priceTyped();
+    if (raw == null || !hasPriceExpression(raw)) return null;
+    const val = evaluatePriceExpression(raw);
+    if (val == null) return { valid: false, label: 'invalid expr' };
+    const rounded = Math.round(val * 100) / 100;
+    return { valid: true, label: `= ${rounded.toFixed(2).replace(/\.00$/, '')}` };
+  };
   return (
     <Show when={!props.closed} fallback={formatSellerPrice(row().pricePkn, currency())}>
       <input
         ref={(el) => { priceField = el; }}
         inputmode="decimal"
-                // The price stays in the box while it is being edited: a suggestion
+        // The price stays in the box while it is being edited: a suggestion
         // is a value, not a button, and it never disappears on focus.
         // With batch pricing an unpriced row is priced when the batch loads,
         // and while its suggestion is in flight the box shows it as a ghost.
         class={{ 'price-on-load': unpricedOnLoad() || noMarketPrice(), 'price-no-market': noMarketPrice() }}
-        title={noMarketPrice() ? props.priceReason : undefined}
+        title={noMarketPrice() ? props.priceReason : 'Type a price or formula (e.g. 7.59 + 10%)'}
         placeholder={noMarketPrice()
           ? NO_PRICE_PLACEHOLDER
           : unpricedOnLoad()
@@ -804,8 +813,20 @@ export function PriceControl(props) {
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter') e.currentTarget.blur();
+          if (e.key === 'Escape') {
+            setPriceTyped(null);
+            e.currentTarget.value = priceInputFromPkn(row().pricePkn, currency());
+            e.currentTarget.blur();
+          }
         }}
       />
+      <Show when={calcPreview()}>
+        {(preview) => (
+          <span class={['c-price-calc-preview', { 'is-invalid': !preview().valid }]} aria-live="polite">
+            {preview().label}
+          </span>
+        )}
+      </Show>
     </Show>
   );
 }

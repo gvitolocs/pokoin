@@ -1113,7 +1113,8 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   background: rgba(0, 0, 0, 0.32);
 }
 
-.c-num { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; justify-content: flex-end; }
+.c-num { color: var(--muted); font-variant-numeric: tabular-nums; text-align: left; justify-content: flex-start; }
+.scan-row-head > [role="columnheader"].c-num { justify-content: flex-start; text-align: left; }
 
 /* Picture and name share one column, so the title starts at the card's right edge. */
 .c-identity {
@@ -1723,20 +1724,21 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 
 /* Per-row pricing: checkbox in the # cell, chip under the price, selection bar. */
 .scan-row {
-  grid-template-columns: 3.2rem minmax(11.5rem, 1fr) 2.8rem 3.2rem 7.4rem 6rem 8.2rem 2.6rem 7.6rem 7rem 2.2rem;
+  grid-template-columns: 3.6rem minmax(11.5rem, 1fr) 2.8rem 3.2rem 7.4rem 6rem 8.2rem 2.6rem 7.6rem 7rem 2.2rem;
 }
 .scan-queue.intent-collection .scan-row {
-  grid-template-columns: 3.2rem minmax(11.5rem, 1fr) 2.8rem 3.2rem 7.4rem 6rem 8.2rem 2.6rem 7rem 2.2rem;
+  grid-template-columns: 3.6rem minmax(11.5rem, 1fr) 2.8rem 3.2rem 7.4rem 6rem 8.2rem 2.6rem 7rem 2.2rem;
 }
 .c-pick {
   display: inline-flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 0.3rem;
+  justify-content: flex-start;
+  gap: 0.35rem;
   min-height: 2rem;
+  width: 100%;
   cursor: pointer;
 }
-.c-pick input { width: 1rem; height: 1rem; margin: 0; accent-color: var(--yellow); cursor: pointer; }
+.c-pick input { width: 1rem; height: 1rem; margin: 0; flex: none; accent-color: var(--yellow); cursor: pointer; }
 .scan-row.picked { background: rgb(255 211 61 / 0.05); }
 .c-price { flex-direction: column; align-items: stretch; gap: 0.2rem; }
 .c-price input { width: 100%; min-width: 0; box-sizing: border-box; }
@@ -3858,4 +3860,19 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   color: var(--muted, #a9a4b8);
   font-weight: 600;
   font-size: 0.72rem;
+}
+
+/* Inline price calculator live preview (= 8.35 while typing "7.59 + 10%"). */
+.c-price-calc-preview {
+  align-self: flex-end;
+  font-size: 0.68rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  color: var(--yellow);
+  opacity: 0.92;
+  letter-spacing: 0.01em;
+}
+.c-price-calc-preview.is-invalid {
+  color: var(--scan-bad, #f87171);
 }
