@@ -1,3 +1,5 @@
+import { evaluatePriceExpression, hasPriceExpression } from './price-calc.js';
+
 /** 1 PKN = 0.005 USDT. EUR asks convert as EUR / 0.005 (same helper as Oracle). */
 
 export const PKN_USDT_PRICE = 0.005;
@@ -15,6 +17,11 @@ export function parseListAmount(value) {
     return value;
   }
   const text = String(value || '').trim();
+  if (!text) return NaN;
+  if (hasPriceExpression(text)) {
+    const evaluated = evaluatePriceExpression(text);
+    return evaluated == null ? NaN : evaluated;
+  }
   // Decimal comma ("13,73", "1.234,5"): sellers type local prices this way. "1,234" stays thousands.
   if (/^(\d+|\d{1,3}(\.\d{3})+),\d{1,2}$/.test(text)) {
     return Number(text.replace(/\./g, '').replace(',', '.'));

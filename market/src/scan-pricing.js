@@ -165,7 +165,8 @@ export function priceFieldCommit(row = {}, raw = '', currency = 'PKN') {
   // Untouched text: a fiat cent can be coarser than 1 PKN, so never re-save it.
   if (!row.priceSuggested && value === priceInputFromPkn(row.pricePkn, currency)) return { action: 'keep' };
   // Sellers type their local currency; rows store PKN.
-  const pricePkn = currency === 'PKN' ? Number(value) : pknFromPriceInput(value, currency);
+  const rawPkn = pknFromPriceInput(value, currency);
+  const pricePkn = rawPkn == null ? NaN : (currency === 'PKN' ? Math.round(rawPkn * 100) / 100 : rawPkn);
   if (!Number.isFinite(pricePkn) || pricePkn <= 0) return { action: 'restore' };
   if (pricePkn === Number(row.pricePkn) && !row.priceSuggested) return { action: 'keep' };
   return { action: 'set', pricePkn };
