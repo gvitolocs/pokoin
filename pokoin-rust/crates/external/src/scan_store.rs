@@ -3252,6 +3252,7 @@ async fn start_cardtrader_push_for_batch(
     initial
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_cardtrader_push_chunks(
     writer: &PgPool,
     ct: &crate::cardtrader::client::CardTraderClient,
@@ -3275,7 +3276,9 @@ async fn run_cardtrader_push_chunks(
                 let listing = build_scan_ct_listing(listing_id.as_deref(), row, channel_code);
                 let item_id = item_id.clone();
                 async move {
-                    let res = push::push_and_link_with_token(ct, writer, seller_uid, token, &listing).await;
+                    let res =
+                        push::push_and_link_with_token(ct, writer, seller_uid, token, &listing)
+                            .await;
                     (item_id, res)
                 }
             })
