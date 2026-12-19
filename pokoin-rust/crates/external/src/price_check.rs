@@ -2316,8 +2316,10 @@ pub fn store_game_comp(
 /// this seller would net at those asks): the column and the pricer price a
 /// seller's listing by their own commission, not the market basis's. The
 /// `sources.cardtrader.sold` entries are renetted from their `grossPkn` too.
-/// `ctMatchZero` is left alone: what a Zero offer nets is the Zero rate, whoever
-/// the seller is.
+/// Every CardTrader match map (`ctMatch`, `ctMatchAll`, `ctMatchZero`,
+/// `ctMatchZeroAll`, `ctMatchZeroNormal`) is renetted at this seller's own
+/// CardTrader commission so a `feeExclusive` strategy round-trips cleanly back
+/// to the target CardTrader ask when pushed via `ct_ask_eur`.
 pub fn renet(comp: &mut Value, channel: crate::ct_fees::Channel) {
     let gross = |key: &str| comp.get(key).and_then(Value::as_f64);
     let (cheapest, matched, sold) = (gross("ctCheapestGrossPkn"), gross("ctMatchedGrossPkn"), gross("soldMedianGrossPkn"));
@@ -2325,7 +2327,13 @@ pub fn renet(comp: &mut Value, channel: crate::ct_fees::Channel) {
     if comp.get("soldMedianGrossPkn").is_some() {
         comp["soldMedianPkn"] = json!(sold.and_then(|pkn| crate::ct_fees::rule().net_pkn(pkn, channel)));
     }
-    for map_key in ["ctMatch", "ctMatchAll"] {
+    for map_key in [
+        "ctMatch",
+        "ctMatchAll",
+        "ctMatchZero",
+        "ctMatchZeroAll",
+        "ctMatchZeroNormal",
+    ] {
         if let Some(map) = comp.get_mut(map_key).and_then(Value::as_object_mut) {
             for entry in map.values_mut() {
                 let gross = entry.get("grossPkn").and_then(Value::as_f64);
@@ -3135,6 +3143,25 @@ mod tests {
         assert_eq!(comp["sources"]["cardtrader"]["sold"]["CLFE"]["grossPkn"], json!(2000.0), "the gross stays");
         assert_eq!(comp["sources"]["pokoin"]["sold"][""]["pkn"], json!(300.0), "only cardtrader.sold is renetted");
         assert_eq!(comp["ctMatch"]["CLFE"]["pkn"], json!(1878.0));
+    }
+
+    #[test]
+    fn renet_renets_zero_match_maps_for_sellers_own_channel() {
+        let mut comp = json!({
+            "ctMatchZero": { "CLFE": { "grossPkn": 2822.0, "pkn": 2581.0 } },
+            "ctMatchZeroAll": { "CLFE": { "grossPkn": 2822.0, "pkn": 2581.0 } },
+            "ctMatchZeroNormal": { "CLFE": { "grossPkn": 2822.0, "pkn": 2581.0 } },
+        });
+        let dk_direct = crate::ct_fees::Channel::parse("eu-pre2026-direct@0");
+        renet(&mut comp, dk_direct);
+        for key in ["ctMatchZero", "ctMatchZeroAll", "ctMatchZeroNormal"] {
+            assert_eq!(comp[key]["CLFE"]["pkn"], json!(2680.9), "{key} renetted");
+            assert_eq!(
+                comp[key]["CLFE"]["grossPkn"],
+                json!(2822.0),
+                "{key} gross kept"
+            );
+        }
     }
 
     /// The full comp of a Pokémon item, built the way `read_prices` builds it,
