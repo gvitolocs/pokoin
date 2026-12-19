@@ -538,7 +538,14 @@
 
 /* ---------- tablet / phone ---------- */
 
-@media (max-width: 900px) {
+@media (min-width: 721px) and (max-width: 960px) {
+  .scan-layout {
+    grid-template-columns: minmax(0, 1.15fr) minmax(260px, 0.85fr);
+    gap: 1rem;
+  }
+}
+
+@media (max-width: 720px) {
   .scan-layout {
     grid-template-columns: minmax(0, 1fr);
   }
