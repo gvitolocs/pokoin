@@ -3056,7 +3056,14 @@ pub async fn submit_batch(
 
     let mut result = result;
     let cardtrader = if intent == "list" && targets.get("cardtrader") == Some(&Value::Bool(true)) {
-        let pushed = push_created_to_cardtrader(&pool, seller_uid, &created_rows).await;
+        let pushed = start_cardtrader_push_for_batch(
+            pool.clone(),
+            batch_id.to_string(),
+            seller_uid.to_string(),
+            created_rows,
+            result.clone(),
+        )
+        .await;
         result["cardtrader"] = pushed.clone();
         if let Err(error) = sqlx::query("update public.scan_batches set submit_result = $2, updated_at = now() where id = $1::uuid")
             .bind(batch_id)
@@ -3070,59 +3077,256 @@ pub async fn submit_batch(
     } else {
         json!({"ok": true, "skipped": true, "reason": "not_requested"})
     };
+    let mut batch_json = rules::batch_view(&row_value(&updated));
+    if let Some(obj) = batch_json.as_object_mut() {
+        obj.insert("submitResult".into(), result.clone());
+    }
     Ok(json!({
-        "batch": rules::batch_view(&row_value(&updated)),
+        "batch": batch_json,
         "result": result,
         "alreadySubmitted": false,
         "cardtrader": cardtrader,
     }))
 }
 
-/// Node `submitBatch` CardTrader step: push every created scan listing with the
-/// seller's integration, linking it when a Pokoin listing exists.
-async fn push_created_to_cardtrader(
-    writer: &PgPool,
-    seller_uid: &str,
-    created: &[(String, Option<String>, Value)],
+const CARDTRADER_SUBMIT_SYNC_MAX: usize = 5;
+const CARDTRADER_SUBMIT_CONCURRENCY: usize = 4;
+
+fn build_scan_ct_listing(listing_id: Option<&str>, row: &Value, channel_code: &str) -> Value {
+    let mut listing = json!({
+        "cardId": row.get("card_id").cloned().unwrap_or(Value::Null),
+        "pricePkn": row.get("price_pkn").cloned().unwrap_or(Value::Null),
+        "quantityAvailable": row.get("quantity").cloned().unwrap_or(Value::Null),
+        "condition": row.get("condition").cloned().unwrap_or(Value::Null),
+        "language": row.get("language").cloned().unwrap_or(Value::Null),
+        "signed": row.get("signed").cloned().unwrap_or(Value::Null),
+        "reverse": row.get("foil_state").and_then(Value::as_str) == Some("reverse"),
+        "firstEdition": row.get("first_edition").cloned().unwrap_or(Value::Null),
+        "foilState": row.get("foil_state").cloned().unwrap_or(Value::Null),
+        "graded": row.get("graded").cloned().unwrap_or(Value::Null),
+        "altered": row.get("altered").cloned().unwrap_or(Value::Null),
+        "sellerComment": row.get("seller_comment").cloned().unwrap_or(Value::Null),
+        "ctChannel": channel_code,
+    });
+    if let Some(id) = listing_id {
+        listing["id"] = json!(id);
+    }
+    listing
+}
+
+/// Push created scan listings to CardTrader in parallel chunks of 4 using a
+/// single pre-decrypted token. For batches > 5 cards, returns immediately with
+/// `pending: true` and runs the parallel push in a background task that updates
+/// `scan_batches.submit_result.cardtrader` with live `{ done, total, succeeded, failed }`
+/// progress after every chunk.
+async fn start_cardtrader_push_for_batch(
+    writer: PgPool,
+    batch_id: String,
+    seller_uid: String,
+    created: Vec<(String, Option<String>, Value)>,
+    base_result: Value,
 ) -> Value {
-    use crate::cardtrader::{client::CardTraderClient, push};
-    let Some(fs) = crate::firebase::FirestoreRest::from_env() else {
-        return json!({"ok": false, "productIds": [], "errors": [{"itemId": Value::Null, "error": "Firebase Admin credentials are not configured."}]});
-    };
-    let ct = CardTraderClient::new();
-    let mut product_ids = Vec::new();
-    let mut errors = Vec::new();
-    for (item_id, listing_id, row) in created {
-        let mut listing = json!({
-            "cardId": row.get("card_id").cloned().unwrap_or(Value::Null),
-            "pricePkn": row.get("price_pkn").cloned().unwrap_or(Value::Null),
-            "quantityAvailable": row.get("quantity").cloned().unwrap_or(Value::Null),
-            "condition": row.get("condition").cloned().unwrap_or(Value::Null),
-            "language": row.get("language").cloned().unwrap_or(Value::Null),
-            "signed": row.get("signed").cloned().unwrap_or(Value::Null),
-            "reverse": row.get("foil_state").and_then(Value::as_str) == Some("reverse"),
-            "firstEdition": row.get("first_edition").cloned().unwrap_or(Value::Null),
-            "foilState": row.get("foil_state").cloned().unwrap_or(Value::Null),
-            "graded": row.get("graded").cloned().unwrap_or(Value::Null),
-            "altered": row.get("altered").cloned().unwrap_or(Value::Null),
-            "sellerComment": row.get("seller_comment").cloned().unwrap_or(Value::Null),
+    use crate::cardtrader::{client::CardTraderClient, integration};
+    let total = created.len();
+    if total == 0 {
+        return json!({
+            "ok": true,
+            "pending": false,
+            "total": 0,
+            "done": 0,
+            "succeeded": 0,
+            "failed": 0,
+            "productIds": [],
         });
-        let outcome = match listing_id {
-            Some(id) => {
-                listing["id"] = json!(id);
-                push::push_and_link(&fs, &ct, writer, seller_uid, &listing).await
+    }
+    let Some(fs) = crate::firebase::FirestoreRest::from_env() else {
+        return json!({
+            "ok": false,
+            "pending": false,
+            "total": total,
+            "done": total,
+            "succeeded": 0,
+            "failed": total,
+            "productIds": [],
+            "errors": [{"itemId": Value::Null, "error": "Firebase Admin credentials are not configured."}],
+        });
+    };
+    let doc = match integration::read_integration_doc(&fs, &seller_uid).await {
+        Ok(doc) => doc,
+        Err(err) => {
+            return json!({
+                "ok": false,
+                "pending": false,
+                "total": total,
+                "done": total,
+                "succeeded": 0,
+                "failed": total,
+                "productIds": [],
+                "errors": [{"itemId": Value::Null, "error": if err.message.is_empty() { "Could not read CardTrader integration.".to_string() } else { err.message }}],
+            });
+        }
+    };
+    if integration::is_one_day_ready_integration(&doc) {
+        return json!({
+            "ok": false,
+            "pending": false,
+            "total": total,
+            "done": total,
+            "succeeded": 0,
+            "failed": total,
+            "productIds": [],
+            "errors": [{"itemId": Value::Null, "error": "CardTrader 1-Day Ready accounts are stocked by CardTrader. List this card on Pokoin only."}],
+        });
+    }
+    let channel = crate::ct_fees::resolve_seller_channel_pool(&writer, &doc.data).await;
+    let channel_code = channel.code().to_string();
+    let token = match integration::decrypt_integration_token(&fs, &seller_uid).await {
+        Ok(tok) => tok,
+        Err(err) => {
+            return json!({
+                "ok": false,
+                "pending": false,
+                "total": total,
+                "done": total,
+                "succeeded": 0,
+                "failed": total,
+                "productIds": [],
+                "errors": [{"itemId": Value::Null, "error": if err.message.is_empty() { "CardTrader API token missing or unreadable.".to_string() } else { err.message }}],
+            });
+        }
+    };
+
+    if total <= CARDTRADER_SUBMIT_SYNC_MAX {
+        let ct = CardTraderClient::new();
+        return run_cardtrader_push_chunks(
+            &writer,
+            &ct,
+            &batch_id,
+            &seller_uid,
+            &token,
+            &channel_code,
+            &created,
+            None,
+        )
+        .await;
+    }
+
+    let initial = json!({
+        "ok": true,
+        "pending": true,
+        "total": total,
+        "done": 0,
+        "succeeded": 0,
+        "failed": 0,
+        "productIds": [],
+    });
+
+    let mut bg_result = base_result;
+    bg_result["cardtrader"] = initial.clone();
+    tokio::spawn(async move {
+        let ct = CardTraderClient::new();
+        let final_state = run_cardtrader_push_chunks(
+            &writer,
+            &ct,
+            &batch_id,
+            &seller_uid,
+            &token,
+            &channel_code,
+            &created,
+            Some(&mut bg_result),
+        )
+        .await;
+        bg_result["cardtrader"] = final_state;
+        if let Err(error) = sqlx::query(
+            "update public.scan_batches set submit_result = $2, updated_at = now() where id = $1::uuid",
+        )
+        .bind(&batch_id)
+        .bind(sqlx::types::Json(&bg_result))
+        .execute(&writer)
+        .await
+        {
+            tracing::error!(batch_id = %batch_id, message = %error, "scan submit bg cardtrader final persist failed");
+        }
+    });
+
+    initial
+}
+
+async fn run_cardtrader_push_chunks(
+    writer: &PgPool,
+    ct: &crate::cardtrader::client::CardTraderClient,
+    batch_id: &str,
+    seller_uid: &str,
+    token: &str,
+    channel_code: &str,
+    created: &[(String, Option<String>, Value)],
+    mut persist_result: Option<&mut Value>,
+) -> Value {
+    use crate::cardtrader::push;
+    let total = created.len();
+    let mut product_ids = Vec::with_capacity(total);
+    let mut errors = Vec::new();
+    let mut done = 0usize;
+
+    for chunk in created.chunks(CARDTRADER_SUBMIT_CONCURRENCY) {
+        let futs: Vec<_> = chunk
+            .iter()
+            .map(|(item_id, listing_id, row)| {
+                let listing = build_scan_ct_listing(listing_id.as_deref(), row, channel_code);
+                let item_id = item_id.clone();
+                async move {
+                    let res = push::push_and_link_with_token(ct, writer, seller_uid, token, &listing).await;
+                    (item_id, res)
+                }
+            })
+            .collect();
+        let outcomes = futures_util::future::join_all(futs).await;
+        for (item_id, outcome) in outcomes {
+            done += 1;
+            match outcome {
+                Ok(pushed) => product_ids.push(pushed.get("productId").cloned().unwrap_or(Value::Null)),
+                Err(error) => errors.push(json!({
+                    "itemId": item_id,
+                    "error": if error.message.is_empty() { "CardTrader create failed.".to_string() } else { error.message },
+                })),
             }
-            None => push::push_product(&fs, &ct, seller_uid, &listing).await,
-        };
-        match outcome {
-            Ok(pushed) => product_ids.push(pushed.get("productId").cloned().unwrap_or(Value::Null)),
-            Err(error) => errors.push(json!({
-                "itemId": item_id,
-                "error": if error.message.is_empty() { "CardTrader create failed.".to_string() } else { error.message },
-            })),
+        }
+        if let Some(ref mut result_json) = persist_result {
+            let mut progress = json!({
+                "ok": errors.is_empty(),
+                "pending": done < total,
+                "total": total,
+                "done": done,
+                "succeeded": product_ids.len(),
+                "failed": errors.len(),
+                "productIds": product_ids,
+            });
+            if !errors.is_empty() {
+                progress["errors"] = Value::Array(errors.clone());
+            }
+            (*result_json)["cardtrader"] = progress;
+            if let Err(error) = sqlx::query(
+                "update public.scan_batches set submit_result = $2, updated_at = now() where id = $1::uuid",
+            )
+            .bind(batch_id)
+            .bind(sqlx::types::Json(&**result_json))
+            .execute(writer)
+            .await
+            {
+                tracing::warn!(batch_id = %batch_id, done = done, total = total, message = %error, "scan submit bg cardtrader progress persist skipped");
+            }
         }
     }
-    let mut out = json!({"ok": errors.is_empty(), "productIds": product_ids});
+
+    let mut out = json!({
+        "ok": errors.is_empty(),
+        "pending": false,
+        "total": total,
+        "done": done,
+        "succeeded": product_ids.len(),
+        "failed": errors.len(),
+        "productIds": product_ids,
+    });
     if !errors.is_empty() {
         out["errors"] = Value::Array(errors);
     }

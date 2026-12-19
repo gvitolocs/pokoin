@@ -580,6 +580,59 @@ fn is_missing_table(error: &sqlx::Error) -> bool {
 }
 
 /// `pushAndLinkListing`: push, then link the Pokoin listing to the product.
+/// Create a CardTrader product using an already-decrypted seller token, retrying
+/// once on HTTP 429 rate-limit responses.
+pub async fn create_with_token_retry(
+    ct: &CardTraderClient,
+    token: &str,
+    listing: &Value,
+) -> ApiResult<Value> {
+    let body = product_body(listing)?;
+    let first_attempt = create_body(ct, token, body.clone()).await;
+    match first_attempt {
+        PushOutcome::Created(pushed) => Ok(pushed),
+        PushOutcome::Rejected(err) | PushOutcome::InDoubt(err) if err.status == 429 => {
+            tokio::time::sleep(std::time::Duration::from_millis(750)).await;
+            match create_body(ct, token, body).await {
+                PushOutcome::Created(pushed) => Ok(pushed),
+                PushOutcome::Rejected(e) | PushOutcome::InDoubt(e) => Err(e),
+            }
+        }
+        PushOutcome::Rejected(err) | PushOutcome::InDoubt(err) => Err(err),
+    }
+}
+
+/// Push a listing to CardTrader using an already-decrypted token and link the
+/// created product id to the Pokoin listing row when `listing["id"]` is present.
+pub async fn push_and_link_with_token(
+    ct: &CardTraderClient,
+    writer: &PgPool,
+    uid: &str,
+    token: &str,
+    listing: &Value,
+) -> ApiResult<Value> {
+    let pushed = create_with_token_retry(ct, token, listing).await?;
+    let raw_id = field(listing, "id", 80);
+    if raw_id.is_empty() {
+        return Ok(pushed);
+    }
+    let id = uuid::Uuid::parse_str(&raw_id).map_err(|_| ApiError::bad_request("Listing id invalid."))?;
+    let row = sqlx::query(
+        "update public.marketplace_user_listings set source_listing_id = $2, updated_at = now() where id = $1          returning id, source_listing_id, card_id, seller_uid, quantity_available",
+    )
+    .bind(id)
+    .bind(field(&pushed, "sourceListingId", 160))
+    .fetch_optional(writer)
+    .await?;
+    if let Some(row) = row {
+        use sqlx::Row;
+        let qty = row.try_get::<i32, _>("quantity_available").unwrap_or(0);
+        let seller = row.try_get::<String, _>("seller_uid").unwrap_or_default();
+        upsert_push_link(writer, uid, listing, &pushed, id, &seller, qty).await?;
+    }
+    Ok(pushed)
+}
+
 pub async fn push_and_link(
     fs: &dyn FirestoreStore,
     ct: &CardTraderClient,
