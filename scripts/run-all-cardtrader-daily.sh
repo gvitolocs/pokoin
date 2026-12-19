@@ -555,6 +555,10 @@ if [[ -n "$sold_pokemon_result" ]]; then
   (( sold_pokemon_result == 0 )) || result=1
   stage_args+=(--stage-result "sold-pokemon=$sold_pokemon_result")
 fi
+# Satellite CardTrader game databases whose compact cardtrader_blueprint_daily_analytics
+# table is refreshed alongside Pokemon (migration 162).
+POKOIN_ANALYTICS_SATELLITE_DBS="${POKOIN_ANALYTICS_SATELLITE_DBS:-pokoin_magic pokoin_yugioh pokoin_flesh_and_blood pokoin_digimon pokoin_dragon_ball_super pokoin_vanguard pokoin_one_piece pokoin_lorcana pokoin_star_wars pokoin_union_arena pokoin_riftbound pokoin_gundam pokoin_sorcery pokoin_palworld pokoin_cyberpunk}"
+
 analytics_result=""
 if [[ "$POKOIN_DAILY_ANALYTICS" == on ]]; then
   analytics_result=0
@@ -564,13 +568,24 @@ if [[ "$POKOIN_DAILY_ANALYTICS" == on ]]; then
   else
     analytics_day="$(basename "$POKOIN_CATALOG_RUN_ROOT")"
     if [[ "$analytics_day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
-      analytics_sql="select public.refresh_cardtrader_blueprint_daily_analytics(date '${analytics_day}');"
+      analytics_day_expr="date '${analytics_day}'"
     else
-      analytics_sql="select public.refresh_cardtrader_blueprint_daily_analytics((timezone('utc', now()) - interval '1 day')::date);"
+      analytics_day_expr="(timezone('utc', now()) - interval '1 day')::date"
     fi
+    analytics_sql="select public.refresh_cardtrader_blueprint_daily_analytics(${analytics_day_expr});"
     run_stage analytics "$POKOIN_DAILY_MEM_ANALYTICS" -- \
       docker exec "$POKOIN_ANALYTICS_PG_CONTAINER" psql -X -U pokoin_marketplace -d pokoin_marketplace \
       -v ON_ERROR_STOP=1 -c "$analytics_sql" || analytics_result=$?
+    for sat_db in $POKOIN_ANALYTICS_SATELLITE_DBS; do
+      sat_rc=0
+      docker exec "$POKOIN_ANALYTICS_PG_CONTAINER" psql -X -U pokoin_marketplace -d "$sat_db" \
+        -v ON_ERROR_STOP=1 -c "do \$\$ begin if to_regprocedure('public.refresh_cardtrader_blueprint_daily_analytics(date)') is not null then perform public.refresh_cardtrader_blueprint_daily_analytics(${analytics_day_expr}); end if; end \$\$;" \
+        || sat_rc=$?
+      if (( sat_rc != 0 )); then
+        echo "run-all-cardtrader-daily: analytics ($sat_db): exited $sat_rc" >&2
+        analytics_result=$sat_rc
+      fi
+    done
   fi
   (( analytics_result == 0 )) || result=1
   stage_args+=(--stage-result "analytics=$analytics_result")

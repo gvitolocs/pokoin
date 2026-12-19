@@ -132,6 +132,35 @@ impl Tally {
     pub fn native_count(&self) -> i64 {
         self.native_count
     }
+
+    #[inline]
+    pub fn winner_price_pkn(&self) -> Rat {
+        self.winner.price_pkn
+    }
+
+    #[inline]
+    pub fn winner_provider(&self) -> Provider {
+        self.winner.provider
+    }
+
+    /// Record an eligible CardTrader offer whose `price_pkn` is strictly worse
+    /// than the current winner without allocating `listing_id`/`country` strings.
+    #[inline]
+    pub fn push_ct_non_winner(&mut self, quantity: i64) {
+        self.ct_count += 1;
+        self.ct_qty = self.ct_qty.saturating_add(quantity.max(0));
+    }
+
+    /// Merge another thread's tally for the same blueprint deterministically.
+    pub fn merge(&mut self, other: Tally) {
+        self.ct_count += other.ct_count;
+        self.ct_qty = self.ct_qty.saturating_add(other.ct_qty);
+        self.native_count += other.native_count;
+        self.native_qty = self.native_qty.saturating_add(other.native_qty);
+        if better(&other.winner, &self.winner) {
+            self.winner = other.winner;
+        }
+    }
 }
 
 fn better(offer: &Offer, winner: &Offer) -> bool {

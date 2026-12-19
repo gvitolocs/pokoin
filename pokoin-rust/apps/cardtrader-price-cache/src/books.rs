@@ -4,10 +4,12 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ctbook::Sellers;
 use serde_json::Value;
 
+use crate::columnar::{absorb_columnar, SellerIndex};
 use crate::eligibility::eligible_cardtrader;
 use crate::money::Rat;
 use crate::rank::Tally;
@@ -41,6 +43,53 @@ struct BookFile {
     path: std::path::PathBuf,
 }
 
+struct WorkerPartial {
+    books_read: u64,
+    books_failed: u64,
+    expansions: Vec<i64>,
+    tallies: HashMap<i64, Tally>,
+}
+
+fn worker_threads(book_count: usize) -> usize {
+    if book_count <= 4 {
+        return 1;
+    }
+    if let Ok(raw) = std::env::var("POKOIN_CT_PRICE_THREADS") {
+        if let Ok(n) = raw.trim().parse::<usize>() {
+            return n.clamp(1, book_count.min(16));
+        }
+    }
+    let cpus = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(2);
+    cpus.min(4).min(book_count).max(1)
+}
+
+fn ingest_one_book(
+    path: &Path,
+    sellers: Option<&Sellers>,
+    seller_index: Option<&SellerIndex>,
+    rate: Rat,
+    tallies: &mut HashMap<i64, Tally>,
+) -> Result<(), String> {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("");
+    if name.ends_with(".json.gz") || name.ends_with(".json") {
+        let value = ctbook::read_json_book(path).map_err(|error| error.to_string())?;
+        absorb(&value, rate, tallies);
+        return Ok(());
+    }
+    let bytes = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let col_book = ctbook::read_columnar(&bytes).map_err(|error| error.to_string())?;
+    if col_book.header.needs_sellers && seller_index.is_none() {
+        let _ = sellers;
+        return Err(format!("{} needs {}", path.display(), ctbook::SELLERS_FILE));
+    }
+    absorb_columnar(&col_book, seller_index, rate, tallies)
+}
+
 pub fn ingest_books(
     dir: &Path,
     game_id: i64,
@@ -55,43 +104,136 @@ pub fn ingest_books(
         dir_error: None,
         tallies: HashMap::new(),
     };
-    let books = match list_books(dir, game_id) {
-        Ok(books) => books,
+    let books: Vec<BookFile> = match list_books(dir, game_id) {
+        Ok(books) => books
+            .into_iter()
+            .filter(|book| !skip.contains(&book.expansion_id))
+            .collect(),
         Err(error) => {
             ingest.dir_error = Some(error);
             return ingest;
         }
     };
     let sellers = Sellers::load(&dir.join(ctbook::SELLERS_FILE)).ok();
+    let seller_index = sellers.as_ref().map(SellerIndex::from_sellers);
     let total = books.len();
-    for (index, book) in books.into_iter().enumerate() {
-        if skip.contains(&book.expansion_id) {
-            continue;
-        }
-        match read_listing_book(&book.path, sellers.as_ref()) {
-            Ok(value) => {
-                absorb(&value, rate, &mut ingest.tallies);
-                ingest.books_read += 1;
-                ingest.expansions.insert(book.expansion_id);
-            }
-            Err(error) => {
-                ingest.books_failed += 1;
-                if progress {
-                    eprintln!(
-                        "pokoin-cardtrader-price-cache: skipped {}: {error}",
-                        book.path
-                            .file_name()
-                            .and_then(|name| name.to_str())
-                            .unwrap_or("book")
-                    );
+    let threads = worker_threads(total);
+
+    if threads <= 1 {
+        for (index, book) in books.iter().enumerate() {
+            match ingest_one_book(
+                &book.path,
+                sellers.as_ref(),
+                seller_index.as_ref(),
+                rate,
+                &mut ingest.tallies,
+            ) {
+                Ok(()) => {
+                    ingest.books_read += 1;
+                    ingest.expansions.insert(book.expansion_id);
+                }
+                Err(error) => {
+                    ingest.books_failed += 1;
+                    if progress {
+                        eprintln!(
+                            "pokoin-cardtrader-price-cache: skipped {}: {error}",
+                            book.path
+                                .file_name()
+                                .and_then(|name| name.to_str())
+                                .unwrap_or("book")
+                        );
+                    }
                 }
             }
+            if progress && total > 50 && (index + 1).is_multiple_of(100) {
+                eprintln!(
+                    "pokoin-cardtrader-price-cache: game {game_id} books {}/{total}",
+                    index + 1
+                );
+            }
         }
-        if progress && total > 50 && (index + 1) % 100 == 0 {
-            eprintln!(
-                "pokoin-cardtrader-price-cache: game {game_id} books {}/{total}",
-                index + 1
-            );
+        return ingest;
+    }
+
+    let next_idx = AtomicUsize::new(0);
+    let done_count = AtomicUsize::new(0);
+    let partials: Vec<WorkerPartial> = std::thread::scope(|s| {
+        let mut handles = Vec::with_capacity(threads);
+        for _ in 0..threads {
+            let books_ref = &books;
+            let sellers_ref = sellers.as_ref();
+            let seller_idx_ref = seller_index.as_ref();
+            let next_ref = &next_idx;
+            let done_ref = &done_count;
+            handles.push(s.spawn(move || {
+                let mut local_read = 0u64;
+                let mut local_failed = 0u64;
+                let mut local_exps = Vec::new();
+                let mut local_tallies: HashMap<i64, Tally> = HashMap::new();
+                loop {
+                    let i = next_ref.fetch_add(1, Ordering::Relaxed);
+                    if i >= books_ref.len() {
+                        break;
+                    }
+                    let book = &books_ref[i];
+                    match ingest_one_book(
+                        &book.path,
+                        sellers_ref,
+                        seller_idx_ref,
+                        rate,
+                        &mut local_tallies,
+                    ) {
+                        Ok(()) => {
+                            local_read += 1;
+                            local_exps.push(book.expansion_id);
+                        }
+                        Err(error) => {
+                            local_failed += 1;
+                            if progress {
+                                eprintln!(
+                                    "pokoin-cardtrader-price-cache: skipped {}: {error}",
+                                    book.path
+                                        .file_name()
+                                        .and_then(|name| name.to_str())
+                                        .unwrap_or("book")
+                                );
+                            }
+                        }
+                    }
+                    let done = done_ref.fetch_add(1, Ordering::Relaxed) + 1;
+                    if progress && total > 50 && done.is_multiple_of(100) {
+                        eprintln!(
+                            "pokoin-cardtrader-price-cache: game {game_id} books {done}/{total}"
+                        );
+                    }
+                }
+                WorkerPartial {
+                    books_read: local_read,
+                    books_failed: local_failed,
+                    expansions: local_exps,
+                    tallies: local_tallies,
+                }
+            }));
+        }
+        handles
+            .into_iter()
+            .map(|h| h.join().expect("price-cache worker panicked"))
+            .collect()
+    });
+
+    for part in partials {
+        ingest.books_read += part.books_read;
+        ingest.books_failed += part.books_failed;
+        ingest.expansions.extend(part.expansions);
+        for (bp, tally) in part.tallies {
+            match ingest.tallies.entry(bp) {
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert(tally);
+                }
+                std::collections::hash_map::Entry::Occupied(mut slot) => {
+                    slot.get_mut().merge(tally);
+                }
+            }
         }
     }
     ingest

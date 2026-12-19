@@ -753,6 +753,7 @@ dependencies = [
  "brotli",
  "flate2",
  "itoa",
+ "serde",
  "serde_json",
 ]
 
