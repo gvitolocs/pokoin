@@ -977,7 +977,7 @@ html.is-card-dragging .zoom::backdrop { display: none; }
 }
 
 
-/* Desktop: big horizontal TCG icon bar under the header; mobile (<=720px) stays vertical. */
+/* Desktop: compact 54-TCG grid that fits on screen without scrolling; mobile (<=720px) stays vertical. */
 @media (min-width: 721px) {
   .search-lead .lang-menu.game-menu,
   .lang-menu.game-menu {
@@ -987,14 +987,14 @@ html.is-card-dragging .zoom::backdrop { display: none; }
     right: auto;
     transform: translateX(-50%);
     z-index: 1200;
-    width: min(1240px, calc(100vw - 24px));
+    width: min(1360px, calc(100vw - 24px));
     min-width: 0;
-    max-height: min(76vh, 32rem);
+    max-height: calc(100vh - var(--topbar-h, 58px) - 18px);
     overflow-y: auto;
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
-    gap: 0.45rem;
-    padding: 0.72rem;
+    grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+    gap: 0.35rem;
+    padding: 0.55rem;
     background: rgb(16 14 22 / 0.97);
     backdrop-filter: blur(14px);
     border: 1px solid rgb(255 211 61 / 0.36);
@@ -1012,12 +1012,12 @@ html.is-card-dragging .zoom::backdrop { display: none; }
     flex-direction: column;
     align-items: center;
     justify-content: flex-start;
-    gap: 0.45rem;
+    gap: 0.28rem;
     width: 100%;
-    min-height: 5.15rem;
-    padding: 0.68rem 0.4rem 0.56rem;
+    min-height: 3.95rem;
+    padding: 0.45rem 0.3rem 0.38rem;
     border: 1px solid rgb(255 255 255 / 0.07);
-    border-radius: 12px;
+    border-radius: 10px;
     background: rgb(255 255 255 / 0.025);
     color: #eeebe3;
     text-align: center;
@@ -1041,15 +1041,15 @@ html.is-card-dragging .zoom::backdrop { display: none; }
   }
 
   .lang-menu.game-menu .game-icon {
-    width: 2.25rem;
-    height: 2.25rem;
+    width: 1.65rem;
+    height: 1.65rem;
     flex: none;
     color: currentColor;
     transition: transform 120ms ease;
   }
 
   .lang-menu.game-menu .game-icon-fallback {
-    font-size: 1rem;
+    font-size: 0.85rem;
   }
 
   .lang-menu.game-menu button:hover .game-icon {
@@ -1058,9 +1058,9 @@ html.is-card-dragging .zoom::backdrop { display: none; }
   }
 
   .lang-menu.game-menu button span:not(.game-icon) {
-    font-size: 0.75rem;
+    font-size: 0.69rem;
     font-weight: 700;
-    line-height: 1.2;
+    line-height: 1.15;
     letter-spacing: 0.01em;
     display: -webkit-box;
     -webkit-line-clamp: 2;
