@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ART_CUT_BLEED_THUMB, POKEMON_ART_CUT, artCutFor } from './art-cut.js';
 import { artworkCleanFullArtSrc, artworkFigureCutoutSrc } from './art-figure-mask.js';
+import { decodeFigureCutoutVersions, HEALED_FIGURE_CUTOUT_VERSIONS } from './figure-cutouts-manifest.js';
+import { encodeFigureCutoutVersions } from '../../scripts/generate-figure-cutouts-manifest.mjs';
 import { isFeatureAlbumArt, resolveArtLayout } from './art-layout.js';
 import { groupArtworkRows } from './search-filters.js';
 
@@ -305,4 +307,16 @@ test('artworkFigureCutoutSrc returns healed RGBA cutout URL only for curated ver
     artworkFigureCutoutSrc({ name: 'Bad', version: '../v727338' }),
     '',
   );
+});
+
+
+test('delta-encoded figure cutouts manifest round-trips large version sets cleanly', () => {
+  const sample = ['v10', 'v224034', 'v224036', 'v782994', 'v900123', 'custom_1'];
+  const { deltasB36, extra, count } = encodeFigureCutoutVersions(sample);
+  assert.equal(count, 6);
+  const decoded = decodeFigureCutoutVersions(deltasB36, extra);
+  assert.deepEqual([...decoded].sort(), [...sample].sort());
+  assert.equal(HEALED_FIGURE_CUTOUT_VERSIONS.has('v727338'), true);
+  assert.equal(HEALED_FIGURE_CUTOUT_VERSIONS.has('v782994'), true);
+  assert.equal(HEALED_FIGURE_CUTOUT_VERSIONS.has('v626540'), true);
 });
