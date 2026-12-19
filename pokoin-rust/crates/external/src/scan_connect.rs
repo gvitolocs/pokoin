@@ -1126,10 +1126,13 @@ pub fn clean_scan_photo_urls(raw: &Value) -> Vec<String> {
 /// Extract up to 2 listing photo URLs stored on a scan item row.
 pub fn row_photo_urls(row: &Value) -> Vec<String> {
     if let Some(arr) = row
-        .get("defaults_snapshot")
-        .and_then(|s| s.get("photoUrls"))
+        .get("photo_urls")
         .or_else(|| row.get("photoUrls"))
-        .or_else(|| row.get("photo_urls"))
+        .filter(|v| v.as_array().is_some_and(|a| !a.is_empty()))
+        .or_else(|| {
+            row.get("defaults_snapshot")
+                .and_then(|s| s.get("photoUrls"))
+        })
     {
         return clean_scan_photo_urls(arr);
     }
@@ -1330,16 +1333,7 @@ pub fn parse_item_patch(patch: &Value) -> ApiResult<Vec<(String, Value)>> {
     }
     if has("photoUrls") {
         let urls = clean_scan_photo_urls(src.get("photoUrls").unwrap_or(&Value::Null));
-        if let Some((_, Value::Object(snap))) = out
-            .iter_mut()
-            .find(|(column, _)| column == "defaults_snapshot_patch")
-        {
-            snap.insert("photoUrls".into(), json!(urls));
-        } else {
-            let mut snap = serde_json::Map::new();
-            snap.insert("photoUrls".into(), json!(urls));
-            out.push(("defaults_snapshot_patch".into(), Value::Object(snap)));
-        }
+        out.push(("photo_urls".into(), json!(urls)));
     }
     if has("pricing") {
         let raw = src.get("pricing").unwrap_or(&Value::Null);
