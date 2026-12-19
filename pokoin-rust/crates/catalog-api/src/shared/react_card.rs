@@ -391,6 +391,26 @@ pub fn to_react_card(row: &Value) -> Value {
     if !localized_rarity.is_empty() {
         card.insert("localized_rarity".into(), Value::String(localized_rarity));
     }
+    let japanese_name = clean_text(
+        js::truthy_chain(&[
+            js::get(&normalized, "japaneseName"),
+            js::get(&normalized, "japanese_name"),
+        ]),
+        240,
+    );
+    let japanese_set = clean_text(
+        js::truthy_chain(&[
+            js::get(&normalized, "japaneseSet"),
+            js::get(&normalized, "japanese_set"),
+        ]),
+        240,
+    );
+    if !japanese_name.is_empty() {
+        card.insert("japaneseName".into(), Value::String(japanese_name));
+    }
+    if !japanese_set.is_empty() {
+        card.insert("japaneseSet".into(), Value::String(japanese_set));
+    }
 
     let single = Value::String("single".to_string());
     let card_kind = Value::String("card".to_string());
