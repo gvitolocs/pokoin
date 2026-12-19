@@ -269,6 +269,26 @@ export const SVP_FULLART_PROMO_RE = /\bsvp\s*17[4-6]\b/i;
  * without a framed window, so they render as full-tile bleed. */
 const LEGENDARY_STADIUM_BLEED_RE = /^legendary\s+(?:summit|pyroduct|lava\s+tube|(?:marine\s+)?trench)\b/i;
 
+/** Double Crisis / Magma Gang VS Aqua Gang full-art EXs:
+ * Team Aqua's Kyogre-EX (6/34) and Team Magma's Groudon-EX (15/34) —
+ * full-bleed comic illustration across the entire card. Distinct from
+ * EX Team Magma vs Team Aqua non-EX Kyogre (3/95) and Groudon (9/95). */
+const DOUBLE_CRISIS_EX_BLEED_RE = /^team\s+(?:aqua'?s\s+kyogre|magma'?s\s+groudon)[\s-]+ex\b/i;
+
+export function isDoubleCrisisExBleed(card) {
+  const name = String(card?.name || card?.english_name || '').trim();
+  return Boolean(name) && DOUBLE_CRISIS_EX_BLEED_RE.test(name);
+}
+
+/** Radiant Collection full-arts: BW Legendary Treasures RC21–RC25/RC25
+ * and XY Generations RC28–RC32/RC32 (Flareon-EX, Pikachu, Gardevoir-EX,
+ * M Gardevoir-EX, Sylveon-EX). */
+const RADIANT_COLLECTION_FULLART_RE = /\brc(?:2[1-5]\s*\/\s*rc25|(?:2[89]|3[0-2])\s*\/\s*rc32)\b/i;
+
+export function isRadiantCollectionFullArtBleed(card) {
+  return RADIANT_COLLECTION_FULLART_RE.test(catalogHay(card));
+}
+
 export function isLegendaryStadiumBleed(card) {
   if (pokedexNumber(card) !== 0) return false;
   const name = String(card?.name || card?.english_name || '').trim();
@@ -399,7 +419,7 @@ export function catalogArtLayout(card) {
   if (ALTERNATE_ART_PROMO_WINDOW_RE.test(catalogHay(card))) {
     return 'window';
   }
-  if (isXyFullArtPromoBleed(card) || isXyAncientTraitFullArt(card) || isSvpFullArtPromoBleed(card) || isLegendaryStadiumBleed(card)) {
+  if (isXyFullArtPromoBleed(card) || isXyAncientTraitFullArt(card) || isSvpFullArtPromoBleed(card) || isLegendaryStadiumBleed(card) || isDoubleCrisisExBleed(card) || isRadiantCollectionFullArtBleed(card)) {
     return 'bleed';
   }
   if (isFramedTrainerStillLife(card)) {
@@ -473,7 +493,7 @@ export function resolveArtLayout(card) {
   if (ALTERNATE_ART_PROMO_WINDOW_RE.test(catalogHay(card))) {
     return 'window';
   }
-  if (isXyFullArtPromoBleed(card) || isXyAncientTraitFullArt(card) || isSvpFullArtPromoBleed(card) || isLegendaryStadiumBleed(card)) {
+  if (isXyFullArtPromoBleed(card) || isXyAncientTraitFullArt(card) || isSvpFullArtPromoBleed(card) || isLegendaryStadiumBleed(card) || isDoubleCrisisExBleed(card) || isRadiantCollectionFullArtBleed(card)) {
     return 'bleed';
   }
   if (isFramedTrainerStillLife(card)) {

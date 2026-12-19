@@ -331,3 +331,46 @@ test('artworkFigureMaskSrc suppresses broken rectangular legacy BiRefNet masks u
     /^\/card-images\/figure-masks-clean\/v504088\.webp\?v=biref-\d+$/,
   );
 });
+
+test('Double Crisis Team Aqua Kyogre-EX and Team Magma Groudon-EX resolve to full-tile bleed while vintage non-EX stay window', () => {
+  assert.equal(
+    resolveArtLayout({
+      name: "Team Aqua's Kyogre-EX",
+      set: 'Double Crisis',
+      rarity: 'Holo Rare',
+      number: '6/34',
+      art_layout: 'window',
+    }),
+    'bleed',
+  );
+  assert.equal(
+    resolveArtLayout({
+      name: "Team Magma's Groudon EX",
+      set: 'Double Crisis',
+      rarity: 'Holo Rare',
+      number: '15/34',
+      art_layout: 'window',
+    }),
+    'bleed',
+  );
+  assert.equal(
+    resolveArtLayout({
+      name: "Team Magma's Groudon",
+      set: 'EX Team Magma vs Team Aqua',
+      rarity: 'Holo Rare',
+      number: '9/95',
+      art_layout: 'window',
+    }),
+    'window',
+  );
+  assert.equal(
+    resolveArtLayout({
+      name: 'Pikachu',
+      set: 'Generations',
+      rarity: 'Ultra Rare',
+      number: 'RC29/RC32',
+      art_layout: 'window',
+    }),
+    'bleed',
+  );
+});
