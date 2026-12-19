@@ -334,7 +334,7 @@ function ScanDeskDesk(props) {
   const [stackOff, setStackOff] = createSignal(false);
   const [locationTouched, setLocationTouched] = createSignal(false);
   let qtyBuffer = { id: '', buffer: '', at: 0 };
-  const undoStack = [];
+  const undoStack.length = 0;
   let redoStack = [];
   let pricesAsked = new Set();
   // Sold comps per printing, and the cheapest listed price per printing, both
@@ -517,7 +517,7 @@ function ScanDeskDesk(props) {
     setConfirmOverwriteAll(false);
     setPicked(new Set());
     setFocusId('');
-    undoStack = [];
+    undoStack.length = 0;
     redoStack = [];
     pricesAsked = new Set();
     priceTouched = new Map();
