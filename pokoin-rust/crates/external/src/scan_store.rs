@@ -751,8 +751,7 @@ pub async fn heartbeat(db: &DbPools, token: &str) -> ApiResult<Value> {
     .fetch_optional(&mut *tx)
     .await?
     .as_ref()
-    .map(|row| rules::row_i64(&row_value(row), "active_cards"))
-    .flatten()
+    .and_then(|row| rules::row_i64(&row_value(row), "active_cards"))
     .unwrap_or(0);
     tx.commit().await?;
     let batch_defaults = session
@@ -2003,7 +2002,7 @@ pub async fn phone_set_defaults(db: &DbPools, token: &str, body: &Value) -> ApiR
 
     let defaults_input = body.get("defaults").unwrap_or(body);
     let patch = rules::phone_defaults_patch(defaults_input);
-    if patch.as_object().map_or(true, |map| map.is_empty()) {
+    if patch.as_object().is_none_or(|map| map.is_empty()) {
         return Err(ApiError::bad_request("Nothing to change."));
     }
     let scope = body
