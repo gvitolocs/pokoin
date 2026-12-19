@@ -331,10 +331,7 @@ fn leftover_cdn_id(card_id: &str) -> String {
 
 fn catalog_file_name(value: &str) -> &str {
     let path = value.split(['?', '#']).next().unwrap_or("");
-    path.split('/')
-        .filter(|p| !p.is_empty())
-        .next_back()
-        .unwrap_or("")
+    path.split('/').rfind(|p| !p.is_empty()).unwrap_or("")
 }
 
 fn catalog_image_slug(value: &str) -> String {
@@ -543,11 +540,7 @@ fn leftover_url_from_card(id: &str, card: &Value, game: &str) -> String {
         return String::new();
     }
     let path = first(card, &["canonicalPath", "canonical_path"]);
-    let slug_part = path
-        .split('/')
-        .filter(|p| !p.is_empty())
-        .next_back()
-        .unwrap_or("");
+    let slug_part = path.split('/').rfind(|p| !p.is_empty()).unwrap_or("");
     let from_path = name_slug_from_card_slug(slug_part);
     if !from_path.is_empty() && !digits(&from_path) {
         return leftover_url(id, &from_path, game);

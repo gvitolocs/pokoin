@@ -191,7 +191,7 @@ pub const QUERY_KEEP: &[(&str, Shape)] = &[
 
 /// `market/src/game.js` `GAMES`: the basename a game site is served under. A url may begin
 /// with one of these in front of any route below.
-pub const GAME_SLUGS: [&str; 24] = [
+pub const GAME_SLUGS: [&str; 53] = [
     "one-piece",
     "riftbound",
     "magic",
