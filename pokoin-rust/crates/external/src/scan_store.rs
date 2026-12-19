@@ -1101,13 +1101,13 @@ pub const ITEM_COLUMNS: &str = "id, batch_id, seller_uid, scan_event_id, session
 recognition_state, recognition, defaults_version, defaults_snapshot, (image is not null) as has_image, timings, seq, position, \
 status, merged_into, reviewed, card_id, card_name, set_name, collector_number, image_url, nationality, condition, language, \
 foil_state, first_edition, signed, altered, graded, grading_company, grade, certification_id, location, quantity, price_pkn, \
-price_suggested, seller_comment, pricing, listing_id, updated_at";
+price_suggested, seller_comment, photo_urls, pricing, listing_id, updated_at";
 
 const ITEM_COLUMNS_I: &str = "i.id, i.batch_id, i.seller_uid, i.scan_event_id, i.session_id, i.client_sequence, i.captured_at, i.received_at, \
 i.recognition_state, i.recognition, i.defaults_version, i.defaults_snapshot, (i.image is not null) as has_image, i.timings, i.seq, i.position, \
 i.status, i.merged_into, i.reviewed, i.card_id, i.card_name, i.set_name, i.collector_number, i.image_url, i.nationality, i.condition, i.language, \
 i.foil_state, i.first_edition, i.signed, i.altered, i.graded, i.grading_company, i.grade, i.certification_id, i.location, i.quantity, i.price_pkn, \
-i.price_suggested, i.seller_comment, i.pricing, i.listing_id, i.updated_at";
+i.price_suggested, i.seller_comment, i.photo_urls, i.pricing, i.listing_id, i.updated_at";
 
 const MAX_BATCH_ROWS: i64 = 10_000;
 
@@ -2239,6 +2239,7 @@ pub async fn bulk_patch_items(
             let cast = match column.as_str() {
                 "price_pkn" => "::numeric",
                 "pricing" => "::jsonb",
+                "photo_urls" => "::text[]",
                 _ => "",
             };
             sets.push(format!("{column} = ${}{cast}", values.len()));
@@ -2393,6 +2394,7 @@ pub async fn patch_item(
         let cast = match column.as_str() {
             "price_pkn" => "::numeric",
             "pricing" => "::jsonb",
+            "photo_urls" => "::text[]",
             _ => "",
         };
         sets.push(format!("{column} = ${}{cast}", values.len()));

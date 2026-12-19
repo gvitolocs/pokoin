@@ -287,4 +287,66 @@ async fn a_scan_batch_lists_its_own_game_and_never_the_column_default() {
         d_row.get::<Option<String>, _>(1).as_deref(),
         Some("discarded")
     );
+
+    // Regression: patching photoUrls + sellerComment must NOT mutate the
+    // immutable `defaults_snapshot` column (blocked by scan_items_guard_event
+    // in production) and must carry both into marketplace_user_listings.
+    sqlx::raw_sql(
+        "create or replace function public.scan_items_guard_event() returns trigger language plpgsql as $$
+         begin
+           if new.defaults_snapshot is distinct from old.defaults_snapshot then
+             raise exception 'scan event columns are immutable';
+           end if;
+           return new;
+         end; $$;
+         drop trigger if exists scan_items_guard_event on public.scan_items;
+         create trigger scan_items_guard_event before update on public.scan_items
+           for each row execute function public.scan_items_guard_event();",
+    )
+    .execute(&pool)
+    .await
+    .expect("guard trigger");
+
+    let (with_media, media_items) = batch_with_priced_rows(&pool, json!({}), &["220968"]).await;
+    let photo_a = "https://api.pokoin.com/api/user-photos/listing/seller-1/front.jpg";
+    let photo_b = "https://api.pokoin.com/api/user-photos/listing/seller-1/back.jpg";
+    scan_store::patch_item(
+        &db,
+        SELLER,
+        &media_items[0],
+        &json!({
+            "sellerComment": "Clean holo, tiny edge nick",
+            "photoUrls": [photo_a, photo_b],
+        }),
+        false,
+    )
+    .await
+    .expect("patch photoUrls + sellerComment with guard trigger active");
+    scan_store::submit_batch(
+        &db,
+        &OWNED,
+        SELLER,
+        &with_media,
+        "k5",
+        "Seller",
+        "list",
+        &targets,
+    )
+    .await
+    .expect("submit batch with photos and comment");
+    let media_row = sqlx::query(
+        "select l.seller_comment, l.photo_urls
+           from public.scan_items i
+           join public.marketplace_user_listings l on l.id = i.listing_id
+          where i.id = $1::uuid",
+    )
+    .bind(&media_items[0])
+    .fetch_one(&pool)
+    .await
+    .expect("media listing");
+    assert_eq!(media_row.get::<String, _>(0), "Clean holo, tiny edge nick");
+    assert_eq!(
+        media_row.get::<Vec<String>, _>(1),
+        vec![photo_a.to_string(), photo_b.to_string()]
+    );
 }
