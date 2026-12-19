@@ -165,10 +165,18 @@ export function GameSelect() {
   const location = useLocation();
   const current = () => game();
   const [open, setOpen] = createSignal(false);
+  const [query, setQuery] = createSignal('');
   let box;
-  dismissWhileOpen(open, () => box, () => setOpen(false));
+  dismissWhileOpen(open, () => box, () => { setOpen(false); setQuery(''); });
+  const filteredGames = () => {
+    const q = query().trim().toLowerCase();
+    const all = Object.values(GAMES);
+    if (!q) return all;
+    return all.filter((item) => item.name.toLowerCase().includes(q) || item.id.includes(q) || item.slug.includes(q));
+  };
   function pick(id) {
     setOpen(false);
+    setQuery('');
     if (id === current().id) return;
     const pathname = location.pathname;
     if (sellerDeskUsesGameOverride(window.location.hostname, pathname)) {
@@ -198,7 +206,18 @@ export function GameSelect() {
       </button>
       <Show when={open()}>
         <ul class="lang-menu game-menu" role="listbox" aria-label="Game">
-          <For each={Object.values(GAMES)}>
+          <li class="game-menu-filter-row" role="presentation">
+            <input
+              type="search"
+              class="game-picker-search"
+              placeholder={`Filter ${Object.keys(GAMES).length} TCGs…`}
+              aria-label="Filter trading card games"
+              value={query()}
+              onInput={(e) => setQuery(e.currentTarget.value)}
+              onClick={(e) => e.stopPropagation()}
+            />
+          </li>
+          <For each={filteredGames()}>
             {(item) => (
               <li role="option" aria-selected={(item.id === current().id) ? 'true' : 'false'}>
                 <button type="button" class={{ 'is-active': item.id === current().id }} onClick={() => pick(item.id)}>

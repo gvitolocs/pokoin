@@ -160,11 +160,59 @@ pub fn limit_for_game(value: Option<&Json>, game: &str) -> i64 {
 
 /// Multi-game CDN keys stay raw CardTrader ids.
 const MULTIGAME_KEY: &[&str] = &[
-    "one-piece", "riftbound", "magic", "yugioh", "lorcana", "flesh-and-blood",
-    "digimon", "dragon-ball-super", "vanguard", "star-wars", "union-arena",
-    "gundam", "sorcery", "palworld", "cyberpunk", "weiss-schwarz",
-    "final-fantasy", "force-of-will", "world-of-warcraft", "battle-spirits-saga",
-    "star-wars-destiny", "dragon-born", "my-little-pony", "the-spoils",
+    "one-piece",
+    "riftbound",
+    "magic",
+    "yugioh",
+    "lorcana",
+    "flesh-and-blood",
+    "digimon",
+    "dragon-ball-super",
+    "vanguard",
+    "star-wars",
+    "union-arena",
+    "gundam",
+    "sorcery",
+    "palworld",
+    "cyberpunk",
+    "weiss-schwarz",
+    "final-fantasy",
+    "force-of-will",
+    "world-of-warcraft",
+    "battle-spirits-saga",
+    "star-wars-destiny",
+    "dragon-born",
+    "my-little-pony",
+    "the-spoils",
+    "shadowverse-evolve",
+    "grand-archive",
+    "universus",
+    "buddyfight",
+    "wixoss",
+    "hololive",
+    "elestrals",
+    "metazoo",
+    "alpha-clash",
+    "rush-of-ikorr",
+    "cookierun",
+    "godzilla",
+    "dragon-ball-z",
+    "naruto",
+    "kryptik",
+    "akora",
+    "lightseekers",
+    "bakugan",
+    "age-of-sigmar-champions",
+    "gate-ruler",
+    "argent-saga",
+    "metax",
+    "caster-chronicles",
+    "exodus",
+    "transformers",
+    "munchkin",
+    "hellbreak",
+    "chrono-clash",
+    "zombie-world-order",
 ];
 
 /// `/(?:^|\/)(?:slug|…)\//i`
@@ -272,11 +320,7 @@ pub fn ct_id_from_row(row: &Json) -> String {
 
 /// `foreignImagePrefix(url, row)` — the leading `\d+_` is not this card's id.
 pub fn foreign_image_prefix(url: &str, row: &Json) -> bool {
-    let text = url
-        .split(['?', '#'])
-        .next()
-        .unwrap_or("")
-        .to_string();
+    let text = url.split(['?', '#']).next().unwrap_or("").to_string();
     if text.is_empty() || has_multigame_prefix(&text) {
         return false;
     }
@@ -372,7 +416,10 @@ pub fn rewrite_cdn_pokoin_prefix(url: &str, row: &Json) -> String {
 /// `rewriteRowImages(row)` — also marks a dropped foreign full image.
 pub fn rewrite_row_images(row: &Json) -> Json {
     let mut rewritten = row.as_object().cloned().unwrap_or_default();
-    let raw_image = or_str(row, &["cdn_image_url", "cdnImageUrl", "image_url", "imageUrl"]);
+    let raw_image = or_str(
+        row,
+        &["cdn_image_url", "cdnImageUrl", "image_url", "imageUrl"],
+    );
     let image = rewrite_cdn_pokoin_prefix(&raw_image, row);
     let raw_preview = or_str(row, &["preview_image_url", "previewImageUrl"]);
     let preview = rewrite_cdn_pokoin_prefix(&raw_preview, row);
@@ -411,8 +458,14 @@ pub fn pick_full_image(row: &Json) -> String {
         }
     }
     for key in [
-        "image_url", "cdn_image_url", "imageUrl", "cdnImageUrl",
-        "preview_image_url", "previewImageUrl", "homepage_image_url", "homepageImageUrl",
+        "image_url",
+        "cdn_image_url",
+        "imageUrl",
+        "cdnImageUrl",
+        "preview_image_url",
+        "previewImageUrl",
+        "homepage_image_url",
+        "homepageImageUrl",
     ] {
         let url = normalize_image_url(row.get(key));
         if !url.is_empty() {
@@ -636,7 +689,11 @@ pub fn holding_from_row(row: &Json, game: &str) -> Json {
     );
     out.insert(
         "source".into(),
-        json!(if listing_count > 0 { "native" } else { "catalog" }),
+        json!(if listing_count > 0 {
+            "native"
+        } else {
+            "catalog"
+        }),
     );
     out.insert("canonicalPath".into(), json!(canonical_path));
     out.insert("canonical_path".into(), json!(canonical_path));
@@ -846,8 +903,16 @@ pub fn catalog_select_sql(has_listings: bool, has_cheap: bool) -> CatalogSelect 
         "null"
     };
     CatalogSelect {
-        listing_join: if has_listings { listing_join_sql().to_string() } else { String::new() },
-        cheap_join: if has_cheap { cheap_lookup_sql().to_string() } else { String::new() },
+        listing_join: if has_listings {
+            listing_join_sql().to_string()
+        } else {
+            String::new()
+        },
+        cheap_join: if has_cheap {
+            cheap_lookup_sql().to_string()
+        } else {
+            String::new()
+        },
         select: format!(
             "c.card_id::text as card_id, c.ct_id, \
              ({floor})::float8 as floor_pkn, \

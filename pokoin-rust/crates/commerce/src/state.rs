@@ -293,7 +293,14 @@ impl DomainState {
         let url = std::env::var(crate::game::game_db_env(game)?)
             .ok()
             .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty())?;
+            .filter(|value| !value.is_empty())
+            .or_else(|| {
+                let derived = pokoin_api_common::game::database_url_for_game(
+                    game,
+                    &pokoin_api_common::game::env_pairs(),
+                );
+                (!derived.trim().is_empty()).then_some(derived)
+            })?;
         // The process-wide satellite pool (pokoin_db budget), shared with the
         // catalog/accounts/external routes for the same database.
         let pool = pokoin_db::satellite_pool(&url).ok()?;

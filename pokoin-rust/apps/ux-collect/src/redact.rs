@@ -191,7 +191,7 @@ pub const QUERY_KEEP: &[(&str, Shape)] = &[
 
 /// `market/src/game.js` `GAMES`: the basename a game site is served under. A url may begin
 /// with one of these in front of any route below.
-pub const GAME_SLUGS: [&str; 24] = [
+pub const GAME_SLUGS: [&str; 53] = [
     "one-piece",
     "riftbound",
     "magic",
@@ -216,6 +216,35 @@ pub const GAME_SLUGS: [&str; 24] = [
     "world-of-warcraft",
     "dragon-born",
     "battle-spirits-saga",
+    "shadowverse-evolve",
+    "grand-archive",
+    "universus",
+    "buddyfight",
+    "wixoss",
+    "hololive",
+    "elestrals",
+    "metazoo",
+    "alpha-clash",
+    "rush-of-ikorr",
+    "cookierun",
+    "godzilla",
+    "dragon-ball-z",
+    "naruto",
+    "kryptik",
+    "akora",
+    "lightseekers",
+    "bakugan",
+    "age-of-sigmar-champions",
+    "gate-ruler",
+    "argent-saga",
+    "metax",
+    "caster-chronicles",
+    "exodus",
+    "transformers",
+    "munchkin",
+    "hellbreak",
+    "chrono-clash",
+    "zombie-world-order",
 ];
 
 /// The routes, as the two tables write them: `solid/src/routes/*.js` for the pages,

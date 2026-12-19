@@ -18462,3 +18462,36 @@ button.sold-graph-key.is-source:hover { color: var(--text); }
   .ui-tl__spinner line { opacity: 0.6; }
   .ui-tl__shine::after { display: none; }
 }
+
+.game-picker-filter {
+  padding: 0.65rem 0.72rem 0.2rem;
+}
+
+.game-menu-filter-row {
+  grid-column: 1 / -1;
+  padding-bottom: 0.25rem;
+}
+
+.game-picker-search {
+  width: 100%;
+  box-sizing: border-box;
+  height: 2.1rem;
+  padding: 0 0.75rem;
+  border-radius: 10px;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  background: rgb(255 255 255 / 0.05);
+  color: #f3f0e8;
+  font-size: 0.82rem;
+  font-weight: 500;
+  outline: none;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.game-picker-search::placeholder {
+  color: rgb(238 235 227 / 0.48);
+}
+
+.game-picker-search:focus {
+  border-color: rgb(255 211 61 / 0.65);
+  background: rgb(255 255 255 / 0.08);
+}

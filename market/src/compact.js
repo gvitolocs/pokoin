@@ -51,7 +51,7 @@ export const C1_MEDIA_TYPE = 'application/vnd.pokoin.c1+json';
  * `compact-dictionary.json` (generated from `api-common`'s `compact::dict`).
  */
 export const C1_DICTIONARY = Object.freeze({
-  version: '1',
+  version: '2',
   format: 'c1',
   codeBase: 1,
   appendOnly: true,
@@ -62,6 +62,7 @@ export const C1_DICTIONARY = Object.freeze({
       'gundam', 'sorcery', 'palworld', 'cyberpunk', 'weiss_schwarz', 'final_fantasy',
       'force_of_will', 'world_of_warcraft', 'battle_spirits_saga', 'star_wars_destiny',
       'dragon_born', 'my_little_pony', 'the_spoils',
+      'shadowverse_evolve', 'grand_archive', 'universus', 'buddyfight', 'wixoss', 'hololive', 'elestrals', 'metazoo', 'alpha_clash', 'rush_of_ikorr', 'cookierun', 'godzilla', 'dragon_ball_z', 'naruto', 'kryptik', 'akora', 'lightseekers', 'bakugan', 'age_of_sigmar_champions', 'gate_ruler', 'argent_saga', 'metax', 'caster_chronicles', 'exodus', 'transformers', 'munchkin', 'hellbreak', 'chrono_clash', 'zombie_world_order',
     ]),
     languages: Object.freeze([
       'EN', 'IT', 'FR', 'DE', 'ES', 'JP', 'PT', 'NL', 'PL', 'RU', 'KO', 'ZH', 'ZHT',

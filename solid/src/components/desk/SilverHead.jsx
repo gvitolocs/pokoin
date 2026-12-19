@@ -14,7 +14,7 @@ import {
 } from '@market/api.js';
 import { game } from '@market/game.js';
 import { needsCardmarketChooser } from '@market/cardmarket-matches.js';
-import { cardmarketSearchUrl, hasCardmarketGame } from '@market/identity.js';
+import { cardmarketSearchUrl, hasCardmarketGame, hasCardtraderGame } from '@market/identity.js';
 import { authAnchorRel, authFrom } from '@market/punchouts.js';
 import { SILVER_PRICE_PKN } from '@market/silver.js';
 import { getBearer, signedIn } from '../../stores/auth.js';
@@ -169,7 +169,9 @@ export default function SilverHead(props) {
       <Match when={silver()}>
         <div class="silver-tools">
           <div class="silver-pills">
-            <button class="silver-pill is-ct" type="button" onClick={openCardtrader}>CT</button>
+            <Show when={hasCardtraderGame(game().id)}>
+              <button class="silver-pill is-ct" type="button" onClick={openCardtrader}>CT</button>
+            </Show>
             <Show when={hasCardmarketGame(game().id)}>
               <span
                 class="pricer-menu-wrap"

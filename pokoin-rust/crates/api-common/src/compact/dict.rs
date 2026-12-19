@@ -23,7 +23,7 @@ use serde_json::{json, Map, Value};
 ///
 /// Append-only means an older client can always decode a newer payload's codes
 /// for entries it already knows; the version tells it when to refetch.
-pub const VERSION: &str = "1";
+pub const VERSION: &str = "2";
 
 /// Games Pokoin serves from the shared API. `pokemon` is code 1; the rest
 /// follow `pokoin_api_common::game::INGEST_GAMES` in its declared order.
@@ -53,6 +53,35 @@ pub const GAMES: &[&str] = &[
     "dragon_born",
     "my_little_pony",
     "the_spoils",
+    "shadowverse_evolve",
+    "grand_archive",
+    "universus",
+    "buddyfight",
+    "wixoss",
+    "hololive",
+    "elestrals",
+    "metazoo",
+    "alpha_clash",
+    "rush_of_ikorr",
+    "cookierun",
+    "godzilla",
+    "dragon_ball_z",
+    "naruto",
+    "kryptik",
+    "akora",
+    "lightseekers",
+    "bakugan",
+    "age_of_sigmar_champions",
+    "gate_ruler",
+    "argent_saga",
+    "metax",
+    "caster_chronicles",
+    "exodus",
+    "transformers",
+    "munchkin",
+    "hellbreak",
+    "chrono_clash",
+    "zombie_world_order",
 ];
 
 /// Card / listing languages, in `market/src/locale.js` `SEARCH_LANGS` order
