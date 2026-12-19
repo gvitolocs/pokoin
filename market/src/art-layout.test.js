@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ART_CUT_BLEED_THUMB, POKEMON_ART_CUT, artCutFor } from './art-cut.js';
-import { artworkCleanFullArtSrc, artworkFigureCutoutSrc } from './art-figure-mask.js';
+import { artworkCleanFullArtSrc, artworkFigureCutoutSrc, artworkFigureMaskSrc } from './art-figure-mask.js';
 import { decodeFigureCutoutVersions, HEALED_FIGURE_CUTOUT_VERSIONS } from './figure-cutouts-manifest.js';
 import { encodeFigureCutoutVersions } from '../../scripts/generate-figure-cutouts-manifest.mjs';
 import { isFeatureAlbumArt, resolveArtLayout } from './art-layout.js';
@@ -319,4 +319,15 @@ test('delta-encoded figure cutouts manifest round-trips large version sets clean
   assert.equal(HEALED_FIGURE_CUTOUT_VERSIONS.has('v727338'), true);
   assert.equal(HEALED_FIGURE_CUTOUT_VERSIONS.has('v782994'), true);
   assert.equal(HEALED_FIGURE_CUTOUT_VERSIONS.has('v626540'), true);
+});
+
+test('artworkFigureMaskSrc suppresses broken rectangular legacy BiRefNet masks until healed by LoRA', () => {
+  assert.equal(
+    artworkFigureMaskSrc({ name: 'Kakuna', version: 'v316416', art_layout: 'window' }),
+    '',
+  );
+  assert.match(
+    artworkFigureMaskSrc({ name: 'Pikachu', version: 'v504088', art_layout: 'window' }),
+    /^\/card-images\/figure-masks-clean\/v504088\.webp\?v=biref-\d+$/,
+  );
 });
