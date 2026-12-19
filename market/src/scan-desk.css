@@ -782,24 +782,25 @@
 .scan-toolbar {
   display: flex;
   align-items: center;
-  gap: 0.45rem 0.6rem;
-  flex-wrap: wrap;
-  padding: 0.42rem 0.65rem;
+  gap: 0.35rem 0.45rem;
+  flex-wrap: nowrap;
+  padding: 0.4rem 0.55rem;
   margin: 0 0 0.5rem;
   border: 1px solid var(--g5);
   border-radius: 11px;
   background: var(--surface);
   overflow: visible;
+  min-width: 0;
 }
 
 .scan-batch-lookup {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 0.38rem;
-  flex: 1 1 13rem;
-  min-width: 9rem;
-  max-width: 26rem;
+  gap: 0.35rem;
+  flex: 1 1 7rem;
+  min-width: 5.5rem;
+  max-width: 24rem;
   height: 2rem;
   padding: 0 0.55rem;
   border: 1px solid var(--g5);
@@ -950,6 +951,28 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   .scan-toolbar .inventory-targets-tile { padding: 0; gap: 0.2rem; }
   .scan-toolbar .inventory-targets-chips button { padding: 0.2rem 0.48rem; font-size: 0.72rem; }
   .scan-toolbar .scan-submit { padding: 0.28rem 0.56rem; font-size: 0.77rem; }
+  .scan-toolbar .scan-counts { font-size: 0.76rem; }
+  .scan-toolbar .scan-counts strong { font-size: 0.84rem; }
+  .scan-toolbar .scan-counts .chip,
+  .scan-toolbar .scan-val-pill { padding: 0.1rem 0.42rem; font-size: 0.7rem; }
+  .scan-toolbar .scan-view-tools { flex: 0 0 auto; flex-wrap: nowrap; }
+  .scan-toolbar .sd-seg button { padding: 0.22rem 0.48rem; font-size: 0.74rem; }
+}
+@media (max-width: 1280px) {
+  .scan-toolbar { gap: 0.22rem; padding: 0.35rem 0.45rem; }
+  .scan-toolbar .scan-counts { gap: 0.18rem; font-size: 0.72rem; }
+  .scan-toolbar .scan-counts strong { font-size: 0.8rem; }
+  .scan-toolbar .scan-counts .chip,
+  .scan-toolbar .scan-val-pill { padding: 0.08rem 0.34rem; font-size: 0.67rem; }
+  .scan-toolbar .scan-batch-lookup { min-width: 4.5rem; padding: 0 0.42rem; height: 1.85rem; }
+  .scan-toolbar .scan-batch-lookup-input { font-size: 0.74rem; }
+  .scan-toolbar .inventory-targets-chips button { padding: 0.18rem 0.42rem; font-size: 0.7rem; }
+  .scan-toolbar .scan-submit { padding: 0.24rem 0.46rem; font-size: 0.72rem; }
+  .scan-toolbar .grid-zoom-range { width: 1.8rem; }
+}
+@media (max-width: 960px) {
+  .scan-toolbar { flex-wrap: wrap; }
+  .scan-toolbar .scan-batch-lookup { flex: 1 1 10rem; }
 }
 
 /* Queue */
