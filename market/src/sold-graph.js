@@ -648,7 +648,9 @@ export function soldGraphRowPrice(pkn, parts, currency = '') {
 
 /**
  * What the hover popup lists for one day: one row per visible series, in the
- * order they are passed. A sold series with no sale that day says so; a source
+ * order they are passed. A sold series carries its last sale price at or before
+ * the hovered day (falling back to its start date before the first sale, or
+ * 'no sale' when empty); a source
  * reads its own nearest day (Cardmarket its last one at or before) inside its
  * gap, says which day it starts from when the hover is earlier than that, and
  * otherwise has no data. A source with `carry: 'none'` is read only on a day it
@@ -690,8 +692,10 @@ export function soldGraphHoverRows(series, day, {
       ? soldGraphTailState(days, day, line.lastObservedDay, bounds)
       : '';
     if (line.kind === 'sold') {
-      hit = days.find((row) => String(row?.day) === String(day)) || null;
-      if (!hit) {
+      hit = soldGraphDayOnOrBefore(days, day);
+      if (!hit && firstDay && soldGraphDayMs(day) < soldGraphDayMs(firstDay)) {
+        note = `from ${formatDay(firstDay)}`;
+      } else if (!hit) {
         note = 'no sale';
       }
     } else if (line.kind === 'now') {
