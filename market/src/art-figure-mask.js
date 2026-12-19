@@ -2,7 +2,7 @@ import { ARTOFPKM_FIGURE_MASK_REV, ARTOFPKM_FIGURE_MASK_VERSIONS } from './figur
 import { FIGURE_CUTOUT_REV, HEALED_FIGURE_CUTOUT_VERSIONS } from './figure-cutouts-manifest.js';
 import { resolveArtLayout } from './art-layout.js';
 
-const FIGURE_MASK_REV = 'biref-20';
+const FIGURE_MASK_REV = 'biref-21';
 const CLEAN_FULLART_REV = 'clean-1';
 
 export { FIGURE_CUTOUT_REV, HEALED_FIGURE_CUTOUT_VERSIONS };
