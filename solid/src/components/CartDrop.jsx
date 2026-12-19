@@ -81,6 +81,23 @@ export default function CartDrop() {
                 }}
                 onDragEnd={() => endTrayDrag()}
               >
+                <button
+                  type="button"
+                  class="cart-drop-remove"
+                  aria-label={`Remove ${row().name || 'card'} from cart`}
+                  title="Remove from cart"
+                  draggable="false"
+                  onMouseDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    removeCartItem(row().id);
+                  }}
+                >
+                  <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true">
+                    <path d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+                  </svg>
+                </button>
                 <a href={gameHref(row().href || '/cart')} title={row().name} draggable="false">
                   <Show when={row().image} fallback={<span class="suggest-ph" />}>
                     <CardArt src={row().image} alt="" full={fullArt()} />
