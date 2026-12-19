@@ -3875,6 +3875,7 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 }
 .c-price-calc-preview.is-invalid {
   color: var(--scan-bad, #f87171);
+}
 
 /* PowerTools-style multi-batch Scan tabs */
 .scan-tabs {
