@@ -166,6 +166,7 @@ export default function MobileMenu(props) {
           <Row to={props.paths.dashboard} icon={ICO.dashboard} label="Dashboard" onClose={close} />
           <Row to="/orders" icon={ICO.orders} label="Orders" onClose={close} />
           <Row to="/mypokoin/collection" icon={ICO.nft} label="Collection" onClose={close} />
+          <Row to="/mypokoin/safe" icon={ICO.nft} label="Trade Safe" onClose={close} />
           <Row to={props.paths.buy} icon={ICO.buy} label="Buy PKN" onClose={close} />
           <Show when={props.signedIn}>
             <Row to={props.paths.profile} icon={ICO.profile} label="Profile" onClose={close} />

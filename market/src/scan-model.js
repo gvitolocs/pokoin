@@ -359,7 +359,7 @@ export function rowProblem(row, { intent = 'list', priced = false } = {}) {
     return 'needs_review';
   }
   if (row.graded && (!row.gradingCompany || !row.grade)) return 'grading_incomplete';
-  if (intent !== 'collection' && !(typeof priced === 'function' ? priced(row) : priced)) {
+  if (intent !== 'collection' && intent !== 'safe' && !(typeof priced === 'function' ? priced(row) : priced)) {
     const price = Number(row.pricePkn);
     if (row.pricePkn == null || !Number.isFinite(price) || price <= 0) return 'no_price';
   }
@@ -435,6 +435,9 @@ export function submitLabel(counts, { intent = 'list', targets } = {}) {
   const n = counts.cards;
   if (intent === 'collection') {
     return `Add ${n} card${n === 1 ? '' : 's'} to collection`;
+  }
+  if (intent === 'safe') {
+    return `Add ${n} card${n === 1 ? '' : 's'} to Safe`;
   }
   const pokoin = !targets || targets.pokoin !== false;
   const cardtrader = targets?.cardtrader === true;

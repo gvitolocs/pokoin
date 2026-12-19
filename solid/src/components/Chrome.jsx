@@ -476,6 +476,7 @@ function Footer(props) {
           <AppLink to="/checkout">Checkout</AppLink>
           <AppLink to="/orders">Orders</AppLink>
           <AppLink to="/mypokoin/collection">Collection</AppLink>
+          <AppLink to="/mypokoin/safe">Trade Safe</AppLink>
           <AppLink to={APP.profile}>Profile</AppLink>
           <Show when={accountAdmin()}><AppLink to={APP.admin}>Admin</AppLink></Show>
           <Show when={!signedIn()}><AppLink to={props.signInTo}>Sign in</AppLink></Show>
