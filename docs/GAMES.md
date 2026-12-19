@@ -34,6 +34,35 @@ API calls append `?game=` and send `x-pokoin-game`.
 | `pokoin.com/dragon-born` | `dragon_born` | `pokoin_dragon_born` | `id * 2` ([Cardmarket-only](CARDMARKET_GAMES.md)) |
 | `pokoin.com/my-little-pony` | `my_little_pony` | `pokoin_my_little_pony` | `id * 2` ([Cardmarket-only](CARDMARKET_GAMES.md)) |
 | `pokoin.com/the-spoils` | `the_spoils` | `pokoin_the_spoils` | `id * 2` ([Cardmarket-only](CARDMARKET_GAMES.md)) |
+| `pokoin.com/shadowverse-evolve` | `shadowverse_evolve` | `pokoin_shadowverse_evolve` | `id * 2` (TCGplayer via `tcgprices/import_tcgplayer_games.py`) |
+| `pokoin.com/grand-archive` | `grand_archive` | `pokoin_grand_archive` | `id * 2` (TCGplayer via `tcgprices/import_tcgplayer_games.py`) |
+| `pokoin.com/universus` | `universus` | `pokoin_universus` | `id * 2` (TCGplayer via `tcgprices/import_tcgplayer_games.py`) |
+| `pokoin.com/buddyfight` | `buddyfight` | `pokoin_buddyfight` | `id * 2` (TCGplayer via `tcgprices/import_tcgplayer_games.py`) |
+| `pokoin.com/wixoss` | `wixoss` | `pokoin_wixoss` | `id * 2` (TCGplayer via `tcgprices/import_tcgplayer_games.py`) |
+| `pokoin.com/hololive` | `hololive` | `pokoin_hololive` | `id * 2` (TCGplayer via `tcgprices/import_tcgplayer_games.py`) |
+| `pokoin.com/elestrals` | `elestrals` | `pokoin_elestrals` | `id * 2` (TCGplayer via `tcgprices/import_tcgplayer_games.py`) |
+| `pokoin.com/metazoo` | `metazoo` | `pokoin_metazoo` | `id * 2` (TCGplayer via `tcgprices/import_tcgplayer_games.py`) |
+| `pokoin.com/alpha-clash` | `alpha_clash` | `pokoin_alpha_clash` | `id * 2` (TCGplayer via `tcgprices/import_tcgplayer_games.py`) |
+| `pokoin.com/rush-of-ikorr` | `rush_of_ikorr` | `pokoin_rush_of_ikorr` | `id * 2` (TCGplayer via `tcgprices/import_tcgplayer_games.py`) |
+| `pokoin.com/cookierun` | `cookierun` | `pokoin_cookierun` | `id * 2` (TCGplayer via `tcgprices/import_tcgplayer_games.py`) |
+| `pokoin.com/godzilla` | `godzilla` | `pokoin_godzilla` | `id * 2` (TCGplayer via `tcgprices/import_tcgplayer_games.py`) |
+| `pokoin.com/dragon-ball-z` | `dragon_ball_z` | `pokoin_dragon_ball_z` | `id * 2` (TCGplayer via `tcgprices/import_tcgplayer_games.py`) |
+| `pokoin.com/naruto` | `naruto` | `pokoin_naruto` | `id * 2` (TCGplayer via `tcgprices/import_tcgplayer_games.py`) |
+| `pokoin.com/kryptik` | `kryptik` | `pokoin_kryptik` | `id * 2` (TCGplayer via `tcgprices/import_tcgplayer_games.py`) |
+| `pokoin.com/akora` | `akora` | `pokoin_akora` | `id * 2` (TCGplayer via `tcgprices/import_tcgplayer_games.py`) |
+| `pokoin.com/lightseekers` | `lightseekers` | `pokoin_lightseekers` | `id * 2` (TCGplayer via `tcgprices/import_tcgplayer_games.py`) |
+| `pokoin.com/bakugan` | `bakugan` | `pokoin_bakugan` | `id * 2` (TCGplayer via `tcgprices/import_tcgplayer_games.py`) |
+| `pokoin.com/age-of-sigmar-champions` | `age_of_sigmar_champions` | `pokoin_age_of_sigmar_champions` | `id * 2` (TCGplayer via `tcgprices/import_tcgplayer_games.py`) |
+| `pokoin.com/gate-ruler` | `gate_ruler` | `pokoin_gate_ruler` | `id * 2` (TCGplayer via `tcgprices/import_tcgplayer_games.py`) |
+| `pokoin.com/argent-saga` | `argent_saga` | `pokoin_argent_saga` | `id * 2` (TCGplayer via `tcgprices/import_tcgplayer_games.py`) |
+| `pokoin.com/metax` | `metax` | `pokoin_metax` | `id * 2` (TCGplayer via `tcgprices/import_tcgplayer_games.py`) |
+| `pokoin.com/caster-chronicles` | `caster_chronicles` | `pokoin_caster_chronicles` | `id * 2` (TCGplayer via `tcgprices/import_tcgplayer_games.py`) |
+| `pokoin.com/exodus` | `exodus` | `pokoin_exodus` | `id * 2` (TCGplayer via `tcgprices/import_tcgplayer_games.py`) |
+| `pokoin.com/transformers` | `transformers` | `pokoin_transformers` | `id * 2` (TCGplayer via `tcgprices/import_tcgplayer_games.py`) |
+| `pokoin.com/munchkin` | `munchkin` | `pokoin_munchkin` | `id * 2` (TCGplayer via `tcgprices/import_tcgplayer_games.py`) |
+| `pokoin.com/hellbreak` | `hellbreak` | `pokoin_hellbreak` | `id * 2` (TCGplayer via `tcgprices/import_tcgplayer_games.py`) |
+| `pokoin.com/chrono-clash` | `chrono_clash` | `pokoin_chrono_clash` | `id * 2` (TCGplayer via `tcgprices/import_tcgplayer_games.py`) |
+| `pokoin.com/zombie-world-order` | `zombie_world_order` | `pokoin_zombie_world_order` | `id * 2` (TCGplayer via `tcgprices/import_tcgplayer_games.py`) |
 
 `onepiece.pokoin.com` and `riftbound.pokoin.com` redirect to
 `pokoin.com/one-piece` and `pokoin.com/riftbound`. Do not add new game subdomains.

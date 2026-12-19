@@ -224,7 +224,7 @@ fn multigame_re() -> &'static regex::Regex {
     static RE: OnceLock<regex::Regex> = OnceLock::new();
     RE.get_or_init(|| {
         regex::Regex::new(
-            r"(?i)(?:^|/)(?:one-piece|riftbound|magic|yugioh|lorcana|flesh-and-blood|digimon|dragon-ball-super|vanguard|star-wars|union-arena|gundam|sorcery|palworld|cyberpunk|weiss-schwarz|final-fantasy|force-of-will|world-of-warcraft|battle-spirits-saga|star-wars-destiny|dragon-born|my-little-pony|the-spoils)/",
+            r"(?i)(?:^|/)(?:one-piece|riftbound|magic|yugioh|lorcana|flesh-and-blood|digimon|dragon-ball-super|vanguard|star-wars|union-arena|gundam|sorcery|palworld|cyberpunk|weiss-schwarz|final-fantasy|force-of-will|world-of-warcraft|battle-spirits-saga|star-wars-destiny|dragon-born|my-little-pony|the-spoils|shadowverse-evolve|grand-archive|universus|buddyfight|wixoss|hololive|elestrals|metazoo|alpha-clash|rush-of-ikorr|cookierun|godzilla|dragon-ball-z|naruto|kryptik|akora|lightseekers|bakugan|age-of-sigmar-champions|gate-ruler|argent-saga|metax|caster-chronicles|exodus|transformers|munchkin|hellbreak|chrono-clash|zombie-world-order)/",
         )
         .expect("valid regex")
     })

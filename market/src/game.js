@@ -95,6 +95,93 @@ const GAMES = {
   dragon_born: {
     id: 'dragon_born', apiGame: 'dragon_born', slug: 'dragon-born', name: 'Dragoborne', brand: 'Pokoin', title: 'Dragoborne marketplace', ...SATELLITE,
   },
+  shadowverse_evolve: {
+    id: 'shadowverse_evolve', apiGame: 'shadowverse_evolve', slug: 'shadowverse-evolve', name: 'Shadowverse: Evolve', brand: 'Pokoin', title: 'Shadowverse: Evolve marketplace', ...SATELLITE,
+  },
+  grand_archive: {
+    id: 'grand_archive', apiGame: 'grand_archive', slug: 'grand-archive', name: 'Grand Archive TCG', brand: 'Pokoin', title: 'Grand Archive TCG marketplace', ...SATELLITE,
+  },
+  universus: {
+    id: 'universus', apiGame: 'universus', slug: 'universus', name: 'UniVersus', brand: 'Pokoin', title: 'UniVersus marketplace', ...SATELLITE,
+  },
+  buddyfight: {
+    id: 'buddyfight', apiGame: 'buddyfight', slug: 'buddyfight', name: 'Future Card BuddyFight', brand: 'Pokoin', title: 'Future Card BuddyFight marketplace', ...SATELLITE,
+  },
+  wixoss: {
+    id: 'wixoss', apiGame: 'wixoss', slug: 'wixoss', name: 'WIXOSS', brand: 'Pokoin', title: 'WIXOSS marketplace', ...SATELLITE,
+  },
+  hololive: {
+    id: 'hololive', apiGame: 'hololive', slug: 'hololive', name: 'hololive OCG', brand: 'Pokoin', title: 'hololive OCG marketplace', ...SATELLITE,
+  },
+  elestrals: {
+    id: 'elestrals', apiGame: 'elestrals', slug: 'elestrals', name: 'Elestrals', brand: 'Pokoin', title: 'Elestrals marketplace', ...SATELLITE,
+  },
+  metazoo: {
+    id: 'metazoo', apiGame: 'metazoo', slug: 'metazoo', name: 'MetaZoo', brand: 'Pokoin', title: 'MetaZoo marketplace', ...SATELLITE,
+  },
+  alpha_clash: {
+    id: 'alpha_clash', apiGame: 'alpha_clash', slug: 'alpha-clash', name: 'Alpha Clash', brand: 'Pokoin', title: 'Alpha Clash marketplace', ...SATELLITE,
+  },
+  rush_of_ikorr: {
+    id: 'rush_of_ikorr', apiGame: 'rush_of_ikorr', slug: 'rush-of-ikorr', name: 'Rush of Ikorr', brand: 'Pokoin', title: 'Rush of Ikorr marketplace', ...SATELLITE,
+  },
+  cookierun: {
+    id: 'cookierun', apiGame: 'cookierun', slug: 'cookierun', name: 'CookieRun: Braverse', brand: 'Pokoin', title: 'CookieRun: Braverse marketplace', ...SATELLITE,
+  },
+  godzilla: {
+    id: 'godzilla', apiGame: 'godzilla', slug: 'godzilla', name: 'Godzilla Card Game', brand: 'Pokoin', title: 'Godzilla Card Game marketplace', ...SATELLITE,
+  },
+  dragon_ball_z: {
+    id: 'dragon_ball_z', apiGame: 'dragon_ball_z', slug: 'dragon-ball-z', name: 'Dragon Ball Z TCG', brand: 'Pokoin', title: 'Dragon Ball Z TCG marketplace', ...SATELLITE,
+  },
+  naruto: {
+    id: 'naruto', apiGame: 'naruto', slug: 'naruto', name: 'Naruto Card Game', brand: 'Pokoin', title: 'Naruto Card Game marketplace', ...SATELLITE,
+  },
+  kryptik: {
+    id: 'kryptik', apiGame: 'kryptik', slug: 'kryptik', name: 'Kryptik TCG', brand: 'Pokoin', title: 'Kryptik TCG marketplace', ...SATELLITE,
+  },
+  akora: {
+    id: 'akora', apiGame: 'akora', slug: 'akora', name: 'Akora TCG', brand: 'Pokoin', title: 'Akora TCG marketplace', ...SATELLITE,
+  },
+  lightseekers: {
+    id: 'lightseekers', apiGame: 'lightseekers', slug: 'lightseekers', name: 'Lightseekers TCG', brand: 'Pokoin', title: 'Lightseekers TCG marketplace', ...SATELLITE,
+  },
+  bakugan: {
+    id: 'bakugan', apiGame: 'bakugan', slug: 'bakugan', name: 'Bakugan TCG', brand: 'Pokoin', title: 'Bakugan TCG marketplace', ...SATELLITE,
+  },
+  age_of_sigmar_champions: {
+    id: 'age_of_sigmar_champions', apiGame: 'age_of_sigmar_champions', slug: 'age-of-sigmar-champions', name: 'Warhammer Champions', brand: 'Pokoin', title: 'Warhammer Champions marketplace', ...SATELLITE,
+  },
+  gate_ruler: {
+    id: 'gate_ruler', apiGame: 'gate_ruler', slug: 'gate-ruler', name: 'Gate Ruler', brand: 'Pokoin', title: 'Gate Ruler marketplace', ...SATELLITE,
+  },
+  argent_saga: {
+    id: 'argent_saga', apiGame: 'argent_saga', slug: 'argent-saga', name: 'Argent Saga TCG', brand: 'Pokoin', title: 'Argent Saga TCG marketplace', ...SATELLITE,
+  },
+  metax: {
+    id: 'metax', apiGame: 'metax', slug: 'metax', name: 'MetaX TCG', brand: 'Pokoin', title: 'MetaX TCG marketplace', ...SATELLITE,
+  },
+  caster_chronicles: {
+    id: 'caster_chronicles', apiGame: 'caster_chronicles', slug: 'caster-chronicles', name: 'The Caster Chronicles', brand: 'Pokoin', title: 'The Caster Chronicles marketplace', ...SATELLITE,
+  },
+  exodus: {
+    id: 'exodus', apiGame: 'exodus', slug: 'exodus', name: 'Exodus TCG', brand: 'Pokoin', title: 'Exodus TCG marketplace', ...SATELLITE,
+  },
+  transformers: {
+    id: 'transformers', apiGame: 'transformers', slug: 'transformers', name: 'Transformers TCG', brand: 'Pokoin', title: 'Transformers TCG marketplace', ...SATELLITE,
+  },
+  munchkin: {
+    id: 'munchkin', apiGame: 'munchkin', slug: 'munchkin', name: 'Munchkin CCG', brand: 'Pokoin', title: 'Munchkin CCG marketplace', ...SATELLITE,
+  },
+  hellbreak: {
+    id: 'hellbreak', apiGame: 'hellbreak', slug: 'hellbreak', name: 'Hellbreak', brand: 'Pokoin', title: 'Hellbreak marketplace', ...SATELLITE,
+  },
+  chrono_clash: {
+    id: 'chrono_clash', apiGame: 'chrono_clash', slug: 'chrono-clash', name: 'Chrono Clash System', brand: 'Pokoin', title: 'Chrono Clash System marketplace', ...SATELLITE,
+  },
+  zombie_world_order: {
+    id: 'zombie_world_order', apiGame: 'zombie_world_order', slug: 'zombie-world-order', name: 'Zombie World Order', brand: 'Pokoin', title: 'Zombie World Order marketplace', ...SATELLITE,
+  },
 };
 
 const SLUG_TO_ID = Object.fromEntries(

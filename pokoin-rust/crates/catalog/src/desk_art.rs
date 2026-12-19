@@ -18,18 +18,84 @@ const CDN_ORIGIN: &str = "https://cdn.pokoin.com";
 
 /// Satellite catalogs live under `/{slug}/` on the CDN (`isPrefixedCatalog`);
 /// each is also that game's site slug (`market/src/game.js`).
-const PREFIXED: [&str; 24] = [
-    "one-piece", "riftbound", "magic", "yugioh", "lorcana", "flesh-and-blood", "digimon",
-    "dragon-ball-super", "vanguard", "star-wars", "union-arena", "gundam", "sorcery", "palworld",
-    "cyberpunk", "weiss-schwarz", "final-fantasy", "force-of-will", "world-of-warcraft",
-    "battle-spirits-saga", "star-wars-destiny", "dragon-born", "my-little-pony", "the-spoils",
+const PREFIXED: [&str; 53] = [
+    "one-piece",
+    "riftbound",
+    "magic",
+    "yugioh",
+    "lorcana",
+    "flesh-and-blood",
+    "digimon",
+    "dragon-ball-super",
+    "vanguard",
+    "star-wars",
+    "union-arena",
+    "gundam",
+    "sorcery",
+    "palworld",
+    "cyberpunk",
+    "weiss-schwarz",
+    "final-fantasy",
+    "force-of-will",
+    "world-of-warcraft",
+    "battle-spirits-saga",
+    "star-wars-destiny",
+    "dragon-born",
+    "my-little-pony",
+    "the-spoils",
+    "shadowverse-evolve",
+    "grand-archive",
+    "universus",
+    "buddyfight",
+    "wixoss",
+    "hololive",
+    "elestrals",
+    "metazoo",
+    "alpha-clash",
+    "rush-of-ikorr",
+    "cookierun",
+    "godzilla",
+    "dragon-ball-z",
+    "naruto",
+    "kryptik",
+    "akora",
+    "lightseekers",
+    "bakugan",
+    "age-of-sigmar-champions",
+    "gate-ruler",
+    "argent-saga",
+    "metax",
+    "caster-chronicles",
+    "exodus",
+    "transformers",
+    "munchkin",
+    "hellbreak",
+    "chrono-clash",
+    "zombie-world-order",
 ];
 
 const RARITY_TAILS: [&str; 21] = [
-    "special-illustration-rare", "illustration-rare", "gold-secret-rare", "secret-rare",
-    "hyper-rare", "ultra-rare", "double-rare", "rainbow-rare", "gold-rare", "amazing-rare",
-    "full-art", "alternate-art", "super-rare", "uncommon", "common", "alt-art",
-    "cracked-ice-holo", "cosmos-holo", "reverse-holo", "holo-rare", "non-holo",
+    "special-illustration-rare",
+    "illustration-rare",
+    "gold-secret-rare",
+    "secret-rare",
+    "hyper-rare",
+    "ultra-rare",
+    "double-rare",
+    "rainbow-rare",
+    "gold-rare",
+    "amazing-rare",
+    "full-art",
+    "alternate-art",
+    "super-rare",
+    "uncommon",
+    "common",
+    "alt-art",
+    "cracked-ice-holo",
+    "cosmos-holo",
+    "reverse-holo",
+    "holo-rare",
+    "non-holo",
 ];
 
 struct CacheRule {
@@ -104,10 +170,14 @@ fn product_cutout_url(id: &str, thumb: bool) -> String {
 }
 
 static CACHE_TABLE: LazyLock<Value> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../../../market/src/data/catalog-image-cache.json")).expect("catalog-image-cache.json")
+    serde_json::from_str(include_str!(
+        "../../../../market/src/data/catalog-image-cache.json"
+    ))
+    .expect("catalog-image-cache.json")
 });
 
-static THUMB_TOKEN: LazyLock<String> = LazyLock::new(|| CACHE_TABLE["thumbToken"].as_str().unwrap_or("").to_owned());
+static THUMB_TOKEN: LazyLock<String> =
+    LazyLock::new(|| CACHE_TABLE["thumbToken"].as_str().unwrap_or("").to_owned());
 
 static CACHE_RULES: LazyLock<Vec<CacheRule>> = LazyLock::new(|| {
     let table = &*CACHE_TABLE;
@@ -115,49 +185,79 @@ static CACHE_RULES: LazyLock<Vec<CacheRule>> = LazyLock::new(|| {
         let text = match name {
             "small-scan-ctf1" => include_str!("../../../../market/src/data/small-scan-ctf1.json"),
             "small-scan-ctf2" => include_str!("../../../../market/src/data/small-scan-ctf2.json"),
-            "pokoin-placeholder-leftovers" => include_str!("../../../../market/src/data/pokoin-placeholder-leftovers.json"),
+            "pokoin-placeholder-leftovers" => {
+                include_str!("../../../../market/src/data/pokoin-placeholder-leftovers.json")
+            }
             other => panic!("catalog-image-cache.json names an unknown idList {other}"),
         };
         serde_json::from_str(text).expect("id list")
     };
-    let ids = |v: &Value| v.as_array().map(|a| a.iter().filter_map(Value::as_u64).collect::<Vec<_>>()).unwrap_or_default();
-    table["rules"].as_array().expect("rules").iter().map(|rule| {
-        let mut set: HashSet<u64> = ids(&rule["ids"]).into_iter().collect();
-        if let Some(name) = rule["idList"].as_str() {
-            set.extend(list(name));
-        }
-        let ranges = rule["ranges"].as_array().map(|a| a.iter().filter_map(|r| Some((r[0].as_u64()?, r[1].as_u64()?))).collect()).unwrap_or_default();
-        CacheRule { token: rule["token"].as_str().expect("token").to_owned(), ids: set, ranges }
-    }).collect()
+    let ids = |v: &Value| {
+        v.as_array()
+            .map(|a| a.iter().filter_map(Value::as_u64).collect::<Vec<_>>())
+            .unwrap_or_default()
+    };
+    table["rules"]
+        .as_array()
+        .expect("rules")
+        .iter()
+        .map(|rule| {
+            let mut set: HashSet<u64> = ids(&rule["ids"]).into_iter().collect();
+            if let Some(name) = rule["idList"].as_str() {
+                set.extend(list(name));
+            }
+            let ranges = rule["ranges"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|r| Some((r[0].as_u64()?, r[1].as_u64()?)))
+                        .collect()
+                })
+                .unwrap_or_default();
+            CacheRule {
+                token: rule["token"].as_str().expect("token").to_owned(),
+                ids: set,
+                ranges,
+            }
+        })
+        .collect()
 });
 
 fn re(pattern: &str) -> Regex {
     Regex::new(pattern).expect("desk_art regex")
 }
 
-static PREFIXED_RE: LazyLock<Regex> = LazyLock::new(|| re(&format!("(?:^|/)(?i-u:{})/", PREFIXED.join("|"))));
+static PREFIXED_RE: LazyLock<Regex> =
+    LazyLock::new(|| re(&format!("(?:^|/)(?i-u:{})/", PREFIXED.join("|"))));
 static COMPETITIVE_RE: LazyLock<Regex> = LazyLock::new(|| re("(?:^|/)(?i-u:competitive)/"));
 static VERSION_QUERY_RE: LazyLock<Regex> = LazyLock::new(|| re("[?&]v="));
 static PREVIEW_RE: LazyLock<Regex> = LazyLock::new(|| re("/(?i-u:previews/|preview_)"));
-static CARDTRADER_HOST_RE: LazyLock<Regex> = LazyLock::new(|| re(r"(?:^|\.)(?i-u:cardtrader\.com)$"));
+static CARDTRADER_HOST_RE: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?:^|\.)(?i-u:cardtrader\.com)$"));
 static HOMEPAGE_WEBP_RE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i-u:_homepage\.webp)(\?|$)"));
-static HOMEPAGE_THUMB_RE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i-u:_homepage\.webp)(?:[?#]|$)"));
+static HOMEPAGE_THUMB_RE: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?i-u:_homepage\.webp)(?:[?#]|$)"));
 static VERSION_VALUE_RE: LazyLock<Regex> = LazyLock::new(|| re("([?&]v=)([^&#]*)"));
 static PNG_WEBP_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\.(?i-u:png|webp)(\?|$)"));
 static RASTER_EXT_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\.(?i-u:jpe?g|png|webp)(\?|$)"));
 static EXT_MATCH_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\.((?i-u:jpe?g|png|webp))(?:\?|$)"));
-static STEM_RE: LazyLock<Regex> = LazyLock::new(|| re(r"^(.*?)(?:(?i-u:_homepage))?\.(?i-u:jpe?g|png|webp)(\?.*)?$"));
+static STEM_RE: LazyLock<Regex> =
+    LazyLock::new(|| re(r"^(.*?)(?:(?i-u:_homepage))?\.(?i-u:jpe?g|png|webp)(\?.*)?$"));
 static HOMEPAGE_TAIL_RE: LazyLock<Regex> = LazyLock::new(|| re("(?i-u:_homepage)$"));
-static SLUG_HOMEPAGE_RE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i-u:_homepage)(\.(?i-u:webp|jpe?g|png))"));
+static SLUG_HOMEPAGE_RE: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?i-u:_homepage)(\.(?i-u:webp|jpe?g|png))"));
 static SLUG_EXT_RE: LazyLock<Regex> = LazyLock::new(|| re(r"\.(?i-u:jpe?g|png|webp)$"));
 static SLUG_ID_RE: LazyLock<Regex> = LazyLock::new(|| re("^[0-9]+_"));
 static FILE_ID_RE: LazyLock<Regex> = LazyLock::new(|| re("^([0-9]+)_"));
 static CARD_PREFIX_RE: LazyLock<Regex> = LazyLock::new(|| re("^(?i-u:card|product)-"));
 static COLLECTOR_RE: LazyLock<Regex> = LazyLock::new(|| re("-([0-9]{1,3})-([0-9]{2,3})(?:-|$)"));
 static PROMO_RE: LazyLock<Regex> = LazyLock::new(|| re("-([a-zA-Z]{2,8}[pP])-([0-9]{1,4})(?:-|$)"));
-static YEAR_VERSION_RE: LazyLock<Regex> = LazyLock::new(|| re("^(.*?)-((?:[a-zA-Z]+-)+[a-zA-Z]+-[0-9]{4})$"));
-static SET_CODE_TAIL_RE: LazyLock<Regex> = LazyLock::new(|| re("-[a-zA-Z]{1,4}[0-9][a-zA-Z0-9]{0,4}$"));
-static CODED_COLLECTOR_RE: LazyLock<Regex> = LazyLock::new(|| re("^(.*?)-((?i-u:op|st|eb|prb)[0-9]{2}-[0-9]{3}[a-zA-Z]?)(?:-|$)"));
+static YEAR_VERSION_RE: LazyLock<Regex> =
+    LazyLock::new(|| re("^(.*?)-((?:[a-zA-Z]+-)+[a-zA-Z]+-[0-9]{4})$"));
+static SET_CODE_TAIL_RE: LazyLock<Regex> =
+    LazyLock::new(|| re("-[a-zA-Z]{1,4}[0-9][a-zA-Z0-9]{0,4}$"));
+static CODED_COLLECTOR_RE: LazyLock<Regex> =
+    LazyLock::new(|| re("^(.*?)-((?i-u:op|st|eb|prb)[0-9]{2}-[0-9]{3}[a-zA-Z]?)(?:-|$)"));
 static BARE_COLLECTOR_RE: LazyLock<Regex> = LazyLock::new(|| re("-([0-9]{1,3})-"));
 static NAME_QUOTES_RE: LazyLock<Regex> = LazyLock::new(|| re("['’]"));
 static NAME_GAPS_RE: LazyLock<Regex> = LazyLock::new(|| re("[^a-z0-9]+"));
@@ -173,7 +273,9 @@ fn truthy(value: Option<&Value>) -> Option<String> {
 }
 
 fn first(card: &Value, keys: &[&str]) -> String {
-    keys.iter().find_map(|k| truthy(card.get(k))).unwrap_or_default()
+    keys.iter()
+        .find_map(|k| truthy(card.get(k)))
+        .unwrap_or_default()
 }
 
 fn digits(s: &str) -> bool {
@@ -186,7 +288,8 @@ fn js_len(s: &str) -> usize {
 }
 
 fn replace_first(re: &Regex, text: &str, with: impl Fn(&regex::Captures) -> String) -> String {
-    re.replace(text, |caps: &regex::Captures| with(caps)).into_owned()
+    re.replace(text, |caps: &regex::Captures| with(caps))
+        .into_owned()
 }
 
 fn group<'a>(caps: &'a regex::Captures, i: usize) -> &'a str {
@@ -228,7 +331,10 @@ fn leftover_cdn_id(card_id: &str) -> String {
 
 fn catalog_file_name(value: &str) -> &str {
     let path = value.split(['?', '#']).next().unwrap_or("");
-    path.split('/').filter(|p| !p.is_empty()).next_back().unwrap_or("")
+    path.split('/')
+        .filter(|p| !p.is_empty())
+        .next_back()
+        .unwrap_or("")
 }
 
 fn catalog_image_slug(value: &str) -> String {
@@ -239,14 +345,28 @@ fn catalog_image_slug(value: &str) -> String {
 }
 
 fn catalog_image_id(value: &str) -> String {
-    FILE_ID_RE.captures(catalog_file_name(value)).map(|c| group(&c, 1).to_owned()).unwrap_or_default()
+    FILE_ID_RE
+        .captures(catalog_file_name(value))
+        .map(|c| group(&c, 1).to_owned())
+        .unwrap_or_default()
 }
 
 fn catalog_cache_token(id: &str) -> &'static str {
     // JavaScript Number(''): 0, which no rule holds.
-    let value = if id.is_empty() { 0 } else { id.parse::<u64>().unwrap_or(u64::MAX) };
-    CACHE_RULES.iter()
-        .find(|rule| rule.ids.contains(&value) || rule.ranges.iter().any(|(from, to)| value >= *from && value <= *to))
+    let value = if id.is_empty() {
+        0
+    } else {
+        id.parse::<u64>().unwrap_or(u64::MAX)
+    };
+    CACHE_RULES
+        .iter()
+        .find(|rule| {
+            rule.ids.contains(&value)
+                || rule
+                    .ranges
+                    .iter()
+                    .any(|(from, to)| value >= *from && value <= *to)
+        })
         .map_or("", |rule| rule.token.as_str())
 }
 
@@ -262,7 +382,10 @@ fn with_catalog_cache(url: &str) -> String {
     if token.is_empty() || VERSION_QUERY_RE.is_match(url) {
         return with_thumb_token(url);
     }
-    with_thumb_token(&format!("{url}{}v={token}", if url.contains('?') { '&' } else { '?' }))
+    with_thumb_token(&format!(
+        "{url}{}v={token}",
+        if url.contains('?') { '&' } else { '?' }
+    ))
 }
 
 /// `withThumbToken`: Pokemon `_homepage.webp` thumbs were all rebuilt under their
@@ -274,21 +397,35 @@ fn with_thumb_token(url: &str) -> String {
     }
     let Some(caps) = VERSION_VALUE_RE.captures(url) else {
         let (head, hash) = url.find('#').map_or((url, ""), |i| url.split_at(i));
-        return format!("{head}{}v={token}{hash}", if head.contains('?') { '&' } else { '?' });
+        return format!(
+            "{head}{}v={token}{hash}",
+            if head.contains('?') { '&' } else { '?' }
+        );
     };
     let value = group(&caps, 2);
     if value == token || value.ends_with(&format!(".{token}")) {
         return url.to_owned();
     }
     let whole = caps.get(0).expect("match");
-    let dot = if value.is_empty() { String::new() } else { format!("{value}.") };
-    format!("{}{}{dot}{token}{}", &url[..whole.start()], group(&caps, 1), &url[whole.end()..])
+    let dot = if value.is_empty() {
+        String::new()
+    } else {
+        format!("{value}.")
+    };
+    format!(
+        "{}{}{dot}{token}{}",
+        &url[..whole.start()],
+        group(&caps, 1),
+        &url[whole.end()..]
+    )
 }
 
 /// `withoutThumbToken`: the JPEG behind a thumb keeps only its own id token.
 fn without_thumb_token(url: &str) -> String {
     let token = THUMB_TOKEN.as_str();
-    let Some(at) = url.find('?') else { return url.to_owned() };
+    let Some(at) = url.find('?') else {
+        return url.to_owned();
+    };
     if token.is_empty() {
         return url.to_owned();
     }
@@ -300,11 +437,19 @@ fn without_thumb_token(url: &str) -> String {
         .split('&')
         .filter_map(|param| match param.strip_prefix("v=") {
             Some(value) if value == token => None,
-            Some(value) => Some(value.strip_suffix(&suffix).map_or_else(|| param.to_owned(), |v| format!("v={v}"))),
+            Some(value) => Some(
+                value
+                    .strip_suffix(&suffix)
+                    .map_or_else(|| param.to_owned(), |v| format!("v={v}")),
+            ),
             None => Some(param.to_owned()),
         })
         .collect();
-    let query = if params.is_empty() { String::new() } else { format!("?{}", params.join("&")) };
+    let query = if params.is_empty() {
+        String::new()
+    } else {
+        format!("?{}", params.join("&"))
+    };
     format!("{}{query}{hash}", &url[..at])
 }
 
@@ -318,7 +463,12 @@ fn leftover_key_matches_card(url: &str, card_id: &str) -> bool {
 fn rewrite_catalog_image_id(url: &str, card_id: &str) -> String {
     let leftover = leftover_cdn_id(card_id);
     let file_id = catalog_image_id(url);
-    if url.is_empty() || leftover.is_empty() || file_id.is_empty() || file_id == leftover || is_prefixed_catalog(url) {
+    if url.is_empty()
+        || leftover.is_empty()
+        || file_id.is_empty()
+        || file_id == leftover
+        || is_prefixed_catalog(url)
+    {
         return url.to_owned();
     }
     let key = format!("{file_id}_");
@@ -333,8 +483,11 @@ fn rewrite_catalog_image_id(url: &str, card_id: &str) -> String {
     };
     let bytes = url.as_bytes();
     for p in 0..bytes.len() {
-        let hit = if p == 0 { at(url) } else { None }
-            .or_else(|| (bytes[p] == b'/').then(|| at(&url[p + 1..]).map(|o| o + 1)).flatten());
+        let hit = if p == 0 { at(url) } else { None }.or_else(|| {
+            (bytes[p] == b'/')
+                .then(|| at(&url[p + 1..]).map(|o| o + 1))
+                .flatten()
+        });
         if let Some(offset) = hit {
             let start = p + offset;
             return format!("{}{leftover}_{}", &url[..start], &url[start + key.len()..]);
@@ -376,7 +529,11 @@ fn leftover_url(card_id: &str, name_slug: &str, game: &str) -> String {
     }
     let stem = name_slug.trim_matches('-');
     let slug = game_slug(game);
-    let prefix = if slug.is_empty() { String::new() } else { format!("{slug}/") };
+    let prefix = if slug.is_empty() {
+        String::new()
+    } else {
+        format!("{slug}/")
+    };
     format!("/card-images/{prefix}{leftover}_{stem}.jpg")
 }
 
@@ -386,7 +543,11 @@ fn leftover_url_from_card(id: &str, card: &Value, game: &str) -> String {
         return String::new();
     }
     let path = first(card, &["canonicalPath", "canonical_path"]);
-    let slug_part = path.split('/').filter(|p| !p.is_empty()).next_back().unwrap_or("");
+    let slug_part = path
+        .split('/')
+        .filter(|p| !p.is_empty())
+        .next_back()
+        .unwrap_or("");
     let from_path = name_slug_from_card_slug(slug_part);
     if !from_path.is_empty() && !digits(&from_path) {
         return leftover_url(id, &from_path, game);
@@ -476,7 +637,8 @@ fn parse_url(text: &str) -> Option<url::Url> {
     url::Url::options().base_url(Some(&BASE)).parse(text).ok()
 }
 
-static BASE: LazyLock<url::Url> = LazyLock::new(|| url::Url::parse("https://pokoin.com").expect("base"));
+static BASE: LazyLock<url::Url> =
+    LazyLock::new(|| url::Url::parse("https://pokoin.com").expect("base"));
 
 /// `pathname + search` of a parsed URL (`search` is empty for a bare `?`).
 fn path_and_search(url: &url::Url) -> String {
@@ -508,12 +670,16 @@ fn prefer_full_image(value: &str) -> String {
         });
     }
     if HOMEPAGE_WEBP_RE.is_match(&next) {
-        next = without_thumb_token(&replace_first(&HOMEPAGE_WEBP_RE, &next, |c| format!(".jpg{}", group(c, 1))));
+        next = without_thumb_token(&replace_first(&HOMEPAGE_WEBP_RE, &next, |c| {
+            format!(".jpg{}", group(c, 1))
+        }));
     }
     if is_prefixed_catalog(&next) || COMPETITIVE_RE.is_match(&next) {
         return next;
     }
-    with_catalog_cache(&replace_first(&PNG_WEBP_RE, &next, |c| format!(".jpg{}", group(c, 1))))
+    with_catalog_cache(&replace_first(&PNG_WEBP_RE, &next, |c| {
+        format!(".jpg{}", group(c, 1))
+    }))
 }
 
 fn homepage_derivative_url(value: &str) -> String {
@@ -529,7 +695,9 @@ fn homepage_derivative_url(value: &str) -> String {
     if HOMEPAGE_WEBP_RE.is_match(&full) {
         return with_thumb_token(&full);
     }
-    with_thumb_token(&replace_first(&RASTER_EXT_RE, &full, |c| format!("_homepage.webp{}", group(c, 1))))
+    with_thumb_token(&replace_first(&RASTER_EXT_RE, &full, |c| {
+        format!("_homepage.webp{}", group(c, 1))
+    }))
 }
 
 fn own_catalog_image(card: &Value, advertised: &str, game: &str) -> String {
@@ -537,23 +705,41 @@ fn own_catalog_image(card: &Value, advertised: &str, game: &str) -> String {
         return advertised.to_owned();
     }
     let id = first(card, &["id", "card_id"]);
-    if !advertised.is_empty() && leftover_key_matches_card(advertised, &id) && catalog_slug_matches_card(advertised, &id, card, game) {
+    if !advertised.is_empty()
+        && leftover_key_matches_card(advertised, &id)
+        && catalog_slug_matches_card(advertised, &id, card, game)
+    {
         return with_catalog_cache(advertised);
     }
     let rewritten = rewrite_catalog_image_id(advertised, &id);
-    if !rewritten.is_empty() && leftover_key_matches_card(&rewritten, &id) && catalog_slug_matches_card(&rewritten, &id, card, game) {
+    if !rewritten.is_empty()
+        && leftover_key_matches_card(&rewritten, &id)
+        && catalog_slug_matches_card(&rewritten, &id, card, game)
+    {
         return with_catalog_cache(rewritten.split(['?', '#']).next().unwrap_or(""));
     }
     let leftover = leftover_url_from_card(&id, card, game);
-    let pick = [leftover.as_str(), rewritten.as_str(), advertised].into_iter().find(|s| !s.is_empty()).unwrap_or("");
+    let pick = [leftover.as_str(), rewritten.as_str(), advertised]
+        .into_iter()
+        .find(|s| !s.is_empty())
+        .unwrap_or("");
     with_catalog_cache(pick)
 }
 
 fn hero_src(card: &Value, game: &str) -> String {
-    let advertised = first(card, &[
-        "heroImageUrl", "imageUrl", "cdn_image_url", "image_url",
-        "gridImageUrl", "tileImageUrl", "homepageImageUrl", "homepage_image_url",
-    ]);
+    let advertised = first(
+        card,
+        &[
+            "heroImageUrl",
+            "imageUrl",
+            "cdn_image_url",
+            "image_url",
+            "gridImageUrl",
+            "tileImageUrl",
+            "homepageImageUrl",
+            "homepage_image_url",
+        ],
+    );
     if game_slug(game).is_empty() && !is_prefixed_catalog(&advertised) {
         let lid = leftover_cdn_id(&first(card, &["id", "card_id"]));
         if has_product_cutout(&lid) {
@@ -582,10 +768,24 @@ fn grid_src(card: &Value, game: &str) -> String {
             return product_cutout_url(&lid, true);
         }
     }
-    let full = own_catalog_image(card, &prefer_full_image(&first(card, &["gridImageUrl", "imageUrl", "cdn_image_url", "image_url"])), game);
-    let advertised = first(card, &["tileImageUrl", "homepageImageUrl", "homepage_image_url"]);
+    let full = own_catalog_image(
+        card,
+        &prefer_full_image(&first(
+            card,
+            &["gridImageUrl", "imageUrl", "cdn_image_url", "image_url"],
+        )),
+        game,
+    );
+    let advertised = first(
+        card,
+        &["tileImageUrl", "homepageImageUrl", "homepage_image_url"],
+    );
     let public_id = real_public_card_id(&first(card, &["id", "card_id"]));
-    let full_or = if full.is_empty() { advertised.as_str() } else { full.as_str() };
+    let full_or = if full.is_empty() {
+        advertised.as_str()
+    } else {
+        full.as_str()
+    };
     if !advertised.is_empty() && leftover_key_matches_card(&advertised, &public_id) {
         let (home, cat) = (catalog_image_slug(&advertised), catalog_image_slug(full_or));
         if !home.is_empty() && home == cat {
@@ -598,12 +798,22 @@ fn grid_src(card: &Value, game: &str) -> String {
 /// `stem + ext + query` of a satellite master (`prefixedMasterSiblings(value)[0]`).
 fn prefixed_master(value: &str) -> String {
     let full = prefer_full_image(value);
-    let current = if full.is_empty() { value } else { full.as_str() };
+    let current = if full.is_empty() {
+        value
+    } else {
+        full.as_str()
+    };
     let Some(stem) = STEM_RE.captures(current) else {
         return full;
     };
-    let ext = EXT_MATCH_RE.captures(current)
-        .map(|c| format!(".{}", group(&c, 1).to_ascii_lowercase().replacen("jpeg", "jpg", 1)))
+    let ext = EXT_MATCH_RE
+        .captures(current)
+        .map(|c| {
+            format!(
+                ".{}",
+                group(&c, 1).to_ascii_lowercase().replacen("jpeg", "jpg", 1)
+            )
+        })
         .unwrap_or_else(|| ".jpg".into());
     let base = HOMEPAGE_TAIL_RE.replace(group(&stem, 1), "");
     format!("{base}{ext}{}", group(&stem, 2))
@@ -634,7 +844,10 @@ fn cdn_fetch_url(value: &str) -> String {
             return format!("{CDN_ORIGIN}{}", path_and_search(&url));
         }
         if url.path().starts_with("/card-images/") {
-            return format!("{CDN_ORIGIN}{}", &path_and_search(&url)["/card-images".len()..]);
+            return format!(
+                "{CDN_ORIGIN}{}",
+                &path_and_search(&url)["/card-images".len()..]
+            );
         }
     }
     if text.starts_with("/card-images/") {
@@ -646,7 +859,11 @@ fn cdn_fetch_url(value: &str) -> String {
 /// The desk hero URL for one card-page `card` (a `react_record`) of `game`.
 pub fn desk_art_url(card: &Value, game: &str) -> String {
     let hero = hero_src(card, game);
-    let src = if hero.is_empty() { grid_src(card, game) } else { hero };
+    let src = if hero.is_empty() {
+        grid_src(card, game)
+    } else {
+        hero
+    };
     cdn_fetch_url(&first_full_sibling(&src))
 }
 

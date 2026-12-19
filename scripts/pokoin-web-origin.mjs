@@ -23,6 +23,7 @@ const GAMES = new Set([
   'palworld', 'cyberpunk', 'weiss-schwarz', 'final-fantasy', 'force-of-will',
   'world-of-warcraft', 'battle-spirits-saga', 'star-wars-destiny', 'dragon-born',
   'my-little-pony', 'the-spoils',
+  'shadowverse-evolve', 'grand-archive', 'universus', 'buddyfight', 'wixoss', 'hololive', 'elestrals', 'metazoo', 'alpha-clash', 'rush-of-ikorr', 'cookierun', 'godzilla', 'dragon-ball-z', 'naruto', 'kryptik', 'akora', 'lightseekers', 'bakugan', 'age-of-sigmar-champions', 'gate-ruler', 'argent-saga', 'metax', 'caster-chronicles', 'exodus', 'transformers', 'munchkin', 'hellbreak', 'chrono-clash', 'zombie-world-order',
 ]);
 
 const originalFetch = globalThis.fetch.bind(globalThis);
