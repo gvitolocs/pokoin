@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { GAMES } from './game.js';
+import { scoreGroups } from './search-score.js';
+import { catalogRecall } from './suggest-pool.js';
 import {
   TCG_SEARCH_PROFILES,
   clearRecentSearches,
@@ -138,4 +140,51 @@ test('shouldFocusSearchOnSlash respects inputs, modifiers, and dialogs', () => {
   assert.equal(shouldFocusSearchOnSlash({ key: '/' }, { tagName: 'TEXTAREA' }), false);
   assert.equal(shouldFocusSearchOnSlash({ key: '/' }, { tagName: 'DIV', isContentEditable: true }), false);
   assert.equal(shouldFocusSearchOnSlash({ key: '/' }, { tagName: 'DIV', closest: () => ({}) }), false);
+});
+
+test('no chip double-expands and canonical multi-word names never duplicate prefixes', () => {
+  for (const [gameId, profile] of Object.entries(TCG_SEARCH_PROFILES)) {
+    for (const chip of profile.chips) {
+      const res = expandCommunityQuery(chip, gameId);
+      assert.equal(res.didExpand, false, `chip "${chip}" in ${gameId} should not rewrite itself (got "${res.expanded}")`);
+    }
+  }
+  assert.equal(expandCommunityQuery('Darth Vader', 'star_wars').expanded, 'Darth Vader');
+  assert.equal(expandCommunityQuery('Hoshimachi Suisei', 'hololive').expanded, 'Hoshimachi Suisei');
+  assert.equal(expandCommunityQuery('Dragonic Overlord', 'vanguard').expanded, 'Dragonic Overlord');
+  assert.equal(expandCommunityQuery('Nezuko Kamado', 'union_arena').expanded, 'Nezuko Kamado');
+  assert.equal(expandCommunityQuery('Optimus Prime', 'transformers').expanded, 'Optimus Prime');
+});
+
+test('Charizard 151 recalls exact set query first and ranks 151 printings above sibling Scarlet & Violet sets', () => {
+  assert.deepEqual(catalogRecall('Charizard 151'), ['Charizard 151', 'Charizard']);
+  const tcgClassic = {
+    id: '1',
+    name: 'Charizard',
+    set: 'Pokémon TCG Classic: Charizard & Ho-Oh ex Deck',
+    set_name: 'Pokémon TCG Classic: Charizard & Ho-Oh ex Deck',
+    number: '003/034',
+    card_number: '003/034',
+  };
+  const obf = {
+    id: '2',
+    name: 'Charizard ex',
+    set: 'Obsidian Flames',
+    set_name: 'Obsidian Flames',
+    number: '228/197',
+    card_number: '228/197',
+  };
+  const set151 = {
+    id: '3',
+    name: 'Charizard ex',
+    set: '151',
+    set_name: '151',
+    number: '199/165',
+    card_number: '199/165',
+  };
+  const scored = scoreGroups('Charizard 151', [
+    { name: 'Charizard', printings: [tcgClassic] },
+    { name: 'Charizard ex', printings: [obf, set151] },
+  ], { lang: 'en' });
+  assert.equal(scored.groups[0].printings[0].id, '3');
 });

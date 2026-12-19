@@ -578,7 +578,12 @@ export function tokenEvidence(token, doc, langs = ['en'], {
           setTokens: [interp.setToken],
           eras: interp.setToken.eraId ? [interp.setToken.eraId] : [],
         })) {
-        consider({ quality: Q_SET_EXACT, distance: 0, via: 'set-alias', canonical: interp.canonical }, 'en');
+        // Era-wide alias hits (e.g. `151` matching sibling Scarlet & Violet sets like
+        // Obsidian Flames or TCG Classic) stay below a literal `set-exact` hit on the
+        // named set itself so `Charizard 151` always puts actual 151 printings first.
+        const exactSet = compactQuery(doc.raw.set || doc.raw.set_name) === interp.setToken.compact;
+        const quality = exactSet || !interp.setToken.eraId ? Q_SET_EXACT : Q_SET_EXACT - 0.08;
+        consider({ quality, distance: 0, via: 'set-alias', canonical: interp.canonical }, 'en');
       }
       if (interp.field === 'number' && (!best || best.quality < Q_COLLECTOR)
         && printingMatchesNumberFilter(doc.raw, { numberTokens: [interp.numberToken] })) {

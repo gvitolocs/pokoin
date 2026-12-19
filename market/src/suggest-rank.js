@@ -1986,7 +1986,10 @@ function printingSetRank(printing, parsed) {
   }
   const compact = compactQuery(printing?.set || printing?.set_name);
   for (const token of parsed.setTokens || []) {
-    if (token.compact && compact === token.compact) {
+    if (token.compact && (
+      compact === token.compact
+      || (token.compact === '151' && (compact === 'pokemoncard151' || compact.startsWith('collect151') || compact.startsWith('collection151')))
+    )) {
       return 0;
     }
     if (COLLECTOR_ERA_ALIASES[token.compact] && printingMatchesSetFilter(printing, parsed)) {
