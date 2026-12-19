@@ -1,9 +1,11 @@
 import { render } from '@solidjs/web';
 import '@market/styles.css';
 import '@market/desk.css';
+import '@market/foldable.css';
 import { Router } from './router.js';
 import App from './App.jsx';
 import { installYieldingLinks } from './lib/yield-nav.js';
+import { installFoldableAttributes } from './lib/foldable.js';
 import { installReactLegacyTripwire } from './lib/react-legacy.js';
 import { installScanOrientation } from '@market/scan-orientation.js';
 import { holdIfDeskPath } from '@market/hero-gate.js';
@@ -25,6 +27,7 @@ installReactLegacyTripwire();
 installYieldingLinks();
 // Before any card image loads: BREAK / LEGEND frames rotate portrait files only.
 installScanOrientation();
+installFoldableAttributes();
 
 render(
   () => <Router>{(props) => <App>{props.children}</App>}</Router>,

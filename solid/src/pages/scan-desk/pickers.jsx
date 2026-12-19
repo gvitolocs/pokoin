@@ -100,12 +100,14 @@ export function ScanIconMenu(props) {
     document.addEventListener('keydown', onKey, true);
     window.addEventListener('scroll', onScroll, true);
     window.addEventListener('resize', onResize);
+    window.addEventListener('pokoin-fold-change', onResize);
     return () => {
       cancelAnimationFrame(raf);
       document.removeEventListener('mousedown', onDocDown, true);
       document.removeEventListener('keydown', onKey, true);
       window.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('resize', onResize);
+      window.removeEventListener('pokoin-fold-change', onResize);
     };
   });
 
