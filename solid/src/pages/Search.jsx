@@ -4,7 +4,8 @@ import { useGameNavigate } from '../lib/game-navigate.js';
 import { fetchSearch, fetchSellerSearchWithAssociates } from '@market/api.js';
 import { fetchSearchRecall } from '@market/search-recall.js';
 import { associateRoleLabel } from '@market/associate-roles.js';
-import { gameHref, isPokemonGame } from '@market/game.js';
+import { game, gameHref, isPokemonGame } from '@market/game.js';
+import { expandCommunityQuery, formatExpansionSummary, rememberRecentSearch } from '@market/tcg-search-enhance.js';
 import { sellerHref } from '@market/listing-meta.js';
 import { filterSearchCards, searchRarity, searchSet, uniqueSearchOptions } from '@market/search-filters.js';
 import { takeHotSearchPage } from '@market/search-hot.js';
@@ -93,10 +94,21 @@ export default function Search() {
   const location = useLocation();
   const navigate = useGameNavigate();
   const pokemon = isPokemonGame();
+  const activeGame = createMemo(() => {
+    location.pathname;
+    return game();
+  });
   const params = createMemo(() => new URLSearchParams(location.search));
   // Same 200-character cap as the search box: a pasted wall of text froze ranking.
   const typedQuery = createMemo(() => (params().get('q') || params().get('query') || '').slice(0, 200).trim());
   const tab = createMemo(() => normalizeSearchTab(params().get('tab')));
+  const rawMode = createMemo(() => params().get('raw') === '1');
+  const communityMatch = createMemo(() => (
+    tab() !== 'users' && !rawMode() ? expandCommunityQuery(typedQuery(), activeGame().id) : null
+  ));
+  const effectiveQuery = createMemo(() => (
+    communityMatch()?.didExpand ? communityMatch().expanded : typedQuery()
+  ));
   const resolvedParamRaw = createMemo(() => (params().get('resolved') || '').trim());
   // Print filter is Pokémon-only (expansion nationality catalog). Satellite
   // rows ship blank nationality, so a stored "Western print" chip wiped every
@@ -111,7 +123,7 @@ export default function Search() {
 
   const parsed = createMemo(() => {
     const rank = rankModule();
-    return rank ? rank.parseTypedQuery(typedQuery()) : null;
+    return rank ? rank.parseTypedQuery(effectiveQuery()) : null;
   });
   const setAware = createMemo(() => {
     const rank = rankModule();
@@ -120,7 +132,7 @@ export default function Search() {
   });
   const localResolved = createMemo(() => {
     const resolver = resolveModule();
-    return pokemon && resolver && typedQuery() && resolvedParamRaw() ? resolver.resolveSuggestQuery(typedQuery()) : null;
+    return pokemon && resolver && effectiveQuery() && resolvedParamRaw() ? resolver.resolveSuggestQuery(effectiveQuery()) : null;
   });
   // Set chips serialize display names (resolver-owned sets have no slug);
   // they prefill the existing set-name filter.
@@ -150,7 +162,7 @@ export default function Search() {
   const arrival = untrack(() => {
     const at = href();
     const data = peekEntryData(at);
-    const fits = data && data.query === typedQuery() && data.tab === tab()
+    const fits = data && data.query === effectiveQuery() && data.tab === tab()
       && data.lang === searchLang() && data.print === activePrintLang();
     return { href: at, view: restoredView(at), data: fits ? data : null };
   });
@@ -251,7 +263,7 @@ export default function Search() {
     const kind = tab();
     const ready = kind === 'users' || (Boolean(rankModule()) && (!resolvedParamRaw() || Boolean(resolveModule())));
     return {
-      query: typedQuery(),
+      query: effectiveQuery(),
       tab: kind,
       lang: searchLang(),
       print: activePrintLang(),
@@ -517,6 +529,16 @@ export default function Search() {
     navigate(`${location.pathname}${search ? `?${search}` : ''}`, { replace: true });
   }
 
+  function searchLiterally() {
+    const nextParams = new URLSearchParams(location.search);
+    nextParams.set('raw', '1');
+    navigate(`${location.pathname}?${nextParams.toString()}`, { replace: true });
+  }
+
+  createEffect(typedQuery, (q) => {
+    if (q && q.length >= 2) rememberRecentSearch(activeGame().id, q);
+  });
+
   async function loadMore() {
     const state = run;
     const aware = untrack(setAware);
@@ -594,6 +616,17 @@ export default function Search() {
             </Match>
           </Switch>
         </p>
+        <Show when={communityMatch()?.didExpand}>
+          <div class="search-alias-banner" role="status">
+            <span>
+              Matched <strong>“{communityMatch().expanded}”</strong>
+              {' '}({formatExpansionSummary(communityMatch().matches)})
+            </span>
+            <button type="button" class="search-alias-raw" onClick={searchLiterally}>
+              Search literally for “{typedQuery()}”
+            </button>
+          </div>
+        </Show>
         <Show when={tab() !== 'users' && artistEntities().length}>
           <div class="search-resolved">
             <For each={artistEntities()}>

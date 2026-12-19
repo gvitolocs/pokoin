@@ -2,6 +2,7 @@ import { onCleanup } from 'solid-js';
 import { createRouter, useLocation } from '@solidjs/router';
 import '@market/search-box.css';
 import { game, isPokemonGame, setGamePathSource } from '@market/game.js';
+import { tcgSearchPlaceholder } from '@market/tcg-search-enhance.js';
 import SearchBox, { fillSuggest, prewarmSuggest } from '../components/SearchBox.jsx';
 import { printLang, searchLang } from '../stores/locale.js';
 import { landingHistory } from './landing-history.js';
@@ -42,7 +43,7 @@ function HeroSearch() {
       hero
       inputId="hero-q"
       label={`Search ${game().name} cards`}
-      placeholder={narrow ? `Search ${game().name}…` : `Search ${game().name} cards…`}
+      placeholder={narrow ? `Search ${game().name}…` : tcgSearchPlaceholder(game().id, game().name)}
     />
   );
 }

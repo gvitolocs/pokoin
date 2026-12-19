@@ -349,3 +349,5 @@ Forum, Signal, Competitive, Wallet, Profile, and Cart on
 open `app.pokoin.com`.
 
 Keyboard & screen-reader chrome standards (skip link, `NavHover`, `GameSelect`/`LangToggle` listboxes): [ACCESSIBILITY.md](ACCESSIBILITY.md).
+
+Multi-TCG community searchbar (all 54 games, aliases, discovery panel, `/` shortcut): [SEARCHBAR_TCG_COMMUNITIES.md](SEARCHBAR_TCG_COMMUNITIES.md).

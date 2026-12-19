@@ -29,7 +29,18 @@ import {
 import { associateRoleLabel } from '@market/associate-roles.js';
 import { compactQuery, suggestLiveReady } from '@market/compact-query.js';
 import { isMonoFullArt } from '@market/full-art.js';
-import { isPokemonGame, stripGamePrefix } from '@market/game.js';
+import { game, isPokemonGame, stripGamePrefix } from '@market/game.js';
+import {
+  clearRecentSearches,
+  expandCommunityQuery,
+  formatExpansionSummary,
+  readRecentSearches,
+  rememberRecentSearch,
+  shouldFocusSearchOnSlash,
+  tcgPopularChips,
+  tcgSearchPlaceholder,
+  tcgSearchTip,
+} from '@market/tcg-search-enhance.js';
 import { clipSuggestCollector, isOversizedCard, printingIdentity, suggestCardName, suggestTranslatedLine } from '@market/identity.js';
 import { sellerHref } from '@market/listing-meta.js';
 import { flagSrc, printFlagFromNationality, rowPrintBucket } from '@market/locale.js';
@@ -394,6 +405,10 @@ function withGroupStarts(rows) {
 export default function SearchBox(props) {
   const navigate = useGameNavigate();
   const location = useLocation();
+  const activeGame = createMemo(() => {
+    location.pathname;
+    return game();
+  });
   const pokemon = () => isPokemonGame();
   const inputId = props.inputId || 'market-search';
   const [intent, setIntent] = createSignal(!props.hero);
@@ -419,10 +434,12 @@ export default function SearchBox(props) {
   const [otherGroups, setOtherGroups] = createSignal([]);
   const [otherPending, setOtherPending] = createSignal(false);
   let box;
+  let inputEl;
   let list;
   let panel;
   let termTimer = 0;
   let nextTerm = '';
+  const [recentTick, setRecentTick] = createSignal(0);
 
   const catalogTab = () => (searchTab() === 'users' ? 'singles' : searchTab());
 
@@ -441,10 +458,49 @@ export default function SearchBox(props) {
     if (!pokemon() || !text || searchTab() === 'users' || liveReady(text)) return null;
     return predictInterest(text, interest());
   });
-  const searchTerm = () => predicted()?.text || term();
-  createEffect(open, (isOpen) => {
-    if (isOpen) setInterestTick((tick) => tick + 1);
+  const rawSearchTerm = () => predicted()?.text || term();
+  const communityExpansion = createMemo(() => {
+    if (searchTab() === 'users') return null;
+    const base = String(rawSearchTerm() || '').trim();
+    if (!base) return null;
+    return expandCommunityQuery(base, activeGame().id);
   });
+  const searchTerm = () => (communityExpansion()?.didExpand ? communityExpansion().expanded : rawSearchTerm());
+  const recentSearches = createMemo(() => {
+    recentTick();
+    return readRecentSearches(activeGame().id);
+  });
+  const popularChips = createMemo(() => tcgPopularChips(activeGame().id));
+  const searchTip = createMemo(() => tcgSearchTip(activeGame().id));
+  const placeholderText = createMemo(() => (
+    props.placeholder
+    || (props.extensionDesk ? 'Search cards' : tcgSearchPlaceholder(activeGame().id, activeGame().name))
+  ));
+
+  createEffect(open, (isOpen) => {
+    if (isOpen) {
+      setInterestTick((tick) => tick + 1);
+      setRecentTick((tick) => tick + 1);
+    }
+  });
+
+  // Global `/` focuses the main header searchbar (ignored in inputs & dialogs).
+  if (!props.hero && !props.extensionDesk) {
+    createEffect(() => {
+      if (typeof window === 'undefined') return undefined;
+      const onSlash = (event) => {
+        if (!shouldFocusSearchOnSlash(event, document.activeElement)) return;
+        if (!inputEl) return;
+        event.preventDefault();
+        onIntent();
+        inputEl.focus();
+        inputEl.select();
+        setOpen(true);
+      };
+      window.addEventListener('keydown', onSlash);
+      return () => window.removeEventListener('keydown', onSlash);
+    });
+  }
 
   // fillSuggest (a landing Popular chip): the whole query, term and all, in one
   // update; the results-page total is applied at once when prewarmSuggest has it.
@@ -630,7 +686,7 @@ export default function SearchBox(props) {
           .finally(() => {
             if (!controller.signal.aborted) setOtherPending(false);
           });
-      }, 120);
+      }, 80);
       return () => {
         controller.abort();
         clearTimeout(timer);
@@ -763,15 +819,22 @@ export default function SearchBox(props) {
     session = nextSuggestSession(session, {
       open: open(),
       query: query(),
-      ready: liveReady(query()) || Boolean(predicted()),
+      ready: liveReady(query()) || Boolean(predicted()) || Boolean(communityExpansion()?.didExpand && liveReady(searchTerm())),
       pending: suggestPending(),
       rows: flat(),
-      scope: `${searchTab()}|${rankPrint()}|${pokemon()}`,
+      scope: `${searchTab()}|${rankPrint()}|${activeGame().id}`,
       pokemon: pokemon(),
     });
     return session;
   });
   const suggestVisible = () => popup().visible;
+  const discoverVisible = () => (
+    open()
+    && !query().trim()
+    && !props.extensionDesk
+    && (!props.hero || !pokemon())
+    && (recentSearches().length > 0 || popularChips().length > 0)
+  );
   const shownRows = () => popup().rows;
   const activeOption = () => (activeIndex() >= 0 ? shownRows()[activeIndex()] : null);
   const suggestIds = () => (open() ? shownRows().map((row) => String(row.card.id)).join('|') : '');
@@ -874,12 +937,32 @@ export default function SearchBox(props) {
     };
   });
 
+  function clearSearch() {
+    nextTerm = '';
+    setQuery('');
+    setTerm('');
+    setActiveIndex(-1);
+    setHitCount(null);
+    setOpen(true);
+    inputEl?.focus();
+  }
+
+  function runChip(chip) {
+    fillWhole(chip);
+    inputEl?.focus();
+  }
+
   function goSearch(event) {
     event?.preventDefault?.();
     const next = query().trim();
     setOpen(false);
     props.onNavigate?.();
-    if (next) prefetchSearchPage(next, searchLang(), { fetchSearchPage: fetchSearchRecall, tab: searchTab(), printLang: printLang() });
+    if (next) {
+      rememberRecentSearch(activeGame().id, next);
+      setRecentTick((tick) => tick + 1);
+      const expanded = searchTab() === 'users' ? next : expandCommunityQuery(next, activeGame().id).expanded;
+      prefetchSearchPage(expanded, searchLang(), { fetchSearchPage: fetchSearchRecall, tab: searchTab(), printLang: pokemon() ? printLang() : 'all' });
+    }
     navigateAfterPaint(() => navigate(searchHref(next, searchTab())));
   }
 
@@ -888,6 +971,11 @@ export default function SearchBox(props) {
     if (live && live.isLiveStub(card)) return;
     const mapped = cardFromAutocomplete(card);
     if (live && live.isLiveStub(mapped)) return;
+    const typedBeforePick = query().trim();
+    if (typedBeforePick.length >= 2) {
+      rememberRecentSearch(activeGame().id, typedBeforePick);
+      setRecentTick((tick) => tick + 1);
+    }
     setOpen(false);
     setQuery(mapped.name || '');
     track(Action.clickSuggest, mapped, { query: query(), resultRank: rank });
@@ -898,6 +986,17 @@ export default function SearchBox(props) {
   }
 
   function onKeyDown(event) {
+    if (event.key === 'Escape') {
+      if (open()) {
+        event.preventDefault();
+        setOpen(false);
+        setActiveIndex(-1);
+      } else if (query().length) {
+        event.preventDefault();
+        clearSearch();
+      }
+      return;
+    }
     if (!open()) return;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
@@ -905,10 +1004,6 @@ export default function SearchBox(props) {
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
       setActiveIndex((current) => Math.max(current - 1, -1));
-    } else if (event.key === 'Escape') {
-      event.preventDefault();
-      setOpen(false);
-      setActiveIndex(-1);
     } else if (event.key === 'Enter' && activeOption()) {
       event.preventDefault();
       const option = activeOption();
@@ -929,12 +1024,15 @@ export default function SearchBox(props) {
           <GameSelect />
           <LangToggle />
         </div>
-        <span class="search-input-wrap">
+        <span class={['search-input-wrap', { 'has-value': query().length > 0 }]}>
           <input
             id={inputId}
             type="search"
             role="combobox"
-            ref={(node) => node.addEventListener('suggest-fill', (event) => fillWhole(String(event.detail || '')))}
+            ref={(node) => {
+              inputEl = node;
+              node.addEventListener('suggest-fill', (event) => fillWhole(String(event.detail || '')));
+            }}
             value={query()}
             onInput={(event) => {
               onIntent();
@@ -949,10 +1047,10 @@ export default function SearchBox(props) {
               onIntent();
             }}
             onKeyDown={onKeyDown}
-            placeholder={props.placeholder || (props.extensionDesk ? 'Search cards' : 'Search cards, sets, products...')}
+            placeholder={placeholderText()}
             autocomplete="off"
             maxLength={SEARCH_MAX_CHARS}
-            aria-expanded={ariaBool(suggestVisible())}
+            aria-expanded={ariaBool(suggestVisible() || discoverVisible())}
             aria-controls="market-suggest"
             aria-activedescendant={activeOption()?.optionId}
             aria-autocomplete="list"
@@ -972,10 +1070,73 @@ export default function SearchBox(props) {
               <path d="M8 15.8h8" />
             </svg>
           </span>
+          <Show when={query().length > 0}>
+            <button
+              type="button"
+              class="search-clear"
+              aria-label="Clear search"
+              title="Clear search (Esc)"
+              onClick={clearSearch}
+            >
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                <path d="M4 4l8 8M12 4l-8 8" />
+              </svg>
+            </button>
+          </Show>
         </span>
         <Show when={pokemon()}><PrintLangToggle /></Show>
         <button class={props.hero ? 'search-go' : 'sr-only'} type="submit" tabindex={props.hero ? undefined : -1} aria-label="Search">Search</button>
       </div>
+      <Show when={discoverVisible()}>
+        <div class="suggest suggest-discover" id="market-suggest" role="region" aria-label={`Quick ${activeGame().name} searches`}>
+          <Show when={recentSearches().length > 0}>
+            <div class="suggest-discover-group">
+              <div class="suggest-discover-head">
+                <span>Recent in {activeGame().name}</span>
+                <button
+                  type="button"
+                  class="suggest-discover-clear"
+                  onClick={() => {
+                    clearRecentSearches(activeGame().id);
+                    setRecentTick((tick) => tick + 1);
+                  }}
+                >
+                  Clear
+                </button>
+              </div>
+              <div class="suggest-chips">
+                <For each={recentSearches()}>
+                  {(entry) => (
+                    <button type="button" class="suggest-chip is-recent" onClick={() => runChip(entry)}>
+                      {entry}
+                    </button>
+                  )}
+                </For>
+              </div>
+            </div>
+          </Show>
+          <Show when={popularChips().length > 0}>
+            <div class="suggest-discover-group">
+              <div class="suggest-discover-head">
+                <span>Popular in {activeGame().name}</span>
+              </div>
+              <div class="suggest-chips">
+                <For each={popularChips()}>
+                  {(chip) => (
+                    <button type="button" class="suggest-chip" onClick={() => runChip(chip)}>
+                      {chip}
+                    </button>
+                  )}
+                </For>
+              </div>
+            </div>
+          </Show>
+          <p class="suggest-tip">
+            <span>{searchTip()}</span>
+            <Show when={!props.hero}><kbd class="suggest-tip-kbd" aria-hidden="true">/</kbd></Show>
+          </p>
+        </div>
+      </Show>
       <Show when={suggestVisible()}>
         <div
           class="suggest"
@@ -1029,6 +1190,11 @@ export default function SearchBox(props) {
                   Because you viewed <strong>{guess().text}</strong>
                 </p>
               )}
+            </Show>
+            <Show when={communityExpansion()?.didExpand}>
+              <p class="suggest-hint suggest-alias-hint">
+                Community match: <strong>{formatExpansionSummary(communityExpansion().matches)}</strong>
+              </p>
             </Show>
             <ul class="suggest-list" role="listbox" aria-label="Card suggestions" ref={(node) => { list = node; }}>
               <Show
