@@ -609,6 +609,53 @@ export default function SoldPriceGraph(props) {
     setHover(null);
   }
 
+  const chartSummary = createMemo(() => {
+    const geo = plot();
+    if (!geo) return 'Price history chart';
+    const marks = geo.marks || [];
+    const label = props.pickedLabel || 'Selected variant';
+    const span = geo.firstLabel && geo.lastLabel ? `${geo.firstLabel} to ${geo.lastLabel}` : '';
+    const values = [];
+    for (const line of tipLines()) {
+      for (const entry of (line.days || [])) {
+        if (Number(entry.value) > 0) values.push(Number(entry.value));
+      }
+    }
+    const rangeText = values.length
+      ? `, range ${rowValue(Math.min(...values))} to ${rowValue(Math.max(...values))}`
+      : '';
+    return `${label} price history${span ? ` (${span})` : ''}${rangeText}, ${marks.length} plotted points. Use Left and Right arrow keys to inspect dates.`;
+  });
+
+  function onChartKeyDown(event) {
+    const geo = plot();
+    const marks = geo?.marks || [];
+    if (!marks.length) return;
+    const current = hover();
+    if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      setHover(current == null ? marks.length - 1 : Math.min(marks.length - 1, current + 1));
+    } else if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      setHover(current == null ? marks.length - 1 : Math.max(0, current - 1));
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      setHover(0);
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      setHover(marks.length - 1);
+    } else if (event.key === 'Enter' && props.onPickDay && current != null) {
+      const day = marks[current]?.day;
+      if (day) {
+        event.preventDefault();
+        props.onPickDay(day);
+      }
+    } else if (event.key === 'Escape' && current != null) {
+      event.preventDefault();
+      setHover(null);
+    }
+  }
+
   return (
     <section
       ref={(el) => { wrap = el; }}
@@ -729,6 +776,15 @@ export default function SoldPriceGraph(props) {
       <Show when={plot()}>
         {(geo) => (
           <>
+            <div
+              class="sold-graph-plot"
+              tabindex="0"
+              role="group"
+              aria-roledescription="price chart"
+              aria-label={chartSummary()}
+              onKeyDown={onChartKeyDown}
+              onBlur={() => setHover(null)}
+            >
             <svg viewBox={`0 0 ${geo().width} ${geo().height}`} aria-hidden="true">
               <For each={geo().scale.ticks}>
                 {(tick) => (
@@ -860,6 +916,7 @@ export default function SoldPriceGraph(props) {
               <text x={geo().width - 8} y={geo().height - 7} text-anchor="end" class="sold-graph-axis">{geo().lastLabel}</text>
               <rect x="0" y="0" width={geo().width} height={geo().height} class="sold-graph-hit" />
             </svg>
+            </div>
             {/* One line and no other source: the one price card it has always been. */}
             <Show when={!compareLines()}>
               <Show when={activePt() && active()}>

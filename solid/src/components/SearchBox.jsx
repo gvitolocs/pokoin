@@ -974,7 +974,7 @@ export default function SearchBox(props) {
           </span>
         </span>
         <Show when={pokemon()}><PrintLangToggle /></Show>
-        <button class={props.hero ? 'search-go' : 'sr-only'} type="submit">Search</button>
+        <button class={props.hero ? 'search-go' : 'sr-only'} type="submit" tabindex={props.hero ? undefined : -1} aria-label="Search">Search</button>
       </div>
       <Show when={suggestVisible()}>
         <div

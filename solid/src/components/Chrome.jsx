@@ -74,7 +74,6 @@ function NavHover(props) {
       class="nav-hover"
       onMouseEnter={show}
       onMouseLeave={hide}
-      onFocusIn={show}
       onFocusOut={(event) => {
         if (event.currentTarget.contains(event.relatedTarget)) return;
         hide();
@@ -249,7 +248,16 @@ export default function Chrome(props) {
   // the chat button and listen for Escape.
   createEffect(() => location.pathname, () => {
     setMenu(false);
+    setNavPop('');
   }, { defer: true });
+  createEffect(navPop, (pop) => {
+    if (!pop) return undefined;
+    const onKey = (event) => {
+      if (event.key === 'Escape') setNavPop('');
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  });
   createEffect(menu, (open) => {
     if (!open) return undefined;
     const previous = document.body.style.overflow;
@@ -276,6 +284,7 @@ export default function Chrome(props) {
 
   return (
     <div class="shell">
+      <a class="skip-link" href="#main-content">Skip to main content</a>
       <header class="topbar">
         <div class="topbar-row">
           <button
@@ -428,7 +437,7 @@ export default function Chrome(props) {
           );
         }}
       </Show>
-      <main>{props.children}</main>
+      <main id="main-content" tabindex="-1">{props.children}</main>
       <SelectBandBox />
       <Footer signInTo={signInTo()} />
     </div>

@@ -162,8 +162,7 @@ function ArtworkVersionSelect(props) {
               class="c-version"
               value={value()}
               aria-label="Artwork version"
-              tabindex={-1}
-              title="Same artwork — pick which printing to list"
+                            title="Same artwork — pick which printing to list"
               onChange={(e) => {
                 const nextId = e.currentTarget.value;
                 const picked = (printings() || []).find((p) => String(p.id) === String(nextId)) || null;
@@ -340,6 +339,7 @@ export function CardThumb(props) {
               href={href()}
               target="_blank"
               rel="noopener noreferrer"
+              aria-hidden="true"
               tabindex={-1}
               title={`Open ${row().cardName || 'card'} page`}
               onClick={(event) => event.stopPropagation()}
@@ -405,8 +405,7 @@ export function CardIdentity(props) {
                   href={href()}
                   target="_blank"
                   rel="noopener noreferrer"
-                  tabindex={-1}
-                  title={`Open ${cardTitle()} page`}
+                                    title={`Open ${cardTitle()} page`}
                   onClick={(event) => event.stopPropagation()}
                 >
                   {cardTitle()}
@@ -422,8 +421,7 @@ export function CardIdentity(props) {
                   <button
                     type="button"
                     class="c-jump-pill is-cm"
-                    tabindex={-1}
-                    title="Open on Cardmarket"
+                                        title="Open on Cardmarket"
                     onClick={(event) => {
                       event.stopPropagation();
                       props.onOpenMarketSource('cardmarket');
@@ -435,8 +433,7 @@ export function CardIdentity(props) {
                 <button
                   type="button"
                   class="c-jump-pill is-ct"
-                  tabindex={-1}
-                  title="Open on CardTrader"
+                                    title="Open on CardTrader"
                   onClick={(event) => {
                     event.stopPropagation();
                     props.onOpenMarketSource('cardtrader');
@@ -447,8 +444,7 @@ export function CardIdentity(props) {
                 <button
                   type="button"
                   class="c-jump-pill is-tp"
-                  tabindex={-1}
-                  title="Open on TCGplayer"
+                                    title="Open on TCGplayer"
                   onClick={(event) => {
                     event.stopPropagation();
                     props.onOpenMarketSource('tcgplayer');
@@ -491,8 +487,7 @@ export function PickBox(props) {
       <label class="c-pick" onPointerDown={(event) => { shiftOnCheck = Boolean(event.shiftKey); }}>
         <input
           type="checkbox"
-          tabindex={-1}
-          checked={Boolean(props.picked)}
+                    checked={Boolean(props.picked)}
           aria-label={`Select ${props.row.cardName || 'row'} for pricing`}
           onChange={() => {
             const shift = shiftOnCheck;
@@ -517,8 +512,7 @@ export function LanguageControl(props) {
       <ScanFlagPicker
         compact
         value={langValue()}
-        tabIndex={-1}
-        triggerClass="scan-icon-select"
+                triggerClass="scan-icon-select"
         onChange={(language) => props.onPatch({ language })}
       />
     </Show>
@@ -535,8 +529,7 @@ export function ConditionControl(props) {
       <ScanConditionPicker
         compact
         value={props.row.condition}
-        tabIndex={-1}
-        triggerClass="scan-icon-select"
+                triggerClass="scan-icon-select"
         onChange={(condition) => props.onPatch({ condition })}
       />
     </Show>
@@ -558,8 +551,7 @@ export function FinishControl(props) {
     >
       <ScanRarityPicker
         value={props.row.foilState}
-        tabIndex={-1}
-        triggerClass="scan-rarity-select"
+                triggerClass="scan-rarity-select"
         onChange={(foilState) => props.onPatch({ foilState })}
       />
     </Show>
@@ -573,8 +565,7 @@ export function FlagControls(props) {
       {(field) => (
         <button
           type="button"
-          tabindex={-1}
-          disabled={props.closed}
+                    disabled={props.closed}
           class={[`flag-${field}`, { on: Boolean(props.row[field]) }]}
           aria-pressed={String(Boolean(props.row[field]))}
           onClick={() => props.onPatch({ [field]: !props.row[field] })}
@@ -624,8 +615,7 @@ export function LocationControl(props) {
         <input
           value={open() ? draft() : (props.row.location ?? '')}
           placeholder="No location"
-          tabindex={-1}
-          maxlength={64}
+                    maxlength={64}
           autocomplete="off"
           role="combobox"
           aria-expanded={String(showMenu())}
@@ -731,8 +721,7 @@ export function QuantityControl(props) {
         inputmode="numeric"
         aria-label={`Quantity for ${props.row.cardName || `row ${props.index + 1}`}`}
         title="Cards in this row (1–99)"
-        tabindex={-1}
-        maxlength={2}
+                maxlength={2}
         value={String(props.row.quantity ?? '')}
         onFocus={(e) => e.currentTarget.select()}
         onBlur={(e) => {
@@ -783,8 +772,7 @@ export function PriceControl(props) {
       <input
         ref={(el) => { priceField = el; }}
         inputmode="decimal"
-        tabindex={-1}
-        // The price stays in the box while it is being edited: a suggestion
+                // The price stays in the box while it is being edited: a suggestion
         // is a value, not a button, and it never disappears on focus.
         // With batch pricing an unpriced row is priced when the batch loads,
         // and while its suggestion is in flight the box shows it as a ghost.
@@ -846,8 +834,7 @@ export function PricingChip(props) {
         <button
           type="button"
           class={['c-pricing-chip', `is-${chip().kind}`]}
-          tabindex={-1}
-          disabled={props.closed}
+                    disabled={props.closed}
           title={chipNote(chip().kind === 'own' ? 'This row’s own pricing · change it' : 'No pricing for this row · change it')}
           aria-label={`Pricing: ${chip().label}. Change it for this row`}
           onClick={(event) => {
@@ -873,8 +860,7 @@ export function MarketLink(props) {
         <button
           type="button"
           class={`c-market-link is-${ref().source}`}
-          tabindex={-1}
-          disabled={props.closed}
+                    disabled={props.closed}
           title={ref().title}
           aria-label={ref().title}
           onClick={(event) => {
@@ -897,8 +883,7 @@ export function RemoveButton(props) {
       <button
         type="button"
         class="scan-remove"
-        tabindex={-1}
-        title="Remove (Backspace)"
+                title="Remove (Backspace)"
         aria-label={`Remove ${props.row.cardName || 'card'}`}
         onClick={(event) => {
           event.stopPropagation();

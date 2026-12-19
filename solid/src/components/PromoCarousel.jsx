@@ -351,7 +351,7 @@ export default function PromoCarousel() {
                     <Show when={logoFailed() !== slide.slug}>
                       <PromoWordmark banner={slide} pokemon={pokemon()} onFail={() => setLogoFailed(slide.slug)} />
                     </Show>
-                    <h1 class={logoName() ? 'sr-only' : undefined}>{slide.title}</h1>
+                    <h1 class={logoName() ? 'sr-only' : undefined}>{slide.title || slide.setName || 'Pokoin marketplace'}</h1>
                     <p class="promo-lede">
                       <For each={promoLedeSegments(slide.lede, slide.highlights)}>
                         {(segment) => (

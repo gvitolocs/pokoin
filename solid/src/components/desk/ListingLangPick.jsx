@@ -1,5 +1,6 @@
 import { createEffect, createSignal, For, Show } from 'solid-js';
 import { flagSrc } from '@market/locale.js';
+import { focusSelectedOption, handleListboxKeyDown } from '../../lib/a11y.js';
 
 function Flag(props) {
   return <img src={flagSrc(props.code)} alt="" width="16" height="16" />;
@@ -28,10 +29,18 @@ export function dismissWhileOpen(open, setOpen, root) {
 export default function ListingLangPick(props) {
   const [open, setOpen] = createSignal(false);
   let root;
+  let trigger;
+  let list;
   dismissWhileOpen(open, setOpen, () => root);
+  createEffect(open, (isOpen) => {
+    if (!isOpen) return undefined;
+    const raf = requestAnimationFrame(() => focusSelectedOption(list));
+    return () => cancelAnimationFrame(raf);
+  });
 
   function pick(code) {
     setOpen(false);
+    trigger?.focus();
     const jump = (props.redirects || []).find((row) => row.code === code);
     if (jump) props.onRedirect(jump);
     else props.onChange(code);
@@ -40,6 +49,7 @@ export default function ListingLangPick(props) {
   return (
     <div class={['lang-pick', { 'is-open': open() }]} ref={(el) => { root = el; }}>
       <button
+        ref={(el) => { trigger = el; }}
         type="button"
         class="lang-pick-btn"
         aria-haspopup="listbox"
@@ -51,10 +61,16 @@ export default function ListingLangPick(props) {
         <span>{props.value}</span>
       </button>
       <Show when={open()}>
-        <ul class="lang-pick-menu" role="listbox">
+        <ul
+          ref={(el) => { list = el; }}
+          class="lang-pick-menu"
+          role="listbox"
+          aria-label="Language"
+          onKeyDown={(event) => handleListboxKeyDown(event, list, { onClose: () => setOpen(false), triggerEl: trigger })}
+        >
           <For each={props.listed || []}>
             {(code) => (
-              <li>
+              <li role="presentation">
                 <button
                   type="button"
                   role="option"
@@ -70,7 +86,7 @@ export default function ListingLangPick(props) {
           </For>
           <For each={props.redirects || []}>
             {(row) => (
-              <li>
+              <li role="presentation">
                 <button type="button" role="option" aria-selected="false" onClick={() => pick(row.code)}>
                   <Flag code={row.code} />
                   <span>{row.code}</span>
