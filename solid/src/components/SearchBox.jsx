@@ -486,7 +486,7 @@ export default function SearchBox(props) {
 
   // Global `/` focuses the main header searchbar (ignored in inputs & dialogs).
   if (!props.hero && !props.extensionDesk) {
-    createEffect(() => {
+    onSettled(() => {
       if (typeof window === 'undefined') return undefined;
       const onSlash = (event) => {
         if (!shouldFocusSearchOnSlash(event, document.activeElement)) return;
