@@ -100,7 +100,7 @@ export function Alert(props) {
   const text = children(() => props.message ?? props.children);
   return (
     <Show when={text()}>
-      <p class="desk-alert" role="status">{text()}</p>
+      <p class="desk-alert" role="alert">{text()}</p>
     </Show>
   );
 }
