@@ -91,7 +91,7 @@
   padding: 0 0.15rem;
   border: 0;
   background: transparent;
-  color: var(--yellow);
+  color: var(--tcg-accent, var(--yellow));
   cursor: pointer;
 }
 
@@ -137,11 +137,25 @@
   align-items: center;
   gap: 0.65rem;
   white-space: nowrap;
+  background: linear-gradient(135deg, var(--tcg-bg-a, #211e2b), var(--tcg-bg-b, #14121d));
+  border: 1px solid color-mix(in srgb, var(--tcg-accent, #ffd33d) 26%, rgb(255 255 255 / 0.08));
+}
+
+.lang-menu.game-menu button:hover,
+.lang-menu.game-menu button:focus-visible {
+  border-color: color-mix(in srgb, var(--tcg-accent, #ffd33d) 68%, #fff);
+}
+
+.lang-menu.game-menu button.is-active {
+  border-color: var(--tcg-accent, var(--yellow));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tcg-accent, #ffd33d) 45%, transparent);
 }
 
 .game-menu .game-icon {
   width: 1.2rem;
   height: 1.2rem;
+  color: var(--tcg-accent, #fff);
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--tcg-accent, #ffd33d) 36%, transparent));
 }
 
 .search-pill .lang-toggle,
@@ -1012,49 +1026,55 @@ html.is-card-dragging .zoom::backdrop { display: none; }
     flex-direction: column;
     align-items: center;
     justify-content: flex-start;
-    gap: 0.28rem;
+    gap: 0.3rem;
     width: 100%;
-    min-height: 3.95rem;
-    padding: 0.45rem 0.3rem 0.38rem;
-    border: 1px solid rgb(255 255 255 / 0.07);
-    border-radius: 10px;
-    background: rgb(255 255 255 / 0.025);
-    color: #eeebe3;
+    min-height: 4.1rem;
+    padding: 0.48rem 0.32rem 0.4rem;
+    border: 1px solid color-mix(in srgb, var(--tcg-accent, #ffd33d) 28%, rgb(255 255 255 / 0.08));
+    border-radius: 11px;
+    background: linear-gradient(145deg, var(--tcg-bg-a, #242030), var(--tcg-bg-b, #14121f));
+    color: #f4f1ea;
     text-align: center;
     white-space: normal;
-    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 120ms ease;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06);
+    transition: border-color 140ms ease, color 140ms ease, transform 140ms ease, box-shadow 140ms ease, filter 140ms ease;
   }
 
   .lang-menu.game-menu button:hover,
   .lang-menu.game-menu button:focus-visible {
-    background: rgb(255 211 61 / 0.1);
-    border-color: rgb(255 211 61 / 0.48);
+    border-color: color-mix(in srgb, var(--tcg-accent, #ffd33d) 82%, #fff);
     color: #fff;
-    transform: translateY(-1px);
+    filter: brightness(1.18);
+    box-shadow: 0 6px 18px color-mix(in srgb, var(--tcg-accent, #ffd33d) 24%, transparent), inset 0 1px 0 rgb(255 255 255 / 0.14);
+    transform: translateY(-1.5px);
   }
 
   .lang-menu.game-menu button.is-active {
-    background: rgb(255 211 61 / 0.16);
-    border-color: rgb(255 211 61 / 0.78);
-    color: var(--yellow, #ffd33d);
-    box-shadow: inset 0 0 0 1px rgb(255 211 61 / 0.22);
+    border-color: var(--tcg-accent, var(--yellow, #ffd33d));
+    color: #fff;
+    filter: brightness(1.22);
+    box-shadow: 0 0 0 1px var(--tcg-accent, var(--yellow, #ffd33d)), 0 6px 20px color-mix(in srgb, var(--tcg-accent, #ffd33d) 32%, transparent);
   }
 
   .lang-menu.game-menu .game-icon {
-    width: 1.65rem;
-    height: 1.65rem;
+    width: 1.72rem;
+    height: 1.72rem;
     flex: none;
-    color: currentColor;
-    transition: transform 120ms ease;
+    color: var(--tcg-accent, currentColor);
+    filter: drop-shadow(0 0 8px color-mix(in srgb, var(--tcg-accent, #ffd33d) 44%, transparent));
+    transition: transform 140ms ease, filter 140ms ease;
   }
 
   .lang-menu.game-menu .game-icon-fallback {
     font-size: 0.85rem;
+    background: color-mix(in srgb, var(--tcg-accent, #ffd33d) 14%, transparent);
   }
 
-  .lang-menu.game-menu button:hover .game-icon {
-    transform: scale(1.08);
-    color: var(--yellow, #ffd33d);
+  .lang-menu.game-menu button:hover .game-icon,
+  .lang-menu.game-menu button.is-active .game-icon {
+    transform: scale(1.1);
+    color: var(--tcg-accent, var(--yellow, #ffd33d));
+    filter: drop-shadow(0 0 10px color-mix(in srgb, var(--tcg-accent, #ffd33d) 68%, transparent));
   }
 
   .lang-menu.game-menu button span:not(.game-icon) {

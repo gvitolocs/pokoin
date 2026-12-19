@@ -2,6 +2,7 @@ import { createEffect, createSignal, For, Show } from 'solid-js';
 import { useLocation } from '@solidjs/router';
 import { useGameNavigate } from '../lib/game-navigate.js';
 import { GAMES, game, gameIconSrc, gameSiteHref, gameSitePath, isMarketplaceHomePath, sellerDeskUsesGameOverride, setScanGameOverride } from '@market/game.js';
+import { gameThemeStyle } from '@market/game-themes.js';
 import {
   PRINT_LANGS,
   SEARCH_LANGS,
@@ -244,6 +245,7 @@ export function GameSelect() {
       <button
         ref={(node) => { trigger = node; }}
         type="button"
+        style={gameThemeStyle(current())}
         aria-label={`Game, ${current().name}`}
         aria-haspopup="listbox"
         aria-expanded={open() ? 'true' : 'false'}
@@ -293,6 +295,8 @@ export function GameSelect() {
                 <button
                   type="button"
                   role="option"
+                  data-game={item.id}
+                  style={gameThemeStyle(item)}
                   aria-selected={(item.id === current().id) ? 'true' : 'false'}
                   class={{ 'is-active': item.id === current().id }}
                   onClick={() => pick(item.id)}
