@@ -558,7 +558,20 @@ fi
 analytics_result=""
 if [[ "$POKOIN_DAILY_ANALYTICS" == on ]]; then
   analytics_result=0
-  run_stage analytics "$POKOIN_DAILY_MEM_ANALYTICS" --     docker exec "$POKOIN_ANALYTICS_PG_CONTAINER" psql -X -U pokoin_marketplace -d pokoin_marketplace       -v ON_ERROR_STOP=1 -c "select public.refresh_cardtrader_blueprint_daily_analytics((timezone('utc', now()) - interval '1 day')::date);"     || analytics_result=$?
+  if (( prices_result != 0 )); then
+    echo "run-all-cardtrader-daily: analytics: skipped (prices stage exited $prices_result)" >&2
+    analytics_result=1
+  else
+    analytics_day="$(basename "$POKOIN_CATALOG_RUN_ROOT")"
+    if [[ "$analytics_day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+      analytics_sql="select public.refresh_cardtrader_blueprint_daily_analytics(date '${analytics_day}');"
+    else
+      analytics_sql="select public.refresh_cardtrader_blueprint_daily_analytics((timezone('utc', now()) - interval '1 day')::date);"
+    fi
+    run_stage analytics "$POKOIN_DAILY_MEM_ANALYTICS" -- \
+      docker exec "$POKOIN_ANALYTICS_PG_CONTAINER" psql -X -U pokoin_marketplace -d pokoin_marketplace \
+      -v ON_ERROR_STOP=1 -c "$analytics_sql" || analytics_result=$?
+  fi
   (( analytics_result == 0 )) || result=1
   stage_args+=(--stage-result "analytics=$analytics_result")
 fi
