@@ -228,7 +228,7 @@ async fn seller_channel(
     }
     let resolved = match firestore {
         Some(fs) => {
-            match pokoin_external::cardtrader::integration::read_integration_doc(fs, seller).await {
+            match pokoin_external::cardtrader::integration::read_pricing_doc(fs, seller).await {
                 Ok(doc) if doc.exists => {
                     Some(pokoin_external::ct_fees::resolve_seller_channel(db, &doc.data).await)
                 }

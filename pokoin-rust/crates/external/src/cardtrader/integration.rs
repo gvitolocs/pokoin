@@ -77,6 +77,26 @@ pub async fn read_integration_doc(firestore: &dyn FirestoreStore, uid: &str) -> 
     firestore.get_doc(COLLECTION, &integration_doc_id(uid)).await
 }
 
+/// Attach the Pokoin profile country only to the in-memory pricing input.
+/// Never copy the profile into the stored CardTrader integration.
+#[allow(clippy::result_large_err)] // Keep the shared Firestore ApiResult signature.
+pub async fn read_pricing_doc(
+    firestore: &dyn FirestoreStore,
+    uid: &str,
+) -> ApiResult<FirestoreDoc> {
+    let mut doc = read_integration_doc(firestore, uid).await?;
+    if doc.exists && doc.data.is_object() {
+        let user = firestore.get_doc("users", uid).await.unwrap_or_default();
+        let country = ["shipFromCountry", "ship_from_country"]
+            .iter()
+            .filter_map(|key| user.data.get(*key)?.as_str())
+            .map(str::trim)
+            .find(|value| !value.is_empty());
+        doc.data["pokoinShipFromCountry"] = json!(country);
+    }
+    Ok(doc)
+}
+
 /// `storeConnectedIntegration` — merge prior metadata, keep first connectedAt.
 pub async fn store_connected_integration(
     firestore: &dyn FirestoreStore,

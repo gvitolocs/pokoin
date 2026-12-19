@@ -3591,7 +3591,7 @@ async fn start_cardtrader_push_for_batch(
             "errors": [{"itemId": Value::Null, "error": "Firebase Admin credentials are not configured."}],
         });
     };
-    let doc = match integration::read_integration_doc(&fs, &seller_uid).await {
+    let doc = match integration::read_pricing_doc(&fs, &seller_uid).await {
         Ok(doc) => doc,
         Err(err) => {
             return json!({

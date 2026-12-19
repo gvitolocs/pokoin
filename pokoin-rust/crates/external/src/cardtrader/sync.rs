@@ -882,9 +882,9 @@ pub async fn reconcile_cardtrader_inventory(args: ReconcileArgs<'_>) -> ApiResul
     // Pokoin prices a CardTrader product at what the seller nets there, after
     // CardTrader's commission (ct_fees, docs/PRICING.md): imports and links
     // take that, never the CardTrader ask itself.
-    let channel = match ct_integration::read_integration_doc(firestore, &seller_uid).await {
+    let channel = match ct_integration::read_pricing_doc(firestore, &seller_uid).await {
         Ok(doc) => crate::ct_fees::resolve_seller_channel(db, &doc.data).await,
-        Err(_) => crate::ct_fees::Channel::Zero,
+        Err(_) => crate::ct_fees::seller_channel(&Value::Null),
     };
     let mut export = export;
     net_product_prices(&mut export.products, crate::ct_fees::rule(), channel);

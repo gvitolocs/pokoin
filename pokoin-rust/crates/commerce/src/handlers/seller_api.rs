@@ -811,7 +811,9 @@ pub fn facet_quote(rows: &[(String, FacetPrice)], game: &str, item: &Value, sell
 /// connected CardTrader: their quotes net their own commission.
 async fn grant_channel(state: &DomainState, grant: &Grant) -> Option<pokoin_external::ct_fees::Channel> {
     let fs = pokoin_external::firebase::FirestoreRest::from_env()?;
-    let doc = pokoin_external::cardtrader::integration::read_integration_doc(&fs, &grant.seller_uid).await.ok()?;
+    let doc = pokoin_external::cardtrader::integration::read_pricing_doc(&fs, &grant.seller_uid)
+        .await
+        .ok()?;
     if !doc.exists {
         return None;
     }

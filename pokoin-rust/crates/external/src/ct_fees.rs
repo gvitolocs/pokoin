@@ -97,8 +97,7 @@ pub enum Tier {
     ExtraEuBeforeMarch2026,
     ExtraEu,
     OneDayReady,
-    /// Country not known, subscription before March 2026: priced at the
-    /// worse of outside the EU (no VAT) and the EU at 27 % VAT ([`FeeRule`]).
+    /// Unknown tier, subscription before March 2026. Use the higher base.
     UnknownCountryBeforeMarch2026,
     /// Country not known, from March 2026.
     UnknownCountry,
@@ -151,10 +150,7 @@ pub fn tier_of(one_day_ready: bool, country: Option<&str>, before_march_2026: bo
     if one_day_ready {
         return Tier::OneDayReady;
     }
-    // Unknown country: the worse, at each price, of outside the EU (7 / 10 %,
-    // no VAT) and the EU at 27 % VAT: on a 1-cent minimum the EU's VAT costs
-    // more (14 c nets 12.73 c against 13 c), on a dearer card outside the EU
-    // does. A seller is never priced above what they net.
+    // Unknown tier retains the higher base commission.
     let code = country.map(|code| code.trim().to_uppercase()).filter(|code| !code.is_empty());
     let legacy = before_march_2026 && today <= LEGACY_RATE_UNTIL;
     let Some(code) = code else {
@@ -177,25 +173,14 @@ pub const EU_VAT_BPS: [(&str, i128); 27] = [
     ("PL", 2300), ("PT", 2300), ("RO", 2100), ("SE", 2500), ("SI", 2200), ("SK", 2300),
 ];
 
-/// The VAT CardTrader (an Italian company) adds to a seller's commission: a
-/// private EU seller pays their own country's rate (a Danish one: 25 %); a
-/// VAT-registered business pays none (reverse charge; PeppeV / Flareon99, a
-/// Danish business) unless it is Italian (22 %, a domestic sale; redshakkio);
-/// a seller outside the EU pays none. An unknown
-/// country pays none, with the outside-EU commission ([`tier_of`]): the
-/// costliest pair.
-pub fn vat_of(country: Option<&str>, business: bool) -> i128 {
-    let Some(code) = country.map(|code| code.trim().to_uppercase()).filter(|code| !code.is_empty()) else {
-        return 0;
-    };
-    let Some((_, rate)) = EU_VAT_BPS.iter().find(|(eu, _)| *eu == code) else {
-        return 0;
-    };
-    match (business, code.as_str()) {
-        (true, "IT") => *rate,
-        (true, _) => 0,
-        (false, _) => *rate,
-    }
+/// Pricing allowance on the commission. Missing or unsupported Pokoin
+/// profile countries use the highest rate in our EU table.
+pub fn vat_of(country: Option<&str>) -> i128 {
+    let code = country.unwrap_or_default().trim();
+    EU_VAT_BPS
+        .iter()
+        .find(|(eu, _)| eu.eq_ignore_ascii_case(code))
+        .map_or(MAX_EU_VAT_BPS, |(_, rate)| *rate)
 }
 
 impl Channel {
@@ -407,12 +392,18 @@ impl FeeRule {
     }
 
     /// The (rate, VAT) pairs an ask is priced at: one, or for an unknown
-    /// country two (outside the EU without VAT, the EU at 27 %), of which the
+    /// country two (both tiers with the profile VAT), of which the
     /// seller nets the lower.
     fn pairs(&self, channel: Channel) -> ([(i128, i128); 2], usize) {
         if let Channel::Plan(plan) = channel {
             if let Some(eu) = plan.tier.eu_counterpart() {
-                return ([(plan.tier.rate_bps(plan.zero), 0), (eu.rate_bps(plan.zero), MAX_EU_VAT_BPS)], 2);
+                return (
+                    [
+                        (plan.tier.rate_bps(plan.zero), plan.vat_bps),
+                        (eu.rate_bps(plan.zero), plan.vat_bps),
+                    ],
+                    2,
+                );
             }
         }
         ([(self.rate_bps(channel), self.vat_for(channel)), (0, 0)], 1)
@@ -509,40 +500,10 @@ impl FeeRule {
     }
 }
 
-/// The channel a connected seller's own CardTrader sales pay: CardTrader
-/// Zero for an account that can sell through the hub (`can_sell_via_hub`),
-/// direct otherwise. `stored` is the flag in the `/info` user Pokoin keeps as
-/// `metadata.user` on the integration (absent on every account connected so
-/// far: CardTrader's `/info` user carries only id, email and username);
-/// `book` is the flag CardTrader prints on the seller's own offers in the
-/// daily market book. Unknown is Zero, the higher rate, so a seller is never
-/// priced above what they net.
-pub fn channel_from(stored: Option<bool>, book: Option<bool>) -> Channel {
-    match stored.or(book) {
-        Some(false) => Channel::Direct,
-        _ => Channel::Zero,
-    }
-}
-
-fn flag(value: Option<&serde_json::Value>) -> Option<bool> {
-    match value? {
-        serde_json::Value::Bool(flag) => Some(*flag),
-        serde_json::Value::String(text) if text == "true" || text == "false" => Some(text == "true"),
-        _ => None,
-    }
-}
-
-/// [`channel_from`] with only the stored flag (no database at hand).
-pub fn seller_channel(integration_data: &serde_json::Value) -> Channel {
-    let zero = channel_from(flag(integration_data.pointer("/metadata/user/can_sell_via_hub")), None) == Channel::Zero;
-    plan_for(integration_data, zero, None)
-}
-
-/// The seller's own offers in the market book of the last week, by their
-/// CardTrader user id: whether CardTrader lets them sell through Zero.
-pub const SELLER_HUB_SQL: &str = "
-    select bool_or(raw_metadata->'user'->>'can_sell_via_hub' = 'true') as hub, count(*)::int as offers,
-           max(coalesce(nullif(raw_metadata->'user'->>'country_code', ''), seller_country)) as country
+/// CardTrader's country determines the subscription tier when the seller
+/// has recent offers. It never supplies the VAT rate.
+const SELLER_COUNTRY_SQL: &str = "
+    select max(coalesce(nullif(raw_metadata->'user'->>'country_code', ''), seller_country))
     from public.cardtrader_market_listing_snapshots
     where seller_account_id = $1 and last_seen_at >= now() - interval '7 days'";
 
@@ -571,27 +532,37 @@ fn today() -> String {
     crate::time_util::utc_day_key_from_ms(crate::time_util::now_ms())
 }
 
-/// A VAT-registered business: only the integration's `metadata.vatRegistered`
-/// (`job cardtrader-fee-profile --vat-registered=true`). Unknown is private,
-/// the costlier case: a private seller pays VAT, a business mostly does not.
-/// CardTrader's `pro` account type is not proof of a VAT number.
-pub fn vat_registered(integration_data: &serde_json::Value) -> bool {
-    flag(integration_data.pointer("/metadata/vatRegistered")).unwrap_or(false)
+/// Use Zero for connected sellers even when CardTrader reports Direct.
+/// The VAT allowance is independent of the integration's registration flag.
+fn plan_for(data: &serde_json::Value, book_country: Option<&str>, date: &str) -> Channel {
+    let one_day_ready =
+        data.pointer("/metadata/oneDayReady") == Some(&serde_json::Value::Bool(true));
+    let profile = data
+        .get("pokoinShipFromCountry")
+        .and_then(serde_json::Value::as_str);
+    let country = [
+        book_country,
+        data.pointer("/metadata/country")
+            .and_then(serde_json::Value::as_str),
+        profile,
+    ]
+    .into_iter()
+    .flatten()
+    .map(str::trim)
+    .find(|code| {
+        code.len() == 2
+            && code.bytes().all(|b| b.is_ascii_alphabetic())
+            && !code.eq_ignore_ascii_case("EU")
+    });
+    Channel::Plan(Plan {
+        zero: !one_day_ready,
+        tier: tier_of(one_day_ready, country, before_march_2026(data), date),
+        vat_bps: vat_of(profile),
+    })
 }
 
-fn plan_for(integration_data: &serde_json::Value, zero: bool, country: Option<&str>) -> Channel {
-    let one_day_ready = integration_data.pointer("/metadata/oneDayReady") == Some(&serde_json::Value::Bool(true));
-    let stored = integration_data
-        .pointer("/metadata/country")
-        .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .filter(|code| !code.is_empty());
-    let country = country.or(stored);
-    Channel::Plan(Plan {
-        zero,
-        tier: tier_of(one_day_ready, country, before_march_2026(integration_data), &today()),
-        vat_bps: vat_of(country, vat_registered(integration_data)),
-    })
+pub fn seller_channel(data: &serde_json::Value) -> Channel {
+    plan_for(data, None, &today())
 }
 
 fn ct_user_id(integration_data: &serde_json::Value) -> String {
@@ -602,34 +573,28 @@ fn ct_user_id(integration_data: &serde_json::Value) -> String {
     }
 }
 
-/// The channel of a connected seller: the stored flag, else the market book
-/// (redshakkio, CardTrader user 180405, is a Zero seller there; PeppeV,
-/// 595699, is not), else Zero.
-pub async fn resolve_seller_channel(db: &crate::db::DbPools, integration_data: &serde_json::Value) -> Channel {
+/// Resolve the tier for a pricing document loaded with read_pricing_doc.
+pub async fn resolve_seller_channel(db: &crate::db::DbPools, data: &serde_json::Value) -> Channel {
     match db.read("pokemon").await {
-        Ok(pool) => resolve_seller_channel_pool(&pool, integration_data).await,
-        Err(_) => plan_for(integration_data, channel_from(flag(integration_data.pointer("/metadata/user/can_sell_via_hub")), None) == Channel::Zero, None),
+        Ok(pool) => resolve_seller_channel_pool(&pool, data).await,
+        Err(_) => seller_channel(data),
     }
 }
 
-/// [`resolve_seller_channel`] on a pool of the shared database (the outbox,
-/// Scan Connect).
-pub async fn resolve_seller_channel_pool(pool: &sqlx::PgPool, integration_data: &serde_json::Value) -> Channel {
-    let stored = flag(integration_data.pointer("/metadata/user/can_sell_via_hub"));
-    let id = ct_user_id(integration_data);
-    let (book, country) = if id.is_empty() {
-        (None, None)
-    } else {
-        match sqlx::query_as::<_, (Option<bool>, i32, Option<String>)>(SELLER_HUB_SQL).bind(&id).fetch_one(pool).await {
-            Ok((hub, offers, country)) => ((offers > 0).then_some(hub == Some(true)), country),
-            Err(error) => {
-                tracing::warn!(%error, "seller channel: market book unavailable");
-                (None, None)
-            }
-        }
-    };
-    let zero = channel_from(stored, book) == Channel::Zero;
-    plan_for(integration_data, zero, country.as_deref())
+pub async fn resolve_seller_channel_pool(pool: &sqlx::PgPool, data: &serde_json::Value) -> Channel {
+    let id = ct_user_id(data);
+    if id.is_empty() {
+        return seller_channel(data);
+    }
+    let country = sqlx::query_scalar::<_, Option<String>>(SELLER_COUNTRY_SQL)
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "seller tier: market book unavailable");
+            None
+        });
+    plan_for(data, country.as_deref(), &today())
 }
 
 pub fn seller_ct_account_id(integration_data: &serde_json::Value) -> Option<String> {
@@ -666,7 +631,7 @@ pub async fn seller_ct_profile_cached(
             return profile;
         }
     }
-    let profile = match crate::cardtrader::integration::read_integration_doc(firestore, uid).await {
+    let profile = match crate::cardtrader::integration::read_pricing_doc(firestore, uid).await {
         Ok(doc)
             if crate::cardtrader::integration::safe_status_from_doc(&doc)["connected"] == true =>
         {
@@ -793,5 +758,64 @@ mod placeholder_tests {
                 cents * 2
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod profile_vat_tests {
+    use super::*;
+    use crate::cardtrader::integration;
+    use crate::firebase::MemoryFirestore;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn marowak_uses_profile_vat_on_zero_even_for_direct_registered_sellers() {
+        let fs = MemoryFirestore::new();
+        let data = json!({"metadata": {
+            "user": {"can_sell_via_hub": false},
+            "country": "IT", "feeEra": "before-2026-03", "vatRegistered": true
+        }});
+        fs.seed(
+            integration::COLLECTION,
+            &integration::integration_doc_id("seller"),
+            data.clone(),
+        )
+        .await;
+        for (profile, vat, cents) in [
+            (json!({}), 2700, 883),
+            (json!({"shipFromCountry": " dk "}), 2500, 882),
+            (json!({"ship_from_country": "IT"}), 2200, 880),
+            (json!({"shipFromCountry": "XX"}), 2700, 883),
+        ] {
+            fs.seed("users", "seller", profile).await;
+            let doc = integration::read_pricing_doc(&fs, "seller").await.unwrap();
+            let channel = plan_for(&doc.data, Some("IT"), "2026-12-19");
+            assert_eq!(channel.code(), format!("eu-pre2026-zero@{vat}"));
+            assert_eq!(FeeRule::DEFAULT.gross_cents(1609.0, channel), Some(cents));
+            assert_eq!(Channel::parse(&channel.code()), channel);
+        }
+        let stored = integration::read_integration_doc(&fs, "seller")
+            .await
+            .unwrap();
+        assert_eq!(stored.data, data);
+    }
+
+    #[test]
+    fn keeps_subscription_tiers_and_applies_maximum_when_missing() {
+        let data = json!({"metadata": {"feeEra": "current"}});
+        assert_eq!(
+            plan_for(&data, Some("DK"), "2027-01-01").code(),
+            "eu-zero@2700"
+        );
+        assert_eq!(
+            plan_for(&data, Some("US"), "2027-01-01").code(),
+            "extra-eu-zero@2700"
+        );
+        let unknown = plan_for(&data, None, "2027-01-01");
+        assert_eq!(FeeRule::DEFAULT.net_scaled_at(2000, unknown), 1746 * SCALE);
+        assert_eq!(
+            EU_VAT_BPS.iter().map(|(_, rate)| *rate).max(),
+            Some(MAX_EU_VAT_BPS)
+        );
     }
 }
