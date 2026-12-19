@@ -39,7 +39,6 @@ import {
   shouldFocusSearchOnSlash,
   tcgPopularChips,
   tcgSearchPlaceholder,
-  tcgSearchTip,
 } from '@market/tcg-search-enhance.js';
 import { clipSuggestCollector, isOversizedCard, printingIdentity, suggestCardName, suggestTranslatedLine } from '@market/identity.js';
 import { sellerHref } from '@market/listing-meta.js';
@@ -471,7 +470,6 @@ export default function SearchBox(props) {
     return readRecentSearches(activeGame().id);
   });
   const popularChips = createMemo(() => tcgPopularChips(activeGame().id));
-  const searchTip = createMemo(() => tcgSearchTip(activeGame().id));
   const placeholderText = createMemo(() => (
     props.placeholder
     || (props.extensionDesk ? 'Search cards' : tcgSearchPlaceholder(activeGame().id, activeGame().name))
@@ -1142,10 +1140,6 @@ export default function SearchBox(props) {
               </div>
             </div>
           </Show>
-          <p class="suggest-tip">
-            <span>{searchTip()}</span>
-            <Show when={!props.hero}><kbd class="suggest-tip-kbd" aria-hidden="true">/</kbd></Show>
-          </p>
         </div>
       </Show>
       <Show when={suggestVisible()}>

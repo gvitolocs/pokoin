@@ -1295,36 +1295,6 @@ html.is-card-dragging .zoom::backdrop { display: none; }
   color: #fff;
 }
 
-.suggest-tip {
-  margin: 0.1rem 0 0;
-  padding-top: 0.5rem;
-  border-top: 1px solid rgb(255 255 255 / 0.08);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.65rem;
-  font-size: 0.76rem;
-  line-height: 1.35;
-  color: var(--muted, #a7a3b4);
-}
-
-.suggest-tip-kbd {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 1.45rem;
-  height: 1.45rem;
-  padding: 0 0.35rem;
-  border-radius: 6px;
-  border: 1px solid rgb(255 211 61 / 0.35);
-  background: rgb(255 211 61 / 0.08);
-  color: var(--yellow, #ffd33d);
-  font-family: inherit;
-  font-size: 0.72rem;
-  font-weight: 700;
-}
-
 .suggest-alias-hint {
   color: #f3e4ad;
   background: rgb(255 211 61 / 0.08);
@@ -1362,10 +1332,6 @@ html.is-card-dragging .zoom::backdrop { display: none; }
 }
 
 @media (max-width: 720px) {
-  .suggest-tip-kbd {
-    display: none;
-  }
-
   .suggest-discover {
     padding: 0.6rem 0.7rem;
   }
