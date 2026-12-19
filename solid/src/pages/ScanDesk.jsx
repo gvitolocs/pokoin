@@ -2425,7 +2425,7 @@ function ScanDeskDesk(props) {
         redo();
         return;
       case 'submit':
-        if (!isClosed && counts().ready) setConfirmOpen(true);
+        if (!isClosed && counts().ready) submit(pendingTargets);
         return;
       default:
     }
@@ -3415,7 +3415,23 @@ function ScanDeskDesk(props) {
         </nav>
       </Show>
 
-      <Show when={ctPush()}>
+      <Show when={submitting()}>
+        <div class="scan-ct-progress" role="status" aria-live="polite">
+          <div class="scan-ct-progress-head">
+            <strong>
+              {pendingTargets?.cardtrader
+                ? `Listing ${counts().rows} ${counts().rows === 1 ? 'card' : 'cards'} on Pokoin & queueing CardTrader…`
+                : `Listing ${counts().rows} ${counts().rows === 1 ? 'card' : 'cards'}…`}
+            </strong>
+            <span class="scan-ct-progress-note">Saving your batch now</span>
+          </div>
+          <div class="scan-submit-progress-track">
+            <div class="scan-submit-progress-bar" />
+          </div>
+        </div>
+      </Show>
+
+      <Show when={!submitting() && ctPush()}>
         {(job) => {
           const pct = () => (job().total > 0 ? Math.min(100, Math.round((job().done / job().total) * 100)) : 0);
           return (
@@ -3743,7 +3759,7 @@ function ScanDeskDesk(props) {
                 type="button"
                 class="btn scan-submit"
                 disabled={!counts().ready || submitting()}
-                onClick={() => setConfirmOpen(true)}
+                onClick={() => submit(pendingTargets)}
                 title="⌘Enter"
               >
                 {submitting() ? 'Adding…' : submitLabel(counts(), { intent: submitIntent() })}
@@ -3759,7 +3775,7 @@ function ScanDeskDesk(props) {
               busyLabel="Adding…"
               onSubmit={(targets) => {
                 pendingTargets = targets;
-                setConfirmOpen(true);
+                submit(targets);
               }}
             />
           </Show>
@@ -4266,8 +4282,8 @@ function ScanDeskDesk(props) {
               <div class="scan-submit-progress" role="status" aria-live="polite">
                 <div class="scan-submit-progress-label">
                   {pendingTargets?.cardtrader
-                    ? `Creating ${counts().ready} Pokoin listings & queueing CardTrader…`
-                    : `Saving ${counts().ready} ${counts().ready === 1 ? 'listing' : 'listings'}…`}
+                    ? `Creating ${counts().rows} Pokoin listings & queueing CardTrader…`
+                    : `Saving ${counts().rows} ${counts().rows === 1 ? 'listing' : 'listings'}…`}
                 </div>
                 <div class="scan-submit-progress-track">
                   <div class="scan-submit-progress-bar" />

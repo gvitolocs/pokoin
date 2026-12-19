@@ -303,10 +303,7 @@ impl Value {
         if let Some(point) = object.get("geoPointValue").and_then(Json::as_object) {
             return Value::GeoPoint {
                 latitude: point.get("latitude").and_then(Json::as_f64).unwrap_or(0.0),
-                longitude: point
-                    .get("longitude")
-                    .and_then(Json::as_f64)
-                    .unwrap_or(0.0),
+                longitude: point.get("longitude").and_then(Json::as_f64).unwrap_or(0.0),
             };
         }
         if let Some(array) = object.get("arrayValue").and_then(Json::as_object) {
@@ -539,7 +536,10 @@ impl DocData {
         let mut data = DocData::new();
         if let Some(object) = value.as_object() {
             for (key, value) in object {
-                data = data.set(key.clone(), FieldValue::Value(Value::from_plain_json(value)));
+                data = data.set(
+                    key.clone(),
+                    FieldValue::Value(Value::from_plain_json(value)),
+                );
             }
         }
         data
@@ -710,12 +710,12 @@ impl Document {
     }
 
     pub fn get_timestamp_millis(&self, field: &str) -> Option<i64> {
-        self.get(field).and_then(|value| value.as_timestamp_millis())
+        self.get(field)
+            .and_then(|value| value.as_timestamp_millis())
     }
 
     pub fn get_map(&self, field: &str) -> Option<OrderedMap<Value>> {
-        self.get(field)
-            .and_then(|value| value.as_map().cloned())
+        self.get(field).and_then(|value| value.as_map().cloned())
     }
 
     /// Plain JSON view of every field (timestamps as ISO strings, integers as
@@ -1131,7 +1131,10 @@ impl Firestore {
     /// REST URL form, so the `https://host/v1/` prefix of the base is dropped.
     pub fn document_name(&self, path: &str) -> String {
         let base = self.inner.base.as_str();
-        let relative = base.find("/projects/").map(|at| &base[at + 1..]).unwrap_or(base);
+        let relative = base
+            .find("/projects/")
+            .map(|at| &base[at + 1..])
+            .unwrap_or(base);
         format!("{}/{}", relative, path.trim_matches('/'))
     }
 
@@ -1158,16 +1161,16 @@ impl Firestore {
         &self,
         request: HttpRequest,
     ) -> std::result::Result<HttpResponse, FirestoreError> {
-        let token =
-            self.inner
-                .auth
-                .access_token()
-                .await
-                .map_err(|error| FirestoreError {
-                    status: 500,
-                    code: Some("UNAUTHENTICATED".into()),
-                    message: error.to_string(),
-                })?;
+        let token = self
+            .inner
+            .auth
+            .access_token()
+            .await
+            .map_err(|error| FirestoreError {
+                status: 500,
+                code: Some("UNAUTHENTICATED".into()),
+                message: error.to_string(),
+            })?;
         let request = request.header("Authorization", format!("Bearer {token}"));
         let response = send_with_retry(&self.inner.transport, request, self.inner.retry)
             .await
@@ -1284,7 +1287,9 @@ impl Firestore {
     where
         F: for<'a> Fn(
             &'a mut Transaction,
-        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<T>> + Send + 'a>>,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<T>> + Send + 'a>,
+        >,
     {
         let mut attempt = 0u32;
         loop {
@@ -1471,7 +1476,8 @@ impl DocumentRef {
         Ok(writes)
     }
 
-    pub(crate) fn set_writes(&self, data: &DocData, merge: bool) -> Result<Vec<Json>> {
+    #[allow(clippy::result_large_err)]
+    pub fn set_writes(&self, data: &DocData, merge: bool) -> Result<Vec<Json>> {
         self.writes_for(data, merge, None)
     }
 

@@ -94,4 +94,68 @@ impl ScanOwnership for AccountsScanOwnership {
             Ok(json!({ "docId": doc_id, "quantity": quantity }))
         })
     }
+
+    fn upsert_batch<'a>(
+        &'a self,
+        items: Vec<ScanOwnershipArgs>,
+    ) -> Pin<Box<dyn Future<Output = ApiResult<usize>> + Send + 'a>> {
+        Box::pin(async move {
+            if items.is_empty() {
+                return Ok(0);
+            }
+            // Plan all doc refs first so we can check existence in 1 batched `get_all`
+            // and commit writes in 1-2 batched `commit_batch` calls instead of 2*N HTTP calls.
+            let mut planned_list = Vec::with_capacity(items.len());
+            let mut refs = Vec::with_capacity(items.len());
+            for item in &items {
+                let planned =
+                    scan_write_plan(item, false).map_err(|error| ownership_failed(*error))?;
+                refs.push(
+                    self.firestore
+                        .doc(format!("{COLLECTION}/{}", planned.doc_id)),
+                );
+                planned_list.push(planned);
+            }
+            let mut existing_flags = Vec::with_capacity(refs.len());
+            for chunk in refs.chunks(200) {
+                let docs = self
+                    .firestore
+                    .get_all(chunk)
+                    .await
+                    .map_err(ownership_failed)?;
+                existing_flags.extend(docs.into_iter().map(|d| d.is_some()));
+            }
+            let mut writes: Vec<Value> = Vec::with_capacity(items.len() * 2);
+            for ((item, planned), (reference, existing)) in items
+                .iter()
+                .zip(planned_list)
+                .zip(refs.into_iter().zip(existing_flags))
+            {
+                let payload = if existing {
+                    scan_write_plan(item, true).map_err(|error| ownership_failed(*error))?
+                } else {
+                    planned
+                };
+                let doc_writes = reference
+                    .set_writes(&payload.data, true)
+                    .map_err(ownership_failed)?;
+                writes.extend(doc_writes);
+                // Firestore commit limit is 500 writes; flush cleanly every <=400 writes.
+                if writes.len() >= 400 {
+                    let batch = std::mem::take(&mut writes);
+                    self.firestore
+                        .commit_batch(batch)
+                        .await
+                        .map_err(ownership_failed)?;
+                }
+            }
+            if !writes.is_empty() {
+                self.firestore
+                    .commit_batch(writes)
+                    .await
+                    .map_err(ownership_failed)?;
+            }
+            Ok(items.len())
+        })
+    }
 }
