@@ -80,7 +80,6 @@ import {
   listedDealConditions,
   listedDealLanguages,
   matchDeal,
-  shownDealCondition,
   moodCondition,
   pricedOffers,
   sortOffers,
@@ -99,7 +98,7 @@ import { cartItemFromOffer } from '@market/cart-rows.js';
 import { bundleReference, preloadDragImage, writeListingDrag } from '@market/chat-listing.js';
 import { dealBookRows } from '@market/deal-book.js';
 import { offerPriceLabel, selectionBid, sellIntoProblem, sellableBid } from '@market/buy-orders.js';
-import { resolveDealLanguage, writeDealLanguage } from '@market/deal-pref.js';
+import { writeDealLanguage } from '@market/deal-pref.js';
 import { game, gameHref, publicGamePath } from '@market/game.js';
 import { cardDocumentTitle, displayName, isSingleKind, printingIdentity } from '@market/identity.js';
 import { deskLanguageChips, deskLanguageChoice } from '@market/listing-languages.js';
@@ -596,9 +595,19 @@ function CardDesk(props) {
   // released chip, which `condAny`/`langAny` say: before the chip effect has run
   // nothing was released, and the desk's first selection is Near Mint English —
   // the window the arrow warmer left on this device.
+  const defaultTrendLang = () => {
+    const row = page()?.card || stubCard() || {};
+    return defaultTrendLanguage({
+      game: deskGame,
+      nationality: row.nationality || setNationality(),
+      setName: row.set || row.set_name || '',
+      releaseLanguages: row.releaseLanguages,
+      printLanguage: row.printLanguage || exclusivePrintLanguage(deskGame, row),
+    });
+  };
   const graphFacet = () => pkOfferFacet(
-    (condAny() || salesCondition()) ? salesCondition() : undefined,
-    (langAny() || salesLanguage()) ? salesLanguage() : undefined,
+    (condAny() || salesCondition()) ? salesCondition() : 'NM',
+    (langAny() || salesLanguage()) ? salesLanguage() : defaultTrendLang(),
   );
   const graphAskKey = (range, reverse, facet) => `${cardId}|${range}|${reverse ? 'r' : 'n'}|${facet.condition}.${facet.language}`;
   const graphHistoryKey = () => graphAskKey(graphRange(), salesReverse(), graphFacet());
@@ -957,32 +966,21 @@ function CardDesk(props) {
   const dealRows = createMemo(() => (dealReverse() ? nativeLive().filter((offer) => offer?.reverse) : nativeLive()));
   const shownLang = createMemo(() => {
     const row = card();
+    if (!langPinned() || !dealLang()) return defaultTrendLang();
     return deskLanguageChoice({
       game: deskGame,
       nationality: row.nationality,
       setName: identity().set || row.set,
       releaseLanguages: row.releaseLanguages,
       data: listedLangData(),
-      // The chip the visitor pressed, else the language the desk picked for
-      // them. Neither is a choice once the printing cannot exist in it.
-      chosen: (langPinned() && dealLang())
-        ? String(dealLang()).toUpperCase()
-        : resolveDealLanguage({
-          selected: dealLang() || 'EN',
-          listed: listedLangData(),
-          country: sellerSettings()?.shipFromCountry,
-        }),
+      chosen: String(dealLang()).toUpperCase(),
       printLanguage: row.printLanguage,
-      pinned: Boolean(langPinned() && dealLang()),
+      pinned: true,
     });
   });
-  // A pressed grade is kept as pressed. Before any press: the chosen grade when
-  // it is listed in the shown language, else the best one that is.
-  const shownCond = createMemo(() => {
-    const wanted = dealCond() || 'NM';
-    if (condPinned()) return wanted;
-    return offersReady() ? shownDealCondition(dealRows(), shownLang(), wanted, card()) : wanted;
-  });
+  // Price trend always opens on NM (EN for western, JP for Japanese, ZH/ZHT for Chinese)
+  // regardless of which condition/language happens to have a live listing.
+  const shownCond = createMemo(() => (condPinned() ? (dealCond() || 'NM') : 'NM'));
   // Pressing the ringed chip again lets go of it: no grade (or no language) is
   // picked, which reads as any. The Best Deal is then the cheapest listing of
   // any grade or language and the graph plots them all. The offer bar and the
