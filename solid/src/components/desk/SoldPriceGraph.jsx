@@ -477,7 +477,7 @@ export default function SoldPriceGraph(props) {
       picked: true,
       color: props.color || '',
       dashed: Boolean(props.dashed),
-      days: plotDays().map((row) => ({ day: String(row.day), value: Number(row.medianPkn) || 0 })),
+      days: days().map((row) => ({ day: String(row.day), value: Number(row.medianPkn) || 0 })),
     };
     const sources = underLines()
       .filter((row) => row.isSource)
@@ -499,6 +499,7 @@ export default function SoldPriceGraph(props) {
     const now = nowLine() && nowOn() && hoverDay() && String(hoverDay()) === String(tipEndDay())
       ? [{ ...POKOIN_SOURCE, kind: 'now', value: nowValue() }]
       : [];
+    const allOverlayDays = new Map(overlays().map((row) => [row.key, row.days]));
     const facets = underLines()
       .filter((row) => !row.isSource)
       .map((row) => ({
@@ -507,7 +508,8 @@ export default function SoldPriceGraph(props) {
         kind: 'sold',
         color: row.color,
         dashed: Boolean(row.dashed),
-        days: row.days.map((day) => ({ day: String(day.day), value: Number(day.medianPkn) || 0 })),
+        days: (allOverlayDays.get(row.key) || row.days)
+          .map((day) => ({ day: String(day.day), value: Number(day.medianPkn) || 0 })),
       }));
     return [sold, ...sources, ...now, ...facets];
   });
