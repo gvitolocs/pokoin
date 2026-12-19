@@ -1982,7 +1982,7 @@ mod scan_photo_comment_tests {
     }
 
     #[test]
-    fn parse_item_patch_stores_photo_urls_in_defaults_snapshot_patch() {
+    fn parse_item_patch_stores_photo_urls_in_photo_urls_column() {
         let patch = json!({
             "sellerComment": "Clean holo, tiny whitening on back",
             "photoUrls": [
@@ -1993,13 +1993,13 @@ mod scan_photo_comment_tests {
         assert!(changes
             .iter()
             .any(|(k, v)| k == "seller_comment" && v == "Clean holo, tiny whitening on back"));
-        let snap = changes
+        let urls = changes
             .iter()
-            .find(|(k, _)| k == "defaults_snapshot_patch")
+            .find(|(k, _)| k == "photo_urls")
             .map(|(_, v)| v.clone())
-            .expect("defaults_snapshot_patch present");
+            .expect("photo_urls column present");
         assert_eq!(
-            snap["photoUrls"],
+            urls,
             json!(["https://api.pokoin.com/api/user-photos/listing/uid123/front.jpg"])
         );
     }
