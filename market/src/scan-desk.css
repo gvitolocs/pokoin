@@ -1724,10 +1724,10 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 
 /* Per-row pricing: checkbox in the # cell, chip under the price, selection bar. */
 .scan-row {
-  grid-template-columns: 3.6rem minmax(11.5rem, 1fr) 2.8rem 3.2rem 7.4rem 6rem 8.2rem 2.6rem 7.6rem 7rem 2.2rem;
+  grid-template-columns: 3.6rem minmax(11.5rem, 1fr) 2.8rem 3.2rem 7.4rem 6rem 8.2rem 2.6rem 7.6rem 6rem 6rem;
 }
 .scan-queue.intent-collection .scan-row {
-  grid-template-columns: 3.6rem minmax(11.5rem, 1fr) 2.8rem 3.2rem 7.4rem 6rem 8.2rem 2.6rem 7rem 2.2rem;
+  grid-template-columns: 3.6rem minmax(11.5rem, 1fr) 2.8rem 3.2rem 7.4rem 6rem 8.2rem 2.6rem 6rem 6rem;
 }
 .c-pick {
   display: inline-flex;
@@ -4050,6 +4050,7 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 }
 .scan-row-action {
   position: relative;
+  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -4237,4 +4238,14 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   margin: 0.45rem 0 0;
   font-size: 0.8rem;
   color: #f87171;
+}
+
+.scan-row .c-remove .scan-remove,
+.scan-tile-head .c-remove .scan-remove {
+  flex: none;
+  width: 1.55rem;
+  height: 1.65rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
