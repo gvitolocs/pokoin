@@ -1476,6 +1476,7 @@ impl DocumentRef {
         Ok(writes)
     }
 
+    #[allow(clippy::result_large_err)]
     pub fn set_writes(&self, data: &DocData, merge: bool) -> Result<Vec<Json>> {
         self.writes_for(data, merge, None)
     }
