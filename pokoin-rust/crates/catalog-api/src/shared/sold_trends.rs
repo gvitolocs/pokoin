@@ -293,6 +293,54 @@ pub fn sold_trend_map(
     near_mint
 }
 
+/// Indexed SQL for trailing `TREND_LOOKBACK_DAYS` daily medians over
+/// `public.cardtrader_sold_daily` (`cardtrader_sold_daily_blueprint_day_idx`).
+/// Uses `current_date - TREND_LOOKBACK_DAYS` rather than a full-table
+/// `max(observed_day)` scan so multi-million-row games (Magic: 1.7M rows) stay
+/// on a <5 ms index scan.
+pub fn sold_trends_sql() -> String {
+    format!(
+        "
+      with raw as (
+        select
+          d.blueprint_id,
+          upper(btrim(d.condition)) as cond,
+          upper(btrim(d.language)) as lang,
+          coalesce(d.reverse, false) as is_reverse,
+          coalesce(d.first_edition, false) as is_first_edition,
+          d.observed_day,
+          d.median_pkn
+        from public.cardtrader_sold_daily d
+        where d.blueprint_id = any($1::bigint[])
+          and d.observed_day >= current_date - {TREND_LOOKBACK_DAYS}
+          and coalesce(d.graded, false) = false
+          and d.median_pkn > 0
+      )
+      select
+        r.blueprint_id,
+        'NM'::text as scope,
+        r.lang as language,
+        r.observed_day::text as day,
+        percentile_cont(0.5) within group (order by r.median_pkn)::double precision as median_pkn
+      from raw r
+      where r.cond = 'NM'
+        and r.lang in ('EN', 'JP', 'ZH')
+        and not r.is_reverse
+        and not r.is_first_edition
+      group by r.blueprint_id, r.lang, r.observed_day
+      union all
+      select
+        r.blueprint_id,
+        'ALL'::text as scope,
+        'ALL'::text as language,
+        r.observed_day::text as day,
+        percentile_cont(0.5) within group (order by r.median_pkn)::double precision as median_pkn
+      from raw r
+      group by r.blueprint_id, r.observed_day
+    "
+    )
+}
+
 /// Fast indexed read of trailing `TREND_LOOKBACK_DAYS` daily medians for a
 /// batch of blueprint IDs (`cardtrader_sold_daily_blueprint_day_idx`).
 pub async fn read_sold_trends(
@@ -311,52 +359,7 @@ pub async fn read_sold_trends(
         return Ok(HashMap::new());
     }
 
-    let lookback_span = TREND_LOOKBACK_DAYS - 1;
-    let sql = format!(
-        "
-      with latest as (
-        select max(observed_day) as day
-        from public.cardtrader_sold_daily
-      ),
-      raw as (
-        select
-          d.blueprint_id,
-          upper(btrim(d.condition)) as cond,
-          upper(btrim(d.language)) as lang,
-          coalesce(d.reverse, false) as is_reverse,
-          coalesce(d.first_edition, false) as is_first_edition,
-          d.observed_day,
-          d.median_pkn
-        from public.cardtrader_sold_daily d
-        join latest l on d.observed_day >= l.day - {lookback_span}
-        where d.blueprint_id = any($1::bigint[])
-          and coalesce(d.graded, false) = false
-          and d.median_pkn > 0
-      )
-      select
-        r.blueprint_id,
-        NM::text as scope,
-        r.lang as language,
-        r.observed_day::text as day,
-        percentile_cont(0.5) within group (order by r.median_pkn)::double precision as median_pkn
-      from raw r
-      where r.cond = NM
-        and r.lang in (EN, JP, ZH)
-        and not r.is_reverse
-        and not r.is_first_edition
-      group by r.blueprint_id, r.lang, r.observed_day
-      union all
-      select
-        r.blueprint_id,
-        ALL::text as scope,
-        ALL::text as language,
-        r.observed_day::text as day,
-        percentile_cont(0.5) within group (order by r.median_pkn)::double precision as median_pkn
-      from raw r
-      group by r.blueprint_id, r.observed_day
-    "
-    );
-
+    let sql = sold_trends_sql();
     let raw_rows = sql_json::rows_json(pool, &sql, &[sql_json::SqlBind::BigIntArray(ids)]).await?;
     let mut observations = Vec::with_capacity(raw_rows.len());
     for row in &raw_rows {
@@ -604,5 +607,15 @@ mod tests {
         apply_sold_trends_to_pokemon_public_cards(&mut pub_cards, &trends);
         assert_eq!(pub_cards[0]["trendFacet"], "7d:NM:EN");
         assert!(pub_cards[1].get("trendFacet").is_none());
+    }
+
+    #[test]
+    fn sold_trends_sql_quotes_literals_and_avoids_full_table_scan() {
+        let sql = sold_trends_sql();
+        assert!(sql.contains("'NM'::text as scope"));
+        assert!(sql.contains("'ALL'::text as scope"));
+        assert!(sql.contains("('EN', 'JP', 'ZH')"));
+        assert!(sql.contains("current_date - 90"));
+        assert!(!sql.contains("max(observed_day)"));
     }
 }
