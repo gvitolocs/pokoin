@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
+  applyBulkEditedRows,
   applyEditedRow,
+  buildBulkEditPatch,
+  bulkEditSummaryLine,
   cardFromInventoryRow,
   cardtraderLinked,
   cardtraderWarning,
@@ -671,4 +674,58 @@ test('desk sell-form gives location/comment/acquiredAt/collectionOnly a full wra
   assert.match(css, /"price options"\s+"place place"\s+"targets targets"/);
   assert.match(css, /\.sell-field\.collection-only-toggle\s*\{[^}]*display:\s*inline-flex/);
   assert.match(css, /\.sell-field\.collection-only-toggle input\[type='checkbox'\]\s*\{[^}]*width:\s*1rem/);
+});
+
+test('buildBulkEditPatch only includes explicitly changed fields and clears location/comment when requested', () => {
+  assert.deepEqual(buildBulkEditPatch({
+    status: 'keep',
+    condition: 'keep',
+    language: 'keep',
+    foilState: 'keep',
+    locationMode: 'keep',
+    quantity: '',
+    firstEdition: 'keep',
+    signed: 'keep',
+    altered: 'keep',
+    sealed: 'keep',
+    commentMode: 'keep',
+  }), {});
+
+  assert.deepEqual(buildBulkEditPatch({
+    status: 'paused',
+    condition: 'SP',
+    language: 'IT',
+    foilState: 'reverse',
+    locationMode: 'set',
+    location: 'BOX-1',
+    quantity: '4',
+    firstEdition: 'on',
+    signed: 'off',
+    altered: 'keep',
+    sealed: 'keep',
+    commentMode: 'clear',
+  }), {
+    status: 'paused',
+    condition: 'SP',
+    language: 'IT',
+    foilState: 'reverse',
+    reverse: true,
+    location: 'BOX-1',
+    quantityAvailable: 4,
+    firstEdition: true,
+    signed: false,
+    sellerComment: '',
+  });
+});
+
+test('applyBulkEditedRows updates patched listings, drops removed ids, and preserves untouched row identity', () => {
+  const r1 = { id: 'a', condition: 'NM', status: 'active' };
+  const r2 = { id: 'b', condition: 'NM', status: 'active' };
+  const r3 = { id: 'c', condition: 'PL', status: 'active' };
+  const next = applyBulkEditedRows([r1, r2, r3], [{ id: 'a', condition: 'SP' }], ['b']);
+  assert.equal(next.length, 2);
+  assert.equal(next[0].condition, 'SP');
+  assert.equal(next[1], r3);
+  assert.equal(bulkEditSummaryLine({ updated: 3, failed: 1 }), '3 listings updated. 1 could not be changed.');
+  assert.equal(bulkEditSummaryLine({ removed: 78 }), '78 listings removed.');
 });
