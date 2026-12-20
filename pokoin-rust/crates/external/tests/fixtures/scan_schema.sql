@@ -1,5 +1,6 @@
 -- Live shape of the Scan Connect tables (pg_dump --schema-only, 2026-10-12),
--- without the guard trigger. Used by tests/scan_rows_flow.rs.
+-- without the guard trigger. Used by the scan_*_flow.rs tests and by the
+-- scan_store.rs unit tests, which hold its SQL to the columns below.
 CREATE TABLE public.scan_batches (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     seller_uid text NOT NULL,
