@@ -309,6 +309,12 @@ pub fn pkn_from_cents(cents: u32) -> f64 {
     f64::from(cents) * 2.0
 }
 
+/// Buyer-facing CardTrader marketplace EUR cents (from PKP3) → seller ask in
+/// PKN after stripping CardTrader's Safeguard buyer fee (`ct_fees::strip_safeguard_cents`).
+pub fn seller_ask_pkn_from_cents(cents: u32) -> f64 {
+    (crate::ct_fees::strip_safeguard_cents(i128::from(cents)) * crate::ct_fees::PKN_PER_CENT) as f64
+}
+
 fn origin() -> String {
     std::env::var("POKOIN_PRICE_FILE_ORIGIN")
         .ok()

@@ -353,6 +353,54 @@ pub fn safeguard_cents(ask_cents: i128) -> i128 {
     }
 }
 
+/// Strip CardTrader's buyer-facing Safeguard fee from a `/marketplace/products`
+/// buyer total in euro cents to recover the seller's underlying ask in cents.
+///
+/// CardTrader's public `/api/v2/marketplace/products` API (which feeds
+/// `cardtrader_market_listing_snapshots`, PKP3 price files, and
+/// `cardtrader_facet_prices`) returns `ask + safeguard_cents(ask)` for every
+/// offer, whereas `POST/PUT /products` and `/products/export` take the seller
+/// ask without Safeguard. For every `ask >= 1`,
+/// `strip_safeguard_cents(ask + safeguard_cents(ask)) == ask`. For rare
+/// FX-rounded totals in a tier-boundary gap (e.g. 2028..=2040), returns the
+/// largest seller ask whose buyer-facing total does not exceed `buyer_cents`.
+pub fn strip_safeguard_cents(buyer_cents: i128) -> i128 {
+    if buyer_cents <= 10 {
+        return 1;
+    }
+    match buyer_cents {
+        ..=34 => buyer_cents - 9,
+        35 => 25,
+        36..=310 => buyer_cents - 10,
+        311 => 300,
+        312..=511 => buyer_cents - 11,
+        512..=514 => 500,
+        515..=714 => buyer_cents - 14,
+        715 => 700,
+        716..=1015 => buyer_cents - 15,
+        1016..=1021 => 1000,
+        1022..=1521 => buyer_cents - 21,
+        1522..=1527 => 1500,
+        1528..=2027 => buyer_cents - 27,
+        2028..=2040 => 2000,
+        2041..=3040 => buyer_cents - 40,
+        3041..=3052 => 3000,
+        3053..=4052 => buyer_cents - 52,
+        4053..=4064 => 4000,
+        _ => buyer_cents - 64,
+    }
+}
+
+/// Strip CardTrader's buyer-facing Safeguard fee from a marketplace price in
+/// PKN (2 PKN = 1 euro cent), returning the seller's underlying ask in PKN.
+pub fn strip_safeguard_pkn(buyer_pkn: f64) -> f64 {
+    if !(buyer_pkn.is_finite() && buyer_pkn > 0.0) {
+        return buyer_pkn;
+    }
+    let buyer_cents = (buyer_pkn / PKN_PER_CENT as f64).round() as i128;
+    (strip_safeguard_cents(buyer_cents) * PKN_PER_CENT) as f64
+}
+
 impl FeeRule {
     /// EU seller, subscription before March 2026, Italian VAT.
     pub const DEFAULT: FeeRule = FeeRule { direct_bps: 500, zero_bps: 700, vat_bps: 2_200, min_fee_pkn: 2 };
@@ -817,5 +865,35 @@ mod profile_vat_tests {
             EU_VAT_BPS.iter().map(|(_, rate)| *rate).max(),
             Some(MAX_EU_VAT_BPS)
         );
+    }
+
+    #[test]
+    fn strip_safeguard_inverts_every_ask_and_handles_boundary_gaps() {
+        for ask in 1..=50_000i128 {
+            let buyer = ask + safeguard_cents(ask);
+            assert_eq!(
+                strip_safeguard_cents(buyer),
+                ask,
+                "exact inverse for ask={ask}c buyer={buyer}c"
+            );
+        }
+        for buyer in 10..=5_000i128 {
+            let ask = strip_safeguard_cents(buyer);
+            assert!(ask >= 1);
+            assert!(
+                ask + safeguard_cents(ask) <= buyer,
+                "buyer={buyer} ask={ask}"
+            );
+            assert!(
+                (ask + 1) + safeguard_cents(ask + 1) > buyer,
+                "buyer={buyer} ask={ask} must be maximal"
+            );
+        }
+        // Live CardTrader example: PimpiTCG €22.40 buyer-facing -> €22.00 seller ask.
+        assert_eq!(strip_safeguard_cents(2240), 2200);
+        assert_eq!(strip_safeguard_pkn(4480.0), 4400.0);
+        // Under €0.10 clamps safely to 1 cent (2 PKN), never 0 or negative.
+        assert_eq!(strip_safeguard_cents(9), 1);
+        assert_eq!(strip_safeguard_pkn(18.0), 2.0);
     }
 }
