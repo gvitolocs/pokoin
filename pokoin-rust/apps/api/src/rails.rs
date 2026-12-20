@@ -138,6 +138,13 @@ async fn read_rail(pool: &PgPool, spec: &RailSpec) -> Result<Option<Value>, sqlx
         section_ids.push(json!(cid));
         cards.push(card);
     }
+    let bps = pokoin_catalog_api::shared::sold_trends::pokemon_public_blueprint_ids(&cards);
+    if let Ok(trends) = pokoin_catalog_api::shared::sold_trends::read_sold_trends(pool, &bps).await
+    {
+        pokoin_catalog_api::shared::sold_trends::apply_sold_trends_to_pokemon_public_cards(
+            &mut cards, &trends,
+        );
+    }
     let meta = if meta_json.0.is_object() {
         meta_json.0
     } else {

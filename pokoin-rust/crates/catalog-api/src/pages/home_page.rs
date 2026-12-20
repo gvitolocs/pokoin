@@ -402,7 +402,6 @@ async fn load_by_ids(
 ) -> Result<Vec<Value>, sqlx::Error> {
     let numeric: Vec<i64> = ids.iter().filter_map(|id| id.parse().ok()).collect();
     let rows = react_sql::read_candidates_by_card_ids(pool, is_pokemon, &numeric).await?;
-    let paths = react_sql::read_canonical_paths(pool, &numeric).await?;
     let blueprint_ids: Vec<i64> = rows
         .iter()
         .filter_map(|row| {
@@ -410,10 +409,15 @@ async fn load_by_ids(
             (js::is_safe_integer(n) && n > 0.0).then_some(n as i64)
         })
         .collect();
-    let cheapest = react_sql::read_cheapest_map(pool, is_pokemon, &numeric, &blueprint_ids).await;
-    Ok(react_card::to_react_cards(
-        &react_sql::apply_canonical_and_cheapest(&rows, &paths, &cheapest),
-    ))
+    let (paths, cheapest, trends) = tokio::join!(
+        react_sql::read_canonical_paths(pool, &numeric),
+        react_sql::read_cheapest_map(pool, is_pokemon, &numeric, &blueprint_ids),
+        sold_trends::read_sold_trends(pool, &blueprint_ids),
+    );
+    let paths = paths?;
+    let enriched = react_sql::apply_canonical_and_cheapest(&rows, &paths, &cheapest);
+    let trended = sold_trends::apply_sold_trends(&enriched, &trends.unwrap_or_default());
+    Ok(react_card::to_react_cards(&trended))
 }
 
 /// Route handler (GET; OPTIONS is answered by the preflight route).

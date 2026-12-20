@@ -310,9 +310,12 @@ def has_tile_price(card: dict) -> bool:
     return amount > 0
 
 
-TREND_WINDOW_DAYS = 1
-# Trailing calendar days searched for a card's latest two distinct positive sale days.
-TREND_LOOKBACK_DAYS = 30
+TREND_DAILY_WINDOW_DAYS = 1
+TREND_WEEKLY_WINDOW_DAYS = 7
+TREND_MONTHLY_WINDOW_DAYS = 30
+TREND_WINDOW_DAYS = TREND_DAILY_WINDOW_DAYS
+# Trailing calendar days searched for daily / weekly / monthly price comparisons.
+TREND_LOOKBACK_DAYS = 90
 # Daily price diff compares the latest positive sale day against the immediately
 # preceding positive sale day (1 day vs 1 day). TREND_MIN_DAYS is the ONE definition —
 # the tile re-checks the counts and `1d:` facet it ships with, so a payload stamped by
@@ -451,43 +454,94 @@ def sold_trend_map(rows, *, today=None):
             continue
         key = (cid, scope, language)
         buckets.setdefault(key, {})[day] = value
+    def _non_zero(result):
+        if result is None:
+            return None
+        pct = result.get("pct")
+        return result if (pct is not None and pct != 0.0) else None
+
+    def _in_range(ordered_days, start_day, end_day):
+        return [val for day, val in ordered_days if start_day <= day <= end_day]
+
+    def _evaluate_horizon(ordered_days):
+        if len(ordered_days) < 2:
+            return None
+        latest_day, latest_val = ordered_days[0]
+        prev_day, prev_val = ordered_days[1]
+        gap_days = (latest_day - prev_day).days
+        # 1. Daily (1d)
+        if latest_day >= anchor - timedelta(days=2) and gap_days <= 2:
+            hit = _non_zero(sold_trend([latest_val], [prev_val]))
+            if hit is not None:
+                return TREND_DAILY_WINDOW_DAYS, hit
+        # 2. Weekly (7d)
+        w_cur = _in_range(ordered_days, anchor - timedelta(days=6), anchor)
+        w_prev = _in_range(ordered_days, anchor - timedelta(days=13), anchor - timedelta(days=7))
+        hit = _non_zero(sold_trend(w_cur, w_prev))
+        if hit is not None:
+            return TREND_WEEKLY_WINDOW_DAYS, hit
+        if latest_day >= anchor - timedelta(days=13) and gap_days <= 10:
+            hit = _non_zero(sold_trend([latest_val], [prev_val]))
+            if hit is not None:
+                return TREND_WEEKLY_WINDOW_DAYS, hit
+        # 3. Monthly (30d)
+        m_cur = _in_range(ordered_days, anchor - timedelta(days=29), anchor)
+        m_prev = _in_range(ordered_days, anchor - timedelta(days=59), anchor - timedelta(days=30))
+        hit = _non_zero(sold_trend(m_cur, m_prev))
+        if hit is not None:
+            return TREND_MONTHLY_WINDOW_DAYS, hit
+        m_prev_wide = _in_range(
+            ordered_days,
+            anchor - timedelta(days=TREND_LOOKBACK_DAYS - 1),
+            anchor - timedelta(days=30),
+        )
+        hit = _non_zero(sold_trend(m_cur, m_prev_wide))
+        if hit is not None:
+            return TREND_MONTHLY_WINDOW_DAYS, hit
+        hit = _non_zero(sold_trend([latest_val], [prev_val]))
+        if hit is not None:
+            return TREND_MONTHLY_WINDOW_DAYS, hit
+        return None
+
     near_mint: dict[str, dict[str, tuple]] = {}
     fallback: dict[str, dict] = {}
     for (cid, scope, language), day_map in buckets.items():
         if len(day_map) < 2:
             continue
         ordered_days = sorted(day_map.items(), key=lambda pair: pair[0], reverse=True)
-        latest_day, latest_val = ordered_days[0]
-        _prev_day, prev_val = ordered_days[1]
-        trend = sold_trend([latest_val], [prev_val])
-        if trend is None:
+        latest_day = ordered_days[0][0]
+        evaluated = _evaluate_horizon(ordered_days)
+        if evaluated is None:
             continue
+        window_days, trend = evaluated
         if scope == TREND_FALLBACK_FACET:
             fallback[cid] = {
                 **trend,
                 "language": None,
-                "facet": f"{TREND_WINDOW_DAYS}d:{TREND_FALLBACK_FACET}",
+                "facet": f"{window_days}d:{TREND_FALLBACK_FACET}",
             }
             continue
         near_mint.setdefault(cid, {})[language] = (
+            -window_days,
             latest_day,
             len(day_map),
             {
                 **trend,
                 "language": language,
-                "facet": f"{TREND_WINDOW_DAYS}d:{TREND_CONDITION}:{language}",
+                "facet": f"{window_days}d:{TREND_CONDITION}:{language}",
             },
         )
     out: dict[str, dict] = {}
     for cid, measured in near_mint.items():
-        # Freshest latest sale day wins, then most distinct sale days in the lookback
-        # window, then TREND_LANGUAGES order so the chip stays deterministic.
-        _day, _count, best = max(
+        # Freshest horizon (1d > 7d > 30d), then freshest latest sale day,
+        # then most distinct sale days, then TREND_LANGUAGES order.
+        _neg_win, _day, _count, best = max(
             measured.values(),
             key=lambda item: (
                 item[0],
                 item[1],
-                -TREND_LANGUAGES.index(item[2]["language"]),
+                item[2],
+                -TREND_LANGUAGES.index(item[3]["language"]),
             ),
         )
         out[cid] = best
@@ -555,8 +609,6 @@ FROM (
     AND c.product_type = 'card'
     AND d.median_pkn > 0
     AND NOT coalesce(d.graded, false)
-    AND NOT coalesce(d.reverse, false)
-    AND NOT coalesce(d.first_edition, false)
     AND {anchor}
   GROUP BY c.card_id, d.observed_day
 ) t;

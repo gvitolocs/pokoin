@@ -86,14 +86,30 @@ pub async fn cards(pool: &PgPool, ids: &[i64], game: &str) -> Result<Vec<Value>,
         .filter_map(|r| positive_id(&text(r, &["ct_id"])))
         .collect::<Vec<_>>();
     let public_ids = ids.iter().map(i64::to_string).collect::<Vec<_>>();
-    let prices = if game == "pokemon" {
-        let (prices,shades,themes,scans,quotes)=tokio::join!(
-   cache_prices(pool,&ct_ids,&public_ids),
-   optional_rows(pool,"marketplace_leftover_art_shades","select to_jsonb(s) from public.marketplace_leftover_art_shades s where ct_id=any($1::bigint[])",&ct_ids),
-   optional_rows(pool,"marketplace_leftover_visual_themes","select to_jsonb(t) from public.marketplace_leftover_visual_themes t where ct_id=any($1::bigint[])",&ct_ids),
-   optional_rows(pool,"marketplace_leftover_lang_scans",LANG_SCANS_SQL,&ct_ids),
-   tile_quote(pool,&public_ids)
-  );
+    let (prices, trends) = if game == "pokemon" {
+        let (prices, shades, themes, scans, quotes, trends) = tokio::join!(
+            cache_prices(pool, &ct_ids, &public_ids),
+            optional_rows(
+                pool,
+                "marketplace_leftover_art_shades",
+                "select to_jsonb(s) from public.marketplace_leftover_art_shades s where ct_id=any($1::bigint[])",
+                &ct_ids,
+            ),
+            optional_rows(
+                pool,
+                "marketplace_leftover_visual_themes",
+                "select to_jsonb(t) from public.marketplace_leftover_visual_themes t where ct_id=any($1::bigint[])",
+                &ct_ids,
+            ),
+            optional_rows(
+                pool,
+                "marketplace_leftover_lang_scans",
+                LANG_SCANS_SQL,
+                &ct_ids,
+            ),
+            tile_quote(pool, &public_ids),
+            pokoin_catalog_api::shared::sold_trends::read_sold_trends(pool, &ct_ids),
+        );
         let shades: HashMap<_, _> = shades?
             .into_iter()
             .map(|r| (text(&r, &["ct_id"]), r))
@@ -126,10 +142,15 @@ pub async fn cards(pool: &PgPool, ids: &[i64], game: &str) -> Result<Vec<Value>,
                 row[TILE_QUOTE_READ] = json!(true);
             }
         }
-        prices?
+        (prices?, trends.unwrap_or_default())
     } else {
-        cache_prices(pool, &ct_ids, &public_ids).await?
+        let (prices, trends) = tokio::join!(
+            cache_prices(pool, &ct_ids, &public_ids),
+            pokoin_catalog_api::shared::sold_trends::read_sold_trends(pool, &ct_ids),
+        );
+        (prices?, trends.unwrap_or_default())
     };
+    pokoin_catalog_api::shared::sold_trends::apply_sold_trends_snake(&mut rows, &trends);
     apply_cache_prices(&mut rows, &prices);
     stamp_pokemon_japanese(pool, &mut rows, game).await;
     let mut by_id: HashMap<i64, Value> = rows
