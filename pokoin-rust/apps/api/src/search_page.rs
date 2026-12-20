@@ -570,45 +570,125 @@ pub(crate) async fn sql_search_page(wanted:pokoin_api_common::compact::Wanted,po
     } else {
         crate::game_search::query_tokens(&phrase)
     };
+    let idx_tokens = if pokemon {
+        Vec::new()
+    } else {
+        crate::game_search::index_tokens(&phrase)
+    };
     let coverage = crate::game_search::Coverage::new(tokens.len(), 7);
- let sql=if pokemon {
- r#"select c.card_id from public.marketplace_search_candidates c
+    let ids = if pokemon {
+        let sql = r#"select c.card_id from public.marketplace_search_candidates c
  where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null
  and ($1='' or c.search_text ilike $2 or word_similarity($1,coalesce(c.set_name,''))>0.4 or word_similarity($1,coalesce(c.name,''))>0.4)
  and ($3='' or ($3='card' and c.product_type in ('card','jumbo')) or c.product_type=$3)
  and (not $4 or (c.item_kind='product' and coalesce(c.product_type,'')<>'jumbo'))
  order by case when lower(c.name)=$1 then 0 when lower(c.set_name)=$1 then 1 when lower(c.name) like $2 then 2 when lower(c.set_name) like $2 then 3 else 4 end,
- c.search_weight desc,c.card_id desc limit $5 offset $6"#.to_string()
- } else {
-        format!(
-            r#"select m.card_id from (
+ c.search_weight desc,c.card_id desc limit $5 offset $6"#;
+        match sqlx::query_scalar::<_, i64>(sql)
+            .bind(&phrase)
+            .bind(&like)
+            .bind(product_type)
+            .bind(product_only)
+            .bind(limit + 1)
+            .bind(offset)
+            .fetch_all(pool)
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => return crate::catalog_api::failure(&e),
+        }
+    } else if phrase.is_empty() {
+        let sql = r#"select c.card_id from public.marketplace_search_candidates c
+ where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null
+ and ($1='' or ($1='card' and c.product_type in ('card','jumbo')) or c.product_type=$1)
+ and (not $2 or (c.item_kind='product' and coalesce(c.product_type,'')<>'jumbo'))
+ and ($1<>'' or $2 or (c.item_kind='single' and c.product_type in ('card','jumbo')))
+ order by case when not $2 and $1<>'sealed' and c.item_kind='single' then 0 else 1 end,
+ c.search_weight desc,c.imported_at desc nulls last,c.card_id desc limit $3 offset $4"#;
+        match sqlx::query_scalar::<_, i64>(sql)
+            .bind(product_type)
+            .bind(product_only)
+            .bind(limit + 1)
+            .bind(offset)
+            .fetch_all(pool)
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => return crate::catalog_api::failure(&e),
+        }
+    } else {
+        let ranking = coverage.ranking("$1");
+        let idx_first = 7 + tokens.len();
+        let mut fast_ids: Vec<i64> = Vec::new();
+        let mut ran_fast = false;
+        if let Some(fast_pred) =
+            crate::game_search::Coverage::fast_trgm_predicate(&phrase, "$2", idx_first, &idx_tokens)
+        {
+            ran_fast = true;
+            let fast_sql = format!(
+                r#"with matched as materialized (
+  select c.card_id,c.item_kind,c.product_type,c.search_weight,c.imported_at,
+   replace(lower(c.name),'-','') as nflat,replace(lower(coalesce(c.set_name,'')),'-','') as sflat,replace(lower(c.search_text),'-','') as tflat
+  from public.marketplace_search_candidates c
+  where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null
+  and ({fast_pred})
+  and ($3='' or ($3='card' and c.product_type in ('card','jumbo')) or c.product_type=$3)
+  and (not $4 or (c.item_kind='product' and coalesce(c.product_type,'')<>'jumbo')))
+  select m.card_id from matched m
+  order by {ranking},
+  case when not $4 and $3<>'sealed' and m.item_kind='single' then 0 else 1 end,m.search_weight desc,m.imported_at desc nulls last,m.card_id desc limit $5 offset $6"#
+            );
+            let mut statement = sqlx::query_scalar::<_, i64>(&fast_sql)
+                .bind(&phrase)
+                .bind(&like)
+                .bind(product_type)
+                .bind(product_only)
+                .bind(limit + 1)
+                .bind(offset);
+            for token in &tokens {
+                statement = statement.bind(format!("%{token}%"));
+            }
+            if crate::game_search::has_trigram_token(&idx_tokens) {
+                for token in &idx_tokens {
+                    statement = statement.bind(format!("%{token}%"));
+                }
+            }
+            fast_ids = match statement.fetch_all(pool).await {
+                Ok(r) => r,
+                Err(e) => return crate::catalog_api::failure(&e),
+            };
+        }
+        if !fast_ids.is_empty() || (ran_fast && offset > 0) {
+            fast_ids
+        } else {
+            let sql = format!(
+                r#"select m.card_id from (
   select c.card_id,c.item_kind,c.product_type,c.search_weight,c.imported_at,
    replace(lower(c.name),'-','') as nflat,replace(lower(coalesce(c.set_name,'')),'-','') as sflat,replace(lower(c.search_text),'-','') as tflat
   from public.marketplace_search_candidates c
   where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null) m
-  where ($1='' or {predicate})
+  where ({predicate})
   and ($3='' or ($3='card' and m.product_type in ('card','jumbo')) or m.product_type=$3)
   and (not $4 or (m.item_kind='product' and coalesce(m.product_type,'')<>'jumbo'))
-  and ($1<>'' or $3<>'' or $4 or (m.item_kind='single' and m.product_type in ('card','jumbo')))
   order by {ranking},
   case when not $4 and $3<>'sealed' and m.item_kind='single' then 0 else 1 end,m.search_weight desc,m.imported_at desc nulls last,m.card_id desc limit $5 offset $6"#,
-            predicate = coverage.predicate("$1", "$2"),
-            ranking = coverage.ranking("$1")
-        )
- };
-    let mut statement = sqlx::query_scalar::<_, i64>(&sql)
-        .bind(&phrase)
-        .bind(like)
-        .bind(product_type)
-        .bind(product_only)
-        .bind(limit + 1)
-        .bind(offset);
-    for token in &tokens {
-        statement = statement.bind(format!("%{token}%"))
-    }
-    let ids = match statement.fetch_all(pool).await {
-        Ok(r) => r,
-        Err(e) => return crate::catalog_api::failure(&e),
+                predicate = coverage.predicate("$1", "$2"),
+            );
+            let mut statement = sqlx::query_scalar::<_, i64>(&sql)
+                .bind(&phrase)
+                .bind(&like)
+                .bind(product_type)
+                .bind(product_only)
+                .bind(limit + 1)
+                .bind(offset);
+            for token in &tokens {
+                statement = statement.bind(format!("%{token}%"));
+            }
+            match statement.fetch_all(pool).await {
+                Ok(r) => r,
+                Err(e) => return crate::catalog_api::failure(&e),
+            }
+        }
     };
  let has_more=ids.len()>limit as usize;
  let mut raw=match crate::catalog_api::cards(pool,&ids[..ids.len().min(limit as usize)],game).await {Ok(r)=>r,Err(e)=>return crate::catalog_api::failure(&e)};

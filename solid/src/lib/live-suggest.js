@@ -3,26 +3,29 @@ import {
   fetchArtist,
   fetchExpansionCards,
   fetchNamePrintings,
-  fetchSuggest,
   imageSrc,
 } from '@market/api.js';
 import { compactQuery } from '@market/compact-query.js';
 import { game, knownGameId } from '@market/game.js';
 import { printingMatchesSearchTab } from '@market/search-kind.js';
 import { collectPrintingThumbUrls, preloadSuggestThumbs } from '@market/suggest-images.js';
+import { suggestLiveReady } from '@market/suggest-live.js';
 import { warmupSuggestRankWorkers } from '@market/suggest-rank-runtime.js';
-import { loadSuggestEngine } from '../components/SearchBox.jsx';
+import { createRepaintGate, SUGGEST_REPAINT_MS } from '@market/suggest-repaint.js';
+import { loadSuggestEngine, suggestPage } from '../components/SearchBox.jsx';
 import { printLang, searchLang } from '../stores/locale.js';
+import { filterSatelliteRows } from './live-suggest-filter.js';
 
 /**
- * Same typeahead engine as the header search bar, as a flat list of pickable
- * printings: the Solid port of the React useLiveSuggest hook (+ its
- * use-progressive-suggest.js pool). Keystrokes paint from the local ranker
- * (paintCatalogGroups); progressive Meili pages and catalog hydration only
- * feed the suggest-live cache and bump a tick so the list re-reads it. Every
- * query / language / print change aborts the in-flight requests (D00005W).
+ * Same typeahead engine as the header search bar (SearchBox.jsx), as a flat
+ * list of pickable printings: shares `suggestPage` (60s response memo),
+ * `recallChunkBudget` + `createRepaintGate`, `suggestLiveReady` threshold,
+ * 80 ms satellite debounce, and instant client-side refinement while typing so
+ * keystrokes never blank or queue up uncancelled fetches.
  * docs/TYPEAHEAD.md
  */
+
+const SATELLITE_DEBOUNCE_MS = 80;
 
 function suggestThumbSrc(card) {
   try {
@@ -48,36 +51,39 @@ function flattenPickable(groups, isLiveStub, gameId = 'pokemon') {
         expansion_nationality: printing.expansion_nationality || printing.expansionNationality || '',
         game: gameId,
       };
-      if (!/^\d+$/.test(card.id)) continue;
-      if (!card.image) {
-        try {
-          card.image = imageSrc({ id: card.id, name: card.name }, 'suggest', gameId);
-        } catch (_) {
-          /* leave empty */
-        }
-      }
-      rows.push(card);
+      if (!card.id) continue;
+      rows.push({
+        id: card.id,
+        name: card.name,
+        set: card.set,
+        number: card.number,
+        image: suggestThumbSrc(card),
+        symbolUrl: card.symbolUrl,
+        nationality: card.nationality,
+        expansion_nationality: card.expansion_nationality,
+        game: gameId,
+      });
     }
   }
   return rows;
 }
 
-/**
- * @param {() => string} query
- * @param {{ kind?: string, limit?: number, game?: string | (() => string) }} [opts]
- * @returns {() => Array} pickable printings
- */
+/** Reactive flat list of pickable printings for a reactive `query` accessor. */
 export function createLiveSuggest(query, { kind = 'singles', limit = 20, game: gameSource = null } = {}) {
   const [engine, setEngine] = createSignal(null);
   const [liveTick, setLiveTick] = createSignal(0);
   const [epoch, setEpoch] = createSignal(0);
   const [namesTick, setNamesTick] = createSignal(0);
-  const [satelliteGroups, setSatelliteGroups] = createSignal([]);
+  const [satelliteState, setSatelliteState] = createSignal({ game: '', query: '', rows: [] });
   const activeGame = () => {
     const raw = typeof gameSource === 'function' ? gameSource() : gameSource;
     return knownGameId(raw) || game().id;
   };
   const pokemon = () => activeGame() === 'pokemon';
+  const liveReady = (text) => {
+    const live = engine();
+    return live ? live.suggestLiveReady(text) : suggestLiveReady(text);
+  };
   let current = '';
 
   onSettled(() => {
@@ -92,8 +98,7 @@ export function createLiveSuggest(query, { kind = 'singles', limit = 20, game: g
   });
 
   const bump = () => {
-    const live = engine();
-    if (live && live.suggestLiveReady(String(current || '').trim())) setLiveTick((tick) => tick + 1);
+    if (liveReady(String(current || '').trim())) setLiveTick((tick) => tick + 1);
   };
 
   // Localized card names for the search language (`evoli` → Eevee), a lazy chunk.
@@ -104,7 +109,7 @@ export function createLiveSuggest(query, { kind = 'singles', limit = 20, game: g
     });
   });
 
-  // Progressive network pool: pages for the current generation feed the cache.
+  // Progressive network pool: exact same memoized paging & repaint gate as SearchBox.jsx.
   let pool = null;
   let clock = null;
   createEffect(
@@ -126,6 +131,10 @@ export function createLiveSuggest(query, { kind = 'singles', limit = 20, game: g
       }
       const controller = new AbortController();
       let stopped = false;
+      const repaint = createRepaintGate({
+        delay: SUGGEST_REPAINT_MS,
+        bump: () => setEpoch((value) => value + 1),
+      });
       (async () => {
         for (const lookup of live.catalogRecall(term, { lang })) {
           if (stopped || pool.generation !== generation) return;
@@ -133,11 +142,12 @@ export function createLiveSuggest(query, { kind = 'singles', limit = 20, game: g
           let chunks = 0;
           let fetched = 0;
           const compactLength = compactQuery(lookup).length;
+          const budget = live.recallChunkBudget(term, lookup);
           while (!stopped && pool.generation === generation) {
             const size = live.chunkSize(chunks);
             let page;
             try {
-              page = await fetchSuggest(lookup, {
+              page = await suggestPage(lookup, {
                 limit: size, offset, progressive: true, hydrate: true, signal: controller.signal, lang, printLang: print, game: 'pokemon',
               });
             } catch (_) {
@@ -146,41 +156,47 @@ export function createLiveSuggest(query, { kind = 'singles', limit = 20, game: g
             if (stopped || pool.generation !== generation) return;
             live.rememberSuggestGroups(page?.groups, { searchLang: lang });
             const incoming = (page?.groups || []).reduce((sum, group) => sum + (group.printings || []).length, 0);
+            repaint.page();
             fetched += incoming;
             chunks += 1;
             offset = Number.isFinite(Number(page?.nextOffset)) ? Number(page.nextOffset) : offset + incoming;
-            setEpoch((value) => value + 1);
             const exhaustive = page?.exhaustive === true || incoming < size;
             if (exhaustive || incoming === 0) break;
-            if (fetched >= live.SAFETY_BUDGET || chunks >= live.MAX_CHUNKS) break;
+            if (fetched >= budget.rows || chunks >= budget.chunks) break;
             // One letter prefetches a page. A real name keeps paging its printings.
             if (compactLength <= 2) break;
           }
         }
-      })();
+      })().finally(() => {
+        if (!stopped && pool.generation === generation) repaint.flush();
+      });
       return () => {
         stopped = true;
         controller.abort();
+        repaint.dispose();
       };
     },
   );
 
   // Catalog hydration (name / artist / set printings the resolver points at),
-  // and the satellite-game Meili suggest (no local catalog).
+  // and the satellite-game suggest path (memoized + 80 ms debounce, matching SearchBox.jsx).
   createEffect(
     () => [engine(), String(query() || '').trim(), searchLang(), printLang(), activeGame()],
     ([live, term, lang, _print, targetGame]) => {
       current = term;
       if (targetGame === 'pokemon') {
-        if (!live || !term) return undefined;
-        if (!live.suggestLiveReady(term)) return undefined;
+        if (!live || !term || !liveReady(term)) return undefined;
+        const controller = new AbortController();
         const resolved = live.resolveSuggestQuery(term);
         const targets = [];
         const prefixName = live.earlySetPrefixName(term, { lang });
         if (prefixName) targets.push({ key: `prefix-name:${lang}:${prefixName}`, kind: 'name', name: prefixName });
         if (resolved?.best) {
           for (const entity of resolved.best.entities.artist) {
-            if (entity.slug) targets.push({ key: `artist:${entity.slug}`, kind: 'artist', slug: entity.slug });
+            const span = resolved.best.spans?.find((row) => row.candidate?.slug === entity.slug);
+            if (entity.slug && compactQuery(span?.raw || '').length >= 3) {
+              targets.push({ key: `artist:${entity.slug}`, kind: 'artist', slug: entity.slug });
+            }
           }
           for (const entity of resolved.best.entities.set) {
             if (entity.slug) targets.push({ key: `set:${entity.slug}`, kind: 'set', slug: entity.slug });
@@ -191,6 +207,7 @@ export function createLiveSuggest(query, { kind = 'singles', limit = 20, game: g
         if (legacyKey && intent.slug) targets.push({ key: legacyKey, kind: intent.kind, slug: intent.slug });
         const seen = new Set();
         const remember = (target, cards, groups) => {
+          if (controller.signal.aborted) return;
           live.rememberPrintings(target.key, cards);
           if (groups) live.rememberSuggestGroups(groups);
           preloadSuggestThumbs(collectPrintingThumbUrls(live.groupsFromCards(cards), suggestThumbSrc));
@@ -200,9 +217,9 @@ export function createLiveSuggest(query, { kind = 'singles', limit = 20, game: g
           if (seen.has(target.key) || live.cachedPrintings(target.key).length) continue;
           seen.add(target.key);
           if (target.kind === 'name') {
-            fetchNamePrintings(target.name, { lang }).then((cards) => remember(target, cards)).catch(() => {});
+            fetchNamePrintings(target.name, { lang, signal: controller.signal }).then((cards) => remember(target, cards)).catch(() => {});
           } else if (target.kind === 'artist') {
-            fetchArtist(target.slug, { limit: 80 })
+            fetchArtist(target.slug, { limit: 80, signal: controller.signal })
               .then((data) => {
                 const cards = live.cardsWithCatalogArtist(data);
                 remember(target, cards, live.groupsFromCards(cards));
@@ -218,13 +235,17 @@ export function createLiveSuggest(query, { kind = 'singles', limit = 20, game: g
               .catch(() => {});
           }
         }
+        return () => controller.abort();
+      }
+      if (!term || !liveReady(term)) {
+        setSatelliteState({ game: targetGame, query: '', rows: [] });
         return undefined;
       }
-      setSatelliteGroups([]);
-      if (!term || compactQuery(term).length < 2) return undefined;
+      // Clear stale rows only when switching TCGs; keep prior results while narrowing.
+      setSatelliteState((prev) => (prev.game === targetGame ? prev : { game: targetGame, query: '', rows: [] }));
       const controller = new AbortController();
       const timer = setTimeout(() => {
-        fetchSuggest(term, { limit, signal: controller.signal, lang, printLang: 'all', game: targetGame })
+        suggestPage(term, { limit, signal: controller.signal, lang, printLang: 'all', game: targetGame })
           .then((data) => {
             if (controller.signal.aborted) return;
             const groups = (Array.isArray(data?.groups) ? data.groups : [])
@@ -233,10 +254,15 @@ export function createLiveSuggest(query, { kind = 'singles', limit = 20, game: g
                 printings: (group.printings || []).filter((row) => printingMatchesSearchTab(row, kind)),
               }))
               .filter((group) => group.printings.length > 0);
-            setSatelliteGroups(groups);
+            preloadSuggestThumbs(collectPrintingThumbUrls(groups, suggestThumbSrc));
+            setSatelliteState({
+              game: targetGame,
+              query: term,
+              rows: flattenPickable(groups, null, targetGame),
+            });
           })
           .catch(() => {});
-      }, 120);
+      }, SATELLITE_DEBOUNCE_MS);
       return () => {
         controller.abort();
         clearTimeout(timer);
@@ -246,10 +272,13 @@ export function createLiveSuggest(query, { kind = 'singles', limit = 20, game: g
 
   return createMemo(() => {
     const targetGame = activeGame();
-    const term = String(query() || '');
+    const term = String(query() || '').trim();
     if (targetGame !== 'pokemon') {
-      if (!term.trim() || compactQuery(term).length < 2) return [];
-      return flattenPickable(satelliteGroups(), null, targetGame).slice(0, limit);
+      if (!term || !liveReady(term)) return [];
+      const state = satelliteState();
+      if (state.game !== targetGame || !state.rows.length) return [];
+      if (state.query === term) return state.rows.slice(0, limit);
+      return filterSatelliteRows(state.rows, term).slice(0, limit);
     }
     const live = engine();
     liveTick();
