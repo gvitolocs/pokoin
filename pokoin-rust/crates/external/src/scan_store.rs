@@ -1016,8 +1016,7 @@ pub async fn switch_session_batch(
         "update public.scan_sessions
             set batch_id = $3::uuid,
                 version = version + 1,
-                last_activity_at = now(),
-                updated_at = now()
+                last_activity_at = now()
           where id = $1::uuid and seller_uid = $2 and status in ('waiting', 'connected')
           returning *",
     )
