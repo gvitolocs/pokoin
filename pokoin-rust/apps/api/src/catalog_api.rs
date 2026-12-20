@@ -389,6 +389,18 @@ fn tile_cards(
                 card[camel] = tile_quote_field(row, snake);
             }
         }
+        if let Some(row) = live.get(&key).copied() {
+            for (snake, camel) in [
+                ("trend_pct", "trendPct"),
+                ("trend_facet", "trendFacet"),
+                ("trend_recent_days", "trendRecentDays"),
+                ("trend_baseline_days", "trendBaselineDays"),
+            ] {
+                if let Some(val) = row.get(snake).filter(|v| !v.is_null()) {
+                    card[camel] = val.clone();
+                }
+            }
+        }
         cards.push(card);
     }
     cards
