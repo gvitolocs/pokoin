@@ -344,13 +344,14 @@ export function DefaultsBar(props) {
         <div class="sd-field sd-rarity" title="Default rarity">
           <ScanRarityPicker
             value={d().foilState}
+            game={d().game}
             triggerClass="sd-picker-btn"
             ariaLabel="Default rarity"
             onChange={(foilState) => props.onChange({ foilState })}
           />
         </div>
         <div class="sd-seg" role="group" aria-label="Flags">
-          <For each={['firstEdition', 'signed', 'altered']}>
+          <For each={(d().game && d().game !== 'pokemon') ? ['signed', 'altered'] : ['firstEdition', 'signed', 'altered']}>
             {(field) => (
               <button
                 type="button"

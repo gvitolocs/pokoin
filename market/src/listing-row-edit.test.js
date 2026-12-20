@@ -571,6 +571,21 @@ test('a new listing has one body, whichever sell form writes it', () => {
   });
 });
 
+test('a listing create body carries the card game for CardTrader', () => {
+  const body = listingCreateBody({
+    cardId: '801678',
+    amount: 8176,
+    quantity: 1,
+    condition: 'NM',
+    language: 'EN',
+    foil: 'standard',
+    marketplaceGame: 'magic',
+    targets: { pokoin: true, cardtrader: true },
+  });
+  assert.equal(body.marketplaceGame, 'magic');
+  assert.deepEqual(body.targets, { pokoin: true, cardtrader: true });
+});
+
 test('what a surface does not show takes the desk form\'s default, never a guess', () => {
   // Quick Sell has the facets and the copies only: no pricing targets to pick,
   // no grading fields, no comment, and the listing goes to Pokoin.

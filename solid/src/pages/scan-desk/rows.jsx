@@ -24,6 +24,8 @@ import {
   FINISHES,
   LANGUAGES,
   PROBLEM_LABEL,
+  normalizeScanFinish,
+  scanFinishOptions,
   quantityFieldCommit,
   slotText,
 } from '@market/scan-model.js';
@@ -266,7 +268,7 @@ export function slotTitle(slot) {
 export function recognitionState(row, { problem = '', hidePrice = false } = {}) {
   let label = 'Matched';
   if (row.status === 'submitted') label = hidePrice ? 'Collected' : 'Listed';
-  else if (problem) label = PROBLEM_LABEL[problem];
+  else if (problem) label = PROBLEM_LABEL[problem] || problem;
   else if (row.recognitionState === 'manual') label = 'Manual';
   else if (row.reviewed && row.recognitionState !== 'matched') label = 'Checked';
   let tone = 'ok';
@@ -543,19 +545,26 @@ export function ConditionControl(props) {
 
 /** Rarity / finish variant: standard, holo, reverse, stamped, promo, other. */
 export function FinishControl(props) {
-  const label = () => FINISHES.find((f) => f.value === props.row.foilState)?.label || props.row.foilState;
+  const gameId = () => priceGame(props.row, gameIdFromHost());
+  const finishes = () => scanFinishOptions(gameId());
+  const finish = () => normalizeScanFinish(props.row.foilState, gameId());
+  const label = () => finishes().find((f) => f.value === finish())?.label
+    || FINISHES.find((f) => f.value === props.row.foilState)?.label
+    || props.row.foilState;
   return (
     <Show
       when={!props.closed}
       fallback={(
         <span class="scan-rarity-static">
-          <img class="scan-rarity-icon" src={rarityIconSrc(props.row.foilState)} alt="" width="16" height="16" />
+          <img class="scan-rarity-icon" src={rarityIconSrc(finish() === 'foil' ? 'holo' : finish())} alt="" width="16" height="16" />
           <span>{label()}</span>
         </span>
       )}
     >
       <ScanRarityPicker
-        value={props.row.foilState}
+        value={finish()}
+        game={gameId()}
+        finishes={finishes()}
                 triggerClass="scan-rarity-select"
         onChange={(foilState) => props.onPatch({ foilState })}
       />
@@ -565,8 +574,12 @@ export function FinishControl(props) {
 
 /** The three flags a card can carry, as the row's short buttons. */
 export function FlagControls(props) {
+  const fields = () => {
+    const gameId = priceGame(props.row, gameIdFromHost());
+    return gameId === 'pokemon' ? FLAG_FIELDS : FLAG_FIELDS.filter((field) => field !== 'firstEdition');
+  };
   return (
-    <For each={FLAG_FIELDS}>
+    <For each={fields()}>
       {(field) => (
         <button
           type="button"
@@ -1177,7 +1190,11 @@ export function ManualAddBar(props) {
     setActive(0);
   };
   const draft = () => props.draft;
-  const finishLabel = () => FINISHES.find((f) => f.value === draft().foilState)?.label || draft().foilState;
+  const finishLabel = () => {
+    const gameId = draft().game || gameIdFromHost();
+    const finish = normalizeScanFinish(draft().foilState, gameId);
+    return scanFinishOptions(gameId).find((f) => f.value === finish)?.label || draft().foilState;
+  };
   const flags = () => [
     draft().firstEdition ? '1st' : null,
     draft().signed ? 'Signed' : null,

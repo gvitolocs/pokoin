@@ -987,4 +987,64 @@ mod multigame_tests {
         let err = product_body_for_game(&listing, None).expect_err("must refuse");
         assert_eq!(err.code.as_deref(), Some("cardtrader_blueprint_unknown"));
     }
+
+    #[test]
+    fn listing_without_game_defaults_to_pokemon_properties() {
+        let listing = json!({
+            "cardId": "801678",
+            "pricePkn": 8176,
+            "quantityAvailable": 1,
+            "condition": "NM",
+            "language": "EN",
+            "foilState": "standard",
+        });
+        assert_eq!(listing_game(&listing), "pokemon");
+        let body = product_body(&listing).expect("pokemon body");
+        assert!(body["properties"].get("pokemon_language").is_some());
+    }
+
+    #[test]
+    fn magic_nonfoil_blueprint_refuses_a_reverse_finish() {
+        let listing = json!({
+            "marketplaceGame": "magic",
+            "cardId": "837528",
+            "pricePkn": 64,
+            "quantityAvailable": 1,
+            "condition": "NM",
+            "language": "EN",
+            "foilState": "reverse",
+            "reverse": true,
+        });
+        let editable = vec![
+            json!({"name": "condition", "type": "string", "possible_values": ["Near Mint"]}),
+            json!({"name": "signed", "type": "boolean"}),
+            json!({"name": "altered", "type": "boolean"}),
+        ];
+        let err = product_body_for_game(&listing, Some(&editable)).expect_err("no foil");
+        assert_eq!(err.code.as_deref(), Some("cardtrader_facet_unsupported"));
+        assert!(err.message.contains("foil"), "{}", err.message);
+    }
+
+    #[test]
+    fn magic_listing_with_game_sends_mtg_language_not_pokemon() {
+        let listing = json!({
+            "marketplaceGame": "magic",
+            "cardId": "801678",
+            "pricePkn": 8176,
+            "quantityAvailable": 1,
+            "condition": "NM",
+            "language": "EN",
+            "foilState": "standard",
+        });
+        let editable = vec![
+            json!({"name": "condition", "type": "string", "possible_values": ["Near Mint"]}),
+            json!({"name": "mtg_language", "type": "string", "possible_values": ["en"]}),
+            json!({"name": "signed", "type": "boolean"}),
+            json!({"name": "altered", "type": "boolean"}),
+        ];
+        let body = product_body_for_game(&listing, Some(&editable)).expect("magic body");
+        assert_eq!(body["properties"]["mtg_language"], "en");
+        assert!(body["properties"].get("pokemon_language").is_none());
+        assert!(body["properties"].get("mtg_foil").is_none());
+    }
 }

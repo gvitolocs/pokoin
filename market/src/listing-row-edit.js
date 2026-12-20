@@ -289,7 +289,9 @@ export function listingCreateBody(form = {}) {
     cardImageUrl: text(form.cardImageUrl),
     setName: text(form.setName),
     collectorNumber: text(form.collectorNumber),
+    marketplaceGame: text(form.marketplaceGame || form.game),
   };
+  if (!body.marketplaceGame) delete body.marketplaceGame;
   if (collectionOnly) body.status = 'paused';
   const acquiredAt = text(form.acquiredAt);
   if (acquiredAt) body.acquiredAt = acquiredAt;

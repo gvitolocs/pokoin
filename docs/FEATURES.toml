@@ -201,7 +201,7 @@ id = "listing-create"
 name = "Seller lists copies of a card"
 money = true
 entry = ["solid/src/components/desk/ListingForm.jsx", "solid/src/components/BoxNameAsk.jsx", "solid/src/components/buysell/QuickSellDialog.jsx", "market/src/api.js", "market/src/box-name.js", "market/src/listing-languages.js", "market/src/listing-row-edit.js"]
-proof = ["pokoin-rust/crates/commerce/tests/listing_game_flow.rs::a_listing_is_stored_under_the_catalog_that_holds_its_card", "pokoin-rust/crates/commerce/tests/seller_api_flow.rs::a_grant_connects_sets_stock_lists_and_hears_every_event", "market/src/listing-languages.test.js", "market/src/box-name.test.js", "market/src/listing-row-edit.test.js"]
+proof = ["pokoin-rust/crates/commerce/tests/listing_game_flow.rs::a_listing_is_stored_under_the_catalog_that_holds_its_card", "pokoin-rust/crates/commerce/tests/seller_api_flow.rs::a_grant_connects_sets_stock_lists_and_hears_every_event", "pokoin-rust/crates/commerce/src/handlers/listings.rs::ct_listing_carries_the_row_marketplace_game", "pokoin-rust/crates/commerce/src/listing_sync.rs::stamp_listing_game_fills_a_missing_game_from_the_payload", "pokoin-rust/crates/external/src/cardtrader/push.rs::magic_listing_with_game_sends_mtg_language_not_pokemon", "market/src/listing-languages.test.js", "market/src/box-name.test.js", "market/src/listing-row-edit.test.js", "market/src/listing-faces.test.js"]
 status = "proved"
 
 [[flow]]
@@ -216,8 +216,8 @@ status = "proved"
 id = "listing-unlist"
 name = "Seller takes a listing off sale, and off CardTrader when linked"
 money = true
-entry = ["solid/src/components/inventory/InventoryBoard.jsx", "solid/src/components/inventory/CollectionHoldings.jsx", "solid/src/pages/SyncReview.jsx", "market/src/api.js"]
-proof = ["pokoin-rust/crates/commerce/tests/listing_unlist_flow.rs"]
+entry = ["solid/src/components/inventory/InventoryBoard.jsx", "solid/src/components/inventory/CollectionHoldings.jsx", "solid/src/pages/SyncReview.jsx", "solid/src/pages/Card.jsx", "market/src/api.js"]
+proof = ["pokoin-rust/crates/commerce/tests/listing_unlist_flow.rs", "pokoin-rust/crates/commerce/tests/listing_unlist_flow.rs::unlisting_a_magic_listing_emits_listing_deleted_for_magic", "pokoin-rust/crates/commerce/src/listing_sync.rs::listing_deleted_event_keeps_the_row_game_when_extra_omits_it"]
 status = "proved"
 
 [[flow]]
@@ -265,7 +265,7 @@ id = "scan-batch-submit"
 name = "Scanned rows become listings; unpriced rows join the batch pricing group"
 money = true
 entry = ["solid/src/pages/ScanDesk.jsx", "solid/src/pages/scan-desk/bars.jsx", "solid/src/pages/scan-desk/pricing.js", "solid/src/pages/scan-desk/strategy-price.js", "solid/src/pages/scan-desk/market-link.js", "solid/src/pages/scan-desk/rows.jsx", "solid/src/pages/scan-desk/grid.jsx", "solid/src/components/BoxNameAsk.jsx", "market/src/scan-api.js", "market/src/scan-model.js", "market/src/box-name.js", "market/src/scan-desk.css"]
-proof = ["pokoin-rust/crates/external/tests/scan_batch_pricing_flow.rs::an_unpriced_row_is_listed_paused_and_joins_the_batch_group", "pokoin-rust/crates/external/tests/scan_batch_ownership_retry_flow.rs::a_failed_ownership_write_leaves_no_listing_and_the_batch_open", "pokoin-rust/crates/external/tests/scan_listing_game_flow.rs::a_scan_batch_lists_its_own_game_and_never_the_column_default", "pokoin-rust/crates/external/src/scan_connect.rs::should_merge_never_merges_a_consecutive_identical_scan", "pokoin-rust/crates/external/src/scan_connect.rs::normalize_defaults_always_answers_merge_repeats_off", "solid/src/pages/scan-desk/pricing-apply.test.js", "solid/src/pages/scan-desk/strategy-price.test.js", "market/src/box-name.test.js"]
+proof = ["pokoin-rust/crates/external/tests/scan_batch_pricing_flow.rs::an_unpriced_row_is_listed_paused_and_joins_the_batch_group", "pokoin-rust/crates/external/tests/scan_batch_ownership_retry_flow.rs::a_failed_ownership_write_leaves_no_listing_and_the_batch_open", "pokoin-rust/crates/external/tests/scan_listing_game_flow.rs::a_scan_batch_lists_its_own_game_and_never_the_column_default", "pokoin-rust/crates/external/tests/scan_batch_cardtrader_partial_flow.rs::a_cardtrader_refusal_leaves_the_scan_row_open_and_editable", "pokoin-rust/crates/external/src/cardtrader/push.rs::magic_nonfoil_blueprint_refuses_a_reverse_finish", "pokoin-rust/crates/external/src/scan_connect.rs::should_merge_never_merges_a_consecutive_identical_scan", "pokoin-rust/crates/external/src/scan_connect.rs::normalize_defaults_always_answers_merge_repeats_off", "solid/src/pages/scan-desk/pricing-apply.test.js", "solid/src/pages/scan-desk/strategy-price.test.js", "solid/src/pages/scan-desk/price-run.test.js", "market/src/box-name.test.js", "market/src/listing-faces.test.js"]
 status = "proved"
 
 [[flow]]

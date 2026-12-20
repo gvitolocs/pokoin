@@ -47,11 +47,15 @@ export function facetSignature(row = {}) {
 
 export function scanFacets(row = {}) {
   const finish = String(row.foilState ?? row.foil_state ?? '').trim().toLowerCase();
+  const game = String(row.game || row.marketplaceGame || row.marketplace_game || '').trim().toLowerCase();
+  const pokemon = !game || game === 'pokemon';
+  const foilFinish = finish === 'foil' || finish === 'holo' || Boolean(row.foil)
+    || (!pokemon && (finish === 'reverse' || Boolean(row.reverse)));
   return {
     condition: row.condition || '',
     language: String(row.language || '').toUpperCase(),
-    reverse: finish === 'reverse' || Boolean(row.reverse),
-    foil: finish === 'foil' || finish === 'holo' || Boolean(row.foil),
+    reverse: pokemon && (finish === 'reverse' || Boolean(row.reverse)),
+    foil: foilFinish,
     firstEdition: Boolean(row.firstEdition ?? row.first_edition),
     graded: Boolean(row.graded),
     signed: Boolean(row.signed),

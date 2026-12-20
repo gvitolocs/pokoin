@@ -332,9 +332,12 @@ export function sellerCountryFlag(country) {
 export function listingExtraTags(offer) {
   const tags = [];
   const foil = String(offer?.foilState || '').toLowerCase();
-  if (offer?.reverse || foil === 'reverse') tags.push('Reverse');
-  else if (foil === 'foil') tags.push('Foil');
-  else if (foil === 'holo') tags.push('Holo');
+  const game = String(offer?.marketplaceGame || offer?.marketplace_game || offer?.game || '').toLowerCase();
+  const pokemon = !game || game === 'pokemon';
+  if (offer?.reverse || foil === 'reverse' || foil === 'foil' || foil === 'holo') {
+    if (foil === 'holo' && pokemon) tags.push('Holo');
+    else tags.push(pokemon && (offer?.reverse || foil === 'reverse') ? 'Reverse' : 'Foil');
+  }
   if (offer?.firstEdition) tags.push('1st Ed.');
   if (offer?.sealed) tags.push('Vault');
   if (offer?.graded) {
