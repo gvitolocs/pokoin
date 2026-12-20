@@ -258,7 +258,6 @@ export function GameSelect() {
       return;
     }
     if (sellerDeskUsesGameOverride(window.location.hostname, pathname)) {
-      window.location.reload();
       return;
     }
     const target = gameSitePath(id, pathname);

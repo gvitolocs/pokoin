@@ -1090,12 +1090,12 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 }
 
 .scan-queue.intent-collection .scan-row {
-  grid-template-columns: 2.4rem minmax(11.5rem, 1fr) 2.8rem 3.2rem 7.3rem 6rem 8.2rem 2.6rem 7rem 5.8rem;
+  grid-template-columns: 2.4rem minmax(11.5rem, 1fr) 2.8rem 3.2rem 7.3rem 6rem 8.2rem 2.6rem 5.8rem;
 }
 
 .scan-row {
   display: grid;
-  grid-template-columns: 2.4rem minmax(11.5rem, 1fr) 2.8rem 3.2rem 7.3rem 6rem 8.2rem 2.6rem 5.4rem 7rem 5.8rem;
+  grid-template-columns: 2.4rem minmax(11.5rem, 1fr) 2.8rem 3.2rem 7.3rem 6rem 8.2rem 2.6rem 5.4rem 5.8rem;
   align-items: center;
   gap: 0.45rem;
   min-height: var(--scan-row-h);
@@ -1772,7 +1772,7 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 
 /* The desk is a desktop tool; phones get the connect flow on scan.pokoin.com. */
 @media (max-width: 1100px) {
-  .scan-row { grid-template-columns: 2rem minmax(9rem, 1fr) 2.6rem 3rem 5.6rem 5.4rem 5.6rem 2.2rem 4.6rem 5rem 5.4rem; font-size: 0.82rem; }
+  .scan-row { grid-template-columns: 2rem minmax(9rem, 1fr) 2.6rem 3rem 5.6rem 5.4rem 5.6rem 2.2rem 4.6rem 5.4rem; font-size: 0.82rem; }
 }
 
 @media (max-width: 720px) {
@@ -1829,10 +1829,10 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 
 /* Per-row pricing: checkbox in the # cell, chip under the price, selection bar. */
 .scan-row {
-  grid-template-columns: 3.6rem minmax(11.5rem, 1fr) 2.8rem 3.2rem 7.4rem 6rem 8.2rem 2.6rem 7.6rem 6rem 6rem;
+  grid-template-columns: 3.6rem minmax(11.5rem, 1fr) 2.8rem 3.2rem 7.4rem 6rem 8.2rem 2.6rem 7.6rem 6rem;
 }
 .scan-queue.intent-collection .scan-row {
-  grid-template-columns: 3.6rem minmax(11.5rem, 1fr) 2.8rem 3.2rem 7.4rem 6rem 8.2rem 2.6rem 6rem 6rem;
+  grid-template-columns: 3.6rem minmax(11.5rem, 1fr) 2.8rem 3.2rem 7.4rem 6rem 8.2rem 2.6rem 6rem;
 }
 .c-pick {
   display: inline-flex;
@@ -2158,8 +2158,8 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   .scan-bulk-apply { margin-left: 0; }
 }
 @media (max-width: 1100px) {
-  .scan-row { grid-template-columns: 2.8rem minmax(9rem, 1fr) 2.6rem 3rem 5.6rem 5.4rem 5.6rem 2.2rem 6.4rem 5rem 5.4rem; }
-  .scan-queue.intent-collection .scan-row { grid-template-columns: 2.8rem minmax(9rem, 1fr) 2.6rem 3rem 5.6rem 5.4rem 5.6rem 2.2rem 5rem 5.4rem; }
+  .scan-row { grid-template-columns: 2.8rem minmax(9rem, 1fr) 2.6rem 3rem 5.6rem 5.4rem 5.6rem 2.2rem 6.4rem 5.4rem; }
+  .scan-queue.intent-collection .scan-row { grid-template-columns: 2.8rem minmax(9rem, 1fr) 2.6rem 3rem 5.6rem 5.4rem 5.6rem 2.2rem 5.4rem; }
 }
 @media (max-width: 720px) {
   .scan-row,

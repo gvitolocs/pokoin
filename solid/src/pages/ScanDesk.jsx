@@ -4180,22 +4180,6 @@ function ScanDeskDesk(props) {
                 </button>
               </span>
             </Show>
-            <span
-              role="columnheader"
-              aria-sort={effectiveSort().field === 'state' ? (effectiveSort().dir === 'asc' ? 'ascending' : 'descending') : 'none'}
-            >
-              <button
-                type="button"
-                class={['scan-sort-btn', { 'is-sorted': effectiveSort().field === 'state' }]}
-                onClick={() => toggleColumnSort('state')}
-                title="Sort by state (needs attention first)"
-              >
-                <span>State</span>
-                <Show when={effectiveSort().field === 'state'}>
-                  <span class="scan-sort-arrow" aria-hidden="true">{effectiveSort().dir === 'asc' ? '▲' : '▼'}</span>
-                </Show>
-              </button>
-            </span>
             <span role="columnheader" class="c-remove" aria-label="Remove all">
               <Show when={!closed() && list().length > 0}>
                 <button
