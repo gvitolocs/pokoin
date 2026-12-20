@@ -139,8 +139,19 @@ fn request_game(req: &Request) -> String {
     )
 }
 
-const HOP_HEADERS: [&str; 5] = ["connection", "keep-alive", "transfer-encoding", "content-length", "date"];
-const SITEMAP_FILES: [&str; 4] = ["sitemap.xml", "sitemap-hubs.xml", "sitemap-pokemon.xml", "sitemap-sets.xml"];
+const HOP_HEADERS: [&str; 5] = [
+    "connection",
+    "keep-alive",
+    "transfer-encoding",
+    "content-length",
+    "date",
+];
+const SITEMAP_FILES: [&str; 4] = [
+    "sitemap.xml",
+    "sitemap-hubs.xml",
+    "sitemap-pokemon.xml",
+    "sitemap-sets.xml",
+];
 const ORIGIN_LABEL: &str = "rust";
 
 /// `rewritePath(pathname)`.
@@ -150,7 +161,11 @@ pub fn rewrite_path(pathname: &str) -> String {
         if stripped.is_empty() {
             return "/".into();
         }
-        return if stripped.starts_with('/') { stripped.to_owned() } else { format!("/{stripped}") };
+        return if stripped.starts_with('/') {
+            stripped.to_owned()
+        } else {
+            format!("/{stripped}")
+        };
     }
     pathname.to_owned()
 }
@@ -159,7 +174,16 @@ pub fn rewrite_path(pathname: &str) -> String {
 pub fn is_api_path(pathname: &str) -> bool {
     matches!(
         pathname,
-        "/" | "/marketplace" | "/healthz" | "/livez" | "/readyz" | "/api" | "/api/healthz" | "/api/livez" | "/api/readyz"
+        "/" | "/marketplace"
+            | "/healthz"
+            | "/livez"
+            | "/readyz"
+            | "/k8s/readyz"
+            | "/api"
+            | "/api/healthz"
+            | "/api/livez"
+            | "/api/readyz"
+            | "/api/k8s/readyz"
     ) || (pathname.starts_with("/api/") && pathname != "/api/health")
 }
 
@@ -179,7 +203,12 @@ fn cc_num(cc: &str, name: &str) -> Option<u64> {
     let map = RES.get_or_init(|| {
         ["s-maxage", "max-age", "stale-while-revalidate"]
             .into_iter()
-            .map(|n| (n, Regex::new(&format!(r"\b{}=(\d+)", regex::escape(n))).expect("valid regex")))
+            .map(|n| {
+                (
+                    n,
+                    Regex::new(&format!(r"\b{}=(\d+)", regex::escape(n))).expect("valid regex"),
+                )
+            })
             .collect()
     });
     map.get(name)?.captures(cc)?.get(1)?.as_str().parse().ok()
@@ -196,11 +225,18 @@ pub fn cache_policy(status: StatusCode, headers: &HeaderMap, max_ttl: u64) -> Op
     if status != StatusCode::OK || headers.contains_key(header::SET_COOKIE) {
         return None;
     }
-    let cc = headers.get(header::CACHE_CONTROL).and_then(|v| v.to_str().ok()).unwrap_or("").to_ascii_lowercase();
+    let cc = headers
+        .get(header::CACHE_CONTROL)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
     if !word(&cc, &["public"]) || word(&cc, &["private", "no-store", "no-cache"]) {
         return None;
     }
-    let ct = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let ct = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
     if ct.contains("text/event-stream") {
         return None;
     }
@@ -208,11 +244,17 @@ pub fn cache_policy(status: StatusCode, headers: &HeaderMap, max_ttl: u64) -> Op
     if ttl == 0 {
         return None;
     }
-    Some(CachePolicy { ttl: ttl.min(max_ttl), swr: cc_num(&cc, "stale-while-revalidate").unwrap_or(0).min(600) })
+    Some(CachePolicy {
+        ttl: ttl.min(max_ttl),
+        swr: cc_num(&cc, "stale-while-revalidate").unwrap_or(0).min(600),
+    })
 }
 
 fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
-    headers.get(name).and_then(|v| v.to_str().ok()).unwrap_or("")
+    headers
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
 }
 
 /// The longest a homepage rail lives in this cache, whatever its handler asked
@@ -276,7 +318,12 @@ fn stale_cache_control(value: &str) -> String {
 /// The key carries `Accept` and the strongest content coding the client can
 /// decode, so a `br` or `dcb` body is only ever replayed to a client that
 /// asked for it (the origin negotiates both; see `encoding_variant`).
-pub fn cache_key(method: &Method, headers: &HeaderMap, pathname: &str, search: &str) -> Option<String> {
+pub fn cache_key(
+    method: &Method,
+    headers: &HeaderMap,
+    pathname: &str,
+    search: &str,
+) -> Option<String> {
     if method != Method::GET || pathname == "/api/marketplace-live" {
         return None;
     }
@@ -300,7 +347,11 @@ fn accepts_coding(headers: &HeaderMap, wanted: &str) -> bool {
         .flat_map(|value| value.split(','))
         .any(|entry| {
             let mut parts = entry.split(';');
-            parts.next().unwrap_or("").trim().eq_ignore_ascii_case(wanted)
+            parts
+                .next()
+                .unwrap_or("")
+                .trim()
+                .eq_ignore_ascii_case(wanted)
                 && !parts.any(|param| param.trim().replace(' ', "") == "q=0")
         })
 }
@@ -359,7 +410,10 @@ struct ResponseCache {
 
 impl ResponseCache {
     fn new(max_bytes: usize) -> Self {
-        Self { max_bytes, ..Default::default() }
+        Self {
+            max_bytes,
+            ..Default::default()
+        }
     }
 
     fn get(&mut self, key: &str) -> Option<Arc<CacheEntry>> {
@@ -445,7 +499,12 @@ impl FlightGuard {
 
     fn settle(&mut self, outcome: Flight) {
         let Some(tx) = self.tx.take() else { return };
-        self.edge.inner.flights.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.key);
+        self.edge
+            .inner
+            .flights
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.key);
         let _ = tx.send(outcome);
     }
 }
@@ -541,15 +600,26 @@ fn decorate(response: &mut Response, api: bool, request: &HeaderMap) {
         return;
     }
     let headers = response.headers_mut();
-    headers.insert(HeaderName::from_static("x-robots-tag"), HeaderValue::from_static("noindex"));
+    headers.insert(
+        HeaderName::from_static("x-robots-tag"),
+        HeaderValue::from_static("noindex"),
+    );
     pokoin_api_common::security::merge_cors(headers, request);
 }
 
 async fn proxy(State(edge): State<Edge>, req: Request) -> Response {
     let pathname = rewrite_path(req.uri().path());
-    let search = req.uri().query().map(|q| format!("?{q}")).unwrap_or_default();
+    let search = req
+        .uri()
+        .query()
+        .map(|q| format!("?{q}"))
+        .unwrap_or_default();
     let api = is_api_path(&pathname);
-    let request_headers = if api { req.headers().clone() } else { HeaderMap::new() };
+    let request_headers = if api {
+        req.headers().clone()
+    } else {
+        HeaderMap::new()
+    };
     if api && req.method() == Method::OPTIONS {
         let mut response = Response::new(Body::empty());
         *response.status_mut() = StatusCode::NO_CONTENT;
@@ -566,7 +636,13 @@ async fn proxy(State(edge): State<Edge>, req: Request) -> Response {
     let target = format!("{pathname}{search}");
     if !api {
         let req = with_uri(req, &target);
-        return edge.inner.cdn.clone().oneshot(req).await.unwrap_or_else(|never| match never {});
+        return edge
+            .inner
+            .cdn
+            .clone()
+            .oneshot(req)
+            .await
+            .unwrap_or_else(|never| match never {});
     }
     let key = if edge.inner.cfg.cache_max_bytes > 0 && !edge.known_uncacheable(&pathname) {
         cache_key(req.method(), req.headers(), &pathname, &search)
@@ -589,7 +665,9 @@ impl Edge {
             inner: Arc::new(Inner {
                 cache: Mutex::new(ResponseCache::new(cfg.cache_max_bytes)),
                 cfg,
-                api: api.layer(axum::middleware::from_fn(pokoin_api_common::panic::catch_panic)),
+                api: api.layer(axum::middleware::from_fn(
+                    pokoin_api_common::panic::catch_panic,
+                )),
                 cdn,
                 flights: Mutex::new(HashMap::new()),
                 uncacheable: Mutex::new(HashMap::new()),
@@ -599,7 +677,11 @@ impl Edge {
     }
 
     fn known_uncacheable(&self, pathname: &str) -> bool {
-        let mut map = self.inner.uncacheable.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = self
+            .inner
+            .uncacheable
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         match map.get(pathname) {
             Some(until) if Instant::now() < *until => true,
             Some(_) => {
@@ -611,11 +693,18 @@ impl Edge {
     }
 
     fn mark_uncacheable(&self, pathname: &str) {
-        let mut map = self.inner.uncacheable.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = self
+            .inner
+            .uncacheable
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         if map.len() > 500 {
             map.clear();
         }
-        map.insert(pathname.to_owned(), Instant::now() + Duration::from_millis(UNCACHEABLE_MS));
+        map.insert(
+            pathname.to_owned(),
+            Instant::now() + Duration::from_millis(UNCACHEABLE_MS),
+        );
     }
 
     /// `parse_game_from_request`'s answer for a request. Only a copy of the same
@@ -700,15 +789,35 @@ impl Edge {
     async fn forward_api(&self, req: Request, target: &str) -> Response {
         self.inner.stats.bypass.fetch_add(1, Ordering::Relaxed);
         let req = with_uri(req, target);
-        let mut response = self.inner.api.clone().oneshot(req).await.unwrap_or_else(|never| match never {});
-        response.headers_mut().insert(HeaderName::from_static("x-pokoin-origin"), HeaderValue::from_static(ORIGIN_LABEL));
+        let mut response = self
+            .inner
+            .api
+            .clone()
+            .oneshot(req)
+            .await
+            .unwrap_or_else(|never| match never {});
+        response.headers_mut().insert(
+            HeaderName::from_static("x-pokoin-origin"),
+            HeaderValue::from_static(ORIGIN_LABEL),
+        );
         response
     }
 
-    async fn serve_cacheable(&self, req: Request, key: String, pathname: &str, target: &str) -> Response {
+    async fn serve_cacheable(
+        &self,
+        req: Request,
+        key: String,
+        pathname: &str,
+        target: &str,
+    ) -> Response {
         let game = request_game(&req);
         let now = Instant::now();
-        let hit = self.inner.cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key);
+        let hit = self
+            .inner
+            .cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key);
         if let Some(hit) = hit.as_ref() {
             if now < hit.fresh_until {
                 self.inner.stats.hits.fetch_add(1, Ordering::Relaxed);
@@ -762,7 +871,9 @@ impl Edge {
             // same synthetic status the leader was given — a copy that head said no
             // to is not served to the next client either.
             Flight::FailedWithoutCopy(status) => gateway_error(status),
-            Flight::Uncacheable | Flight::Pending | Flight::Abandoned => self.forward_api(req, target).await,
+            Flight::Uncacheable | Flight::Pending | Flight::Abandoned => {
+                self.forward_api(req, target).await
+            }
         }
     }
 
@@ -792,10 +903,23 @@ impl Edge {
         game: &str,
     ) -> Response {
         let deadline = tokio::time::Instant::now() + self.inner.cfg.flight_timeout;
-        let target = format!("{}{}", pathname, req.uri().query().map(|q| format!("?{q}")).unwrap_or_default());
+        let target = format!(
+            "{}{}",
+            pathname,
+            req.uri()
+                .query()
+                .map(|q| format!("?{q}"))
+                .unwrap_or_default()
+        );
         let req = with_uri(req, &target);
-        let Ok(response) = tokio::time::timeout_at(deadline, self.inner.api.clone().oneshot(req)).await else {
-            tracing::warn!(path = pathname, timeout_s = self.inner.cfg.flight_timeout.as_secs(), "edge flight timed out");
+        let Ok(response) =
+            tokio::time::timeout_at(deadline, self.inner.api.clone().oneshot(req)).await
+        else {
+            tracing::warn!(
+                path = pathname,
+                timeout_s = self.inner.cfg.flight_timeout.as_secs(),
+                "edge flight timed out"
+            );
             // No headers came at all, so nothing has refused a copy.
             return self.fail_flight(pathname, game, flight, StatusCode::GATEWAY_TIMEOUT, true);
         };
@@ -824,8 +948,14 @@ impl Edge {
             }
             flight.finish(Flight::Uncacheable);
             let mut response = response;
-            response.headers_mut().insert(HeaderName::from_static("x-pokoin-origin"), HeaderValue::from_static(ORIGIN_LABEL));
-            response.headers_mut().insert(HeaderName::from_static("x-pokoin-edge-cache"), HeaderValue::from_static("BYPASS"));
+            response.headers_mut().insert(
+                HeaderName::from_static("x-pokoin-origin"),
+                HeaderValue::from_static(ORIGIN_LABEL),
+            );
+            response.headers_mut().insert(
+                HeaderName::from_static("x-pokoin-edge-cache"),
+                HeaderValue::from_static("BYPASS"),
+            );
             return response;
         }
         let (parts, body) = response.into_parts();
@@ -861,7 +991,10 @@ impl Edge {
                 headers.append(name.clone(), value.clone());
             }
         }
-        headers.insert(HeaderName::from_static("x-robots-tag"), HeaderValue::from_static("noindex"));
+        headers.insert(
+            HeaderName::from_static("x-robots-tag"),
+            HeaderValue::from_static("noindex"),
+        );
         let now = Instant::now();
         let Some(policy) = policy else {
             // One of the four, and [`replaceable`] is what its headers said: every
@@ -899,7 +1032,11 @@ impl Edge {
             game: game.to_owned(),
         });
         if entry.body.len() <= CACHE_MAX_ENTRY {
-            self.inner.cache.lock().unwrap_or_else(|e| e.into_inner()).set(&flight.key, entry.clone());
+            self.inner
+                .cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .set(&flight.key, entry.clone());
         }
         flight.finish(Flight::Entry(entry.clone()));
         send_entry(&entry, "MISS")
@@ -908,7 +1045,12 @@ impl Edge {
 
 /// A follower's wait for the leader, bounded by the follower's own deadline.
 async fn follow(mut rx: watch::Receiver<Flight>, deadline: tokio::time::Instant) -> Flight {
-    match tokio::time::timeout_at(deadline, rx.wait_for(|flight| !matches!(flight, Flight::Pending))).await {
+    match tokio::time::timeout_at(
+        deadline,
+        rx.wait_for(|flight| !matches!(flight, Flight::Pending)),
+    )
+    .await
+    {
         Ok(Ok(outcome)) => outcome.clone(),
         // The sender is gone without an outcome (cannot happen with FlightGuard): fetch it yourself.
         Ok(Err(_)) => Flight::Uncacheable,
@@ -923,7 +1065,9 @@ fn rebuild(parts: &axum::http::request::Parts, target: &str) -> Request {
     if let Some(headers) = builder.headers_mut() {
         *headers = parts.headers.clone();
     }
-    builder.body(Body::empty()).unwrap_or_else(|_| Request::new(Body::empty()))
+    builder
+        .body(Body::empty())
+        .unwrap_or_else(|_| Request::new(Body::empty()))
 }
 
 fn send_entry(entry: &CacheEntry, label: &'static str) -> Response {
@@ -949,19 +1093,38 @@ fn send_entry(entry: &CacheEntry, label: &'static str) -> Response {
         }
     }
     headers.insert(header::CONTENT_LENGTH, HeaderValue::from(entry.body.len()));
-    headers.insert(header::AGE, HeaderValue::from(entry.stored_at.elapsed().as_secs()));
-    headers.insert(HeaderName::from_static("x-pokoin-origin"), HeaderValue::from_static(ORIGIN_LABEL));
-    headers.insert(HeaderName::from_static("x-pokoin-edge-cache"), HeaderValue::from_static(label));
+    headers.insert(
+        header::AGE,
+        HeaderValue::from(entry.stored_at.elapsed().as_secs()),
+    );
+    headers.insert(
+        HeaderName::from_static("x-pokoin-origin"),
+        HeaderValue::from_static(ORIGIN_LABEL),
+    );
+    headers.insert(
+        HeaderName::from_static("x-pokoin-edge-cache"),
+        HeaderValue::from_static(label),
+    );
     response
 }
 
 /// `502` / `504` when no upstream answer came back; never cached.
 fn gateway_error(status: StatusCode) -> Response {
-    let mut response = Response::new(Body::from(status.canonical_reason().unwrap_or("Bad Gateway")));
+    let mut response = Response::new(Body::from(
+        status.canonical_reason().unwrap_or("Bad Gateway"),
+    ));
     *response.status_mut() = status;
-    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response.headers_mut().insert(HeaderName::from_static("x-pokoin-origin"), HeaderValue::from_static(ORIGIN_LABEL));
-    response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response.headers_mut().insert(
+        HeaderName::from_static("x-pokoin-origin"),
+        HeaderValue::from_static(ORIGIN_LABEL),
+    );
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=utf-8"),
+    );
     response
 }
 
@@ -972,7 +1135,10 @@ async fn send_sitemap(dir: &std::path::Path, name: &str, head: bool) -> Response
         _ => {
             let mut response = Response::new(Body::from("Not Found"));
             *response.status_mut() = StatusCode::NOT_FOUND;
-            response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
+            response.headers_mut().insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/plain; charset=utf-8"),
+            );
             return response;
         }
     };
@@ -986,8 +1152,14 @@ async fn send_sitemap(dir: &std::path::Path, name: &str, head: bool) -> Response
     };
     let mut response = Response::new(body);
     let headers = response.headers_mut();
-    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/xml; charset=utf-8"));
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=3600"));
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/xml; charset=utf-8"),
+    );
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=3600"),
+    );
     headers.insert(header::CONTENT_LENGTH, HeaderValue::from(meta.len()));
     response
 }

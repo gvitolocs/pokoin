@@ -267,6 +267,15 @@ spec:
           value: https://cdn.pokoin.com/health
         - name: PIPELINE_HEALTH_TIMEOUT_MS
           value: '2000'
+        # Overflow host-pressure shedding: return 503 on /readyz (Cloudflare LB
+        # monitor) while keeping /k8s/readyz (pod readiness) 200 so traffic drains
+        # automatically to pi-home whenever nespc is memory- or CPU-stressed.
+        - name: POKOIN_SHED_MIN_AVAIL_MEM_MB
+          value: '1536'
+        - name: POKOIN_SHED_MAX_LOAD_RATIO
+          value: '1.5'
+        - name: POKOIN_SHED_MAX_MEM_PSI_AVG10
+          value: '25'
         - name: SCAN_PRIMARY_URL
           value: http://172.31.250.12:18151
         - name: SCAN_FALLBACK_URL
@@ -297,7 +306,7 @@ spec:
         readinessProbe:
           failureThreshold: 3
           httpGet:
-            path: /readyz
+            path: /k8s/readyz
             port: 8080
             scheme: HTTP
           periodSeconds: 5

@@ -54,17 +54,26 @@ pub(crate) fn route_count() -> usize {
 
 fn json(status: StatusCode, body: Value) -> Response {
     let mut response = (status, Body::from(body.to_string())).into_response();
-    response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json; charset=utf-8"));
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json; charset=utf-8"),
+    );
     response
 }
 
 fn service_name() -> String {
-    std::env::var("POKOIN_API_SERVICE_NAME").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "pokoin-oracle-api".into())
+    std::env::var("POKOIN_API_SERVICE_NAME")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "pokoin-oracle-api".into())
 }
 
 /// `liveness()`.
 pub(crate) async fn liveness() -> Response {
-    json(StatusCode::OK, json!({"ok": true, "live": true, "service": service_name()}))
+    json(
+        StatusCode::OK,
+        json!({"ok": true, "live": true, "service": service_name()}),
+    )
 }
 
 /// `sanitizeCheckError(text)`.
@@ -80,7 +89,10 @@ fn sanitize_check_error(raw: &str) -> String {
     if lower.contains("etimedout") || lower.contains("timeout") || lower.contains("timed out") {
         return "timeout".into();
     }
-    if lower.contains("enotfound") || lower.contains("eai_again") || lower.contains("failed to lookup") {
+    if lower.contains("enotfound")
+        || lower.contains("eai_again")
+        || lower.contains("failed to lookup")
+    {
         return "unresolved".into();
     }
     if pokoin_api_common::public_error::is_pipeline_failure(raw) {
@@ -100,7 +112,12 @@ async fn probe_postgres(state: &AppState) -> Value {
     let Some(pool) = state.db.read().await.clone() else {
         return fail("connection refused");
     };
-    match tokio::time::timeout(TIMEOUT, sqlx::query_scalar::<_, i32>("SELECT 1 AS ok").fetch_one(&pool)).await {
+    match tokio::time::timeout(
+        TIMEOUT,
+        sqlx::query_scalar::<_, i32>("SELECT 1 AS ok").fetch_one(&pool),
+    )
+    .await
+    {
         Ok(Ok(v)) => json!({"ok": v == 1}),
         Ok(Err(error)) => fail(error),
         Err(_) => json!({"ok": false, "error": "timeout"}),
@@ -108,7 +125,10 @@ async fn probe_postgres(state: &AppState) -> Value {
 }
 
 fn redis_target() -> (String, u16) {
-    let host = std::env::var("REDIS_HOST").ok().filter(|v| !v.is_empty()).unwrap_or_else(|| "127.0.0.1".into());
+    let host = std::env::var("REDIS_HOST")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "127.0.0.1".into());
     let port = std::env::var("REDIS_PORT")
         .ok()
         .filter(|v| !v.is_empty())
@@ -122,8 +142,13 @@ fn redis_target() -> (String, u16) {
 async fn probe_redis() -> Value {
     let (host, port) = redis_target();
     let probe = async {
-        let mut socket = tokio::net::TcpStream::connect((host.as_str(), port)).await.map_err(|e| e.to_string())?;
-        socket.write_all(b"*1\r\n$4\r\nPING\r\n").await.map_err(|e| e.to_string())?;
+        let mut socket = tokio::net::TcpStream::connect((host.as_str(), port))
+            .await
+            .map_err(|e| e.to_string())?;
+        socket
+            .write_all(b"*1\r\n$4\r\nPING\r\n")
+            .await
+            .map_err(|e| e.to_string())?;
         let mut buf = Vec::new();
         let mut chunk = [0u8; 64];
         while !buf.contains(&b'\n') {
@@ -133,7 +158,13 @@ async fn probe_redis() -> Value {
             }
             buf.extend_from_slice(&chunk[..n]);
         }
-        Ok::<_, String>(String::from_utf8_lossy(&buf).split("\r\n").next().unwrap_or("").to_owned())
+        Ok::<_, String>(
+            String::from_utf8_lossy(&buf)
+                .split("\r\n")
+                .next()
+                .unwrap_or("")
+                .to_owned(),
+        )
     };
     match tokio::time::timeout(TIMEOUT, probe).await {
         Ok(Ok(line)) if line == "+PONG" => json!({"ok": true}),
@@ -144,11 +175,18 @@ async fn probe_redis() -> Value {
 }
 
 async fn probe_cdn(state: &AppState) -> Value {
-    let url = std::env::var("POKOIN_CDN_HEALTH_URL").unwrap_or_else(|_| "http://127.0.0.1:18081/health".into());
+    let url = std::env::var("POKOIN_CDN_HEALTH_URL")
+        .unwrap_or_else(|_| "http://127.0.0.1:18081/health".into());
     match tokio::time::timeout(TIMEOUT, state.http.get(&url).send()).await {
         Ok(Ok(response)) if response.status().is_success() => json!({"ok": true}),
-        Ok(Ok(response)) => json!({"ok": false, "error": format!("http_{}", response.status().as_u16())}),
-        Ok(Err(error)) => fail(if error.is_connect() { "ECONNREFUSED".to_string() } else { error.to_string() }),
+        Ok(Ok(response)) => {
+            json!({"ok": false, "error": format!("http_{}", response.status().as_u16())})
+        }
+        Ok(Err(error)) => fail(if error.is_connect() {
+            "ECONNREFUSED".to_string()
+        } else {
+            error.to_string()
+        }),
         Err(_) => json!({"ok": false, "error": "timeout"}),
     }
 }
@@ -168,9 +206,174 @@ fn redis_check(probe: Value) -> Value {
     with(probe, json!({"role": "required", "cache": null}))
 }
 
-/// `readiness()` + `routes` count, 200 when Postgres and Redis (unless skipped) are ok.
-pub(crate) async fn readiness(State(state): State<AppState>) -> Response {
-    let (postgres, redis, cdn) = tokio::join!(probe_postgres(&state), probe_redis(), probe_cdn(&state));
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct HostPressureThresholds {
+    min_avail_mem_mb: Option<u64>,
+    max_load_ratio: Option<f64>,
+    max_mem_psi_avg10: Option<f64>,
+}
+
+impl HostPressureThresholds {
+    fn from_env() -> Self {
+        let env_u64 = |k: &str| {
+            std::env::var(k)
+                .ok()
+                .and_then(|v| v.trim().parse::<u64>().ok())
+                .filter(|&n| n > 0)
+        };
+        let env_f64 = |k: &str| {
+            std::env::var(k)
+                .ok()
+                .and_then(|v| v.trim().parse::<f64>().ok())
+                .filter(|v| v.is_finite() && *v > 0.0)
+        };
+        Self {
+            min_avail_mem_mb: env_u64("POKOIN_SHED_MIN_AVAIL_MEM_MB"),
+            max_load_ratio: env_f64("POKOIN_SHED_MAX_LOAD_RATIO"),
+            max_mem_psi_avg10: env_f64("POKOIN_SHED_MAX_MEM_PSI_AVG10"),
+        }
+    }
+
+    fn is_active(&self) -> bool {
+        self.min_avail_mem_mb.is_some()
+            || self.max_load_ratio.is_some()
+            || self.max_mem_psi_avg10.is_some()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct HostPressureSample {
+    avail_mem_mb: Option<u64>,
+    load_1m: Option<f64>,
+    host_cpus: Option<usize>,
+    mem_psi_avg10: Option<f64>,
+}
+
+fn parse_mem_available_mb(text: &str) -> Option<u64> {
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("MemAvailable:") {
+            let kb: u64 = rest.split_whitespace().next()?.parse().ok()?;
+            return Some(kb / 1024);
+        }
+    }
+    None
+}
+
+fn parse_load_1m(text: &str) -> Option<f64> {
+    let val: f64 = text.split_whitespace().next()?.parse().ok()?;
+    val.is_finite().then_some(val)
+}
+
+fn parse_host_cpus(cpuinfo: &str) -> Option<usize> {
+    let count = cpuinfo
+        .lines()
+        .filter(|line| {
+            line.strip_prefix("processor")
+                .is_some_and(|rest| rest.trim_start().starts_with(':'))
+        })
+        .count();
+    (count > 0).then_some(count)
+}
+
+fn parse_mem_psi_avg10(text: &str) -> Option<f64> {
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("some ") {
+            for token in rest.split_whitespace() {
+                if let Some(raw) = token.strip_prefix("avg10=") {
+                    let val: f64 = raw.parse().ok()?;
+                    return val.is_finite().then_some(val);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn read_host_pressure_sample() -> HostPressureSample {
+    let avail_mem_mb = std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .as_deref()
+        .and_then(parse_mem_available_mb);
+    let load_1m = std::fs::read_to_string("/proc/loadavg")
+        .ok()
+        .as_deref()
+        .and_then(parse_load_1m);
+    let host_cpus = std::fs::read_to_string("/proc/cpuinfo")
+        .ok()
+        .as_deref()
+        .and_then(parse_host_cpus)
+        .or_else(|| std::thread::available_parallelism().ok().map(usize::from));
+    let mem_psi_avg10 = std::fs::read_to_string("/proc/pressure/memory")
+        .ok()
+        .as_deref()
+        .and_then(parse_mem_psi_avg10);
+    HostPressureSample {
+        avail_mem_mb,
+        load_1m,
+        host_cpus,
+        mem_psi_avg10,
+    }
+}
+
+fn evaluate_host_pressure(
+    sample: &HostPressureSample,
+    thresholds: &HostPressureThresholds,
+) -> Value {
+    if !thresholds.is_active() {
+        return json!({"ok": true, "role": "off", "shed": false});
+    }
+    let load_ratio = match (sample.load_1m, sample.host_cpus) {
+        (Some(load), Some(cpus)) if cpus > 0 => Some((load / cpus as f64 * 100.0).round() / 100.0),
+        _ => None,
+    };
+    let mut reasons: Vec<&'static str> = Vec::new();
+    if let (Some(min_mb), Some(avail_mb)) = (thresholds.min_avail_mem_mb, sample.avail_mem_mb) {
+        if avail_mb < min_mb {
+            reasons.push("low_mem");
+        }
+    }
+    if let (Some(max_ratio), Some(ratio)) = (thresholds.max_load_ratio, load_ratio) {
+        if ratio > max_ratio {
+            reasons.push("high_load");
+        }
+    }
+    if let (Some(max_psi), Some(psi)) = (thresholds.max_mem_psi_avg10, sample.mem_psi_avg10) {
+        if psi > max_psi {
+            reasons.push("high_mem_psi");
+        }
+    }
+    let shed = !reasons.is_empty();
+    let mut row = Map::new();
+    row.insert("ok".into(), Value::Bool(!shed));
+    row.insert("role".into(), json!("required"));
+    row.insert("shed".into(), Value::Bool(shed));
+    if shed {
+        row.insert("error".into(), json!("host_pressure"));
+    }
+    if let Some(mb) = sample.avail_mem_mb {
+        row.insert("availMemMb".into(), json!(mb));
+    }
+    if let Some(load) = sample.load_1m {
+        row.insert("load1m".into(), json!((load * 100.0).round() / 100.0));
+    }
+    if let Some(cpus) = sample.host_cpus {
+        row.insert("cpus".into(), json!(cpus));
+    }
+    if let Some(ratio) = load_ratio {
+        row.insert("loadRatio".into(), json!(ratio));
+    }
+    if let Some(psi) = sample.mem_psi_avg10 {
+        row.insert("memPsi10".into(), json!((psi * 100.0).round() / 100.0));
+    }
+    if !reasons.is_empty() {
+        row.insert("reasons".into(), json!(reasons));
+    }
+    Value::Object(row)
+}
+
+async fn readiness_inner(state: AppState, check_host: bool) -> Response {
+    let (postgres, redis, cdn) =
+        tokio::join!(probe_postgres(&state), probe_redis(), probe_cdn(&state));
     let skip: Vec<String> = std::env::var("PIPELINE_HEALTH_SKIP")
         .unwrap_or_default()
         .split(',')
@@ -178,39 +381,91 @@ pub(crate) async fn readiness(State(state): State<AppState>) -> Response {
         .filter(|s| !s.is_empty())
         .collect();
     let ok_of = |row: &Value| row.get("ok").and_then(Value::as_bool).unwrap_or(false);
-    let ok = (skip.iter().any(|s| s == "postgres") || ok_of(&postgres)) && (skip.iter().any(|s| s == "redis") || ok_of(&redis));
+    let mut checks = Map::new();
+    checks.insert(
+        "postgres".into(),
+        with(postgres.clone(), json!({"role": "required"})),
+    );
+    checks.insert("redis".into(), redis_check(redis.clone()));
+    checks.insert("cdn".into(), with(cdn, json!({"role": "degraded"})));
+
+    let mut ok = (skip.iter().any(|s| s == "postgres") || ok_of(&postgres))
+        && (skip.iter().any(|s| s == "redis") || ok_of(&redis));
+
+    if check_host {
+        let thresholds = HostPressureThresholds::from_env();
+        if thresholds.is_active() {
+            let host = evaluate_host_pressure(&read_host_pressure_sample(), &thresholds);
+            if !skip.iter().any(|s| s == "host") && !ok_of(&host) {
+                ok = false;
+            }
+            checks.insert("host".into(), host);
+        }
+    }
+
     let body = json!({
         "ok": ok,
         "ready": ok,
         "service": service_name(),
-        "checks": {
-            "postgres": with(postgres, json!({"role": "required"})),
-            "redis": redis_check(redis),
-            "cdn": with(cdn, json!({"role": "degraded"})),
-        },
+        "checks": Value::Object(checks),
         "retired": ["meili"],
         "routes": route_count(),
     });
-    json(if ok { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE }, body)
+    json(
+        if ok {
+            StatusCode::OK
+        } else {
+            StatusCode::SERVICE_UNAVAILABLE
+        },
+        body,
+    )
+}
+
+/// `readiness()` + `routes` count, 200 when Postgres, Redis, and (when configured)
+/// host pressure are within thresholds. Used by Cloudflare LB (`/readyz`) and uptime probes.
+pub(crate) async fn readiness(State(state): State<AppState>) -> Response {
+    readiness_inner(state, true).await
+}
+
+/// Kubernetes pod-local readiness probe (`/k8s/readyz`): checks Postgres and Redis only
+/// so overflow host-pressure shedding drains traffic at Cloudflare LB without flipping
+/// k3s pods unready or firing false-positive outage alerts.
+pub(crate) async fn pod_readiness(State(state): State<AppState>) -> Response {
+    readiness_inner(state, false).await
 }
 
 /// `stagingMarketplaceHtml(host)`.
 fn staging_html(host: &str) -> String {
-    let safe: String = host.chars().filter(|c| !matches!(c, '<' | '>' | '"' | '\'' | '&')).collect();
-    let safe = if safe.is_empty() { "api.pokoin.com".to_owned() } else { safe };
+    let safe: String = host
+        .chars()
+        .filter(|c| !matches!(c, '<' | '>' | '"' | '\'' | '&'))
+        .collect();
+    let safe = if safe.is_empty() {
+        "api.pokoin.com".to_owned()
+    } else {
+        safe
+    };
     let families = FAMILIES
         .iter()
         .map(|(id, title)| format!("<li><code>{id}</code> — {title}</li>"))
         .collect::<Vec<_>>()
         .join("\n      ");
-    STAGING_HTML.replace("__FAMILIES__", &families).replace("__HOST__", &safe)
+    STAGING_HTML
+        .replace("__FAMILIES__", &families)
+        .replace("__HOST__", &safe)
 }
 
 async fn staging(headers: HeaderMap) -> Response {
-    let host = headers.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("api.pokoin.com");
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("api.pokoin.com");
     let mut response = (StatusCode::OK, Body::from(staging_html(host))).into_response();
     let h = response.headers_mut();
-    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/html; charset=utf-8"),
+    );
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
 }
@@ -238,14 +493,22 @@ pub(crate) fn family_for_path(path: &str) -> &'static str {
         .map(|(re, id)| (Regex::new(re).expect("valid family regex"), id))
         .collect()
     });
-    rules.iter().find(|(re, _)| re.is_match(path)).map(|(_, id)| *id).unwrap_or("other")
+    rules
+        .iter()
+        .find(|(re, _)| re.is_match(path))
+        .map(|(_, id)| *id)
+        .unwrap_or("other")
 }
 
 fn route_rows(family_filter: &str) -> Vec<Value> {
     manifest()
         .into_iter()
         .map(|row| {
-            let path = row.get("path").and_then(Value::as_str).unwrap_or("").to_owned();
+            let path = row
+                .get("path")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
             let mut out = Map::new();
             for key in ["path", "methods", "file", "purpose"] {
                 out.insert(key.into(), row.get(key).cloned().unwrap_or(Value::Null));
@@ -258,7 +521,12 @@ fn route_rows(family_filter: &str) -> Vec<Value> {
 }
 
 fn families_value() -> Value {
-    Value::Array(FAMILIES.iter().map(|(id, title)| json!({"id": id, "title": title})).collect())
+    Value::Array(
+        FAMILIES
+            .iter()
+            .map(|(id, title)| json!({"id": id, "title": title}))
+            .collect(),
+    )
 }
 
 /// `groupRoutes(routes)`.
@@ -267,7 +535,11 @@ fn group_routes(routes: &[Value]) -> Value {
         FAMILIES
             .iter()
             .filter_map(|(id, title)| {
-                let members: Vec<Value> = routes.iter().filter(|r| r["family"] == *id).cloned().collect();
+                let members: Vec<Value> = routes
+                    .iter()
+                    .filter(|r| r["family"] == *id)
+                    .cloned()
+                    .collect();
                 (!members.is_empty()).then(|| json!({"id": id, "title": title, "routes": members}))
             })
             .collect(),
@@ -283,13 +555,22 @@ async fn routes(uri: Uri) -> Response {
     let family = q.search_param("family").unwrap_or("").trim().to_owned();
     let rows = route_rows(&family);
     if q.search_param("group") == Some("1") || q.search_param("grouped") == Some("1") {
-        return json(StatusCode::OK, json!({"count": rows.len(), "families": group_routes(&rows)}));
+        return json(
+            StatusCode::OK,
+            json!({"count": rows.len(), "families": group_routes(&rows)}),
+        );
     }
-    json(StatusCode::OK, json!({"count": rows.len(), "families": families_value(), "routes": rows}))
+    json(
+        StatusCode::OK,
+        json!({"count": rows.len(), "families": families_value(), "routes": rows}),
+    )
 }
 
 async fn contract() -> Response {
-    json(StatusCode::OK, serde_json::from_str(CONTRACT).unwrap_or_else(|_| json!({})))
+    json(
+        StatusCode::OK,
+        serde_json::from_str(CONTRACT).unwrap_or_else(|_| json!({})),
+    )
 }
 
 pub(crate) fn router(state: AppState) -> Router {
@@ -300,6 +581,8 @@ pub(crate) fn router(state: AppState) -> Router {
         .route("/api/livez", get(liveness))
         .route("/readyz", get(readiness))
         .route("/api/readyz", get(readiness))
+        .route("/k8s/readyz", get(pod_readiness))
+        .route("/api/k8s/readyz", get(pod_readiness))
         .route("/healthz", get(readiness))
         .route("/api/healthz", get(readiness))
         .route("/api/__routes", get(routes))
@@ -309,21 +592,37 @@ pub(crate) fn router(state: AppState) -> Router {
 
 /// Node: `sendJson(res, 404, { error: 'API route not found.' })`.
 pub(crate) async fn fallback(uri: Uri) -> Response {
-    if uri.path().starts_with("/api/") || uri.path()=="/api" { return not_found().await; }
-    let mut response=Response::new(axum::body::Body::empty());
-    *response.status_mut()=StatusCode::NOT_FOUND;
-    response.headers_mut().insert("cache-control",axum::http::HeaderValue::from_static("private, no-store"));
+    if uri.path().starts_with("/api/") || uri.path() == "/api" {
+        return not_found().await;
+    }
+    let mut response = Response::new(axum::body::Body::empty());
+    *response.status_mut() = StatusCode::NOT_FOUND;
+    response.headers_mut().insert(
+        "cache-control",
+        axum::http::HeaderValue::from_static("private, no-store"),
+    );
     response
 }
 
 pub(crate) async fn not_found() -> Response {
-    json(StatusCode::NOT_FOUND, json!({"error": "API route not found."}))
+    json(
+        StatusCode::NOT_FOUND,
+        json!({"error": "API route not found."}),
+    )
 }
 
 /// `normalizePathname` + the `.js` alias of `routeForPathname`.
 fn normalize_path(path: &str) -> String {
-    let mut out = if path.len() > 1 && path.ends_with('/') { path[..path.len() - 1].to_owned() } else { path.to_owned() };
-    if out.starts_with("/api/") && out.ends_with(".js") && manifest_match(&out[..out.len() - 3]).is_some() && manifest_match(&out).is_none() {
+    let mut out = if path.len() > 1 && path.ends_with('/') {
+        path[..path.len() - 1].to_owned()
+    } else {
+        path.to_owned()
+    };
+    if out.starts_with("/api/")
+        && out.ends_with(".js")
+        && manifest_match(&out[..out.len() - 3]).is_some()
+        && manifest_match(&out).is_none()
+    {
         out.truncate(out.len() - 3);
     }
     out
@@ -333,7 +632,9 @@ fn normalize_path(path: &str) -> String {
 fn manifest_match(path: &str) -> Option<Vec<(String, String)>> {
     let actual: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
     for row in manifest() {
-        let Some(pattern) = row.get("path").and_then(Value::as_str) else { continue };
+        let Some(pattern) = row.get("path").and_then(Value::as_str) else {
+            continue;
+        };
         let expected: Vec<&str> = pattern.split('/').filter(|s| !s.is_empty()).collect();
         if expected.len() != actual.len() {
             continue;
@@ -342,7 +643,9 @@ fn manifest_match(path: &str) -> Option<Vec<(String, String)>> {
         let mut matched = true;
         for (want, got) in expected.iter().zip(&actual) {
             if let Some(name) = want.strip_prefix(':') {
-                let value = percent_encoding::percent_decode_str(got).decode_utf8_lossy().into_owned();
+                let value = percent_encoding::percent_decode_str(got)
+                    .decode_utf8_lossy()
+                    .into_owned();
                 params.push((name.to_owned(), value));
             } else if want != got {
                 matched = false;
@@ -363,19 +666,120 @@ pub(crate) async fn normalize_request(mut request: Request, next: Next) -> Respo
     let mut query = original.query().unwrap_or("").to_owned();
     if let Some(params) = manifest_match(&path) {
         let existing = pokoin_api_common::http::Query::parse(&query);
-        let mut extra: Vec<(String, String)> = params.into_iter().filter(|(k, v)| !v.is_empty() && !existing.has(k)).collect();
+        let mut extra: Vec<(String, String)> = params
+            .into_iter()
+            .filter(|(k, v)| !v.is_empty() && !existing.has(k))
+            .collect();
         // addLegacyActionQuery: `action` is already one of the params when the route has it.
         extra.dedup_by(|a, b| a.0 == b.0);
         if !extra.is_empty() {
             let encoded = serde_urlencoded::to_string(&extra).unwrap_or_default();
-            query = if query.is_empty() { encoded } else { format!("{query}&{encoded}") };
+            query = if query.is_empty() {
+                encoded
+            } else {
+                format!("{query}&{encoded}")
+            };
         }
     }
     if path != original.path() || query != original.query().unwrap_or("") {
-        let target = if query.is_empty() { path } else { format!("{path}?{query}") };
+        let target = if query.is_empty() {
+            path
+        } else {
+            format!("{path}?{query}")
+        };
         if let Ok(uri) = target.parse() {
             *request.uri_mut() = uri;
         }
     }
     next.run(request).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_proc_metrics() {
+        let meminfo = "MemTotal:       16093312 kB
+MemFree:         2000000 kB
+MemAvailable:    2097152 kB
+";
+        assert_eq!(parse_mem_available_mb(meminfo), Some(2048));
+        assert_eq!(
+            parse_load_1m(
+                "12.34 9.10 5.01 3/420 99999
+"
+            ),
+            Some(12.34)
+        );
+        let cpuinfo = "processor	: 0
+model name	: x
+
+processor	: 1
+processor : 2
+";
+        assert_eq!(parse_host_cpus(cpuinfo), Some(3));
+        let psi = "some avg10=14.25 avg60=8.00 avg300=2.10 total=12345
+full avg10=1.50 avg60=0.40 avg300=0.10 total=999
+";
+        assert_eq!(parse_mem_psi_avg10(psi), Some(14.25));
+    }
+
+    #[test]
+    fn unconfigured_thresholds_never_shed() {
+        let sample = HostPressureSample {
+            avail_mem_mb: Some(128),
+            load_1m: Some(99.0),
+            host_cpus: Some(8),
+            mem_psi_avg10: Some(80.0),
+        };
+        let row = evaluate_host_pressure(&sample, &HostPressureThresholds::default());
+        assert_eq!(row["ok"], Value::Bool(true));
+        assert_eq!(row["shed"], Value::Bool(false));
+        assert_eq!(row["role"], json!("off"));
+    }
+
+    #[test]
+    fn healthy_overflow_host_passes() {
+        let sample = HostPressureSample {
+            avail_mem_mb: Some(7200),
+            load_1m: Some(2.4),
+            host_cpus: Some(8),
+            mem_psi_avg10: Some(1.2),
+        };
+        let thresholds = HostPressureThresholds {
+            min_avail_mem_mb: Some(1536),
+            max_load_ratio: Some(1.5),
+            max_mem_psi_avg10: Some(25.0),
+        };
+        let row = evaluate_host_pressure(&sample, &thresholds);
+        assert_eq!(row["ok"], Value::Bool(true));
+        assert_eq!(row["shed"], Value::Bool(false));
+        assert_eq!(row["availMemMb"], json!(7200));
+        assert_eq!(row["loadRatio"], json!(0.3));
+        assert!(row.get("reasons").is_none());
+    }
+
+    #[test]
+    fn stressed_overflow_host_sheds_with_reasons() {
+        let sample = HostPressureSample {
+            avail_mem_mb: Some(602),
+            load_1m: Some(18.0),
+            host_cpus: Some(8),
+            mem_psi_avg10: Some(42.5),
+        };
+        let thresholds = HostPressureThresholds {
+            min_avail_mem_mb: Some(1536),
+            max_load_ratio: Some(1.5),
+            max_mem_psi_avg10: Some(25.0),
+        };
+        let row = evaluate_host_pressure(&sample, &thresholds);
+        assert_eq!(row["ok"], Value::Bool(false));
+        assert_eq!(row["shed"], Value::Bool(true));
+        assert_eq!(row["error"], json!("host_pressure"));
+        assert_eq!(
+            row["reasons"],
+            json!(["low_mem", "high_load", "high_mem_psi"])
+        );
+    }
 }
