@@ -5,6 +5,7 @@ pub mod associate;
 pub mod cardrails;
 pub mod chat;
 pub mod collection;
+pub mod cross_market;
 pub mod crypto;
 pub mod marketplace_game;
 pub mod pending_signup;
