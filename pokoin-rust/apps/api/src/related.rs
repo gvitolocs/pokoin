@@ -436,9 +436,17 @@ pub async fn tile_rows(
                 (js::is_safe_integer(n) && n > 0.0).then_some(n as i64)
             })
             .collect();
-        let paths = react_sql::read_canonical_paths(pool, chunk).await?;
-        let cheapest = react_sql::read_cheapest_map(pool, true, chunk, &blueprints).await;
+        let (paths, cheapest, trends) = tokio::join!(
+            react_sql::read_canonical_paths(pool, chunk),
+            react_sql::read_cheapest_map(pool, true, chunk, &blueprints),
+            pokoin_catalog_api::shared::sold_trends::read_sold_trends(pool, &blueprints),
+        );
+        let paths = paths?;
         let rows = react_sql::apply_canonical_and_cheapest(&rows, &paths, &cheapest);
+        let rows = pokoin_catalog_api::shared::sold_trends::apply_sold_trends(
+            &rows,
+            &trends.unwrap_or_default(),
+        );
         let mut cards = react_card::to_react_cards(&rows);
         for card in &mut cards {
             // The set desk stamps its print nationality on rows without one.

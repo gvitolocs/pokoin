@@ -138,9 +138,10 @@ export default function CardTile(props) {
     const written = t.language
       ? `${TREND_FACET_WORDS[t.condition]}, ${TREND_FACET_WORDS[t.language]}`
       : TREND_FACET_WORDS[t.condition];
+    const horizon = t.period || 'daily';
     return {
-      label: `${move} percent daily change, ${spoken}`,
-      title: `${move}% daily price diff (${written})`,
+      label: `${move} percent ${horizon} change, ${spoken}`,
+      title: `${move}% ${horizon} price diff (${written})`,
     };
   }
   const showBid = () => bidView() != null && bidAmount() != null;
@@ -307,10 +308,36 @@ export default function CardTile(props) {
             </Show>
             <Show when={showTrend()}>
               <span
-                class={['quote-trend', trend().dir === 'up' ? 'is-up' : 'is-down']}
+                class={['quote-trend', trend().dir === 'up' ? 'is-up' : 'is-down', `is-${trend().period || 'daily'}`]}
+                data-trend-period={trend().period || 'daily'}
                 aria-label={trendName().label}
                 title={trendName().title}
               >
+                <Show
+                  when={trend().period === 'daily'}
+                  fallback={(
+                    <Show
+                      when={trend().period === 'weekly'}
+                      fallback={(
+                        <svg class="quote-trend-bolt is-monthly" viewBox="0 0 14 20" width="8" height="11" aria-hidden="true">
+                          <path d="M5.2 1.8h5.6L7.6 8.6h4.2L4.1 18.2l1.8-7.4H2.1L5.2 1.8z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+                        </svg>
+                      )}
+                    >
+                      <svg class="quote-trend-bolt is-weekly" viewBox="0 0 14 20" width="8" height="11" aria-hidden="true">
+                        <path d="M5.2 1.2h6.2L8 8.4h4.6L3.6 19.2l2.1-8.2H1.6L5.2 1.2z" fill="currentColor" />
+                      </svg>
+                    </Show>
+                  )}
+                >
+                  <svg class="quote-trend-bolt is-daily" viewBox="0 0 24 20" width="13" height="11" aria-hidden="true">
+                    <rect x="4" y="3.2" width="5.5" height="2" rx="1" fill="currentColor" />
+                    <rect x="1.5" y="7.2" width="6.5" height="2" rx="1" fill="currentColor" />
+                    <rect x="0.5" y="11.2" width="6" height="2" rx="1" fill="currentColor" />
+                    <rect x="3.5" y="15.2" width="5.5" height="2" rx="1" fill="currentColor" />
+                    <path d="M18.6 1.2L10.3 11.4c-.4.5-.04 1.2.6 1.2h4l-1.9 6.2c-.2.7.7 1.1 1.1.5L22.5 8.9c.4-.5.04-1.2-.6-1.2h-4l1.8-5.9c.2-.7-.6-1.1-1.1-.6z" fill="currentColor" />
+                  </svg>
+                </Show>
                 <span class="quote-trend-arrow" aria-hidden="true">{trend().dir === 'up' ? '▲' : '▼'}</span>
                 <span class="quote-trend-value">{`${Math.abs(trend().pct)}%`}</span>
               </span>

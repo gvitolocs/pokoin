@@ -1514,8 +1514,12 @@ pub async fn overlay_cheapest_on_rows(
         })
         .filter(|n| *n > 0)
         .collect();
-    let cheapest = read_cheapest_map(pool, is_pokemon, &ids, &blueprints).await;
-    apply_canonical_and_cheapest(rows, &HashMap::new(), &cheapest)
+    let (cheapest, trends) = tokio::join!(
+        read_cheapest_map(pool, is_pokemon, &ids, &blueprints),
+        super::sold_trends::read_sold_trends(pool, &blueprints),
+    );
+    let enriched = apply_canonical_and_cheapest(rows, &HashMap::new(), &cheapest);
+    super::sold_trends::apply_sold_trends(&enriched, &trends.unwrap_or_default())
 }
 
 /// `readArtShadeRows(ctIds)` — leftover illustration shade rows per CardTrader
