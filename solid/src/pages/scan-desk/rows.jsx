@@ -1016,7 +1016,6 @@ export function QueueRow(props) {
           </Show>
         </span>
       </Show>
-      <span class={`c-state tone-${state().tone}`}>{state().label}</span>
       <span class="c-remove">
         <RowPhotoButton
           row={row()}
