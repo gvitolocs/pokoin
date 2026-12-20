@@ -402,6 +402,7 @@ pub fn blueprint_properties(
 pub fn product_body_for_blueprint(listing: &Value, editable: &[Value]) -> ApiResult<Value> {
     let mut body = product_body(listing)?;
     body["properties"] = Value::Object(blueprint_properties(listing, editable)?);
+    body["error_mode"] = json!("strict");
     Ok(body)
 }
 
@@ -504,6 +505,19 @@ pub async fn push_product_outcome_on(
     listing: &Value,
     pool: Option<&PgPool>,
 ) -> PushOutcome {
+    push_product_outcome_for(fs, ct, uid, listing, pool, None).await
+}
+
+/// [`push_product_outcome_on`] for any game: `editable` is the blueprint's
+/// `editable_properties` (required for games other than Pokémon).
+pub async fn push_product_outcome_for(
+    fs: &dyn FirestoreStore,
+    ct: &CardTraderClient,
+    uid: &str,
+    listing: &Value,
+    pool: Option<&PgPool>,
+    editable: Option<&[Value]>,
+) -> PushOutcome {
     let prepared = async {
         let doc = integration::read_pricing_doc(fs, uid).await?;
         if integration::is_one_day_ready_integration(&doc) {
@@ -520,7 +534,7 @@ pub async fn push_product_outcome_on(
             listing["ctChannel"] = json!(channel.code());
         }
         let token = integration::decrypt_integration_token(fs, uid).await?;
-        Ok((token, product_body(&listing)?))
+        Ok((token, product_body_for_game(&listing, editable)?))
     }
     .await;
     let (token, body) = match prepared {
@@ -812,7 +826,19 @@ pub async fn create_with_token_retry(
     token: &str,
     listing: &Value,
 ) -> ApiResult<Value> {
-    let body = product_body(listing)?;
+    create_with_token_retry_for(ct, token, listing, None).await
+}
+
+/// [`create_with_token_retry`] for any game: `editable` is the blueprint's
+/// `editable_properties` (required for games other than Pokémon).
+#[allow(clippy::result_large_err)]
+pub async fn create_with_token_retry_for(
+    ct: &CardTraderClient,
+    token: &str,
+    listing: &Value,
+    editable: Option<&[Value]>,
+) -> ApiResult<Value> {
+    let body = product_body_for_game(listing, editable)?;
     let first_attempt = create_body(ct, token, body.clone()).await;
     let pushed = match first_attempt {
         PushOutcome::Created(pushed) => pushed,
@@ -842,7 +868,21 @@ pub async fn push_and_link_with_token(
     token: &str,
     listing: &Value,
 ) -> ApiResult<Value> {
-    let pushed = create_with_token_retry(ct, token, listing).await?;
+    push_and_link_with_token_for(ct, writer, uid, token, listing, None).await
+}
+
+/// [`push_and_link_with_token`] for any game: `editable` is the blueprint's
+/// `editable_properties` (required for games other than Pokémon).
+#[allow(clippy::result_large_err)]
+pub async fn push_and_link_with_token_for(
+    ct: &CardTraderClient,
+    writer: &PgPool,
+    uid: &str,
+    token: &str,
+    listing: &Value,
+    editable: Option<&[Value]>,
+) -> ApiResult<Value> {
+    let pushed = create_with_token_retry_for(ct, token, listing, editable).await?;
     let raw_id = field(listing, "id", 80);
     if raw_id.is_empty() {
         return Ok(pushed);
@@ -894,4 +934,57 @@ pub async fn push_and_link(
         upsert_push_link(writer, uid, listing, &pushed, id, &seller, qty).await?;
     }
     Ok(pushed)
+}
+
+#[cfg(test)]
+mod multigame_tests {
+    use super::*;
+
+    fn mtg_editable() -> Vec<Value> {
+        vec![
+            json!({"name": "condition", "type": "string", "possible_values": ["Near Mint", "Slightly Played", "Moderately Played", "Played", "Poor"]}),
+            json!({"name": "mtg_language", "type": "string", "possible_values": ["en", "it", "fr", "de", "es", "jp"]}),
+            json!({"name": "mtg_foil", "type": "boolean"}),
+            json!({"name": "signed", "type": "boolean"}),
+            json!({"name": "altered", "type": "boolean"}),
+        ]
+    }
+
+    #[test]
+    fn magic_product_body_emits_mtg_properties_and_strict_mode() {
+        let listing = json!({
+            "marketplaceGame": "magic",
+            "cardId": "41778",
+            "pricePkn": 726,
+            "quantityAvailable": 1,
+            "condition": "PL",
+            "language": "IT",
+            "foilState": "reverse",
+            "reverse": true,
+            "signed": false,
+            "altered": false,
+            "ctChannel": "standard_no_vat",
+        });
+        let body = product_body_for_game(&listing, Some(&mtg_editable())).expect("magic body");
+        assert_eq!(body["error_mode"], "strict");
+        assert_eq!(body["properties"]["condition"], "Played");
+        assert_eq!(body["properties"]["mtg_language"], "it");
+        assert_eq!(body["properties"]["mtg_foil"], true);
+        assert!(body["properties"].get("pokemon_language").is_none());
+        assert!(body["properties"].get("pokemon_reverse").is_none());
+    }
+
+    #[test]
+    fn magic_product_body_refuses_missing_blueprint_properties() {
+        let listing = json!({
+            "marketplaceGame": "magic",
+            "cardId": "41778",
+            "pricePkn": 726,
+            "condition": "PL",
+            "language": "IT",
+            "foilState": "foil",
+        });
+        let err = product_body_for_game(&listing, None).expect_err("must refuse");
+        assert_eq!(err.code.as_deref(), Some("cardtrader_blueprint_unknown"));
+    }
 }

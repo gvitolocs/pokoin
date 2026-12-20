@@ -446,7 +446,17 @@ async fn push_cardtrader(state: &DomainState, event_id: i64, seller: &str, paylo
     let fs = FirestoreRest::from_env()
         .ok_or_else(|| ApiError::internal("Firebase Admin credentials are not configured."))?;
     let ct = CardTraderClient::new();
-    match ct_push::push_product_outcome_on(&fs, &ct, seller, &payload["listing"], Some(state.write_db())).await {
+    let editable = blueprint_editable_properties(state, &payload["listing"]).await?;
+    match ct_push::push_product_outcome_for(
+        &fs,
+        &ct,
+        seller,
+        &payload["listing"],
+        Some(state.write_db()),
+        editable.as_deref(),
+    )
+    .await
+    {
         PushOutcome::Created(pushed) => {
             let source = field(&pushed, "sourceListingId", 160);
             // Link over our claim and, when the listing went off sale while
