@@ -13,15 +13,23 @@
 //!   set of hand-picked listings priced by one strategy, optionally every day
 //!   (`autoDaily`). A listing is in at most one group.
 
+#![allow(clippy::result_large_err)]
+
 use serde_json::{json, Map, Value};
 
 use crate::ct_fees::{floor_price_rounded, Rounding, MAX_ASK_PKN, SCALE};
-pub use crate::price_check::Match;
 use crate::error::{clean_text, f64_field, ApiError, ApiResult};
+pub use crate::price_check::Match;
 
 /// Where a strategy's market number comes from (market/src/pricer.js
 /// `PRICER_SOURCES`; docs/PRICING.md "Price sources").
-pub const SOURCES: [&str; 5] = ["cardtrader", "pokoin", "cardmarket", "cardmarketoffers", "tcgplayer"];
+pub const SOURCES: [&str; 5] = [
+    "cardtrader",
+    "pokoin",
+    "cardmarket",
+    "cardmarketoffers",
+    "tcgplayer",
+];
 pub const ACTIONS: [&str; 3] = ["match", "undercut", "premium"];
 pub const STRATEGY_ICONS: [&str; 8] = [
     "auto", "bolt", "tag", "trend", "shield", "crown", "flame", "sparkle",
@@ -49,7 +57,8 @@ pub const TCGPLAYER_BASES: [&str; 3] = ["market", "low", "mid"];
 /// `PRICER_CURRENCIES`): two-decimal currencies the ECB reference rates cover.
 /// PKN stays the unit of the comps, the storage and the listing writes.
 pub const CURRENCIES: [&str; 14] = [
-    "EUR", "USD", "GBP", "DKK", "SEK", "NOK", "PLN", "CZK", "CHF", "HUF", "RON", "BGN", "CAD", "AUD",
+    "EUR", "USD", "GBP", "DKK", "SEK", "NOK", "PLN", "CZK", "CHF", "HUF", "RON", "BGN", "CAD",
+    "AUD",
 ];
 /// The rules a strategy was saved under. Before 2 (2026-11-07) a `sold`
 /// strategy ignored the toggles and a Pokoin `sold` one priced from
@@ -89,7 +98,10 @@ fn same_name(a: &str, b: &str) -> bool {
 fn name_taken(name: &str, id: &str, others: &[Value]) -> bool {
     others.iter().any(|other| {
         other.get("id").and_then(Value::as_str) != Some(id)
-            && same_name(other.get("name").and_then(Value::as_str).unwrap_or(""), name)
+            && same_name(
+                other.get("name").and_then(Value::as_str).unwrap_or(""),
+                name,
+            )
     })
 }
 
@@ -104,7 +116,10 @@ fn kept_text(input: &Value, existing: &Value, key: &str, max: usize) -> String {
 /// The scope fields of a strategy saved before groups, or `None` when it
 /// had none (it priced every listing) or was switched off.
 pub fn legacy_scope(strategy: &Value) -> Option<Value> {
-    if let Some(scope) = strategy.get("legacyScope").filter(|scope| scope.is_object()) {
+    if let Some(scope) = strategy
+        .get("legacyScope")
+        .filter(|scope| scope.is_object())
+    {
         return Some(scope.clone());
     }
     if strategy.get("enabled") == Some(&Value::Bool(false)) {
@@ -114,11 +129,19 @@ pub fn legacy_scope(strategy: &Value) -> Option<Value> {
     let status = word(strategy, "status", 12);
     let condition = clean_text(strategy.get("condition").and_then(Value::as_str), 8).to_uppercase();
     let language = clean_text(strategy.get("language").and_then(Value::as_str), 8).to_uppercase();
-    let status = if LEGACY_STATUSES.contains(&status.as_str()) { status } else { String::new() };
+    let status = if LEGACY_STATUSES.contains(&status.as_str()) {
+        status
+    } else {
+        String::new()
+    };
     if game.is_empty() && status.is_empty() && condition.is_empty() && language.is_empty() {
         return None;
     }
-    let game = if game.is_empty() { game } else { crate::db::normalize_game(&game) };
+    let game = if game.is_empty() {
+        game
+    } else {
+        crate::db::normalize_game(&game)
+    };
     Some(json!({ "game": game, "status": status, "condition": condition, "language": language }))
 }
 
@@ -138,7 +161,11 @@ pub fn legacy_scope_matches(scope: &Value, row: &Value) -> bool {
     }
     let want = |key: &str| text(scope, &[key]);
     let game = text(row, &["marketplace_game", "marketplaceGame"]).to_lowercase();
-    let game = if game.is_empty() { "pokemon".to_string() } else { game };
+    let game = if game.is_empty() {
+        "pokemon".to_string()
+    } else {
+        game
+    };
     if !want("game").is_empty() && want("game").to_lowercase() != game {
         return false;
     }
@@ -146,11 +173,17 @@ pub fn legacy_scope_matches(scope: &Value, row: &Value) -> bool {
         return false;
     }
     let condition = text(row, &["condition"]).to_uppercase();
-    let condition = if condition.is_empty() { "NM".to_string() } else { condition };
+    let condition = if condition.is_empty() {
+        "NM".to_string()
+    } else {
+        condition
+    };
     if !want("condition").is_empty() && want("condition").to_uppercase() != condition {
         return false;
     }
-    if !want("language").is_empty() && want("language").to_uppercase() != text(row, &["language"]).to_uppercase() {
+    if !want("language").is_empty()
+        && want("language").to_uppercase() != text(row, &["language"]).to_uppercase()
+    {
         return false;
     }
     true
@@ -160,30 +193,51 @@ pub fn legacy_scope_matches(scope: &Value, row: &Value) -> bool {
 /// edit (id, createdAt, legacyScope are kept); `others` the seller's other
 /// strategies (names are unique). Unknown keys, and the old scope fields, are
 /// not stored.
-pub fn sanitize_strategy(input: &Value, existing: Option<&Value>, others: &[Value], now_iso: &str) -> ApiResult<Value> {
+pub fn sanitize_strategy(
+    input: &Value,
+    existing: Option<&Value>,
+    others: &[Value],
+    now_iso: &str,
+) -> ApiResult<Value> {
     let existing = existing.unwrap_or(&Value::Null);
     let id = {
         let id = kept_text(input, existing, "id", 40);
-        if id.is_empty() { new_id("st") } else { id }
+        if id.is_empty() {
+            new_id("st")
+        } else {
+            id
+        }
     };
     let name = clean_text(input.get("name").and_then(Value::as_str), 80);
     if name.is_empty() {
-        return Err(ApiError::bad_request("Strategy name is required.").with_code("strategy_name_required"));
+        return Err(
+            ApiError::bad_request("Strategy name is required.").with_code("strategy_name_required")
+        );
     }
     if name_taken(&name, &id, others) {
-        return Err(ApiError::conflict(format!("You already have a strategy named “{name}”."))
-            .with_code("strategy_name_taken"));
+        return Err(
+            ApiError::conflict(format!("You already have a strategy named “{name}”."))
+                .with_code("strategy_name_taken"),
+        );
     }
     let source = word(input, "source", 20);
     if !SOURCES.contains(&source.as_str()) {
-        return Err(ApiError::bad_request("Pricer source must be cardtrader, pokoin, cardmarket, cardmarketoffers or tcgplayer."));
+        return Err(ApiError::bad_request(
+            "Pricer source must be cardtrader, pokoin, cardmarket, cardmarketoffers or tcgplayer.",
+        ));
     }
     let action = word(input, "action", 20);
     if !ACTIONS.contains(&action.as_str()) {
-        return Err(ApiError::bad_request("Strategy action must be match, undercut or premium."));
+        return Err(ApiError::bad_request(
+            "Strategy action must be match, undercut or premium.",
+        ));
     }
     let rounding = word(input, "rounding", 20);
-    let rounding = if ROUNDINGS.contains(&rounding.as_str()) { rounding } else { "none".to_string() };
+    let rounding = if ROUNDINGS.contains(&rounding.as_str()) {
+        rounding
+    } else {
+        "none".to_string()
+    };
     let raw_basis = word(input, "basis", 20);
     let basis = basis_for(&source, &raw_basis).to_string();
     let toggles = match_of(input, &raw_basis);
@@ -193,7 +247,11 @@ pub fn sanitize_strategy(input: &Value, existing: Option<&Value>, others: &[Valu
             created
         } else {
             let provided = clean_text(input.get("createdAt").and_then(Value::as_str), 40);
-            if provided.is_empty() { now_iso.to_string() } else { provided }
+            if provided.is_empty() {
+                now_iso.to_string()
+            } else {
+                provided
+            }
         }
     };
     let mut out = Map::new();
@@ -223,13 +281,43 @@ pub fn sanitize_strategy(input: &Value, existing: Option<&Value>, others: &[Valu
     out.insert("zeroSeller".into(), json!(zero_seller_tier));
     out.insert("match".into(), match_json(toggles));
     // Fee-exclusive unless the seller asks for the CardTrader ask itself.
-    out.insert("feeExclusive".into(), json!(input.get("feeExclusive") != Some(&Value::Bool(false))));
+    out.insert(
+        "feeExclusive".into(),
+        json!(input.get("feeExclusive") != Some(&Value::Bool(false))),
+    );
     out.insert("action".into(), json!(action));
-    out.insert("amountPct".into(), json!(round4(number_or(f64_field(input, &["amountPct"]), 0.0, 0.0, 90.0))));
-    out.insert("amountPkn".into(), json!(round2(number_or(f64_field(input, &["amountPkn"]), 0.0, 0.0, 1_000_000.0))));
+    out.insert(
+        "amountPct".into(),
+        json!(round4(number_or(
+            f64_field(input, &["amountPct"]),
+            0.0,
+            0.0,
+            90.0
+        ))),
+    );
+    out.insert(
+        "amountPkn".into(),
+        json!(round2(number_or(
+            f64_field(input, &["amountPkn"]),
+            0.0,
+            0.0,
+            1_000_000.0
+        ))),
+    );
     out.insert("rounding".into(), json!(rounding));
-    out.insert("minPkn".into(), json!(round2(number_or(f64_field(input, &["minPkn"]), 0.0, 0.0, 1_000_000.0))));
-    out.insert("activatePaused".into(), json!(input.get("activatePaused") == Some(&Value::Bool(true))));
+    out.insert(
+        "minPkn".into(),
+        json!(round2(number_or(
+            f64_field(input, &["minPkn"]),
+            0.0,
+            0.0,
+            1_000_000.0
+        ))),
+    );
+    out.insert(
+        "activatePaused".into(),
+        json!(input.get("activatePaused") == Some(&Value::Bool(true))),
+    );
     let raw_icon = word(input, "icon", 20);
     let icon = if STRATEGY_ICONS.contains(&raw_icon.as_str()) {
         raw_icon
@@ -260,7 +348,10 @@ pub fn sanitize_strategy(input: &Value, existing: Option<&Value>, others: &[Valu
     if !color.is_empty() {
         out.insert("color".into(), json!(color));
     }
-    if let Some(scope) = existing.get("legacyScope").filter(|scope| scope.is_object()) {
+    if let Some(scope) = existing
+        .get("legacyScope")
+        .filter(|scope| scope.is_object())
+    {
         out.insert("legacyScope".into(), scope.clone());
     }
     out.insert("rules".into(), json!(RULES_VERSION));
@@ -283,7 +374,11 @@ pub fn source_bases(source: &str) -> &'static [&'static str] {
 /// old `matched` / `cheapest` reads as `offers`).
 pub fn basis_for(source: &str, raw: &str) -> &'static str {
     let bases = source_bases(source);
-    bases.iter().copied().find(|basis| *basis == raw).unwrap_or(bases[0])
+    bases
+        .iter()
+        .copied()
+        .find(|basis| *basis == raw)
+        .unwrap_or(bases[0])
 }
 
 /// The toggles a source's data can honour for a basis (`sourceSwitches`):
@@ -295,10 +390,21 @@ pub fn basis_for(source: &str, raw: &str) -> &'static str {
 /// reads as off.
 pub fn source_switches(source: &str, basis: &str) -> Match {
     match (source, basis) {
-        ("pokoin", "sold") => Match { condition: true, language: true, ..Match::ANY },
+        ("pokoin", "sold") => Match {
+            condition: true,
+            language: true,
+            ..Match::ANY
+        },
         ("pokoin", _) => Match::ANY,
-        ("cardmarket", _) => Match { finish: true, ..Match::ANY },
-        ("tcgplayer", _) => Match { finish: true, first_edition: true, ..Match::ANY },
+        ("cardmarket", _) => Match {
+            finish: true,
+            ..Match::ANY
+        },
+        ("tcgplayer", _) => Match {
+            finish: true,
+            first_edition: true,
+            ..Match::ANY
+        },
         _ => Match::EXACT,
     }
 }
@@ -319,7 +425,11 @@ pub fn effective_match(strategy: &Value) -> Match {
 /// A stored strategy's source (unknown: CardTrader) and basis.
 pub fn source_and_basis(strategy: &Value) -> (&'static str, &'static str) {
     let raw = word(strategy, "source", 20);
-    let source = SOURCES.iter().copied().find(|known| *known == raw).unwrap_or("cardtrader");
+    let source = SOURCES
+        .iter()
+        .copied()
+        .find(|known| *known == raw)
+        .unwrap_or("cardtrader");
     (source, basis_for(source, &word(strategy, "basis", 20)))
 }
 
@@ -369,14 +479,20 @@ pub fn upgrade_stored_strategy(stored: &Value, earlier: &[Value], now_iso: &str)
     }
     // Saved before RULES_VERSION 2: a sold median ignored the toggles (the
     // `""` sold entry is that median), and Pokoin's "sold" was CardTrader's.
-    if stored.get("rules").and_then(Value::as_u64).unwrap_or(1) < RULES_VERSION && word(stored, "basis", 20) == "sold" {
+    if stored.get("rules").and_then(Value::as_u64).unwrap_or(1) < RULES_VERSION
+        && word(stored, "basis", 20) == "sold"
+    {
         if word(stored, "source", 20) == "pokoin" {
             input["source"] = json!("cardtrader");
         }
         input["match"] = match_json(Match::ANY);
     }
     let base = clean_text(stored.get("name").and_then(Value::as_str), 74);
-    let base = if base.is_empty() { "Strategy".to_string() } else { base };
+    let base = if base.is_empty() {
+        "Strategy".to_string()
+    } else {
+        base
+    };
     let id = clean_text(stored.get("id").and_then(Value::as_str), 40);
     let mut name = base.clone();
     let mut n = 2;
@@ -390,7 +506,11 @@ pub fn upgrade_stored_strategy(stored: &Value, earlier: &[Value], now_iso: &str)
         existing["legacyScope"] = scope;
     }
     let updated_at = clean_text(stored.get("updatedAt").and_then(Value::as_str), 40);
-    let when = if updated_at.is_empty() { now_iso } else { updated_at.as_str() };
+    let when = if updated_at.is_empty() {
+        now_iso
+    } else {
+        updated_at.as_str()
+    };
     sanitize_strategy(&input, Some(&existing), earlier, when)
         .expect("an upgraded strategy has a unique name, a source and an action")
 }
@@ -400,9 +520,17 @@ pub fn upgrade_stored_strategy(stored: &Value, earlier: &[Value], now_iso: &str)
 pub fn sanitize_settings(input: Option<&Value>) -> Value {
     let raw = input.unwrap_or(&Value::Null);
     let source = word(raw, "defaultSource", 20);
-    let default_source = if SOURCES.contains(&source.as_str()) { source } else { "cardtrader".to_string() };
+    let default_source = if SOURCES.contains(&source.as_str()) {
+        source
+    } else {
+        "cardtrader".to_string()
+    };
     let currency = word(raw, "currency", 3).to_uppercase();
-    let currency = if CURRENCIES.contains(&currency.as_str()) { currency } else { "EUR".to_string() };
+    let currency = if CURRENCIES.contains(&currency.as_str()) {
+        currency
+    } else {
+        "EUR".to_string()
+    };
     json!({
         "defaultSource": default_source,
         "autoMarketColumn": raw.get("autoMarketColumn") == Some(&Value::Bool(true)),
@@ -412,22 +540,42 @@ pub fn sanitize_settings(input: Option<&Value>) -> Value {
 
 /// Validate + normalize one pricing group: `{ id, name, strategyId,
 /// autoDaily }`. The strategy must be one of the seller's; names are unique.
-pub fn sanitize_group(input: &Value, existing: Option<&Value>, strategies: &[Value], others: &[Value]) -> ApiResult<Value> {
+pub fn sanitize_group(
+    input: &Value,
+    existing: Option<&Value>,
+    strategies: &[Value],
+    others: &[Value],
+) -> ApiResult<Value> {
     let existing = existing.unwrap_or(&Value::Null);
     let id = {
         let id = kept_text(input, existing, "id", 40);
-        if id.is_empty() { new_id("pg") } else { id }
+        if id.is_empty() {
+            new_id("pg")
+        } else {
+            id
+        }
     };
     let name = clean_text(input.get("name").and_then(Value::as_str), 80);
     if name.is_empty() {
-        return Err(ApiError::bad_request("Group name is required.").with_code("group_name_required"));
+        return Err(
+            ApiError::bad_request("Group name is required.").with_code("group_name_required")
+        );
     }
     if name_taken(&name, &id, others) {
-        return Err(ApiError::conflict(format!("You already have a group named “{name}”.")).with_code("group_name_taken"));
+        return Err(
+            ApiError::conflict(format!("You already have a group named “{name}”."))
+                .with_code("group_name_taken"),
+        );
     }
     let strategy_id = kept_text(input, existing, "strategyId", 40);
-    if !strategies.iter().any(|s| s.get("id").and_then(Value::as_str) == Some(strategy_id.as_str())) {
-        return Err(ApiError::bad_request("Pick one of your strategies for this group.").with_code("pricing_strategy_unknown"));
+    if !strategies
+        .iter()
+        .any(|s| s.get("id").and_then(Value::as_str) == Some(strategy_id.as_str()))
+    {
+        return Err(
+            ApiError::bad_request("Pick one of your strategies for this group.")
+                .with_code("pricing_strategy_unknown"),
+        );
     }
     let auto_daily = match input.get("autoDaily") {
         Some(Value::Bool(on)) => *on,
@@ -448,7 +596,12 @@ fn match_of(input: &Value, raw_basis: &str) -> Match {
     match input.get("match").filter(|m| m.is_object()) {
         Some(m) => {
             let on = |key: &str| m.get(key) != Some(&Value::Bool(false));
-            Match { condition: on("condition"), language: on("language"), finish: on("finish"), first_edition: on("firstEdition") }
+            Match {
+                condition: on("condition"),
+                language: on("language"),
+                finish: on("finish"),
+                first_edition: on("firstEdition"),
+            }
         }
         None if raw_basis == "cheapest" => Match::ANY,
         None => Match::EXACT,
@@ -472,11 +625,16 @@ pub fn match_summary(m: Match) -> String {
     if m == Match::ANY {
         return "any copy".into();
     }
-    let names: Vec<&str> = [(m.condition, "condition"), (m.language, "language"), (m.finish, "finish"), (m.first_edition, "1st edition")]
-        .iter()
-        .filter(|(on, _)| *on)
-        .map(|(_, name)| *name)
-        .collect();
+    let names: Vec<&str> = [
+        (m.condition, "condition"),
+        (m.language, "language"),
+        (m.finish, "finish"),
+        (m.first_edition, "1st edition"),
+    ]
+    .iter()
+    .filter(|(on, _)| *on)
+    .map(|(_, name)| *name)
+    .collect();
     match names.split_last() {
         Some((last, [])) => format!("same {last}"),
         Some((last, rest)) => format!("same {} and {last}", rest.join(", ")),
@@ -550,7 +708,9 @@ pub fn strategy_comp(comp: &Value, strategy: &Value) -> Option<f64> {
             .and_then(|entry| choose(entry.get("pkn"), entry.get("grossPkn")));
     }
     if let Some(map) = comp.get("ctMatch").and_then(Value::as_object) {
-        return map.get(&m.key()).and_then(|entry| choose(entry.get("pkn"), entry.get("grossPkn")));
+        return map
+            .get(&m.key())
+            .and_then(|entry| choose(entry.get("pkn"), entry.get("grossPkn")));
     }
     match m {
         Match::EXACT => choose(comp.get("ctMatchedPkn"), comp.get("ctMatchedGrossPkn")),
@@ -572,18 +732,32 @@ fn rounding_of(strategy: &Value) -> Rounding {
 /// rounding and the floor in the verified integer core
 /// (`ct_fees::floor_price_rounded`), then cents. `None` for no comp, a comp
 /// beyond the proofs' range, or a target of 0 or less.
+/// Minimum undercut step: 1 euro cent (2 PKN) so an `undercut` strategy
+/// always lands strictly below the competitor's ask regardless of rounding
+/// or small percentage calculations (unless `minPkn` floor overrides).
+const MIN_UNDERCUT_PKN: f64 = 2.0;
+
 pub fn evaluate_strategy_target(comp_pkn: Option<f64>, strategy: &Value) -> Option<f64> {
-    let comp = comp_pkn.filter(|comp| comp.is_finite() && *comp > 0.0 && *comp <= MAX_ASK_PKN as f64)?;
+    let comp =
+        comp_pkn.filter(|comp| comp.is_finite() && *comp > 0.0 && *comp <= MAX_ASK_PKN as f64)?;
     let pct = number_or(f64_field(strategy, &["amountPct"]), 0.0, 0.0, 90.0);
     let flat = number_or(f64_field(strategy, &["amountPkn"]), 0.0, 0.0, 1_000_000.0);
-    let target = match strategy.get("action").and_then(Value::as_str) {
-        Some("undercut") => comp * (1.0 - pct / 100.0) - flat,
+    let action = strategy.get("action").and_then(Value::as_str);
+    let target = match action {
+        Some("undercut") => (comp * (1.0 - pct / 100.0) - flat).min(comp - MIN_UNDERCUT_PKN),
         Some("premium") => comp * (1.0 + pct / 100.0) + flat,
         _ => comp,
     };
     let floor = number_or(f64_field(strategy, &["minPkn"]), 0.0, 0.0, 1_000_000.0);
     let scaled = |pkn: f64| (pkn * SCALE as f64).round() as i128;
-    let result = floor_price_rounded(scaled(target), rounding_of(strategy), scaled(floor));
+    let floor_scaled = scaled(floor);
+    let mut result = floor_price_rounded(scaled(target), rounding_of(strategy), floor_scaled);
+    if action == Some("undercut") && result > floor_scaled {
+        let max_undercut_scaled = scaled(comp - MIN_UNDERCUT_PKN);
+        if result > max_undercut_scaled {
+            result = max_undercut_scaled.max(floor_scaled);
+        }
+    }
     if result <= 0 {
         return None;
     }
@@ -599,12 +773,21 @@ pub enum PlanOutcome {
     NoComp,
     /// Already at the target (and not to be put on sale).
     Unchanged,
-    Change { current: f64, comp_pkn: f64, target: f64, activate: bool },
+    Change {
+        current: f64,
+        comp_pkn: f64,
+        target: f64,
+        activate: bool,
+    },
 }
 
 /// One listing row (snake or camel case) against its comp.
 pub fn plan_row(row: &Value, comp: Option<&Value>, strategy: &Value) -> PlanOutcome {
-    let status = row.get("status").and_then(Value::as_str).unwrap_or("active").to_lowercase();
+    let status = row
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("active")
+        .to_lowercase();
     if status != "active" && status != "paused" {
         return PlanOutcome::Skipped;
     }
@@ -623,7 +806,12 @@ pub fn plan_row(row: &Value, comp: Option<&Value>, strategy: &Value) -> PlanOutc
     if (target - current).abs() < 0.01 && !activate {
         return PlanOutcome::Unchanged;
     }
-    PlanOutcome::Change { current, comp_pkn, target, activate }
+    PlanOutcome::Change {
+        current,
+        comp_pkn,
+        target,
+        activate,
+    }
 }
 
 /// Which of the comp's `sourceStatus` keys carries the freshness of a rule's
@@ -767,11 +955,28 @@ pub fn strategy_summary(strategy: &Value) -> String {
         parts.push(match_summary(effective_match(strategy)));
     }
     if source == "cardtrader" {
-        parts.push(if strategy.get("feeExclusive") == Some(&Value::Bool(false)) { "CardTrader ask" } else { "net of CardTrader fees" }.to_string());
+        parts.push(
+            if strategy.get("feeExclusive") == Some(&Value::Bool(false)) {
+                "CardTrader ask"
+            } else {
+                "net of CardTrader fees"
+            }
+            .to_string(),
+        );
     }
-    let flat = |sign: &str| if num("amountPkn") > 0.0 { format!(" {sign} {} PKN", trim_number(num("amountPkn"))) } else { String::new() };
+    let flat = |sign: &str| {
+        if num("amountPkn") > 0.0 {
+            format!(" {sign} {} PKN", trim_number(num("amountPkn")))
+        } else {
+            String::new()
+        }
+    };
     match get("action") {
-        "undercut" => parts.push(format!("undercut {}%{}", trim_number(num("amountPct")), flat("−"))),
+        "undercut" => parts.push(format!(
+            "undercut {}%{}",
+            trim_number(num("amountPct")),
+            flat("−")
+        )),
         "premium" => parts.push(format!("+{}%{}", trim_number(num("amountPct")), flat("+"))),
         _ => parts.push("match".into()),
     }
@@ -850,14 +1055,46 @@ mod tests {
         for gone in ["game", "condition", "status", "language", "enabled", "junk"] {
             assert!(ok.get(gone).is_none(), "{gone} is not stored");
         }
-        let err = |input: Value, others: &[Value]| sanitize_strategy(&input, None, others, now()).unwrap_err();
-        assert_eq!(err(json!({"source": "pokoin", "action": "match"}), &[]).code.as_deref(), Some("strategy_name_required"));
-        assert_eq!(err(json!({"name": "x", "source": "ebay", "action": "match"}), &[]).message, "Pricer source must be cardtrader, pokoin, cardmarket, cardmarketoffers or tcgplayer.");
-        assert_eq!(err(json!({"name": "x", "source": "pokoin", "action": "nuke"}), &[]).message, "Strategy action must be match, undercut or premium.");
-        let taken = err(json!({"name": " undercut 5% ", "source": "pokoin", "action": "match"}), &[ok.clone()]);
-        assert_eq!((taken.status, taken.code.as_deref()), (409, Some("strategy_name_taken")));
+        let err = |input: Value, others: &[Value]| {
+            sanitize_strategy(&input, None, others, now()).unwrap_err()
+        };
+        assert_eq!(
+            err(json!({"source": "pokoin", "action": "match"}), &[])
+                .code
+                .as_deref(),
+            Some("strategy_name_required")
+        );
+        assert_eq!(
+            err(
+                json!({"name": "x", "source": "ebay", "action": "match"}),
+                &[]
+            )
+            .message,
+            "Pricer source must be cardtrader, pokoin, cardmarket, cardmarketoffers or tcgplayer."
+        );
+        assert_eq!(
+            err(
+                json!({"name": "x", "source": "pokoin", "action": "nuke"}),
+                &[]
+            )
+            .message,
+            "Strategy action must be match, undercut or premium."
+        );
+        let taken = err(
+            json!({"name": " undercut 5% ", "source": "pokoin", "action": "match"}),
+            std::slice::from_ref(&ok),
+        );
+        assert_eq!(
+            (taken.status, taken.code.as_deref()),
+            (409, Some("strategy_name_taken"))
+        );
         // Renaming a strategy to its own name is not a clash.
-        let same = sanitize_strategy(&json!({"id": ok["id"], "name": "UNDERCUT 5%", "source": "pokoin", "action": "match"}), Some(&ok), &[ok.clone()], now());
+        let same = sanitize_strategy(
+            &json!({"id": ok["id"], "name": "UNDERCUT 5%", "source": "pokoin", "action": "match"}),
+            Some(&ok),
+            std::slice::from_ref(&ok),
+            now(),
+        );
         assert!(same.is_ok());
     }
 
@@ -869,11 +1106,32 @@ mod tests {
             Some(&existing), &[], now(),
         )
         .unwrap();
-        assert_eq!((out["id"].clone(), out["createdAt"].clone()), (json!("st_keep"), json!("2025-01-01T00:00:00.000Z")));
-        assert_eq!((out["amountPct"].clone(), out["amountPkn"].clone()), (json!(90.0), json!(0.0)));
-        assert_eq!((out["basis"].clone(), out["feeExclusive"].clone(), out["activatePaused"].clone()), (json!("offers"), json!(false), json!(false)));
-        assert_eq!(out["match"], json!({"condition": true, "language": true, "finish": true, "firstEdition": true}), "no toggles sent: all exact");
-        assert_eq!(out["legacyScope"], json!({"game": "riftbound"}), "the old scope survives edits until it became a group");
+        assert_eq!(
+            (out["id"].clone(), out["createdAt"].clone()),
+            (json!("st_keep"), json!("2025-01-01T00:00:00.000Z"))
+        );
+        assert_eq!(
+            (out["amountPct"].clone(), out["amountPkn"].clone()),
+            (json!(90.0), json!(0.0))
+        );
+        assert_eq!(
+            (
+                out["basis"].clone(),
+                out["feeExclusive"].clone(),
+                out["activatePaused"].clone()
+            ),
+            (json!("offers"), json!(false), json!(false))
+        );
+        assert_eq!(
+            out["match"],
+            json!({"condition": true, "language": true, "finish": true, "firstEdition": true}),
+            "no toggles sent: all exact"
+        );
+        assert_eq!(
+            out["legacyScope"],
+            json!({"game": "riftbound"}),
+            "the old scope survives edits until it became a group"
+        );
         assert_eq!(out["updatedAt"], now());
     }
 
@@ -883,51 +1141,130 @@ mod tests {
                          "rounding": "down", "game": "Riftbound", "status": "paused", "condition": "Poor", "activatePaused": true,
                          "enabled": true, "createdAt": "2026-10-21T00:00:00.000Z", "updatedAt": "2026-10-22T00:00:00.000Z"});
         let up = upgrade_stored_strategy(&old, &[], now());
-        assert_eq!(up["legacyScope"], json!({"game": "riftbound", "status": "paused", "condition": "POOR", "language": ""}));
-        assert_eq!((up["rounding"].clone(), up["basis"].clone(), up["activatePaused"].clone()), (json!("down"), json!("offers"), json!(true)));
-        assert_eq!(up["match"], json!({"condition": false, "language": false, "finish": false, "firstEdition": false}), "the old cheapest copy is every toggle off");
-        assert_eq!(up["updatedAt"], "2026-10-22T00:00:00.000Z", "reading is not an edit");
+        assert_eq!(
+            up["legacyScope"],
+            json!({"game": "riftbound", "status": "paused", "condition": "POOR", "language": ""})
+        );
+        assert_eq!(
+            (
+                up["rounding"].clone(),
+                up["basis"].clone(),
+                up["activatePaused"].clone()
+            ),
+            (json!("down"), json!("offers"), json!(true))
+        );
+        assert_eq!(
+            up["match"],
+            json!({"condition": false, "language": false, "finish": false, "firstEdition": false}),
+            "the old cheapest copy is every toggle off"
+        );
+        assert_eq!(
+            up["updatedAt"], "2026-10-22T00:00:00.000Z",
+            "reading is not an edit"
+        );
         assert!(up.get("game").is_none());
         // No scope, or switched off: nothing to turn into a group.
         assert!(legacy_scope(&json!({"name": "All", "game": "", "status": ""})).is_none());
-        assert!(legacy_scope(&json!({"name": "Off", "game": "pokemon", "enabled": false})).is_none());
+        assert!(
+            legacy_scope(&json!({"name": "Off", "game": "pokemon", "enabled": false})).is_none()
+        );
         // Duplicate and missing names become unique readable ones.
-        let twin = upgrade_stored_strategy(&json!({"id": "st_2", "name": "riftbound PAUSED", "source": "x", "action": "y"}), &[up.clone()], now());
-        assert_eq!((twin["name"].clone(), twin["source"].clone(), twin["action"].clone()), (json!("riftbound PAUSED (2)"), json!("cardtrader"), json!("match")));
-        assert_eq!(upgrade_stored_strategy(&json!({"id": "st_3"}), &[], now())["name"], "Strategy");
+        let twin = upgrade_stored_strategy(
+            &json!({"id": "st_2", "name": "riftbound PAUSED", "source": "x", "action": "y"}),
+            std::slice::from_ref(&up),
+            now(),
+        );
+        assert_eq!(
+            (
+                twin["name"].clone(),
+                twin["source"].clone(),
+                twin["action"].clone()
+            ),
+            (
+                json!("riftbound PAUSED (2)"),
+                json!("cardtrader"),
+                json!("match")
+            )
+        );
+        assert_eq!(
+            upgrade_stored_strategy(&json!({"id": "st_3"}), &[], now())["name"],
+            "Strategy"
+        );
     }
 
     #[test]
     fn a_sold_strategy_saved_before_rules_2_keeps_its_price() {
-        let exact = json!({"condition": true, "language": true, "finish": true, "firstEdition": true});
-        let any = json!({"condition": false, "language": false, "finish": false, "firstEdition": false});
+        let exact =
+            json!({"condition": true, "language": true, "finish": true, "firstEdition": true});
+        let any =
+            json!({"condition": false, "language": false, "finish": false, "firstEdition": false});
         let old = |source: &str| json!({"id": "st_s", "name": "Sold", "source": source, "basis": "sold", "action": "match", "match": exact});
         // CardTrader sold ignored the toggles: now "any copy", whose entry is that median.
         let ct = upgrade_stored_strategy(&old("cardtrader"), &[], now());
-        assert_eq!((ct["source"].clone(), ct["basis"].clone(), ct["match"].clone(), ct["rules"].clone()), (json!("cardtrader"), json!("sold"), any.clone(), json!(2)));
+        assert_eq!(
+            (
+                ct["source"].clone(),
+                ct["basis"].clone(),
+                ct["match"].clone(),
+                ct["rules"].clone()
+            ),
+            (json!("cardtrader"), json!("sold"), any.clone(), json!(2))
+        );
         // Pokoin "sold" was CardTrader's sold median.
         let pk = upgrade_stored_strategy(&old("pokoin"), &[], now());
-        assert_eq!((pk["source"].clone(), pk["basis"].clone(), pk["match"].clone()), (json!("cardtrader"), json!("sold"), any.clone()));
+        assert_eq!(
+            (
+                pk["source"].clone(),
+                pk["basis"].clone(),
+                pk["match"].clone()
+            ),
+            (json!("cardtrader"), json!("sold"), any.clone())
+        );
         // Saved under rules 2: read as saved.
         let mut new = old("pokoin");
         new["rules"] = json!(2);
         let kept = upgrade_stored_strategy(&new, &[], now());
-        assert_eq!((kept["source"].clone(), kept["match"].clone()), (json!("pokoin"), exact.clone()));
+        assert_eq!(
+            (kept["source"].clone(), kept["match"].clone()),
+            (json!("pokoin"), exact.clone())
+        );
         // Offers strategies are untouched.
-        let offers = upgrade_stored_strategy(&json!({"id": "st_o", "name": "O", "source": "cardtrader", "action": "match", "match": exact}), &[], now());
+        let offers = upgrade_stored_strategy(
+            &json!({"id": "st_o", "name": "O", "source": "cardtrader", "action": "match", "match": exact}),
+            &[],
+            now(),
+        );
         assert_eq!(offers["match"], exact);
     }
 
     #[test]
     fn each_source_has_its_bases_and_switches() {
         let saved = |source: &str, basis: &str| {
-            sanitize_strategy(&json!({"name": "s", "source": source, "basis": basis, "action": "match"}), None, &[], now()).unwrap()
+            sanitize_strategy(
+                &json!({"name": "s", "source": source, "basis": basis, "action": "match"}),
+                None,
+                &[],
+                now(),
+            )
+            .unwrap()
         };
         assert_eq!(saved("cardmarket", "avg7")["basis"], "avg7");
-        assert_eq!(saved("cardmarket", "sold")["basis"], "trend", "not a Cardmarket basis: its default");
-        assert_eq!(saved("cardmarketoffers", "")["basis"], "pro", "a professional floor by default");
+        assert_eq!(
+            saved("cardmarket", "sold")["basis"],
+            "trend",
+            "not a Cardmarket basis: its default"
+        );
+        assert_eq!(
+            saved("cardmarketoffers", "")["basis"],
+            "pro",
+            "a professional floor by default"
+        );
         assert_eq!(saved("cardmarketoffers", "private")["basis"], "private");
-        assert_eq!(saved("cardmarketoffers", "trend")["basis"], "pro", "the guide's columns are not seller types");
+        assert_eq!(
+            saved("cardmarketoffers", "trend")["basis"],
+            "pro",
+            "the guide's columns are not seller types"
+        );
         assert_eq!(saved("tcgplayer", "")["basis"], "market");
         assert_eq!(saved("tcgplayer", "low")["basis"], "low");
         assert_eq!(saved("pokoin", "matched")["basis"], "offers");
@@ -935,17 +1272,56 @@ mod tests {
         assert_eq!(saved("cardtrader", "sold")["rules"], 2);
         // The toggles stay as saved; only those the source honours count.
         let all = json!({"source": "tcgplayer", "basis": "mid"});
-        assert_eq!(effective_match(&all), Match { finish: true, first_edition: true, ..Match::ANY });
-        assert_eq!(effective_match(&json!({"source": "cardmarket"})), Match { finish: true, ..Match::ANY });
-        assert_eq!(effective_match(&json!({"source": "cardmarketoffers"})), Match::EXACT, "a scanned facet answers all four");
-        assert_eq!(effective_match(&json!({"source": "cardmarketoffers", "basis": "private"})), Match::EXACT);
-        assert_eq!(effective_match(&json!({"source": "pokoin", "basis": "sold"})), Match { condition: true, language: true, ..Match::ANY });
-        assert_eq!(effective_match(&json!({"source": "pokoin"})), Match::ANY);
-        assert_eq!(effective_match(&json!({"source": "cardtrader", "basis": "sold"})), Match::EXACT);
-        assert_eq!(effective_match(&json!({"source": "x"})), Match::EXACT, "unknown source: CardTrader");
         assert_eq!(
-            effective_match(&json!({"source": "tcgplayer", "match": {"condition": true, "language": true, "finish": false, "firstEdition": true}})),
-            Match { first_edition: true, ..Match::ANY }
+            effective_match(&all),
+            Match {
+                finish: true,
+                first_edition: true,
+                ..Match::ANY
+            }
+        );
+        assert_eq!(
+            effective_match(&json!({"source": "cardmarket"})),
+            Match {
+                finish: true,
+                ..Match::ANY
+            }
+        );
+        assert_eq!(
+            effective_match(&json!({"source": "cardmarketoffers"})),
+            Match::EXACT,
+            "a scanned facet answers all four"
+        );
+        assert_eq!(
+            effective_match(&json!({"source": "cardmarketoffers", "basis": "private"})),
+            Match::EXACT
+        );
+        assert_eq!(
+            effective_match(&json!({"source": "pokoin", "basis": "sold"})),
+            Match {
+                condition: true,
+                language: true,
+                ..Match::ANY
+            }
+        );
+        assert_eq!(effective_match(&json!({"source": "pokoin"})), Match::ANY);
+        assert_eq!(
+            effective_match(&json!({"source": "cardtrader", "basis": "sold"})),
+            Match::EXACT
+        );
+        assert_eq!(
+            effective_match(&json!({"source": "x"})),
+            Match::EXACT,
+            "unknown source: CardTrader"
+        );
+        assert_eq!(
+            effective_match(
+                &json!({"source": "tcgplayer", "match": {"condition": true, "language": true, "finish": false, "firstEdition": true}})
+            ),
+            Match {
+                first_edition: true,
+                ..Match::ANY
+            }
         );
     }
 
@@ -964,17 +1340,43 @@ mod tests {
             },
         });
         let s = |v: Value| strategy_comp(&comp, &v);
-        assert_eq!(s(json!({"basis": "sold"})), Some(40.04), "CardTrader sold honours the toggles now");
-        assert_eq!(s(json!({"basis": "sold", "feeExclusive": false})), Some(44.0));
-        assert_eq!(s(json!({"basis": "sold", "match": {"condition": false, "language": false, "finish": false, "firstEdition": false}})), Some(30.0));
-        assert_eq!(s(json!({"basis": "sold", "match": {"condition": false}})), None, "no sale with those details: no price");
+        assert_eq!(
+            s(json!({"basis": "sold"})),
+            Some(40.04),
+            "CardTrader sold honours the toggles now"
+        );
+        assert_eq!(
+            s(json!({"basis": "sold", "feeExclusive": false})),
+            Some(44.0)
+        );
+        assert_eq!(
+            s(
+                json!({"basis": "sold", "match": {"condition": false, "language": false, "finish": false, "firstEdition": false}})
+            ),
+            Some(30.0)
+        );
+        assert_eq!(
+            s(json!({"basis": "sold", "match": {"condition": false}})),
+            None,
+            "no sale with those details: no price"
+        );
         assert_eq!(s(json!({"source": "pokoin", "basis": "sold"})), Some(60.0));
         assert_eq!(s(json!({"source": "pokoin"})), Some(40.0));
         assert_eq!(s(json!({"source": "cardmarket"})), Some(30.0));
-        assert_eq!(s(json!({"source": "cardmarket", "match": {"finish": false}})), Some(24.0));
+        assert_eq!(
+            s(json!({"source": "cardmarket", "match": {"finish": false}})),
+            Some(24.0)
+        );
         assert_eq!(s(json!({"source": "cardmarket", "basis": "avg30"})), None);
-        assert_eq!(s(json!({"source": "cardmarketoffers"})), Some(60.0), "professional by default, all four toggles on");
-        assert_eq!(s(json!({"source": "cardmarketoffers", "basis": "private"})), Some(20.0));
+        assert_eq!(
+            s(json!({"source": "cardmarketoffers"})),
+            Some(60.0),
+            "professional by default, all four toggles on"
+        );
+        assert_eq!(
+            s(json!({"source": "cardmarketoffers", "basis": "private"})),
+            Some(20.0)
+        );
         assert_eq!(
             s(json!({"source": "cardmarketoffers", "basis": "all"})),
             Some(20.0),
@@ -995,42 +1397,115 @@ mod tests {
             Some(40.0),
             "all sellers falls back to pro when private has no facet"
         );
-        assert_eq!(s(json!({"source": "cardmarketoffers", "match": {"finish": false, "firstEdition": false}})), Some(50.0));
-        assert_eq!(s(json!({"source": "cardmarketoffers", "match": {"condition": false, "language": false, "finish": false, "firstEdition": false}})), Some(40.0));
-        assert_eq!(s(json!({"source": "cardmarketoffers", "basis": "private", "match": {"condition": false}})), None, "no private facet answers: no price, never the pro one");
-        assert_eq!(s(json!({"source": "cardmarketoffers", "basis": "trend"})), Some(60.0), "an unknown basis reads as the source's default");
-        assert_eq!(s(json!({"source": "tcgplayer", "feeExclusive": false})), Some(55.56));
-        assert_eq!(s(json!({"source": "tcgplayer", "match": {"firstEdition": false}})), None);
+        assert_eq!(
+            s(
+                json!({"source": "cardmarketoffers", "match": {"finish": false, "firstEdition": false}})
+            ),
+            Some(50.0)
+        );
+        assert_eq!(
+            s(
+                json!({"source": "cardmarketoffers", "match": {"condition": false, "language": false, "finish": false, "firstEdition": false}})
+            ),
+            Some(40.0)
+        );
+        assert_eq!(
+            s(
+                json!({"source": "cardmarketoffers", "basis": "private", "match": {"condition": false}})
+            ),
+            None,
+            "no private facet answers: no price, never the pro one"
+        );
+        assert_eq!(
+            s(json!({"source": "cardmarketoffers", "basis": "trend"})),
+            Some(60.0),
+            "an unknown basis reads as the source's default"
+        );
+        assert_eq!(
+            s(json!({"source": "tcgplayer", "feeExclusive": false})),
+            Some(55.56)
+        );
+        assert_eq!(
+            s(json!({"source": "tcgplayer", "match": {"firstEdition": false}})),
+            None
+        );
         // An answer from before the block: CardTrader's sold median, nothing else.
         let old = json!({"soldMedianPkn": 30, "pokoinCheapestPkn": 40});
         assert_eq!(strategy_comp(&old, &json!({"basis": "sold"})), Some(30.0));
         assert_eq!(strategy_comp(&old, &json!({"source": "cardmarket"})), None);
-        assert_eq!(strategy_comp(&old, &json!({"source": "pokoin", "basis": "sold"})), None);
+        assert_eq!(
+            strategy_comp(&old, &json!({"source": "pokoin", "basis": "sold"})),
+            None
+        );
     }
 
     #[test]
     fn a_legacy_scope_matches_what_the_old_pricer_matched() {
-        let scope = json!({"game": "riftbound", "status": "paused", "condition": "NM", "language": "EN"});
+        let scope =
+            json!({"game": "riftbound", "status": "paused", "condition": "NM", "language": "EN"});
         let row = json!({"marketplace_game": "riftbound", "status": "paused", "condition": "nm", "language": "en"});
         assert!(legacy_scope_matches(&scope, &row));
-        assert!(!legacy_scope_matches(&scope, &json!({"marketplace_game": "pokemon", "status": "paused", "condition": "NM", "language": "EN"})));
-        assert!(!legacy_scope_matches(&json!({}), &json!({"status": "sold_out"})), "sold out or removed: never");
-        assert!(legacy_scope_matches(&json!({"game": "pokemon", "condition": "NM"}), &json!({"status": "active"})), "no game is Pokémon, no condition NM");
+        assert!(!legacy_scope_matches(
+            &scope,
+            &json!({"marketplace_game": "pokemon", "status": "paused", "condition": "NM", "language": "EN"})
+        ));
+        assert!(
+            !legacy_scope_matches(&json!({}), &json!({"status": "sold_out"})),
+            "sold out or removed: never"
+        );
+        assert!(
+            legacy_scope_matches(
+                &json!({"game": "pokemon", "condition": "NM"}),
+                &json!({"status": "active"})
+            ),
+            "no game is Pokémon, no condition NM"
+        );
     }
 
     #[test]
     fn groups_are_named_unique_and_use_one_of_the_sellers_strategies() {
         let strategies = [json!({"id": "st_a", "name": "Match"})];
-        let group = sanitize_group(&json!({"name": "Riftbound bulk", "strategyId": "st_a", "autoDaily": true}), None, &strategies, &[]).unwrap();
+        let group = sanitize_group(
+            &json!({"name": "Riftbound bulk", "strategyId": "st_a", "autoDaily": true}),
+            None,
+            &strategies,
+            &[],
+        )
+        .unwrap();
         assert!(group["id"].as_str().unwrap().starts_with("pg_"));
-        assert_eq!((group["strategyId"].clone(), group["autoDaily"].clone()), (json!("st_a"), json!(true)));
-        let err = |input: Value| sanitize_group(&input, None, &strategies, &[group.clone()]).unwrap_err().code;
-        assert_eq!(err(json!({"name": "", "strategyId": "st_a"})).as_deref(), Some("group_name_required"));
-        assert_eq!(err(json!({"name": "RIFTBOUND BULK", "strategyId": "st_a"})).as_deref(), Some("group_name_taken"));
-        assert_eq!(err(json!({"name": "Other", "strategyId": "st_nope"})).as_deref(), Some("pricing_strategy_unknown"));
+        assert_eq!(
+            (group["strategyId"].clone(), group["autoDaily"].clone()),
+            (json!("st_a"), json!(true))
+        );
+        let err = |input: Value| {
+            sanitize_group(&input, None, &strategies, std::slice::from_ref(&group))
+                .unwrap_err()
+                .code
+        };
+        assert_eq!(
+            err(json!({"name": "", "strategyId": "st_a"})).as_deref(),
+            Some("group_name_required")
+        );
+        assert_eq!(
+            err(json!({"name": "RIFTBOUND BULK", "strategyId": "st_a"})).as_deref(),
+            Some("group_name_taken")
+        );
+        assert_eq!(
+            err(json!({"name": "Other", "strategyId": "st_nope"})).as_deref(),
+            Some("pricing_strategy_unknown")
+        );
         // A rename keeps the strategy and the daily switch.
-        let renamed = sanitize_group(&json!({"id": group["id"], "name": "Riftbound"}), Some(&group), &strategies, &[group.clone()]).unwrap();
-        assert_eq!((renamed["strategyId"].clone(), renamed["autoDaily"].clone()), (json!("st_a"), json!(true)));
+        let renamed = sanitize_group(
+            &json!({"id": group["id"], "name": "Riftbound"}),
+            Some(&group),
+            &strategies,
+            std::slice::from_ref(&group),
+        )
+        .unwrap();
+        assert_eq!(
+            (renamed["strategyId"].clone(), renamed["autoDaily"].clone()),
+            (json!("st_a"), json!(true))
+        );
     }
 
     #[test]
@@ -1041,10 +1516,23 @@ mod tests {
         assert_eq!(s(json!({"feeExclusive": false})), Some(28.0));
         assert_eq!(s(json!({"basis": "cheapest"})), Some(25.56));
         assert_eq!(s(json!({"basis": "sold"})), Some(30.0));
-        assert_eq!(s(json!({"basis": "sold", "feeExclusive": false})), Some(33.0));
+        assert_eq!(
+            s(json!({"basis": "sold", "feeExclusive": false})),
+            Some(33.0)
+        );
         assert_eq!(s(json!({"source": "pokoin"})), Some(40.0));
-        assert_eq!(strategy_comp(&json!({"soldMedianPkn": 30}), &json!({"source": "pokoin"})), Some(30.0));
-        assert_eq!(strategy_comp(&json!({"ctMatchedPkn": 25.56}), &json!({"feeExclusive": false})), Some(25.56), "no gross field: the net");
+        assert_eq!(
+            strategy_comp(&json!({"soldMedianPkn": 30}), &json!({"source": "pokoin"})),
+            Some(30.0)
+        );
+        assert_eq!(
+            strategy_comp(
+                &json!({"ctMatchedPkn": 25.56}),
+                &json!({"feeExclusive": false})
+            ),
+            Some(25.56),
+            "no gross field: the net"
+        );
         assert_eq!(strategy_comp(&json!({}), &json!({})), None);
     }
 
@@ -1114,24 +1602,86 @@ mod tests {
             },
         });
         let toggles = |c: bool, l: bool, f: bool, e: bool| json!({"match": {"condition": c, "language": l, "finish": f, "firstEdition": e}});
-        assert_eq!(strategy_comp(&comp, &toggles(true, true, true, true)), Some(25.56));
-        assert_eq!(strategy_comp(&comp, &toggles(true, true, false, false)), Some(18.2));
-        assert_eq!(strategy_comp(&comp, &json!({"match": {"condition": true, "language": true, "finish": false, "firstEdition": false}, "feeExclusive": false})), Some(20.0));
-        assert_eq!(strategy_comp(&comp, &toggles(false, false, false, false)), Some(13.5));
-        assert_eq!(strategy_comp(&comp, &toggles(false, true, false, false)), None, "no offer in that language: no price");
+        assert_eq!(
+            strategy_comp(&comp, &toggles(true, true, true, true)),
+            Some(25.56)
+        );
+        assert_eq!(
+            strategy_comp(&comp, &toggles(true, true, false, false)),
+            Some(18.2)
+        );
+        assert_eq!(
+            strategy_comp(
+                &comp,
+                &json!({"match": {"condition": true, "language": true, "finish": false, "firstEdition": false}, "feeExclusive": false})
+            ),
+            Some(20.0)
+        );
+        assert_eq!(
+            strategy_comp(&comp, &toggles(false, false, false, false)),
+            Some(13.5)
+        );
+        assert_eq!(
+            strategy_comp(&comp, &toggles(false, true, false, false)),
+            None,
+            "no offer in that language: no price"
+        );
         // An answer from before `ctMatch`: only exact and any copy.
         let old = json!({"ctMatchedPkn": 25.56, "ctCheapestPkn": 13.5});
-        assert_eq!(strategy_comp(&old, &toggles(true, true, true, true)), Some(25.56));
-        assert_eq!(strategy_comp(&old, &toggles(false, false, false, false)), Some(13.5));
-        assert_eq!(strategy_comp(&old, &toggles(true, false, false, false)), None);
+        assert_eq!(
+            strategy_comp(&old, &toggles(true, true, true, true)),
+            Some(25.56)
+        );
+        assert_eq!(
+            strategy_comp(&old, &toggles(false, false, false, false)),
+            Some(13.5)
+        );
+        assert_eq!(
+            strategy_comp(&old, &toggles(true, false, false, false)),
+            None
+        );
         // Sold median and Pokoin ignore the toggles.
-        assert_eq!(strategy_comp(&json!({"soldMedianPkn": 30, "ctMatch": {}}), &json!({"basis": "sold", "match": {"condition": false}})), Some(30.0));
+        assert_eq!(
+            strategy_comp(
+                &json!({"soldMedianPkn": 30, "ctMatch": {}}),
+                &json!({"basis": "sold", "match": {"condition": false}})
+            ),
+            Some(30.0)
+        );
         // In words.
         assert_eq!(match_summary(Match::EXACT), "all exact");
         assert_eq!(match_summary(Match::ANY), "any copy");
-        assert_eq!(match_summary(Match { condition: true, ..Match::ANY }), "same condition");
-        assert_eq!(match_summary(Match { condition: true, language: true, first_edition: true, finish: false }), "same condition, language and 1st edition");
-        assert_eq!(Match::from_key(&Match { language: true, finish: true, ..Match::ANY }.key()), Match { language: true, finish: true, ..Match::ANY });
+        assert_eq!(
+            match_summary(Match {
+                condition: true,
+                ..Match::ANY
+            }),
+            "same condition"
+        );
+        assert_eq!(
+            match_summary(Match {
+                condition: true,
+                language: true,
+                first_edition: true,
+                finish: false
+            }),
+            "same condition, language and 1st edition"
+        );
+        assert_eq!(
+            Match::from_key(
+                &Match {
+                    language: true,
+                    finish: true,
+                    ..Match::ANY
+                }
+                .key()
+            ),
+            Match {
+                language: true,
+                finish: true,
+                ..Match::ANY
+            }
+        );
         assert_eq!(Match::all().count(), 16);
     }
 
@@ -1366,30 +1916,93 @@ mod tests {
 
     #[test]
     fn the_shared_examples_hold_as_on_the_web() {
-        let vectors: Value = serde_json::from_str(include_str!("../../../../market/src/pricer.vectors.json")).unwrap();
+        let vectors: Value =
+            serde_json::from_str(include_str!("../../../../market/src/pricer.vectors.json"))
+                .unwrap();
         let cases = vectors["cases"].as_array().unwrap();
         assert!(cases.len() >= 10);
         for (index, example) in cases.iter().enumerate() {
             let comp = &vectors["comps"][example["comp"].as_str().unwrap()];
             let comp_pkn = strategy_comp(comp, &example["strategy"]);
             assert_eq!(comp_pkn, example["compPkn"].as_f64(), "case {index}: comp");
-            assert_eq!(evaluate_strategy_target(comp_pkn, &example["strategy"]), example["target"].as_f64(), "case {index}: target");
+            assert_eq!(
+                evaluate_strategy_target(comp_pkn, &example["strategy"]),
+                example["target"].as_f64(),
+                "case {index}: target"
+            );
         }
     }
 
     #[test]
     fn target_math_matches_the_web() {
         let t = |comp: f64, s: Value| evaluate_strategy_target(Some(comp), &s);
-        assert_eq!(t(100.0, json!({"action": "undercut", "amountPct": 10, "amountPkn": 1})), Some(89.0));
-        assert_eq!(t(10.5, json!({"action": "premium", "amountPct": 20, "rounding": "integer"})), Some(13.0));
-        assert_eq!(t(25.56, json!({"rounding": "integer", "minPkn": 1})), Some(26.0));
+        assert_eq!(
+            t(
+                100.0,
+                json!({"action": "undercut", "amountPct": 10, "amountPkn": 1})
+            ),
+            Some(89.0)
+        );
+        assert_eq!(
+            t(
+                10.5,
+                json!({"action": "premium", "amountPct": 20, "rounding": "integer"})
+            ),
+            Some(13.0)
+        );
+        assert_eq!(
+            t(25.56, json!({"rounding": "integer", "minPkn": 1})),
+            Some(26.0)
+        );
         assert_eq!(t(25.56, json!({"rounding": "down"})), Some(25.0));
         assert_eq!(t(25.56, json!({"rounding": "up"})), Some(26.0));
-        assert_eq!(t(26.0, json!({"rounding": "up"})), Some(26.0), "a whole price is not pushed up");
-        assert_eq!(t(3.4, json!({"rounding": "down", "minPkn": 3.5})), Some(3.5), "the floor wins over rounding");
-        assert_eq!(t(100.0, json!({"action": "undercut", "amountPct": 90, "minPkn": 50})), Some(50.0));
-        assert_eq!(t(1.0, json!({"action": "undercut", "amountPkn": 5})), None, "never 0 or below");
-        assert_eq!(t(25.56789, json!({"rounding": "none"})), Some(25.57), "exact is cents");
+        assert_eq!(
+            t(26.0, json!({"rounding": "up"})),
+            Some(26.0),
+            "a whole price is not pushed up"
+        );
+        assert_eq!(
+            t(3.4, json!({"rounding": "down", "minPkn": 3.5})),
+            Some(3.5),
+            "the floor wins over rounding"
+        );
+        assert_eq!(
+            t(
+                100.0,
+                json!({"action": "undercut", "amountPct": 90, "minPkn": 50})
+            ),
+            Some(50.0)
+        );
+        assert_eq!(
+            t(1.0, json!({"action": "undercut", "amountPkn": 5})),
+            None,
+            "never 0 or below"
+        );
+        assert_eq!(t(638.0, json!({"action": "undercut"})), Some(636.0));
+        assert_eq!(
+            t(
+                638.0,
+                json!({"action": "undercut", "amountPct": 0.05, "rounding": "integer"})
+            ),
+            Some(636.0)
+        );
+        assert_eq!(
+            t(
+                638.0,
+                json!({"action": "undercut", "amountPkn": 0.5, "rounding": "up"})
+            ),
+            Some(636.0)
+        );
+        assert_eq!(
+            t(2.0, json!({"action": "undercut"})),
+            None,
+            "cannot undercut a 1-cent ask"
+        );
+        assert_eq!(
+            t(25.56789, json!({"rounding": "none"})),
+            Some(25.57),
+            "exact is cents"
+        );
         assert_eq!(t(1e13, json!({})), None, "beyond the proofs' range");
         assert_eq!(evaluate_strategy_target(None, &json!({})), None);
         assert_eq!(evaluate_strategy_target(Some(0.0), &json!({})), None);
@@ -1401,43 +2014,100 @@ mod tests {
         let c = spiderling();
         assert_eq!(
             plan_row(&json!({"status": "paused", "price_pkn": 0}), Some(&c), &s),
-            PlanOutcome::Change { current: 0.0, comp_pkn: 25.56, target: 26.0, activate: true }
+            PlanOutcome::Change {
+                current: 0.0,
+                comp_pkn: 25.56,
+                target: 26.0,
+                activate: true
+            }
         );
-        assert_eq!(plan_row(&json!({"status": "active", "pricePkn": 26}), Some(&c), &s), PlanOutcome::Unchanged);
-        assert_eq!(plan_row(&json!({"status": "active", "pricePkn": 30}), Some(&json!({"ctMatchedPkn": 19.56})), &s),
-            PlanOutcome::Change { current: 30.0, comp_pkn: 19.56, target: 20.0, activate: false });
-        assert_eq!(plan_row(&json!({"status": "active"}), None, &s), PlanOutcome::NoComp);
-        assert_eq!(plan_row(&json!({"status": "sold_out"}), Some(&c), &s), PlanOutcome::Skipped);
+        assert_eq!(
+            plan_row(&json!({"status": "active", "pricePkn": 26}), Some(&c), &s),
+            PlanOutcome::Unchanged
+        );
+        assert_eq!(
+            plan_row(
+                &json!({"status": "active", "pricePkn": 30}),
+                Some(&json!({"ctMatchedPkn": 19.56})),
+                &s
+            ),
+            PlanOutcome::Change {
+                current: 30.0,
+                comp_pkn: 19.56,
+                target: 20.0,
+                activate: false
+            }
+        );
+        assert_eq!(
+            plan_row(&json!({"status": "active"}), None, &s),
+            PlanOutcome::NoComp
+        );
+        assert_eq!(
+            plan_row(&json!({"status": "sold_out"}), Some(&c), &s),
+            PlanOutcome::Skipped
+        );
         let keep_paused = json!({"rounding": "integer"});
-        assert_eq!(plan_row(&json!({"status": "paused", "price_pkn": 26}), Some(&c), &keep_paused), PlanOutcome::Unchanged);
-        assert_eq!(plan_update(26.0, true), json!({"pricePkn": 26.0, "status": "active"}));
+        assert_eq!(
+            plan_row(
+                &json!({"status": "paused", "price_pkn": 26}),
+                Some(&c),
+                &keep_paused
+            ),
+            PlanOutcome::Unchanged
+        );
+        assert_eq!(
+            plan_update(26.0, true),
+            json!({"pricePkn": 26.0, "status": "active"})
+        );
         assert_eq!(plan_update(20.0, false), json!({"pricePkn": 20.0}));
     }
 
     #[test]
     fn settings_and_summary() {
-        assert_eq!(sanitize_settings(None), json!({"defaultSource": "cardtrader", "autoMarketColumn": false, "currency": "EUR"}));
         assert_eq!(
-            sanitize_settings(Some(&json!({"defaultSource": "POKOIN", "autoMarketColumn": "yes"}))),
+            sanitize_settings(None),
+            json!({"defaultSource": "cardtrader", "autoMarketColumn": false, "currency": "EUR"})
+        );
+        assert_eq!(
+            sanitize_settings(Some(
+                &json!({"defaultSource": "POKOIN", "autoMarketColumn": "yes"})
+            )),
             json!({"defaultSource": "pokoin", "autoMarketColumn": false, "currency": "EUR"})
         );
-        assert_eq!(sanitize_settings(Some(&json!({"currency": "dkk"})))["currency"], json!("DKK"));
-        assert_eq!(sanitize_settings(Some(&json!({"currency": "XYZ"})))["currency"], json!("EUR"));
         assert_eq!(
-            strategy_summary(&json!({"source": "cardtrader", "action": "undercut", "amountPct": 5, "rounding": "integer", "minPkn": 1})),
+            sanitize_settings(Some(&json!({"currency": "dkk"})))["currency"],
+            json!("DKK")
+        );
+        assert_eq!(
+            sanitize_settings(Some(&json!({"currency": "XYZ"})))["currency"],
+            json!("EUR")
+        );
+        assert_eq!(
+            strategy_summary(
+                &json!({"source": "cardtrader", "action": "undercut", "amountPct": 5, "rounding": "integer", "minPkn": 1})
+            ),
             "CardTrader · all exact · net of CardTrader fees · undercut 5% · whole PKN · min 1 PKN"
         );
         assert_eq!(
-            strategy_summary(&json!({"source": "pokoin", "basis": "sold", "action": "premium", "amountPct": 10, "amountPkn": 2.5})),
+            strategy_summary(
+                &json!({"source": "pokoin", "basis": "sold", "action": "premium", "amountPct": 10, "amountPkn": 2.5})
+            ),
             "Pokoin · sold median (90 days) · same condition and language · +10% + 2.5 PKN"
         );
-        assert_eq!(strategy_summary(&json!({"source": "pokoin", "action": "match"})), "Pokoin · cheapest Pokoin ask · match");
         assert_eq!(
-            strategy_summary(&json!({"source": "cardtrader", "basis": "sold", "action": "match", "match": {"condition": false, "language": false, "finish": false, "firstEdition": false}})),
+            strategy_summary(&json!({"source": "pokoin", "action": "match"})),
+            "Pokoin · cheapest Pokoin ask · match"
+        );
+        assert_eq!(
+            strategy_summary(
+                &json!({"source": "cardtrader", "basis": "sold", "action": "match", "match": {"condition": false, "language": false, "finish": false, "firstEdition": false}})
+            ),
             "CardTrader · sold median (30 days) · any copy · net of CardTrader fees · match"
         );
         assert_eq!(
-            strategy_summary(&json!({"source": "cardmarket", "basis": "avg7", "action": "undercut", "amountPct": 3})),
+            strategy_summary(
+                &json!({"source": "cardmarket", "basis": "avg7", "action": "undercut", "amountPct": 3})
+            ),
             "Cardmarket · 7-day average · same finish · undercut 3%"
         );
         assert_eq!(
@@ -1445,11 +2115,15 @@ mod tests {
             "TCGplayer · market price (USD → EUR) · same finish and 1st edition · match · rounded up"
         );
         assert_eq!(
-            strategy_summary(&json!({"source": "cardmarketoffers", "action": "undercut", "amountPct": 2})),
+            strategy_summary(
+                &json!({"source": "cardmarketoffers", "action": "undercut", "amountPct": 2})
+            ),
             "Cardmarket sellers · cheapest professional offer · all exact · undercut 2%"
         );
         assert_eq!(
-            strategy_summary(&json!({"source": "cardmarketoffers", "basis": "private", "action": "match", "match": {"condition": true, "language": true, "finish": false, "firstEdition": false}})),
+            strategy_summary(
+                &json!({"source": "cardmarketoffers", "basis": "private", "action": "match", "match": {"condition": true, "language": true, "finish": false, "firstEdition": false}})
+            ),
             "Cardmarket sellers · cheapest private offer · same condition and language · match"
         );
     }
