@@ -219,6 +219,11 @@ pub fn event(row: &Value, extra: &Value, now: i64) -> Option<Value> {
     };
     let game = first(extra, &["game"], 40);
     let game = if game.is_empty() {
+        first(row, &["marketplaceGame", "marketplace_game", "game"], 40)
+    } else {
+        game
+    };
+    let game = if game.is_empty() {
         "pokemon".to_string()
     } else {
         game
@@ -362,6 +367,26 @@ pub async fn await_replica(state: &DomainState) -> bool {
     }
 }
 
+/// Copy `payload.game` onto a CardTrader listing that omitted its own game.
+/// `listing_game` otherwise defaults to Pokémon and sends Pokémon properties
+/// for a Magic / One Piece / … blueprint.
+pub fn stamp_listing_game(listing: &Value, game: &str) -> Value {
+    let mut listing = listing.clone();
+    if !listing.is_object() {
+        return listing;
+    }
+    let current = first(
+        &listing,
+        &["marketplace_game", "marketplaceGame", "game"],
+        40,
+    );
+    if current.is_empty() {
+        let game = game.trim();
+        listing["marketplaceGame"] = json!(if game.is_empty() { "pokemon" } else { game });
+    }
+    listing
+}
+
 /// Does this event's own CardTrader push create the product? Pokémon only:
 /// it is the one game whose properties are fixed (`push::product_body`).
 pub fn outbox_pushes(_payload: &Value) -> bool {
@@ -413,7 +438,8 @@ fn card_of(payload: &Value) -> String {
 async fn push_cardtrader(state: &DomainState, event_id: i64, seller: &str, payload: &mut Value) -> Result<(), ApiError> {
     let Ok(listing_id) = uuid::Uuid::parse_str(&field(payload, "listingId", 80)) else {
         // No row to claim (never produced by the handlers): the old push.
-        let pushed = push_listing(state, seller, &payload["listing"], true).await?;
+        let listing = stamp_listing_game(&payload["listing"], &field(payload, "game", 40));
+        let pushed = push_listing(state, seller, &listing, true).await?;
         payload["sourceListingId"] = json!(field(&pushed, "sourceListingId", 160));
         payload["steps"]["cardtrader"] = json!("pushed");
         return Ok(());
@@ -446,12 +472,14 @@ async fn push_cardtrader(state: &DomainState, event_id: i64, seller: &str, paylo
     let fs = FirestoreRest::from_env()
         .ok_or_else(|| ApiError::internal("Firebase Admin credentials are not configured."))?;
     let ct = CardTraderClient::new();
-    let editable = blueprint_editable_properties(state, &payload["listing"]).await?;
+    let listing = stamp_listing_game(&payload["listing"], &field(payload, "game", 40));
+    payload["listing"] = listing.clone();
+    let editable = blueprint_editable_properties(state, &listing).await?;
     match ct_push::push_product_outcome_for(
         &fs,
         &ct,
         seller,
-        &payload["listing"],
+        &listing,
         Some(state.write_db()),
         editable.as_deref(),
     )
@@ -501,9 +529,17 @@ async fn push_cardtrader(state: &DomainState, event_id: i64, seller: &str, paylo
             tx.commit().await?;
             if let Some(row) = &linked {
                 let qty = row["quantity_available"].as_i64().unwrap_or(0) as i32;
-                ct_push::upsert_push_link(state.write_db(), seller, &payload["listing"], &pushed, listing_id, seller, qty)
-                    .await
-                    .map_err(external_error)?;
+                ct_push::upsert_push_link(
+                    state.write_db(),
+                    seller,
+                    &listing,
+                    &pushed,
+                    listing_id,
+                    seller,
+                    qty,
+                )
+                .await
+                .map_err(external_error)?;
             }
             payload["sourceListingId"] = json!(source);
             payload["steps"]["cardtrader"] = json!(if off_sale { "pushed_destroy_queued" } else { "pushed" });
@@ -1112,4 +1148,67 @@ pub fn start(state: &DomainState) {
             let _ = drain_once(&state).await;
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn listing_deleted_event_keeps_the_row_game_when_extra_omits_it() {
+        let row = json!({
+            "id": "11111111-1111-1111-1111-111111111111",
+            "card_id": "801678",
+            "marketplace_game": "magic",
+            "seller_uid": "seller-1",
+            "status": "inactive",
+            "quantity_available": 1,
+            "updated_at": "2026-12-20T00:00:00Z",
+        });
+        let event = event(
+            &row,
+            &json!({"sellerUid": "seller-1", "mutation": "LISTING_DELETED", "destroyCardtrader": true}),
+            1,
+        )
+        .expect("event");
+        assert_eq!(event["payload"]["game"], "magic");
+        assert_eq!(event["payload"]["mutation"], "LISTING_DELETED");
+    }
+
+    #[test]
+    fn listing_created_event_keeps_magic_on_the_cardtrader_listing() {
+        let row = json!({
+            "id": "11111111-1111-1111-1111-111111111111",
+            "card_id": "801678",
+            "marketplace_game": "magic",
+            "seller_uid": "seller-1",
+            "status": "active",
+            "quantity_available": 1,
+        });
+        let listing = json!({"id": row["id"], "cardId": "801678", "marketplaceGame": "magic"});
+        let event = event(
+            &row,
+            &json!({
+                "game": "magic",
+                "sellerUid": "seller-1",
+                "mutation": "LISTING_CREATED",
+                "wantsCardtrader": true,
+                "cardtraderListing": listing,
+            }),
+            1,
+        )
+        .expect("event");
+        assert_eq!(event["payload"]["game"], "magic");
+        assert_eq!(event["payload"]["listing"]["marketplaceGame"], "magic");
+    }
+
+    #[test]
+    fn stamp_listing_game_fills_a_missing_game_from_the_payload() {
+        let listing = json!({"cardId": "801678", "pricePkn": 8176});
+        let stamped = stamp_listing_game(&listing, "magic");
+        assert_eq!(stamped["marketplaceGame"], "magic");
+        assert_eq!(ct_push::listing_game(&stamped), "magic");
+        let already = stamp_listing_game(&json!({"marketplaceGame": "one_piece"}), "magic");
+        assert_eq!(already["marketplaceGame"], "one_piece");
+    }
 }

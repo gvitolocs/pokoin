@@ -14,10 +14,15 @@ function positive(value) {
  */
 function finishFlags(row) {
   const foilState = String(row?.foilState || row?.foil_state || '').toLowerCase();
+  const game = String(row?.game || row?.marketplaceGame || row?.marketplace_game || '').toLowerCase();
+  const pokemon = !game || game === 'pokemon';
+  const reverse = pokemon && (row?.reverse === true || foilState === 'reverse');
+  const foil = row?.foil === true || foilState === 'foil' || foilState === 'holo'
+    || (!pokemon && (row?.reverse === true || foilState === 'reverse'));
   return [
-    [row?.reverse === true || foilState === 'reverse', 'R'],
+    [reverse, 'R'],
     [row?.firstEdition === true || row?.first_edition === true, 'F'],
-    [row?.foil === true || foilState === 'foil', 'H'],
+    [foil, 'H'],
     [row?.graded === true, 'G'],
     [row?.signed === true, 'S'],
     [row?.altered === true, 'A'],

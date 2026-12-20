@@ -813,8 +813,12 @@ fn ct_listing(row: &Value) -> Value {
         ("graded", "graded"),
         ("altered", "altered"),
         ("sellerComment", "seller_comment"),
+        ("marketplaceGame", "marketplace_game"),
     ] {
         v[dest] = row[src].clone();
+    }
+    if v["marketplaceGame"].as_str().unwrap_or("").is_empty() {
+        v["marketplaceGame"] = json!("pokemon");
     }
     v
 }
@@ -1058,7 +1062,11 @@ pub(crate) async fn prepare_listing(
     }
     let targets = sync::targets(&body["targets"]);
     if targets["pokoin"] == false && targets["cardtrader"] == true {
-        let pushed = sync::push_listing(state, &claims.uid, body, false).await;
+        let g = live::field(body, "marketplaceGame", 40);
+        let game =
+            pokoin_api_common::game::normalize_game(if g.is_empty() { requested_game } else { &g });
+        let stamped = sync::stamp_listing_game(body, &game);
+        let pushed = sync::push_listing(state, &claims.uid, &stamped, false).await;
         let cardtrader = match pushed {
             Ok(p) => {
                 json!({"ok":true,"productId":p["productId"],"sourceListingId":p["sourceListingId"]})
@@ -2729,5 +2737,25 @@ mod tests {
             "expected game filter: {sql}"
         );
         assert!(values.iter().any(|v| v.as_str() == Some("riftbound")));
+    }
+
+    #[test]
+    fn ct_listing_carries_the_row_marketplace_game() {
+        let row = json!({
+            "id": "11111111-1111-1111-1111-111111111111",
+            "card_id": "801678",
+            "price_pkn": 8176,
+            "quantity_available": 1,
+            "condition": "NM",
+            "language": "EN",
+            "foil_state": "standard",
+            "marketplace_game": "magic",
+        });
+        let listing = ct_listing(&row);
+        assert_eq!(listing["marketplaceGame"], "magic");
+        assert_eq!(
+            pokoin_external::cardtrader::push::listing_game(&listing),
+            "magic"
+        );
     }
 }

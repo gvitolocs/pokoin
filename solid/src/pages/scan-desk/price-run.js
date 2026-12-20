@@ -277,6 +277,12 @@ export function startPriceRun(rows, deps) {
         writes.push(write(row, compTrendPkn));
         continue;
       }
+      const listed = marketComps.get(row.id) || {};
+      const cheapestListed = Number(listed.ctCheapestPkn || listed.ctMatchedPkn || listed.pokoinCheapestPkn);
+      if (Number.isFinite(cheapestListed) && cheapestListed > 0) {
+        writes.push(write(row, cheapestListed));
+        continue;
+      }
       if (!slicesOk) {
         settle(row, false);
         continue;
