@@ -447,13 +447,21 @@ pub async fn pro_floors(db: &DbPools, ct_ids: &[i64], exclude_ct_sellers: &[Stri
             "language": row.get("language_key").and_then(Value::as_str).unwrap_or(""),
             "reverse": row.get("reverse") == Some(&Value::Bool(true)),
             "firstEdition": row.get("first_edition") == Some(&Value::Bool(true)),
-            "minPkn": number(row.get("min_pkn")).filter(|pkn| *pkn > 0.0 && !crate::ct_fees::is_placeholder_pkn(*pkn)),
+            "minPkn": number(row.get("min_pkn"))
+                .filter(|pkn| *pkn > 0.0 && !crate::ct_fees::is_placeholder_pkn(*pkn))
+                .map(crate::ct_fees::strip_safeguard_pkn),
             "offers": row.get("offers").and_then(Value::as_i64).unwrap_or(0),
-            "zeroMinPkn": number(row.get("zero_min_pkn")).filter(|pkn| *pkn > 0.0 && !crate::ct_fees::is_placeholder_pkn(*pkn)),
+            "zeroMinPkn": number(row.get("zero_min_pkn"))
+                .filter(|pkn| *pkn > 0.0 && !crate::ct_fees::is_placeholder_pkn(*pkn))
+                .map(crate::ct_fees::strip_safeguard_pkn),
             "zeroOffers": row.get("zero_offers").and_then(Value::as_i64).unwrap_or(0),
-            "zeroNormalMinPkn": number(row.get("zero_normal_min_pkn")).filter(|pkn| *pkn > 0.0 && !crate::ct_fees::is_placeholder_pkn(*pkn)),
+            "zeroNormalMinPkn": number(row.get("zero_normal_min_pkn"))
+                .filter(|pkn| *pkn > 0.0 && !crate::ct_fees::is_placeholder_pkn(*pkn))
+                .map(crate::ct_fees::strip_safeguard_pkn),
             "zeroNormalOffers": row.get("zero_normal_offers").and_then(Value::as_i64).unwrap_or(0),
-            "allMinPkn": number(row.get("all_min_pkn")).filter(|pkn| *pkn > 0.0 && !crate::ct_fees::is_placeholder_pkn(*pkn)),
+            "allMinPkn": number(row.get("all_min_pkn"))
+                .filter(|pkn| *pkn > 0.0 && !crate::ct_fees::is_placeholder_pkn(*pkn))
+                .map(crate::ct_fees::strip_safeguard_pkn),
             "allOffers": row.get("all_offers").and_then(Value::as_i64).unwrap_or(0),
         });
         if let Some(list) = groups.entry(ct_id).or_insert_with(|| json!([])).as_array_mut() {
@@ -1613,7 +1621,9 @@ async fn read_single_game_prices(
                         let bp = blueprint_map.get(&item.card_id).copied();
                         let (_, matched) = hit.comp(item);
                         let seller_threat = match bp.and_then(|id| s_mins.get(&id).copied()) {
-                            Some(my_pkn) => matched.is_none_or(|f| my_pkn <= f + 0.02),
+                            Some(my_pkn) => matched.is_none_or(|f| {
+                                crate::ct_fees::strip_safeguard_pkn(my_pkn) <= f + 0.02
+                            }),
                             None => false,
                         };
                         if !seller_threat {
@@ -1977,13 +1987,13 @@ pub fn game_comp(
     });
     ct_fields(
         &mut comp,
-        cheapest.map(crate::price_book::pkn_from_cents),
-        matched.map(crate::price_book::pkn_from_cents),
+        cheapest.map(crate::price_book::seller_ask_pkn_from_cents),
+        matched.map(crate::price_book::seller_ask_pkn_from_cents),
         crate::ct_fees::Channel::Zero,
     );
     set_ct_matches(&mut comp, item, crate::ct_fees::Channel::Zero, |m| match (asks, card) {
         (Some(asks), Some(card)) => crate::price_book::facet_cents_by(asks.card(card), &item.language, &item.condition, item.foil || item.reverse, m)
-            .map(crate::price_book::pkn_from_cents),
+            .map(crate::price_book::seller_ask_pkn_from_cents),
         _ => None,
     });
     // Source 7 = all CardTrader Zero (`ctMatchZeroAll`);
@@ -2000,7 +2010,7 @@ pub fn game_comp(
                 item.foil || item.reverse,
                 m,
             )
-            .map(|cents| (crate::price_book::pkn_from_cents(cents), None)),
+            .map(|cents| (crate::price_book::seller_ask_pkn_from_cents(cents), None)),
             _ => None,
         }
     });
@@ -2014,7 +2024,7 @@ pub fn game_comp(
                     item.foil || item.reverse,
                     m,
                 )
-                .map(|cents| (crate::price_book::pkn_from_cents(cents), None)),
+                .map(|cents| (crate::price_book::seller_ask_pkn_from_cents(cents), None)),
                 _ => None,
             }
         });
@@ -2028,7 +2038,7 @@ pub fn game_comp(
                 item.foil || item.reverse,
                 m,
             )
-            .map(|cents| (crate::price_book::pkn_from_cents(cents), None)),
+            .map(|cents| (crate::price_book::seller_ask_pkn_from_cents(cents), None)),
             _ => None,
         }
     });
@@ -2953,18 +2963,21 @@ mod tests {
             )
         };
         let nm = comp("801148:NM:EN");
-        assert_eq!(nm["ctMatchAll"]["CLFE"]["grossPkn"], json!(1696.0));
+        // PKP3 cents are CardTrader buyer-facing totals (ask + Safeguard):
+        // €8.48 - €0.15 = €8.33 (1666 PKN); €14.11 - €0.21 = €13.90 (2780 PKN);
+        // €18.50 - €0.27 = €18.23 (3646 PKN).
+        assert_eq!(nm["ctMatchAll"]["CLFE"]["grossPkn"], json!(1666.0));
         assert!(
-            nm["ctMatchAll"]["CLFE"]["pkn"].as_f64().unwrap() < 1696.0,
+            nm["ctMatchAll"]["CLFE"]["pkn"].as_f64().unwrap() < 1666.0,
             "net of CT seller fee"
         );
-        assert_eq!(nm["ctMatchZeroAll"]["CLFE"]["grossPkn"], json!(2822.0));
-        assert_eq!(nm["ctMatchZero"]["CLFE"]["grossPkn"], json!(3700.0));
-        assert_eq!(nm["ctMatchZeroNormal"]["CLFE"]["grossPkn"], json!(2822.0));
+        assert_eq!(nm["ctMatchZeroAll"]["CLFE"]["grossPkn"], json!(2780.0));
+        assert_eq!(nm["ctMatchZero"]["CLFE"]["grossPkn"], json!(3646.0));
+        assert_eq!(nm["ctMatchZeroNormal"]["CLFE"]["grossPkn"], json!(2780.0));
         // SP takes condition-or-better (NM €8.48 < SP €11.21).
         assert_eq!(
             comp("801148:SP:EN")["ctMatchAll"]["CLFE"]["grossPkn"],
-            json!(1696.0)
+            json!(1666.0)
         );
     }
 
@@ -3043,45 +3056,59 @@ mod tests {
         let asks = CtAsks::parse(&bytes).unwrap();
         let comp = |raw: &str| game_comp(&parse_items(raw)[0], Some(&asks), None, &crate::price_sources::PageSources::empty("riftbound"));
         // NM is priced by NM copies only; SP by the cheaper SP copy.
-        assert_eq!(comp("801148:NM:EN")["ctMatchedGrossPkn"], json!(240.0));
-        assert_eq!(comp("801148:SP:EN")["ctMatchedGrossPkn"], json!(180.0));
-        assert_eq!(comp("801148:MP:EN")["ctMatchedGrossPkn"], json!(180.0));
-        assert_eq!(comp("801148:NM:EN:H")["ctMatchedGrossPkn"], json!(1200.0));
-        assert_eq!(comp("801148:NM:FR")["ctMatchedGrossPkn"], json!(100.0));
-        assert_eq!(comp("801148:NM:EN")["ctCheapestGrossPkn"], json!(100.0));
+        assert_eq!(comp("801148:NM:EN")["ctMatchedGrossPkn"], json!(220.0));
+        assert_eq!(comp("801148:SP:EN")["ctMatchedGrossPkn"], json!(160.0));
+        assert_eq!(comp("801148:MP:EN")["ctMatchedGrossPkn"], json!(160.0));
+        assert_eq!(comp("801148:NM:EN:H")["ctMatchedGrossPkn"], json!(1172.0));
+        assert_eq!(comp("801148:NM:FR")["ctMatchedGrossPkn"], json!(80.0));
+        assert_eq!(comp("801148:NM:EN")["ctCheapestGrossPkn"], json!(80.0));
         assert_eq!(
             comp("801148:NM:EN")["ctMatchZeroAll"]["CLFE"]["grossPkn"],
-            json!(240.0)
+            json!(220.0)
         );
         assert_eq!(
             comp("801148:SP:EN")["ctMatchZeroAll"]["CLFE"]["grossPkn"],
-            json!(180.0)
+            json!(160.0)
         );
         assert_eq!(
             comp("801148:MP:EN")["ctMatchZeroAll"]["CLFE"]["grossPkn"],
-            json!(180.0)
+            json!(160.0)
         );
         assert_eq!(comp("801148:NM:EN")["ctBasis"], "zero");
         // The toggles' asks: same language only, same condition (or better)
         // only, same finish only; the price file has no 1st edition.
         let ask = |raw: &str, key: &str| comp(raw)["ctMatch"][key]["grossPkn"].clone();
-        assert_eq!(ask("801148:NM:EN", "CLFE"), json!(240.0));
-        assert_eq!(ask("801148:NM:EN", "CLF"), json!(240.0));
-        assert_eq!(ask("801148:NM:EN", "L"), json!(180.0));
-        assert_eq!(ask("801148:NM:EN", "LF"), json!(180.0));
-        assert_eq!(ask("801148:NM:EN", "C"), json!(100.0));
-        assert_eq!(ask("801148:NM:EN", ""), json!(100.0));
-        assert_eq!(ask("801148:NM:EN:H", "CL"), json!(240.0), "finish off: the plain copy prices a foil");
-        assert!(comp("801148:NM:EN")["ctMatch"]["CLFE"]["pkn"].as_f64().unwrap() < 240.0, "the net is after the commission");
-        assert_eq!(ask("801148:NM:EN:G", "CL"), Value::Null, "a one-of-a-kind copy has only the cheapest copy");
-        assert_eq!(ask("801148:NM:EN:G", ""), json!(100.0));
+        assert_eq!(ask("801148:NM:EN", "CLFE"), json!(220.0));
+        assert_eq!(ask("801148:NM:EN", "CLF"), json!(220.0));
+        assert_eq!(ask("801148:NM:EN", "L"), json!(160.0));
+        assert_eq!(ask("801148:NM:EN", "LF"), json!(160.0));
+        assert_eq!(ask("801148:NM:EN", "C"), json!(80.0));
+        assert_eq!(ask("801148:NM:EN", ""), json!(80.0));
+        assert_eq!(
+            ask("801148:NM:EN:H", "CL"),
+            json!(220.0),
+            "finish off: the plain copy prices a foil"
+        );
+        assert!(
+            comp("801148:NM:EN")["ctMatch"]["CLFE"]["pkn"]
+                .as_f64()
+                .unwrap()
+                < 220.0,
+            "the net is after the commission"
+        );
+        assert_eq!(
+            ask("801148:NM:EN:G", "CL"),
+            Value::Null,
+            "a one-of-a-kind copy has only the cheapest copy"
+        );
+        assert_eq!(ask("801148:NM:EN:G", ""), json!(80.0));
         // No such facet, a one-of-a-kind copy, another card, no file: no price.
         assert_eq!(comp("801148:NM:IT")["ctMatchedGrossPkn"], Value::Null);
         assert_eq!(comp("801148:NM:EN:G")["ctMatchedGrossPkn"], Value::Null);
         assert_eq!(comp("801148:NM:EN:S")["ctMatchedGrossPkn"], Value::Null);
         assert_eq!(comp("801150:NM:EN")["ctMatchedGrossPkn"], Value::Null);
         // What a seller nets: 240 PKN (€1.20) Zero ask less 7 % (8.4 c) and its VAT = 219.5 PKN.
-        assert_eq!(comp("801148:NM:EN")["ctMatchedPkn"], json!(219.5));
+        assert_eq!(comp("801148:NM:EN")["ctMatchedPkn"], json!(201.21));
         assert_eq!(comp("801148:NM:EN")["ctFee"]["pct"], json!(7.0));
         assert_eq!(comp("801148:NM:EN:G")["ctMatchedPkn"], Value::Null);
         let none = game_comp(&parse_items("801148:NM:EN")[0], None, Some(30.0), &crate::price_sources::PageSources::empty("riftbound"));
@@ -3290,7 +3317,11 @@ mod tests {
         let comp = game_comp(&item, Some(&asks), Some(30.0), &sources);
         let printed = serde_json::to_string_pretty(&comp).unwrap();
         eprintln!("magic comp:\n{printed}");
-        assert_eq!(comp["ctMatchedGrossPkn"], json!(1200.0), "the foil ask of the price file");
+        assert_eq!(
+            comp["ctMatchedGrossPkn"],
+            json!(1172.0),
+            "the foil seller ask of the price file (€6.00 buyer total minus €0.14 Safeguard)"
+        );
         assert_eq!(comp["soldMedianGrossPkn"], json!(720.0), "median of 240 and 1200");
         assert_eq!(comp["sources"]["cardtrader"]["sold"]["F"]["grossPkn"], json!(1200.0), "foil rows live in `reverse`");
         assert_eq!(comp["sources"]["cardtrader"]["sold"]["CLFE"]["grossPkn"], json!(1200.0));

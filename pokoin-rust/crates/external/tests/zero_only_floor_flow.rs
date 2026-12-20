@@ -117,7 +117,7 @@ async fn a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero() 
     let comp: &Value = &stored[key];
     assert_eq!(
         comp["ctMatchedGrossPkn"],
-        json!(100.0),
+        json!(80.0),
         "the stored floor, not the book's"
     );
     assert!(
@@ -135,13 +135,13 @@ async fn a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero() 
     assert_eq!(comp["ctZeroSource"], json!("live"));
     assert_eq!(
         comp["ctMatchZero"]["CLFE"]["grossPkn"],
-        json!(360.0),
+        json!(340.0),
         "not the cheaper Slightly Played Zero ask"
     );
     assert_eq!(comp["ctMatchZero"]["CLFE"]["offers"], json!(2));
     assert_eq!(
         comp["ctMatch"]["CLFE"]["grossPkn"],
-        json!(240.0),
+        json!(220.0),
         "every offer, Zero or not"
     );
     assert_eq!(comp["ctMatch"]["CLFE"]["offers"], json!(4));
@@ -155,20 +155,20 @@ async fn a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero() 
         .await
         .expect("plain read");
     let comp: &Value = &plain[key];
-    assert_eq!(comp["ctMatchedGrossPkn"], json!(240.0));
+    assert_eq!(comp["ctMatchedGrossPkn"], json!(220.0));
     assert_eq!(
         comp["ctCheapestGrossPkn"],
-        json!(180.0),
+        json!(160.0),
         "any copy: the cheapest offer of the blueprint"
     );
     let zero_live = price_check::read_prices_with(&db, "pokemon", &items, "", None, zero.clone())
         .await
         .expect("zero read");
     let comp: &Value = &zero_live[key];
-    assert_eq!(comp["ctMatchZero"]["CLFE"]["grossPkn"], json!(360.0));
+    assert_eq!(comp["ctMatchZero"]["CLFE"]["grossPkn"], json!(340.0));
     assert_eq!(
         comp["ctMatchZero"][""]["grossPkn"],
-        json!(180.0),
+        json!(160.0),
         "any copy, among the Zero sellers"
     );
 
@@ -184,7 +184,7 @@ async fn a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero() 
         .await
         .expect("inverted read");
     let comp: &Value = &flipped[key];
-    assert_eq!(comp["ctMatchZero"]["CLFE"]["grossPkn"], json!(240.0));
+    assert_eq!(comp["ctMatchZero"]["CLFE"]["grossPkn"], json!(220.0));
     assert_eq!(comp["ctMatchZero"]["CLFE"]["offers"], json!(2));
 
     // No Zero offer of the card: no entry at all, and the general floor stays
@@ -204,8 +204,8 @@ async fn a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero() 
         0,
         "no Zero offer: no entry"
     );
-    assert_eq!(comp["ctMatch"]["CLFE"]["grossPkn"], json!(240.0));
-    assert_eq!(comp["ctMatchedGrossPkn"], json!(240.0));
+    assert_eq!(comp["ctMatch"]["CLFE"]["grossPkn"], json!(220.0));
+    assert_eq!(comp["ctMatchedGrossPkn"], json!(220.0));
 
     // The Zero floor keeps every rule the general floor has, and gains none.
     sqlx::raw_sql(
@@ -225,25 +225,25 @@ async fn a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero() 
     let comp: &Value = &with_rules[key];
     assert_eq!(
         comp["ctMatchZero"]["CLFE"]["grossPkn"],
-        json!(360.0),
+        json!(340.0),
         "stale, private and graded offers are not a pro Zero offer"
     );
     assert_eq!(comp["ctMatchZero"]["CLFE"]["offers"], json!(2));
     assert_eq!(
         comp["ctMatchZeroNormal"]["CLFE"]["grossPkn"],
-        json!(140.0),
+        json!(120.0),
         "private Zero offer n3 prices normal Zero while ignoring stale, graded and pro offers"
     );
     assert_eq!(comp["ctMatchZeroNormal"]["CLFE"]["offers"], json!(1));
     assert_eq!(
         comp["ctMatchZeroAll"]["CLFE"]["grossPkn"],
-        json!(140.0),
+        json!(120.0),
         "Zero-all picks cheapest across pro (360) and normal (140)"
     );
     assert_eq!(comp["ctMatchZeroAll"]["CLFE"]["offers"], json!(3));
     assert_eq!(
         comp["ctMatch"]["CLFE"]["grossPkn"],
-        json!(100.0),
+        json!(80.0),
         "the cheapest ask counts whatever its seller wrote"
     );
     assert_eq!(comp["ctMatch"]["CLFE"]["offers"], json!(5));
@@ -262,12 +262,12 @@ async fn a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero() 
     let comp: &Value = &without_self[key];
     assert_eq!(
         comp["ctMatchZero"]["CLFE"]["grossPkn"],
-        json!(420.0),
+        json!(400.0),
         "s3 (360) excluded: next pro Zero competitor s4 (420) wins"
     );
     assert_eq!(
         comp["ctMatchZeroAll"]["CLFE"]["grossPkn"],
-        json!(420.0),
+        json!(400.0),
         "s3 and s8 excluded: next Zero competitor s4 (420) wins"
     );
 
@@ -291,12 +291,12 @@ async fn a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero() 
     let comp: &Value = &no_ghost[key];
     assert_eq!(
         comp["ctMatch"]["CLFE"]["grossPkn"],
-        json!(100.0),
+        json!(80.0),
         "ghost1 (20 PKN, 25h older than blueprint's latest dump) is excluded"
     );
     assert_eq!(
         comp["ctMatchZeroAll"]["CLFE"]["grossPkn"],
-        json!(140.0),
+        json!(120.0),
         "ghost1 is excluded from Zero-all too"
     );
 
@@ -321,7 +321,32 @@ async fn a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero() 
             .expect("non-zero exclude self");
     assert_eq!(
         live_non_zero[key]["ctMatchedGrossPkn"],
-        json!(240.0),
+        json!(220.0),
         "non-zero read with exclude_ct_sellers skips store and excludes own s6 (100 PKN)"
+    );
+
+    // Regression: CardTrader buyer-facing Safeguard (+€0.40 on €20.01-€30.00 asks)
+    // must be stripped so a 1-cent undercut beats €22.40 buyer-facing at €21.99 ask
+    // (+€0.40 Safeguard = €22.39 buyer-facing), never €22.39 ask (+€0.40 = €22.79).
+    sqlx::raw_sql(
+        r#"insert into public.marketplace_search_candidates values (255368, 127684);
+         insert into public.cardtrader_market_listing_snapshots
+           (external_listing_id, blueprint_id, seller_account_id, quantity, condition, language,
+            price, price_cents, currency, seller_type, properties, raw_metadata, last_seen_at)
+         values
+           ('pimpi1', 127684, 's_pimpi', 1, 'Slightly Played', 'en', 22.40, 2240, 'EUR', 'normal', '{}'::jsonb,
+            '{"user": {"can_sell_via_hub": true}}'::jsonb, now());"#,
+    )
+    .execute(&pool)
+    .await
+    .expect("pimpi offer");
+    let sp_items = parse_items("255368:SP:EN");
+    let sp_live = price_check::read_prices_with(&db, "pokemon", &sp_items, "", None, zero.clone())
+        .await
+        .expect("sp zero read");
+    assert_eq!(
+        sp_live["255368:SP:EN:"]["ctMatchZeroAll"]["CLFE"]["grossPkn"],
+        json!(4400.0),
+        "€22.40 buyer-facing minus €0.40 Safeguard = €22.00 (4400 PKN) seller ask"
     );
 }

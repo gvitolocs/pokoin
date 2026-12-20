@@ -1102,7 +1102,7 @@ export default function InventoryBoard(props) {
           } : undefined}
         />
       </Show>
-      <Show when={props.pricing && priceIds() && (props.preview || accountSilver())}>
+      <Show when={props.pricing && (props.preview || accountSilver()) ? priceIds() : null}>
         {(ids) => (
           <PricerPopup
             mode="board"

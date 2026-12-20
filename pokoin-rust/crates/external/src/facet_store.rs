@@ -173,13 +173,26 @@ pub fn comp(rows: &[FacetPrice], item: &PriceItem) -> (Option<f64>, Option<f64>)
                     })
                 })
                 .collect();
-            pick_matched_ct(&groups, &item.condition, &item.language, item.reverse, item.first_edition)
+            let (cheapest, matched) = pick_matched_ct(
+                &groups,
+                &item.condition,
+                &item.language,
+                item.reverse,
+                item.first_edition,
+            );
+            (
+                cheapest.map(crate::ct_fees::strip_safeguard_pkn),
+                matched.map(crate::ct_fees::strip_safeguard_pkn),
+            )
         }
         Basis::Zero => {
             let asks: Vec<Ask> = rows.iter().filter_map(zero_ask).collect();
             let (cheapest, matched) =
                 price_book::facet_cents(&asks, &item.language, &item.condition, item.foil || item.reverse);
-            (cheapest.map(price_book::pkn_from_cents), matched.map(price_book::pkn_from_cents))
+            (
+                cheapest.map(price_book::seller_ask_pkn_from_cents),
+                matched.map(price_book::seller_ask_pkn_from_cents),
+            )
         }
     }
 }
@@ -202,11 +215,26 @@ pub fn comp_by(rows: &[FacetPrice], item: &PriceItem, m: crate::price_check::Mat
                     })
                 })
                 .collect();
-            crate::price_check::pick_ct_by(&groups, &item.condition, &item.language, item.reverse, item.first_edition, m)
+            crate::price_check::pick_ct_by(
+                &groups,
+                &item.condition,
+                &item.language,
+                item.reverse,
+                item.first_edition,
+                m,
+            )
+            .map(crate::ct_fees::strip_safeguard_pkn)
         }
         Basis::Zero => {
             let asks: Vec<Ask> = rows.iter().filter_map(zero_ask).collect();
-            price_book::facet_cents_by(&asks, &item.language, &item.condition, item.foil || item.reverse, m).map(price_book::pkn_from_cents)
+            price_book::facet_cents_by(
+                &asks,
+                &item.language,
+                &item.condition,
+                item.foil || item.reverse,
+                m,
+            )
+            .map(price_book::seller_ask_pkn_from_cents)
         }
     }
 }
