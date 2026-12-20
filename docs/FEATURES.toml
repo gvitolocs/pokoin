@@ -533,6 +533,14 @@ proof = ["pokoin-rust/crates/accounts/tests/router_contract.rs"]
 status = "partial"
 
 [[flow]]
+id = "cross-market-arbitrage"
+name = "Poko reads Cardmarket and TCGplayer prices and computes arbitrage with its Rust tools"
+money = false
+entry = ["pokoin-rust/crates/accounts/src/handlers/cross_market.rs", "pokoin-rust/crates/accounts/src/domain/cross_market.rs", "pokoin-rust/crates/accounts/src/poko_brain/tools.rs", "pokoin-rust/crates/accounts/src/poko_brain/prompt.rs"]
+proof = ["pokoin-rust/crates/accounts/src/domain/cross_market.rs::spread_converts_tcgplayer_usd_to_eur", "pokoin-rust/crates/accounts/src/domain/cross_market.rs::realistic_filter_drops_cheap_and_outlier_spreads", "pokoin-rust/crates/accounts/src/handlers/cross_market.rs::pick_tcg_quote_prefers_normal_market_price", "pokoin-rust/crates/accounts/src/handlers/cross_market.rs::rank_priced_rows_computes_spreads_from_price_data", "pokoin-rust/crates/accounts/src/poko_brain/prompt.rs::prompt_teaches_simultaneous_cardmarket_and_tcgplayer_access", "pokoin-rust/crates/accounts/tests/router_contract.rs::poko_market_accepts_the_price_and_arbitrage_tools", "pokoin-rust/crates/accounts/tests/router_contract.rs::marketplace_prices_is_data_only_and_rejects_a_bad_language", "pokoin-rust/crates/accounts/tests/router_contract.rs::marketplace_prices_arbitrage_route_is_not_mounted"]
+status = "partial"
+
+[[flow]]
 id = "account-deletion-export"
 name = "User deletes the account or exports the data"
 money = false
