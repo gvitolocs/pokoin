@@ -31,6 +31,7 @@ import { DRAFT_HOTKEY_LEGEND, dispatchDraftHotkey, draftLegendActive } from '@ma
 import { formatSellerPrice, priceInputFromPkn, sellerListCurrency } from '@market/seller-currency.js';
 import { evaluatePriceExpression, hasPriceExpression } from '@market/price-calc.js';
 import ExpansionMark from '../../components/ExpansionMark.jsx';
+import { LangToggle, PrintLangToggle } from '../../components/SearchToggles.jsx';
 import ThumbZoom from '../../components/ThumbZoom.jsx';
 import { createLiveSuggest } from '../../lib/live-suggest.js';
 import { accountProfile } from '../../stores/account.js';
@@ -1209,28 +1210,34 @@ export function ManualAddBar(props) {
             </For>
           </select>
           <div class="scan-manual-add-field">
-            <input
-              ref={(el) => props.searchRef?.(el)}
-              value={query()}
-              placeholder={searchPlaceholder()}
-              aria-label="Search to add a card"
-              autocomplete="off"
-              onInput={(e) => setQuery(e.currentTarget.value)}
-              onKeyDown={(e) => suggestKeyDown(e, {
-                results: results(),
-                active: active(),
-                setActive,
-                onPick: pick,
-                onEscape: () => {
-                  if (query()) {
-                    e.stopPropagation();
-                    setQuery('');
-                  } else {
-                    e.currentTarget.blur();
-                  }
-                },
-              })}
-            />
+            <div class="scan-manual-add-box">
+              <div class="scan-manual-add-lang">
+                <LangToggle noNavigate />
+              </div>
+              <input
+                ref={(el) => props.searchRef?.(el)}
+                value={query()}
+                placeholder={searchPlaceholder()}
+                aria-label="Search to add a card"
+                autocomplete="off"
+                onInput={(e) => setQuery(e.currentTarget.value)}
+                onKeyDown={(e) => suggestKeyDown(e, {
+                  results: results(),
+                  active: active(),
+                  setActive,
+                  onPick: pick,
+                  onEscape: () => {
+                    if (query()) {
+                      e.stopPropagation();
+                      setQuery('');
+                    } else {
+                      e.currentTarget.blur();
+                    }
+                  },
+                })}
+              />
+              <Show when={addGame() === 'pokemon'}><PrintLangToggle /></Show>
+            </div>
             <PrintingSuggestList results={results()} active={active()} onPick={pick} />
           </div>
         </section>
