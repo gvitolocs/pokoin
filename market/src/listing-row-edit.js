@@ -650,6 +650,32 @@ export function applyBulkEditedRows(rows, updated = [], removedIds = []) {
   return changed ? next : list;
 }
 
+const BULK_CT_FACET_KEYS = [
+  'condition',
+  'language',
+  'foilState',
+  'reverse',
+  'firstEdition',
+  'signed',
+  'altered',
+  'graded',
+];
+
+/**
+ * Canonical client chunk size for `PATCH /api/marketplace-listings?action=bulk`:
+ * CardTrader-synced facet mutations run synchronous per-listing CardTrader checks
+ * on the server, so chunk at 20 to stay well under HTTP gateway timeouts; status,
+ * unlist, location, qty, and comment patches run purely in Postgres and chunk at 200.
+ */
+export function bulkPatchChunkSize(patch = {}) {
+  if (patch && typeof patch === 'object') {
+    for (const key of BULK_CT_FACET_KEYS) {
+      if (Object.prototype.hasOwnProperty.call(patch, key)) return 20;
+    }
+  }
+  return 200;
+}
+
 /** Human-readable status sentence after a bulk edit or bulk delete run. */
 export function bulkEditSummaryLine({ updated = 0, removed = 0, failed = 0 } = {}) {
   const parts = [];
@@ -657,4 +683,15 @@ export function bulkEditSummaryLine({ updated = 0, removed = 0, failed = 0 } = {
   if (updated > 0) parts.push(`${updated} ${updated === 1 ? 'listing' : 'listings'} updated.`);
   if (failed > 0) parts.push(`${failed} could not be changed.`);
   return parts.join(' ');
+}
+
+/** Concise error summary for partial bulk failures, surfacing distinct server reasons. */
+export function bulkFailureLine(failed = []) {
+  const list = Array.isArray(failed) ? failed : [];
+  if (!list.length) return '';
+  const reasons = [...new Set(list.map((entry) => text(entry?.error)).filter(Boolean))];
+  const head = `${list.length} ${list.length === 1 ? 'listing' : 'listings'} failed (kept selected).`;
+  if (!reasons.length) return head;
+  const shown = reasons.slice(0, 2).join(' · ');
+  return `${head} ${shown}`;
 }
