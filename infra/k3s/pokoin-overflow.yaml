@@ -1523,3 +1523,87 @@ spec:
   schedule: 10 4 * * *
   successfulJobsHistoryLimit: 1
   suspend: false
+---
+# ECB euro reference rates into public.fx_rates_daily: daily at 16:30 UTC, after
+# the ~16:00 CET publication. The Pi timer is held; this CronJob is the writer.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: fx-rates-daily
+  namespace: pokoin-overflow
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 1200
+      backoffLimit: 0
+      template:
+        spec:
+          automountServiceAccountToken: false
+          containers:
+          - command:
+            - /app/pokoin-api
+            - job
+            - fx-rates-daily
+            env:
+            - name: MARKETPLACE_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  key: MARKETPLACE_OVERFLOW_DATABASE_URL
+                  name: pokoin-jobs-env
+            - name: MARKETPLACE_WRITER_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  key: MARKETPLACE_OVERFLOW_DATABASE_URL
+                  name: pokoin-jobs-env
+            - name: RUST_LOG
+              value: info
+            envFrom:
+            - secretRef:
+                name: pokoin-jobs-env
+            image: gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
+            name: fx-rates-daily
+            resources:
+              limits:
+                cpu: '1'
+                memory: 256Mi
+              requests:
+                cpu: 100m
+                memory: 64Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                - ALL
+              readOnlyRootFilesystem: true
+              runAsGroup: 1000
+              runAsNonRoot: true
+              runAsUser: 1000
+            volumeMounts:
+            - mountPath: /etc/pokoin/pg-ca
+              name: pg-ca
+              readOnly: true
+            - mountPath: /app
+              name: app
+              readOnly: true
+            workingDir: /app
+          restartPolicy: Never
+          securityContext:
+            runAsGroup: 1000
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+          - name: pg-ca
+            secret:
+              defaultMode: 292
+              secretName: pokoin-pg-ca
+          - hostPath:
+              path: /srv/pokoin-overflow/rust/current
+              type: Directory
+            name: app
+  schedule: '30 16 * * *'
+  successfulJobsHistoryLimit: 1
+  suspend: false

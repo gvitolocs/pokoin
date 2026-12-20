@@ -36,6 +36,28 @@ use crate::state::DomainState;
 use super::poko_market::{tcg_pool, MarketDeps};
 use super::{json_with_cors, parse_body};
 
+/// Live TCGCSV `latest_prices.snapshot_timestamp` is ISO-8601 text
+/// (`2026-12-19T20:06:21+0000`), not `timestamptz`. `::date` already works on
+/// that text (single-card quotes succeeded live); the list/arbitrage filter
+/// must cast before comparing to a timestamp.
+const TCG_CARD_PRICES_SQL: &str = "select l.product_id::text as product_id, p.subtype, \
+                p.market_price::float8 as market_price, p.low_price::float8 as low_price, \
+                p.mid_price::float8 as mid_price, \
+                p.snapshot_timestamp::date::text as as_of \
+           from pokoin_product_links l \
+           join latest_prices p using (product_id) \
+          where l.active and l.game = $1 and l.card_id = $2::bigint";
+
+const TCG_LIST_PRICES_SQL: &str =
+    "select l.card_id::text as card_id, l.product_id::text as product_id, p.subtype, \
+                p.market_price::float8 as market_price, p.low_price::float8 as low_price, \
+                p.mid_price::float8 as mid_price, \
+                p.snapshot_timestamp::date::text as as_of \
+           from pokoin_product_links l \
+           join latest_prices p using (product_id) \
+          where l.active and l.game = $1 \
+            and p.snapshot_timestamp::timestamptz >= (current_date - $2::int)::timestamptz";
+
 /// `GET|POST /api/marketplace-prices` — Cardmarket and TCGplayer prices, no spreads.
 pub async fn marketplace_prices(
     State(state): State<DomainState>,
@@ -374,13 +396,7 @@ async fn quote_tcgplayer(
     }
     let rows = query_rows(
         tcg,
-        "select l.product_id::text as product_id, p.subtype, \
-                p.market_price::float8 as market_price, p.low_price::float8 as low_price, \
-                p.mid_price::float8 as mid_price, \
-                p.snapshot_timestamp::date::text as as_of \
-           from pokoin_product_links l \
-           join latest_prices p using (product_id) \
-          where l.active and l.game = $1 and l.card_id = $2::bigint",
+        TCG_CARD_PRICES_SQL,
         &[SqlParam::Text(deps.game.clone()), SqlParam::Text(card_id)],
     )
     .await?;
@@ -459,14 +475,7 @@ async fn load_price_rows(
     };
     let tcg_rows = query_rows(
         tcg,
-        "select l.card_id::text as card_id, l.product_id::text as product_id, p.subtype, \
-                p.market_price::float8 as market_price, p.low_price::float8 as low_price, \
-                p.mid_price::float8 as mid_price, \
-                p.snapshot_timestamp::date::text as as_of \
-           from pokoin_product_links l \
-           join latest_prices p using (product_id) \
-          where l.active and l.game = $1 \
-            and p.snapshot_timestamp >= (current_date - $2::int)::timestamptz",
+        TCG_LIST_PRICES_SQL,
         &[
             SqlParam::Text(deps.game.clone()),
             SqlParam::Int(filters.max_age_days.clamp(1, TCG_MAX_AGE_DAYS)),
@@ -1112,5 +1121,17 @@ mod tests {
         let json = query_to_json(&query);
         assert_eq!(json["language"], "EN");
         assert_eq!(json["limit"], "10");
+    }
+
+    #[test]
+    fn tcg_price_queries_cast_text_snapshot_timestamp() {
+        // quote_tcgplayer: `::date` on ISO-8601 text already succeeded live.
+        assert!(TCG_CARD_PRICES_SQL.contains("p.snapshot_timestamp::date::text as as_of"));
+        assert!(TCG_LIST_PRICES_SQL.contains("p.snapshot_timestamp::date::text as as_of"));
+        // load_price_rows: live column is text, so compare only after timestamptz.
+        assert!(TCG_LIST_PRICES_SQL.contains(
+            "p.snapshot_timestamp::timestamptz >= (current_date - $2::int)::timestamptz"
+        ));
+        assert!(!TCG_LIST_PRICES_SQL.contains("p.snapshot_timestamp >= (current_date"));
     }
 }
