@@ -95,7 +95,7 @@ export function loadSuggestEngine() {
 }
 
 /** Printing pages already fetched for a lookup, shared by every keystroke (suggest-page-memo.js). */
-const suggestPage = createPageMemo(fetchSuggest);
+export const suggestPage = createPageMemo(fetchSuggest);
 /** How long typing must pause before the results-page total is asked for. */
 const RESULTS_COUNT_DELAY_MS = 150;
 /** Longest query the box keeps: a 5000-character paste froze ranking for about a minute. */
@@ -678,7 +678,7 @@ export default function SearchBox(props) {
       const timer = setTimeout(() => {
         setOtherPending(true);
         // Satellite catalogs have no print nationality: never inherit the Pokémon chip.
-        fetchSuggest(text, { limit: 20, signal: controller.signal, lang, printLang: 'all' })
+        suggestPage(text, { limit: 20, signal: controller.signal, lang, printLang: 'all' })
           .then((data) => {
             const groups = (Array.isArray(data.groups) ? data.groups : [])
               .map((group) => ({ ...group, printings: (group.printings || []).filter((row) => printingMatchesSearchTab(row, tab)) }))

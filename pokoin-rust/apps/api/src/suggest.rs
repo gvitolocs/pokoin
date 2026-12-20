@@ -765,29 +765,100 @@ async fn multigame_suggest(state:AppState,headers:HeaderMap,uri:axum::http::Uri)
     // expansion code (`luffy op01`) or a code without its hyphen (`op01`) has to
     // find that expansion, not the rows whose name happens to resemble the phrase.
     let tokens = crate::game_search::query_tokens(&needle);
+    let idx_tokens = crate::game_search::index_tokens(&needle);
     let coverage = crate::game_search::Coverage::new(tokens.len(), 4);
-    let sql = format!(
-        r#"select m.card_id from (
+    let ranking = coverage.ranking("$1");
+    let row_limit = (cap * 8).max(48);
+    let idx_first = 4 + tokens.len();
+
+    // Fast indexed pass: hits `marketplace_search_candidates_search_text_trgm_idx`
+    // (GIN) or `name_prefix`/`set_prefix` (btree) in ~5-25 ms instead of a full
+    // sequential scan with `word_similarity` (~1.3-3.3 s on 125k-row Magic).
+    let mut ids: Vec<i64> = Vec::new();
+    if let Some(fast_pred) =
+        crate::game_search::Coverage::fast_trgm_predicate(&needle, "$2", idx_first, &idx_tokens)
+    {
+        let fast_sql = format!(
+            r#"with matched as materialized (
+ select c.card_id,c.item_kind,c.search_weight,
+  replace(lower(c.name),'-','') as nflat,replace(lower(coalesce(c.set_name,'')),'-','') as sflat,replace(lower(c.search_text),'-','') as tflat
+ from public.marketplace_search_candidates c
+ where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null
+  and ({fast_pred}))
+ select m.card_id from matched m
+ order by {ranking},case when m.item_kind='single' then 0 else 1 end,m.search_weight desc,m.card_id desc limit $3"#
+        );
+        let mut statement = sqlx::query_scalar::<_, i64>(&fast_sql)
+            .bind(&needle)
+            .bind(&like)
+            .bind(row_limit);
+        for token in &tokens {
+            statement = statement.bind(format!("%{token}%"));
+        }
+        if crate::game_search::has_trigram_token(&idx_tokens) {
+            for token in &idx_tokens {
+                statement = statement.bind(format!("%{token}%"));
+            }
+        }
+        ids = match statement.fetch_all(&pool).await {
+            Ok(r) => r,
+            Err(e) => return crate::catalog_api::failure(&e),
+        };
+    } else if tokens.len() == 1 {
+        if let Some(hi) = crate::game_search::prefix_upper_bound(&tokens[0]) {
+            let lo_idx = idx_first;
+            let hi_idx = idx_first + 1;
+            let prefix_sql = format!(
+                r#"with matched as materialized (
+ select c.card_id,c.item_kind,c.search_weight,
+  replace(lower(c.name),'-','') as nflat,replace(lower(coalesce(c.set_name,'')),'-','') as sflat,replace(lower(c.search_text),'-','') as tflat
+ from public.marketplace_search_candidates c
+ where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null
+  and ((c.name_prefix >= ${lo_idx} and c.name_prefix < ${hi_idx}) or (c.set_prefix >= ${lo_idx} and c.set_prefix < ${hi_idx}))
+  and c.search_text ilike $2)
+ select m.card_id from matched m
+ order by {ranking},case when m.item_kind='single' then 0 else 1 end,m.search_weight desc,m.card_id desc limit $3"#
+            );
+            let mut statement = sqlx::query_scalar::<_, i64>(&prefix_sql)
+                .bind(&needle)
+                .bind(&like)
+                .bind(row_limit);
+            for token in &tokens {
+                statement = statement.bind(format!("%{token}%"));
+            }
+            statement = statement.bind(&tokens[0]).bind(&hi);
+            ids = match statement.fetch_all(&pool).await {
+                Ok(r) => r,
+                Err(e) => return crate::catalog_api::failure(&e),
+            };
+        }
+    }
+
+    // Fallback pass only when the fast indexed pass returned 0 rows (typos or
+    // hyphen-stripped set codes whose search_text only stores the hyphenated form).
+    if ids.is_empty() {
+        let sql = format!(
+            r#"select m.card_id from (
  select c.card_id,c.item_kind,c.search_weight,
   replace(lower(c.name),'-','') as nflat,replace(lower(coalesce(c.set_name,'')),'-','') as sflat,replace(lower(c.search_text),'-','') as tflat
  from public.marketplace_search_candidates c
  where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null) m
  where ({predicate})
  order by {ranking},case when m.item_kind='single' then 0 else 1 end,m.search_weight desc,m.card_id desc limit $3"#,
-        predicate = coverage.predicate("$1", "$2"),
-        ranking = coverage.ranking("$1")
-    );
-    let mut statement = sqlx::query_scalar::<_, i64>(&sql)
-        .bind(&needle)
-        .bind(like)
-        .bind((cap * 8).max(48));
-    for token in &tokens {
-        statement = statement.bind(format!("%{token}%"))
+            predicate = coverage.predicate("$1", "$2"),
+        );
+        let mut statement = sqlx::query_scalar::<_, i64>(&sql)
+            .bind(&needle)
+            .bind(&like)
+            .bind(row_limit);
+        for token in &tokens {
+            statement = statement.bind(format!("%{token}%"));
+        }
+        ids = match statement.fetch_all(&pool).await {
+            Ok(r) => r,
+            Err(e) => return crate::catalog_api::failure(&e),
+        };
     }
-    let ids = match statement.fetch_all(&pool).await {
-        Ok(r) => r,
-        Err(e) => return crate::catalog_api::failure(&e),
-    };
  let cards=match crate::catalog_api::cards(&pool,&ids,&game).await {Ok(r)=>r,Err(e)=>return crate::catalog_api::failure(&e)};
  let mut groups=vec![];let mut names=HashMap::<String,usize>::new();
  for raw in cards {
