@@ -107,7 +107,7 @@ async fn read_prices_attaches_every_source_from_the_real_tables() {
     // The rest of the comp is intact: the price store floor and Pokoin's ask.
     let comp: &Value = &prices["200:NM:EN:"];
     assert_eq!(comp["pokoinCheapestPkn"], json!(30.0));
-    assert_eq!(comp["ctCheapestGrossPkn"], json!(100.0));
+    assert_eq!(comp["ctCheapestGrossPkn"], json!(80.0));
 
     // CardTrader sold, from the rows query: "" over all rows (graded
     // included) is soldMedianGrossPkn; the other keys are ungraded only.
