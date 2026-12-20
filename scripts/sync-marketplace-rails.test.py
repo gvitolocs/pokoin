@@ -380,7 +380,10 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
         # preceding observed sale day within TREND_LOOKBACK_DAYS), measured per EN / JP / ZH printing.
         self.assertEqual(rails.TREND_MIN_DAYS, 1)
         self.assertEqual(rails.TREND_WINDOW_DAYS, 1)
-        self.assertEqual(rails.TREND_LOOKBACK_DAYS, 30)
+        self.assertEqual(rails.TREND_LOOKBACK_DAYS, 90)
+        self.assertEqual(rails.TREND_DAILY_WINDOW_DAYS, 1)
+        self.assertEqual(rails.TREND_WEEKLY_WINDOW_DAYS, 7)
+        self.assertEqual(rails.TREND_MONTHLY_WINDOW_DAYS, 30)
         self.assertEqual(rails.TREND_CONDITION, "NM")
         self.assertEqual(rails.TREND_LANGUAGES, ("EN", "JP", "ZH"))
         # A card with no such market falls back to every condition and language, and
@@ -570,14 +573,21 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
         )
 
     def test_sold_trend_map_window_bounds(self):
-        # 0 to 29 days before the anchor is the 30-day lookback; offset 30 is outside.
-        inside = self.sale_rows("A", (0,), 20) + self.sale_rows("A", (29,), 10)
+        # 0 to 89 days before the anchor is the 90-day lookback; offset 90 is outside.
+        # A traded at offset 0 and offset 89 -> classified as monthly (30d:NM:EN).
+        inside = self.sale_rows("A", (0,), 20) + self.sale_rows("A", (89,), 10)
         self.assertEqual(
             rails.sold_trend_map(inside, today=self.ANCHOR)["A"],
-            {"pct": 100.0, "recentDays": 1, "baselineDays": 1, "language": "EN", "facet": "1d:NM:EN"},
+            {"pct": 100.0, "recentDays": 1, "baselineDays": 1, "language": "EN", "facet": "30d:NM:EN"},
         )
-        # Offset 30 is dropped, leaving only 1 day in lookback: no chip.
-        outside = self.sale_rows("B", (0,), 20) + self.sale_rows("B", (30,), 10)
+        # Weekly: last 7d (offset 2) vs prior 7d (offset 9) -> 7d:NM:EN.
+        weekly = self.sale_rows("W", (2,), 15) + self.sale_rows("W", (9,), 10)
+        self.assertEqual(
+            rails.sold_trend_map(weekly, today=self.ANCHOR)["W"],
+            {"pct": 50.0, "recentDays": 1, "baselineDays": 1, "language": "EN", "facet": "7d:NM:EN"},
+        )
+        # Offset 90 is dropped, leaving only 1 day in lookback: no chip.
+        outside = self.sale_rows("B", (0,), 20) + self.sale_rows("B", (90,), 10)
         self.assertEqual(rails.sold_trend_map(outside, today=self.ANCHOR), {})
 
     def test_sold_trend_map_empty_is_empty(self):
@@ -689,7 +699,7 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
                     "recentDays": 1,
                     "baselineDays": 1,
                     "language": "EN",
-                    "facet": "1d:NM:EN",
+                    "facet": "30d:NM:EN",
                 }
             },
         )
@@ -708,8 +718,8 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
         self.assertNotIn("d.condition", pooled)
         self.assertNotIn("d.language", pooled)
         self.assertIn("NOT coalesce(d.graded, false)", pooled)
-        self.assertIn("NOT coalesce(d.reverse, false)", pooled)
-        self.assertIn("NOT coalesce(d.first_edition, false)", pooled)
+        self.assertIn("NOT coalesce(d.reverse, false)", near_mint)
+        self.assertIn("NOT coalesce(d.first_edition, false)", near_mint)
         self.assertIn("GROUP BY c.card_id, d.observed_day", pooled)
         # ...and the near-mint half keeps measuring one printing.
         self.assertIn("upper(btrim(d.condition)) = 'NM'", near_mint)
@@ -742,8 +752,8 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
             rails.psql_json_lines = _refuse_database
         sql, timeout = seen[0]
         self.assertEqual(timeout, 60)
-        self.assertIn("- (30 - 1)", sql)
-        self.assertEqual(sql, rails.sold_median_windows_sql(30))
+        self.assertIn("- (90 - 1)", sql)
+        self.assertEqual(sql, rails.sold_median_windows_sql(90))
 
     def test_tile_sql_carries_the_offer_count_and_median(self):
         # The concrete ask/bid listing now comes from the shared view, not inline

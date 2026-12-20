@@ -3356,6 +3356,7 @@ html.is-card-banding * {
 
 .tile-quote .quote-trend.is-up { color: #3dcf74; }
 .tile-quote .quote-trend.is-down { color: #ff7a7a; }
+.tile-quote .quote-trend-bolt { display: inline-block; flex: none; vertical-align: middle; margin-right: 0.05rem; }
 .tile-quote .quote-trend-arrow { font-size: 0.55rem; flex: none; }
 .tile-quote .quote-trend-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* The facet says what the figure measured, so it never reads as the other scope:

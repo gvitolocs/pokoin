@@ -137,13 +137,16 @@ export function bidFromCard(card) {
  */
 export const TREND_MIN_DAYS = 1;
 
-const TREND_WINDOW_DAYS = 1;
 const TREND_CONDITION = 'NM';
 const TREND_FALLBACK_CONDITION = 'ALL';
-/** The daily near-mint facets the producer stamps, mapped to the language they measured. */
-const TREND_NEAR_MINT_FACETS = { '1D:NM:EN': 'EN', '1D:NM:JP': 'JP', '1D:NM:ZH': 'ZH' };
-/** The daily pooled facet: every condition and every language, so no language is claimed. */
-const TREND_FALLBACK_FACET = '1D:ALL';
+/** Supported horizon prefixes stamped by sold_trends.rs & sync-marketplace-rails.py. */
+const TREND_WINDOWS = {
+  '1D': { windowDays: 1, period: 'daily' },
+  '7D': { windowDays: 7, period: 'weekly' },
+  '30D': { windowDays: 30, period: 'monthly' },
+};
+/** Near-mint languages measured per printing. */
+const TREND_NEAR_MINT_LANGUAGES = new Set(['EN', 'JP', 'ZH']);
 
 export function trendFromCard(card) {
   const pct = Number(card?.trendPct);
@@ -159,14 +162,22 @@ export function trendFromCard(card) {
     return null;
   }
   const facet = CODE(card?.trendFacet);
-  const language = TREND_NEAR_MINT_FACETS[facet] || null;
-  if (!language && facet !== TREND_FALLBACK_FACET) {
+  const parts = facet.split(':');
+  const win = TREND_WINDOWS[parts[0]];
+  if (!win) {
+    return null;
+  }
+  let language = null;
+  if (parts.length === 3 && parts[1] === TREND_CONDITION && TREND_NEAR_MINT_LANGUAGES.has(parts[2])) {
+    language = parts[2];
+  } else if (!(parts.length === 2 && parts[1] === TREND_FALLBACK_CONDITION)) {
     return null;
   }
   return {
     pct,
     dir: pct > 0 ? 'up' : 'down',
-    windowDays: TREND_WINDOW_DAYS,
+    windowDays: win.windowDays,
+    period: win.period,
     condition: language ? TREND_CONDITION : TREND_FALLBACK_CONDITION,
     language,
     label: language ? `${TREND_CONDITION} ${language}` : 'All',

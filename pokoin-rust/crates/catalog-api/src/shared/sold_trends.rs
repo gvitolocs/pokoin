@@ -1,10 +1,11 @@
-//! Daily sold-median price-diff computation over `public.cardtrader_sold_daily`.
+//! Multi-horizon (daily / weekly / monthly) sold-median price-diff computation
+//! over `public.cardtrader_sold_daily`.
 //!
 //! Faithful Rust port of `sold_trend` / `sold_trend_map` from
 //! `scripts/sync-marketplace-rails.py` so every TCG (Pokémon and all satellite
-//! games) computes identical daily `trendPct`, `trendRecentDays`,
-//! `trendBaselineDays`, and `trendFacet` values for homepage tiles and
-//! `sortTopMoversFirst`.
+//! games) computes identical `trendPct`, `trendRecentDays`,
+//! `trendBaselineDays`, and `trendFacet` (`1d:...`, `7d:...`, `30d:...`) values
+//! for card tiles across every page and `sortTopMoversFirst`.
 
 use std::collections::HashMap;
 
@@ -14,11 +15,15 @@ use sqlx::PgPool;
 
 use super::{js, sql_json, table_presence};
 
-/// Comparison granularity in days: 1-day (latest sale day vs prior sale day).
-pub const TREND_WINDOW_DAYS: i64 = 1;
-/// Trailing calendar days searched for a card's latest two distinct sale days.
-pub const TREND_LOOKBACK_DAYS: i64 = 30;
-/// Minimum distinct positive sale days required on each side of the daily diff.
+/// Comparison granularities in days: daily (`1d`), weekly (`7d`), monthly (`30d`).
+pub const TREND_DAILY_WINDOW_DAYS: i64 = 1;
+pub const TREND_WEEKLY_WINDOW_DAYS: i64 = 7;
+pub const TREND_MONTHLY_WINDOW_DAYS: i64 = 30;
+/// Backwards-compatible alias for the freshest granularity (`1d`).
+pub const TREND_WINDOW_DAYS: i64 = TREND_DAILY_WINDOW_DAYS;
+/// Trailing calendar days searched for daily / weekly / monthly price comparisons.
+pub const TREND_LOOKBACK_DAYS: i64 = 90;
+/// Minimum distinct positive sale days required on each side of a diff.
 pub const TREND_MIN_DAYS: usize = 1;
 /// Primary printing facet condition.
 pub const TREND_CONDITION: &str = "NM";
@@ -33,6 +38,7 @@ pub struct SoldTrend {
     pub recent_days: usize,
     pub baseline_days: usize,
     pub facet: String,
+    pub window_days: i64,
     latest_day: NaiveDate,
     observed_days: usize,
     language_rank: usize,
@@ -91,10 +97,83 @@ fn language_rank(lang: &str) -> Option<usize> {
     TREND_LANGUAGES.iter().position(|known| *known == lang)
 }
 
+fn non_zero(result: Option<(f64, usize, usize)>) -> Option<(f64, usize, usize)> {
+    result.filter(|(pct, _, _)| pct.is_finite() && *pct != 0.0)
+}
+
+fn values_in_range(days: &[(NaiveDate, f64)], from: NaiveDate, to: NaiveDate) -> Vec<f64> {
+    days.iter()
+        .filter(|(d, _)| *d >= from && *d <= to)
+        .map(|(_, v)| *v)
+        .collect()
+}
+
+/// Pick the freshest non-zero horizon for a descending `(day, median_pkn)` list:
+/// 1. Daily (`1d`): latest two sale days are fresh (`latest >= anchor - 2d`, gap <= 2d).
+/// 2. Weekly (`7d`): trailing 7d vs prior 7d median, or latest two sale days within 2 weeks (gap <= 10d).
+/// 3. Monthly (`30d`): trailing 30d vs prior 30d (or prior 60d), or latest two sale days inside 90d.
+fn evaluate_horizon(
+    days: &[(NaiveDate, f64)],
+    anchor: NaiveDate,
+) -> Option<(i64, f64, usize, usize)> {
+    if days.len() < 2 {
+        return None;
+    }
+    let (latest_day, latest_pkn) = days[0];
+    let (prev_day, prev_pkn) = days[1];
+    let gap_days = (latest_day - prev_day).num_days();
+
+    // 1. Daily (1d)
+    if latest_day >= anchor - Duration::days(2) && gap_days <= 2 {
+        if let Some((pct, r, b)) = non_zero(compute_sold_trend(&[latest_pkn], &[prev_pkn])) {
+            return Some((TREND_DAILY_WINDOW_DAYS, pct, r, b));
+        }
+    }
+
+    // 2. Weekly (7d): last 7d vs prior 7d
+    let w_cur = values_in_range(days, anchor - Duration::days(6), anchor);
+    let w_prev = values_in_range(
+        days,
+        anchor - Duration::days(13),
+        anchor - Duration::days(7),
+    );
+    if let Some((pct, r, b)) = non_zero(compute_sold_trend(&w_cur, &w_prev)) {
+        return Some((TREND_WEEKLY_WINDOW_DAYS, pct, r, b));
+    }
+    if latest_day >= anchor - Duration::days(13) && gap_days <= 10 {
+        if let Some((pct, r, b)) = non_zero(compute_sold_trend(&[latest_pkn], &[prev_pkn])) {
+            return Some((TREND_WEEKLY_WINDOW_DAYS, pct, r, b));
+        }
+    }
+
+    // 3. Monthly (30d): last 30d vs prior 30d, then prior 60d, then latest vs prior day in 90d
+    let m_cur = values_in_range(days, anchor - Duration::days(29), anchor);
+    let m_prev = values_in_range(
+        days,
+        anchor - Duration::days(59),
+        anchor - Duration::days(30),
+    );
+    if let Some((pct, r, b)) = non_zero(compute_sold_trend(&m_cur, &m_prev)) {
+        return Some((TREND_MONTHLY_WINDOW_DAYS, pct, r, b));
+    }
+    let m_prev_wide = values_in_range(
+        days,
+        anchor - Duration::days(TREND_LOOKBACK_DAYS - 1),
+        anchor - Duration::days(30),
+    );
+    if let Some((pct, r, b)) = non_zero(compute_sold_trend(&m_cur, &m_prev_wide)) {
+        return Some((TREND_MONTHLY_WINDOW_DAYS, pct, r, b));
+    }
+    if let Some((pct, r, b)) = non_zero(compute_sold_trend(&[latest_pkn], &[prev_pkn])) {
+        return Some((TREND_MONTHLY_WINDOW_DAYS, pct, r, b));
+    }
+
+    None
+}
+
 /// Bucket `(blueprint_id, scope, language, day, median_pkn)` observations into
-/// `{blueprint_id: SoldTrend}` using the daily price-diff rule: latest distinct
-/// positive sale day vs immediately preceding distinct positive sale day within
-/// the trailing `TREND_LOOKBACK_DAYS` calendar days ending at `anchor`.
+/// `{blueprint_id: SoldTrend}` using the cascading daily (`1d`) → weekly (`7d`)
+/// → monthly (`30d`) rule inside the trailing `TREND_LOOKBACK_DAYS` calendar days.
 pub fn sold_trend_map(
     rows: &[SoldDayObservation],
     today: Option<NaiveDate>,
@@ -155,10 +234,8 @@ pub fn sold_trend_map(
         let observed_days = day_map.len();
         let mut days: Vec<(NaiveDate, f64)> = day_map.into_iter().collect();
         days.sort_by_key(|a| std::cmp::Reverse(a.0));
-        let (latest_day, latest_pkn) = days[0];
-        let (_prev_day, prev_pkn) = days[1];
-        let Some((pct, recent_days, baseline_days)) =
-            compute_sold_trend(&[latest_pkn], &[prev_pkn])
+        let latest_day = days[0].0;
+        let Some((window_days, pct, recent_days, baseline_days)) = evaluate_horizon(&days, anchor)
         else {
             continue;
         };
@@ -169,7 +246,8 @@ pub fn sold_trend_map(
                     pct,
                     recent_days,
                     baseline_days,
-                    facet: format!("{TREND_WINDOW_DAYS}d:{TREND_FALLBACK_FACET}"),
+                    facet: format!("{window_days}d:{TREND_FALLBACK_FACET}"),
+                    window_days,
                     latest_day,
                     observed_days,
                     language_rank: usize::MAX,
@@ -182,7 +260,8 @@ pub fn sold_trend_map(
             pct,
             recent_days,
             baseline_days,
-            facet: format!("{TREND_WINDOW_DAYS}d:{TREND_CONDITION}:{lang}"),
+            facet: format!("{window_days}d:{TREND_CONDITION}:{lang}"),
+            window_days,
             latest_day,
             observed_days,
             language_rank: rank,
@@ -191,10 +270,12 @@ pub fn sold_trend_map(
             None => true,
             Some(prev) => {
                 (
+                    std::cmp::Reverse(candidate.window_days),
                     candidate.latest_day,
                     candidate.observed_days,
                     std::cmp::Reverse(candidate.language_rank),
                 ) > (
+                    std::cmp::Reverse(prev.window_days),
                     prev.latest_day,
                     prev.observed_days,
                     std::cmp::Reverse(prev.language_rank),
@@ -213,7 +294,7 @@ pub fn sold_trend_map(
 }
 
 /// Fast indexed read of trailing `TREND_LOOKBACK_DAYS` daily medians for a
-/// small batch of blueprint IDs (`cardtrader_sold_daily_blueprint_day_idx`).
+/// batch of blueprint IDs (`cardtrader_sold_daily_blueprint_day_idx`).
 pub async fn read_sold_trends(
     pool: &PgPool,
     blueprint_ids: &[i64],
@@ -242,31 +323,33 @@ pub async fn read_sold_trends(
           d.blueprint_id,
           upper(btrim(d.condition)) as cond,
           upper(btrim(d.language)) as lang,
+          coalesce(d.reverse, false) as is_reverse,
+          coalesce(d.first_edition, false) as is_first_edition,
           d.observed_day,
           d.median_pkn
         from public.cardtrader_sold_daily d
         join latest l on d.observed_day >= l.day - {lookback_span}
         where d.blueprint_id = any($1::bigint[])
           and coalesce(d.graded, false) = false
-          and coalesce(d.reverse, false) = false
-          and coalesce(d.first_edition, false) = false
           and d.median_pkn > 0
       )
       select
         r.blueprint_id,
-        'NM'::text as scope,
+        NM::text as scope,
         r.lang as language,
         r.observed_day::text as day,
         percentile_cont(0.5) within group (order by r.median_pkn)::double precision as median_pkn
       from raw r
-      where r.cond = 'NM'
-        and r.lang in ('EN', 'JP', 'ZH')
+      where r.cond = NM
+        and r.lang in (EN, JP, ZH)
+        and not r.is_reverse
+        and not r.is_first_edition
       group by r.blueprint_id, r.lang, r.observed_day
       union all
       select
         r.blueprint_id,
-        'ALL'::text as scope,
-        'ALL'::text as language,
+        ALL::text as scope,
+        ALL::text as language,
         r.observed_day::text as day,
         percentile_cont(0.5) within group (order by r.median_pkn)::double precision as median_pkn
       from raw r
@@ -301,19 +384,24 @@ pub async fn read_sold_trends(
     Ok(sold_trend_map(&observations, None))
 }
 
+fn row_blueprint_id(row: &Value) -> Option<i64> {
+    let raw = js::get(row, "ct_id").or_else(|| js::get(row, "blueprint_id"))?;
+    let bp = js::number(Some(raw));
+    (js::is_safe_integer(bp) && bp > 0.0).then_some(bp as i64)
+}
+
 /// Overlay `trendPct`, `trendRecentDays`, `trendBaselineDays`, and `trendFacet`
-/// onto candidate rows keyed by `ct_id`.
+/// onto candidate rows keyed by `ct_id` or `blueprint_id`.
 pub fn apply_sold_trends(rows: &[Value], trends: &HashMap<i64, SoldTrend>) -> Vec<Value> {
     if trends.is_empty() {
         return rows.to_vec();
     }
     rows.iter()
         .map(|row| {
-            let bp = js::number(js::get(row, "ct_id"));
-            if !js::is_safe_integer(bp) || bp <= 0.0 {
+            let Some(bp) = row_blueprint_id(row) else {
                 return row.clone();
-            }
-            let Some(trend) = trends.get(&(bp as i64)) else {
+            };
+            let Some(trend) = trends.get(&bp) else {
                 return row.clone();
             };
             let mut obj = row.as_object().cloned().unwrap_or_default();
@@ -326,6 +414,84 @@ pub fn apply_sold_trends(rows: &[Value], trends: &HashMap<i64, SoldTrend>) -> Ve
         .collect()
 }
 
+/// Stamp snake_case `trend_pct`, `trend_recent_days`, `trend_baseline_days`,
+/// and `trend_facet` in place onto raw candidate rows (used by `catalog_api::cards`
+/// so both `search_page` and `react_record` receive the trend fields).
+pub fn apply_sold_trends_snake(rows: &mut [Value], trends: &HashMap<i64, SoldTrend>) {
+    if trends.is_empty() {
+        return;
+    }
+    for row in rows.iter_mut() {
+        let Some(bp) = row_blueprint_id(row) else {
+            continue;
+        };
+        let Some(trend) = trends.get(&bp) else {
+            continue;
+        };
+        if let Some(obj) = row.as_object_mut() {
+            obj.insert("trend_pct".into(), js::js_json_number(trend.pct));
+            obj.insert("trend_recent_days".into(), json!(trend.recent_days));
+            obj.insert("trend_baseline_days".into(), json!(trend.baseline_days));
+            obj.insert("trend_facet".into(), json!(trend.facet));
+        }
+    }
+}
+
+/// Extract Pokémon blueprint IDs from already-publicized cards whose `id` is
+/// `blueprint_id * 2` (or carry `ct_id`/`blueprint_id`).
+pub fn pokemon_public_blueprint_ids(cards: &[Value]) -> Vec<i64> {
+    cards
+        .iter()
+        .filter_map(|card| {
+            if let Some(bp) = row_blueprint_id(card) {
+                return Some(bp);
+            }
+            let raw = js::get(card, "id").or_else(|| js::get(card, "card_id"))?;
+            let id = js::number(Some(raw));
+            if !js::is_safe_integer(id) || id <= 0.0 {
+                return None;
+            }
+            let n = id as i64;
+            (n % 2 == 0).then_some(n / 2)
+        })
+        .collect()
+}
+
+/// Overlay fresh `SoldTrend` fields onto already-publicized Pokémon cards
+/// (such as prebuilt `marketplace_rails` / `marketplace_rail_tiles` rows whose
+/// `ct_id` was stripped and whose public `id` is `blueprint_id * 2`).
+pub fn apply_sold_trends_to_pokemon_public_cards(
+    cards: &mut [Value],
+    trends: &HashMap<i64, SoldTrend>,
+) {
+    if trends.is_empty() {
+        return;
+    }
+    for card in cards.iter_mut() {
+        let bp = row_blueprint_id(card).or_else(|| {
+            let raw = js::get(card, "id").or_else(|| js::get(card, "card_id"))?;
+            let id = js::number(Some(raw));
+            if !js::is_safe_integer(id) || id <= 0.0 {
+                return None;
+            }
+            let n = id as i64;
+            (n % 2 == 0).then_some(n / 2)
+        });
+        let Some(bp) = bp else {
+            continue;
+        };
+        let Some(trend) = trends.get(&bp) else {
+            continue;
+        };
+        if let Some(obj) = card.as_object_mut() {
+            obj.insert("trendPct".into(), js::js_json_number(trend.pct));
+            obj.insert("trendRecentDays".into(), json!(trend.recent_days));
+            obj.insert("trendBaselineDays".into(), json!(trend.baseline_days));
+            obj.insert("trendFacet".into(), json!(trend.facet));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -333,15 +499,15 @@ mod tests {
     fn obs(bp: i64, scope: &str, lang: &str, day: &str, pkn: f64) -> SoldDayObservation {
         SoldDayObservation {
             blueprint_id: bp,
-            scope: scope.to_string(),
-            language: lang.to_string(),
+            scope: scope.into(),
+            language: lang.into(),
             day: NaiveDate::parse_from_str(day, "%Y-%m-%d").unwrap(),
             median_pkn: pkn,
         }
     }
 
     #[test]
-    fn compute_sold_trend_computes_daily_price_diff() {
+    fn compute_sold_trend_computes_pct_and_rejects_empty() {
         assert_eq!(compute_sold_trend(&[120.0], &[100.0]), Some((20.0, 1, 1)));
         assert_eq!(compute_sold_trend(&[10.0], &[20.0]), Some((-50.0, 1, 1)));
         assert_eq!(compute_sold_trend(&[15.0], &[15.0]), Some((0.0, 1, 1)));
@@ -351,38 +517,92 @@ mod tests {
     }
 
     #[test]
-    fn sold_trend_map_uses_latest_vs_previous_day_and_facet_priority() {
-        let today = NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
+    fn sold_trend_map_classifies_daily_weekly_and_monthly_horizons() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 19).unwrap();
         let rows = vec![
-            // Card 1: EN and JP both traded Dec 15 & Dec 14 -> EN tie-break wins (+50%),
-            // ignoring older Dec 10 price (50.0).
-            obs(1, "NM", "EN", "2026-12-15", 150.0),
-            obs(1, "NM", "EN", "2026-12-14", 100.0),
-            obs(1, "NM", "EN", "2026-12-10", 50.0),
-            obs(1, "NM", "JP", "2026-12-15", 200.0),
-            obs(1, "NM", "JP", "2026-12-14", 100.0),
-            obs(1, "NM", "JP", "2026-12-10", 80.0),
-            // Card 2: NM has only 1 day (too thin), ALL has 2 days (-25%)
-            obs(2, "NM", "EN", "2026-12-15", 100.0),
-            obs(2, "ALL", "ALL", "2026-12-15", 75.0),
-            obs(2, "ALL", "ALL", "2026-12-13", 100.0),
-            // Card 3: JP traded more recently (Dec 15) than EN (Dec 12) -> JP wins
-            obs(3, "NM", "EN", "2026-12-12", 110.0),
-            obs(3, "NM", "EN", "2026-12-11", 100.0),
-            obs(3, "NM", "JP", "2026-12-15", 90.0),
-            obs(3, "NM", "JP", "2026-12-14", 100.0),
+            // Card 1 (Daily): Dec 19 vs Dec 18 -> +50% (1d:NM:EN), EN beats JP tie.
+            obs(1, "NM", "EN", "2026-12-19", 150.0),
+            obs(1, "NM", "EN", "2026-12-18", 100.0),
+            obs(1, "NM", "JP", "2026-12-19", 80.0),
+            obs(1, "NM", "JP", "2026-12-18", 100.0),
+            // Card 2 (Weekly): last 7d [Dec 13..19] vs prior 7d [Dec 6..12] -> +25% (7d:NM:EN).
+            obs(2, "NM", "EN", "2026-12-16", 125.0),
+            obs(2, "NM", "EN", "2026-12-10", 100.0),
+            // Card 3 (Monthly): last 30d vs prior 30d -> -20% (30d:ALL).
+            obs(3, "ALL", "ALL", "2026-12-05", 80.0),
+            obs(3, "ALL", "ALL", "2026-11-10", 100.0),
+            // Card 4 (Flat daily cascades to Weekly): Dec 19 == Dec 18 (100), prior week 80 -> +25% (7d:NM:EN).
+            obs(4, "NM", "EN", "2026-12-19", 100.0),
+            obs(4, "NM", "EN", "2026-12-18", 100.0),
+            obs(4, "NM", "EN", "2026-12-10", 80.0),
+            // Card 5 (90d lookback fallback): traded Nov 25 and Oct 10 -> +10% (30d:NM:JP).
+            obs(5, "NM", "JP", "2026-11-25", 110.0),
+            obs(5, "NM", "JP", "2026-10-10", 100.0),
+            // Card 6: only one day -> skipped.
+            obs(6, "NM", "EN", "2026-12-19", 100.0),
         ];
         let map = sold_trend_map(&rows, Some(today));
-        let c1 = map.get(&1).expect("card 1 trend");
+
+        let c1 = map.get(&1).expect("card 1 daily");
         assert_eq!(c1.pct, 50.0);
-        assert_eq!(c1.recent_days, 1);
-        assert_eq!(c1.baseline_days, 1);
         assert_eq!(c1.facet, "1d:NM:EN");
-        let c2 = map.get(&2).expect("card 2 fallback trend");
-        assert_eq!(c2.pct, -25.0);
-        assert_eq!(c2.facet, "1d:ALL");
-        let c3 = map.get(&3).expect("card 3 fresher JP trend");
-        assert_eq!(c3.pct, -10.0);
-        assert_eq!(c3.facet, "1d:NM:JP");
+        assert_eq!(c1.window_days, 1);
+
+        let c2 = map.get(&2).expect("card 2 weekly");
+        assert_eq!(c2.pct, 25.0);
+        assert_eq!(c2.facet, "7d:NM:EN");
+        assert_eq!(c2.window_days, 7);
+
+        let c3 = map.get(&3).expect("card 3 monthly");
+        assert_eq!(c3.pct, -20.0);
+        assert_eq!(c3.facet, "30d:ALL");
+        assert_eq!(c3.window_days, 30);
+
+        let c4 = map
+            .get(&4)
+            .expect("card 4 cascades from flat daily to weekly");
+        assert_eq!(c4.pct, 25.0);
+        assert_eq!(c4.facet, "7d:NM:EN");
+        assert_eq!(c4.window_days, 7);
+
+        let c5 = map.get(&5).expect("card 5 monthly within 90d");
+        assert_eq!(c5.pct, 10.0);
+        assert_eq!(c5.facet, "30d:NM:JP");
+        assert_eq!(c5.window_days, 30);
+
+        assert!(!map.contains_key(&6));
+    }
+
+    #[test]
+    fn apply_sold_trends_stamps_camel_and_snake_and_pokemon_public_ids() {
+        let mut trends = HashMap::new();
+        trends.insert(
+            42,
+            SoldTrend {
+                pct: 12.5,
+                recent_days: 2,
+                baseline_days: 3,
+                facet: "7d:NM:EN".into(),
+                window_days: 7,
+                latest_day: NaiveDate::from_ymd_opt(2026, 12, 19).unwrap(),
+                observed_days: 5,
+                language_rank: 0,
+            },
+        );
+        let rows = vec![
+            json!({"card_id": 84, "ct_id": 42}),
+            json!({"card_id": 84, "blueprint_id": 42}),
+            json!({"card_id": 100, "ct_id": 50}),
+        ];
+        let out = apply_sold_trends(&rows, &trends);
+        assert_eq!(out[0]["trendPct"], 12.5);
+        assert_eq!(out[0]["trendFacet"], "7d:NM:EN");
+        assert_eq!(out[1]["trendPct"], 12.5);
+        assert!(out[2].get("trendPct").is_none());
+
+        let mut pub_cards = vec![json!({"id": "84"}), json!({"id": "100"})];
+        apply_sold_trends_to_pokemon_public_cards(&mut pub_cards, &trends);
+        assert_eq!(pub_cards[0]["trendFacet"], "7d:NM:EN");
+        assert!(pub_cards[1].get("trendFacet").is_none());
     }
 }
