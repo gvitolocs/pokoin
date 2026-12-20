@@ -135,13 +135,18 @@ impl Env {
     /// A live listing of `SELLER` of `quantity` copies, linked to `source`
     /// (empty: nothing outside Pokoin).
     async fn listing(&self, source: &str, quantity: i32) -> Uuid {
+        self.listing_for_game(source, quantity, "pokemon").await
+    }
+
+    async fn listing_for_game(&self, source: &str, quantity: i32, game: &str) -> Uuid {
         sqlx::query_scalar(
-            "insert into public.marketplace_user_listings (card_id, seller_uid, seller_name, seller_country, price_pkn, quantity_available, card_name, source_listing_id) \
-             values ('220962', $1, 'alice', 'IT', 400, $2, 'Espurr', $3) returning id",
+            "insert into public.marketplace_user_listings (card_id, seller_uid, seller_name, seller_country, price_pkn, quantity_available, card_name, source_listing_id, marketplace_game) \
+             values ('220962', $1, 'alice', 'IT', 400, $2, 'Espurr', $3, $4) returning id",
         )
         .bind(SELLER)
         .bind(quantity)
         .bind(source)
+        .bind(game)
         .fetch_one(&self.pool)
         .await
         .expect("listing")
@@ -248,6 +253,21 @@ async fn unlisting_a_pokoin_listing_takes_it_off_sale_and_keeps_the_row() {
         "{event}"
     );
     assert_eq!(event["merchantListing"]["status"], "inactive", "{event}");
+}
+
+/// A Magic listing's delete event must keep `game: magic`, or cache
+/// invalidation and CardTrader destroy run against the Pokémon catalog.
+#[tokio::test]
+async fn unlisting_a_magic_listing_emits_listing_deleted_for_magic() {
+    let _serial = serial().lock().await;
+    let Some(env) = setup().await else { return };
+    let id = env.listing_for_game("", 1, "magic").await;
+    let (status, body) = env.unlist(id).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let event = env.event(id).await;
+    assert_eq!(event["mutation"], "LISTING_DELETED", "{event}");
+    assert_eq!(event["game"], "magic", "{event}");
+    assert_eq!(event["status"], "inactive", "{event}");
 }
 
 /// A listing linked to a CardTrader product of its own: the seller was the

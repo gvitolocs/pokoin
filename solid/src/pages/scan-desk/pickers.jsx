@@ -3,7 +3,7 @@ import { Portal } from '@solidjs/web';
 import { conditionChipSrc, conditionLabel, rarityIconSrc } from '@market/listing-meta.js';
 import { flagSrc } from '@market/locale.js';
 import { formatSellerPrice } from '@market/seller-currency.js';
-import { CONDITIONS, FINISHES, LANGUAGES, STACK_SIZES } from '@market/scan-model.js';
+import { CONDITIONS, FINISHES, LANGUAGES, STACK_SIZES, scanFinishOptions } from '@market/scan-model.js';
 import { strategyColorHex, withStrategyVisual } from '@market/pricer.js';
 import { GroupIcon, SparkleIcon, StrategyIcon } from '../../components/pricer/icons.jsx';
 import { focusSelectedOption, handleListboxKeyDown } from '../../lib/a11y.js';
@@ -299,15 +299,16 @@ export function ScanConditionPicker(props) {
 /** Rarity / finish selector showing bespoke SVG icons on both trigger and options. */
 export function ScanRarityPicker(props) {
   const value = () => String(props.value ?? '');
-  const options = () => FINISHES.map((entry) => ({
+  const finishes = () => props.finishes || scanFinishOptions(props.game);
+  const options = () => finishes().map((entry) => ({
     value: entry.value,
     label: entry.label,
-    icon: rarityIconSrc(entry.value),
+    icon: rarityIconSrc(entry.value === 'foil' ? 'holo' : entry.value),
     iconClass: 'scan-rarity-icon',
     iconWidth: 18,
     iconHeight: 18,
   }));
-  const current = () => FINISHES.find((entry) => entry.value === value()) || null;
+  const current = () => finishes().find((entry) => entry.value === value()) || null;
   return (
     <ScanIconMenu
       value={value()}

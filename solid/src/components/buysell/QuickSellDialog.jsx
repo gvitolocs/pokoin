@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js';
 import { Portal } from '@solidjs/web';
 import { createListing } from '@market/api.js';
+import { game } from '@market/game.js';
 import {
   BUYER_MESSAGE_MAX,
   buyerMessageError,
@@ -171,6 +172,7 @@ export default function QuickSellDialog(props) {
       cardImageUrl: props.card?.imageUrl || '',
       setName: props.card?.set || '',
       collectorNumber: props.card?.number || '',
+      marketplaceGame: game().id,
     }), token);
   }
 

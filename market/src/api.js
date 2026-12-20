@@ -1101,6 +1101,9 @@ export function fetchListings(cardId, { limit = 40, fresh = false, maxAgeMs = 0,
     nativeOnly: '1',
     limit: String(limit),
   });
+  const listingGame = game()?.apiGame || game()?.id;
+  if (listingGame) params.set('game', listingGame);
+  if (listingGame) params.set('marketplaceGame', listingGame);
   if (fresh) {
     params.set('_', String(Date.now()));
   }
@@ -1487,6 +1490,9 @@ export function fetchCardTraderSyncStatus(token) {
 export function cancelListing(listingId, token, sellerUid) {
   const id = String(listingId || '');
   const params = new URLSearchParams({ id });
+  const listingGame = game()?.apiGame || game()?.id;
+  if (listingGame) params.set('game', listingGame);
+  if (listingGame) params.set('marketplaceGame', listingGame);
   return getJson(`/api/marketplace-listings?${params}`, {
     method: 'PATCH',
     headers: {
@@ -1496,6 +1502,7 @@ export function cancelListing(listingId, token, sellerUid) {
     body: JSON.stringify({
       sellerUid,
       status: 'inactive',
+      marketplaceGame: listingGame || undefined,
     }),
   });
 }

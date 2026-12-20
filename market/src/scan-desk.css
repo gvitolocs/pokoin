@@ -1095,7 +1095,7 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 
 .scan-row {
   display: grid;
-  grid-template-columns: 2.4rem minmax(11.5rem, 1fr) 2.8rem 3.2rem 7.3rem 6rem 8.2rem 2.6rem 5.4rem 5.8rem;
+  grid-template-columns: 2.4rem minmax(11.5rem, 1fr) 2.8rem 3.2rem 7.3rem 7.4rem 8.2rem 2.6rem 5.4rem 5.8rem;
   align-items: center;
   gap: 0.45rem;
   min-height: var(--scan-row-h);
@@ -1402,7 +1402,7 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 
 .c-lang.warn .scan-icon-select { border-color: var(--scan-warn); }
 
-.c-flags { display: inline-flex; gap: 0.28rem; }
+.c-flags { display: inline-flex; gap: 0.28rem; min-width: 0; max-width: 100%; overflow: hidden; flex-wrap: nowrap; }
 .c-flags button {
   min-width: 1.85rem;
   min-height: 1.7rem;
@@ -1436,7 +1436,7 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 
 .c-qty { font-weight: 800; font-variant-numeric: tabular-nums; text-align: center; }
 /* Location cell: box name input + the position inside the box (box1·47). */
-.c-loc { min-width: 0; display: flex; align-items: center; gap: 0.15rem; }
+.c-loc { min-width: 0; max-width: 100%; overflow: hidden; display: flex; align-items: center; gap: 0.15rem; }
 .c-loc input { min-width: 0; flex: 1; }
 .c-loc .loc-slot {
   flex: none;

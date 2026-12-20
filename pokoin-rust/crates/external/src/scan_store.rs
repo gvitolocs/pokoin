@@ -3084,8 +3084,13 @@ pub async fn submit_batch(
                card_name = excluded.card_name, card_image_url = excluded.card_image_url, set_name = excluded.set_name,
                collector_number = excluded.collector_number, location = excluded.location, altered = excluded.altered,
                marketplace_game = excluded.marketplace_game, photo_urls = excluded.photo_urls,
-               status = 'inactive', updated_at = now()
-             where public.marketplace_user_listings.status = 'inactive'
+               status = case
+                 when public.marketplace_user_listings.status in ('active', 'paused')
+                   then public.marketplace_user_listings.status
+                 else 'inactive'
+               end,
+               updated_at = now()
+             where public.marketplace_user_listings.status in ('inactive', 'active', 'paused')
              returning id::text as id, source_listing_id, status",
         )
         .bind(seller_uid)
@@ -3172,13 +3177,9 @@ pub async fn submit_batch(
                     .with_code("listing_missing"));
             }
             match status.as_deref() {
-                Some("active") => {
-                    return Err(ApiError::conflict(
-                        "This scan listing is already live; refresh and retry if needed.",
-                    )
-                    .with_code("listing_already_active"))
-                }
-                Some("inactive") => {}
+                // A CardTrader refusal reopens the scan row while its Pokoin
+                // listing stays live: retry updates that listing in place.
+                Some("active") | Some("inactive") | Some("paused") => {}
                 other => {
                     return Err(ApiError::conflict(format!(
                         "Scan listing is {}; cannot finalize.",
@@ -3282,7 +3283,7 @@ pub async fn submit_batch(
                 "update public.marketplace_user_listings as l
                     set status = 'active', updated_at = now()
                    from unnest($1::uuid[], $2::text[]) as u(id, src)
-                  where l.id = u.id and l.source = 'pokoin_scan_batch' and l.source_listing_id = u.src and l.status = 'inactive'",
+                  where l.id = u.id and l.source = 'pokoin_scan_batch' and l.source_listing_id = u.src and l.status in ('inactive', 'active')",
             )
             .bind(&active_ids)
             .bind(&active_srcs)
@@ -3301,7 +3302,7 @@ pub async fn submit_batch(
                 "update public.marketplace_user_listings as l
                     set status = 'paused', updated_at = now()
                    from unnest($1::uuid[], $2::text[]) as u(id, src)
-                  where l.id = u.id and l.source = 'pokoin_scan_batch' and l.source_listing_id = u.src and l.status = 'inactive'",
+                  where l.id = u.id and l.source = 'pokoin_scan_batch' and l.source_listing_id = u.src and l.status in ('inactive', 'paused')",
             )
             .bind(&paused_ids)
             .bind(&paused_srcs)
@@ -3394,7 +3395,9 @@ pub async fn submit_batch(
         let seqs: Vec<i64> = (1..=count_i64).map(|k| start_seq + k).collect();
         sqlx::query(
             "update public.scan_items as i
-                set status = 'submitted', listing_id = u.listing_id, seq = u.seq, updated_at = now()
+                set status = 'submitted', listing_id = u.listing_id, seq = u.seq,
+                    recognition = coalesce(recognition, '{}'::jsonb) - 'cardtraderError',
+                    updated_at = now()
                from unnest($1::uuid[], $2::uuid[], $3::bigint[]) as u(id, listing_id, seq)
               where i.id = u.id",
         )
@@ -3483,16 +3486,6 @@ pub async fn submit_batch(
     .bind(sqlx::types::Json(&result))
     .fetch_one(&mut *tx)
     .await?;
-    let sessions = sqlx::query(
-        "select id::text as id from public.scan_sessions where batch_id = $1::uuid and status <> 'ended'",
-    )
-    .bind(batch_id)
-    .fetch_all(&mut *tx)
-    .await?;
-    for session in sessions {
-        let id: String = session.try_get("id")?;
-        let _ = end_session_row(&mut tx, &id, "completed").await?;
-    }
     tx.commit().await?;
 
     let mut result = result;
@@ -3519,7 +3512,25 @@ pub async fn submit_batch(
     } else {
         json!({"ok": true, "skipped": true, "reason": "not_requested"})
     };
-    let mut batch_json = rules::batch_view(&row_value(&updated));
+    let pending_ct = cardtrader.get("pending") == Some(&Value::Bool(true));
+    let refused = cardtrader
+        .get("errors")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let batch_row = if !pending_ct && !refused.is_empty() {
+        reopen_cardtrader_refusals(&pool, seller_uid, batch_id, &refused).await?;
+        sqlx::query("select * from public.scan_batches where id = $1::uuid")
+            .bind(batch_id)
+            .fetch_one(&pool)
+            .await?
+    } else {
+        if !pending_ct {
+            end_batch_sessions(&pool, batch_id).await?;
+        }
+        updated
+    };
+    let mut batch_json = rules::batch_view(&row_value(&batch_row));
     if let Some(obj) = batch_json.as_object_mut() {
         obj.insert("submitResult".into(), result.clone());
     }
@@ -3533,6 +3544,85 @@ pub async fn submit_batch(
 
 const CARDTRADER_SUBMIT_SYNC_MAX: usize = 5;
 const CARDTRADER_SUBMIT_CONCURRENCY: usize = 4;
+
+async fn end_batch_sessions(pool: &PgPool, batch_id: &str) -> ApiResult<()> {
+    let mut tx = pool.begin().await?;
+    let sessions = sqlx::query(
+        "select id::text as id from public.scan_sessions where batch_id = $1::uuid and status <> 'ended'",
+    )
+    .bind(batch_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    for session in sessions {
+        let id: String = session.try_get("id")?;
+        let _ = end_session_row(&mut tx, &id, "completed").await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// CardTrader refused some rows after Pokoin listed them: put those scan
+/// items back to `active` with the refusal on `recognition.cardtraderError`,
+/// and reopen the batch so the seller can edit and retry.
+async fn reopen_cardtrader_refusals(
+    pool: &PgPool,
+    seller_uid: &str,
+    batch_id: &str,
+    errors: &[Value],
+) -> ApiResult<()> {
+    let mut named: Vec<(String, String)> = Vec::new();
+    let mut unnamed_reason = String::new();
+    for error in errors {
+        let reason = error
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("CardTrader refused this card.")
+            .to_string();
+        match error.get("itemId").and_then(Value::as_str) {
+            Some(id) if !id.is_empty() => named.push((id.to_string(), reason)),
+            _ => unnamed_reason = reason,
+        }
+    }
+    if named.is_empty() && !unnamed_reason.is_empty() {
+        let rows = sqlx::query(
+            "select id::text as id from public.scan_items where batch_id = $1::uuid and status = 'submitted'",
+        )
+        .bind(batch_id)
+        .fetch_all(pool)
+        .await?;
+        for row in rows {
+            named.push((row.try_get::<String, _>("id")?, unnamed_reason.clone()));
+        }
+    }
+    if named.is_empty() {
+        return Ok(());
+    }
+    for (item_id, reason) in &named {
+        sqlx::query(
+            "update public.scan_items
+                set status = 'active',
+                    recognition = coalesce(recognition, '{}'::jsonb) || jsonb_build_object('cardtraderError', $3::text),
+                    updated_at = now()
+              where id = $1::uuid and batch_id = $2::uuid and seller_uid = $4",
+        )
+        .bind(item_id)
+        .bind(batch_id)
+        .bind(reason)
+        .bind(seller_uid)
+        .execute(pool)
+        .await?;
+    }
+    sqlx::query(
+        "update public.scan_batches
+            set status = 'open', submitted_at = null, updated_at = now()
+          where id = $1::uuid and seller_uid = $2",
+    )
+    .bind(batch_id)
+    .bind(seller_uid)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
 
 fn build_scan_ct_listing(
     listing_id: Option<&str>,
@@ -3688,7 +3778,7 @@ async fn start_cardtrader_push_for_batch(
             Some(&mut bg_result),
         )
         .await;
-        bg_result["cardtrader"] = final_state;
+        bg_result["cardtrader"] = final_state.clone();
         if let Err(error) = sqlx::query(
             "update public.scan_batches set submit_result = $2, updated_at = now() where id = $1::uuid",
         )
@@ -3698,6 +3788,20 @@ async fn start_cardtrader_push_for_batch(
         .await
         {
             tracing::error!(batch_id = %batch_id, message = %error, "scan submit bg cardtrader final persist failed");
+        }
+        let refused = final_state
+            .get("errors")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if !refused.is_empty() {
+            if let Err(error) =
+                reopen_cardtrader_refusals(&writer, &seller_uid, &batch_id, &refused).await
+            {
+                tracing::error!(batch_id = %batch_id, message = %error, "scan submit bg cardtrader refusal reopen failed");
+            }
+        } else if let Err(error) = end_batch_sessions(&writer, &batch_id).await {
+            tracing::error!(batch_id = %batch_id, message = %error, "scan submit bg session end failed");
         }
     });
 

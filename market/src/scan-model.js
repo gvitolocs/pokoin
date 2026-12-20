@@ -373,15 +373,19 @@ export const PROBLEM_LABEL = {
   no_price: 'Needs a price',
 };
 
-export function batchCounts(rows, { intent = 'list', priced = false } = {}) {
+export function batchCounts(rows, { intent = 'list', priced = false, displayed = false } = {}) {
   const counts = { rows: 0, cards: 0, needsReview: 0, noPrinting: 0, noPrice: 0, blocked: 0, merged: 0 };
   const all = rows || {};
   for (const row of Object.values(all)) {
     // A repeat only counts while the row it was merged into is still in the batch.
     if (row.status === 'merged' && all[row.mergedInto]?.status === 'active') counts.merged += 1;
-    if (row.status !== 'active') continue;
+    const visible = displayed
+      ? (row.status === 'active' || row.status === 'submitted')
+      : row.status === 'active';
+    if (!visible) continue;
     counts.rows += 1;
     counts.cards += Number(row.quantity) || 0;
+    if (row.status !== 'active') continue;
     const problem = rowProblem(row, { intent, priced });
     if (problem) counts.blocked += 1;
     if (problem === 'needs_review') counts.needsReview += 1;
@@ -551,10 +555,29 @@ export function defaultsLabel(d = DEFAULTS) {
   ].filter(Boolean).join(' · ');
 }
 
-export function cycleFinish(value, dir = 1) {
-  const i = FINISHES.findIndex((f) => f.value === value);
-  const n = FINISHES.length;
-  return FINISHES[((i < 0 ? 0 : i) + dir + n) % n].value;
+export function cycleFinish(value, dir = 1, finishes = FINISHES) {
+  const list = Array.isArray(finishes) && finishes.length ? finishes : FINISHES;
+  const i = list.findIndex((f) => f.value === value);
+  const n = list.length;
+  return list[((i < 0 ? 0 : i) + dir + n) % n].value;
+}
+
+/** Scan-desk finish choices for a TCG: Pokémon keeps Reverse, other games Foil. */
+export function scanFinishOptions(gameId = 'pokemon') {
+  const id = String(gameId || 'pokemon');
+  if (id === 'pokemon') return FINISHES;
+  return [
+    { value: 'standard', label: 'Non-foil' },
+    { value: 'foil', label: 'Foil' },
+  ];
+}
+
+/** Pokémon Reverse on another game is that game's foil. */
+export function normalizeScanFinish(foilState, gameId = 'pokemon') {
+  const finish = String(foilState || 'standard').toLowerCase();
+  if (String(gameId || 'pokemon') === 'pokemon') return finish || 'standard';
+  if (finish === 'reverse' || finish === 'holo' || finish === 'foil') return 'foil';
+  return 'standard';
 }
 
 /** Candidate printings for a row: scanner hits first, then the chosen card. */
