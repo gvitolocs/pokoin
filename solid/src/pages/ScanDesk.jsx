@@ -124,6 +124,7 @@ import {
 import {
   cmProFallbackOptions,
   evaluateStrategyPrice,
+  hasDailyCardmarketOffers,
   hasFreshCardmarketOffers,
   needsLiveCardmarketFetch,
   isStrategyPricedRow,
@@ -2581,9 +2582,11 @@ function ScanDeskDesk(props) {
   /**
    * Background prefetch for every active card in the batch (on initial load
    * and as each card is scanned): warms `marketCompCache` immediately so
-   * opening the Price modal and switching strategies takes ~1ms, and for
-   * Silver sellers with a Cardmarket offers strategy also pre-warms cold
-   * Cardmarket cards via the live backend probe before they ever switch.
+   * opening the Price modal and switching strategies takes ~1ms, and for ALL
+   * signed-in users (normal users, testers, and Silver sellers) enqueues cold
+   * cards missing today's daily Cardmarket observation through the load-balanced
+   * hub fleet (`mode: 'prefetch'` for non-blocking background warming, or
+   * `mode: 'live'` when a Silver Cardmarket offers strategy needs a missing card).
    */
   const prefetchIntent = createMemo(() => {
     const defGame = defaults().game || gameIdFromHost() || 'pokemon';
@@ -2613,13 +2616,13 @@ function ScanDeskDesk(props) {
         silverOn && Array.isArray(data?.strategies)
         && data.strategies.some((s) => normalizeStrategy(s).source === 'cardmarketoffers'),
       );
-      if (!byGame.size && !hasCmOffersStrategy) return undefined;
       void (async () => {
         for (const [g, gRows] of byGame.entries()) {
           await loadMarketPrices(gRows, g);
         }
-        if (!hasCmOffersStrategy || untrack(closed)) return;
-        const coldByGame = new Map();
+        if (untrack(closed)) return;
+        const liveByGame = new Map();
+        const prefetchByGame = new Map();
         for (const row of untrack(storageList)) {
           if (row.status !== 'active' || !row.cardId) continue;
           const g = priceGame(row, defGame);
@@ -2629,15 +2632,18 @@ function ScanDeskDesk(props) {
           if (cmPrefetched.has(cardKey)) continue;
           const comp = marketCompCache.get(cacheKey);
           if (!comp) continue;
-          if (hasFreshCardmarketOffers(comp)) {
+          if (hasDailyCardmarketOffers(comp)) {
             cmPrefetched.add(cardKey);
             continue;
           }
           cmPrefetched.add(cardKey);
-          if (!coldByGame.has(g)) coldByGame.set(g, []);
-          coldByGame.get(g).push(row);
+          const targetMap = hasCmOffersStrategy && !hasFreshCardmarketOffers(comp)
+            ? liveByGame
+            : prefetchByGame;
+          if (!targetMap.has(g)) targetMap.set(g, []);
+          targetMap.get(g).push(row);
         }
-        for (const [g, coldRows] of coldByGame.entries()) {
+        for (const [g, coldRows] of liveByGame.entries()) {
           for (let i = 0; i < coldRows.length; i += 5) {
             if (untrack(closed)) return;
             const chunk = coldRows.slice(i, i + 5);
@@ -2645,10 +2651,31 @@ function ScanDeskDesk(props) {
               const liveRes = await fetchCardmarketLivePrices(
                 chunk.map((r) => ({ ...priceCheckItem(r), game: g })),
                 await token(),
-                { game: g },
+                { game: g, mode: 'live' },
               );
               await loadMarketPrices(chunk, g, { force: true });
               if (liveRes?.challenge) return;
+            } catch (_) {
+              break;
+            }
+          }
+        }
+        for (const [g, coldRows] of prefetchByGame.entries()) {
+          for (let i = 0; i < coldRows.length; i += 20) {
+            if (untrack(closed)) return;
+            const chunk = coldRows.slice(i, i + 20);
+            try {
+              const res = await fetchCardmarketLivePrices(
+                chunk.map((r) => ({ ...priceCheckItem(r), game: g })),
+                await token(),
+                { game: g, mode: 'prefetch' },
+              );
+              const warmed = (res?.queued?.length || 0) + (res?.inFlight?.length || 0);
+              if (warmed > 0) {
+                setTimeout(() => {
+                  if (!untrack(closed)) void loadMarketPrices(chunk, g, { force: true });
+                }, 8000);
+              }
             } catch (_) {
               break;
             }

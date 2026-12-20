@@ -172,6 +172,18 @@ export function hasFreshCardmarketOffers(comp) {
 }
 
 /**
+ * True when `comp` already carries a daily (today UTC) Cardmarket seller-offer
+ * observation from Postgres. Cards missing today's observation are eligible for
+ * non-blocking load-balanced hub prefetch for all users (normal, tester, Silver).
+ */
+export function hasDailyCardmarketOffers(comp, todayUtc = new Date().toISOString().slice(0, 10)) {
+  const asOf = comp?.sources?.cardmarketoffers?.asOf;
+  if (typeof asOf !== 'string') return false;
+  const day = asOf.trim().slice(0, 10);
+  return day.length === 10 && day >= todayUtc;
+}
+
+/**
  * True only when a `cardmarketoffers` strategy has no matching price AND our
  * DB does not yet hold fresh Cardmarket offer data for this card.
  */

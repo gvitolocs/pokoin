@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   cmProFallbackOptions,
   evaluateStrategyPrice,
+  hasDailyCardmarketOffers,
   hasFreshCardmarketOffers,
   needsLiveCardmarketFetch,
   isSafeMarketUrl,
@@ -442,4 +443,20 @@ test('needsLiveCardmarketFetch: never refetches when fresh DB cardmarketoffers a
     false,
   );
   assert.equal(needsLiveCardmarketFetch(null, proStrategy), false);
+});
+
+test('hasDailyCardmarketOffers: distinguishes today daily DB data from older weekly/cold data', () => {
+  assert.equal(hasDailyCardmarketOffers(null, '2026-12-20'), false);
+  assert.equal(
+    hasDailyCardmarketOffers({ sources: { cardmarketoffers: { asOf: '2026-12-18' } } }, '2026-12-20'),
+    false,
+  );
+  assert.equal(
+    hasDailyCardmarketOffers({ sources: { cardmarketoffers: { asOf: '2026-12-20' } } }, '2026-12-20'),
+    true,
+  );
+  assert.equal(
+    hasDailyCardmarketOffers({ sources: { cardmarketoffers: { asOf: '2026-12-20T01:00:00Z' } } }, '2026-12-20'),
+    true,
+  );
 });

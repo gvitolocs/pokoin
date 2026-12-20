@@ -564,3 +564,97 @@ export function drawerChipSplit(chips = []) {
     listing: list.filter((chip) => offered.includes(text(chip?.key))),
   };
 }
+
+/**
+ * Build a minimal PATCH body for bulk-editing selected inventory listings.
+ * Every field defaults to `'keep'` (omitted from the patch) so untouched
+ * properties on each listing stay as they are.
+ */
+export function buildBulkEditPatch(form = {}) {
+  const patch = {};
+  const status = text(form.status);
+  if (status === 'active' || status === 'paused') patch.status = status;
+
+  const condition = text(form.condition);
+  if (condition && condition !== 'keep') patch.condition = condition;
+
+  const language = text(form.language);
+  if (language && language !== 'keep') patch.language = language;
+
+  const foil = text(form.foilState);
+  if (foil && foil !== 'keep') {
+    patch.foilState = foil;
+    patch.reverse = foil === 'reverse';
+  }
+
+  const locMode = text(form.locationMode);
+  if (locMode === 'set') {
+    patch.location = text(form.location);
+  } else if (locMode === 'clear') {
+    patch.location = '';
+  }
+
+  const qtyText = text(form.quantity);
+  if (qtyText) {
+    const qty = Number.parseInt(qtyText, 10);
+    if (Number.isSafeInteger(qty) && qty >= 1 && qty <= LISTING_MAX_COPIES) {
+      patch.quantityAvailable = qty;
+    }
+  }
+
+  for (const key of ['firstEdition', 'signed', 'altered', 'sealed']) {
+    const val = text(form[key]);
+    if (val === 'on') patch[key] = true;
+    else if (val === 'off') patch[key] = false;
+  }
+
+  const commentMode = text(form.commentMode);
+  if (commentMode === 'set') {
+    patch.sellerComment = text(form.sellerComment);
+  } else if (commentMode === 'clear') {
+    patch.sellerComment = '';
+  }
+
+  return patch;
+}
+
+/**
+ * Apply a bulk edit or bulk unlist answer to the board's live listing rows in
+ * one pass, keeping untouched row object references stable.
+ */
+export function applyBulkEditedRows(rows, updated = [], removedIds = []) {
+  const list = Array.isArray(rows) ? rows : [];
+  const byId = new Map();
+  for (const saved of updated || []) {
+    const id = text(saved?.id);
+    if (id) byId.set(id, saved);
+  }
+  const removed = new Set((removedIds || []).map((id) => text(id)).filter(Boolean));
+  if (!byId.size && !removed.size) return list;
+  let changed = false;
+  const next = [];
+  for (const row of list) {
+    const id = text(row?.id);
+    if (removed.has(id)) {
+      changed = true;
+      continue;
+    }
+    const patch = byId.get(id);
+    if (patch) {
+      changed = true;
+      next.push({ ...row, ...patch });
+    } else {
+      next.push(row);
+    }
+  }
+  return changed ? next : list;
+}
+
+/** Human-readable status sentence after a bulk edit or bulk delete run. */
+export function bulkEditSummaryLine({ updated = 0, removed = 0, failed = 0 } = {}) {
+  const parts = [];
+  if (removed > 0) parts.push(`${removed} ${removed === 1 ? 'listing' : 'listings'} removed.`);
+  if (updated > 0) parts.push(`${updated} ${updated === 1 ? 'listing' : 'listings'} updated.`);
+  if (failed > 0) parts.push(`${failed} could not be changed.`);
+  return parts.join(' ');
+}

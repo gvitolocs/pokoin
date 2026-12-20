@@ -7,7 +7,7 @@ import {
   mergeBoxRows,
   summarizeLiveInventory,
 } from '@market/inventory-listings.js';
-import { applyEditedRow, removeListingRow } from '@market/listing-row-edit.js';
+import { applyBulkEditedRows, applyEditedRow, removeListingRow } from '@market/listing-row-edit.js';
 import { game } from '@market/game.js';
 import { hasStoredBooks, inventoryBooks, readCachedPricerSettings, writeCachedPricerSettings } from '@market/inventory-book.js';
 import { formatSellerPrice } from '@market/seller-currency.js';
@@ -538,6 +538,7 @@ function InventoryDesk(props) {
             previewComps={props.preview ? previewComps() : undefined}
             onRowSaved={(saved) => paintRows(applyEditedRow(rows(), saved))}
             onRowRemoved={(id) => paintRows(removeListingRow(rows(), id))}
+            onBulkApplied={(updated, removedIds) => paintRows(applyBulkEditedRows(rows(), updated, removedIds))}
             pricing={pricing}
             onApplied={() => (props.preview ? undefined : reload().catch(() => {}))}
           />

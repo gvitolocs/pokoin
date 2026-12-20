@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Match, Show, Switch, untrack } from 'solid-js';
-import { cancelListing, fetchPriceChecksByGame, imageSrc } from '@market/api.js';
+import { bulkUpdateListings, cancelListing, fetchPriceChecksByGame, imageSrc } from '@market/api.js';
 import { hasCardmarketGame } from '@market/identity.js';
 import {
   filterInventoryRows,
@@ -20,7 +20,14 @@ import {
 import { gridZoomStyle, readGridZoom, writeGridZoom } from '@market/grid-zoom.js';
 import { GAMES, game } from '@market/game.js';
 import { leftGroupLine } from '@market/pricing-group-note.js';
-import { cardtraderLinked, dropsUnsavedEdits, listingRowNode } from '@market/listing-row-edit.js';
+import {
+  buildBulkEditPatch,
+  bulkEditSummaryLine,
+  cardtraderLinked,
+  dropsUnsavedEdits,
+  LISTING_MAX_COPIES,
+  listingRowNode,
+} from '@market/listing-row-edit.js';
 import { localizeStrategyName, strategyZeroOnly } from '@market/pricer.js';
 import { describeOrigins, findCrossSourceDuplicates, listingOrigin, originFacets, originLabel } from '@market/inventory-origin.js';
 import {
@@ -364,23 +371,92 @@ function ListingTile(props) {
   );
 }
 
+const BULK_CONDITIONS = [
+  ['keep', 'Keep'],
+  ['NM', 'NM · Near Mint'],
+  ['SP', 'SP · Slightly Played'],
+  ['MP', 'MP · Moderately Played'],
+  ['PL', 'PL · Played'],
+  ['Poor', 'Poor'],
+];
+
+const BULK_LANGUAGES = [
+  ['keep', 'Keep'],
+  ['EN', 'English (EN)'],
+  ['IT', 'Italian (IT)'],
+  ['FR', 'French (FR)'],
+  ['DE', 'German (DE)'],
+  ['ES', 'Spanish (ES)'],
+  ['JP', 'Japanese (JP)'],
+  ['KO', 'Korean (KO)'],
+  ['PT', 'Portuguese (PT)'],
+  ['ZH', 'S-Chinese (ZH)'],
+  ['ZH-TW', 'T-Chinese (ZH-TW)'],
+  ['NL', 'Dutch (NL)'],
+  ['PL', 'Polish (PL)'],
+  ['RU', 'Russian (RU)'],
+];
+
+const BULK_FINISHES = [
+  ['keep', 'Keep'],
+  ['standard', 'Standard'],
+  ['reverse', 'Reverse Holo'],
+  ['foil', 'Foil'],
+];
+
+const BULK_FLAGS = [
+  ['firstEdition', '1st Ed.'],
+  ['signed', 'Signed'],
+  ['altered', 'Altered'],
+  ['sealed', 'Sealed'],
+];
+
+function emptyBulkEditForm() {
+  return {
+    status: 'keep',
+    condition: 'keep',
+    language: 'keep',
+    foilState: 'keep',
+    locationMode: 'keep',
+    location: '',
+    quantity: '',
+    firstEdition: 'keep',
+    signed: 'keep',
+    altered: 'keep',
+    sealed: 'keep',
+    commentMode: 'keep',
+    sellerComment: '',
+  };
+}
+
 /**
  * The board's selection: "N selected", select every filtered listing, take
  * them out of their group, move them into one ("Add to group ▾" menu with a
- * New group mini-form; moving takes a card out of its old group), or price
- * them ("Price selected": the pricer pop-up).
+ * New group mini-form; moving takes a card out of its old group), bulk edit
+ * or delete them all at once, or price them ("Price selected": the pricer pop-up).
  */
 function SelectionBar(props) {
   const pricing = props.pricing;
   const [menuOpen, setMenuOpen] = createSignal(false);
+  const [editOpen, setEditOpen] = createSignal(false);
+  const [editForm, setEditForm] = createSignal(emptyBulkEditForm());
   const [busy, setBusy] = createSignal(false);
+  const [busyLabel, setBusyLabel] = createSignal('');
   let wrap;
+  let editWrap;
   const ids = () => [...props.selected];
   const count = () => props.selected.size;
   const inGroup = () => ids().some((id) => pricing.memberships().has(id));
   const strategyName = (id) => localizeStrategyName(pricing.strategies().find((entry) => entry.id === id)?.name, pricing.currencyCtx()) || 'No strategy';
+  const stagedPatch = createMemo(() => buildBulkEditPatch(editForm()));
+  const stagedCount = () => Object.keys(stagedPatch()).length;
+  const ctLinkedCount = createMemo(() => (props.selectedRows || []).filter((row) => cardtraderLinked(row)).length);
 
-  // Outside clicks and Escape close the menu.
+  function setEditField(key, value) {
+    setEditForm((prev) => ({ ...prev, [key]: value }));
+  }
+
+  // Outside clicks close whichever menu is open.
   createEffect(menuOpen, (open) => {
     if (!open) return undefined;
     const onDown = (event) => {
@@ -390,17 +466,29 @@ function SelectionBar(props) {
     return () => document.removeEventListener('pointerdown', onDown);
   });
 
-  async function run(action) {
+  createEffect(editOpen, (open) => {
+    if (!open) return undefined;
+    const onDown = (event) => {
+      if (editWrap && !editWrap.contains(event.target)) setEditOpen(false);
+    };
+    document.addEventListener('pointerdown', onDown);
+    return () => document.removeEventListener('pointerdown', onDown);
+  });
+
+  async function run(action, label = '') {
     setBusy(true);
+    setBusyLabel(label);
     props.onError('');
     try {
       const line = await action();
       setMenuOpen(false);
-      props.onDone(line);
+      setEditOpen(false);
+      if (line) props.onDone(line);
     } catch (err) {
-      props.onError(err.message || 'Could not change the groups.');
+      props.onError(err.message || 'Could not update the selected listings.');
     } finally {
       setBusy(false);
+      setBusyLabel('');
     }
   }
 
@@ -424,6 +512,27 @@ function SelectionBar(props) {
     return removeResultLine(answer.removed ?? count());
   });
 
+  const applyBulkEdit = () => {
+    const patch = stagedPatch();
+    if (!Object.keys(patch).length) return;
+    void run(async () => {
+      const line = await props.onBulkEdit(ids(), patch);
+      setEditForm(emptyBulkEditForm());
+      return line;
+    }, 'Saving…');
+  };
+
+  const deleteAllSelected = () => {
+    const n = count();
+    if (!n) return;
+    const ct = ctLinkedCount();
+    const extra = ct > 0
+      ? ` ${ct === n ? 'They will' : `${ct} of them will`} also be taken off CardTrader.`
+      : '';
+    if (!window.confirm(`Remove ${n} ${n === 1 ? 'listing' : 'listings'} from your shop?${extra}`)) return;
+    void run(() => props.onBulkDelete(ids()), 'Removing…');
+  };
+
   const none = () => count() === 0;
   return (
     <div class={['pricer-selbar', { 'is-empty': none() }]} role="region" aria-label="Selected listings">
@@ -441,7 +550,7 @@ function SelectionBar(props) {
           Select all {props.filtered.length}
         </button>
       </Show>
-      <button type="button" class="btn ghost" disabled={none()} onClick={() => props.onClear()}>Clear</button>
+      <button type="button" class="btn ghost" disabled={none() || busy()} onClick={() => props.onClear()}>Clear</button>
       <button type="button" class="btn ghost" disabled={none() || busy() || !inGroup()} onClick={removeAll}>Remove from group</button>
       <div
         class="pricer-menu-wrap"
@@ -456,7 +565,10 @@ function SelectionBar(props) {
           aria-haspopup="true"
           aria-expanded={String(menuOpen())}
           disabled={none() || busy()}
-          onClick={() => setMenuOpen(!menuOpen())}
+          onClick={() => {
+            setEditOpen(false);
+            setMenuOpen(!menuOpen());
+          }}
         >
           Add to group ▾
         </button>
@@ -495,7 +607,208 @@ function SelectionBar(props) {
           </div>
         </Show>
       </div>
-      <button type="button" class="btn pricer-price-btn" disabled={none() || busy()} onClick={() => props.onPrice()}>
+      <div
+        class="pricer-menu-wrap"
+        ref={(node) => { editWrap = node; }}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') setEditOpen(false);
+        }}
+      >
+        <button
+          type="button"
+          class={['btn ghost inv-bulk-edit-btn', { 'is-open': editOpen() }]}
+          aria-haspopup="dialog"
+          aria-expanded={String(editOpen())}
+          disabled={none() || busy()}
+          title={`Edit ${count()} selected ${count() === 1 ? 'listing' : 'listings'}`}
+          onClick={() => {
+            setMenuOpen(false);
+            setEditOpen(!editOpen());
+          }}
+        >
+          <EditIcon /> {busyLabel() === 'Saving…' ? 'Saving…' : 'Edit selected ▾'}
+        </button>
+        <Show when={editOpen()}>
+          <div class="pricer-menu inv-bulk-edit-menu" role="dialog" aria-label={`Edit ${count()} selected listings`}>
+            <div class="inv-bulk-edit-head">
+              <p class="pricer-menu-head">Edit {count()} selected {count() === 1 ? 'listing' : 'listings'}</p>
+              <button
+                type="button"
+                class="inv-bulk-reset"
+                disabled={stagedCount() === 0 || busy()}
+                onClick={() => setEditForm(emptyBulkEditForm())}
+              >
+                Reset
+              </button>
+            </div>
+            <div class="inv-bulk-grid">
+              <label class="inv-bulk-field">
+                <span>Status</span>
+                <select
+                  value={editForm().status}
+                  disabled={busy()}
+                  onChange={(e) => setEditField('status', e.currentTarget.value)}
+                >
+                  <option value="keep">Keep</option>
+                  <option value="active">Live</option>
+                  <option value="paused">Paused</option>
+                </select>
+              </label>
+              <label class="inv-bulk-field">
+                <span>Condition</span>
+                <select
+                  value={editForm().condition}
+                  disabled={busy()}
+                  onChange={(e) => setEditField('condition', e.currentTarget.value)}
+                >
+                  <For each={BULK_CONDITIONS}>
+                    {([val, label]) => <option value={val}>{label}</option>}
+                  </For>
+                </select>
+              </label>
+              <label class="inv-bulk-field">
+                <span>Language</span>
+                <select
+                  value={editForm().language}
+                  disabled={busy()}
+                  onChange={(e) => setEditField('language', e.currentTarget.value)}
+                >
+                  <For each={BULK_LANGUAGES}>
+                    {([val, label]) => <option value={val}>{label}</option>}
+                  </For>
+                </select>
+              </label>
+              <label class="inv-bulk-field">
+                <span>Finish</span>
+                <select
+                  value={editForm().foilState}
+                  disabled={busy()}
+                  onChange={(e) => setEditField('foilState', e.currentTarget.value)}
+                >
+                  <For each={BULK_FINISHES}>
+                    {([val, label]) => <option value={val}>{label}</option>}
+                  </For>
+                </select>
+              </label>
+              <label class="inv-bulk-field">
+                <span>Qty (1–{LISTING_MAX_COPIES})</span>
+                <input
+                  type="number"
+                  min="1"
+                  max={LISTING_MAX_COPIES}
+                  step="1"
+                  placeholder="Keep"
+                  value={editForm().quantity}
+                  disabled={busy()}
+                  onInput={(e) => setEditField('quantity', e.currentTarget.value)}
+                />
+              </label>
+              <label class="inv-bulk-field">
+                <span>Location</span>
+                <select
+                  value={editForm().locationMode}
+                  disabled={busy()}
+                  onChange={(e) => setEditField('locationMode', e.currentTarget.value)}
+                >
+                  <option value="keep">Keep</option>
+                  <option value="set">Set location…</option>
+                  <option value="clear">Clear location</option>
+                </select>
+              </label>
+            </div>
+            <Show when={editForm().locationMode === 'set'}>
+              <label class="inv-bulk-field is-wide">
+                <span>Box / slot</span>
+                <input
+                  type="text"
+                  maxLength="64"
+                  list="inv-bulk-boxes"
+                  placeholder="e.g. BOX-1 · 1-1"
+                  value={editForm().location}
+                  disabled={busy()}
+                  onInput={(e) => setEditField('location', e.currentTarget.value)}
+                />
+                <datalist id="inv-bulk-boxes">
+                  <For each={props.boxes || []}>{(box) => <option value={box.name || box} />}</For>
+                </datalist>
+              </label>
+            </Show>
+            <div class="inv-bulk-flags">
+              <span class="inv-bulk-flags-label">Flags</span>
+              <div class="inv-bulk-flags-grid">
+                <For each={BULK_FLAGS}>
+                  {([key, label]) => (
+                    <label class="inv-bulk-field">
+                      <span>{label}</span>
+                      <select
+                        value={editForm()[key]}
+                        disabled={busy()}
+                        onChange={(e) => setEditField(key, e.currentTarget.value)}
+                      >
+                        <option value="keep">Keep</option>
+                        <option value="on">Yes</option>
+                        <option value="off">No</option>
+                      </select>
+                    </label>
+                  )}
+                </For>
+              </div>
+            </div>
+            <div class="inv-bulk-field is-wide">
+              <span>Comment</span>
+              <select
+                value={editForm().commentMode}
+                disabled={busy()}
+                onChange={(e) => setEditField('commentMode', e.currentTarget.value)}
+              >
+                <option value="keep">Keep</option>
+                <option value="set">Set comment…</option>
+                <option value="clear">Clear comment</option>
+              </select>
+              <Show when={editForm().commentMode === 'set'}>
+                <input
+                  type="text"
+                  maxLength="500"
+                  placeholder="Comment for buyers"
+                  value={editForm().sellerComment}
+                  disabled={busy()}
+                  onInput={(e) => setEditField('sellerComment', e.currentTarget.value)}
+                />
+              </Show>
+            </div>
+            <Show when={ctLinkedCount() > 0}>
+              <p class="pricer-hint">
+                Changes to {ctLinkedCount()} CardTrader-linked {ctLinkedCount() === 1 ? 'listing' : 'listings'} sync to CardTrader too.
+              </p>
+            </Show>
+            <div class="inv-bulk-edit-foot">
+              <button type="button" class="btn ghost" disabled={busy()} onClick={() => setEditOpen(false)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                class="btn"
+                disabled={busy() || stagedCount() === 0}
+                onClick={applyBulkEdit}
+              >
+                {busyLabel() === 'Saving…'
+                  ? 'Saving…'
+                  : `Apply to ${count()} ${count() === 1 ? 'listing' : 'listings'}`}
+              </button>
+            </div>
+          </div>
+        </Show>
+      </div>
+      <button
+        type="button"
+        class="btn ghost inv-bulk-del-btn"
+        disabled={none() || busy()}
+        title={`Delete ${count()} selected ${count() === 1 ? 'listing' : 'listings'}`}
+        onClick={deleteAllSelected}
+      >
+        <TrashIcon /> {busyLabel() === 'Removing…' ? 'Removing…' : 'Delete selected'}
+      </button>
+      <button type="button" class="btn pricer-price-btn" disabled={none() || busy() || !props.onPrice} onClick={() => props.onPrice?.()}>
         <TagIcon size={16} /> Price selected
       </button>
     </div>
@@ -686,11 +999,12 @@ export default function InventoryBoard(props) {
       : undefined,
   ));
   const filteredValuePkn = createMemo(() => sumInventoryValuePkn(view()));
-  const selectedValuePkn = createMemo(() => {
+  const selectedRowsList = createMemo(() => {
     const ids = selected();
-    if (!ids.size) return 0;
-    return sumInventoryValuePkn(props.rows.filter((row) => ids.has(String(row?.id ?? ''))));
+    if (!ids.size) return [];
+    return props.rows.filter((row) => ids.has(String(row?.id ?? '')));
   });
+  const selectedValuePkn = createMemo(() => sumInventoryValuePkn(selectedRowsList()));
   // Filter the full book, but mount only one page, as the seller shop does.
   const [page, setPage] = createSignal(() => {
     query(); locationFilter(); gameFilter(); status(); conditions(); language(); origin(); groupPick(); duplicatesOnly(); sort(); mode();
@@ -900,6 +1214,45 @@ export default function InventoryBoard(props) {
     return removed;
   }
 
+  /** Run one bulk edit or bulk unlist patch across selected listing ids (chunked at 200). */
+  async function runBulkPatch(ids, patch) {
+    const list = (ids || []).map((id) => String(id || '').trim()).filter(Boolean);
+    if (!list.length) return '';
+    const isUnlist = patch?.status === 'inactive';
+    if (props.preview) {
+      if (isUnlist) {
+        props.onBulkApplied?.([], list);
+        return bulkEditSummaryLine({ removed: list.length });
+      }
+      const patched = list.map((id) => ({ id, ...patch }));
+      props.onBulkApplied?.(patched, []);
+      return bulkEditSummaryLine({ updated: list.length });
+    }
+    const token = await getBearer();
+    if (!token) {
+      throw new Error(isUnlist ? 'Sign in again to remove listings.' : 'Sign in again to edit listings.');
+    }
+    const updated = [];
+    const removed = [];
+    const failed = [];
+    const CHUNK = 200;
+    for (let i = 0; i < list.length; i += CHUNK) {
+      const slice = list.slice(i, i + CHUNK);
+      const res = await bulkUpdateListings(slice, patch, token);
+      if (Array.isArray(res?.updated)) updated.push(...res.updated);
+      if (Array.isArray(res?.removed)) removed.push(...res.removed);
+      if (Array.isArray(res?.failed)) failed.push(...res.failed);
+    }
+    if (updated.length || removed.length) {
+      props.onBulkApplied?.(updated, removed);
+    }
+    return bulkEditSummaryLine({
+      updated: updated.length,
+      removed: removed.length,
+      failed: failed.length,
+    });
+  }
+
   return (
     <section class={['inv-board', { 'has-edit-drawer': editRow() }]} aria-label="My listings" ref={(node) => { board = node; }}>
       <Show when={props.showHeader !== false}>
@@ -1084,6 +1437,8 @@ export default function InventoryBoard(props) {
         <SelectionBar
           pricing={props.pricing}
           selected={selected()}
+          selectedRows={selectedRowsList()}
+          boxes={facets().boxes}
           filtered={view()}
           selectedPkn={selectedValuePkn()}
           filteredPkn={filteredValuePkn()}
@@ -1091,6 +1446,8 @@ export default function InventoryBoard(props) {
           pricerHref={props.preview ? '/mypokoin/pricer?mypokoinPreview&view=strategies' : '/mypokoin/pricer?view=strategies'}
           onSelectAll={() => setSelected(selectRows(selected(), view(), true))}
           onClear={() => setSelected(new Set())}
+          onBulkEdit={(ids, patch) => runBulkPatch(ids, patch)}
+          onBulkDelete={(ids) => runBulkPatch(ids, { status: 'inactive' })}
           onError={setActionError}
           onDone={(line) => {
             setSelected(new Set());
