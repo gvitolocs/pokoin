@@ -37,4 +37,6 @@
 {"id":"grading-en","lang":"en","kind":"knowledge","message":"What does PSA 10 mean?","expect":"explains grading simply"}
 {"id":"long-it","lang":"it","kind":"chat","message":"Poko ho aperto una bustina di Destined Rivals e ho trovato una carta lucida con Team Rocket's Mewtwo, è rara?","expect":"Italian, excited, may check price/rarity"}
 {"id":"typo-en","lang":"en","kind":"market","message":"how much charzard ex obsidan flames 125","expect":"handles typos, price"}
+{"id":"arb-it","lang":"it","kind":"market","message":"top 10 carte realistiche con l'arbitraggio più alto fra cardmarket inglese e tcgplayer","expect":"Italian top 10: market_prices then compute_arbitrage, both EUR and USD, no single-platform refusal"}
+{"id":"compare-en","lang":"en","kind":"market","message":"Compare Cardmarket and TCGplayer prices for Charizard ex 125/197 Obsidian Flames","expect":"side-by-side Cardmarket EUR and TCGplayer USD from market_prices, spread from compute_arbitrage"}
 {"id":"emoji-en","lang":"en","kind":"chat","message":"⚡⚡⚡ pikachu!!!","expect":"playful short reply"}

@@ -1,6 +1,6 @@
 //! `poko-market` — the service-token marketplace tool API.
 //!
-//! One POST with a `tool` field dispatches through a `TOOLS` table to seventeen
+//! One POST with a `tool` field dispatches through a `TOOLS` table to nineteen
 //! analytics tools for Poko. All the decision maths lives in
 //! [`crate::domain::poko_market_math`]; this module owns the SQL, the price
 //! history readers and the HTTP plumbing.
@@ -377,6 +377,12 @@ async fn resolve_card(db: &MarketplaceDb, params: &Json) -> Result<Json> {
 enum Required {
     Card(Json),
     Failure(Json),
+}
+
+/// Catalog resolve used by the pricing tools: same payload as `resolve_card`.
+#[allow(clippy::result_large_err)]
+pub(crate) async fn resolve_card_tool(db: &MarketplaceDb, params: &Json) -> Result<Json> {
+    resolve_card(db, params).await
 }
 
 /// `requireCard(params)`.
@@ -4127,7 +4133,7 @@ async fn card_market_offers(
 }
 
 /// The tool names, in contract order.
-pub const TOOLS: [&str; 17] = [
+pub const TOOLS: [&str; 19] = [
     "resolve_card",
     "card_quote",
     "card_market_offers",
@@ -4145,6 +4151,8 @@ pub const TOOLS: [&str; 17] = [
     "recent_sales",
     "artist_cards",
     "set_info",
+    "market_prices",
+    "compute_arbitrage",
 ];
 
 fn tool_names() -> &'static [&'static str] {
@@ -4173,6 +4181,10 @@ pub(crate) async fn run_tool(deps: &MarketDeps, tool: &str, params: &Json) -> Re
         "set_sales" => set_sales(deps, params).await,
         "recent_sales" => recent_sales(deps, params).await,
         "artist_cards" => artist_cards(deps, params).await,
+        "market_prices" => crate::handlers::cross_market::prices_tool(deps, params).await,
+        "compute_arbitrage" => {
+            crate::handlers::cross_market::compute_arbitrage_tool(deps, params).await
+        }
         _ => set_info(deps, params).await,
     }
 }
