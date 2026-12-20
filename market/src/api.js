@@ -3727,13 +3727,18 @@ export async function fetchScanPriceComps(items, token, { game: gameId } = {}) {
  * `{ [game]: prices }`, a failed game `null` so only its rows lack a comp.
  */
 /**
- * Silver-only on-demand Cardmarket offer fetch for cards missing from both
- * the daily top-card dump and the weekly catalog dump (up to 5 items per call).
+ * Authenticated on-demand Cardmarket offer fetch/prefetch for cards missing
+ * a fresh daily (<24h) observation in Postgres. Routes through the load-balanced
+ * `pokoin-cm-hub` fleet (`mode: 'prefetch'` enqueues up to 20 items without
+ * blocking; `mode: 'live'` waits for up to 5 items).
  */
-export async function fetchCardmarketLivePrices(items, token, { game: gameId } = {}) {
+export async function fetchCardmarketLivePrices(items, token, { game: gameId, mode = 'live' } = {}) {
+  const fetchMode = mode === 'prefetch' ? 'prefetch' : 'live';
+  const maxItems = fetchMode === 'prefetch' ? 20 : 5;
   const payload = {
+    mode: fetchMode,
     game: gameId || game().id,
-    items: (items || []).slice(0, 5).map((item) => ({
+    items: (items || []).slice(0, maxItems).map((item) => ({
       cardId: String(item.cardId || ''),
       condition: String(item.condition || 'NM'),
       language: String(item.language || 'EN'),
