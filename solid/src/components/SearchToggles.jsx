@@ -41,7 +41,7 @@ function GlobeIcon(props) {
  * is one, market/src/lang-scans.js), not the site, so the menu says so
  * ("Card names & scans in") and lists each language in its own script.
  */
-export function LangToggle() {
+export function LangToggle(props = {}) {
   const navigate = useGameNavigate();
   const location = useLocation();
   const [open, setOpen] = createSignal(false);
@@ -55,13 +55,14 @@ export function LangToggle() {
     return () => cancelAnimationFrame(raf);
   });
   createEffect(() => searchLangFromPath(location.pathname), (fromPath) => {
-    if (fromPath) setSearchLang(fromPath);
+    if (fromPath && !props.noNavigate) setSearchLang(fromPath);
   });
   const current = () => langMeta(searchLang());
   function pick(code) {
     setSearchLang(code);
     setOpen(false);
     trigger?.focus();
+    if (props.noNavigate) return;
     const nextPath = searchLanguageNavigationPath(location.pathname, code);
     if (nextPath !== location.pathname) navigate(`${nextPath}${location.search || ''}`);
   }
