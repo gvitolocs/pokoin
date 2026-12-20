@@ -366,6 +366,12 @@ fn price_source_brand_rules() -> &'static [(Regex, &'static str)] {
 }
 
 fn scrub_price_source_brands(value: &str) -> String {
+    // A Cardmarket ↔ TCGplayer comparison names both platforms on purpose.
+    if value.to_ascii_lowercase().contains("tcgplayer")
+        && value.to_ascii_lowercase().contains("cardmarket")
+    {
+        return value.to_string();
+    }
     let mut out = value.to_string();
     for (pattern, replacement) in price_source_brand_rules() {
         out = pattern.replace_all(&out, *replacement).into_owned();
@@ -402,5 +408,16 @@ mod tests {
             "You can connect your CardTrader account in Profile to sync inventory.",
         );
         assert!(sync_help.contains("CardTrader account"), "{sync_help}");
+
+        let comparison =
+            sanitize_poko_output("Cardmarket English NM is 12 EUR and TCGplayer market is 18 USD.");
+        assert!(
+            comparison.to_lowercase().contains("cardmarket"),
+            "{comparison}"
+        );
+        assert!(
+            comparison.to_lowercase().contains("tcgplayer"),
+            "{comparison}"
+        );
     }
 }

@@ -102,6 +102,8 @@ pub const PORTED_ROUTES: &[&str] = &[
     "GET /api/marketplace-portfolio",
     "GET /api/marketplace-referral",
     "POST /api/marketplace-referral",
+    "GET /api/marketplace-prices",
+    "POST /api/marketplace-prices",
     "POST /api/poko-market",
     "POST /api/poko-connect",
     "POST /api/poko-personal-context",
@@ -269,6 +271,13 @@ pub fn router(state: DomainState) -> Router {
             get(handlers::referral::marketplace_referral)
                 .post(handlers::referral::marketplace_referral)
                 .options(handlers::referral::marketplace_referral_options),
+        )
+        .route(
+            "/api/marketplace-prices",
+            get(handlers::cross_market::marketplace_prices)
+                .post(handlers::cross_market::marketplace_prices)
+                .options(handlers::preflight)
+                .fallback(handlers::cross_market::market_prices_other),
         )
         .route("/api/poko-market", post(handlers::poko_market::poko_market))
         .route(

@@ -1,4 +1,4 @@
-//! OpenAI tool schemas for the seventeen market tools, and the in-process runner.
+//! OpenAI tool schemas for the nineteen market tools, and the in-process runner.
 //!
 //! Parameter names match what each Rust tool reads (`param_string`, `param_number`,
 //! `bounded`, and the sold-facet flags). Descriptions stay to one or two sentences.
@@ -377,6 +377,29 @@ pub(crate) fn tool_schemas() -> Vec<Json> {
                 ("sort", "string", "\"expensive\", \"cheapest\", or \"sold\"."),
                 ("limit", "number", "How many cards to return, from 1 to 20. Defaults to 10."),
                 ("language", "string", "Limit to one print language."),
+            ],
+        ),
+        tool(
+            "market_prices",
+            "Read Cardmarket EUR prices (guide, language and condition floors) and TCGplayer USD prices together for one printing, or a page of printings when no card is named. Returns prices and the FX rate only.",
+            &join(&card, &variant, &[
+                ("limit", "number", "When no card is named, how many priced printings to return, from 1 to 50. Defaults to 10."),
+            ]),
+        ),
+        tool(
+            "compute_arbitrage",
+            "After market_prices, compute Cardmarket vs TCGplayer spreads in Rust: convert USD with the stored FX rate, drop stale or thin listings, and rank by spread. Defaults to English NM and the top 10.",
+            &[
+                ("language", "string", "Print language for the Cardmarket floor. Defaults to EN."),
+                ("condition", "string", "NM, SP, MP, PL, or Poor. Defaults to NM."),
+                ("buyMarket", "string", "cardmarket or tcgplayer. Omit to keep the wider direction."),
+                ("sellMarket", "string", "cardmarket or tcgplayer. Omit to keep the wider direction."),
+                ("minPriceEur", "number", "Minimum EUR price on both sides. Defaults to 2."),
+                ("minOffers", "number", "Minimum Cardmarket offers on the language floor. Defaults to 2."),
+                ("sort", "string", "spreadPct, spreadEur, or roi. Defaults to spreadPct."),
+                ("limit", "number", "How many cards to return, from 1 to 50. Defaults to 10."),
+                ("reverse", "string", "\"true\" for reverse holo."),
+                ("firstEdition", "string", "\"true\" for 1st Edition."),
             ],
         ),
         tool(

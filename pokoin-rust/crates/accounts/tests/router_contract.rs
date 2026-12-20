@@ -1367,7 +1367,7 @@ async fn poko_market_requires_a_service_token_and_valid_tool() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(
         body["error"].as_str().unwrap(),
-        "unknown tool; expected one of resolve_card, card_quote, card_market_offers, card_ocr, card_liquidity, collection_quote, suggest_cards, market_snapshot, top_movers, top_sellers, card_sales, card_price_history, deal_check, set_sales, recent_sales, artist_cards, set_info"
+        "unknown tool; expected one of resolve_card, card_quote, card_market_offers, card_ocr, card_liquidity, collection_quote, suggest_cards, market_snapshot, top_movers, top_sellers, card_sales, card_price_history, deal_check, set_sales, recent_sales, artist_cards, set_info, market_prices, compute_arbitrage"
     );
     std::env::remove_var("POKO_MARKET_SERVICE_TOKEN");
     std::env::remove_var("POKONTACT_SERVICE_TOKEN");
@@ -1406,6 +1406,87 @@ async fn poko_market_validates_input_before_querying_the_database() {
     }
     std::env::remove_var("POKO_MARKET_SERVICE_TOKEN");
     std::env::remove_var("POKONTACT_SERVICE_TOKEN");
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn poko_market_accepts_the_price_and_arbitrage_tools() {
+    let _guard = SERVICE_TOKEN_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    std::env::set_var("POKO_MARKET_SERVICE_TOKEN", "s3cret");
+
+    let transport = ScriptedTransport::new();
+    let app = router(test_state_with_db(&transport));
+
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/poko-market",
+        Some("s3cret"),
+        Some(serde_json::json!({
+            "tool": "compute_arbitrage",
+            "params": { "buyMarket": "cardmarket", "sellMarket": "cardmarket" }
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"], "buyMarket and sellMarket must be different");
+
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/poko-market",
+        Some("s3cret"),
+        Some(serde_json::json!({
+            "tool": "market_prices",
+            "params": { "language": "not-a-language" }
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["error"],
+        "language must be a print language such as EN, IT, or JP"
+    );
+
+    std::env::remove_var("POKO_MARKET_SERVICE_TOKEN");
+    std::env::remove_var("POKONTACT_SERVICE_TOKEN");
+}
+
+#[tokio::test]
+async fn marketplace_prices_is_data_only_and_rejects_a_bad_language() {
+    let transport = ScriptedTransport::new();
+    let app = router(test_state_with_db(&transport));
+    let (status, body, _) = call(
+        &app,
+        "GET",
+        "/api/marketplace-prices?language=not-a-language",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["error"],
+        "language must be a print language such as EN, IT, or JP"
+    );
+    assert!(body.get("spread").is_none(), "{body}");
+}
+
+#[tokio::test]
+async fn marketplace_prices_arbitrage_route_is_not_mounted() {
+    let transport = ScriptedTransport::new();
+    let app = router(test_state(&transport));
+    let (status, _body, _) = call(
+        &app,
+        "GET",
+        "/api/marketplace-cross-market-arbitrage",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

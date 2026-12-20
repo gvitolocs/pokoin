@@ -6,6 +6,7 @@ pub mod auth;
 pub mod cardrails;
 pub mod chat;
 pub mod collection;
+pub mod cross_market;
 pub mod forum;
 pub mod news;
 pub mod partner;
