@@ -1457,6 +1457,7 @@ const BULK_PATCH_MAX_IDS: usize = 500;
 /// transactional invariant of [`update_listing_guarded`] (row lock, pricing
 /// group ownership guard, CardTrader sibling handover, facet sync, and outbox
 /// enqueue) while kicking sync once at the end.
+#[allow(clippy::result_large_err)]
 async fn bulk_patch_listings(
     state: &DomainState,
     claims: &crate::Claims,
@@ -1553,6 +1554,7 @@ async fn bulk_patch_listings(
     }))
 }
 
+#[allow(clippy::result_large_err)]
 async fn update_listing_bulk_item(
     state: &DomainState,
     claims: &crate::Claims,
@@ -1624,16 +1626,17 @@ async fn update_listing_bulk_item(
     )
     .await?;
     let source = live::field(&before, "source_listing_id", 160);
-    let siblings: i64 = if pokoin_external::cardtrader::sync_core::parse_ct_product_id(&source).is_empty() {
-        0
-    } else {
-        sqlx::query_scalar(sync::SIBLINGS_SQL)
-            .bind(&claims.uid)
-            .bind(&source)
-            .bind(uuid)
-            .fetch_one(&mut *tx)
-            .await?
-    };
+    let siblings: i64 =
+        if pokoin_external::cardtrader::sync_core::parse_ct_product_id(&source).is_empty() {
+            0
+        } else {
+            sqlx::query_scalar(sync::SIBLINGS_SQL)
+                .bind(&claims.uid)
+                .bind(&source)
+                .bind(uuid)
+                .fetch_one(&mut *tx)
+                .await?
+        };
     let mut builder = sqlx::query(&sql);
     for value in &values {
         builder = bind_json(builder, value);
@@ -1646,9 +1649,22 @@ async fn update_listing_bulk_item(
     let leave = sync::group_leave(&before, &row, siblings);
     let leaving = leave.is_some();
     if leaving {
-        sqlx::query(sync::LEAVE_GROUP_SQL).bind(uuid).bind(&source).execute(&mut *tx).await?;
-        sqlx::query(sync::HAND_OVER_LINK_SQL).bind(uuid).bind(&source).bind(&claims.uid).execute(&mut *tx).await?;
-        sqlx::query(sync::DROP_LEFT_LINK_SQL).bind(uuid).bind(&source).execute(&mut *tx).await?;
+        sqlx::query(sync::LEAVE_GROUP_SQL)
+            .bind(uuid)
+            .bind(&source)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(sync::HAND_OVER_LINK_SQL)
+            .bind(uuid)
+            .bind(&source)
+            .bind(&claims.uid)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(sync::DROP_LEFT_LINK_SQL)
+            .bind(uuid)
+            .bind(&source)
+            .execute(&mut *tx)
+            .await?;
     }
     let destroy = inactive && !source.is_empty() && !leaving;
     let edit = leave.or_else(|| sync::cardtrader_edit(&before, &row));
@@ -1770,16 +1786,17 @@ pub(crate) async fn update_listing_guarded(
     let outcome = super::pricer::apply_guard(&mut tx, &claims.uid, uuid, live::number(&before["price_pkn"]), body, guard).await?;
     let source = live::field(&before, "source_listing_id", 160);
     // Identical copies on the same CardTrader product (cardtrader::group).
-    let siblings: i64 = if pokoin_external::cardtrader::sync_core::parse_ct_product_id(&source).is_empty() {
-        0
-    } else {
-        sqlx::query_scalar(sync::SIBLINGS_SQL)
-            .bind(&claims.uid)
-            .bind(&source)
-            .bind(uuid)
-            .fetch_one(&mut *tx)
-            .await?
-    };
+    let siblings: i64 =
+        if pokoin_external::cardtrader::sync_core::parse_ct_product_id(&source).is_empty() {
+            0
+        } else {
+            sqlx::query_scalar(sync::SIBLINGS_SQL)
+                .bind(&claims.uid)
+                .bind(&source)
+                .bind(uuid)
+                .fetch_one(&mut *tx)
+                .await?
+        };
     let mut builder = sqlx::query(&sql);
     for value in &values {
         builder = bind_json(builder, value);
@@ -1794,9 +1811,22 @@ pub(crate) async fn update_listing_guarded(
     let leave = sync::group_leave(&before, &row, siblings);
     let leaving = leave.is_some();
     if leaving {
-        sqlx::query(sync::LEAVE_GROUP_SQL).bind(uuid).bind(&source).execute(&mut *tx).await?;
-        sqlx::query(sync::HAND_OVER_LINK_SQL).bind(uuid).bind(&source).bind(&claims.uid).execute(&mut *tx).await?;
-        sqlx::query(sync::DROP_LEFT_LINK_SQL).bind(uuid).bind(&source).execute(&mut *tx).await?;
+        sqlx::query(sync::LEAVE_GROUP_SQL)
+            .bind(uuid)
+            .bind(&source)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(sync::HAND_OVER_LINK_SQL)
+            .bind(uuid)
+            .bind(&source)
+            .bind(&claims.uid)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(sync::DROP_LEFT_LINK_SQL)
+            .bind(uuid)
+            .bind(&source)
+            .execute(&mut *tx)
+            .await?;
     }
     let destroy = inactive && !source.is_empty() && !leaving;
     let edit = leave.or_else(|| sync::cardtrader_edit(&before, &row));
