@@ -98,6 +98,14 @@ import {
   setBatchFlag,
   STACK_SETUP_OFF_ENABLED,
 } from './scan-desk/defaults-state.js';
+import {
+  createTabGeneration,
+  nextTabLabel,
+  pickRestoredTab,
+  readActiveTabId,
+  tabCardCount,
+  writeActiveTabId,
+} from './scan-desk/tabs.js';
 import { applyBatchFrame, applyDefaultsResponse, defaultsFailureMessage, FIELD_NAME, rollbackDefaults, stockAnswerIsForBox } from './scan-desk/defaults-write.js';
 import {
   defaultsChoiceLabel,
@@ -194,6 +202,13 @@ function ScanDeskDesk(props) {
   const priceCurrency = () => sellerCurrency();
   const [booting, setBooting] = createSignal(!props.preview);
   let bootGen = 0;
+  /**
+   * One number per tab switch. An answer or a stream frame carries the number it
+   * was asked for; one that is no longer current is dropped, so a slow Tab 1
+   * reply can never paint over Tab 2. The desk has no request cancellation of
+   * its own, so this is what keeps the two tabs apart.
+   */
+  const tabGen = createTabGeneration();
   const [session, setSession] = createSignal(fixture?.session ?? null);
   const [batch, setBatch] = createSignal(fixture?.batch ?? null);
   const [pairing, setPairing] = createSignal(null);
@@ -418,6 +433,8 @@ function ScanDeskDesk(props) {
   async function startSession(batchId, { silentBoot = false } = {}) {
     setError('');
     const perf = perfSink();
+    // The tab this answer belongs to: a switch taken mid-flight retires it.
+    const gen = tabGen.current;
     const t0 = performance.now();
     try {
       const t = await token();
@@ -432,6 +449,7 @@ function ScanDeskDesk(props) {
       // initial page boot stays on ScanDeskSkeleton until items + pricing settle.
       setSession(() => data.session);
       setBatch(() => data.batch);
+      rememberActiveTab(data.batch?.id);
       setSubmitIntent(readSavedTabIntent(data.batch?.id));
       if (data.batch?.id && data.batch?.status === 'open') {
         setOpenTabs((prev) => (prev.some((row) => row.id === data.batch.id) ? prev : [...prev, data.batch]));
@@ -443,6 +461,7 @@ function ScanDeskDesk(props) {
       perf.push({ kind: 'desk-start', tokenMs, startMs, pairing: Boolean(data.pairing), at: Date.now() });
       const t2 = performance.now();
       const snapshot = await scanApi.batch(t, data.batch.id);
+      if (gen !== tabGen.current) return;
       dispatch({ type: 'reset', items: snapshot.items });
       perf.push({
         kind: 'desk-batch',
@@ -451,6 +470,8 @@ function ScanDeskDesk(props) {
         at: Date.now(),
       });
     } catch (err) {
+      // A start retired by a tab switch is not this tab's failure to report.
+      if (gen !== tabGen.current) return;
       trackJourney('error_shown', { type: 'scan_start', code: String(err?.code || 'scan_start_failed') });
       setError(err.message || 'Scan could not start.');
       perf.push({ kind: 'desk-start-error', message: err.message || '', at: Date.now() });
@@ -466,13 +487,19 @@ function ScanDeskDesk(props) {
     setBatch(null);
     setPairing(null);
     dispatch({ type: 'reset', items: [] });
-    Promise.allSettled([
-      startSession(undefined, { silentBoot: true }),
-      loadOpenTabs(),
-      loadPricing(),
-    ]).finally(() => {
-      if (gen === bootGen) setBooting(false);
-    });
+    (async () => {
+      // The open tabs come first: a reload lands back on the tab the seller left,
+      // but only while that tab is still open.
+      const tabs = await loadOpenTabs();
+      const saved = pickRestoredTab(tabs, readActiveTabId(globalThis.localStorage, id));
+      if (gen !== bootGen) return;
+      await Promise.allSettled([
+        startSession(saved || undefined, { silentBoot: true }),
+        loadPricing(),
+      ]).finally(() => {
+        if (gen === bootGen) setBooting(false);
+      });
+    })();
   });
 
   async function loadPricing() {
@@ -511,15 +538,33 @@ function ScanDeskDesk(props) {
   }
 
   async function loadOpenTabs() {
-    if (props.preview) return;
+    if (props.preview) return [];
     try {
       const t = await token();
       const data = await scanApi.openBatches(t);
       const listNow = Array.isArray(data?.batches) ? data.batches : [];
       setOpenTabs(listNow);
+      return listNow;
     } catch (_) { /* best-effort */ }
+    return [];
   }
 
+  /**
+   * The tab a reload comes back to, keyed by seller so two accounts sharing a
+   * browser each find their own. Written whenever the desk lands on a batch.
+   */
+  function rememberActiveTab(batchId) {
+    const id = uid();
+    if (!id) return;
+    writeActiveTabId(globalThis.localStorage, id, batchId || '');
+  }
+
+  /**
+   * Everything the desk holds about the tab it is leaving: the queue itself is
+   * replaced by the new tab's snapshot, but the picks, the filters, the draft,
+   * the pricing progress and the error problems belong to the old tab alone and
+   * are dropped here, before any answer for the new one can land.
+   */
   function resetBatchLocalState() {
     submitKey = newSubmitKey();
     setPricingNote({ text: '', failed: false });
@@ -529,6 +574,16 @@ function ScanDeskDesk(props) {
     setConfirmOverwriteAll(false);
     setPicked(new Set());
     setFocusId('');
+    setPending({});
+    setProblems({});
+    setDraft(null);
+    setPricingProgress(null);
+    setBoxStockRows([]);
+    setBatchQuery('');
+    setConditionFilter([]);
+    // The CardTrader push banner and its poll belong to the batch just submitted.
+    stopCtPoll();
+    setCtPush(null);
     undoStack.length = 0;
     redoStack = [];
     pricesAsked = new Set();
@@ -548,10 +603,18 @@ function ScanDeskDesk(props) {
     lastStrategyIntent = '';
   }
 
+  /**
+   * Move the desk to another open tab. The generation is taken before the first
+   * await so anything still in flight for the tab being left is retired: its
+   * snapshot, its SSE frames and its error cannot land on the tab the seller is
+   * switching to. The phone keeps its pairing — the server only repoints the
+   * session, so the next scan lands in the new tab without re-pairing.
+   */
   async function switchTab(targetBatchId) {
     if (props.preview || !targetBatchId || tabBusy() || targetBatchId === untrack(batch)?.id) return;
     const prevId = untrack(batch)?.id;
     if (prevId) writeSavedTabIntent(prevId, untrack(submitIntent));
+    const gen = tabGen.next();
     setTabBusy(true);
     setError('');
     try {
@@ -562,21 +625,26 @@ function ScanDeskDesk(props) {
       if (curSess?.id && (curSess.status === 'connected' || curSess.status === 'waiting')) {
         try {
           const switched = await scanApi.switchSession(t, curSess.id, targetBatchId);
+          if (gen !== tabGen.current) return;
           setSession(() => switched.session);
           setBatch(() => switched.batch);
+          rememberActiveTab(targetBatchId);
           if (switched.pairing) setPairing(() => switched.pairing);
           if (switched.serverTime) setServerOffset(Number(switched.serverTime) - Date.now());
           const snapshot = await scanApi.batch(t, targetBatchId);
+          if (gen !== tabGen.current) return;
           dispatch({ type: 'reset', items: snapshot.items });
           if (snapshot.batch) setBatch((cur) => ({ ...cur, ...snapshot.batch }));
           return;
         } catch (err) {
+          // A pairing that lapsed mid-switch is not a failure: startSession
+          // resumes this tab and repaints the PIN below.
           if (err?.code !== 'session_ended') throw err;
         }
       }
       await startSession(targetBatchId);
     } catch (err) {
-      setError(err?.message || 'Could not switch scan tab.');
+      if (gen === tabGen.current) setError(err?.message || 'Could not switch scan tab.');
     } finally {
       setTabBusy(false);
       void loadOpenTabs();
@@ -589,15 +657,22 @@ function ScanDeskDesk(props) {
     setError('');
     try {
       const t = await token();
-      const idx = untrack(openTabs).length + 1;
-      const created = await scanApi.createBatch(t, { title: `Tab ${idx}`, defaults: { game: untrack(defaults)?.game || gameIdFromHost() } });
+      const created = await scanApi.createBatch(t, {
+        title: nextTabLabel(untrack(openTabs)),
+        defaults: { game: untrack(defaults)?.game || gameIdFromHost() },
+      });
       const createdBatch = created?.batch;
-      if (!createdBatch?.id) return;
+      if (!createdBatch?.id) {
+        setError('Could not create scan tab.');
+        return;
+      }
       setOpenTabs((prev) => [...prev, createdBatch]);
+      // switchTab owns the busy flag from here, and refuses to run while it is set.
       setTabBusy(false);
       await switchTab(createdBatch.id);
     } catch (err) {
       setError(err?.message || 'Could not create scan tab.');
+    } finally {
       setTabBusy(false);
     }
   }
@@ -623,7 +698,7 @@ function ScanDeskDesk(props) {
     event?.stopPropagation();
     if (props.preview || tabBusy() || !tab?.id) return;
     const isCurrent = tab.id === untrack(batch)?.id;
-    const cardCount = isCurrent ? counts().cards : Number(tab.cardCount || 0);
+    const cardCount = tabCardCount(tab, { current: isCurrent, cards: counts().cards });
     if (cardCount > 0 && !globalThis.confirm?.(`Close "${tab.title || 'this tab'}" and discard its ${cardCount} staged card${cardCount === 1 ? '' : 's'}?`)) {
       return;
     }
@@ -634,6 +709,7 @@ function ScanDeskDesk(props) {
       await scanApi.discard(t, tab.id);
       const remaining = untrack(openTabs).filter((row) => row.id !== tab.id);
       setOpenTabs(remaining);
+      // switchTab owns the busy flag from here, and refuses to run while it is set.
       setTabBusy(false);
       if (isCurrent) {
         if (remaining.length > 0) {
@@ -644,6 +720,7 @@ function ScanDeskDesk(props) {
       }
     } catch (err) {
       setError(err?.message || 'Could not close tab.');
+    } finally {
       setTabBusy(false);
     }
   }
@@ -663,12 +740,17 @@ function ScanDeskDesk(props) {
   watch(() => [batch()?.id], ([batchId]) => {
     if (!batchId || props.preview) return undefined;
     const perf = perfSink();
+    // Frames of the tab this stream was opened for. A switch retires the number
+    // before the new one exists, so a frame still in the socket when the seller
+    // changes tab is dropped instead of painting the old tab's cards.
+    const streamGen = tabGen.current;
     const handle = connectScanStream({
       batchId,
       urlFor: (id, cursor) => streamUrl(id, cursor),
       getToken: token,
       onStatus: setStreamStatus,
       onEvent: (name, data) => {
+        if (!tabGen.isCurrent(streamGen)) return;
         if (name === 'hello') {
           if (data.session) setSession(() => data.session);
           if (data.batch) setBatch((current) => ({ ...current, ...data.batch }));
@@ -746,6 +828,7 @@ function ScanDeskDesk(props) {
           if (data.serverTime) setServerOffset(Number(data.serverTime) - Date.now());
           if (next?.status === 'waiting') {
             token().then((t) => scanApi.session(t, next.id)).then((res) => {
+              if (!tabGen.isCurrent(streamGen)) return;
               setPairing(() => res.pairing);
               if (res.justIdleDisconnected) setIdleDisconnectNote(true);
             }).catch(() => {});
@@ -3307,6 +3390,8 @@ function ScanDeskDesk(props) {
         setPricingReasons(pricingRowReasons(result, rowsNow, answers));
       }
       rememberActiveSession('');
+      // The submitted tab is no longer open: the strip must stop offering it.
+      void loadOpenTabs();
       const snapshot = await scanApi.batch(t, b.id);
       dispatch({ type: 'items', items: snapshot.items });
       setSession(() => snapshot.session);
@@ -3325,6 +3410,8 @@ function ScanDeskDesk(props) {
   }
 
   async function newBatch() {
+    // The batch being replaced is gone: retire its frames and its in-flight answers.
+    tabGen.next();
     submitKey = newSubmitKey();
     setPricingNote({ text: '', failed: false });
     setPricingReasons({});
@@ -3428,7 +3515,9 @@ function ScanDeskDesk(props) {
           <For each={openTabs()}>
             {(tab, index) => {
               const isCurrent = () => tab.id === batch()?.id;
-              const tabCards = () => (isCurrent() ? counts().cards : Number(tab.cardCount || 0));
+              // The tab on screen counts the queue in front of the seller; the
+              // others count what the server last said, until the next reload.
+              const tabCards = () => tabCardCount(tab, { current: isCurrent(), cards: counts().cards });
               const tabLabel = () => (tab.title && String(tab.title).trim()) || `Tab ${index() + 1}`;
               return (
                 <div class={['pt-tab scan-tab', { on: isCurrent() }]} role="tab" aria-selected={String(isCurrent())}>

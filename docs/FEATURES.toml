@@ -325,6 +325,14 @@ proof = []
 status = "unproved"
 
 [[flow]]
+id = "scan-tabs"
+name = "Seller works several scan tabs; the phone follows the active one"
+money = false
+entry = ["solid/src/pages/ScanDesk.jsx", "solid/src/pages/scan-desk/tabs.js", "market/src/scan-api.js", "market/src/scan-desk.css", "pokoin-rust/crates/external/src/scan_store.rs", "pokoin-rust/crates/external/src/routes/scan.rs"]
+proof = ["pokoin-rust/crates/external/tests/scan_multi_tab_flow.rs::switching_a_tab_repoints_the_session_and_keeps_the_pairing", "pokoin-rust/crates/external/tests/scan_multi_tab_flow.rs::discarding_one_tab_leaves_the_other_tabs_session_alone", "pokoin-rust/crates/external/src/scan_store.rs::the_tab_switch_writes_only_columns_the_table_has", "solid/src/pages/scan-desk/tabs.test.js::a reload lands on the saved tab only while it is still open", "solid/src/pages/scan-desk/tabs.test.js::an answer from a tab left behind cannot paint the tab switched to"]
+status = "proved"
+
+[[flow]]
 id = "scan-identify"
 name = "Phone photo is recognized by the GPU model service"
 money = false

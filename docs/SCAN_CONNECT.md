@@ -49,6 +49,7 @@ Schema: CardVault `oracle-postgres/schema/082_scan_connect.sql`.
 | Method + path | Caller / auth | Does |
 | --- | --- | --- |
 | `POST /api/scan-session?action=start` `{batchId?}` | desktop, Firebase bearer | Resume the seller's newest open batch (or `batchId`), end older live sessions of that batch (`replaced`), create session + pairing. Returns `{session, batch, pairing:{pin, qrSecret, expiresAt}}`. |
+| `POST /api/scan-session?action=switch` `{sessionId, batchId}` | desktop | Repoint the live session at another open scan tab. The phone keeps its pairing, so the next scan lands in the new tab without re-pairing; `scan_sessions` has no `updated_at`, so the statement writes only `batch_id`, `version` and `last_activity_at`. Returns `{ok, session, batch, pairing, serverTime}`. 400 on a non-uuid, 409 `batch_closed` when the target is not open, 409 `session_ended` when the session already ended. |
 | `POST /api/scan-session?action=pairing` `{sessionId}` | desktop | Regenerate: old PIN deleted in the same transaction. |
 | `POST /api/scan-session?action=disconnect` `{sessionId}` | desktop | Revoke the phone credential; session back to `waiting`. |
 | `POST /api/scan-session?action=pause` `{sessionId, paused}` | desktop | Phone scans are rejected with `paused` (phone shows it). |
