@@ -50,7 +50,7 @@
   "cases": [
     { "comp": "spiderling", "strategy": { "rounding": "integer", "minPkn": 1 }, "compPkn": 25.56, "target": 26 },
     { "comp": "spiderling", "strategy": { "feeExclusive": false, "rounding": "integer" }, "compPkn": 28, "target": 28 },
-    { "comp": "spiderling", "strategy": { "match": { "condition": true, "language": true, "finish": false, "firstEdition": false }, "action": "undercut", "amountPct": 5, "rounding": "down" }, "compPkn": 18.2, "target": 17 },
+    { "comp": "spiderling", "strategy": { "match": { "condition": true, "language": true, "finish": false, "firstEdition": false }, "action": "undercut", "amountPct": 5, "rounding": "down" }, "compPkn": 18.2, "target": 16 },
     { "comp": "spiderling", "strategy": { "match": { "condition": false, "language": true, "finish": false, "firstEdition": false }, "rounding": "up" }, "compPkn": 16.38, "target": 17 },
     { "comp": "spiderling", "strategy": { "match": { "condition": true, "language": false, "finish": false, "firstEdition": false } }, "compPkn": null, "target": null },
     { "comp": "spiderling", "strategy": { "basis": "cheapest", "action": "premium", "amountPct": 20, "amountPkn": 1 }, "compPkn": 13.5, "target": 17.2 },
@@ -72,7 +72,7 @@
     { "comp": "allSources", "strategy": { "source": "pokoin", "basis": "sold", "action": "premium", "amountPct": 5, "rounding": "integer" }, "compPkn": 60, "target": 63 },
     { "comp": "allSources", "strategy": { "source": "pokoin", "basis": "sold", "match": { "condition": false, "language": false, "finish": true, "firstEdition": true } }, "compPkn": 50, "target": 50 },
     { "comp": "allSources", "strategy": { "source": "pokoin", "basis": "sold", "match": { "condition": true, "language": false } }, "compPkn": null, "target": null },
-    { "comp": "allSources", "strategy": { "source": "cardmarket", "action": "undercut", "amountPkn": 1, "rounding": "down" }, "compPkn": 30, "target": 29 },
+    { "comp": "allSources", "strategy": { "source": "cardmarket", "action": "undercut", "amountPkn": 1, "rounding": "down" }, "compPkn": 30, "target": 28 },
     { "comp": "allSources", "strategy": { "source": "cardmarket", "match": { "finish": false } }, "compPkn": 24, "target": 24 },
     { "comp": "allSources", "strategy": { "source": "cardmarket", "basis": "avg7", "match": { "condition": false, "language": false, "finish": false, "firstEdition": false } }, "compPkn": null, "target": null },
     { "comp": "allSources", "strategy": { "source": "cardmarket", "basis": "avg7" }, "compPkn": 40, "target": 40 },

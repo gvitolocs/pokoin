@@ -526,14 +526,25 @@ export function floorPriceRounded(targetScaled, rounding, floorScaled) {
  * floor (the floor always wins), then cents. Null for no comp or a target
  * of 0 or less (server: `pricing::evaluate_strategy_target`).
  */
+/** Minimum undercut step: 1 euro cent (2 PKN) strictly below the competitor's ask. */
+const MIN_UNDERCUT_PKN = 2;
+
 export function strategyTarget(compPkn, input) {
   const comp = positive(compPkn);
   if (comp == null || comp > MAX_COMP_PKN) return null;
   const strategy = normalizeStrategy(input);
   let target = comp;
-  if (strategy.action === 'undercut') target = comp * (1 - strategy.amountPct / 100) - strategy.amountPkn;
-  else if (strategy.action === 'premium') target = comp * (1 + strategy.amountPct / 100) + strategy.amountPkn;
-  const result = floorPriceRounded(Math.round(target * SCALE), strategy.rounding, Math.round(strategy.minPkn * SCALE));
+  if (strategy.action === 'undercut') {
+    target = Math.min(comp * (1 - strategy.amountPct / 100) - strategy.amountPkn, comp - MIN_UNDERCUT_PKN);
+  } else if (strategy.action === 'premium') {
+    target = comp * (1 + strategy.amountPct / 100) + strategy.amountPkn;
+  }
+  const floorScaled = Math.round(strategy.minPkn * SCALE);
+  let result = floorPriceRounded(Math.round(target * SCALE), strategy.rounding, floorScaled);
+  if (strategy.action === 'undercut' && result > floorScaled) {
+    const maxUndercutScaled = Math.round((comp - MIN_UNDERCUT_PKN) * SCALE);
+    if (result > maxUndercutScaled) result = Math.max(maxUndercutScaled, floorScaled);
+  }
   if (!(result > 0)) return null;
   return cents(result / SCALE);
 }
