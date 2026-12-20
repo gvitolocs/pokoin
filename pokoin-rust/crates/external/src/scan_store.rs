@@ -2885,6 +2885,7 @@ pub async fn submit_batch(
         item_id: String,
         listing_id: Option<String>,
         card_id: String,
+        game: String,
         quantity: i64,
         row: Value,
     }
@@ -3200,6 +3201,7 @@ pub async fn submit_batch(
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string(),
+            game: rules::item_game(row, batch_defaults),
             quantity: row.get("quantity").and_then(Value::as_i64).unwrap_or(0),
             row: row.clone(),
         });
@@ -3458,15 +3460,16 @@ pub async fn submit_batch(
         })).collect::<Vec<_>>(),
         "submitKey": key,
     });
-    // (item id, listing id, scan row) for the CardTrader push after commit.
+    // (item id, listing id, game, scan row) for the CardTrader push after commit.
     // Unpriced rows wait for their price: CardTrader cannot list at 0.
-    let created_rows: Vec<(String, Option<String>, Value)> = created
+    let created_rows: Vec<(String, Option<String>, String, Value)> = created
         .iter()
         .filter(|entry| rules::row_priced(&entry.row))
         .map(|entry| {
             (
                 entry.item_id.clone(),
                 entry.listing_id.clone(),
+                entry.game.clone(),
                 entry.row.clone(),
             )
         })
@@ -3496,6 +3499,7 @@ pub async fn submit_batch(
     let mut result = result;
     let cardtrader = if intent == "list" && targets.get("cardtrader") == Some(&Value::Bool(true)) {
         let pushed = start_cardtrader_push_for_batch(
+            db.clone(),
             pool.clone(),
             batch_id.to_string(),
             seller_uid.to_string(),
@@ -3531,8 +3535,14 @@ pub async fn submit_batch(
 const CARDTRADER_SUBMIT_SYNC_MAX: usize = 5;
 const CARDTRADER_SUBMIT_CONCURRENCY: usize = 4;
 
-fn build_scan_ct_listing(listing_id: Option<&str>, row: &Value, channel_code: &str) -> Value {
+fn build_scan_ct_listing(
+    listing_id: Option<&str>,
+    row: &Value,
+    channel_code: &str,
+    game: &str,
+) -> Value {
     let mut listing = json!({
+        "marketplaceGame": game,
         "cardId": row.get("card_id").cloned().unwrap_or(Value::Null),
         "pricePkn": row.get("price_pkn").cloned().unwrap_or(Value::Null),
         "quantityAvailable": row.get("quantity").cloned().unwrap_or(Value::Null),
@@ -3560,10 +3570,11 @@ fn build_scan_ct_listing(listing_id: Option<&str>, row: &Value, channel_code: &s
 /// `scan_batches.submit_result.cardtrader` with live `{ done, total, succeeded, failed }`
 /// progress after every chunk.
 async fn start_cardtrader_push_for_batch(
+    db: DbPools,
     writer: PgPool,
     batch_id: String,
     seller_uid: String,
-    created: Vec<(String, Option<String>, Value)>,
+    created: Vec<(String, Option<String>, String, Value)>,
     base_result: Value,
 ) -> Value {
     use crate::cardtrader::{client::CardTraderClient, integration};
@@ -3639,6 +3650,7 @@ async fn start_cardtrader_push_for_batch(
     if total <= CARDTRADER_SUBMIT_SYNC_MAX {
         let ct = CardTraderClient::new();
         return run_cardtrader_push_chunks(
+            &db,
             &writer,
             &ct,
             &batch_id,
@@ -3666,6 +3678,7 @@ async fn start_cardtrader_push_for_batch(
     tokio::spawn(async move {
         let ct = CardTraderClient::new();
         let final_state = run_cardtrader_push_chunks(
+            &db,
             &writer,
             &ct,
             &batch_id,
@@ -3692,18 +3705,69 @@ async fn start_cardtrader_push_for_batch(
     initial
 }
 
+async fn load_scan_blueprint_properties(
+    db: &DbPools,
+    created: &[(String, Option<String>, String, Value)],
+) -> std::collections::HashMap<(String, i64), Vec<Value>> {
+    use crate::cardtrader::{link, push};
+    let mut by_game: std::collections::HashMap<String, Vec<i64>> = std::collections::HashMap::new();
+    for (_, _, game, row) in created {
+        if game == "pokemon" {
+            continue;
+        }
+        let card_id = row
+            .get("card_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if let Some(blueprint) = push::blueprint(card_id) {
+            by_game.entry(game.clone()).or_default().push(blueprint);
+        }
+    }
+    let mut out = std::collections::HashMap::new();
+    for (game, mut ids) in by_game {
+        ids.sort_unstable();
+        ids.dedup();
+        let Some(sql) = link::blueprint_properties_sql(&game) else {
+            continue;
+        };
+        match db.query(&game, &sql, &[json!(ids)]).await {
+            Ok(found) => {
+                for row in found {
+                    let id = row
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .and_then(|s| s.parse::<i64>().ok());
+                    let properties = row
+                        .get("editable_properties")
+                        .and_then(Value::as_array)
+                        .cloned();
+                    if let (Some(id), Some(properties)) = (id, properties) {
+                        out.insert((game.clone(), id), properties);
+                    }
+                }
+            }
+            Err(error) => {
+                tracing::warn!(game, error = %error.message, "scan submit blueprint properties unavailable");
+            }
+        }
+    }
+    out
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn run_cardtrader_push_chunks(
+    db: &DbPools,
     writer: &PgPool,
     ct: &crate::cardtrader::client::CardTraderClient,
     batch_id: &str,
     seller_uid: &str,
     token: &str,
     channel_code: &str,
-    created: &[(String, Option<String>, Value)],
+    created: &[(String, Option<String>, String, Value)],
     mut persist_result: Option<&mut Value>,
 ) -> Value {
     use crate::cardtrader::push;
+    let blueprints = load_scan_blueprint_properties(db, created).await;
     let total = created.len();
     let mut product_ids = Vec::with_capacity(total);
     let mut errors = Vec::new();
@@ -3712,13 +3776,25 @@ async fn run_cardtrader_push_chunks(
     for chunk in created.chunks(CARDTRADER_SUBMIT_CONCURRENCY) {
         let futs: Vec<_> = chunk
             .iter()
-            .map(|(item_id, listing_id, row)| {
-                let listing = build_scan_ct_listing(listing_id.as_deref(), row, channel_code);
+            .map(|(item_id, listing_id, game, row)| {
+                let listing = build_scan_ct_listing(listing_id.as_deref(), row, channel_code, game);
+                let editable = if game == "pokemon" {
+                    None
+                } else {
+                    let card_id = row
+                        .get("card_id")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    push::blueprint(card_id)
+                        .and_then(|bp| blueprints.get(&(game.clone(), bp)))
+                        .map(Vec::as_slice)
+                };
                 let item_id = item_id.clone();
                 async move {
-                    let res =
-                        push::push_and_link_with_token(ct, writer, seller_uid, token, &listing)
-                            .await;
+                    let res = push::push_and_link_with_token_for(
+                        ct, writer, seller_uid, token, &listing, editable,
+                    )
+                    .await;
                     (item_id, res)
                 }
             })
