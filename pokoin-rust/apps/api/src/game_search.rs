@@ -226,7 +226,10 @@ mod tests {
             Some("c.search_text ilike $2")
         );
         let too_short = index_tokens("ve");
-        assert_eq!(Coverage::fast_trgm_predicate("ve", "$2", 6, &too_short), None);
+        assert_eq!(
+            Coverage::fast_trgm_predicate("ve", "$2", 6, &too_short),
+            None
+        );
     }
 
     #[test]
