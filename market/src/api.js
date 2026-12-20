@@ -1513,6 +1513,26 @@ export function updateListing(listingId, body, token) {
   });
 }
 
+/**
+ * Bulk-edit or bulk-unlist selected inventory listings in one authenticated
+ * request (`PATCH /api/marketplace-listings?action=bulk`). Preserves pricing
+ * group ownership and CardTrader sync invariants per listing on the server.
+ */
+export function bulkUpdateListings(ids, patch, token) {
+  const list = Array.isArray(ids) ? ids.map((id) => String(id || '').trim()).filter(Boolean) : [];
+  return getJson('/api/marketplace-listings?action=bulk', {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      ids: list,
+      patch: patch || {},
+    }),
+  });
+}
+
 export function postWatchlist(cardId, action) {
   const id = Number(cardId);
   if (!Number.isSafeInteger(id) || id <= 0) {
