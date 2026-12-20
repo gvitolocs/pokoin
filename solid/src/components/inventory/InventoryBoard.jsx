@@ -23,6 +23,8 @@ import { leftGroupLine } from '@market/pricing-group-note.js';
 import {
   buildBulkEditPatch,
   bulkEditSummaryLine,
+  bulkFailureLine,
+  bulkPatchChunkSize,
   cardtraderLinked,
   dropsUnsavedEdits,
   LISTING_MAX_COPIES,
@@ -441,6 +443,7 @@ function SelectionBar(props) {
   const [editOpen, setEditOpen] = createSignal(false);
   const [editForm, setEditForm] = createSignal(emptyBulkEditForm());
   const [busy, setBusy] = createSignal(false);
+  const [busyMode, setBusyMode] = createSignal('');
   const [busyLabel, setBusyLabel] = createSignal('');
   let wrap;
   let editWrap;
@@ -475,19 +478,28 @@ function SelectionBar(props) {
     return () => document.removeEventListener('pointerdown', onDown);
   });
 
-  async function run(action, label = '') {
+  async function run(action, mode = '', label = '') {
     setBusy(true);
+    setBusyMode(mode);
     setBusyLabel(label);
     props.onError('');
     try {
-      const line = await action();
+      const outcome = await action((done, total) => {
+        if (total > 0 && label) setBusyLabel(`${label} ${done}/${total}…`);
+      });
       setMenuOpen(false);
       setEditOpen(false);
-      if (line) props.onDone(line);
+      if (typeof outcome === 'string') {
+        if (outcome) props.onDone(outcome);
+      } else if (outcome && typeof outcome === 'object') {
+        if (outcome.errorLine) props.onError(outcome.errorLine);
+        props.onDone(outcome.line || '', outcome.failedIds || []);
+      }
     } catch (err) {
       props.onError(err.message || 'Could not update the selected listings.');
     } finally {
       setBusy(false);
+      setBusyMode('');
       setBusyLabel('');
     }
   }
@@ -515,11 +527,11 @@ function SelectionBar(props) {
   const applyBulkEdit = () => {
     const patch = stagedPatch();
     if (!Object.keys(patch).length) return;
-    void run(async () => {
-      const line = await props.onBulkEdit(ids(), patch);
+    void run(async (onProgress) => {
+      const result = await props.onBulkEdit(ids(), patch, onProgress);
       setEditForm(emptyBulkEditForm());
-      return line;
-    }, 'Saving…');
+      return result;
+    }, 'edit', 'Saving');
   };
 
   const deleteAllSelected = () => {
@@ -530,7 +542,7 @@ function SelectionBar(props) {
       ? ` ${ct === n ? 'They will' : `${ct} of them will`} also be taken off CardTrader.`
       : '';
     if (!window.confirm(`Remove ${n} ${n === 1 ? 'listing' : 'listings'} from your shop?${extra}`)) return;
-    void run(() => props.onBulkDelete(ids()), 'Removing…');
+    void run((onProgress) => props.onBulkDelete(ids(), onProgress), 'delete', 'Removing');
   };
 
   const none = () => count() === 0;
@@ -626,7 +638,7 @@ function SelectionBar(props) {
             setEditOpen(!editOpen());
           }}
         >
-          <EditIcon /> {busyLabel() === 'Saving…' ? 'Saving…' : 'Edit selected ▾'}
+          <EditIcon /> {busyMode() === 'edit' ? (busyLabel() || 'Saving…') : 'Edit selected ▾'}
         </button>
         <Show when={editOpen()}>
           <div class="pricer-menu inv-bulk-edit-menu" role="dialog" aria-label={`Edit ${count()} selected listings`}>
@@ -791,8 +803,8 @@ function SelectionBar(props) {
                 disabled={busy() || stagedCount() === 0}
                 onClick={applyBulkEdit}
               >
-                {busyLabel() === 'Saving…'
-                  ? 'Saving…'
+                {busyMode() === 'edit'
+                  ? (busyLabel() || 'Saving…')
                   : `Apply to ${count()} ${count() === 1 ? 'listing' : 'listings'}`}
               </button>
             </div>
@@ -806,9 +818,15 @@ function SelectionBar(props) {
         title={`Delete ${count()} selected ${count() === 1 ? 'listing' : 'listings'}`}
         onClick={deleteAllSelected}
       >
-        <TrashIcon /> {busyLabel() === 'Removing…' ? 'Removing…' : 'Delete selected'}
+        <TrashIcon /> {busyMode() === 'delete' ? (busyLabel() || 'Removing…') : 'Delete selected'}
       </button>
-      <button type="button" class="btn pricer-price-btn" disabled={none() || busy() || !props.onPrice} onClick={() => props.onPrice?.()}>
+      <button
+        type="button"
+        class="btn pricer-price-btn"
+        disabled={none() || busy() || !props.onPrice}
+        title={props.onPrice ? undefined : 'Pokoin Silver required to run pricing strategies'}
+        onClick={() => props.onPrice?.()}
+      >
         <TagIcon size={16} /> Price selected
       </button>
     </div>
@@ -1214,19 +1232,19 @@ export default function InventoryBoard(props) {
     return removed;
   }
 
-  /** Run one bulk edit or bulk unlist patch across selected listing ids (chunked at 200). */
-  async function runBulkPatch(ids, patch) {
+  /** Run one bulk edit or bulk unlist patch across selected listing ids (chunked canonically). */
+  async function runBulkPatch(ids, patch, onProgress) {
     const list = (ids || []).map((id) => String(id || '').trim()).filter(Boolean);
-    if (!list.length) return '';
+    if (!list.length) return { line: '', failedIds: [], errorLine: '' };
     const isUnlist = patch?.status === 'inactive';
     if (props.preview) {
       if (isUnlist) {
         props.onBulkApplied?.([], list);
-        return bulkEditSummaryLine({ removed: list.length });
+        return { line: bulkEditSummaryLine({ removed: list.length }), failedIds: [], errorLine: '' };
       }
       const patched = list.map((id) => ({ id, ...patch }));
       props.onBulkApplied?.(patched, []);
-      return bulkEditSummaryLine({ updated: list.length });
+      return { line: bulkEditSummaryLine({ updated: list.length }), failedIds: [], errorLine: '' };
     }
     const token = await getBearer();
     if (!token) {
@@ -1235,22 +1253,28 @@ export default function InventoryBoard(props) {
     const updated = [];
     const removed = [];
     const failed = [];
-    const CHUNK = 200;
-    for (let i = 0; i < list.length; i += CHUNK) {
-      const slice = list.slice(i, i + CHUNK);
+    const chunkSize = bulkPatchChunkSize(patch);
+    for (let i = 0; i < list.length; i += chunkSize) {
+      onProgress?.(i, list.length);
+      const slice = list.slice(i, i + chunkSize);
       const res = await bulkUpdateListings(slice, patch, token);
       if (Array.isArray(res?.updated)) updated.push(...res.updated);
       if (Array.isArray(res?.removed)) removed.push(...res.removed);
       if (Array.isArray(res?.failed)) failed.push(...res.failed);
+      onProgress?.(Math.min(i + slice.length, list.length), list.length);
     }
     if (updated.length || removed.length) {
       props.onBulkApplied?.(updated, removed);
     }
-    return bulkEditSummaryLine({
-      updated: updated.length,
-      removed: removed.length,
-      failed: failed.length,
-    });
+    const failedIds = failed.map((entry) => String(entry?.id || '').trim()).filter(Boolean);
+    return {
+      line: bulkEditSummaryLine({
+        updated: updated.length,
+        removed: removed.length,
+      }),
+      failedIds,
+      errorLine: bulkFailureLine(failed),
+    };
   }
 
   return (
@@ -1446,11 +1470,11 @@ export default function InventoryBoard(props) {
           pricerHref={props.preview ? '/mypokoin/pricer?mypokoinPreview&view=strategies' : '/mypokoin/pricer?view=strategies'}
           onSelectAll={() => setSelected(selectRows(selected(), view(), true))}
           onClear={() => setSelected(new Set())}
-          onBulkEdit={(ids, patch) => runBulkPatch(ids, patch)}
-          onBulkDelete={(ids) => runBulkPatch(ids, { status: 'inactive' })}
+          onBulkEdit={(ids, patch, onProgress) => runBulkPatch(ids, patch, onProgress)}
+          onBulkDelete={(ids, onProgress) => runBulkPatch(ids, { status: 'inactive' }, onProgress)}
           onError={setActionError}
-          onDone={(line) => {
-            setSelected(new Set());
+          onDone={(line, keepIds = []) => {
+            setSelected(new Set(keepIds));
             setActionLine(line);
           }}
           onPrice={(props.preview || accountSilver()) ? () => {

@@ -6,6 +6,8 @@ import {
   applyEditedRow,
   buildBulkEditPatch,
   bulkEditSummaryLine,
+  bulkFailureLine,
+  bulkPatchChunkSize,
   cardFromInventoryRow,
   cardtraderLinked,
   cardtraderWarning,
@@ -728,4 +730,16 @@ test('applyBulkEditedRows updates patched listings, drops removed ids, and prese
   assert.equal(next[1], r3);
   assert.equal(bulkEditSummaryLine({ updated: 3, failed: 1 }), '3 listings updated. 1 could not be changed.');
   assert.equal(bulkEditSummaryLine({ removed: 78 }), '78 listings removed.');
+  assert.equal(bulkPatchChunkSize({ status: 'inactive' }), 200);
+  assert.equal(bulkPatchChunkSize({ location: 'BOX-1', quantityAvailable: 2 }), 200);
+  assert.equal(bulkPatchChunkSize({ condition: 'SP' }), 20);
+  assert.equal(bulkPatchChunkSize({ foilState: 'reverse', reverse: true }), 20);
+  assert.equal(bulkFailureLine([]), '');
+  assert.equal(
+    bulkFailureLine([
+      { id: 'x', error: 'CardTrader does not support this facet.' },
+      { id: 'y', error: 'CardTrader does not support this facet.' },
+    ]),
+    '2 listings failed (kept selected). CardTrader does not support this facet.',
+  );
 });

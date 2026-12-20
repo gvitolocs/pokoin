@@ -1116,8 +1116,39 @@ pub async fn cm_fetch(
         ));
     }
 
+    let (to_live, in_flight_ids, rate_limited) = {
+        let mut guard = cm_prefetch_guard()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.claim(
+            &identity.uid,
+            to_probe,
+            Instant::now(),
+            CM_PREFETCH_DEDUP_TTL,
+            CM_PREFETCH_USER_WINDOW,
+            CM_PREFETCH_USER_LIMIT,
+        )
+    };
+    if to_live.is_empty() {
+        return Ok(json_response(
+            200,
+            json!({
+                "ok": true,
+                "mode": "live",
+                "configured": configured,
+                "cached": cached_ids,
+                "queued": [],
+                "inFlight": in_flight_ids,
+                "fetched": [],
+                "missing": missing_ids,
+                "rateLimited": rate_limited,
+                "challenge": false,
+            }),
+        ));
+    }
+
     let probe_url = format!("{hub_base}/probe/cm-offers");
-    let probe_items: Vec<Value> = to_probe
+    let probe_items: Vec<Value> = to_live
         .iter()
         .map(|(it, pid)| {
             json!({
@@ -1131,7 +1162,7 @@ pub async fn cm_fetch(
         })
         .collect();
 
-    let probed_pids: Vec<i64> = to_probe.iter().map(|(_, pid)| *pid).collect();
+    let probed_pids: Vec<i64> = to_live.iter().map(|(_, pid)| *pid).collect();
     let mut fetched_ids: Vec<String> = Vec::new();
     let mut challenge = false;
     match cm_hub_client()
@@ -1162,13 +1193,13 @@ pub async fn cm_fetch(
         }
         Ok(resp) => {
             tracing::warn!(status = %resp.status(), "cm probe relay returned non-2xx");
-            for (it, _) in to_probe {
+            for (it, _) in to_live {
                 missing_ids.push(it.card_id);
             }
         }
         Err(err) => {
             tracing::warn!(error = %err, "cm probe relay request failed");
-            for (it, _) in to_probe {
+            for (it, _) in to_live {
                 missing_ids.push(it.card_id);
             }
         }
@@ -1186,9 +1217,10 @@ pub async fn cm_fetch(
             "configured": configured,
             "cached": cached_ids,
             "queued": [],
-            "inFlight": [],
+            "inFlight": in_flight_ids,
             "fetched": fetched_ids,
             "missing": missing_ids,
+            "rateLimited": rate_limited,
             "challenge": challenge,
         }),
     ))

@@ -1450,13 +1450,30 @@ pub async fn marketplace_listings_patch(
 }
 
 const BULK_PATCH_MAX_IDS: usize = 500;
+const BULK_FACET_PATCH_MAX_IDS: usize = 40;
+
+fn patch_mutates_ct_facets(patch: &Value) -> bool {
+    const FACET_KEYS: [&str; 8] = [
+        "condition",
+        "language",
+        "foilState",
+        "reverse",
+        "firstEdition",
+        "signed",
+        "altered",
+        "graded",
+    ];
+    patch
+        .as_object()
+        .is_some_and(|obj| FACET_KEYS.iter().any(|k| obj.contains_key(*k)))
+}
 
 /// `PATCH /api/marketplace-listings?action=bulk` — apply one partial listing
 /// patch (or bulk unlist via `{ "status": "inactive" }`) across up to 500
-/// selected listings in a single authenticated request, preserving every
-/// transactional invariant of [`update_listing_guarded`] (row lock, pricing
-/// group ownership guard, CardTrader sibling handover, facet sync, and outbox
-/// enqueue) while kicking sync once at the end.
+/// selected listings (capped at 40 when mutating CardTrader-synced facets so
+/// synchronous CardTrader facet verification stays well under HTTP timeouts)
+/// in a single authenticated request, preserving every transactional invariant
+/// of [`update_listing_guarded`] while kicking sync once at the end.
 #[allow(clippy::result_large_err)]
 async fn bulk_patch_listings(
     state: &DomainState,
@@ -1476,13 +1493,18 @@ async fn bulk_patch_listings(
         return Err(ApiError::bad_request("patch must set at least one field."));
     }
 
-    let mut ids: Vec<String> = Vec::with_capacity(raw_ids.len().min(BULK_PATCH_MAX_IDS));
+    let max_ids = if patch_mutates_ct_facets(&patch) {
+        BULK_FACET_PATCH_MAX_IDS
+    } else {
+        BULK_PATCH_MAX_IDS
+    };
+    let mut ids: Vec<String> = Vec::with_capacity(raw_ids.len().min(max_ids));
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for raw in raw_ids {
         let id = clean_listing_id(raw.as_str().unwrap_or(""));
         if !id.is_empty() && seen.insert(id.clone()) {
             ids.push(id);
-            if ids.len() >= BULK_PATCH_MAX_IDS {
+            if ids.len() >= max_ids {
                 break;
             }
         }
