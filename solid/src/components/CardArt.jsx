@@ -301,12 +301,13 @@ export default function CardArt(props) {
       loadFigureBox(boxUrl).then((box) => {
         if (box) return reveal(box, Boolean(cutoutRaw));
         if (!cutoutRaw) {
-          emptyFigureMasks.add(mask);
+          // Never permanently poison emptyFigureMasks on a null return: readFigureBox
+          // returns null on transient network/decode blips too, and loadFigureBox
+          // already drops failed promises so the next hover can recover cleanly.
           return hide();
         }
         // A blipped cutout request is not a missing cutout: measure the shared
         // alpha mask instead, and never poison this card's hover for the session.
-        missingCleanFullArt.add(boxUrl);
         return loadFigureBox(maskUrl).then((maskBox) => {
           if (!maskBox) return hide();
           return reveal(maskBox, false);
