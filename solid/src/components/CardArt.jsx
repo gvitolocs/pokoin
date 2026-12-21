@@ -201,9 +201,13 @@ export default function CardArt(props) {
     '--art-figure-mask': activeFigureCutout() ? 'none' : `url("${cdnFetchUrl(figureMask())}")`,
     ...figureOriginStyle(),
   }));
-  onSettled(() => {
+  // An effect tracked on figureMask(), not a one-shot onMount: the desk often
+  // hydrates `card.version` after first paint, and a tile whose mask arrived
+  // late would otherwise never get hover listeners at all.
+  createEffect(() => {
+    const mask = figureMask();
     const node = img?.closest('.tile');
-    if (!node || !figureMask()) return undefined;
+    if (!node || !mask) return undefined;
     // CSS exit is 220ms. The margin lets the scale and 3D tilt land on the
     // painting before the layers unmount.
     const exitMs = 240;
@@ -267,8 +271,8 @@ export default function CardArt(props) {
         }
       }
       const cutoutRaw = figureCutout();
-      const boxSource = cutoutRaw || mask;
-      const boxUrl = cdnFetchUrl(boxSource);
+      const boxUrl = cdnFetchUrl(cutoutRaw || mask);
+      const maskUrl = cutoutRaw ? cdnFetchUrl(mask) : boxUrl;
       window.clearTimeout(exitTimer);
       exitTimer = 0;
       const hit = figureHit();
@@ -278,21 +282,9 @@ export default function CardArt(props) {
         if (event && 'clientX' in event) applyTilt(event);
         return;
       }
-      loadFigureBox(boxUrl).then((box) => {
-        if (!box) {
-          if (cutoutRaw) {
-            missingCleanFullArt.add(boxUrl);
-          } else {
-            emptyFigureMasks.add(mask);
-          }
-          if (figureMask() === mask) {
-            clearTilt();
-            setShowFigure(false);
-          }
-          return;
-        }
+      const reveal = (box, fromCutout) => {
         if (figureMask() !== mask || gen !== exitGen) return;
-        if (cutoutRaw && figureCutout() === cutoutRaw) {
+        if (fromCutout && figureCutout() === cutoutRaw) {
           loadedCleanFullArt.add(boxUrl);
           setFigureCutoutLoadedUrl(boxUrl);
         }
@@ -300,6 +292,26 @@ export default function CardArt(props) {
         setFigurePhase('in');
         setShowFigure(true);
         if (event && 'clientX' in event) applyTilt(event);
+      };
+      const hide = () => {
+        if (figureMask() !== mask || gen !== exitGen) return;
+        clearTilt();
+        setShowFigure(false);
+      };
+      loadFigureBox(boxUrl).then((box) => {
+        if (box) return reveal(box, Boolean(cutoutRaw));
+        if (!cutoutRaw) {
+          // Never permanently poison emptyFigureMasks on a null return: readFigureBox
+          // returns null on transient network/decode blips too, and loadFigureBox
+          // already drops failed promises so the next hover can recover cleanly.
+          return hide();
+        }
+        // A blipped cutout request is not a missing cutout: measure the shared
+        // alpha mask instead, and never poison this card's hover for the session.
+        return loadFigureBox(maskUrl).then((maskBox) => {
+          if (!maskBox) return hide();
+          return reveal(maskBox, false);
+        });
       });
     };
     const leave = () => {

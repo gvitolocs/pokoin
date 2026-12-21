@@ -1,7 +1,7 @@
 /** Delta-encoded base36 manifest of verified AI-healed, pixel-locked RGBA figure cutouts
  * served from `/card-images/figure-cutouts/<ver>.webp?v=<rev>` on both CDN origins.
  * Total verified versions: 3459.
- * Regenerate via `node scripts/generate-figure-cutouts-manifest.mjs`. */
+ * Regenerate via `node scripts/generate-figure-cutouts-manifest.mjs --dir <figure-cutouts> --rev <heal-N>` (--rev required). */
 export const FIGURE_CUTOUT_REV = 'heal-6';
 
 export const FIGURE_CUTOUT_V_DELTAS_B36 = [

@@ -186,8 +186,9 @@ function isExSecretBleed(card) {
 /** First Partner Illustration Collection MEP 037–063. Not MEP 013 / 069. */
 export const MEP_ILLUSTRATION_RE = /\bmep\s*0?(?:3[7-9]|4[0-9]|5[0-9]|6[0-3])\b/i;
 
-/** JP First Partner 101/M-P–124/M-P and Paldea M-P 125–127. Not 019/M-P McDonald's. */
-export const MP_ILLUSTRATION_RE = /\b1(?:0[1-9]|1[0-9]|2[0-4])\s*\/\s*m-p\b|\bm-p\s*12[5-7]\b/i;
+/** JP First Partner 101/M-P–127/M-P in both print orders (Paldea is `M-P 125`
+ * on the card, the CN catalog writes `125/M-P`). Not 019/M-P McDonald's. */
+export const MP_ILLUSTRATION_RE = /\b1(?:0[1-9]|1[0-9]|2[0-7])\s*\/\s*m-p\b|\bm-p\s*12[5-7]\b/i;
 
 function storedLayout(card) {
   const value = String(card?.artLayout || card?.art_layout || card?.layout || '')
@@ -269,11 +270,17 @@ export const SVP_FULLART_PROMO_RE = /\bsvp\s*17[4-6]\b/i;
  * without a framed window, so they render as full-tile bleed. */
 const LEGENDARY_STADIUM_BLEED_RE = /^legendary\s+(?:summit|pyroduct|lava\s+tube|(?:marine\s+)?trench)\b/i;
 
+/** An unnamed panorama half is only identifiable by its explicit half marker.
+ * A bare "Legendary <name>" (Legendary Road) is an ordinary framed stadium and
+ * must not lift out of the era window. */
+const LEGENDARY_STADIUM_HALF_RE = /^legendary\s+.+[\s(](?:left|right)\)?$/i;
+
 /** Double Crisis / Magma Gang VS Aqua Gang full-art EXs:
  * Team Aqua's Kyogre-EX (6/34) and Team Magma's Groudon-EX (15/34) —
  * full-bleed comic illustration across the entire card. Distinct from
- * EX Team Magma vs Team Aqua non-EX Kyogre (3/95) and Groudon (9/95). */
-const DOUBLE_CRISIS_EX_BLEED_RE = /^team\s+(?:aqua'?s\s+kyogre|magma'?s\s+groudon)[\s-]+ex\b/i;
+ * EX Team Magma vs Team Aqua non-EX Kyogre (3/95) and Groudon (9/95).
+ * Leftovers OCR the apostrophe as the curly ’ as often as the straight '. */
+const DOUBLE_CRISIS_EX_BLEED_RE = /^team\s+(?:aqua['’]?s\s+kyogre|magma['’]?s\s+groudon)[\s-]+ex\b/i;
 
 export function isDoubleCrisisExBleed(card) {
   const name = String(card?.name || card?.english_name || '').trim();
@@ -294,7 +301,7 @@ export function isLegendaryStadiumBleed(card) {
   const name = String(card?.name || card?.english_name || '').trim();
   if (!name) return false;
   if (LEGENDARY_STADIUM_BLEED_RE.test(name)) return true;
-  return /^legendary\s+/i.test(name) && /\b(?:left|right)\)?$/i.test(name);
+  return LEGENDARY_STADIUM_HALF_RE.test(name);
 }
 
 export function isSvpFullArtPromoBleed(card) {
@@ -419,7 +426,7 @@ export function catalogArtLayout(card) {
   if (ALTERNATE_ART_PROMO_WINDOW_RE.test(catalogHay(card))) {
     return 'window';
   }
-  if (isXyFullArtPromoBleed(card) || isXyAncientTraitFullArt(card) || isSvpFullArtPromoBleed(card) || isLegendaryStadiumBleed(card) || isDoubleCrisisExBleed(card) || isRadiantCollectionFullArtBleed(card)) {
+  if (isXyFullArtPromoBleed(card) || isXyAncientTraitFullArt(card) || isSvpFullArtPromoBleed(card) || isLegendaryStadiumBleed(card) || isDoubleCrisisExBleed(card) || isRadiantCollectionFullArtBleed(card) || MP_ILLUSTRATION_RE.test(catalogHay(card))) {
     return 'bleed';
   }
   if (isFramedTrainerStillLife(card)) {
@@ -431,11 +438,14 @@ export function catalogArtLayout(card) {
   if (isIllustrationContestWindow(card) || isFramedStampWindow(card) || isStampExWindow(card)) {
     return 'window';
   }
-  if (isTrainerFullArtBleed(card)) {
-    return 'bleed';
-  }
+  // Full Art as a rarity starts in Black & White: a pre-BW Ultra Rare supporter
+  // (Cynthia's Guidance PL 88/88) is the framed portrait, never a bleed painting.
+  // This must run before every bleed rule below, or pre-BW ultras misclassify.
   if (!eraHasFullArt(card)) {
     return 'window';
+  }
+  if (isTrainerFullArtBleed(card)) {
+    return 'bleed';
   }
   if (GX_NAME_RE.test(String(card?.name || card?.english_name || ''))) {
     return 'bleed';
@@ -505,11 +515,12 @@ export function resolveArtLayout(card) {
   if (isIllustrationContestWindow(card) || isFramedStampWindow(card) || isStampExWindow(card)) {
     return 'window';
   }
-  if (isTrainerFullArtBleed(card)) {
-    return 'bleed';
-  }
+  // Keep the pre-BW window guard above every bleed rule, as in catalogArtLayout.
   if (!eraHasFullArt(card)) {
     return 'window';
+  }
+  if (isTrainerFullArtBleed(card)) {
+    return 'bleed';
   }
   if (GX_NAME_RE.test(String(card?.name || card?.english_name || ''))) {
     return 'bleed';
@@ -518,9 +529,6 @@ export function resolveArtLayout(card) {
     return 'bleed';
   }
   if (isPokemonShinyRareWindow(card) || isPrismStarWindow(card) || isAceSpecWindow(card)) {
-    return 'window';
-  }
-  if (isStampExWindow(card)) {
     return 'window';
   }
   if (isExSecretBleed(card)) {
