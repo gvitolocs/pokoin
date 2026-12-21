@@ -3,10 +3,16 @@ import { FIGURE_CUTOUT_REV, HEALED_FIGURE_CUTOUT_VERSIONS } from './figure-cutou
 import { SUPPRESSED_LEGACY_MASK_VERSIONS } from './figure-masks-suppressed.js';
 import { resolveArtLayout } from './art-layout.js';
 
-const FIGURE_MASK_REV = 'biref-21';
-const CLEAN_FULLART_REV = 'clean-1';
+/** Single source of truth for the figure-masks-clean/ cache-bust. Import this in
+ * review boards instead of re-typing the literal — stale literals serve old masks. */
+export const FIGURE_MASK_REV = 'biref-21';
+export const CLEAN_FULLART_REV = 'clean-1';
 
 export { FIGURE_CUTOUT_REV, HEALED_FIGURE_CUTOUT_VERSIONS };
+
+/** Artist albums scroll through thousands of versions in one session: evict the
+ * oldest resolved/rejected loads instead of growing the Map forever. */
+export const FIGURE_BOX_CACHE_MAX = 500;
 
 const figureBoxLoads = new Map();
 
@@ -176,7 +182,9 @@ async function readFigureBox(url) {
 /** Browser only: fetch the mask (CDN sends Access-Control-Allow-Origin: *), decode with createImageBitmap, draw to an
  * OffscreenCanvas (fallback document.createElement('canvas')) downscaled so the height is at most 160px, read alpha
  * and resolve figureAlphaBox(...). Cache one Promise per URL in a module-level Map. Any failure resolves null (never
- * rejects, never logs noisily). Returns Promise.resolve(null) when fetch/createImageBitmap are unavailable (node). */
+ * rejects, never logs noisily). Returns Promise.resolve(null) when fetch/createImageBitmap are unavailable (node).
+ * A null result is dropped again instead of pinned forever: one dropped CDN request must not kill hover for that
+ * card until the next page load. */
 export function loadFigureBox(url) {
   if (typeof fetch !== 'function' || typeof createImageBitmap !== 'function') {
     return Promise.resolve(null);
@@ -185,7 +193,15 @@ export function loadFigureBox(url) {
   if (!key) return Promise.resolve(null);
   const cached = figureBoxLoads.get(key);
   if (cached) return cached;
-  const pending = readFigureBox(key).then((box) => box ?? null, () => null);
+  const forget = () => {
+    // Only drop this load: a newer Promise re-inserted for the same URL stays.
+    if (figureBoxLoads.get(key) === pending) figureBoxLoads.delete(key);
+    return null;
+  };
+  const pending = readFigureBox(key).then((box) => (box ? box : forget()), forget);
   figureBoxLoads.set(key, pending);
+  while (figureBoxLoads.size > FIGURE_BOX_CACHE_MAX) {
+    figureBoxLoads.delete(figureBoxLoads.keys().next().value);
+  }
   return pending;
 }
