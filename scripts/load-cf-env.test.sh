@@ -258,6 +258,14 @@ make_origin() { # make_origin <name>: bare origin with `main` holding the files 
 mkdir -p "$t/seed-web/scripts/lib"
 cp "$here/publish-web.sh" "$t/seed-web/scripts/publish-web.sh"
 cp "$here/lib/load-cf-env.sh" "$t/seed-web/scripts/lib/load-cf-env.sh"
+# Every promote re-checks the live Rust API skew (scripts/lib/require-api-synced.sh), which probes the two live
+# origins over ssh and refuses when either one is unreachable. This test is about credential loading only, so the
+# check is a stub; scripts/deploy-gate-callers.test.sh is where its result is proven.
+cat > "$t/seed-web/scripts/lib/require-api-synced.sh" << 'FAKE'
+#!/bin/sh
+exit 0
+FAKE
+chmod +x "$t/seed-web/scripts/lib/require-api-synced.sh"
 make_origin web
 
 # publish-news.sh: the lock file moves into the temp dir, the rest is the real script

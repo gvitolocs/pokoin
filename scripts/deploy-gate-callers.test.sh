@@ -123,7 +123,10 @@ export POKOIN_WEB_PUBLISH_LOCK="$t/publish.lock" POKOIN_WEB_DEPLOY_LOCK="$t/depl
 export POKOIN_WEB_VERSIONS_LOG="$t/versions.tsv"
 export POKOIN_DEPLOY_DIR="$t/deploy" POKOIN_MIN_FREE_GB=0
 printf '{"ok":true,"release":"%s"}\n' "$SHA" > "$t/health.json"
+# The skew gate probes the two live origins over ssh; one file:// endpoint stands in for them here, and the gate
+# accepts a one-origin check only when it is stated.
 export POKOIN_API_HEALTH_URL="file://$t/health.json"
+export POKOIN_API_ALLOW_SINGLE_ORIGIN=1
 export WRANGLER="$t/wrangler"
 unset POKOIN_CI_OVERRIDE LANE_WORKER POKOIN_OPS_RECORD_CMD || true
 
@@ -216,6 +219,9 @@ want_rc 0 "promote unknown, 1 of 3 gated"
 called "wrangler versions deploy $UNKNOWN@100%" || fail "promote unknown, 1 of 3 gated: wrangler was not called"
 has "$NOT_UPLOADED_WARNING" "promote unknown, 1 of 3 gated"
 has "publish-web: 1 of 3 $GATED_COUNT" "promote unknown, 1 of 3 gated"
+# the unrecorded id has no commit of its own, but its live API skew is still checked, against origin/main
+has "version $UNKNOWN has no recorded commit; checking the live API against origin/main" "promote unknown, 1 of 3 gated"
+has "require-api-synced: OK" "promote unknown, 1 of 3 gated"
 grep -qP '^\S+\t'"$UNKNOWN"'\t-\tpromoted-unrecorded$' "$t/v-1of3.tsv" || fail "promote unknown, 1 of 3 gated: no 'promoted-unrecorded' line"
 ok "publish-web.sh --promote <unknown id> with 1 of 3 gated: promoted, warned, counted 1 of 3"
 
