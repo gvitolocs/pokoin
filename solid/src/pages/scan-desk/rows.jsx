@@ -1034,10 +1034,18 @@ export function QueueRow(props) {
   );
 }
 
+let suggestListSeq = 0;
+
+/** The listbox id one suggest input points `aria-controls` / `-activedescendant` at. */
+function nextSuggestListId(prefix) {
+  suggestListSeq += 1;
+  return `scan-${prefix}-suggest-${suggestListSeq}`;
+}
+
 function PrintingSuggestList(props) {
   return (
     <Show when={props.results.length}>
-      <span class="scan-replace-list" role="listbox">
+      <span class="scan-replace-list" role="listbox" id={props.listId}>
         <For each={props.results}>
           {(card, i) => {
             const hero = () => suggestHeroSrc(card);
@@ -1053,6 +1061,7 @@ function PrintingSuggestList(props) {
                 <button
                   type="button"
                   role="option"
+                  id={`${props.listId}-opt-${i()}`}
                   aria-selected={String(i() === props.active)}
                   class={i() === props.active ? 'on' : ''}
                   onMouseDown={(e) => {
@@ -1166,6 +1175,7 @@ function DraftHotkeyLegend(props) {
 export function ManualAddBar(props) {
   const [query, setQuery] = createSignal('');
   const [addGame, setAddGame] = createSignal(game().id);
+  const listId = nextSuggestListId('add');
   createEffect(() => game().id, (next) => {
     setAddGame(next);
   }, { defer: true });
@@ -1219,6 +1229,11 @@ export function ManualAddBar(props) {
                 placeholder={searchPlaceholder()}
                 aria-label="Search to add a card"
                 autocomplete="off"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={String(results().length > 0)}
+                aria-controls={results().length ? listId : undefined}
+                aria-activedescendant={results().length ? `${listId}-opt-${active()}` : undefined}
                 onInput={(e) => setQuery(e.currentTarget.value)}
                 onKeyDown={(e) => suggestKeyDown(e, {
                   results: results(),
@@ -1237,7 +1252,7 @@ export function ManualAddBar(props) {
               />
               <Show when={addGame() === 'pokemon'}><PrintLangToggle /></Show>
             </div>
-            <PrintingSuggestList results={results()} active={active()} onPick={pick} />
+            <PrintingSuggestList listId={listId} results={results()} active={active()} onPick={pick} />
           </div>
         </section>
       )}
@@ -1327,6 +1342,7 @@ export function ManualAddBar(props) {
 function ReplacePrinting(props) {
   const [query, setQuery] = createSignal(untrack(() => props.seed || ''));
   const [replaceGame, setReplaceGame] = createSignal(untrack(() => props.game || game().id));
+  const listId = nextSuggestListId('replace');
   let input;
   const { results, active, setActive } = createScanPrintingSuggest(query, { game: replaceGame });
   const pickHit = (id) => {
@@ -1357,6 +1373,12 @@ function ReplacePrinting(props) {
           ref={(el) => { input = el; }}
           value={query()}
           placeholder={replaceGame() === 'pokemon' ? 'Same as header search — name, set, number…' : `Search ${GAMES[replaceGame()]?.name || replaceGame()} cards…`}
+          aria-label="Replace printing search"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={String(results().length > 0)}
+          aria-controls={results().length ? listId : undefined}
+          aria-activedescendant={results().length ? `${listId}-opt-${active()}` : undefined}
           onInput={(e) => setQuery(e.currentTarget.value)}
           onKeyDown={(e) => suggestKeyDown(e, {
             results: results(),
@@ -1368,6 +1390,7 @@ function ReplacePrinting(props) {
         />
       </span>
       <PrintingSuggestList
+        listId={listId}
         results={results()}
         active={active()}
         onPick={pickHit}
