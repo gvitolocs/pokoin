@@ -1610,7 +1610,7 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 }
 .scan-replace-list button {
   display: grid;
-  grid-template-columns: 1.9rem 1fr auto;
+  grid-template-columns: 1.9rem fit-content(55%) minmax(0, 1fr);
   gap: 0.5rem;
   align-items: center;
   width: 100%;
@@ -1649,6 +1649,49 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   font-style: normal;
   color: var(--muted);
   font-size: 0.76rem;
+}
+/* The name cell: the search-language name over the English one, each on one line. */
+.scan-replace-name {
+  display: grid;
+  min-width: 0;
+  gap: 0.04rem;
+  line-height: 1.2;
+}
+.scan-replace-title,
+.scan-replace-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scan-replace-sub {
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.1;
+}
+/* One line for the set text, ending at the symbol: the free space stays between
+   the name and the set words, and only those words take the cut. */
+.scan-replace-list .scan-replace-meta {
+  justify-content: flex-end;
+  min-width: 0;
+}
+.scan-replace-meta-text {
+  display: flex;
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  min-width: 0;
+}
+.scan-replace-before,
+.scan-replace-after {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+/* The collector number out of the muted set line; it and the symbol stay whole. */
+.scan-replace-num {
+  color: #fff;
+  flex: none;
+  font-weight: 700;
 }
 .scan-replace-set-icon {
   display: inline-flex;
