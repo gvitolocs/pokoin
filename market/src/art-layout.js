@@ -426,7 +426,7 @@ export function catalogArtLayout(card) {
   if (ALTERNATE_ART_PROMO_WINDOW_RE.test(catalogHay(card))) {
     return 'window';
   }
-  if (isXyFullArtPromoBleed(card) || isXyAncientTraitFullArt(card) || isSvpFullArtPromoBleed(card) || isLegendaryStadiumBleed(card) || isDoubleCrisisExBleed(card) || isRadiantCollectionFullArtBleed(card)) {
+  if (isXyFullArtPromoBleed(card) || isXyAncientTraitFullArt(card) || isSvpFullArtPromoBleed(card) || isLegendaryStadiumBleed(card) || isDoubleCrisisExBleed(card) || isRadiantCollectionFullArtBleed(card) || MP_ILLUSTRATION_RE.test(catalogHay(card))) {
     return 'bleed';
   }
   if (isFramedTrainerStillLife(card)) {
