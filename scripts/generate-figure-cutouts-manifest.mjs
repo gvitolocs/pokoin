@@ -6,9 +6,9 @@
  * Uses sorted base36 delta encoding for numeric `v<id>` versions so even 25,000+
  * cutouts add only ~11 KB gzipped to the client bundle and decode into a Set in ~1ms.
  *
- * Usage:
- *   node scripts/generate-figure-cutouts-manifest.mjs --dir /path/to/figure-cutouts --rev heal-2
- *   node scripts/generate-figure-cutouts-manifest.mjs --list versions.txt --rev heal-2
+ * Usage (--rev is required: a default would silently roll the CDN cache-bust back):
+ *   node scripts/generate-figure-cutouts-manifest.mjs --dir /path/to/figure-cutouts --rev heal-7
+ *   node scripts/generate-figure-cutouts-manifest.mjs --list versions.txt --rev heal-7
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -64,7 +64,7 @@ export function renderManifestSource(rev, versions) {
   return `/** Delta-encoded base36 manifest of verified AI-healed, pixel-locked RGBA figure cutouts
  * served from \`/card-images/figure-cutouts/<ver>.webp?v=<rev>\` on both CDN origins.
  * Total verified versions: ${count}.
- * Regenerate via \`node scripts/generate-figure-cutouts-manifest.mjs\`. */
+ * Regenerate via \`node scripts/generate-figure-cutouts-manifest.mjs --dir <figure-cutouts> --rev <heal-N>\` (--rev required). */
 export const FIGURE_CUTOUT_REV = '${rev}';
 
 export const FIGURE_CUTOUT_V_DELTAS_B36 = ${deltaExpr};
@@ -101,13 +101,21 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const args = process.argv.slice(2);
   let dir = '';
   let listFile = '';
-  let rev = 'heal-1';
+  let rev = '';
   let outFile = OUT_FILE;
   for (let i = 0; i < args.length; i += 1) {
     if (args[i] === '--dir') dir = args[++i] || '';
     else if (args[i] === '--list') listFile = args[++i] || '';
-    else if (args[i] === '--rev') rev = args[++i] || rev;
+    else if (args[i] === '--rev') rev = (args[++i] || '').trim();
     else if (args[i] === '--out') outFile = args[++i] || outFile;
+  }
+  if (!rev) {
+    console.error('--rev is required: a default would roll FIGURE_CUTOUT_REV back, and every CDN edge would keep serving the previous cutouts under the stale URL.');
+    process.exit(1);
+  }
+  if (!/^[A-Za-z0-9._-]+$/.test(rev)) {
+    console.error(`--rev ${JSON.stringify(rev)} is not a URL-safe token ([A-Za-z0-9._-]+).`);
+    process.exit(1);
   }
   const versions = [];
   if (dir) {
