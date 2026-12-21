@@ -44,17 +44,26 @@ impl CdnConfig {
     /// `POKOIN_CDN_FALLBACK_EXTRA_PREFIXES`.
     pub fn from_env() -> Self {
         let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
-        let root = env("POKOIN_CDN_ROOT").unwrap_or_else(|| "/srv/pokoin/card-images/objects".into());
+        let root =
+            env("POKOIN_CDN_ROOT").unwrap_or_else(|| "/srv/pokoin/card-images/objects".into());
         let root = std::fs::canonicalize(&root).unwrap_or_else(|_| PathBuf::from(&root));
         Self {
             root,
             name: env("POKOIN_CDN_NAME").unwrap_or_else(|| "pi-local".into()),
-            index_ms: env("POKOIN_CDN_INDEX_MS").and_then(|v| v.parse().ok()).unwrap_or(120_000),
+            index_ms: env("POKOIN_CDN_INDEX_MS")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(120_000),
             fallback_origin: env("POKOIN_CDN_FALLBACK_ORIGIN")
                 .map(|v| v.trim_end_matches('/').to_owned())
                 .unwrap_or_default(),
             fallback_extra_prefixes: env("POKOIN_CDN_FALLBACK_EXTRA_PREFIXES")
-                .map(|v| v.split(',').map(str::trim).filter(|p| !p.is_empty()).map(str::to_owned).collect())
+                .map(|v| {
+                    v.split(',')
+                        .map(str::trim)
+                        .filter(|p| !p.is_empty())
+                        .map(str::to_owned)
+                        .collect()
+                })
                 .unwrap_or_default(),
         }
     }
@@ -86,9 +95,26 @@ fn re(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
     cell.get_or_init(|| Regex::new(pattern).expect("valid regex"))
 }
 
+/// Every canonical TCG slug falls back to the mirror, not just the thirteen that
+/// happened to have a host when this list was written by hand. The prefixes are
+/// read from [`pokoin_api_common::game::INGEST_GAMES`] — the same registry the
+/// game resolver reads — so a game added there is covered here without touching
+/// this file. The trailing `/` keeps `star-wars` from swallowing
+/// `star-wars-destiny`.
 fn game_prefix_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
-    re(&R, r"(?i)^(one-piece|riftbound|magic|yugioh|lorcana|flesh-and-blood|digimon|dragon-ball-super|vanguard|star-wars|union-arena|gundam|sorcery)/")
+    R.get_or_init(|| {
+        let slugs = pokoin_api_common::game::INGEST_GAMES
+            .iter()
+            .map(|game| game.slug)
+            .collect::<Vec<_>>();
+        let alternation = slugs
+            .iter()
+            .map(|slug| regex::escape(slug))
+            .collect::<Vec<_>>()
+            .join("|");
+        Regex::new(&format!("(?i)^({alternation})/")).expect("valid game prefix regex")
+    })
 }
 
 fn homepage_webp_re() -> &'static Regex {
@@ -114,7 +140,7 @@ fn half_decimal(digits: &str) -> Option<String> {
     if digits.is_empty() {
         return None; // zero
     }
-    if (digits.as_bytes()[digits.len() - 1] - b'0') % 2 != 0 {
+    if !(digits.as_bytes()[digits.len() - 1] - b'0').is_multiple_of(2) {
         return None;
     }
     let mut out = String::with_capacity(digits.len());
@@ -132,6 +158,20 @@ fn half_decimal(digits: &str) -> Option<String> {
     } else {
         Some(out)
     }
+}
+
+/// The leftover id behind a public one (`ct_id * 2`), and only for a valid even
+/// numeric public id: an odd, zero or non-numeric id has no leftover behind it,
+/// and halving one would alias another card's artwork onto it.
+fn even_half_id(requested_id: &str) -> Option<String> {
+    let digits = requested_id.trim_start_matches('0');
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    if (digits.as_bytes()[digits.len() - 1] - b'0') % 2 != 0 {
+        return None;
+    }
+    half_decimal(digits)
 }
 
 /// `leftoverCdnObjectKey(requestedKey)`: public id `ct_id * 2` -> leftover `ct_id`.
@@ -171,7 +211,11 @@ pub fn jpeg_catalog_key(requested_key: &str) -> Option<String> {
     if keep_raw_object_key(key) || jpeg_re().is_match(key) {
         return Some(key.to_owned());
     }
-    Some(re(&R, r"(?i)\.(png|webp)$").replace(key, ".jpg").into_owned())
+    Some(
+        re(&R, r"(?i)\.(png|webp)$")
+            .replace(key, ".jpg")
+            .into_owned(),
+    )
 }
 
 /// `homepageJpegKey(requestedKey)`.
@@ -238,7 +282,9 @@ pub fn leftover_slug_compatible(requested_slug: &str, dump_name: &str) -> bool {
 }
 
 fn dumps_have_foreign_slug(files: &[String], requested_slug: &str) -> bool {
-    files.iter().any(|name| !leftover_slug_compatible(requested_slug, name))
+    files
+        .iter()
+        .any(|name| !leftover_slug_compatible(requested_slug, name))
 }
 
 fn wants_homepage(requested_key: &str) -> bool {
@@ -260,8 +306,16 @@ pub fn pick_leftover_alias(files: &[String], want_homepage: bool) -> Option<Stri
     if files.is_empty() {
         return None;
     }
-    let mut homepages: Vec<String> = files.iter().filter(|n| homepage_webp_re().is_match(n)).cloned().collect();
-    let mut jpegs: Vec<String> = files.iter().filter(|n| jpeg_re().is_match(n)).cloned().collect();
+    let mut homepages: Vec<String> = files
+        .iter()
+        .filter(|n| homepage_webp_re().is_match(n))
+        .cloned()
+        .collect();
+    let mut jpegs: Vec<String> = files
+        .iter()
+        .filter(|n| jpeg_re().is_match(n))
+        .cloned()
+        .collect();
     homepages.sort_by(shortest);
     jpegs.sort_by(shortest);
     if want_homepage {
@@ -337,7 +391,9 @@ pub fn candidate_keys(requested_key: &str) -> Vec<String> {
     }
     if game_prefix_re().is_match(&key) {
         let stem = re(&HOME_ANY, r"(?i)_homepage\.(jpe?g|png|webp)$").replace(&key, "");
-        let stem = re(&EXT, r"(?i)\.(jpe?g|png|webp)$").replace(&stem, "").into_owned();
+        let stem = re(&EXT, r"(?i)\.(jpe?g|png|webp)$")
+            .replace(&stem, "")
+            .into_owned();
         for ext in [".jpg", ".jpeg", ".png", ".webp"] {
             add(Some(format!("{stem}{ext}")));
         }
@@ -359,7 +415,12 @@ pub fn get_object_key(url_path: &str) -> Option<String> {
 }
 
 fn content_type(path: &Path) -> &'static str {
-    match path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .as_deref()
+    {
         Some("jpg") | Some("jpeg") => "image/jpeg",
         Some("png") => "image/png",
         Some("webp") => "image/webp",
@@ -375,6 +436,16 @@ pub struct FileHit {
     pub key: String,
     pub size: u64,
     pub mtime: SystemTime,
+}
+
+/// A resolved object, and whether the leftover alias index answered it behind a
+/// public id rather than the requested key naming a file of its own. An alias is
+/// the index's guess at which card an id names, so it is revalidated shortly
+/// instead of pinned for a year.
+#[derive(Clone, Debug)]
+pub struct Resolved {
+    pub hit: FileHit,
+    pub alias: bool,
 }
 
 /// `path.join(root, key)` with the `startsWith(root)` guard and lexical `..` handling.
@@ -396,22 +467,31 @@ fn stat_file(root: &Path, key: &str) -> Option<FileHit> {
     if !meta.is_file() {
         return None;
     }
-    Some(FileHit { full, key: key.to_owned(), size: meta.len(), mtime: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH) })
+    Some(FileHit {
+        full,
+        key: key.to_owned(),
+        size: meta.len(),
+        mtime: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+    })
 }
 
 /// `resolveFile(key, { root, index })`.
-pub fn resolve_file(key: &str, root: &Path, by_id: &LeftoverIndex) -> Option<FileHit> {
+pub fn resolve_file(key: &str, root: &Path, by_id: &LeftoverIndex) -> Option<Resolved> {
     let want_homepage = wants_homepage(key);
     let slug = leftover_image_slug(key);
     let requested_id = leftover_id_from_key(key);
-    let half_id = half_leftover_id(&requested_id);
+    let half_id = even_half_id(&requested_id);
     let empty: Vec<String> = Vec::new();
     let files_for = |id: &str| by_id.get(id).unwrap_or(&empty);
     let alias_hit = |id: &str| -> Option<FileHit> {
         if id.is_empty() {
             return None;
         }
-        let matches: Vec<String> = files_for(id).iter().filter(|n| leftover_slug_compatible(&slug, n)).cloned().collect();
+        let matches: Vec<String> = files_for(id)
+            .iter()
+            .filter(|n| leftover_slug_compatible(&slug, n))
+            .cloned()
+            .collect();
         let alias = pick_leftover_alias(&matches, want_homepage)?;
         stat_file(root, &alias)
     };
@@ -420,38 +500,52 @@ pub fn resolve_file(key: &str, root: &Path, by_id: &LeftoverIndex) -> Option<Fil
         let foreign = dumps_have_foreign_slug(same_files, &slug);
         if !foreign {
             if let Some(hit) = alias_hit(&requested_id) {
-                return Some(hit);
+                return Some(Resolved { hit, alias: false });
             }
         }
-        if let Some(hit) = alias_hit(&half_id) {
-            return Some(hit);
+        if let Some(half) = half_id.as_deref() {
+            if let Some(hit) = alias_hit(half) {
+                return Some(Resolved { hit, alias: true });
+            }
         }
         if foreign {
             if let Some(hit) = alias_hit(&requested_id) {
-                return Some(hit);
+                return Some(Resolved { hit, alias: false });
             }
         }
         if let Some(dump) = pick_leftover_alias(same_files, want_homepage) {
             if let Some(hit) = stat_file(root, &dump) {
-                return Some(hit);
+                return Some(Resolved { hit, alias: false });
             }
         }
-        if let Some(dump) = pick_leftover_alias(files_for(&half_id), want_homepage) {
-            if let Some(hit) = stat_file(root, &dump) {
-                return Some(hit);
+        if let Some(half) = half_id.as_deref() {
+            if let Some(dump) = pick_leftover_alias(files_for(half), want_homepage) {
+                if let Some(hit) = stat_file(root, &dump) {
+                    return Some(Resolved { hit, alias: true });
+                }
             }
         }
     }
     let candidates = candidate_keys(key);
     let (primary, fallback): (Vec<&String>, Vec<&String>) = if want_homepage {
         (
-            candidates.iter().filter(|n| homepage_webp_re().is_match(n)).collect(),
-            candidates.iter().filter(|n| !homepage_webp_re().is_match(n)).collect(),
+            candidates
+                .iter()
+                .filter(|n| homepage_webp_re().is_match(n))
+                .collect(),
+            candidates
+                .iter()
+                .filter(|n| !homepage_webp_re().is_match(n))
+                .collect(),
         )
     } else {
         (candidates.iter().collect(), Vec::new())
     };
-    primary.into_iter().chain(fallback).find_map(|c| stat_file(root, c))
+    primary
+        .into_iter()
+        .chain(fallback)
+        .find_map(|c| stat_file(root, c))
+        .map(|hit| Resolved { hit, alias: false })
 }
 
 struct Inner {
@@ -467,7 +561,9 @@ pub struct Cdn {
 }
 
 async fn build_index(root: PathBuf) -> LeftoverIndex {
-    tokio::task::spawn_blocking(move || build_leftover_index(&root)).await.unwrap_or_default()
+    tokio::task::spawn_blocking(move || build_leftover_index(&root))
+        .await
+        .unwrap_or_default()
 }
 
 impl Cdn {
@@ -545,14 +641,25 @@ fn not_found(name: &str, extra: &[(&'static str, String)]) -> Response {
 }
 
 const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
-    .remove(b'-').remove(b'_').remove(b'.').remove(b'!').remove(b'~')
-    .remove(b'*').remove(b'\'').remove(b'(').remove(b')');
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'!')
+    .remove(b'~')
+    .remove(b'*')
+    .remove(b'\'')
+    .remove(b'(')
+    .remove(b')');
 
 const FALLBACK_AGENT: &str = "pokoin-cdn-fallback";
 
 fn falls_back(cfg: &CdnConfig, key: &str) -> bool {
     !cfg.fallback_origin.is_empty()
-        && (game_prefix_re().is_match(key) || cfg.fallback_extra_prefixes.iter().any(|p| key.starts_with(p.as_str())))
+        && (game_prefix_re().is_match(key)
+            || cfg
+                .fallback_extra_prefixes
+                .iter()
+                .any(|p| key.starts_with(p.as_str())))
 }
 
 /// `proxyGamePrefix(req, res, key)`; `None` when the fallback does not apply. `nested`: the
@@ -562,16 +669,31 @@ async fn proxy_game_prefix(inner: &Inner, head: bool, key: &str, nested: bool) -
         return None;
     }
     let name = &inner.cfg.name;
-    let encoded: Vec<String> = key.split('/').map(|p| utf8_percent_encode(p, URI_COMPONENT).to_string()).collect();
+    let encoded: Vec<String> = key
+        .split('/')
+        .map(|p| utf8_percent_encode(p, URI_COMPONENT).to_string())
+        .collect();
     let target = format!("{}/{}", inner.cfg.fallback_origin, encoded.join("/"));
-    let method = if head { reqwest::Method::HEAD } else { reqwest::Method::GET };
-    let upstream = inner.http.request(method, &target).header("user-agent", FALLBACK_AGENT).send().await;
+    let method = if head {
+        reqwest::Method::HEAD
+    } else {
+        reqwest::Method::GET
+    };
+    let upstream = inner
+        .http
+        .request(method, &target)
+        .header("user-agent", FALLBACK_AGENT)
+        .send()
+        .await;
     let no_store = ("cache-control", "private, no-store".to_owned());
     let Ok(up) = upstream else {
         return Some(not_found(name, &[no_store]));
     };
     if up.status() != reqwest::StatusCode::OK {
-        return Some(not_found(name, &[no_store, ("x-pokoin-cdn-fallback", "miss".into())]));
+        return Some(not_found(
+            name,
+            &[no_store, ("x-pokoin-cdn-fallback", "miss".into())],
+        ));
     }
     let content_type = up
         .headers()
@@ -584,10 +706,18 @@ async fn proxy_game_prefix(inner: &Inner, head: bool, key: &str, nested: bool) -
         ("cache-control", "public, max-age=86400".to_owned()),
         ("x-pokoin-cdn-fallback", "nezopt".to_owned()),
     ];
-    if let Some(len) = up.headers().get(reqwest::header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()) {
+    if let Some(len) = up
+        .headers()
+        .get(reqwest::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+    {
         extra.push(("content-length", len.to_owned()));
     }
-    let body = if head { Body::empty() } else { Body::from_stream(up.bytes_stream()) };
+    let body = if head {
+        Body::empty()
+    } else {
+        Body::from_stream(up.bytes_stream())
+    };
     Some(reply(StatusCode::OK, name, &extra, body))
 }
 
@@ -599,14 +729,26 @@ async fn serve(State(cdn): State<Cdn>, req: Request) -> Response {
         return reply(StatusCode::NO_CONTENT, name, &[], Body::empty());
     }
     if method != Method::GET && method != Method::HEAD {
-        return reply(StatusCode::METHOD_NOT_ALLOWED, name, &[], Body::from("Method Not Allowed"));
+        return reply(
+            StatusCode::METHOD_NOT_ALLOWED,
+            name,
+            &[],
+            Body::from("Method Not Allowed"),
+        );
     }
     let head = method == Method::HEAD;
-    let nested = req.headers().get("user-agent").is_some_and(|ua| ua.as_bytes() == FALLBACK_AGENT.as_bytes());
+    let nested = req
+        .headers()
+        .get("user-agent")
+        .is_some_and(|ua| ua.as_bytes() == FALLBACK_AGENT.as_bytes());
     let path = req.uri().path();
     if path == "/health" || path == "/api/health" {
         let index = inner.index.read().await.len();
-        let age = inner.index_at.read().await.map(|at| at.elapsed().as_millis() as u64);
+        let age = inner
+            .index_at
+            .read()
+            .await
+            .map(|at| at.elapsed().as_millis() as u64);
         let body = serde_json::json!({
             "ok": true,
             "root": inner.cfg.root.display().to_string(),
@@ -627,17 +769,31 @@ async fn serve(State(cdn): State<Cdn>, req: Request) -> Response {
     let index = inner.index.read().await.clone();
     let root = inner.cfg.root.clone();
     let lookup_key = key.clone();
-    let hit = tokio::task::spawn_blocking(move || resolve_file(&lookup_key, &root, &index)).await.ok().flatten();
-    let Some(hit) = hit else {
+    let resolved = tokio::task::spawn_blocking(move || resolve_file(&lookup_key, &root, &index))
+        .await
+        .ok()
+        .flatten();
+    let Some(resolved) = resolved else {
         if let Some(response) = proxy_game_prefix(inner, head, &key, nested).await {
             return response;
         }
         return not_found(name, &[("cache-control", "private, no-store".to_owned())]);
     };
+    let hit = &resolved.hit;
     let mut extra = vec![
         ("content-type", content_type(&hit.full).to_owned()),
         ("content-length", hit.size.to_string()),
-        ("cache-control", "public, max-age=31536000, immutable".to_owned()),
+        // An alias answer is the leftover index's guess at which card this public
+        // id names, so it is revalidated in five minutes rather than pinned for a
+        // year: a wrong or since-replaced scan must not outlive its guess.
+        (
+            "cache-control",
+            if resolved.alias {
+                "public, max-age=300".to_owned()
+            } else {
+                "public, max-age=31536000, immutable".to_owned()
+            },
+        ),
         ("x-pokoin-cdn-object-key", hit.key.clone()),
         ("last-modified", httpdate::fmt_http_date(hit.mtime)),
     ];
@@ -648,7 +804,12 @@ async fn serve(State(cdn): State<Cdn>, req: Request) -> Response {
         return reply(StatusCode::OK, name, &extra, Body::empty());
     }
     match tokio::fs::File::open(&hit.full).await {
-        Ok(file) => reply(StatusCode::OK, name, &extra, Body::from_stream(ReaderStream::new(file))),
+        Ok(file) => reply(
+            StatusCode::OK,
+            name,
+            &extra,
+            Body::from_stream(ReaderStream::new(file)),
+        ),
         Err(_) => not_found(name, &[("cache-control", "private, no-store".to_owned())]),
     }
 }
@@ -671,5 +832,90 @@ mod tests {
             content_type(Path::new("product-cutouts/326997.webp")),
             "image/webp"
         );
+    }
+
+    #[test]
+    fn only_a_valid_even_public_id_has_a_leftover_behind_it() {
+        assert_eq!(even_half_id("755072").as_deref(), Some("377536"));
+        assert_eq!(even_half_id("2").as_deref(), Some("1"));
+        assert_eq!(even_half_id("755073"), None);
+        assert_eq!(even_half_id("0"), None);
+        assert_eq!(even_half_id("000"), None);
+        assert_eq!(even_half_id("not-an-id"), None);
+    }
+
+    #[test]
+    fn a_public_id_answered_by_the_alias_is_flagged_for_a_short_cache() {
+        let root = tempfile::tempdir().expect("tempdir");
+        std::fs::write(root.path().join("377536_charizard.webp"), b"x").expect("write leftover");
+        let mut index = LeftoverIndex::new();
+        index.insert(
+            "377536".to_owned(),
+            vec!["377536_charizard.webp".to_owned()],
+        );
+
+        let expected_file = "377536_charizard.webp";
+        let direct = resolve_file(expected_file, root.path(), &index).expect("direct hit");
+        assert!(!direct.alias);
+        assert_eq!(direct.hit.key, expected_file);
+
+        let alias = resolve_file("755072_charizard.webp", root.path(), &index).expect("alias hit");
+        assert!(alias.alias);
+        assert_eq!(alias.hit.key, expected_file);
+    }
+
+    #[test]
+    fn every_canonical_tcg_slug_falls_back() {
+        for game in pokoin_api_common::game::INGEST_GAMES {
+            assert!(
+                game_prefix_re().is_match(&format!("{}/377536_charizard.webp", game.slug)),
+                "{} is a canonical slug and must fall back",
+                game.slug
+            );
+        }
+        for slug in [
+            "riftbound",
+            "gundam",
+            "hololive",
+            "bakugan",
+            "weiss-schwarz",
+            "star-wars",
+            "sorcery",
+            "grand-archive",
+            "union-arena",
+        ] {
+            assert!(game_prefix_re().is_match(&format!("{slug}/377536_charizard.webp")));
+        }
+    }
+
+    #[test]
+    fn a_key_that_is_not_a_game_prefix_does_not_fall_back() {
+        for key in [
+            "previews/755072_charizard.webp",
+            "originals/755072.webp",
+            "product-cutouts/326997.webp",
+            "755072_charizard.webp",
+            "riftbounds/377536_charizard.webp",
+        ] {
+            assert!(
+                !game_prefix_re().is_match(key),
+                "{key} is not a game prefix"
+            );
+        }
+    }
+
+    #[test]
+    fn a_cardmarket_only_game_without_a_host_still_falls_back() {
+        let cfg = CdnConfig {
+            root: PathBuf::from("/srv/pokoin/card-images/objects"),
+            name: "pi-local".into(),
+            index_ms: 1,
+            fallback_origin: "https://mirror.pokoin.com".into(),
+            fallback_extra_prefixes: Vec::new(),
+        };
+        for slug in ["weiss-schwarz", "grand-archive", "bakugan", "hololive"] {
+            assert!(falls_back(&cfg, &format!("{slug}/377536_charizard.webp")));
+        }
+        assert!(!falls_back(&cfg, "previews/755072_charizard.webp"));
     }
 }
