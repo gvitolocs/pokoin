@@ -570,6 +570,10 @@ function ScanDeskDesk(props) {
     setPricingNote({ text: '', failed: false });
     setPricingReasons({});
     setConfirmOpen(false);
+    // The submit in flight belongs to the tab it started on: `submit` retires its
+    // own answers on the generation bump and leaves the flag alone, so the tab
+    // being switched to is never left disabled by it.
+    setSubmitting(false);
     setPendingDefaults(null);
     setConfirmOverwriteAll(false);
     setPicked(new Set());
@@ -3344,6 +3348,12 @@ function ScanDeskDesk(props) {
     }
     const b = batch();
     if (submitting() || !b?.id) return;
+    // Taken before the first await, exactly as `switchTab` takes its own: the tab
+    // strip stays clickable while a submit is in flight, so a seller who moves to
+    // another tab retires this one and none of its answers — the batch, the rows,
+    // the session, the pricing notes or the error — can land on the new tab.
+    const gen = tabGen.current;
+    const live = () => gen === tabGen.current;
     const intent = submitIntent();
     const nextTargets = isPriceOptionalIntent(intent)
       ? { pokoin: true, cardtrader: false }
@@ -3359,6 +3369,7 @@ function ScanDeskDesk(props) {
     try {
       const t = await token();
       const data = await scanApi.submit(t, b.id, submitKey, intent, nextTargets);
+      if (!live()) return;
       setBatch((current) => ({ ...current, ...data.batch }));
       setConfirmOpen(false);
       setProblems({});
@@ -3383,6 +3394,7 @@ function ScanDeskDesk(props) {
           } catch (_) {
             failed.push(body);
           }
+          if (!live()) return;
         }
         const lines = [pricingSummaryLine(result, rowsNow, answers, pricingData(), pricingCtx())];
         if (failed.length) lines.push(pricingFailedLine(failed));
@@ -3393,9 +3405,11 @@ function ScanDeskDesk(props) {
       // The submitted tab is no longer open: the strip must stop offering it.
       void loadOpenTabs();
       const snapshot = await scanApi.batch(t, b.id);
+      if (!live()) return;
       dispatch({ type: 'items', items: snapshot.items });
       setSession(() => snapshot.session);
     } catch (err) {
+      if (!live()) return;
       setConfirmOpen(false);
       if (err.code === 'not_ready') {
         setProblems(Object.fromEntries(err.problems.map((p) => [p.itemId, p.reason])));
@@ -3405,13 +3419,18 @@ function ScanDeskDesk(props) {
       }
       setError(err.message || (intent === 'safe' ? 'Could not add to Safe.' : intent === 'collection' ? 'Could not add to collection.' : 'Could not add to inventory.'));
     } finally {
-      setSubmitting(false);
+      // A tab switch retired this submit and cleared the flag itself
+      // (`resetBatchLocalState`); only this tab's own desk turns it back off.
+      if (live()) setSubmitting(false);
     }
   }
 
   async function newBatch() {
     // The batch being replaced is gone: retire its frames and its in-flight answers.
     tabGen.next();
+    // `submit` leaves the flag to whichever tab is still current, so retiring one
+    // here clears it rather than leaving the desk disabled for good.
+    setSubmitting(false);
     submitKey = newSubmitKey();
     setPricingNote({ text: '', failed: false });
     setPricingReasons({});
