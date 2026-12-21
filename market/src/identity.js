@@ -88,6 +88,56 @@ export function suggestTranslatedLine(card = {}, groupName = '', number = '') {
   return num ? `${translated} - ${num}` : translated;
 }
 
+/**
+ * The two name lines of a picker row: the search-language name on top with the
+ * English one under it, or the English name alone when nothing differs.
+ */
+export function suggestNameLines(row = {}) {
+  const english = sanitizeCardName(row.name || '');
+  const localized = sanitizeCardName(row.localizedName || '');
+  if (localized && localized.toLowerCase() !== english.toLowerCase()) {
+    return { title: localized, sub: english };
+  }
+  return { title: english, sub: '' };
+}
+
+/** A printed n/m: `119/156`, `SV82/SV94`, `119a/156`. */
+const COLLECTOR_FRACTION = /[A-Za-z]*\d+[A-Za-z]?\s*\/\s*[A-Za-z]*\d+/g;
+
+/** The last collector number a number text spells: its fraction, else its last collector word. */
+function lastCollectorPart(text) {
+  const fractions = text.match(COLLECTOR_FRACTION) || [];
+  if (fractions.length) return fractions[fractions.length - 1];
+  const words = text.split(/\s+/).filter(Boolean);
+  for (let i = words.length - 1; i >= 0; i -= 1) {
+    if (isCollectorToken(words[i])) return words[i];
+  }
+  return '';
+}
+
+/**
+ * A picker row's set line split at the collector number to light up: `before`,
+ * `number`, `after` joined are exactly that line, and it is drawn in that order.
+ */
+export function suggestMetaParts(row = {}, separator = ' ') {
+  const set = displaySet(row) || String(row.setName || '').trim();
+  const raw = String(row.number ?? row.card_number ?? row.collector_number ?? '').trim();
+  const line = [set, raw].filter(Boolean).join(separator);
+  const identity = printingIdentity({
+    id: row.id || row.card_id || row.cardId || '',
+    set,
+    number: raw,
+    rarity: row.rarity,
+    imageUrl: row.image || row.imageUrl || row.image_url || '',
+  });
+  for (const part of [clipSuggestCollector(identity.number), lastCollectorPart(raw)]) {
+    const at = part && isCollectorToken(part) ? line.lastIndexOf(part) : -1;
+    if (at < 0) continue;
+    return { before: line.slice(0, at), number: part, after: line.slice(at + part.length) };
+  }
+  return { before: line, number: '', after: '' };
+}
+
 export function displaySet(card = {}) {
   return String(card.set || card.set_name || '').trim();
 }

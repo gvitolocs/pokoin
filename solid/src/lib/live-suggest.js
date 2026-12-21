@@ -15,6 +15,7 @@ import { createRepaintGate, SUGGEST_REPAINT_MS } from '@market/suggest-repaint.j
 import { loadSuggestEngine, suggestPage } from '../components/SearchBox.jsx';
 import { printLang, searchLang } from '../stores/locale.js';
 import { filterSatelliteRows } from './live-suggest-filter.js';
+import { flattenPickable } from './live-suggest-rows.js';
 
 /**
  * Same typeahead engine as the header search bar (SearchBox.jsx), as a flat
@@ -33,39 +34,6 @@ function suggestThumbSrc(card) {
   } catch (_) {
     return '';
   }
-}
-
-function flattenPickable(groups, isLiveStub, gameId = 'pokemon') {
-  const rows = [];
-  for (const group of groups || []) {
-    for (const printing of group.printings || []) {
-      if (isLiveStub && isLiveStub(printing)) continue;
-      const card = {
-        id: String(printing.card_id || printing.id || ''),
-        name: printing.name || group.name || '',
-        set: printing.set_name || printing.set || '',
-        number: printing.collector_number || printing.number || '',
-        image: printing.image || printing.cdn_image_url || printing.image_url || '',
-        symbolUrl: printing.expansionSymbolUrl || printing.expansion_symbol_url || printing.symbolImageUrl || '',
-        nationality: printing.nationality || '',
-        expansion_nationality: printing.expansion_nationality || printing.expansionNationality || '',
-        game: gameId,
-      };
-      if (!card.id) continue;
-      rows.push({
-        id: card.id,
-        name: card.name,
-        set: card.set,
-        number: card.number,
-        image: suggestThumbSrc(card),
-        symbolUrl: card.symbolUrl,
-        nationality: card.nationality,
-        expansion_nationality: card.expansion_nationality,
-        game: gameId,
-      });
-    }
-  }
-  return rows;
 }
 
 /** Reactive flat list of pickable printings for a reactive `query` accessor. */
@@ -266,7 +234,7 @@ export function createLiveSuggest(query, { kind = 'singles', limit = 20, game: g
             setSatelliteState({
               game: targetGame,
               query: term,
-              rows: flattenPickable(groups, null, targetGame),
+              rows: flattenPickable(groups, null, targetGame, suggestThumbSrc),
             });
             setSatellitePending(false);
           })
@@ -303,6 +271,6 @@ export function createLiveSuggest(query, { kind = 'singles', limit = 20, game: g
     namesTick();
     if (!live || !live.suggestLiveReady(term)) return [];
     const groups = live.paintCatalogGroups(term, { printLang: printLang(), searchLang: searchLang(), kind, limit });
-    return flattenPickable(groups, live.isLiveStub, 'pokemon').slice(0, limit);
+    return flattenPickable(groups, live.isLiveStub, 'pokemon', suggestThumbSrc).slice(0, limit);
   });
 }
