@@ -318,11 +318,20 @@ fn stale_cache_control(value: &str) -> String {
 /// The key carries `Accept` and the strongest content coding the client can
 /// decode, so a `br` or `dcb` body is only ever replayed to a client that
 /// asked for it (the origin negotiates both; see `encoding_variant`).
+///
+/// `game` is `request_game`'s canonical answer and belongs in the key: the two
+/// header names the Node key read are not the only ways a request names its game
+/// (`x-marketplace-game`, `Host`, `x-forwarded-host`, `x-original-host`, `Origin`,
+/// `Referer`, the query). Two requests agreeing on every header the key reads can
+/// still be asking for different games, and without this the second is served the
+/// first's copy — a Pokémon desk on a Magic satellite. It also scopes
+/// `Edge::start_flight`, so coalescing never joins two games of one card id.
 pub fn cache_key(
     method: &Method,
     headers: &HeaderMap,
     pathname: &str,
     search: &str,
+    game: &str,
 ) -> Option<String> {
     if method != Method::GET || pathname == "/api/marketplace-live" {
         return None;
@@ -331,7 +340,7 @@ pub fn cache_key(
         return None;
     }
     Some(format!(
-        "{pathname}{search}\n{}\n{}\n{}\n{}",
+        "{pathname}{search}\n{game}\n{}\n{}\n{}\n{}",
         header_str(headers, "x-pokoin-game"),
         header_str(headers, "x-pokoin-host"),
         header_str(headers, "accept"),
@@ -389,12 +398,10 @@ struct CacheEntry {
     fresh_until: Instant,
     stale_until: Instant,
     /// The game the request that stored this was resolved to, by the resolver the
-    /// routes use ([`request_game`]). The key cannot carry it — the key is
-    /// `cacheKey(req, pathname, search)` as the Node edge computes it, and it
-    /// reads only `x-pokoin-game` and `x-pokoin-host`, while a route also honours
-    /// `Host`, `x-forwarded-host`, `x-original-host`, `Origin`, `Referer` and
-    /// `x-marketplace-game`. So two requests can share a key and still be asking
-    /// for different games' data; this says which one this copy is.
+    /// routes use ([`request_game`]). [`cache_key`] carries the same value, so this
+    /// is the check behind it: an entry whose game disagrees with the asking
+    /// request is never replayed as a `HIT`, a `STALE`, or a last good copy, even
+    /// when the two keys are the same string.
     game: String,
 }
 
@@ -644,13 +651,17 @@ async fn proxy(State(edge): State<Edge>, req: Request) -> Response {
             .await
             .unwrap_or_else(|never| match never {});
     }
+    let game = request_game(&req);
     let key = if edge.inner.cfg.cache_max_bytes > 0 && !edge.known_uncacheable(&pathname) {
-        cache_key(req.method(), req.headers(), &pathname, &search)
+        cache_key(req.method(), req.headers(), &pathname, &search, &game)
     } else {
         None
     };
     let mut response = match key {
-        Some(key) => edge.serve_cacheable(req, key, &pathname, &target).await,
+        Some(key) => {
+            edge.serve_cacheable(req, key, &pathname, &target, &game)
+                .await
+        }
         None => edge.forward_api(req, &target).await,
     };
     decorate(&mut response, true, &request_headers);
@@ -708,11 +719,9 @@ impl Edge {
     }
 
     /// `parse_game_from_request`'s answer for a request. Only a copy of the same
-    /// game may answer it: the cache key does not carry what [`request_game`]
-    /// makes of `Host` and its friends, so the two would otherwise disagree
-    /// silently — and a follower of a stale-error flight is compared the same
-    /// way as the direct lookup, or a satellite would be handed the Pokémon page
-    /// that shares its key.
+    /// game may answer it: the direct lookup, the stale-error follower and the
+    /// last good copy are all compared here, or a satellite would be handed the
+    /// Pokémon page that shares its key.
     fn copy_answers(entry: &CacheEntry, game: &str) -> bool {
         entry.game == game
     }
@@ -809,8 +818,8 @@ impl Edge {
         key: String,
         pathname: &str,
         target: &str,
+        game: &str,
     ) -> Response {
-        let game = request_game(&req);
         let now = Instant::now();
         let hit = self
             .inner
@@ -818,7 +827,9 @@ impl Edge {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(&key);
-        if let Some(hit) = hit.as_ref() {
+        // The key is game-scoped, so this only ever refuses an entry the resolver
+        // disagrees with; a mismatch is a miss, never another game's copy.
+        if let Some(hit) = hit.as_deref().filter(|hit| Self::copy_answers(hit, game)) {
             if now < hit.fresh_until {
                 self.inner.stats.hits.fetch_add(1, Ordering::Relaxed);
                 return send_entry(hit, "HIT");
@@ -829,7 +840,7 @@ impl Edge {
                 if let Role::Lead(flight) = self.start_flight(&key) {
                     let (parts, _) = req.into_parts();
                     let request = rebuild(&parts, target);
-                    let (me, pathname, game) = (self.clone(), pathname.to_owned(), game.clone());
+                    let (me, pathname, game) = (self.clone(), pathname.to_owned(), game.to_owned());
                     tokio::spawn(async move {
                         let _ = me.lead(request, flight, &pathname, &game).await;
                     });
@@ -1162,4 +1173,91 @@ async fn send_sitemap(dir: &std::path::Path, name: &str, head: bool) -> Response
     );
     headers.insert(header::CONTENT_LENGTH, HeaderValue::from(meta.len()));
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PATHNAME: &str = "/api/marketplace-card-page";
+    const SEARCH: &str = "?id=755072";
+
+    fn get(uri: &str, headers: &[(&'static str, &'static str)]) -> Request {
+        let mut builder = Request::builder().method(Method::GET).uri(uri);
+        let parts = builder.headers_mut().expect("request builder");
+        for (name, value) in headers {
+            parts.insert(
+                HeaderName::from_static(name),
+                HeaderValue::from_static(value),
+            );
+        }
+        builder.body(Body::empty()).expect("request")
+    }
+
+    fn key_for(req: &Request) -> String {
+        cache_key(
+            req.method(),
+            req.headers(),
+            PATHNAME,
+            SEARCH,
+            &request_game(req),
+        )
+        .expect("a public GET is cacheable")
+    }
+
+    /// The header the Node key never read (`x-marketplace-game`) is the only
+    /// difference between the two requests, so the keys must still differ.
+    #[test]
+    fn marketplace_game_header_is_part_of_the_cache_key() {
+        let uri = format!("{PATHNAME}{SEARCH}");
+        let pokemon = get(&uri, &[("x-pokoin-game", "pokemon")]);
+        let magic = get(&uri, &[("x-marketplace-game", "magic")]);
+        assert_eq!(pokemon.uri(), magic.uri());
+        assert_eq!(request_game(&pokemon), "pokemon");
+        assert_eq!(request_game(&magic), "magic");
+        assert_ne!(key_for(&pokemon), key_for(&magic));
+    }
+
+    /// A satellite host names its game without any game header at all.
+    #[test]
+    fn original_host_header_is_part_of_the_cache_key() {
+        let uri = format!("{PATHNAME}{SEARCH}");
+        let pokemon = get(&uri, &[]);
+        let satellite = get(&uri, &[("x-original-host", "magic.pokoin.com")]);
+        assert_eq!(pokemon.uri(), satellite.uri());
+        assert_eq!(request_game(&pokemon), "pokemon");
+        assert_eq!(request_game(&satellite), "magic");
+        assert_ne!(key_for(&pokemon), key_for(&satellite));
+    }
+
+    /// Distinct keys mean a stored copy can only be read back by the game that
+    /// stored it: the satellite's lookup of its own key finds nothing, so it
+    /// cannot be handed the Pokémon copy that shares its URL.
+    #[test]
+    fn a_copy_is_never_read_back_under_the_other_games_key() {
+        let pokemon = get(
+            &format!("{PATHNAME}{SEARCH}"),
+            &[("x-pokoin-game", "pokemon")],
+        );
+        let satellite = get(
+            &format!("{PATHNAME}{SEARCH}"),
+            &[("x-original-host", "magic.pokoin.com")],
+        );
+        let now = Instant::now();
+        let mut cache = ResponseCache::new(1024 * 1024);
+        cache.set(
+            &key_for(&pokemon),
+            Arc::new(CacheEntry {
+                status: StatusCode::OK,
+                headers: HeaderMap::new(),
+                body: Bytes::from_static(b"pokemon copy"),
+                stored_at: now,
+                fresh_until: now + Duration::from_secs(60),
+                stale_until: now + Duration::from_secs(60),
+                game: request_game(&pokemon),
+            }),
+        );
+        assert!(cache.get(&key_for(&satellite)).is_none());
+        assert!(cache.get(&key_for(&pokemon)).is_some());
+    }
 }
