@@ -511,13 +511,12 @@ function SelectionBar(props) {
     return moveResultLine(plan, groups, group.name);
   });
 
-  const createWith = async (input) => {
+  const createWith = (input) => run(async () => {
     const plan = movePlan(ids(), pricing.memberships(), '');
     const groups = pricing.groups();
     await pricing.saveGroup({ group: input, add: ids() });
-    setMenuOpen(false);
-    props.onDone(moveResultLine(plan, groups, input.name));
-  };
+    return moveResultLine(plan, groups, input.name);
+  }, 'create', 'Creating');
 
   const removeAll = () => run(async () => {
     const answer = await pricing.saveGroup({ remove: ids() });
@@ -1022,6 +1021,17 @@ export default function InventoryBoard(props) {
     if (!ids.size) return [];
     return props.rows.filter((row) => ids.has(String(row?.id ?? '')));
   });
+  // A listing the book no longer holds — deleted here, sold, or gone from the
+  // server's answer — must not stay in the selection: the bar counts what it holds
+  // and every action PATCHes those ids. (P1-WEB-5)
+  createEffect(
+    () => new Set(props.rows.map((row) => String(row?.id ?? ''))),
+    (live) => {
+      const ids = untrack(selected);
+      const kept = [...ids].filter((id) => live.has(id));
+      if (kept.length !== ids.length) setSelected(new Set(kept));
+    },
+  );
   const selectedValuePkn = createMemo(() => sumInventoryValuePkn(selectedRowsList()));
   // Filter the full book, but mount only one page, as the seller shop does.
   const [page, setPage] = createSignal(() => {
