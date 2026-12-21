@@ -17,7 +17,7 @@
 
 use serde_json::{json, Map, Value};
 
-use crate::ct_fees::{floor_price_rounded, Rounding, MAX_ASK_PKN, SCALE};
+use crate::ct_fees::{floor_price_rounded, Channel, Rounding, MAX_ASK_PKN, SCALE};
 use crate::error::{clean_text, f64_field, ApiError, ApiResult};
 pub use crate::price_check::Match;
 
@@ -655,43 +655,78 @@ pub fn match_summary(m: Match) -> String {
 /// of the toggles the source honours (`effective_match`); an answer from
 /// before `sources` has only CardTrader's sold median, toggles ignored.
 pub fn strategy_comp(comp: &Value, strategy: &Value) -> Option<f64> {
+    strategy_comp_space(comp, strategy).map(|(amount, _)| amount)
+}
+
+/// One comp entry's two numbers as the rule reads them, and whether the number
+/// the rule takes is the CardTrader ask: a fee-exclusive rule takes the net and
+/// only ever the net, a rule with `feeExclusive: false` takes the ask and falls
+/// back to the net when an answer from before `grossPkn` carries none.
+fn choose_space(
+    fee_exclusive: bool,
+    net: Option<&Value>,
+    gross: Option<&Value>,
+) -> Option<(f64, bool)> {
+    if fee_exclusive {
+        return positive(net).map(|amount| (amount, false));
+    }
+    match (positive(gross), positive(net)) {
+        (Some(amount), _) => Some((amount, true)),
+        (None, Some(amount)) => Some((amount, false)),
+        (None, None) => None,
+    }
+}
+
+/// [`strategy_comp`], and whether that number is a CardTrader *ask* (an entry's
+/// `grossPkn`) rather than what the seller nets. A rule with `feeExclusive:
+/// false` prices from the ask, and only the ask-space answer has to come back
+/// to net space before it becomes a `price_pkn`.
+pub fn strategy_comp_space(comp: &Value, strategy: &Value) -> Option<(f64, bool)> {
     let fee_exclusive = strategy.get("feeExclusive") != Some(&Value::Bool(false));
-    let choose = |net: Option<&Value>, gross: Option<&Value>| {
-        if fee_exclusive {
-            positive(net)
-        } else {
-            positive(gross).or_else(|| positive(net))
-        }
+    let sold = || {
+        choose_space(
+            fee_exclusive,
+            comp.get("soldMedianPkn"),
+            comp.get("soldMedianGrossPkn"),
+        )
     };
-    let sold = || choose(comp.get("soldMedianPkn"), comp.get("soldMedianGrossPkn"));
     let (source, basis) = source_and_basis(strategy);
     let key = effective_match(strategy).key();
     // `None`: an answer from before the `sources` block.
-    let from_sources = || {
+    let from_sources = || -> Option<Option<(f64, bool)>> {
         let sources = comp.get("sources").filter(|sources| sources.is_object())?;
         if source == "cardmarketoffers" && basis == "all" {
             let cm = sources.get(source)?;
             let pick = |tier: &str| {
                 cm.get(tier)
                     .and_then(|by_key| by_key.get(&key))
-                    .and_then(|entry| choose(entry.get("pkn"), entry.get("grossPkn")))
+                    .and_then(|entry| {
+                        choose_space(fee_exclusive, entry.get("pkn"), entry.get("grossPkn"))
+                    })
+                    .map(|(amount, _)| amount)
             };
             let best = match (pick("pro"), pick("private")) {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
             };
-            return Some(best);
+            return Some(best.map(|amount| (amount, false)));
         }
         Some(
             sources
                 .get(source)
                 .and_then(|by_basis| by_basis.get(basis))
                 .and_then(|by_key| by_key.get(&key))
-                .and_then(|entry| choose(entry.get("pkn"), entry.get("grossPkn"))),
+                .and_then(|entry| {
+                    choose_space(fee_exclusive, entry.get("pkn"), entry.get("grossPkn"))
+                }),
         )
     };
     match (source, basis) {
-        ("pokoin", "offers") => return positive(comp.get("pokoinCheapestPkn")).or_else(sold),
+        ("pokoin", "offers") => {
+            return positive(comp.get("pokoinCheapestPkn"))
+                .map(|amount| (amount, false))
+                .or_else(sold);
+        }
         ("cardtrader", "sold") => return from_sources().unwrap_or_else(sold),
         ("cardtrader", _) => {}
         _ => return from_sources().flatten(),
@@ -705,18 +740,39 @@ pub fn strategy_comp(comp: &Value, strategy: &Value) -> Option<f64> {
             .get(zero_match_key(strategy))
             .and_then(Value::as_object)
             .and_then(|map| map.get(&m.key()))
-            .and_then(|entry| choose(entry.get("pkn"), entry.get("grossPkn")));
+            .and_then(|entry| {
+                choose_space(fee_exclusive, entry.get("pkn"), entry.get("grossPkn"))
+            });
     }
     if let Some(map) = comp.get("ctMatch").and_then(Value::as_object) {
-        return map
-            .get(&m.key())
-            .and_then(|entry| choose(entry.get("pkn"), entry.get("grossPkn")));
+        return map.get(&m.key()).and_then(|entry| {
+            choose_space(fee_exclusive, entry.get("pkn"), entry.get("grossPkn"))
+        });
     }
     match m {
-        Match::EXACT => choose(comp.get("ctMatchedPkn"), comp.get("ctMatchedGrossPkn")),
-        Match::ANY => choose(comp.get("ctCheapestPkn"), comp.get("ctCheapestGrossPkn")),
+        Match::EXACT => choose_space(
+            fee_exclusive,
+            comp.get("ctMatchedPkn"),
+            comp.get("ctMatchedGrossPkn"),
+        ),
+        Match::ANY => choose_space(
+            fee_exclusive,
+            comp.get("ctCheapestPkn"),
+            comp.get("ctCheapestGrossPkn"),
+        ),
         _ => None,
     }
+}
+
+/// Whether a rule's market number is the competitor's CardTrader ask rather
+/// than what the seller nets: a CardTrader rule with `feeExclusive: false` whose
+/// comp entry carried a `grossPkn`. A Cardmarket or TCGplayer number has no
+/// commission to come back from, and an answer without `grossPkn` is already the
+/// net.
+pub fn comp_in_ask_space(comp: &Value, strategy: &Value) -> bool {
+    source_and_basis(strategy).0 == "cardtrader"
+        && strategy.get("feeExclusive") == Some(&Value::Bool(false))
+        && strategy_comp_space(comp, strategy).is_some_and(|(_, gross)| gross)
 }
 
 fn rounding_of(strategy: &Value) -> Rounding {
@@ -810,6 +866,58 @@ pub fn plan_row(row: &Value, comp: Option<&Value>, strategy: &Value) -> PlanOutc
         current,
         comp_pkn,
         target,
+        activate,
+    }
+}
+
+/// [`plan_row`] for the seller's CardTrader channel.
+///
+/// A `feeExclusive: false` CardTrader rule undercuts the competitor's *ask*, so
+/// its target is in ask space while `price_pkn` is what the seller *nets* — the
+/// push grosses the commission back up
+/// (`ct_fees::FeeRule::gross_at`, `cardtrader::push::ct_ask_eur`) and lands the
+/// listing at or above the competitor. The target is converted back to net space
+/// at the seller's channel, so the listed ask stays strictly under the
+/// competitor's. With no channel (the seller has no CardTrader profile, so there
+/// is no push) the plan is left as [`plan_row`] states it.
+pub fn plan_row_for_channel(
+    row: &Value,
+    comp: Option<&Value>,
+    strategy: &Value,
+    channel: Option<Channel>,
+) -> PlanOutcome {
+    let outcome = plan_row(row, comp, strategy);
+    let change = match &outcome {
+        PlanOutcome::Change {
+            current,
+            comp_pkn,
+            target,
+            activate,
+        } => Some((*current, *comp_pkn, *target, *activate)),
+        _ => None,
+    };
+    let Some((current, comp_pkn, target, activate)) = change else {
+        return outcome;
+    };
+    let priced = comp.is_some_and(|comp| comp_in_ask_space(comp, strategy));
+    let net_ask = channel
+        .filter(|_| priced)
+        .and_then(|channel| crate::ct_fees::rule().net_ask(target, channel));
+    let Some(net_ask) = net_ask else {
+        return PlanOutcome::Change {
+            current,
+            comp_pkn,
+            target,
+            activate,
+        };
+    };
+    if (net_ask - current).abs() < 0.01 && !activate {
+        return PlanOutcome::Unchanged;
+    }
+    PlanOutcome::Change {
+        current,
+        comp_pkn,
+        target: net_ask,
         activate,
     }
 }
@@ -1931,6 +2039,107 @@ mod tests {
                 "case {index}: target"
             );
         }
+    }
+
+    /// The P0: a `feeExclusive: false` CardTrader rule undercuts the competitor's
+    /// *ask*, and the ask used to be written straight into `price_pkn` — which is
+    /// what the seller nets and what the push grosses up again, so the card
+    /// landed at or above the competitor. Both settings of the toggle, both
+    /// CardTrader pushes and four ask magnitudes have to land strictly below.
+    #[test]
+    fn an_undercut_lists_strictly_below_the_competitor_on_every_channel() {
+        let fees = crate::ct_fees::rule();
+        for (channel_name, channel) in [("direct", Channel::Direct), ("zero", Channel::Zero)] {
+            for ask in [14.0_f64, 28.0, 616.0, 2_000.0] {
+                // One comp carrying both spaces, as a price check answers it:
+                // what the ask nets the seller, and the ask itself.
+                let net = fees.net_pkn(ask, channel).expect("a net for the ask");
+                let comp = json!({
+                    "ctMatchedPkn": net, "ctMatchedGrossPkn": ask,
+                    "ctCheapestPkn": net, "ctCheapestGrossPkn": ask,
+                });
+                let row = json!({ "status": "active", "pricePkn": 0 });
+                for fee_exclusive in [true, false] {
+                    let strategy = json!({
+                        "source": "cardtrader", "basis": "offers", "action": "undercut",
+                        "amountPct": 5, "feeExclusive": fee_exclusive,
+                    });
+                    assert_eq!(
+                        comp_in_ask_space(&comp, &strategy),
+                        !fee_exclusive,
+                        "{channel_name} ask {ask}: only the non-exclusive rule reads an ask"
+                    );
+                    let outcome = plan_row_for_channel(&row, Some(&comp), &strategy, Some(channel));
+                    let PlanOutcome::Change { target, .. } = &outcome else {
+                        panic!(
+                            "{channel_name} ask {ask} feeExclusive {fee_exclusive}: {outcome:?}"
+                        );
+                    };
+                    let target = *target;
+                    // A fee-exclusive rule already prices in net space: the
+                    // channel changes nothing about it.
+                    if fee_exclusive {
+                        assert_eq!(
+                            outcome,
+                            plan_row(&row, Some(&comp), &strategy),
+                            "{channel_name} ask {ask}: net space is untouched"
+                        );
+                    } else {
+                        assert_ne!(
+                            outcome,
+                            plan_row(&row, Some(&comp), &strategy),
+                            "{channel_name} ask {ask}: the ask had to come back to net space"
+                        );
+                    }
+                    assert!(
+                        target > 0.0 && target <= ask,
+                        "target {target} over an ask of {ask}"
+                    );
+                    // What the push lists (`cardtrader::push::ct_ask_eur`): the
+                    // ask in cents, times two for the PKN ask.
+                    let listed = fees.gross_at(target.round() as i128, channel)
+                        * crate::ct_fees::PKN_PER_CENT;
+                    assert!(
+                        listed < ask as i128,
+                        "{channel_name} ask {ask} feeExclusive {fee_exclusive}: listed at {listed} PKN"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Without a channel there is no CardTrader push to land under, so the plan
+    /// is the one [`plan_row`] states.
+    #[test]
+    fn a_plan_with_no_channel_keeps_the_ask_space_target() {
+        let comp = json!({ "ctMatchedPkn": 11.56, "ctMatchedGrossPkn": 14 });
+        let strategy = json!({
+            "source": "cardtrader", "basis": "offers", "action": "undercut",
+            "amountPct": 5, "feeExclusive": false,
+        });
+        let row = json!({ "status": "active", "pricePkn": 0 });
+        assert_eq!(
+            plan_row_for_channel(&row, Some(&comp), &strategy, None),
+            plan_row(&row, Some(&comp), &strategy)
+        );
+        // A market with no commission to come back from is never converted.
+        let cardmarket = json!({
+            "sources": { "cardmarket": { "trend": { "F": { "pkn": 100, "grossPkn": 100 } } } },
+        });
+        let cardmarket_rule = json!({
+            "source": "cardmarket", "basis": "trend", "action": "undercut",
+            "amountPct": 5, "feeExclusive": false,
+        });
+        assert!(!comp_in_ask_space(&cardmarket, &cardmarket_rule));
+        assert_eq!(
+            plan_row_for_channel(
+                &row,
+                Some(&cardmarket),
+                &cardmarket_rule,
+                Some(Channel::Zero)
+            ),
+            plan_row(&row, Some(&cardmarket), &cardmarket_rule)
+        );
     }
 
     #[test]
