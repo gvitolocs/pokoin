@@ -207,14 +207,23 @@ pub fn header_value(headers: &HeaderMap, name: &str) -> String {
         .to_string()
 }
 
+/// The caller's IP: the `x-pokoin-client-ip` the security layer stamped, and
+/// the trusted forwarding-header resolution when a handler runs outside it.
+/// Never empty — a limiter that keys on an empty identity puts every caller in
+/// one shared bucket.
+pub fn client_ip(headers: &HeaderMap) -> String {
+    pokoin_api_common::security::client_ip(headers)
+}
+
 /// `clientIp(req)` from `_scan_http.js`: CF first, then XFF first hop, then peer.
+/// Capped, because it goes on to a worker as a header value.
 pub fn scan_client_ip(headers: &HeaderMap) -> String {
-    header_value(headers, "x-pokoin-client-ip").chars().take(64).collect::<String>()
+    client_ip(headers).chars().take(64).collect()
 }
 
 /// Only the trusted global middleware may interpret forwarding headers.
 pub fn xff_client_ip(headers: &HeaderMap) -> String {
-    header_value(headers, "x-pokoin-client-ip")
+    client_ip(headers)
 }
 
 pub fn set_cors_open(response: &mut Response) {
@@ -256,4 +265,36 @@ pub fn method_not_allowed(allow: &str) -> Response {
         response.headers_mut().insert(header::ALLOW, value);
     }
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::HeaderName;
+
+    fn stamped(value: Option<&str>) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        if let Some(value) = value {
+            headers.insert(
+                HeaderName::from_static("x-pokoin-client-ip"),
+                HeaderValue::from_str(value).unwrap(),
+            );
+        }
+        headers
+    }
+
+    #[test]
+    fn an_unresolved_client_ip_is_never_empty() {
+        // The shape a limiter keys on: empty would collapse every caller into one
+        // bucket, so the edge's "no peer" answer is used instead.
+        assert_eq!(xff_client_ip(&stamped(None)), "unknown");
+        assert_eq!(xff_client_ip(&stamped(Some(""))), "unknown");
+        assert!(!scan_client_ip(&stamped(None)).is_empty());
+    }
+
+    #[test]
+    fn the_stamped_client_ip_is_used_and_capped() {
+        assert_eq!(scan_client_ip(&stamped(Some("203.0.113.9"))), "203.0.113.9");
+        assert_eq!(scan_client_ip(&stamped(Some(&"1".repeat(200)))).len(), 64);
+    }
 }
