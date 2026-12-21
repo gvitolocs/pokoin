@@ -1799,7 +1799,7 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 
 .scan-help { width: min(52rem, 94vw); max-height: 88vh; overflow: auto; }
 .scan-help-note { color: var(--muted); margin: 0 0 0.8rem; }
-.scan-help-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+.scan-help-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1rem; margin-bottom: 1rem; }
 .scan-help h3 { margin: 0 0 0.4rem; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--yellow); }
 .scan-help dl { margin: 0; }
 .scan-help dl div { display: grid; grid-template-columns: 11rem 1fr; gap: 0.6rem; padding: 0.2rem 0; border-bottom: 1px solid var(--scan-line); }
@@ -1812,6 +1812,13 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   border-bottom-width: 2px;
   border-radius: 5px;
   background: #000;
+}
+
+/* 11rem of key plus its meaning cannot fit a 344–390px phone: stack the rows so the
+   help sheet never scrolls sideways, where the whole point was to be readable. */
+@media (max-width: 720px) {
+  .scan-help dl div { grid-template-columns: minmax(0, 1fr); gap: 0.15rem; }
+  .scan-help dd { overflow-wrap: anywhere; }
 }
 
 .scan-done {

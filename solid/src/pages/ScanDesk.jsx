@@ -274,6 +274,9 @@ function ScanDeskDesk(props) {
   const [replaceFor, setReplaceFor] = createSignal('');
   const [photoModalRowId, setPhotoModalRowId] = createSignal('');
   const [commentModalRowId, setCommentModalRowId] = createSignal('');
+  /** The stack-setup dialog and the bulk popovers: open means no row hotkey behind them. */
+  const [stackSetupOpen, setStackSetupOpen] = createSignal(false);
+  const [bulkPopoversOpen, setBulkPopoversOpen] = createSignal(false);
   const [submitting, setSubmitting] = createSignal(false);
   // Reactive CardTrader push progress for large batches (survives switching to a new batch).
   const [ctPush, setCtPush] = createSignal(null);
@@ -412,6 +415,8 @@ function ScanDeskDesk(props) {
   let stackButton = null;
   /** What the Batch defaults bar can do on command: apply a typed Location now. */
   let defaultsBar = null;
+  /** What the bulk bar can do on command: shut its popovers, the same Escape path. */
+  let bulkBar = null;
   let draftQtyInput = null;
   let addSearchInput = null;
   let submitKey = newSubmitKey();
@@ -2450,15 +2455,22 @@ function ScanDeskDesk(props) {
         else if (photoModalRowId()) setPhotoModalRowId('');
         else if (commentModalRowId()) setCommentModalRowId('');
         else if (replaceFor()) setReplaceFor('');
+        else if (stackSetupOpen()) defaultsBar?.closeStackSetup?.();
+        else if (bulkPopoversOpen()) bulkBar?.closePopovers?.();
         else if (helpOpen()) setHelpOpen(false);
         else if (current) {
           setDraft(null);
           focusAddSearch();
         } else {
-          setSelection(new Set());
-          qtyBuffer = { id: '', buffer: '', at: 0 };
-          if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur?.();
-          queueEl?.focus();
+          // Nothing was open to close. Escape only hands the keyboard back to the
+          // queue: it must not clear the selection, drop the qty buffer or blur
+          // a field the seller is typing in (P0-WEB-3).
+          const active = document.activeElement;
+          const insideQueue = Boolean(queueEl) && active && queueEl.contains(active);
+          if (!insideQueue) {
+            if (active && active !== document.body) active.blur?.();
+            queueEl?.focus();
+          }
         }
         return;
       case 'help':
@@ -2571,7 +2583,7 @@ function ScanDeskDesk(props) {
       // The confirm dialog's button has focus, so Enter there is a native click.
       const cmd = shortcutFor(event, {
         helpOpen: helpOpen(),
-        modalOpen: confirmOpen() || confirmRemoveAll() || Boolean(pendingDefaults()) || Boolean(replaceFor()) || Boolean(pricingFor()) || Boolean(photoModalRowId()) || Boolean(commentModalRowId()),
+        modalOpen: confirmOpen() || confirmRemoveAll() || Boolean(pendingDefaults()) || Boolean(replaceFor()) || Boolean(pricingFor()) || Boolean(pricingModal()) || Boolean(photoModalRowId()) || Boolean(commentModalRowId()) || stackSetupOpen() || bulkPopoversOpen(),
         draftActive: Boolean(draft()),
         gridView: view() === 'grid',
       });
@@ -3553,7 +3565,13 @@ function ScanDeskDesk(props) {
                       onBlur={() => commitRenameTab(tab.id)}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') commitRenameTab(tab.id);
-                        else if (e.key === 'Escape') setRenamingTabId('');
+                        else if (e.key === 'Escape') {
+                          // Back out of the name only — the queue keeps its
+                          // selection and the bulk bar its staged edits.
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setRenamingTabId('');
+                        }
                       }}
                     />
                   </Show>
@@ -3761,6 +3779,7 @@ function ScanDeskDesk(props) {
               suggestion={boxSuggestion()}
               stackOff={stackOff()}
               onTouched={markLocationTouched}
+              onStackSetupChange={setStackSetupOpen}
               api={(api) => { defaultsBar = api; }}
               stackFull={stackFull()}
               onChange={setDefaults}
@@ -4006,6 +4025,8 @@ function ScanDeskDesk(props) {
             boxes={knownBoxes()}
             defaults={defaults()}
             resolveBoxCursor={resolveBulkBoxCursor}
+            onPopoversChange={setBulkPopoversOpen}
+            api={(api) => { bulkBar = api; }}
             onApply={applyBulkEdits}
           />
           <Show when={submitIntent() === 'list' && canUseCustomPricing()}>
