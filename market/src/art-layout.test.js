@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ART_CUT_BLEED_THUMB, POKEMON_ART_CUT, artCutFor } from './art-cut.js';
-import { artworkCleanFullArtSrc, artworkFigureCutoutSrc, artworkFigureMaskSrc } from './art-figure-mask.js';
+import { artworkCleanFullArtSrc, artworkFigureCutoutSrc, artworkFigureMaskSrc, FIGURE_BOX_CACHE_MAX, loadFigureBox } from './art-figure-mask.js';
 import { decodeFigureCutoutVersions, HEALED_FIGURE_CUTOUT_VERSIONS } from './figure-cutouts-manifest.js';
 import { encodeFigureCutoutVersions } from '../../scripts/generate-figure-cutouts-manifest.mjs';
-import { isFeatureAlbumArt, resolveArtLayout } from './art-layout.js';
+import { catalogArtLayout, isDoubleCrisisExBleed, isFeatureAlbumArt, resolveArtLayout } from './art-layout.js';
 import { groupArtworkRows } from './search-filters.js';
 
 test('Pokemon V, VMAX, VSTAR, and V-UNION resolve to full-tile bleed even if stored as window', () => {
@@ -380,4 +380,191 @@ test('artworkFigureMaskSrc cache-busts healed cutout versions with FIGURE_CUTOUT
     artworkFigureMaskSrc({ name: 'Sawk', version: 'v673056', art_layout: 'bleed' }),
     /^\/card-images\/figure-masks-clean\/v673056\.webp\?v=heal-\d+$/,
   );
+});
+
+test('Paldea illustration promos bleed in both print orders, McDonald 019/M-P stays window', () => {
+  for (const collector of ['125/M-P', '126/M-P', '127/M-P', 'M-P 125', 'M-P 126', 'M-P 127']) {
+    const card = { name: 'Pikachu', set: 'M-P Promos', number: collector };
+    assert.equal(catalogArtLayout(card), 'bleed', `${collector} should be bleed`);
+    assert.equal(resolveArtLayout(card), 'bleed', `${collector} should be bleed`);
+  }
+  // First Partner JP illustration cohort keeps working (only the tail was broken).
+  assert.equal(
+    catalogArtLayout({ name: 'Eevee', set: 'M-P Promos', number: '101/M-P' }),
+    'bleed',
+  );
+  assert.equal(
+    catalogArtLayout({ name: 'Pikachu', set: 'M-P Promos', number: '019/M-P' }),
+    'window',
+  );
+});
+
+test('pre-BW Ultra Rare trainers and gold-star hyper rares stay window even when stored bleed', () => {
+  const cynthia = {
+    name: "Cynthia's Guidance",
+    set: 'Platinum',
+    number: 'Ultra Rare | 88/88',
+    art_layout: 'bleed',
+  };
+  assert.equal(catalogArtLayout(cynthia), 'window');
+  assert.equal(resolveArtLayout(cynthia), 'window');
+  assert.equal(isFeatureAlbumArt(cynthia), false);
+  const skarmory = {
+    name: 'Skarmory',
+    set: 'Neo Destiny',
+    number: 'Hyper Rare | 6/105',
+    art_layout: 'bleed',
+  };
+  assert.equal(catalogArtLayout(skarmory), 'window');
+  assert.equal(resolveArtLayout(skarmory), 'window');
+  // Black & White onward keeps the same trainer full art.
+  assert.equal(
+    resolveArtLayout({ name: 'Furisode Girl', set: 'Silver Tempest', number: 'Ultra Rare | 190/195' }),
+    'bleed',
+  );
+});
+
+test('only an explicit half marker makes a Legendary stadium bleed; a bare Legendary name stays window', () => {
+  const cases = [
+    { name: 'Legendary Road', set: 'Mega Evolution', number: 'Uncommon | 120' },
+    { name: 'Legendary Vault', set: 'Storm Emeralda', number: 'Uncommon | 118' },
+    { name: 'Legendary Unleft', set: 'Storm Emeralda', number: 'Uncommon | 119' },
+  ];
+  for (const card of cases) {
+    assert.equal(catalogArtLayout(card), 'window', `${card.name} should stay a framed window`);
+    assert.equal(
+      resolveArtLayout({ ...card, art_layout: 'window' }),
+      'window',
+      `${card.name} should stay a framed window`,
+    );
+  }
+  for (const name of ['Legendary Vault (Left)', 'Legendary Vault (Right)', 'Legendary Vault Right)']) {
+    const card = { name, set: 'Storm Emeralda', number: 'Uncommon | 118', art_layout: 'window' };
+    assert.equal(catalogArtLayout(card), 'bleed', `${name} should be bleed`);
+    assert.equal(resolveArtLayout(card), 'bleed', `${name} should be bleed`);
+  }
+});
+
+test('OCR curly apostrophe in the Double Crisis EX titles still resolves to bleed', () => {
+  const aqua = {
+    name: 'Team Aqua’s Kyogre-EX',
+    set: 'Double Crisis',
+    rarity: 'Holo Rare',
+    number: '6/34',
+    art_layout: 'window',
+  };
+  assert.equal(isDoubleCrisisExBleed(aqua), true);
+  assert.equal(catalogArtLayout(aqua), 'bleed');
+  assert.equal(resolveArtLayout(aqua), 'bleed');
+  assert.equal(
+    resolveArtLayout({
+      name: 'Team Magma’s Groudon-EX',
+      set: 'Double Crisis',
+      rarity: 'Holo Rare',
+      number: '15/34',
+      art_layout: 'window',
+    }),
+    'bleed',
+  );
+});
+
+/** Node has no canvas or image decoder: install the smallest globals readFigureBox touches. */
+async function withImageEnv(stubs, run) {
+  const names = Object.keys(stubs);
+  const saved = names.map((name) => ({ name, value: globalThis[name] }));
+  for (const [name, value] of Object.entries(stubs)) {
+    globalThis[name] = value;
+  }
+  try {
+    return await run();
+  } finally {
+    for (const { name, value } of saved) {
+      if (value === undefined) delete globalThis[name];
+      else globalThis[name] = value;
+    }
+  }
+}
+
+function alphaCanvas({ opaque }) {
+  return class {
+    constructor(width, height) {
+      this.width = width;
+      this.height = height;
+    }
+
+    getContext() {
+      return {
+        drawImage() {},
+        getImageData: (x, y, width, height) => ({
+          data: new Uint8ClampedArray(width * height * 4).fill(opaque ? 255 : 0),
+          width,
+          height,
+        }),
+      };
+    }
+  };
+}
+
+const bitmapStub = { width: 4, height: 4, close() {} };
+
+test('loadFigureBox does not cache a transient failure forever, but does cache a real box', async () => {
+  const failedUrl = 'https://cdn.test/figure-masks-clean/v900001.webp?v=biref-21';
+  const opaqueUrl = 'https://cdn.test/figure-masks-clean/v900002.webp?v=biref-21';
+  const emptyUrl = 'https://cdn.test/figure-masks-clean/v900003.webp?v=biref-21';
+  let fetches = 0;
+  const env = {
+    fetch: (url) => {
+      fetches += 1;
+      if (url === failedUrl) {
+        return Promise.resolve({ ok: false, status: 502, blob: () => Promise.resolve(new Blob([''])) });
+      }
+      return Promise.resolve({ ok: true, status: 200, blob: () => Promise.resolve(new Blob([''])) });
+    },
+    createImageBitmap: () => Promise.resolve(bitmapStub),
+    OffscreenCanvas: alphaCanvas({ opaque: true }),
+  };
+  await withImageEnv(env, async () => {
+    assert.equal(await loadFigureBox(failedUrl), null);
+    assert.equal(await loadFigureBox(failedUrl), null);
+    // A 502 blip is not a verdict: the next hover has to ask the CDN again.
+    assert.equal(fetches, 2);
+
+    const box = await loadFigureBox(opaqueUrl);
+    assert.deepEqual(box, { left: 0, top: 0, right: 1, bottom: 1 });
+    const settled = fetches;
+    assert.deepEqual(await Promise.all([loadFigureBox(opaqueUrl), loadFigureBox(opaqueUrl)]), [box, box]);
+    assert.equal(fetches, settled, 'a decoded box is served from the cache, once per URL');
+  });
+  await withImageEnv({ ...env, OffscreenCanvas: alphaCanvas({ opaque: false }) }, async () => {
+    const before = fetches;
+    assert.equal(await loadFigureBox(emptyUrl), null);
+    assert.equal(await loadFigureBox(emptyUrl), null);
+    // A fully transparent mask is re-measured instead of pinned to null; CardArt
+    // keeps its own emptyFigureMasks set so that costs nothing per hover.
+    assert.equal(fetches - before, 2);
+  });
+});
+
+test('loadFigureBox keeps its cache bounded across a long Artist scroll', async () => {
+  let fetches = 0;
+  const urls = Array.from(
+    { length: FIGURE_BOX_CACHE_MAX + 3 },
+    (_, i) => `https://cdn.test/figure-masks-clean/v910${i}.webp?v=biref-21`,
+  );
+  await withImageEnv({
+    fetch: () => {
+      fetches += 1;
+      return Promise.resolve({ ok: true, status: 200, blob: () => Promise.resolve(new Blob([''])) });
+    },
+    createImageBitmap: () => Promise.resolve(bitmapStub),
+    OffscreenCanvas: alphaCanvas({ opaque: true }),
+  }, async () => {
+    await Promise.all(urls.map((url) => loadFigureBox(url)));
+    assert.equal(fetches, urls.length);
+    const settled = fetches;
+    await Promise.all(urls.slice(3).map((url) => loadFigureBox(url)));
+    assert.equal(fetches, settled, 'the newest FIGURE_BOX_CACHE_MAX loads stay cached');
+    await Promise.all(urls.slice(0, 3).map((url) => loadFigureBox(url)));
+    assert.equal(fetches, settled + 3, 'only the evicted oldest loads re-fetch');
+  });
 });

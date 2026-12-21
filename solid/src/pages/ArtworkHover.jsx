@@ -1,6 +1,7 @@
 import { For } from 'solid-js';
 import CardArt from '../components/CardArt.jsx';
 import TestDock from '../components/TestDock.jsx';
+import { FIGURE_MASK_REV } from '@market/art-figure-mask.js';
 import { BoardBar, usePageTitle } from './tools/board.jsx';
 
 const REVISION = '2026-10-20';
@@ -8,7 +9,9 @@ const REVISION = '2026-10-20';
 const BEFORE_MASK_REV = 'sam21-1';
 const AFTER_MASK_REV = 'clean-1';
 const WHOLE_MASK_REV = 'whole-1';
-const PRODUCTION_MASK_REV = 'biref-12';
+/** Reads the rev from the module that builds mask URLs: a literal here drifts and
+ * the board then compares against a mask no CDN serves (was stale at biref-12). */
+const PRODUCTION_MASK_REV = FIGURE_MASK_REV;
 
 // Whole-silhouette rework: fill every interior hole + keep small details so the
 // cut-out reads as one solid shape. Served from figure-masks-whole/ (test only;
@@ -300,7 +303,7 @@ function CleanArtCase(props) {
       after={`${ARTOFPKM_MASK_BASE}/${props.item.version}.webp?v=artofpkm-1`}
       labels={['Scan cut', 'Clean art']}
       alts={['production scan-cut mask', 'clean-artwork mask']}
-      captions={['Production (scan, biref-12)', 'Clean artwork (artofpkm-1)']}
+      captions={[`Production (scan, ${PRODUCTION_MASK_REV})`, 'Clean artwork (artofpkm-1)']}
     >
       <p class="artwork-test-id">{props.item.version}</p>
     </PairCase>
