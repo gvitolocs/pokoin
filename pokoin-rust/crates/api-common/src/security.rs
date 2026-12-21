@@ -437,7 +437,7 @@ struct RouteLimit {
     class: LimitClass,
 }
 
-fn route_limits() -> [RouteLimit; 14] {
+fn route_limits() -> [RouteLimit; 19] {
     use LimitClass::{BestEffort, Global};
     [
         RouteLimit {
@@ -486,6 +486,55 @@ fn route_limits() -> [RouteLimit; 14] {
             path: "/api/scan/catalogs",
             scope: "scan-catalogs-ip",
             limit: 60,
+            window_seconds: 60,
+            class: BestEffort,
+        },
+        // Scan Connect. These ceilings sit deliberately ABOVE the per-seller /
+        // per-session / per-code windows scan_store enforces in Postgres, which
+        // answer with the codes the clients know; what the route stops is a flood
+        // that never reaches them. BestEffort because a limiter outage must not
+        // lock a seller out of a live scan. `GET /api/scan-batch` (one request per
+        // card thumbnail) and `GET /api/scan-session` (the pairing poll) stay
+        // unlimited, and every phone/desktop write here is a POST.
+        RouteLimit {
+            method: Method::POST,
+            path: "/api/scan-pair",
+            scope: "scan-pair-ip",
+            limit: 60,
+            window_seconds: 60,
+            class: BestEffort,
+        },
+        RouteLimit {
+            method: Method::POST,
+            path: "/api/scan-phone",
+            scope: "scan-phone-ip",
+            limit: 600,
+            window_seconds: 60,
+            class: BestEffort,
+        },
+        RouteLimit {
+            method: Method::POST,
+            path: "/api/scan-batch",
+            scope: "scan-batch-ip",
+            limit: 600,
+            window_seconds: 60,
+            class: BestEffort,
+        },
+        RouteLimit {
+            method: Method::POST,
+            path: "/api/scan-session",
+            scope: "scan-session-ip",
+            limit: 180,
+            window_seconds: 60,
+            class: BestEffort,
+        },
+        // The SSE stream is short-lived by design, so a reconnect storm is bounded
+        // without touching a stream that is merely open.
+        RouteLimit {
+            method: Method::GET,
+            path: "/api/scan-stream",
+            scope: "scan-stream-ip",
+            limit: 120,
             window_seconds: 60,
             class: BestEffort,
         },
@@ -758,6 +807,39 @@ mod tests {
         assert!(route_limit(&Method::GET, "/api/money-request").is_none());
         assert!(route_limit(&Method::GET, "/api/marketplace-orders").is_none());
         assert!(route_limit(&Method::GET, "/api/marketplace-buy-orders").is_none());
+    }
+
+    #[test]
+    fn scan_connect_writes_are_flood_stopped_without_outranking_the_store() {
+        for (method, path) in [
+            (Method::POST, "/api/scan-pair"),
+            (Method::POST, "/api/scan-phone"),
+            (Method::POST, "/api/scan-batch"),
+            (Method::POST, "/api/scan-session"),
+            (Method::GET, "/api/scan-stream"),
+        ] {
+            let found = route_limit(&method, path);
+            let entry = found.unwrap_or_else(|| panic!("{path} has a route limit"));
+            // Fail-open: a Redis outage must not cut a seller off mid-scan.
+            assert_eq!(entry.class, LimitClass::BestEffort, "{path}");
+            assert_eq!(entry.window_seconds, 60, "{path}");
+            assert!(
+                entry.limit >= 60,
+                "{path} counts live traffic, not just abuse"
+            );
+        }
+        // A batch page loads one image per card and polls the session while it
+        // waits for the phone: those reads are not what the pairing flood costs.
+        assert!(route_limit(&Method::GET, "/api/scan-batch").is_none());
+        assert!(route_limit(&Method::GET, "/api/scan-session").is_none());
+        // Scopes are distinct, so one surface cannot spend another's budget.
+        let scopes: Vec<&str> = route_limits().iter().map(|entry| entry.scope).collect();
+        let unique: std::collections::HashSet<&str> = scopes.iter().copied().collect();
+        assert_eq!(
+            scopes.len(),
+            unique.len(),
+            "two routes share one limiter scope"
+        );
     }
 
     #[test]

@@ -345,18 +345,46 @@ pub fn nets(
     )) >= price_pkn
 }
 
-/// The smallest whole-cent CardTrader ask that nets `price_pkn` (rounded),
-/// for `price_pkn ≥ 1`. Starts at half the price (no smaller ask can net it:
-/// net ≤ ask) and stops by `price/2 + 4` cents with rates ≤ 30 % and VAT
-/// ≤ 50 %. (Verified as `gross_cents`: the result nets the price and the cent
-/// below it does not.)
-pub fn gross_cents(price_pkn: i128, rate_bps: i128, vat_bps: i128, min_fee_pkn: i128) -> i128 {
-    let mut cents = if price_pkn / 2 > 1 { price_pkn / 2 } else { 1 };
-    let bound = price_pkn + 4;
-    while cents < bound && !nets(cents, price_pkn, rate_bps, vat_bps, min_fee_pkn) {
-        cents += 1;
+/// An ask this many cents provably nets `price_pkn`: a cent adds
+/// `2 · (SCALE − rate · (BPS + vat))` to the net before the minimum fee, so
+/// covering `price · SCALE` plus the whole minimum-fee term is enough. `None`
+/// when a cent adds nothing, i.e. the pair takes at least half of every ask — no
+/// gross-up exists then, and no bound may be claimed.
+fn gross_bound(price_pkn: i128, rate_bps: i128, vat_bps: i128, min_fee_pkn: i128) -> Option<i128> {
+    let per_cent = 2 * (SCALE - rate_bps * (BPS + vat_bps));
+    if per_cent <= 0 {
+        return None;
     }
-    cents
+    let need = price_pkn * SCALE + min_fee_pkn * BPS * (BPS + vat_bps);
+    Some((need + per_cent - 1) / per_cent)
+}
+
+/// The smallest whole-cent CardTrader ask that nets `price_pkn` (rounded), for
+/// `price_pkn ≥ 1`, or `None` when no ask nets it.
+///
+/// `nets` is monotone in the ask within the validated rate bounds, so the answer
+/// is the first cent that passes, and a binary search over `gross_bound`'s provable
+/// ceiling finds it exactly. The old linear scan stopped at `price + 4`
+/// and returned that ceiling even though it did not net the price, which silently
+/// under-netted (and let the pricer ratchet its own ask down). (Verified as
+/// `gross_cents`: the result nets the price and the cent below it does not.)
+pub fn gross_cents(
+    price_pkn: i128,
+    rate_bps: i128,
+    vat_bps: i128,
+    min_fee_pkn: i128,
+) -> Option<i128> {
+    let mut hi = gross_bound(price_pkn, rate_bps, vat_bps, min_fee_pkn)?;
+    let mut lo = 1_i128;
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if nets(mid, price_pkn, rate_bps, vat_bps, min_fee_pkn) {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    nets(lo, price_pkn, rate_bps, vat_bps, min_fee_pkn).then_some(lo)
 }
 
 /// The pricer's last step: a target in 1 / `SCALE` PKN to whole PKN (when
@@ -553,14 +581,16 @@ impl FeeRule {
     }
 
     /// The smallest whole-cent ask that nets a whole-PKN price: net grows with
-    /// the ask, so it is the largest of the pairs' own gross-ups.
-    pub fn gross_at(&self, price_pkn: i128, channel: Channel) -> i128 {
+    /// the ask, so it is the largest of the pairs' own gross-ups — and `None`
+    /// when any pair has no gross-up at all, because that pair would under-net.
+    pub fn gross_at(&self, price_pkn: i128, channel: Channel) -> Option<i128> {
         let (pairs, n) = self.pairs(channel);
-        pairs[..n]
-            .iter()
-            .map(|(rate, vat)| gross_cents(price_pkn, *rate, *vat, self.min_fee_pkn))
-            .max()
-            .unwrap_or(0)
+        let mut gross: Option<i128> = None;
+        for (rate, vat) in &pairs[..n] {
+            let cents = gross_cents(price_pkn, *rate, *vat, self.min_fee_pkn)?;
+            gross = Some(gross.map_or(cents, |ask| ask.max(cents)));
+        }
+        gross
     }
 
     pub fn pct(&self, channel: Channel) -> f64 {
@@ -599,7 +629,11 @@ impl FeeRule {
         // always enough: `gross_at` of the price under it can still clear `ask`
         // when the fee sits at its 2-PKN minimum.
         let mut price = (net as f64 / SCALE as f64).floor() as i128;
-        while price >= 1 && self.gross_at(price, channel) * PKN_PER_CENT > ask {
+        while price >= 1
+            && self
+                .gross_at(price, channel)
+                .is_none_or(|cents| cents * PKN_PER_CENT > ask)
+        {
             price -= 1;
         }
         (price >= 1).then_some(price as f64)
@@ -615,13 +649,14 @@ impl FeeRule {
         (net > 0).then(|| net as f64 / SCALE as f64 / PKN_PER_CENT as f64)
     }
 
-    /// The CardTrader ask, in whole euro cents, that nets a Pokoin price.
+    /// The CardTrader ask, in whole euro cents, that nets a Pokoin price;
+    /// `None` when the price is unusable or no ask nets it.
     pub fn gross_cents(&self, price_pkn: f64, channel: Channel) -> Option<i128> {
         // Prices are whole PKN; under 1 PKN there is no price to list.
         if !(price_pkn.is_finite() && price_pkn >= 1.0 && price_pkn <= MAX_PRICE_PKN as f64) {
             return None;
         }
-        Some(self.gross_at(price_pkn.round() as i128, channel))
+        self.gross_at(price_pkn.round() as i128, channel)
     }
 
     /// [`gross_cents`] in euro, for a CardTrader write.
@@ -1021,5 +1056,126 @@ mod profile_vat_tests {
         // Under €0.10 clamps safely to 1 cent (2 PKN), never 0 or negative.
         assert_eq!(strip_safeguard_cents(9), 1);
         assert_eq!(strip_safeguard_pkn(18.0), 2.0);
+    }
+}
+
+#[cfg(test)]
+mod gross_up_tests {
+    use super::*;
+
+    /// Every channel shape a listing can carry, at the VAT extremes.
+    fn channels() -> Vec<Channel> {
+        let names = [
+            "direct",
+            "zero",
+            "1dr",
+            "eu-pre2026-direct",
+            "eu-pre2026-zero",
+            "eu-direct",
+            "eu-zero",
+            "extra-eu-pre2026-direct",
+            "extra-eu-pre2026-zero",
+            "extra-eu-direct",
+            "extra-eu-zero",
+            "nocountry-pre2026-direct",
+            "nocountry-pre2026-zero",
+            "nocountry-direct",
+            "nocountry-zero",
+        ];
+        let mut out = vec![Channel::Direct, Channel::Zero];
+        for name in names {
+            for vat in [0, 1700, MAX_EU_VAT_BPS, MAX_VAT_BPS] {
+                let channel = Channel::parse(&format!("{name}@{vat}"));
+                assert_eq!(
+                    Channel::parse(&channel.code()),
+                    channel,
+                    "{name}@{vat} round-trips"
+                );
+                out.push(channel);
+            }
+        }
+        out
+    }
+
+    /// The gross-up table over the whole price range: the ask nets the price at
+    /// every rate pair, no smaller cent does, and an ask is never below the price
+    /// it has to survive.
+    #[test]
+    fn every_channel_grosses_up_to_an_ask_that_nets_the_price() {
+        let prices: Vec<i128> = (1_i128..=400)
+            .chain([
+                500,
+                999,
+                1000,
+                1609,
+                10_000,
+                999_999,
+                1_000_000,
+                MAX_PRICE_PKN - 1,
+            ])
+            .collect();
+        for channel in channels() {
+            for price in &prices {
+                let cents = FeeRule::DEFAULT
+                    .gross_at(*price, channel)
+                    .unwrap_or_else(|| panic!("{} has no gross-up at {price} pkn", channel.code()));
+                assert!(
+                    FeeRule::DEFAULT.nets_at(cents, *price, channel),
+                    "{cents} cents does not net {price} pkn on {}",
+                    channel.code()
+                );
+                assert!(
+                    cents * 2 >= *price,
+                    "an ask under the price cannot net it: {cents} cents for {price} pkn on {}",
+                    channel.code()
+                );
+                if cents > 1 {
+                    assert!(
+                        !FeeRule::DEFAULT.nets_at(cents - 1, *price, channel),
+                        "{cents} is not the smallest ask that nets {price} pkn on {}",
+                        channel.code()
+                    );
+                }
+            }
+        }
+    }
+
+    /// The search is the first cent that nets — the linear scan the bounded
+    /// gross-up replaces, kept as the oracle.
+    #[test]
+    fn the_gross_up_is_exactly_the_first_cent_that_nets() {
+        for rate in [0, 500, 1000, 1650, 2000, 2500, MAX_RATE_BPS] {
+            for vat in [0, 1900, 2700, MAX_VAT_BPS] {
+                for min_fee in [0, 25, 100, 1000] {
+                    for price in [1, 2, 7, 64, 1609, 9999] {
+                        let cents = gross_cents(price, rate, vat, min_fee)
+                            .unwrap_or_else(|| panic!("no gross-up at rate {rate}, vat {vat}"));
+                        let mut linear = 1;
+                        while !nets(linear, price, rate, vat, min_fee) {
+                            linear += 1;
+                            assert!(linear < 100_000, "the oracle never nets {price}");
+                        }
+                        assert_eq!(
+                            cents, linear,
+                            "price {price}, rate {rate}, vat {vat}, min fee {min_fee}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// A pair that leaves no ask with the price has no gross-up. Answering with
+    /// the search ceiling anyway is what let the pricer list an ask that under-net
+    /// and then ratchet it downwards.
+    #[test]
+    fn an_impossible_pair_is_none_rather_than_an_under_net() {
+        // 100 % commission: the net is never positive.
+        assert_eq!(gross_cents(100, BPS, 0, 0), None);
+        // More than 100 % once VAT is on the commission.
+        assert_eq!(gross_cents(100, 7000, MAX_VAT_BPS, 0), None);
+        // A minimum fee the price cannot carry is still grossable: the ask grows.
+        assert!(gross_cents(1, 1000, 2200, 1000).is_some_and(|cents| cents > 1));
+        assert!(gross_cents(1, MAX_RATE_BPS, MAX_VAT_BPS, 1000).is_some());
     }
 }

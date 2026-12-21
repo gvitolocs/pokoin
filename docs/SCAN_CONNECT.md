@@ -128,12 +128,12 @@ pre-filled…".
 | Threat | Protection |
 | --- | --- |
 | PIN is a secret | It is not: it only selects a pairing for 120 s. The credential is the 256-bit `phoneToken`. |
-| Flooding a batch with a leaked phone token | 1200 scans / session / 10 min (`scan:<session>` bucket, counted even when rejected), 10,000 rows per batch (`batch_full`). Retries of an already stored `scanEventId` are not counted. |
-| Guessing a PIN | Postgres-backed fixed windows (`scan_rate_limits`, fails **closed**): 8 failed claims / IP / 10 min, 30 claims / IP / 10 min, 300 failed claims **globally** / 10 min (then 429 for everyone for the rest of the window). With *k* live pairings a guess hits with probability *k*/10,000: one IP (8 guesses) against 20 live codes ≈ 1.6 % per 10 min. Distributed attacks are bounded by the global cap (arithmetic below). |
+| Flooding a batch with a leaked phone token | 1200 scans / session / 10 min (hashed `scan-ingest` bucket, counted even when rejected), 10,000 rows per batch (`batch_full`). Retries of an already stored `scanEventId` are not counted. |
+| Guessing a PIN | Postgres-backed fixed windows (`scan_rate_limits`, fails **closed**): 8 failed claims / IP / 10 min, 30 claims / IP / 10 min, 300 failed claims **globally** / 10 min (then 429 for everyone for the rest of the window). Every bucket key is the shared hashed form (`pokoin:rl:v1:scan-pair-fail-ip:<digest>`, IPv6 folded to its /64), so the table holds no client IP; when the edge could not resolve one, the failing bucket keys on the code being claimed instead — an anonymous flood cannot put every seller in one shared budget. `POST /api/scan-pair`, `/api/scan-phone`, `/api/scan-batch`, `/api/scan-session` and `GET /api/scan-stream` carry roomy fail-open route limits above these windows, which stop a flood before it reaches the writer. With *k* live pairings a guess hits with probability *k*/10,000: one IP (8 guesses) against 20 live codes ≈ 1.6 % per 10 min. Distributed attacks are bounded by the global cap (arithmetic below). |
 | What a lucky guess gets | The ability to add scan rows to one staged batch until the seller notices. The desktop shows the device label and a **Disconnect** button; the real phone's claim fails ("code not valid") which prompts **Regenerate**. No listing is created without the desktop submitting. No read access. |
 | Account enumeration | Pair response never includes seller name/uid; identical error for wrong / expired / used. |
 | Session creation spam | 12 `start`s / seller / 10 min; 30 regenerations / session / 10 min. |
-| Replay of a pairing | Row is deleted on claim; QR secret likewise. |
+| Replay of a pairing | The row is deleted by its own id once the claim passes the session gates (open batch, `waiting`, not idle-expired), so a rejected claim never burns a code that was still usable. QR secret likewise. |
 | Stolen phone token | Dies with disconnect, Done, logout, 30 min inactivity. Stored hashed. |
 | Seller signs out | SPA calls `end` with `logout` before `signOut`. |
 | Another account in the tab | Every desktop call checks `seller_uid = token uid` → 404; the SPA drops scan state when the uid changes. |
@@ -278,7 +278,7 @@ scripts/deploy-web.sh                    # pokoin-web from origin/main (docs/DEP
 | Header Dashboard reloads the page | The link must be a router link to `/dashboard`, not `https://dashboard.pokoin.com` |
 | Google sign-in popup fails on `dashboard.` | Firebase Auth authorized domains must list `dashboard.pokoin.com` |
 | Phone: "Code not valid or expired" instantly | Code older than 120 s, already used, or QR from another tab after **New code**. Server: `select pin, expires_at from scan_pairings` on the writer |
-| Phone: "Too many tries" | `select * from scan_rate_limits where bucket like 'pair%' order by window_start desc` |
+| Phone: "Too many tries" | `select bucket, hits from scan_rate_limits where bucket like 'pokoin:rl:v1:scan-pair%' order by window_start desc` (the bucket holds a hash of the caller, never its IP — match the scope prefix) |
 | Desk stuck on "Connection lost" | Phone heartbeat not arriving: phone offline or token revoked (`scan_sessions.status`) |
 | Rows never appear on the desk | `GET https://api.pokoin.com/api/scan-stream?batchId=…&after=0` with the bearer; `scan_items.seq` vs stream cursor |
 | `scan.pokoin.com/connect` 404 | Caddy rewrite missing — `grep "rewrite /connect" /etc/caddy/Caddyfile` on peer1 |
