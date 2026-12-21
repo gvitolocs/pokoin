@@ -58,10 +58,10 @@ pub async fn search_page(
     let Some(pool)=crate::catalog_api::game_pool(&state,&game).await else {
         return crate::catalog_api::response(StatusCode::SERVICE_UNAVAILABLE,json!({"error":"Marketplace database unavailable."}),"no-store")
     };
-    // One gate slot per request, held for the whole database section. It sits
-    // behind `read_cache`, so a Redis hit or a coalesced follower never reaches
-    // it. Satellite games are not gated: they search their own small pool
-    // (`catalog_api::game_pool`), not the catalogue pool the gate protects.
+    // One gate slot per request, held for the whole database section, for every
+    // game: it sits behind `read_cache`, so a Redis hit or a coalesced follower
+    // never reaches it, and a satellite fallback scan — the one path here that
+    // can still touch the whole table — is bounded by the same door.
     let params = SearchParams {
         query: query.as_str(),
         game: game.as_str(),
@@ -74,9 +74,6 @@ pub async fn search_page(
         print_language: print_language.as_str(),
     };
     let work = database_work(&state, &pool, wanted, &params);
-    if game != "pokemon" {
-        return work.await;
-    }
     match state.search_page_gate.run(work).await {
         Ok(response) => response,
         Err(busy) => shed(busy.waited_ms, state.search_page_gate.slots()),
@@ -560,7 +557,7 @@ fn redis_pairs(value: &redis::Value) -> HashMap<String, String> {
 
 pub(crate) async fn sql_search_page(wanted:pokoin_api_common::compact::Wanted,pool:&sqlx::PgPool,query:&str,game:&str,product_type:&str,product_only:bool,lang:&str,limit:i64,offset:i64,include_facets:bool)->Response {
  let phrase=query.trim().to_lowercase();
- let like=format!("%{phrase}%");
+    let like = crate::game_search::like_pattern(&phrase);
  let pokemon=game=="pokemon";
     // Satellites have no search engine of their own: every typed word has to be
     // somewhere in the row's own text, hyphen included or not, so `luffy op01`
@@ -579,10 +576,10 @@ pub(crate) async fn sql_search_page(wanted:pokoin_api_common::compact::Wanted,po
     let ids = if pokemon {
         let sql = r#"select c.card_id from public.marketplace_search_candidates c
  where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null
- and ($1='' or c.search_text ilike $2 or word_similarity($1,coalesce(c.set_name,''))>0.4 or word_similarity($1,coalesce(c.name,''))>0.4)
+ and ($1='' or c.search_text ilike $2 escape '\' or word_similarity($1,coalesce(c.set_name,''))>0.4 or word_similarity($1,coalesce(c.name,''))>0.4)
  and ($3='' or ($3='card' and c.product_type in ('card','jumbo')) or c.product_type=$3)
  and (not $4 or (c.item_kind='product' and coalesce(c.product_type,'')<>'jumbo'))
- order by case when lower(c.name)=$1 then 0 when lower(c.set_name)=$1 then 1 when lower(c.name) like $2 then 2 when lower(c.set_name) like $2 then 3 else 4 end,
+ order by case when lower(c.name)=$1 then 0 when lower(c.set_name)=$1 then 1 when lower(c.name) like $2 escape '\' then 2 when lower(c.set_name) like $2 escape '\' then 3 else 4 end,
  c.search_weight desc,c.card_id desc limit $5 offset $6"#;
         match sqlx::query_scalar::<_, i64>(sql)
             .bind(&phrase)
@@ -616,9 +613,37 @@ pub(crate) async fn sql_search_page(wanted:pokoin_api_common::compact::Wanted,po
             Ok(r) => r,
             Err(e) => return crate::catalog_api::failure(&e),
         }
+    } else if tokens.is_empty() && idx_tokens.is_empty() {
+        // A phrase with no alphanumeric characters at all (`%%%`, `___`, `///`)
+        // matches nothing: answer with an empty page without issuing a query.
+        let body = page_body(
+            query,
+            game,
+            product_type,
+            product_only,
+            lang,
+            limit,
+            offset,
+            None,
+            Vec::new(),
+        );
+        return crate::catalog_api::response_c1(
+            wanted,
+            StatusCode::OK,
+            body,
+            "public, max-age=15, s-maxage=60, stale-while-revalidate=120",
+        );
     } else {
         let ranking = coverage.ranking("$1");
         let idx_first = 7 + tokens.len();
+        let trigrams = crate::game_search::trigram_tokens(&idx_tokens);
+        // Short tokens (`v` in `039 v`) are filtered exactly inside the small
+        // materialized CTE instead of leaving the trigram pass to match them lossily.
+        let outer = if tokens.is_empty() {
+            String::new()
+        } else {
+            format!(" where {}", coverage.all("m.tflat"))
+        };
         let mut fast_ids: Vec<i64> = Vec::new();
         let mut ran_fast = false;
         if let Some(fast_pred) =
@@ -634,7 +659,7 @@ pub(crate) async fn sql_search_page(wanted:pokoin_api_common::compact::Wanted,po
   and ({fast_pred})
   and ($3='' or ($3='card' and c.product_type in ('card','jumbo')) or c.product_type=$3)
   and (not $4 or (c.item_kind='product' and coalesce(c.product_type,'')<>'jumbo')))
-  select m.card_id from matched m
+  select m.card_id from matched m{outer}
   order by {ranking},
   case when not $4 and $3<>'sealed' and m.item_kind='single' then 0 else 1 end,m.search_weight desc,m.imported_at desc nulls last,m.card_id desc limit $5 offset $6"#
             );
@@ -646,21 +671,83 @@ pub(crate) async fn sql_search_page(wanted:pokoin_api_common::compact::Wanted,po
                 .bind(limit + 1)
                 .bind(offset);
             for token in &tokens {
-                statement = statement.bind(format!("%{token}%"));
+                statement = statement.bind(crate::game_search::like_pattern(token));
             }
-            if crate::game_search::has_trigram_token(&idx_tokens) {
-                for token in &idx_tokens {
-                    statement = statement.bind(format!("%{token}%"));
-                }
+            for token in &trigrams {
+                statement = statement.bind(crate::game_search::like_pattern(token));
             }
             fast_ids = match statement.fetch_all(pool).await {
                 Ok(r) => r,
                 Err(e) => return crate::catalog_api::failure(&e),
             };
+        } else if tokens.len() == 1 {
+            // A 1-2 character alphanumeric prefix (`ve`, `03`): btree ranges on
+            // `name_prefix` / `set_prefix` plus an exact or prefix match on the
+            // collector number, where `pg_trgm` has nothing to offer.
+            if let Some(hi) = crate::game_search::prefix_upper_bound(&tokens[0]) {
+                let lo_idx = idx_first;
+                let hi_idx = idx_first + 1;
+                let prefix_sql = format!(
+                    r#"with matched as materialized (
+  select c.card_id,c.item_kind,c.product_type,c.search_weight,c.imported_at,
+   replace(lower(c.name),'-','') as nflat,replace(lower(coalesce(c.set_name,'')),'-','') as sflat,replace(lower(c.search_text),'-','') as tflat
+  from public.marketplace_search_candidates c
+  where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null
+  and ((c.name_prefix >= ${lo_idx} and c.name_prefix < ${hi_idx})
+    or (c.set_prefix >= ${lo_idx} and c.set_prefix < ${hi_idx})
+    or lower(c.card_number) = ${lo_idx}
+    or lower(c.card_number) like ${lo_idx} || '%')
+  and ($3='' or ($3='card' and c.product_type in ('card','jumbo')) or c.product_type=$3)
+  and (not $4 or (c.item_kind='product' and coalesce(c.product_type,'')<>'jumbo')))
+  select m.card_id from matched m{outer}
+  order by {ranking},
+  case when not $4 and $3<>'sealed' and m.item_kind='single' then 0 else 1 end,m.search_weight desc,m.imported_at desc nulls last,m.card_id desc limit $5 offset $6"#
+                );
+                let mut statement = sqlx::query_scalar::<_, i64>(&prefix_sql)
+                    .bind(&phrase)
+                    .bind(&like)
+                    .bind(product_type)
+                    .bind(product_only)
+                    .bind(limit + 1)
+                    .bind(offset);
+                for token in &tokens {
+                    statement = statement.bind(crate::game_search::like_pattern(token));
+                }
+                statement = statement.bind(&tokens[0]).bind(&hi);
+                fast_ids = match statement.fetch_all(pool).await {
+                    Ok(r) => r,
+                    Err(e) => return crate::catalog_api::failure(&e),
+                };
+            }
         }
-        if !fast_ids.is_empty() || (ran_fast && offset > 0) {
-            fast_ids
-        } else {
+        let mut use_fallback = fast_ids.is_empty();
+        if use_fallback && ran_fast && offset > 0 {
+            // Page 2+ with an empty fast pass: page 1 either ran the fast pass
+            // and simply did not reach this page — then the empty page is right —
+            // or the fast pass matched nothing and page 1 used the fallback —
+            // then page 2 must use it too. Probe the fast candidate set to tell
+            // the two apart instead of guessing from the offset.
+            if let Some(probe_pred) =
+                crate::game_search::Coverage::fast_trgm_predicate(&phrase, "$1", 2, &idx_tokens)
+            {
+                let probe_sql = format!(
+                    r#"select exists(
+ select 1 from public.marketplace_search_candidates c
+ where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null
+  and ({probe_pred}))"#
+                );
+                let mut probe = sqlx::query_scalar::<_, bool>(&probe_sql).bind(&like);
+                for token in &trigrams {
+                    probe = probe.bind(crate::game_search::like_pattern(token));
+                }
+                let fast_has_rows: bool = match probe.fetch_one(pool).await {
+                    Ok(v) => v,
+                    Err(e) => return crate::catalog_api::failure(&e),
+                };
+                use_fallback = !fast_has_rows;
+            }
+        }
+        if use_fallback {
             let sql = format!(
                 r#"select m.card_id from (
   select c.card_id,c.item_kind,c.product_type,c.search_weight,c.imported_at,
@@ -682,12 +769,14 @@ pub(crate) async fn sql_search_page(wanted:pokoin_api_common::compact::Wanted,po
                 .bind(limit + 1)
                 .bind(offset);
             for token in &tokens {
-                statement = statement.bind(format!("%{token}%"));
+                statement = statement.bind(crate::game_search::like_pattern(token));
             }
             match statement.fetch_all(pool).await {
                 Ok(r) => r,
                 Err(e) => return crate::catalog_api::failure(&e),
             }
+        } else {
+            fast_ids
         }
     };
  let has_more=ids.len()>limit as usize;
