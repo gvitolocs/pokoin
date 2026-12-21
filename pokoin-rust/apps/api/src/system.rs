@@ -4,6 +4,8 @@
 //! JSON 404, and Node's path normalisation (trailing slash, `/api/x.js`, path
 //! params mirrored into the query).
 
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use axum::{
@@ -24,7 +26,9 @@ use crate::AppState;
 const MANIFEST: &str = include_str!("../fixtures/route-manifest.json");
 const CONTRACT: &str = include_str!("../fixtures/client-contract.json");
 const STAGING_HTML: &str = include_str!("../fixtures/staging.html");
-const TIMEOUT: Duration = Duration::from_millis(800);
+const PROBE_TIMEOUT_DEFAULT_MS: u64 = 800;
+const PROBE_TIMEOUT_MIN_MS: u64 = 200;
+const PROBE_TIMEOUT_MAX_MS: u64 = 10_000;
 
 const FAMILIES: [(&str, &str); 14] = [
     ("page-bff", "React page BFFs"),
@@ -105,6 +109,20 @@ fn fail(text: impl std::fmt::Display) -> Value {
     json!({"ok": false, "error": sanitize_check_error(&text.to_string())})
 }
 
+/// `PIPELINE_HEALTH_TIMEOUT_MS`, clamped to 200-10000; unset, empty or unparsable uses the
+/// Node default. The manifests set it (2000 on the api pods, 4000 on the CardTrader oracle),
+/// so a variable the runtime ignores there is a probe that never times out.
+fn parse_probe_timeout(raw: Option<&str>) -> Duration {
+    let ms = raw
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(PROBE_TIMEOUT_DEFAULT_MS);
+    Duration::from_millis(ms.clamp(PROBE_TIMEOUT_MIN_MS, PROBE_TIMEOUT_MAX_MS))
+}
+
+fn probe_timeout() -> Duration {
+    parse_probe_timeout(std::env::var("PIPELINE_HEALTH_TIMEOUT_MS").ok().as_deref())
+}
+
 async fn probe_postgres(state: &AppState) -> Value {
     if state.config.database_url.is_none() {
         return json!({"ok": false, "error": "not_configured"});
@@ -113,7 +131,7 @@ async fn probe_postgres(state: &AppState) -> Value {
         return fail("connection refused");
     };
     match tokio::time::timeout(
-        TIMEOUT,
+        probe_timeout(),
         sqlx::query_scalar::<_, i32>("SELECT 1 AS ok").fetch_one(&pool),
     )
     .await
@@ -166,7 +184,7 @@ async fn probe_redis() -> Value {
                 .to_owned(),
         )
     };
-    match tokio::time::timeout(TIMEOUT, probe).await {
+    match tokio::time::timeout(probe_timeout(), probe).await {
         Ok(Ok(line)) if line == "+PONG" => json!({"ok": true}),
         Ok(Ok(_)) => json!({"ok": false, "error": "unexpected"}),
         Ok(Err(error)) => fail(error),
@@ -177,7 +195,7 @@ async fn probe_redis() -> Value {
 async fn probe_cdn(state: &AppState) -> Value {
     let url = std::env::var("POKOIN_CDN_HEALTH_URL")
         .unwrap_or_else(|_| "http://127.0.0.1:18081/health".into());
-    match tokio::time::timeout(TIMEOUT, state.http.get(&url).send()).await {
+    match tokio::time::timeout(probe_timeout(), state.http.get(&url).send()).await {
         Ok(Ok(response)) if response.status().is_success() => json!({"ok": true}),
         Ok(Ok(response)) => {
             json!({"ok": false, "error": format!("http_{}", response.status().as_u16())})
@@ -289,43 +307,152 @@ fn parse_mem_psi_avg10(text: &str) -> Option<f64> {
     None
 }
 
-fn read_host_pressure_sample() -> HostPressureSample {
-    let avail_mem_mb = std::fs::read_to_string("/proc/meminfo")
-        .ok()
-        .as_deref()
-        .and_then(parse_mem_available_mb);
-    let load_1m = std::fs::read_to_string("/proc/loadavg")
-        .ok()
-        .as_deref()
-        .and_then(parse_load_1m);
-    let host_cpus = std::fs::read_to_string("/proc/cpuinfo")
-        .ok()
+/// Recovery margins: the latch only releases once the host is comfortably back inside the
+/// thresholds, so a metric sitting on a boundary cannot flap `/readyz` between 200 and 503
+/// and make the Cloudflare LB drop an origin that is still serving.
+const SHED_RECOVER_AVAIL_MARGIN_MB: u64 = 256;
+const SHED_RECOVER_LOAD_RATIO_FACTOR: f64 = 0.85;
+const SHED_RECOVER_MEM_PSI_FACTOR: f64 = 0.75;
+/// A shed always lasts at least this long, even when the host already looks recovered.
+const SHED_MIN_HOLD_MS: u64 = 30_000;
+/// `0` means "never entered a shed"; the hold window is measured from the entry stamp.
+const SHED_NEVER: u64 = 0;
+/// One warning per minute, never one per request.
+const WARN_INTERVAL_MS: u64 = 60_000;
+/// The peer verdict is cached this long, so `/readyz` costs one peer request per 15 s.
+const PEER_HEALTH_TTL_MS: u64 = 15_000;
+/// Short on purpose: a dead peer must not hold `/readyz` open.
+const PEER_HEALTH_TIMEOUT: Duration = Duration::from_millis(800);
+
+static SHED_ACTIVE: AtomicBool = AtomicBool::new(false);
+static SHED_ENTERED_AT_MS: AtomicU64 = AtomicU64::new(SHED_NEVER);
+static PROC_WARN_AT: AtomicU64 = AtomicU64::new(0);
+static PEER_WARN_AT: AtomicU64 = AtomicU64::new(0);
+
+/// The cached verdict on the peer origin, when `POKOIN_SHED_PEER_HEALTH_URL` names one.
+#[derive(Clone, Copy, Debug)]
+struct PeerHealth {
+    checked_at_ms: u64,
+    healthy: bool,
+}
+
+static PEER_HEALTH: Mutex<Option<PeerHealth>> = Mutex::new(None);
+
+fn monotonic_ms() -> u64 {
+    static EPOCH: OnceLock<std::time::Instant> = OnceLock::new();
+    EPOCH
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_millis() as u64
+}
+
+/// True once per `interval_ms`: the throttle behind the two warnings below.
+fn warn_due(stamp: &AtomicU64, interval_ms: u64, now_ms: u64) -> bool {
+    if now_ms < stamp.load(Ordering::Relaxed) {
+        return false;
+    }
+    stamp.store(now_ms.saturating_add(interval_ms), Ordering::Relaxed);
+    true
+}
+
+fn peer_health_url() -> Option<String> {
+    let raw = std::env::var("POKOIN_SHED_PEER_HEALTH_URL").ok();
+    raw.filter(|v| !v.trim().is_empty())
+}
+
+/// Pure: suppress the shed only when this host would shed **and** the peer is known
+/// unhealthy. An unknown peer (`None`) sheds exactly as before.
+fn shed_suppression(would_shed: bool, peer_healthy: Option<bool>) -> Option<&'static str> {
+    if would_shed && peer_healthy == Some(false) {
+        Some("peer_unhealthy")
+    } else {
+        None
+    }
+}
+
+fn peer_health_cached(now_ms: u64) -> Option<bool> {
+    let guard = PEER_HEALTH.lock().ok()?;
+    let health = guard.as_ref()?;
+    if now_ms.saturating_sub(health.checked_at_ms) > PEER_HEALTH_TTL_MS {
+        return None;
+    }
+    Some(health.healthy)
+}
+
+/// One peer request per `PEER_HEALTH_TTL_MS`, bounded by `PEER_HEALTH_TIMEOUT`. An
+/// unreachable peer counts as unhealthy, which is the case this guard exists for.
+async fn peer_health_refresh(state: &AppState, url: &str, now_ms: u64) {
+    let request = state.http.get(url).send();
+    let healthy = match tokio::time::timeout(PEER_HEALTH_TIMEOUT, request).await {
+        Ok(Ok(response)) => response.status().is_success(),
+        _ => false,
+    };
+    if let Ok(mut guard) = PEER_HEALTH.lock() {
+        *guard = Some(PeerHealth {
+            checked_at_ms: now_ms,
+            healthy,
+        });
+    }
+}
+
+async fn peer_health_verdict(state: &AppState, url: &str, now_ms: u64) -> Option<bool> {
+    if let Some(cached) = peer_health_cached(now_ms) {
+        return Some(cached);
+    }
+    peer_health_refresh(state, url, now_ms).await;
+    peer_health_cached(now_ms)
+}
+
+/// Reads the four `/proc` files behind the sample and names the ones that could not be
+/// read, so a missing metric is logged instead of silently read as "healthy".
+fn read_host_pressure() -> (HostPressureSample, Vec<&'static str>) {
+    let meminfo = std::fs::read_to_string("/proc/meminfo").ok();
+    let loadavg = std::fs::read_to_string("/proc/loadavg").ok();
+    let cpuinfo = std::fs::read_to_string("/proc/cpuinfo").ok();
+    let pressure = std::fs::read_to_string("/proc/pressure/memory").ok();
+    let mut unreadable: Vec<&'static str> = Vec::new();
+    if meminfo.is_none() {
+        unreadable.push("/proc/meminfo");
+    }
+    if loadavg.is_none() {
+        unreadable.push("/proc/loadavg");
+    }
+    if cpuinfo.is_none() {
+        unreadable.push("/proc/cpuinfo");
+    }
+    if pressure.is_none() {
+        unreadable.push("/proc/pressure/memory");
+    }
+    let avail_mem_mb = meminfo.as_deref().and_then(parse_mem_available_mb);
+    let load_1m = loadavg.as_deref().and_then(parse_load_1m);
+    let host_cpus = cpuinfo
         .as_deref()
         .and_then(parse_host_cpus)
         .or_else(|| std::thread::available_parallelism().ok().map(usize::from));
-    let mem_psi_avg10 = std::fs::read_to_string("/proc/pressure/memory")
-        .ok()
-        .as_deref()
-        .and_then(parse_mem_psi_avg10);
-    HostPressureSample {
+    let mem_psi_avg10 = pressure.as_deref().and_then(parse_mem_psi_avg10);
+    let sample = HostPressureSample {
         avail_mem_mb,
         load_1m,
         host_cpus,
         mem_psi_avg10,
+    };
+    (sample, unreadable)
+}
+
+/// `load_1m / cpus`, rounded the way the row prints it.
+fn host_load_ratio(sample: &HostPressureSample) -> Option<f64> {
+    match (sample.load_1m, sample.host_cpus) {
+        (Some(load), Some(cpus)) if cpus > 0 => Some((load / cpus as f64 * 100.0).round() / 100.0),
+        _ => None,
     }
 }
 
-fn evaluate_host_pressure(
+/// The reasons the host is over its thresholds right now.
+fn shed_reasons(
     sample: &HostPressureSample,
     thresholds: &HostPressureThresholds,
-) -> Value {
-    if !thresholds.is_active() {
-        return json!({"ok": true, "role": "off", "shed": false});
-    }
-    let load_ratio = match (sample.load_1m, sample.host_cpus) {
-        (Some(load), Some(cpus)) if cpus > 0 => Some((load / cpus as f64 * 100.0).round() / 100.0),
-        _ => None,
-    };
+) -> Vec<&'static str> {
+    let load_ratio = host_load_ratio(sample);
     let mut reasons: Vec<&'static str> = Vec::new();
     if let (Some(min_mb), Some(avail_mb)) = (thresholds.min_avail_mem_mb, sample.avail_mem_mb) {
         if avail_mb < min_mb {
@@ -342,12 +469,113 @@ fn evaluate_host_pressure(
             reasons.push("high_mem_psi");
         }
     }
-    let shed = !reasons.is_empty();
+    reasons
+}
+
+/// Comfortably recovered: every threshold that could be measured is back inside its
+/// recovery margin. A threshold whose `/proc` file is unreadable never counts as measured,
+/// so a missing metric cannot release the latch on its own.
+fn shed_recovered(sample: &HostPressureSample, thresholds: &HostPressureThresholds) -> bool {
+    let load_ratio = host_load_ratio(sample);
+    let mut measured = 0;
+    let mut recovered = 0;
+    if let (Some(min_mb), Some(avail_mb)) = (thresholds.min_avail_mem_mb, sample.avail_mem_mb) {
+        measured += 1;
+        if avail_mb >= min_mb.saturating_add(SHED_RECOVER_AVAIL_MARGIN_MB) {
+            recovered += 1;
+        }
+    }
+    if let (Some(max_ratio), Some(ratio)) = (thresholds.max_load_ratio, load_ratio) {
+        measured += 1;
+        if ratio <= max_ratio * SHED_RECOVER_LOAD_RATIO_FACTOR {
+            recovered += 1;
+        }
+    }
+    if let (Some(max_psi), Some(psi)) = (thresholds.max_mem_psi_avg10, sample.mem_psi_avg10) {
+        measured += 1;
+        if psi <= max_psi * SHED_RECOVER_MEM_PSI_FACTOR {
+            recovered += 1;
+        }
+    }
+    measured > 0 && recovered == measured
+}
+
+/// Pure latch step: entering needs a breach, leaving needs recovery **and** the hold
+/// window to have passed. `shedding` is the state from the previous call.
+fn shed_transition(shedding: bool, breach: bool, recovered: bool, hold_passed: bool) -> bool {
+    if shedding {
+        !recovered || !hold_passed
+    } else {
+        breach
+    }
+}
+
+fn shed_hold_passed(entered_at_ms: u64, now_ms: u64) -> bool {
+    now_ms.saturating_sub(entered_at_ms) >= SHED_MIN_HOLD_MS
+}
+
+/// Reads the latch, applies `shed_transition`, and stamps the entry time when it flips.
+fn shed_latch_step(breach: bool, recovered: bool, now_ms: u64) -> bool {
+    let shedding = SHED_ACTIVE.load(Ordering::Relaxed);
+    let entered_at = SHED_ENTERED_AT_MS.load(Ordering::Relaxed);
+    let hold_passed = shed_hold_passed(entered_at, now_ms);
+    let next = shed_transition(shedding, breach, recovered, hold_passed);
+    if next != shedding {
+        SHED_ENTERED_AT_MS.store(if next { now_ms } else { SHED_NEVER }, Ordering::Relaxed);
+        SHED_ACTIVE.store(next, Ordering::Relaxed);
+    }
+    next
+}
+
+/// The `checks.host` row for one readiness call: the sample, the latch state, and the peer
+/// verdict. A suppressed shed answers 200 while the other origin is known down, so the LB
+/// pool never loses both origins and every request 502s instead of one origin shedding.
+async fn host_pressure_check(state: &AppState, thresholds: &HostPressureThresholds) -> Value {
+    let now_ms = monotonic_ms();
+    let (sample, unreadable) = read_host_pressure();
+    let shedding = shed_latch_step(
+        !shed_reasons(&sample, thresholds).is_empty(),
+        shed_recovered(&sample, thresholds),
+        now_ms,
+    );
+    let peer_url = peer_health_url();
+    let peer_healthy = match peer_url.as_deref() {
+        Some(url) => peer_health_verdict(state, url, now_ms).await,
+        None => None,
+    };
+    let suppressed = shed_suppression(shedding, peer_healthy);
+    if shedding && !unreadable.is_empty() && warn_due(&PROC_WARN_AT, WARN_INTERVAL_MS, now_ms) {
+        tracing::warn!(paths = ?unreadable, "host pressure: /proc read failed while shedding");
+    }
+    if suppressed.is_some() && warn_due(&PEER_WARN_AT, WARN_INTERVAL_MS, now_ms) {
+        tracing::warn!("host pressure: shed suppressed, the peer origin is unhealthy");
+    }
+    let shed = shedding && suppressed.is_none();
+    let mut row = evaluate_host_pressure(&sample, thresholds, shed);
+    if let Some(why) = suppressed {
+        row = with(row, json!({"suppressed": why}));
+    }
+    row
+}
+
+/// The `checks.host` row for one sample. `shedding` is the latch state, not the raw
+/// threshold comparison: the two differ while the host sits in the recovery band, and the
+/// row has to report what the LB is actually told.
+fn evaluate_host_pressure(
+    sample: &HostPressureSample,
+    thresholds: &HostPressureThresholds,
+    shedding: bool,
+) -> Value {
+    if !thresholds.is_active() {
+        return json!({"ok": true, "role": "off", "shed": false});
+    }
+    let load_ratio = host_load_ratio(sample);
+    let reasons = shed_reasons(sample, thresholds);
     let mut row = Map::new();
-    row.insert("ok".into(), Value::Bool(!shed));
+    row.insert("ok".into(), Value::Bool(!shedding));
     row.insert("role".into(), json!("required"));
-    row.insert("shed".into(), Value::Bool(shed));
-    if shed {
+    row.insert("shed".into(), Value::Bool(shedding));
+    if shedding {
         row.insert("error".into(), json!("host_pressure"));
     }
     if let Some(mb) = sample.avail_mem_mb {
@@ -395,7 +623,7 @@ async fn readiness_inner(state: AppState, check_host: bool) -> Response {
     if check_host {
         let thresholds = HostPressureThresholds::from_env();
         if thresholds.is_active() {
-            let host = evaluate_host_pressure(&read_host_pressure_sample(), &thresholds);
+            let host = host_pressure_check(&state, &thresholds).await;
             if !skip.iter().any(|s| s == "host") && !ok_of(&host) {
                 ok = false;
             }
@@ -733,7 +961,7 @@ full avg10=1.50 avg60=0.40 avg300=0.10 total=999
             host_cpus: Some(8),
             mem_psi_avg10: Some(80.0),
         };
-        let row = evaluate_host_pressure(&sample, &HostPressureThresholds::default());
+        let row = evaluate_host_pressure(&sample, &HostPressureThresholds::default(), false);
         assert_eq!(row["ok"], Value::Bool(true));
         assert_eq!(row["shed"], Value::Bool(false));
         assert_eq!(row["role"], json!("off"));
@@ -752,7 +980,7 @@ full avg10=1.50 avg60=0.40 avg300=0.10 total=999
             max_load_ratio: Some(1.5),
             max_mem_psi_avg10: Some(25.0),
         };
-        let row = evaluate_host_pressure(&sample, &thresholds);
+        let row = evaluate_host_pressure(&sample, &thresholds, false);
         assert_eq!(row["ok"], Value::Bool(true));
         assert_eq!(row["shed"], Value::Bool(false));
         assert_eq!(row["availMemMb"], json!(7200));
@@ -773,10 +1001,126 @@ full avg10=1.50 avg60=0.40 avg300=0.10 total=999
             max_load_ratio: Some(1.5),
             max_mem_psi_avg10: Some(25.0),
         };
-        let row = evaluate_host_pressure(&sample, &thresholds);
+        let row = evaluate_host_pressure(&sample, &thresholds, true);
         assert_eq!(row["ok"], Value::Bool(false));
         assert_eq!(row["shed"], Value::Bool(true));
         assert_eq!(row["error"], json!("host_pressure"));
+        assert_eq!(
+            row["reasons"],
+            json!(["low_mem", "high_load", "high_mem_psi"])
+        );
+    }
+
+    #[test]
+    fn probe_timeout_env_is_clamped() {
+        // Unset, empty and unparsable all fall back to the Node default.
+        assert_eq!(parse_probe_timeout(None), Duration::from_millis(800));
+        assert_eq!(parse_probe_timeout(Some("")), Duration::from_millis(800));
+        assert_eq!(parse_probe_timeout(Some("  ")), Duration::from_millis(800));
+        assert_eq!(
+            parse_probe_timeout(Some("garbage")),
+            Duration::from_millis(800)
+        );
+        assert_eq!(parse_probe_timeout(Some("-5")), Duration::from_millis(800));
+        // What the manifests actually set, and the clamp at both ends.
+        assert_eq!(
+            parse_probe_timeout(Some("2000")),
+            Duration::from_millis(2000)
+        );
+        assert_eq!(
+            parse_probe_timeout(Some(" 4000 ")),
+            Duration::from_millis(4000)
+        );
+        assert_eq!(parse_probe_timeout(Some("0")), Duration::from_millis(200));
+        assert_eq!(parse_probe_timeout(Some("1")), Duration::from_millis(200));
+        assert_eq!(
+            parse_probe_timeout(Some("999999")),
+            Duration::from_millis(10_000)
+        );
+    }
+
+    #[test]
+    fn shed_latch_holds_inside_the_recovery_band() {
+        let thresholds = HostPressureThresholds {
+            min_avail_mem_mb: Some(1536),
+            max_load_ratio: Some(1.5),
+            max_mem_psi_avg10: Some(25.0),
+        };
+        let stressed = HostPressureSample {
+            avail_mem_mb: Some(602),
+            load_1m: Some(18.0),
+            host_cpus: Some(8),
+            mem_psi_avg10: Some(42.5),
+        };
+        assert_eq!(
+            shed_reasons(&stressed, &thresholds),
+            vec!["low_mem", "high_load", "high_mem_psi"]
+        );
+        assert!(!shed_recovered(&stressed, &thresholds));
+        // Entering the shed needs a breach.
+        assert!(shed_transition(false, true, false, false));
+        // Boundary noise: every reason is gone, but nothing is comfortably recovered, so
+        // the latch stays in and `/readyz` keeps answering 503 instead of flapping.
+        let edge = HostPressureSample {
+            avail_mem_mb: Some(1600),
+            load_1m: Some(12.0),
+            host_cpus: Some(8),
+            mem_psi_avg10: Some(20.0),
+        };
+        assert!(shed_reasons(&edge, &thresholds).is_empty());
+        assert!(!shed_recovered(&edge, &thresholds));
+        assert!(shed_transition(true, false, false, true));
+        // Comfortably recovered and past the hold window: the latch releases.
+        let calm = HostPressureSample {
+            avail_mem_mb: Some(1800),
+            load_1m: Some(1.2),
+            host_cpus: Some(8),
+            mem_psi_avg10: Some(2.0),
+        };
+        assert!(shed_reasons(&calm, &thresholds).is_empty());
+        assert!(shed_recovered(&calm, &thresholds));
+        assert!(shed_transition(true, false, true, false));
+        assert!(!shed_transition(true, false, true, true));
+        assert!(!shed_transition(false, false, true, true));
+    }
+
+    #[test]
+    fn shed_hold_window_is_measured_from_the_entry() {
+        assert!(!shed_hold_passed(SHED_NEVER, 0));
+        assert!(!shed_hold_passed(1_000, 30_999));
+        assert!(shed_hold_passed(1_000, 31_000));
+    }
+
+    #[test]
+    fn peer_unhealthy_suppresses_the_shed() {
+        // Only a known-unhealthy peer suppresses; unknown (`None`) sheds as before.
+        assert_eq!(shed_suppression(true, Some(false)), Some("peer_unhealthy"));
+        assert_eq!(shed_suppression(true, Some(true)), None);
+        assert_eq!(shed_suppression(true, None), None);
+        assert_eq!(shed_suppression(false, Some(false)), None);
+    }
+
+    #[test]
+    fn a_suppressed_shed_answers_ok_and_names_the_peer() {
+        let sample = HostPressureSample {
+            avail_mem_mb: Some(602),
+            load_1m: Some(18.0),
+            host_cpus: Some(8),
+            mem_psi_avg10: Some(42.5),
+        };
+        let thresholds = HostPressureThresholds {
+            min_avail_mem_mb: Some(1536),
+            max_load_ratio: Some(1.5),
+            max_mem_psi_avg10: Some(25.0),
+        };
+        let row = with(
+            evaluate_host_pressure(&sample, &thresholds, false),
+            json!({"suppressed": "peer_unhealthy"}),
+        );
+        assert_eq!(row["ok"], Value::Bool(true));
+        assert_eq!(row["shed"], Value::Bool(false));
+        assert!(row.get("error").is_none());
+        assert_eq!(row["suppressed"], json!("peer_unhealthy"));
         assert_eq!(
             row["reasons"],
             json!(["low_mem", "high_load", "high_mem_psi"])
