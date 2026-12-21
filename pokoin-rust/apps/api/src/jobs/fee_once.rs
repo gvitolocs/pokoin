@@ -48,7 +48,8 @@ const LINKED_SQL: &str = r#"
 "#;
 
 /// The ask to set, in cents, or `None` when the current ask already nets
-/// the Pokoin price (never lowered).
+/// the Pokoin price (never lowered) — or when no ask would net it, which is
+/// never written as a price.
 pub fn raise_to(current_cents: i128, price_pkn: f64, rule: ct_fees::FeeRule, channel: ct_fees::Channel) -> Option<i128> {
     let price = price_pkn.round() as i128;
     if price < 1 {
@@ -57,7 +58,7 @@ pub fn raise_to(current_cents: i128, price_pkn: f64, rule: ct_fees::FeeRule, cha
     if current_cents > 0 && rule.nets_at(current_cents, price, channel) {
         return None;
     }
-    let target = rule.gross_at(price, channel);
+    let target = rule.gross_at(price, channel)?;
     (target > current_cents).then_some(target)
 }
 
