@@ -2564,6 +2564,10 @@ function ScanDeskDesk(props) {
 
   onSettled(() => {
     function onKey(event) {
+      // A picker owns its popup: Enter, Space and the letter keys inside a language
+      // toggle, a print toggle or any open listbox are that menu's, never the
+      // focused queue row's.
+      if (event.target?.closest?.('.lang-toggle, .print-lang-toggle, [role="listbox"]')) return;
       // The confirm dialog's button has focus, so Enter there is a native click.
       const cmd = shortcutFor(event, {
         helpOpen: helpOpen(),
