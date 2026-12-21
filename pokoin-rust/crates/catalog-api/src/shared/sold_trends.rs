@@ -39,9 +39,44 @@ pub struct SoldTrend {
     pub baseline_days: usize,
     pub facet: String,
     pub window_days: i64,
+    /// Median sold PKN on the latest observed day of the chosen scope, so a tile
+    /// with no ask can still say "Last sold" instead of "No offers".
+    pub latest_median_pkn: f64,
     latest_day: NaiveDate,
     observed_days: usize,
     language_rank: usize,
+}
+
+/// `PKN_USDT_PRICE` of `market/src/pkn.js`: 1 PKN = 0.005 EUR (1 EUR = 200 PKN).
+/// `pknFromEur` divides by it, so the honest reverse is a multiply.
+pub const PKN_EUR_RATE: f64 = 0.005;
+
+/// The EUR figure `tile-quote.js` reads as `medianSoldEur`, or `None` when there
+/// is no positive median to show.
+pub fn median_sold_eur(median_pkn: f64) -> Option<f64> {
+    let eur = median_pkn * PKN_EUR_RATE;
+    (median_pkn.is_finite() && median_pkn > 0.0 && eur.is_finite() && eur > 0.0).then_some(eur)
+}
+
+/// Stamp `medianSoldEur` (or its snake_case twin) only when the row does not
+/// already carry a positive median of its own — a rail-published figure always
+/// wins over this trailing-window one.
+fn stamp_median_sold_eur(
+    obj: &mut serde_json::Map<String, Value>,
+    key: &str,
+    alt_key: &str,
+    pkn: f64,
+) {
+    let Some(eur) = median_sold_eur(pkn) else {
+        return;
+    };
+    for existing_key in [key, alt_key] {
+        let existing = js::number(obj.get(existing_key));
+        if existing.is_finite() && existing > 0.0 {
+            return;
+        }
+    }
+    obj.insert(key.to_string(), js::js_json_number(eur));
 }
 
 #[derive(Clone, Debug)]
@@ -248,6 +283,7 @@ pub fn sold_trend_map(
                     baseline_days,
                     facet: format!("{window_days}d:{TREND_FALLBACK_FACET}"),
                     window_days,
+                    latest_median_pkn: days[0].1,
                     latest_day,
                     observed_days,
                     language_rank: usize::MAX,
@@ -262,6 +298,7 @@ pub fn sold_trend_map(
             baseline_days,
             facet: format!("{window_days}d:{TREND_CONDITION}:{lang}"),
             window_days,
+            latest_median_pkn: days[0].1,
             latest_day,
             observed_days,
             language_rank: rank,
@@ -412,6 +449,12 @@ pub fn apply_sold_trends(rows: &[Value], trends: &HashMap<i64, SoldTrend>) -> Ve
             obj.insert("trendRecentDays".into(), json!(trend.recent_days));
             obj.insert("trendBaselineDays".into(), json!(trend.baseline_days));
             obj.insert("trendFacet".into(), json!(trend.facet));
+            stamp_median_sold_eur(
+                &mut obj,
+                "medianSoldEur",
+                "median_sold_eur",
+                trend.latest_median_pkn,
+            );
             Value::Object(obj)
         })
         .collect()
@@ -436,6 +479,12 @@ pub fn apply_sold_trends_snake(rows: &mut [Value], trends: &HashMap<i64, SoldTre
             obj.insert("trend_recent_days".into(), json!(trend.recent_days));
             obj.insert("trend_baseline_days".into(), json!(trend.baseline_days));
             obj.insert("trend_facet".into(), json!(trend.facet));
+            stamp_median_sold_eur(
+                obj,
+                "median_sold_eur",
+                "medianSoldEur",
+                trend.latest_median_pkn,
+            );
         }
     }
 }
@@ -491,6 +540,12 @@ pub fn apply_sold_trends_to_pokemon_public_cards(
             obj.insert("trendRecentDays".into(), json!(trend.recent_days));
             obj.insert("trendBaselineDays".into(), json!(trend.baseline_days));
             obj.insert("trendFacet".into(), json!(trend.facet));
+            stamp_median_sold_eur(
+                obj,
+                "medianSoldEur",
+                "median_sold_eur",
+                trend.latest_median_pkn,
+            );
         }
     }
 }
@@ -587,6 +642,7 @@ mod tests {
                 baseline_days: 3,
                 facet: "7d:NM:EN".into(),
                 window_days: 7,
+                latest_median_pkn: 2400.0,
                 latest_day: NaiveDate::from_ymd_opt(2026, 12, 19).unwrap(),
                 observed_days: 5,
                 language_rank: 0,
@@ -602,11 +658,94 @@ mod tests {
         assert_eq!(out[0]["trendFacet"], "7d:NM:EN");
         assert_eq!(out[1]["trendPct"], 12.5);
         assert!(out[2].get("trendPct").is_none());
+        // 2400 PKN * 0.005 = 12 EUR, the honest "Last sold" figure.
+        assert_eq!(out[0]["medianSoldEur"], 12.0);
+        assert_eq!(out[1]["medianSoldEur"], 12.0);
+        assert!(out[2].get("medianSoldEur").is_none());
 
         let mut pub_cards = vec![json!({"id": "84"}), json!({"id": "100"})];
         apply_sold_trends_to_pokemon_public_cards(&mut pub_cards, &trends);
         assert_eq!(pub_cards[0]["trendFacet"], "7d:NM:EN");
+        assert_eq!(pub_cards[0]["medianSoldEur"], 12.0);
         assert!(pub_cards[1].get("trendFacet").is_none());
+        assert!(pub_cards[1].get("medianSoldEur").is_none());
+    }
+
+    #[test]
+    fn median_sold_eur_never_overwrites_a_real_median_and_never_fabricates_one() {
+        let mut trends = HashMap::new();
+        trends.insert(
+            42,
+            SoldTrend {
+                pct: 4.0,
+                recent_days: 2,
+                baseline_days: 2,
+                facet: "1d:NM:EN".into(),
+                window_days: 1,
+                latest_median_pkn: 2400.0,
+                latest_day: NaiveDate::from_ymd_opt(2026, 12, 19).unwrap(),
+                observed_days: 3,
+                language_rank: 0,
+            },
+        );
+        // A published median stays: this is a fallback, not an overwrite.
+        let rows = vec![
+            json!({"card_id": 84, "ct_id": 42, "medianSoldEur": 3.5}),
+            json!({"card_id": 85, "ct_id": 42, "median_sold_eur": 0}),
+        ];
+        let out = apply_sold_trends(&rows, &trends);
+        assert_eq!(out[0]["medianSoldEur"], 3.5);
+        assert_eq!(out[1]["medianSoldEur"], 12.0);
+
+        // No positive median: nothing is stamped, so the tile keeps saying
+        // "No offers" instead of inventing a sold price.
+        let mut zero = trends.clone();
+        if let Some(trend) = zero.get_mut(&42) {
+            trend.latest_median_pkn = 0.0;
+        }
+        let out = apply_sold_trends(&[json!({"card_id": 84, "ct_id": 42})], &zero);
+        assert!(out[0].get("medianSoldEur").is_none());
+        assert_eq!(median_sold_eur(0.0), None);
+        assert_eq!(median_sold_eur(f64::NAN), None);
+        assert_eq!(median_sold_eur(200.0), Some(1.0));
+    }
+
+    #[test]
+    fn apply_sold_trends_snake_stamps_the_snake_case_median() {
+        let mut trends = HashMap::new();
+        trends.insert(
+            42,
+            SoldTrend {
+                pct: 4.0,
+                recent_days: 2,
+                baseline_days: 2,
+                facet: "1d:NM:EN".into(),
+                window_days: 1,
+                latest_median_pkn: 2400.0,
+                latest_day: NaiveDate::from_ymd_opt(2026, 12, 19).unwrap(),
+                observed_days: 3,
+                language_rank: 0,
+            },
+        );
+        let mut rows = vec![json!({"card_id": 84, "ct_id": 42})];
+        apply_sold_trends_snake(&mut rows, &trends);
+        assert_eq!(rows[0]["trend_facet"], "1d:NM:EN");
+        assert_eq!(rows[0]["median_sold_eur"], 12.0);
+        assert!(rows[0].get("medianSoldEur").is_none());
+    }
+
+    #[test]
+    fn sold_trends_carry_the_latest_day_median() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 19).unwrap();
+        let rows = vec![
+            obs(7, "NM", "EN", "2026-12-19", 150.0),
+            obs(7, "NM", "EN", "2026-12-18", 100.0),
+            obs(8, "ALL", "ALL", "2026-12-16", 90.0),
+            obs(8, "ALL", "ALL", "2026-12-10", 120.0),
+        ];
+        let map = sold_trend_map(&rows, Some(today));
+        assert_eq!(map.get(&7).expect("card 7").latest_median_pkn, 150.0);
+        assert_eq!(map.get(&8).expect("card 8").latest_median_pkn, 90.0);
     }
 
     #[test]
