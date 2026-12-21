@@ -108,7 +108,7 @@ import { applyListingLive, subscribeListingLive } from '@market/listing-live.js'
 import { conditionChipSrc, publicShopSellerLabel, sellerHref } from '@market/listing-meta.js';
 import { listingsKnown, rememberListingRows } from '@market/listings-cache.js';
 import { flagSrc, languagesForNationality } from '@market/locale.js';
-import { hasLocalizedNames, loadLocalizedNames, localizedCardName } from '@market/localized-names.js';
+import { hasLocalizedNames, loadLocalizedNames, localizedCardName } from '@market/localized-names-data.js';
 import { currencyFromSearch, fiatFromPkn, pknRateLabel } from '@market/pkn.js';
 import { pokemonHref, speciesFromCard } from '@market/pokemon-hubs.js';
 import { clearActiveDeskCard, setActiveDeskCard } from '@market/poko-chat.js';

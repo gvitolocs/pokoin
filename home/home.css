@@ -282,7 +282,10 @@
   flex: 1;
   min-width: 0;
   height: 100%;
-  padding: 0 14px;
+  /* Reserve the keyboard-glyph gutter (.search-kbd-hint sits at left 0.65rem,
+     18px wide) so the placeholder clears it, matching /marketplace's
+     .search-pill input padding-left. */
+  padding: 0 14px 0 2.5rem;
   border: 0;
   border-radius: 0;
   outline: 0;
@@ -2030,7 +2033,8 @@ a:hover > .tool-arrow {
     padding-left: 2px;
   }
   .home-hero-copy .search-hero .search-pill input {
-    padding: 0 8px;
+    /* Keep the keyboard-glyph gutter on phones (icon at left 0.65rem, 18px). */
+    padding: 0 8px 0 2.35rem;
     font-size: 16px;
   }
   /* Phones: the Search button keeps its name for screen readers and shows an
