@@ -140,7 +140,10 @@ spec:
         readinessProbe:
           failureThreshold: 3
           httpGet:
-            path: /readyz
+            # /readyz is the Cloudflare LB's readiness, where host-pressure shedding answers 503. This pod takes
+            # no traffic, so shedding there would only flip it unready and alert; /k8s/readyz checks Postgres
+            # and Redis, as the pokoin-api pods' own probe does.
+            path: /k8s/readyz
             port: 8080
             scheme: HTTP
           periodSeconds: 5
@@ -220,6 +223,10 @@ metadata:
   name: pokoin-listing-sync
   namespace: pokoin-overflow
 spec:
+  # The addresses this pod's own env names, and the two database addresses the pokoin-api-env secret it reads
+  # is rewritten to (scripts/nezopt-k3s.sh sync). Same shape as the pokoin-api policy in
+  # infra/k3s/pokoin-security.yaml minus its chat bridge (18789 -> 172.31.250.13): that secret does name
+  # POKONTACT_SERVICE_URL, but only the Poko chat and assistant handlers read it, and this pod takes no traffic.
   egress:
   - ports:
     - port: 6379
@@ -228,12 +235,37 @@ spec:
     - podSelector:
         matchLabels:
           app: redis
+  # MEILI_HOST. The ingress half of this rule is the `meili` policy in infra/k3s/pokoin-security.yaml, which
+  # admits the api pods and the job pods; that file is applied with the overflow, not with this one.
+  - ports:
+    - port: 7700
+      protocol: TCP
+    to:
+    - podSelector:
+        matchLabels:
+          app: meili
   - ports:
     - port: 5432
       protocol: TCP
     to:
     - ipBlock:
         cidr: 172.31.250.10/32
+    - ipBlock:
+        cidr: 172.31.250.11/32
+  # SCAN_PRIMARY_URL and SCAN_FALLBACK_URL: the scanner bridge.
+  - ports:
+    - port: 18151
+      protocol: TCP
+    to:
+    - ipBlock:
+        cidr: 172.31.250.12/32
+  # POKOIN_CDN_FALLBACK_ORIGIN: the Pi CDN through its bridge.
+  - ports:
+    - port: 18181
+      protocol: TCP
+    to:
+    - ipBlock:
+        cidr: 172.31.250.15/32
   - ports:
     - port: 443
       protocol: TCP
