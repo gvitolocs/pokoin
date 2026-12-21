@@ -427,11 +427,15 @@ async fn read_set_cards(
             (js::is_safe_integer(n) && n > 0.0).then_some(n as i64)
         })
         .collect();
-    let (paths, cheapest, trends) = tokio::join!(
+    let (paths, cheapest) = tokio::join!(
         react_sql::read_canonical_paths(pool, &ids),
         react_sql::read_cheapest_map(pool, is_pokemon, &ids, &blueprint_ids),
-        crate::shared::sold_trends::read_sold_trends(pool, &blueprint_ids),
     );
+    // Sequential on purpose: a satellite pool holds two connections, and a cold
+    // `limit=120` desk already spent one on `read_cards_for_set`. A third
+    // parallel read only queued behind the pair until the 3 s acquire timeout
+    // turned the whole page into a 500.
+    let trends = crate::shared::sold_trends::read_sold_trends(pool, &blueprint_ids).await;
     let paths = paths?;
     let enriched = react_sql::apply_canonical_and_cheapest(&rows, &paths, &cheapest);
     Ok(crate::shared::sold_trends::apply_sold_trends(
