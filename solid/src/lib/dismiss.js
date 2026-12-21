@@ -13,7 +13,11 @@ export function dismissWhileOpen(open, getNode, close) {
       if (node && !node.contains(event.target)) close();
     };
     const onKey = (event) => {
-      if (event.key === 'Escape') close();
+      if (event.key !== 'Escape') return;
+      // Escape belongs to the popup that is closing. The page behind it (the scan
+      // desk's global handler) must not also read the same key as its own cancel.
+      event.stopPropagation();
+      close();
     };
     document.addEventListener('mousedown', onDoc);
     document.addEventListener('keydown', onKey);
