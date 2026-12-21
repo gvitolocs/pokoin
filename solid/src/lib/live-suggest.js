@@ -75,6 +75,8 @@ export function createLiveSuggest(query, { kind = 'singles', limit = 20, game: g
   const [epoch, setEpoch] = createSignal(0);
   const [namesTick, setNamesTick] = createSignal(0);
   const [satelliteState, setSatelliteState] = createSignal({ game: '', query: '', rows: [] });
+  /** A satellite page is asked for but not landed: the rows on screen are stale. */
+  const [satellitePending, setSatellitePending] = createSignal(false);
   const activeGame = () => {
     const raw = typeof gameSource === 'function' ? gameSource() : gameSource;
     return knownGameId(raw) || game().id;
@@ -148,7 +150,9 @@ export function createLiveSuggest(query, { kind = 'singles', limit = 20, game: g
             let page;
             try {
               page = await suggestPage(lookup, {
-                limit: size, offset, progressive: true, hydrate: true, signal: controller.signal, lang, printLang: print, game: 'pokemon',
+                // api.js always pages with print_language=all and narrows locally,
+                // so the print chip must not split these memo keys.
+                limit: size, offset, progressive: true, hydrate: true, signal: controller.signal, lang, game: 'pokemon',
               });
             } catch (_) {
               return;
@@ -181,8 +185,8 @@ export function createLiveSuggest(query, { kind = 'singles', limit = 20, game: g
   // Catalog hydration (name / artist / set printings the resolver points at),
   // and the satellite-game suggest path (memoized + 80 ms debounce, matching SearchBox.jsx).
   createEffect(
-    () => [engine(), String(query() || '').trim(), searchLang(), printLang(), activeGame()],
-    ([live, term, lang, _print, targetGame]) => {
+    () => [engine(), String(query() || '').trim(), searchLang(), activeGame()],
+    ([live, term, lang, targetGame]) => {
       current = term;
       if (targetGame === 'pokemon') {
         if (!live || !term || !liveReady(term)) return undefined;
@@ -238,12 +242,16 @@ export function createLiveSuggest(query, { kind = 'singles', limit = 20, game: g
         return () => controller.abort();
       }
       if (!term || !liveReady(term)) {
+        setSatellitePending(false);
         setSatelliteState({ game: targetGame, query: '', rows: [] });
         return undefined;
       }
       // Clear stale rows only when switching TCGs; keep prior results while narrowing.
       setSatelliteState((prev) => (prev.game === targetGame ? prev : { game: targetGame, query: '', rows: [] }));
       const controller = new AbortController();
+      // From this keystroke until its page lands (debounce included), the rows
+      // held are the ones before it: the memo must not treat them as final.
+      setSatellitePending(true);
       const timer = setTimeout(() => {
         suggestPage(term, { limit, signal: controller.signal, lang, printLang: 'all', game: targetGame })
           .then((data) => {
@@ -260,10 +268,14 @@ export function createLiveSuggest(query, { kind = 'singles', limit = 20, game: g
               query: term,
               rows: flattenPickable(groups, null, targetGame),
             });
+            setSatellitePending(false);
           })
-          .catch(() => {});
+          .catch(() => {
+            if (!controller.signal.aborted) setSatellitePending(false);
+          });
       }, SATELLITE_DEBOUNCE_MS);
       return () => {
+        setSatellitePending(false);
         controller.abort();
         clearTimeout(timer);
       };
@@ -278,7 +290,12 @@ export function createLiveSuggest(query, { kind = 'singles', limit = 20, game: g
       const state = satelliteState();
       if (state.game !== targetGame || !state.rows.length) return [];
       if (state.query === term) return state.rows.slice(0, limit);
-      return filterSatelliteRows(state.rows, term).slice(0, limit);
+      const narrowed = filterSatelliteRows(state.rows, term);
+      // Narrowing that finds nothing while this exact text's page is still on its
+      // way is the client filter's limit, not an answer: the rows already held
+      // beat a popup that blanks out and refills a moment later.
+      if (!narrowed.length && satellitePending()) return state.rows.slice(0, limit);
+      return narrowed.slice(0, limit);
     }
     const live = engine();
     liveTick();

@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, untrack } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js';
 import { Portal } from '@solidjs/web';
 import { useLocation } from '@solidjs/router';
 import { useGameNavigate } from '../lib/game-navigate.js';
@@ -199,7 +199,7 @@ function flattenSuggestRows(groups) {
  * (returns 'stale' when a page landed after that). Shared by the pool and
  * prewarmSuggest, so a warmed query hits exactly the same memo keys.
  */
-async function pageUniverse(live, text, { lang, print, signal, alive = () => true, onPage } = {}) {
+async function pageUniverse(live, text, { lang, signal, alive = () => true, onPage } = {}) {
   for (const lookup of live.catalogRecall(text, { lang })) {
     if (!alive()) return 'stopped';
     let offset = 0;
@@ -210,7 +210,10 @@ async function pageUniverse(live, text, { lang, print, signal, alive = () => tru
     while (alive()) {
       const size = live.chunkSize(chunks);
       const page = await suggestPage(lookup, {
-        limit: size, offset, progressive: true, hydrate: true, signal, lang, printLang: print,
+        // The print chip never changes what the server pages (api.js always asks
+        // with print_language=all and narrows locally), and naming the game keeps
+        // these pages apart from another TCG's for the same text.
+        limit: size, offset, progressive: true, hydrate: true, signal, lang, game: 'pokemon',
       });
       if (!alive()) return 'stale';
       live.rememberSuggestGroups(page?.groups, { searchLang: lang });
@@ -345,7 +348,7 @@ export function prewarmSuggest(text, { lang, printLang: print = 'all', tab = 'si
         const live = await loadSuggestEngine();
         await ensureLocalizedNames(live, lang);
         await Promise.all([
-          pageUniverse(live, q, { lang, print, signal: controller.signal }),
+          pageUniverse(live, q, { lang, signal: controller.signal }),
           ...catalogTargets(live, q, lang).map((target) => hydrateTarget(live, target, lang, { signal: controller.signal }, thumbs).catch(() => null)),
           prefetchSearchPage(q, lang, { fetchSearchPage: fetchSearchRecall, tab, printLang: print, signal: controller.signal }).catch(() => null),
         ]);
@@ -618,7 +621,6 @@ export default function SearchBox(props) {
         try {
           const ended = await pageUniverse(live, text, {
             lang,
-            print,
             signal: controller.signal,
             alive: () => !stopped && pool.generation === generation,
             onPage: (page, incoming) => {
@@ -647,8 +649,8 @@ export default function SearchBox(props) {
   // Catalog hydration (name / artist / set printings the local resolver points
   // at), and the satellite-game suggest path (no local catalog).
   createEffect(
-    () => [engine(), searchTerm().trim(), searchLang(), rankPrint(), searchTab(), pokemon()],
-    ([live, text, lang, , tab, isPokemon]) => {
+    () => [engine(), searchTerm().trim(), searchLang(), searchTab(), pokemon(), activeGame().id],
+    ([live, text, lang, tab, isPokemon, gameId]) => {
       if (!text) {
         setOtherPending(false);
         setOtherGroups([]);
@@ -660,13 +662,14 @@ export default function SearchBox(props) {
         if (!ready) {
           setOtherGroups([]);
           setHitCount(null);
-        } else if (live) {
-          // Solid runs a cleanup from an effect only through onCleanup.
-          const controller = new AbortController();
-          onCleanup(() => controller.abort());
-          hydrateCatalog(live, text, lang, controller.signal);
+          return undefined;
         }
-        return undefined;
+        if (!live) return undefined;
+        // An effect's cleanup is the function it returns: onCleanup registered
+        // here never runs, so a superseded hydration stayed alive.
+        const controller = new AbortController();
+        hydrateCatalog(live, text, lang, controller.signal);
+        return () => controller.abort();
       }
       if (!ready) {
         setOtherPending(false);
@@ -678,7 +681,7 @@ export default function SearchBox(props) {
       const timer = setTimeout(() => {
         setOtherPending(true);
         // Satellite catalogs have no print nationality: never inherit the Pokémon chip.
-        suggestPage(text, { limit: 20, signal: controller.signal, lang, printLang: 'all' })
+        suggestPage(text, { limit: 20, signal: controller.signal, lang, printLang: 'all', game: gameId })
           .then((data) => {
             const groups = (Array.isArray(data.groups) ? data.groups : [])
               .map((group) => ({ ...group, printings: (group.printings || []).filter((row) => printingMatchesSearchTab(row, tab)) }))
@@ -690,7 +693,7 @@ export default function SearchBox(props) {
             prefetchSearchPage(text, lang, { fetchSearchPage: fetchSearchRecall, signal: controller.signal, tab, printLang: 'all' });
           })
           .catch((error) => {
-            if (error.name !== 'AbortError') setActiveIndex(-1);
+            if (error?.name !== 'AbortError') setActiveIndex(-1);
           })
           .finally(() => {
             if (!controller.signal.aborted) setOtherPending(false);
