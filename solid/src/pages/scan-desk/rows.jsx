@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js';
 import { fetchExactNameCards, imageSrc, preferFullImage } from '@market/api.js';
 import { GAMES, game, gameIdFromHost, publicGamePath } from '@market/game.js';
-import { hasCardmarketGame } from '@market/identity.js';
+import { hasCardmarketGame, suggestMetaParts, suggestNameLines } from '@market/identity.js';
 import { priceGame } from '@market/inventory-price.js';
 import { cardReference, writeListingDrag } from '@market/chat-listing.js';
 import { conditionChipSrc, rarityIconSrc } from '@market/listing-meta.js';
@@ -1075,6 +1075,8 @@ function PrintingSuggestList(props) {
         <For each={props.results}>
           {(card, i) => {
             const hero = () => suggestHeroSrc(card);
+            const names = suggestNameLines(card);
+            const meta = suggestMetaParts(card, ' ');
             return (
               <ThumbZoom
                 src={hero()}
@@ -1096,9 +1098,16 @@ function PrintingSuggestList(props) {
                   }}
                 >
                   <Show when={card.image}><img class="scan-replace-thumb" src={card.image} alt="" /></Show>
-                  <span class="scan-replace-name">{card.name}</span>
+                  <span class="scan-replace-name">
+                    <span class="scan-replace-title">{names.title}</span>
+                    <Show when={names.sub}><span class="scan-replace-sub">{names.sub}</span></Show>
+                  </span>
                   <em class="scan-replace-meta">
-                    <span>{[card.set, card.number].filter(Boolean).join(' ')}</span>
+                    <span class="scan-replace-meta-text">
+                      <span class="scan-replace-before">{meta.before}</span>
+                      <Show when={meta.number}><b class="scan-replace-num">{meta.number}</b></Show>
+                      <Show when={meta.after}><span class="scan-replace-after">{meta.after}</span></Show>
+                    </span>
                     <Show when={card.set}>
                       <span class="scan-replace-set-icon" aria-hidden="true">
                         <ExpansionMark

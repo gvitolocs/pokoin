@@ -17,6 +17,7 @@ import {
   setItem,
 } from '@market/portfolio-collections.js';
 import { GAMES, game } from '@market/game.js';
+import { suggestMetaParts, suggestNameLines } from '@market/identity.js';
 import { assetsAmountLabel as amount } from '@market/seller-currency.js';
 import { createLiveSuggest } from '../../lib/live-suggest.js';
 import { useDialogFocus } from '../../lib/dialog-focus.js';
@@ -60,6 +61,7 @@ function searchRows(rows, gameId) {
     cardId: String(row.id || row.card_id || ''),
     game: gameId,
     name: row.name || '',
+    localizedName: row.localizedName || '',
     setName: row.setName || row.set || row.set_name || '',
     number: row.number || '',
     image: row.image || row.imageUrl || row.gridImageUrl || '',
@@ -106,20 +108,25 @@ function SearchUi(props) {
       <Show when={props.rows?.length}>
         <ul class="collections-results" data-testid="collections-results">
           <For each={props.rows}>
-            {(row) => (
-              <li>
-                <button type="button" data-testid="collections-result" onClick={() => choose(row)}>
-                  <Show when={row.image}>
-                    <img src={row.image} alt="" width="40" height="56" loading="lazy" />
-                  </Show>
-                  <span class="collections-result-name">
-                    <strong>{row.name}</strong>
-                    <em>{[row.setName, row.number].filter(Boolean).join(' · ')}</em>
-                  </span>
-                  <span class="collections-result-add">Add</span>
-                </button>
-              </li>
-            )}
+            {(row) => {
+              const names = suggestNameLines(row);
+              const meta = suggestMetaParts(row, ' · ');
+              return (
+                <li>
+                  <button type="button" data-testid="collections-result" onClick={() => choose(row)}>
+                    <Show when={row.image}>
+                      <img src={row.image} alt="" width="40" height="56" loading="lazy" />
+                    </Show>
+                    <span class="collections-result-name">
+                      <strong>{names.title}</strong>
+                      <Show when={names.sub}><span class="collections-result-sub">{names.sub}</span></Show>
+                      <em>{meta.before}<Show when={meta.number}><b class="collections-result-num">{meta.number}</b></Show>{meta.after}</em>
+                    </span>
+                    <span class="collections-result-add">Add</span>
+                  </button>
+                </li>
+              );
+            }}
           </For>
         </ul>
       </Show>
