@@ -168,7 +168,7 @@ fn even_half_id(requested_id: &str) -> Option<String> {
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    if (digits.as_bytes()[digits.len() - 1] - b'0') % 2 != 0 {
+    if !(digits.as_bytes()[digits.len() - 1] - b'0').is_multiple_of(2) {
         return None;
     }
     half_decimal(digits)
