@@ -618,6 +618,6 @@ mod tests {
         );
         // The snapshot TTL still covers the shared-cache window, so a revalidation
         // never lands on an expired snapshot.
-        assert!(SNAPSHOT_TTL_SEC >= 300);
+        const { assert!(SNAPSHOT_TTL_SEC >= 300) };
     }
 }
