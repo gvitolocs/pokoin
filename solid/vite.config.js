@@ -122,6 +122,41 @@ function entryGroup(id, ctx) {
   return walk(id) ? 'index' : null;
 }
 
+/**
+ * The typeahead ranker and its catalog: one chunk, fetched once, only on search
+ * intent or the search route. Named explicitly because these modules are pulled
+ * in from three places at once (the header engine facade, `search-preload.js`
+ * on `/marketplace/search`, and `live-suggest.js` on the scan desk); left to
+ * automatic splitting they were emitted into more than one graph and the browser
+ * downloaded the 562 kB ranker and the localized-name tables twice.
+ *
+ * Checked before `entryGroup` so a future accidental static import from the
+ * first paint cannot fold the ranker back into `index`.
+ * `data/localized-names/*` and `suggest-rank-worker.js` stay out: each is
+ * already a lazy unit of its own (per language, per worker).
+ */
+const SUGGEST_CHUNK = new Set([
+  'suggest-rank.js',
+  'suggest-catalog.js',
+  'suggest-engine.js',
+  'suggest-live.js',
+  'suggest-pool.js',
+  'suggest-resolve.js',
+  'search-score.js',
+  'localized-names.js',
+  'suggest-names.js',
+  'suggest-sets.js',
+  'suggest-artists.js',
+]);
+
+function suggestGroup(id) {
+  return SUGGEST_CHUNK.has(String(id).split('?')[0].split('/').pop()) ? 'suggest' : null;
+}
+
+function firstPaintGroup(id, ctx) {
+  return suggestGroup(id) || entryGroup(id, ctx);
+}
+
 /** The site is Solid only. Shared modules come from market/src, so a React
  * import there (or a dependency that brings react along) fails the build. */
 const FORBIDDEN = /^(react|react-dom|react-router|react-router-dom)(\/|$)/;
@@ -138,54 +173,18 @@ function forbidReact() {
   };
 }
 
-/**
- * Prefetch (idle priority, no evaluation) the chunks only the typeahead engine
- * needs, so the first search focus evaluates them without waiting on the
- * network — and the cold page load never evaluates them at all.
- */
-function prefetchSuggestEngine() {
-  let base = '/';
-  return {
-    name: 'pokoin-prefetch-suggest-engine',
-    apply: 'build',
-    configResolved(config) {
-      base = config.base;
-    },
-    transformIndexHtml: {
-      order: 'post',
-      handler(_html, ctx) {
-        const bundle = ctx.bundle;
-        if (!bundle) return undefined;
-        const chunks = Object.values(bundle).filter((item) => item.type === 'chunk');
-        const engine = chunks.find((chunk) => chunk.facadeModuleId?.endsWith('/src/lib/suggest-engine.js'));
-        const entry = chunks.find((chunk) => chunk.isEntry);
-        if (!engine) return undefined;
-        const walk = (name, seen) => {
-          if (seen.has(name)) return seen;
-          seen.add(name);
-          for (const dep of bundle[name]?.imports || []) walk(dep, seen);
-          return seen;
-        };
-        const eager = entry ? walk(entry.fileName, new Set()) : new Set();
-        return [...walk(engine.fileName, new Set())]
-          .filter((file) => !eager.has(file))
-          .map((file) => ({
-            tag: 'link',
-            attrs: { rel: 'prefetch', href: `${base}${file}`, as: 'script', crossorigin: '' },
-            injectTo: 'head',
-          }));
-      },
-    },
-  };
-}
-
+// No `transformIndexHtml` prefetch for the typeahead engine here: a
+// `<link rel=prefetch>` is a download, so a cold `/marketplace` load paid for
+// the whole 562 kB ranker before any search, and the later dynamic import asked
+// for it again. The ranker is one chunk (`suggestGroup`) and loads on search
+// intent instead.
 export default defineConfig(({ command }) => ({
   // Shared modules build asset URLs from import.meta.env.BASE_URL (flags, game
   // icons, data/catalog.json): market/public is published under /market/, the
   // chunks under /market/s/.
   base: command === 'build' ? '/market/' : '/',
   publicDir: path.join(marketDir, 'public'),
-  plugins: [forbidReact(), solid(), serveLandingHome(), serveProductPages(), prefetchSuggestEngine()],
+  plugins: [forbidReact(), solid(), serveLandingHome(), serveProductPages()],
   resolve: {
     alias: { '@market': path.join(marketDir, 'src') },
     dedupe: ['solid-js', '@solidjs/web', '@solidjs/signals'],
@@ -195,7 +194,7 @@ export default defineConfig(({ command }) => ({
     assetsDir: 's',
     sourcemap: process.env.SOLID_SOURCEMAP === '1',
     rolldownOptions: {
-      output: { codeSplitting: { groups: [{ name: entryGroup }] } },
+      output: { codeSplitting: { groups: [{ name: firstPaintGroup }] } },
     },
   },
   server: {

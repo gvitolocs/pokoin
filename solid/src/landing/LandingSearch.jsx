@@ -3,7 +3,7 @@ import { createRouter, useLocation } from '@solidjs/router';
 import '@market/search-box.css';
 import { game, isPokemonGame, setGamePathSource } from '@market/game.js';
 import { tcgSearchPlaceholder } from '@market/tcg-search-enhance.js';
-import SearchBox, { fillSuggest, prewarmSuggest } from '../components/SearchBox.jsx';
+import SearchBox, { fillSuggest, loadSuggestEngine, suggestPage } from '../components/SearchBox.jsx';
 import { printLang, searchLang } from '../stores/locale.js';
 import { landingHistory } from './landing-history.js';
 
@@ -14,9 +14,31 @@ export function popularWarmable() {
   return isPokemonGame();
 }
 
-/** Run a Popular chip's query ahead of the click, for the box's language and print family. */
-export function warmPopular(query, { thumbs = false } = {}) {
-  return prewarmSuggest(query, { lang: searchLang(), printLang: printLang(), thumbs });
+/** One first page, nothing more: see `warmPopular`. */
+const CHIP_WARM_LIMIT = 20;
+
+/**
+ * Run a Popular chip's query ahead of the click, for the box's language and
+ * print family.
+ *
+ * One lightweight first-page suggest call and nothing else. Paging the whole
+ * universe (`offset=50, 150, …`) and the results page for a chip most visitors
+ * never tap turned a landing load into a dozen requests; the popup pages the rest
+ * on demand once the box is actually open.
+ */
+export async function warmPopular(query) {
+  const q = String(query || '').trim();
+  if (!q) return undefined;
+  const lang = searchLang();
+  const live = await loadSuggestEngine();
+  const page = await suggestPage(q, {
+    limit: CHIP_WARM_LIMIT,
+    lang,
+    printLang: printLang(),
+    hydrate: true,
+  });
+  live.rememberSuggestGroups(page?.groups, { searchLang: lang });
+  return page;
 }
 
 /**

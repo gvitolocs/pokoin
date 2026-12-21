@@ -11,7 +11,7 @@ import {
   setSlug,
 } from '@market/api.js';
 import { realPublicCardId } from '@market/card-stub.js';
-import { gameBasename } from '@market/game.js';
+import { gameBasename, isMarketplaceHomePath, isPokemonGame } from '@market/game.js';
 import { afterHero } from '@market/hero-gate.js';
 import { warmCardPriceHistory } from '@market/price-history.js';
 import { relatedFromPage } from '@market/related-cards.js';
@@ -25,7 +25,9 @@ import { createPrefetchQueue, linkTarget, prefetchBlocked } from './prefetch-que
  * - Intent: the router's own delegated intent listener (pointer resting
  *   60 ms, touchstart, focus) is the only one; for card desks, version, set,
  *   artist and seller pages it warms the route code and queues the page data here.
- * - Viewport: after each navigation, the first few visible card / set tiles.
+ * - Viewport: after each navigation, the first few visible card / set tiles —
+ *   never on a marketplace home or a satellite game, where the grid is not what
+ *   the visitor is about to open.
  * - Desk: once a card desk loads, its related cards and its set.
  * - Arrows: the previous and the next card, with everything their desk shows
  *   (`warmDeskNeighbor`, asked once per neighbour per desk).
@@ -126,6 +128,10 @@ let scanned = 0;
 /** The first VIEWPORT_PER_PAGE visible card / set links of this page, in document order. */
 function scanViewport() {
   if (typeof IntersectionObserver === 'undefined' || blocked()) return;
+  // A marketplace home is a wall of tiles nobody asked to open: scanning it fires
+  // 4–7 six-query card-page reads that starve the satellite pools and thrash the
+  // edge cache. Hover, touch and focus intent still warm what the visitor points at.
+  if (isMarketplaceHomePath(location.pathname) || !isPokemonGame()) return;
   if (location.pathname !== scannedPage) {
     scannedPage = location.pathname;
     scanned = 0;

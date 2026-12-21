@@ -202,12 +202,17 @@ after a build in a worktree.
 ### 2.4 How the web loads and uses it
 
 - **One lazy chunk, loaded on search intent.** `market/src/suggest-engine.js`
-  re-exports the engine. `suggest-engine-loader.js` imports it once and
-  retries if the import fails. The Solid app (`solid/src/lib/suggest-engine.js`,
-  100% canary per `docs/frontend-perf/PLAN.md`) loads it on pointer-down,
-  focus or the first input, and `index.html` prefetches the chunks at idle
-  priority without evaluating them (PLAN.md B3). Ranking stays on the main
-  thread: rank workers re-parsed the 10k catalog per worker and were dropped
+  is the only engine facade. `suggest-engine-loader.js` imports it once and
+  retries if the import fails; the Solid header (`solid/src/components/SearchBox.jsx`)
+  dynamically imports the same module, so both share one chunk graph. Ranking
+  code is named into a single `suggest` chunk by `solid/vite.config.js`
+  (`SUGGEST_CHUNK`), because `search-preload.js` (`/marketplace/search`) and
+  `live-suggest.js` (ScanDesk) also reach it directly. It loads on pointer-enter,
+  pointer-down, focus or the first input — `index.html` emits **no** prefetch for
+  it any more, because a prefetch link made a cold `/marketplace` load download
+  the 562 kB ranker before any search and then fetch it again on the import.
+  Ranking stays on the
+  main thread: rank workers re-parsed the 10k catalog per worker and were dropped
   from the header (`f94e61e`). Only ScanDesk still starts workers.
 - **Cold cost in Node** (7 fresh processes, p50; three invocations): importing
   `suggest-rank.js` + `suggest-catalog.js` takes 57–64 ms, and the whole engine
