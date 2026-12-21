@@ -324,6 +324,12 @@ impl CardRailsCodeStore for PostgresCardRailsCodeStore {
     /// one being replaced does not count), the old sign-in grant is revoked
     /// (its undelivered webhooks dropped, as `revoke` does) and the new one
     /// inserted. At the limit nothing changes, so the old grant keeps working.
+    ///
+    /// The revoked grant's idempotency keys move to the new one (`moved`): they
+    /// are the connector's record of which item became which listing, and a
+    /// re-sign-in must not make it re-list or forget what it already listed.
+    /// The keys of the grant that was live are the ones to move; a sign-in whose
+    /// grant was already revoked elsewhere moves that one instead.
     async fn replace_sign_in_grant(
         &self,
         uid: &str,
@@ -340,13 +346,27 @@ impl CardRailsCodeStore for PostgresCardRailsCodeStore {
                    where seller_uid = $1 and client = $2 and label = $3 and revoked_at is null \
                    and (select ok from allowed) \
                    returning id), \
+                 prior as ( \
+                   select id from revoked \
+                   union all \
+                   (select g.id from public.seller_api_grants g \
+                    where not exists (select 1 from revoked) \
+                      and g.seller_uid = $1 and g.client = $2 and g.label = $3 and g.revoked_at is not null \
+                      and (select ok from allowed) \
+                    order by g.revoked_at desc limit 1)), \
                  dropped as ( \
                    delete from public.seller_webhook_deliveries \
-                   where grant_id in (select id from revoked) and delivered_at is null) \
-                 insert into public.seller_api_grants \
-                   (seller_uid, client, label, scope, token_hash, token_prefix, shared_secret) \
-                 select $1, $2, $3, $4, $5, $6, $7::jsonb where (select ok from allowed) \
-                 returning id::text as id",
+                   where grant_id in (select id from revoked) and delivered_at is null), \
+                 inserted as ( \
+                   insert into public.seller_api_grants \
+                     (seller_uid, client, label, scope, token_hash, token_prefix, shared_secret) \
+                   select $1, $2, $3, $4, $5, $6, $7::jsonb where (select ok from allowed) \
+                   returning id), \
+                 moved as ( \
+                   update public.seller_api_listing_keys set grant_id = (select id from inserted) \
+                   where grant_id = (select id from prior limit 1) and exists (select 1 from inserted) \
+                   returning 1) \
+                 select id::text as id from inserted",
                 &[
                     crate::sql::SqlParam::Text(uid.to_string()),
                     crate::sql::SqlParam::Text(GRANT_CLIENT.into()),

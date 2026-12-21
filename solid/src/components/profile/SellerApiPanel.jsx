@@ -32,6 +32,12 @@ function webhookHost(url) {
   }
 }
 
+function createdCount(grant) {
+  return Math.max(0, Number(grant?.createdListingCount) || 0);
+}
+
+const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
+
 /**
  * Tokens that let an inventory app keep this seller's Pokoin stock in step
  * and hear about their sales (market/src/components/SellerApiPanel.jsx).
@@ -107,9 +113,24 @@ export default function SellerApiPanel() {
   }
 
   function revoke(grant) {
-    if (!window.confirm(`Revoke the ${grantAppName(grant)} token? The app stops syncing with Pokoin at once.`)) return;
+    const made = createdCount(grant);
+    const left = made
+      ? ` It created ${plural(made, 'listing', 'listings')} that stay on Pokoin until you remove them.`
+      : '';
+    if (!window.confirm(`Revoke the ${grantAppName(grant)} token? The app stops syncing with Pokoin at once.${left}`)) return;
     run({ action: 'revoke', id: grant.id }, () => {
       if (created()?.grant?.id === grant.id) setCreated(null);
+    });
+  }
+
+  function unlistCreated(grant) {
+    const made = createdCount(grant);
+    if (!window.confirm(
+      `Remove the ${plural(made, 'listing', 'listings')} ${grantAppName(grant)} created on Pokoin? `
+      + 'Your CardTrader imports, Scan Desk batches and listings already sent to CardTrader are untouched.',
+    )) return;
+    run({ action: 'unlist-created', id: grant.id }, (data) => {
+      setNotice(`${plural(Number(data?.unlisted) || 0, 'listing', 'listings')} removed from your shelf.`);
     });
   }
 
@@ -158,6 +179,10 @@ export default function SellerApiPanel() {
                     {grant.lastUsedAt ? `last used ${when(grant.lastUsedAt)}` : 'never used'}
                     {' · '}
                     {grant.webhookUrl ? `webhook → ${webhookHost(grant.webhookUrl)}` : 'no webhook'}
+                    <Show when={createdCount(grant) > 0}>
+                      {' · '}
+                      {plural(createdCount(grant), 'listing created', 'listings created')}
+                    </Show>
                   </span>
                 </span>
                 <span class="ct-connect-actions">
@@ -169,6 +194,16 @@ export default function SellerApiPanel() {
                       onClick={() => run({ action: 'test', id: grant.id }, () => setNotice('Test webhook queued.'))}
                     >
                       Send test
+                    </button>
+                  </Show>
+                  <Show when={createdCount(grant) > 0}>
+                    <button
+                      type="button"
+                      class="btn ghost"
+                      disabled={busy()}
+                      onClick={() => unlistCreated(grant)}
+                    >
+                      Remove its listings
                     </button>
                   </Show>
                   <button type="button" class="btn ghost" disabled={busy()} onClick={() => revoke(grant)}>Revoke</button>
