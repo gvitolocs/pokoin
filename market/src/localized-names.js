@@ -11,36 +11,30 @@
  * name, so recall, ranking and Enter all work on the English identity while
  * rows still show the localized subtitle from the server overlay (D00001T).
  *
- * Each language is its own lazy chunk; until it lands the query is used as
- * typed. English never loads a table and is never rewritten.
+ * Reading a table needs the 10k-name catalog, so this file belongs to the
+ * lazy typeahead engine; the card desk's plain native-title lookup lives in
+ * localized-names-data.js and imports neither. English never loads a table
+ * and is never rewritten.
  */
 
 import { compactQuery } from './compact-query.js';
+import {
+  foldKana,
+  getLocalizedEntries,
+  hasLocalizedNames,
+  loadLocalizedNames as loadLocalizedNamesTable,
+  resetLocalizedNames as resetLocalizedNamesTable,
+  setLocalizedNames as setLocalizedNamesTable,
+} from './localized-names-data.js';
 import { NAME_POOL, parseTypedQuery, rankNames } from './suggest-rank.js';
 
-const LOADERS = {
-  de: () => import('./data/localized-names/de.js'),
-  es: () => import('./data/localized-names/es.js'),
-  fr: () => import('./data/localized-names/fr.js'),
-  it: () => import('./data/localized-names/it.js'),
-  jp: () => import('./data/localized-names/jp.js'),
-  ko: () => import('./data/localized-names/ko.js'),
-  pt: () => import('./data/localized-names/pt.js'),
-  zh: () => import('./data/localized-names/zh.js'),
-  zht: () => import('./data/localized-names/zht.js'),
-};
-
-const pools = new Map();
-const loading = new Map();
+export { hasLocalizedNames, localizedCardName } from './localized-names-data.js';
 
 function normLang(lang) {
   return String(lang || 'en').toLowerCase();
 }
 
-/** Hiragana → katakana, so `いーぶい` finds `イーブイ`. Other scripts unchanged. */
-function foldKana(text) {
-  return String(text || '').replace(/[ぁ-ゖ]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 0x60));
-}
+const pools = new Map();
 
 let priors = null;
 function priorOf(english) {
@@ -51,92 +45,26 @@ function priorOf(english) {
 }
 
 /**
- * `rows` are [localized, english] pairs. Pool rows rank like NAME_POOL rows
- * (display = the localized name, prior = the English name's printing count)
- * and carry the English name in `slug` so it survives rankNames.
+ * `entries` are the `[localized, english, compactLocalized]` rows of
+ * localized-names-data.js. Pool rows rank like NAME_POOL rows (display = the
+ * localized name, prior = the English name's printing count) and carry the
+ * English name in `slug` so it survives rankNames.
  */
-export function buildLocalizedPool(rows) {
-  const pool = [];
+function buildPool(entries) {
+  const rows = [];
   const exact = new Map();
-  const byEnglish = new Map();
-  const byEnglishExact = new Map();
   const seen = new Set();
-  for (const [localized, english] of rows || []) {
-    const loc = String(localized || '').trim();
-    const eng = String(english || '').trim();
-    const compact = compactQuery(foldKana(loc));
-    if (!compact || !eng || compact === compactQuery(eng)) continue;
-    if (!byEnglishExact.has(eng)) byEnglishExact.set(eng, loc);
-    const engKey = eng.toLowerCase();
-    if (!byEnglish.has(engKey)) byEnglish.set(engKey, loc);
+  for (const [loc, eng, compact] of entries || []) {
     const key = `${compact}\0${eng}`;
     if (seen.has(key)) continue;
     seen.add(key);
     const row = { display: loc, compact, prior: priorOf(eng), slug: eng };
-    pool.push(row);
+    rows.push(row);
     // One localized title can name several English blueprints (`Dracaufeu-ex`
     // is Charizard EX and Charizard ex): the most printed one answers.
     if (!exact.has(compact) || exact.get(compact).prior < row.prior) exact.set(compact, row);
   }
-  return { rows: pool, exact, byEnglish, byEnglishExact };
-}
-
-const JP_PREFIXES = [
-  [/^team rocket's\s+/i, 'ロケット団の'],
-  [/^rocket's\s+/i, 'ロケット団の'],
-  [/^shining\s+/i, 'ひかる'],
-  [/^radiant\s+/i, 'かがやく'],
-  [/^dark\s+/i, 'わるい'],
-  [/^light\s+/i, 'やさしい'],
-  [/^alolan\s+/i, 'アローラ'],
-  [/^galarian\s+/i, 'ガラル'],
-  [/^hisuian\s+/i, 'ヒスイ'],
-  [/^paldean\s+/i, 'パルデア'],
-  [/^(?:mega|m)\s+/i, 'M'],
-];
-
-const JP_SUFFIX_RE = /(?:\s+|(?=-))((?:-?EX|-?GX|ex|VMAX|VSTAR|V-UNION|V|BREAK|LV\.X|Lv\.X|Prime|LEGEND|☆|Star|δ|C|G|FB|GL|E4|4))$/;
-
-function composeJapaneseName(english, byEnglish) {
-  let body = String(english || '').trim();
-  if (!body) return '';
-  let prefixJa = '';
-  for (const [re, ja] of JP_PREFIXES) {
-    if (re.test(body)) {
-      prefixJa = ja;
-      body = body.replace(re, '').trim();
-      break;
-    }
-  }
-  const suffixes = [];
-  for (let i = 0; i < 2; i += 1) {
-    const match = body.match(JP_SUFFIX_RE);
-    if (!match) break;
-    suffixes.unshift(match[1].replace(/^-/, ''));
-    body = body.slice(0, match.index).trim();
-  }
-  const baseJa = byEnglish.get(body.toLowerCase()) || '';
-  if (!baseJa) return '';
-  const suffixPart = suffixes.length ? ` ${suffixes.join(' ')}` : '';
-  return `${prefixJa}${baseJa}${suffixPart}`;
-}
-
-/**
- * Look up the localized card name for an English catalog name once `lang`'s
- * table is loaded (e.g. `localizedCardName('Arcanine', 'jp') -> 'ウインディ'`).
- * For Japanese (`jp`), also deterministically composes common Pokémon card
- * prefixes/suffixes (`Dark Arcanine` -> `わるいウインディ`, `Hisuian Arcanine V`
- * -> `ヒスイウインディ V`) when the base species is an exact catalog match.
- */
-export function localizedCardName(englishName, lang) {
-  const code = normLang(lang);
-  const table = pools.get(code);
-  const raw = String(englishName || '').replace(/\s+/g, ' ').trim();
-  if (code === 'en' || !table?.byEnglish?.size || !raw) return '';
-  const direct = table.byEnglishExact?.get(raw) || table.byEnglish.get(raw.toLowerCase());
-  if (direct) return direct;
-  if (code === 'jp') return composeJapaneseName(raw, table.byEnglish);
-  return '';
+  return { rows, exact };
 }
 
 let englishCompacts = null;
@@ -162,34 +90,27 @@ function exactSpanQuery(raw, table) {
 
 /** Install a table directly (tests, prewarmed data). */
 export function setLocalizedNames(lang, rows) {
-  pools.set(normLang(lang), buildLocalizedPool(rows));
+  const code = normLang(lang);
+  pools.set(code, buildPool(setLocalizedNamesTable(code, rows)));
   englishMemo.clear();
 }
 
-export function hasLocalizedNames(lang) {
-  return Object.hasOwn(LOADERS, normLang(lang));
-}
-
+/** Ranking pool built for `lang` (or `lang` needs no table at all). */
 export function localizedNamesReady(lang) {
   const code = normLang(lang);
   return !hasLocalizedNames(code) || pools.has(code);
 }
 
-/** Resolves true once `lang`'s table is usable (always true for English / unknown codes). */
+/** Resolves true once `lang`'s table can rank (always true for English / unknown codes). */
 export function loadLocalizedNames(lang) {
   const code = normLang(lang);
   if (localizedNamesReady(code)) return Promise.resolve(true);
-  if (!loading.has(code)) {
-    loading.set(code, LOADERS[code]()
-      .then((mod) => {
-        pools.set(code, buildLocalizedPool(mod.default));
-        englishMemo.clear();
-        return true;
-      })
-      .catch(() => false)
-      .finally(() => loading.delete(code)));
-  }
-  return loading.get(code);
+  return loadLocalizedNamesTable(code).then((ok) => {
+    if (!ok) return false;
+    pools.set(code, buildPool(getLocalizedEntries(code)));
+    englishMemo.clear();
+    return true;
+  });
 }
 
 /** Drop the typed name words from `query` once each; what is left is set / number / rarity text. */
@@ -259,6 +180,6 @@ export function englishQuery(query, lang) {
 /** Test hook. */
 export function resetLocalizedNames() {
   pools.clear();
-  loading.clear();
   englishMemo.clear();
+  resetLocalizedNamesTable();
 }

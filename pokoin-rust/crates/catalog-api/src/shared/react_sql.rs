@@ -470,15 +470,64 @@ pub fn normalized_card_name(row: &Value) -> String {
         .to_ascii_lowercase()
 }
 
-/// Filter out basic resource/energy/land/DON!! spam from home carousels (same
-/// spirit as Pokémon's `is_energy_card` filter).
+/// Filter out basic resource/energy/land/DON!! spam and Magic insert/ad cards
+/// (`Tip: Decks`, `Tip: Nicol Bolas`, …) from home carousels and browse grids
+/// (same spirit as Pokémon's `is_energy_card` filter).
 const EXCLUDE_RESOURCE_SQL: &str = "
   and lower(btrim(c.name)) not in (
     'don!!', 'don', 'plains', 'island', 'swamp', 'mountain', 'forest',
-    'wastes', 'basic energy'
+    'wastes', 'basic energy', 'ad card', 'marketing card'
   )
   and lower(btrim(c.name)) not like '% energy'
+  and lower(btrim(c.name)) not like 'tip:%'
 ";
+
+/// Trailing sales windows anchored to `current_date`, not to a
+/// `max(observed_day)` subquery: the latter forced a hash join over the whole
+/// `cardtrader_sold_daily` (1.7M rows on Magic), while a literal date bound lets
+/// Postgres range-scan `cardtrader_sold_daily_observed_day_idx
+/// (observed_day DESC, blueprint_id)`.
+pub const BEST_SELLER_WINDOW_DAYS: i64 = 14;
+pub const SPOTLIGHT_WINDOW_DAYS: i64 = 21;
+
+/// The trailing-sales aggregate both satellite rails share.
+pub fn bounded_sales_cte(window_days: i64) -> String {
+    format!(
+        "
+      with sales as (
+        select
+          d.blueprint_id,
+          max(d.observed_day)::text as sales_day,
+          sum(d.sample_count)::bigint as sample_count,
+          sum(d.sold_qty)::bigint as sold_qty
+        from public.cardtrader_sold_daily d
+        where d.observed_day >= current_date - {window_days}
+        group by d.blueprint_id
+      )"
+    )
+}
+
+/// The trailing chase-card pool: at least two distinct sale days, no
+/// graded / reverse / first-edition, positive median only.
+pub fn bounded_spotlight_cte(window_days: i64) -> String {
+    format!(
+        "
+      with active as (
+        select
+          d.blueprint_id,
+          count(distinct d.observed_day)::int as sale_days,
+          sum(d.sample_count)::bigint as samples
+        from public.cardtrader_sold_daily d
+        where d.observed_day >= current_date - {window_days}
+          and coalesce(d.graded, false) = false
+          and coalesce(d.reverse, false) = false
+          and coalesce(d.first_edition, false) = false
+          and d.median_pkn > 0
+        group by d.blueprint_id
+        having count(distinct d.observed_day) >= 2
+      )"
+    )
+}
 
 async fn read_live_set_cards_for_home(
     pool: &PgPool,
@@ -692,7 +741,7 @@ pub async fn read_newest_cards_for_game(
     super::sql_json::rows_json(pool, &sql, &[super::sql_json::SqlBind::Int(cap as i64)]).await
 }
 
-/// Trailing 7-day Best sellers for satellite TCGs — exact same `cardtrader_sold_daily`
+/// Trailing Best sellers for satellite TCGs — same `cardtrader_sold_daily`
 /// ranking as Pokémon's `psql_best_sellers_cards`, with graceful market-supply
 /// fallback for legacy DBs without sales history.
 pub async fn read_best_seller_cards(pool: &PgPool, limit: i64) -> Result<Vec<Value>, sqlx::Error> {
@@ -706,23 +755,11 @@ pub async fn read_best_seller_cards(pool: &PgPool, limit: i64) -> Result<Vec<Val
 
     let mut rows: Vec<Value> = Vec::new();
     if has_sold {
+        let sales = bounded_sales_cte(BEST_SELLER_WINDOW_DAYS);
         let sql = if has_cheapest {
             format!(
                 "
-          with latest as (
-            select max(observed_day) as day
-            from public.cardtrader_sold_daily
-          ),
-          sales as (
-            select
-              d.blueprint_id,
-              max(d.observed_day)::text as sales_day,
-              sum(d.sample_count)::bigint as sample_count,
-              sum(d.sold_qty)::bigint as sold_qty
-            from public.cardtrader_sold_daily d
-            join latest l on d.observed_day between l.day - 6 and l.day
-            group by d.blueprint_id
-          )
+          {sales}
           select {},
             s.sales_day as sales_day,
             s.sample_count as daily_sale_samples,
@@ -748,20 +785,7 @@ pub async fn read_best_seller_cards(pool: &PgPool, limit: i64) -> Result<Vec<Val
         } else {
             format!(
                 "
-          with latest as (
-            select max(observed_day) as day
-            from public.cardtrader_sold_daily
-          ),
-          sales as (
-            select
-              d.blueprint_id,
-              max(d.observed_day)::text as sales_day,
-              sum(d.sample_count)::bigint as sample_count,
-              sum(d.sold_qty)::bigint as sold_qty
-            from public.cardtrader_sold_daily d
-            join latest l on d.observed_day between l.day - 6 and l.day
-            group by d.blueprint_id
-          )
+          {sales}
           select {},
             s.sales_day as sales_day,
             s.sample_count as daily_sale_samples,
@@ -833,7 +857,7 @@ pub async fn read_best_seller_cards(pool: &PgPool, limit: i64) -> Result<Vec<Val
 }
 
 /// Spotlight (`featuredIds`) pool for satellite TCGs: active chase cards ranked
-/// by trailing 14-day sales velocity weighted by live market value, distinct
+/// by trailing sales velocity weighted by live market value, distinct
 /// from `Best sellers` and spread across expansions.
 pub async fn read_spotlight_cards(pool: &PgPool, limit: i64) -> Result<Vec<Value>, sqlx::Error> {
     let cap = (if limit == 0 { 30 } else { limit }).clamp(1, 60);
@@ -846,26 +870,10 @@ pub async fn read_spotlight_cards(pool: &PgPool, limit: i64) -> Result<Vec<Value
 
     let mut rows: Vec<Value> = Vec::new();
     if has_sold && has_cheapest {
+        let active = bounded_spotlight_cte(SPOTLIGHT_WINDOW_DAYS);
         let sql = format!(
             "
-        with latest as (
-          select max(observed_day) as day
-          from public.cardtrader_sold_daily
-        ),
-        active as (
-          select
-            d.blueprint_id,
-            count(distinct d.observed_day)::int as sale_days,
-            sum(d.sample_count)::bigint as samples
-          from public.cardtrader_sold_daily d
-          join latest l on d.observed_day >= l.day - 13
-          where coalesce(d.graded, false) = false
-            and coalesce(d.reverse, false) = false
-            and coalesce(d.first_edition, false) = false
-            and d.median_pkn > 0
-          group by d.blueprint_id
-          having count(distinct d.observed_day) >= 2
-        )
+        {active}
         select {}
         from active a
         join public.marketplace_search_candidates c
@@ -1702,4 +1710,58 @@ fn unique_positive(ids: impl Iterator<Item = i64>) -> Vec<i64> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sales_windows_are_bounded_so_the_observed_day_index_stays_usable() {
+        for (cte, days) in [
+            (
+                bounded_sales_cte(BEST_SELLER_WINDOW_DAYS),
+                BEST_SELLER_WINDOW_DAYS,
+            ),
+            (
+                bounded_spotlight_cte(SPOTLIGHT_WINDOW_DAYS),
+                SPOTLIGHT_WINDOW_DAYS,
+            ),
+        ] {
+            // A literal date bound is the only form Postgres can range-scan
+            // `cardtrader_sold_daily_observed_day_idx` with.
+            assert!(
+                cte.contains(&format!("d.observed_day >= current_date - {days}")),
+                "{cte}"
+            );
+            // The old `latest` CTE + `join latest l on ... between` forced a
+            // hash join over every row of the table.
+            assert!(!cte.contains("max(observed_day)"), "{cte}");
+            assert!(!cte.contains("join latest"), "{cte}");
+            assert!(!cte.contains("with latest"), "{cte}");
+        }
+    }
+
+    #[test]
+    fn best_sellers_and_spotlight_keep_their_windows_apart() {
+        assert_eq!(BEST_SELLER_WINDOW_DAYS, 14);
+        assert_eq!(SPOTLIGHT_WINDOW_DAYS, 21);
+        let best = bounded_sales_cte(BEST_SELLER_WINDOW_DAYS);
+        let spotlight = bounded_spotlight_cte(SPOTLIGHT_WINDOW_DAYS);
+        assert!(best.contains("sum(d.sample_count)::bigint as sample_count"));
+        assert!(best.contains("sum(d.sold_qty)::bigint as sold_qty"));
+        assert!(spotlight.contains("count(distinct d.observed_day)::int as sale_days"));
+        assert!(spotlight.contains("having count(distinct d.observed_day) >= 2"));
+        assert!(spotlight.contains("and d.median_pkn > 0"));
+    }
+
+    #[test]
+    fn resource_filter_drops_insert_and_ad_cards() {
+        assert!(EXCLUDE_RESOURCE_SQL.contains("not like 'tip:%'"));
+        assert!(EXCLUDE_RESOURCE_SQL.contains("'ad card'"));
+        assert!(EXCLUDE_RESOURCE_SQL.contains("'marketing card'"));
+        // The pre-existing resource spam stays excluded.
+        assert!(EXCLUDE_RESOURCE_SQL.contains("'basic energy'"));
+        assert!(EXCLUDE_RESOURCE_SQL.contains("not like '% energy'"));
+    }
 }

@@ -505,13 +505,16 @@ spec:
                 name: pokoin-jobs-env
             image: gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
             name: search-delta
+            # This job runs for most of every two minutes, so a Guaranteed reservation would hold a core of
+            # the node's 12 all day. It stays Burstable, with the memory request equal to its limit so the
+            # scheduler accounts for the memory it really uses.
             resources:
               limits:
                 cpu: '1'
                 memory: 256Mi
               requests:
                 cpu: 100m
-                memory: 64Mi
+                memory: 256Mi
             securityContext:
               allowPrivilegeEscalation: false
               capabilities:
@@ -598,11 +601,11 @@ spec:
             name: search-reindex
             resources:
               limits:
-                cpu: '2'
+                cpu: '1'
                 memory: 1Gi
               requests:
-                cpu: 250m
-                memory: 256Mi
+                cpu: '1'
+                memory: 1Gi
             securityContext:
               allowPrivilegeEscalation: false
               capabilities:
@@ -722,13 +725,19 @@ spec:
                 name: pokoin-jobs-env
             image: gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
             name: build-lists-sets
+            # Requests == limits is what makes a pod Guaranteed, oom_score_adj -997 instead of 998: a Burstable
+            # pod is the first thing the kernel kills when the node runs short of memory (docs/NEZOPT_OVERFLOW.md
+            # "Memory and the kill order", scripts/k3s-manifest-check.sh). This job was OOM-killed at its own
+            # 1536Mi limit, so the limit is now what the set desk needs and the request is that same number. One
+            # CPU is the node's budget, not a measurement: the api at HPA maxReplicas 4 holds 4 of the 12
+            # allocatable CPUs, and the six builders that can overlap here are six more.
             resources:
               limits:
-                cpu: '2'
-                memory: 1536Mi
+                cpu: '1'
+                memory: 3Gi
               requests:
-                cpu: 250m
-                memory: 256Mi
+                cpu: '1'
+                memory: 3Gi
             securityContext:
               allowPrivilegeEscalation: false
               capabilities:
@@ -852,11 +861,11 @@ spec:
             name: build-lists-sellers
             resources:
               limits:
-                cpu: '2'
+                cpu: '1'
                 memory: 1Gi
               requests:
-                cpu: 250m
-                memory: 256Mi
+                cpu: '1'
+                memory: 1Gi
             securityContext:
               allowPrivilegeEscalation: false
               capabilities:
@@ -978,11 +987,11 @@ spec:
             name: build-lists-artists
             resources:
               limits:
-                cpu: '2'
+                cpu: '1'
                 memory: 1536Mi
               requests:
-                cpu: 250m
-                memory: 256Mi
+                cpu: '1'
+                memory: 1536Mi
             securityContext:
               allowPrivilegeEscalation: false
               capabilities:
@@ -1104,11 +1113,11 @@ spec:
             name: build-lists-versions
             resources:
               limits:
-                cpu: '2'
+                cpu: '1'
                 memory: 1536Mi
               requests:
-                cpu: 250m
-                memory: 256Mi
+                cpu: '1'
+                memory: 1536Mi
             securityContext:
               allowPrivilegeEscalation: false
               capabilities:
@@ -1230,11 +1239,11 @@ spec:
             name: build-lists-related
             resources:
               limits:
-                cpu: '2'
+                cpu: '1'
                 memory: 1536Mi
               requests:
-                cpu: 250m
-                memory: 256Mi
+                cpu: '1'
+                memory: 1536Mi
             securityContext:
               allowPrivilegeEscalation: false
               capabilities:
@@ -1356,11 +1365,11 @@ spec:
             name: build-lists-related-delta
             resources:
               limits:
-                cpu: '2'
+                cpu: '1'
                 memory: 1536Mi
               requests:
-                cpu: 250m
-                memory: 256Mi
+                cpu: '1'
+                memory: 1536Mi
             securityContext:
               allowPrivilegeEscalation: false
               capabilities:
@@ -1482,11 +1491,11 @@ spec:
             name: build-lists-medians
             resources:
               limits:
-                cpu: '2'
+                cpu: '1'
                 memory: 1536Mi
               requests:
-                cpu: 250m
-                memory: 256Mi
+                cpu: '1'
+                memory: 1536Mi
             securityContext:
               allowPrivilegeEscalation: false
               capabilities:
@@ -1569,8 +1578,8 @@ spec:
                 cpu: '1'
                 memory: 256Mi
               requests:
-                cpu: 100m
-                memory: 64Mi
+                cpu: '1'
+                memory: 256Mi
             securityContext:
               allowPrivilegeEscalation: false
               capabilities:

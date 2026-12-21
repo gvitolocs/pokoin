@@ -346,6 +346,20 @@
   overflow-wrap: anywhere;
 }
 
+/* The English name under the search-language one, and the collector number lit up. */
+.collections-result-sub {
+  color: var(--muted);
+  font-size: 0.76rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.collections-result-num {
+  color: var(--text);
+  font-weight: 700;
+}
+
 .collections-result-add {
   flex: none;
   color: var(--yellow);

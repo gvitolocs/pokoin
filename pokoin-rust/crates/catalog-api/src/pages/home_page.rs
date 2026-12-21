@@ -16,7 +16,12 @@ use serde_json::{json, Map, Value};
 use super::support;
 use crate::shared::{cache, home_recent, js, rails, react_card, react_sql, sold_trends};
 
-const SNAPSHOT_TTL_SEC: i64 = 120; // Matches HTTP s-maxage=120
+const SNAPSHOT_TTL_SEC: i64 = 600; // Matches HTTP s-maxage=300 with a long stale tail
+
+/// The public home policy. A rail price is display only (cart and checkout
+/// re-price every line), so the edge may hold it for minutes instead of
+/// revalidating on every satellite visitor.
+pub const HOME_CACHE: &str = "public, max-age=60, s-maxage=300, stale-while-revalidate=3600";
 
 /// `emptySections()`.
 pub fn empty_sections() -> Map<String, Value> {
@@ -159,7 +164,11 @@ async fn build_home_snapshot(
         );
         (newest?, hot?, Vec::new())
     } else {
-        let (newest, best, spotlight) = tokio::join!(
+        // At most two concurrent queries: a satellite pool holds two
+        // connections, so a third parallel read only queues behind the first
+        // two and burns the 3 s acquire timeout ("pool timed out while waiting
+        // for an open connection" -> 500 on Magic).
+        let (newest, best) = tokio::join!(
             react_card::with_timeout(
                 4500,
                 "marketplace-home-page newest",
@@ -172,13 +181,14 @@ async fn build_home_snapshot(
                 react_sql::read_best_seller_cards(pool, best_cap),
                 Ok(Vec::new()),
             ),
-            react_card::with_timeout(
-                4500,
-                "marketplace-home-page spotlight",
-                react_sql::read_spotlight_cards(pool, featured_cap),
-                Ok(Vec::new()),
-            ),
         );
+        let spotlight = react_card::with_timeout(
+            4500,
+            "marketplace-home-page spotlight",
+            react_sql::read_spotlight_cards(pool, featured_cap),
+            Ok(Vec::new()),
+        )
+        .await;
         (newest?, best?, spotlight?)
     };
 
@@ -235,7 +245,7 @@ async fn build_home_snapshot(
             (js::is_safe_integer(n) && n > 0.0).then_some(n as i64)
         })
         .collect();
-    let (paths, cheapest, trends) = tokio::join!(
+    let (paths, cheapest) = tokio::join!(
         react_card::with_timeout(
             2000,
             "marketplace-home-page urls",
@@ -248,13 +258,16 @@ async fn build_home_snapshot(
             react_sql::read_cheapest_map(pool, is_pokemon, &ids, &blueprint_ids),
             react_sql::CheapestMap::default(),
         ),
-        react_card::with_timeout(
-            2500,
-            "marketplace-home-page sold_trends",
-            sold_trends::read_sold_trends(pool, &blueprint_ids),
-            Ok(std::collections::HashMap::new()),
-        ),
     );
+    // Third read, sequential: two connections per satellite pool, so a parallel
+    // sold-trends read would only wait for one of the pair above.
+    let trends = react_card::with_timeout(
+        2500,
+        "marketplace-home-page sold_trends",
+        sold_trends::read_sold_trends(pool, &blueprint_ids),
+        Ok(std::collections::HashMap::new()),
+    )
+    .await;
     let paths = paths?;
     let trends = trends.unwrap_or_default();
     let enriched = react_sql::apply_canonical_and_cheapest(&by_id, &paths, &cheapest);
@@ -409,11 +422,13 @@ async fn load_by_ids(
             (js::is_safe_integer(n) && n > 0.0).then_some(n as i64)
         })
         .collect();
-    let (paths, cheapest, trends) = tokio::join!(
+    let (paths, cheapest) = tokio::join!(
         react_sql::read_canonical_paths(pool, &numeric),
         react_sql::read_cheapest_map(pool, is_pokemon, &numeric, &blueprint_ids),
-        sold_trends::read_sold_trends(pool, &blueprint_ids),
     );
+    // Sequential: one satellite pool holds two connections, so a third parallel
+    // read would only queue behind the pair and hit the acquire timeout.
+    let trends = sold_trends::read_sold_trends(pool, &blueprint_ids).await;
     let paths = paths?;
     let enriched = react_sql::apply_canonical_and_cheapest(&rows, &paths, &cheapest);
     let trended = sold_trends::apply_sold_trends(&enriched, &trends.unwrap_or_default());
@@ -516,11 +531,7 @@ async fn handle(state: RouteState, headers: HeaderMap, uri: Uri) -> Response {
         wanted,
         StatusCode::OK,
         plain_body(&snapshot, &game, sections),
-        // The Pokémon home rails' window (rails.rs): with s-maxage=30 most
-        // satellite visitors waited on a synchronous edge revalidation
-        // (0.24-1.13 s measured) instead of a 0.04 s HIT. Cart and checkout
-        // re-price every line, so a rail price at most 2 min old is display only.
-        "public, max-age=30, s-maxage=120, stale-while-revalidate=600",
+        HOME_CACHE,
     )
 }
 
@@ -593,5 +604,20 @@ mod tests {
         // Excludes id=1 (in best_ids), id=3 (name "luffy" in best_names), and
         // takes id=9 (OP-17) over 5th EB-05 card id=8.
         assert_eq!(ids, vec!["4", "5", "6", "7", "9"]);
+    }
+
+    #[test]
+    fn home_snapshot_outlives_the_edge_window_and_the_cache_header_matches() {
+        // A satellite home build is a handful of queries on a two-connection
+        // pool; the snapshot has to outlive the edge window it feeds so a burst
+        // of misses cannot starve the pool.
+        assert_eq!(SNAPSHOT_TTL_SEC, 600);
+        assert_eq!(
+            HOME_CACHE,
+            "public, max-age=60, s-maxage=300, stale-while-revalidate=3600"
+        );
+        // The snapshot TTL still covers the shared-cache window, so a revalidation
+        // never lands on an expired snapshot.
+        const { assert!(SNAPSHOT_TTL_SEC >= 300) };
     }
 }

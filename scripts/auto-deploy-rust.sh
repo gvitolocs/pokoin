@@ -12,7 +12,8 @@
 # place, then verify), the settings guard (the deployment's PKN_* values must not move), the website
 # (scripts/publish-web.sh, promoted only after its preview answered) and the nightly CardTrader job
 # (scripts/deploy-cardtrader-daily-checkout.sh, only when the job's own files changed and its lock is free: a job that
-# is running is skipped, never waited for).
+# is running is skipped, never waited for). A verify that fails puts the release that served before back — the Pi
+# through its own installer, the overflow through scripts/nezopt-k3s.sh release — and still records the sha as failed.
 #
 # usage: scripts/auto-deploy-rust.sh [--dry-run | --status | --ack-migrations <sha>]
 #   --dry-run          print the plan (range, changed paths, decision) and run nothing; no fetch, no state change
@@ -32,6 +33,10 @@
 #   ENV_CMD (default: the same script's read-only `env`, printing the deployment's PKN_* settings as NAME=value),
 #   HEALTH_URL (https URL whose x-pokoin-release header is the Pi's release and which must answer 200; a file path
 #   or file:// URL holds the sha and stands for "answers", for tests), HEALTH_WAIT_S (120), HEALTH_INTERVAL_S (5),
+#   POKOIN_AUTODEPLOY_ROLLBACK (a failed verify puts the previous release back: on when HEALTH_URL is an http URL,
+#     which is a real run, and off otherwise, so a test stand-in never reaches the Pi; 1 forces it on, 0 forces it
+#     off whatever the URL), PI_HOST (pi-home) and PI_RUST_DIR (/srv/pokoin/rust), the release layout that
+#     scripts/install-pokoin-rust.py writes,
 #   WEB_CMD (default scripts/publish-web.sh of DEPLOY_CWD: upload with the sha, then --promote <version id>),
 #   POKOIN_WEB_VERSIONS_LOG (the log publish-web.sh writes; its newest `promoted` row is the website baseline),
 #   WEB_LIVE_URL (https://pokoin.com, checked after the promote),
@@ -95,6 +100,11 @@ JOB_DIR=${JOB_DIR:-$deploy_dir/cardtrader-daily}
 # The lock scripts/deploy-cardtrader-daily-checkout.sh waits on, and the nightly unit's ExecStart holds. This run never
 # waits for it: held means the job step is skipped, so no auto-deploy ever blocks on a job that is still running.
 JOB_LOCK=${POKOIN_CT_DAILY_LOCK:-$HOME/data/pokoin-catalog-refresh/daily.lock}
+# The Pi's release layout, the one scripts/deploy-pokoin-rust.sh and scripts/install-pokoin-rust.py write:
+# $PI_RUST_DIR/current links to releases/pokoin-api-<sha12>-aarch64, and the installer records the sha that link
+# serves in the unit's environment file, which is what the health URL reports.
+PI_HOST=${PI_HOST:-pi-home}
+PI_RUST_DIR=${PI_RUST_DIR:-/srv/pokoin/rust}
 
 # The Pi is out of service: the overflow is production on its own (docs/AUTO_DEPLOY.md). The unit says
 # which of the two this run deploys; pi+overflow keeps the old behaviour of deploying the Pi first.
@@ -311,6 +321,75 @@ verify_step() { # sha: the API step's own check, by the target
   return 0
 }
 
+# A failed verify means the release this run switched to is not serving, so both targets go back to what served
+# before it — through the same installers the forward path uses, which digest-check the artifact, move the link
+# atomically, restart the service and re-readiness-check it, and put themselves back when any of that fails.
+rollback_armed() { # a rollback reaches the live Pi, and HEALTH_URL is the real https URL in a run while the test
+  # suite's stand-in for it is a file: nothing is asked of the Pi or the overflow unless the URL says http
+  case "${POKOIN_AUTODEPLOY_ROLLBACK:-}" in
+    0) return 1 ;;
+    1) return 0 ;;
+    *) [[ "$HEALTH_URL" == http* ]] ;;
+  esac
+}
+pi_snapshot() { # the sha the Pi serves now, empty when it cannot be asked
+  local out
+  out=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$PI_HOST" "'$PI_RUST_DIR/current' --version" 2> /dev/null) || return 0
+  sed -n 's/.*"commit":"\([0-9a-f]\{40\}\)".*/\1/p' <<< "$out" | head -n1
+  return 0
+}
+pi_rollback() { # sha: the release that served before is serving again, 0 when it is
+  local sha=$1 prev_release dir served digest status
+  prev_release="$PI_RUST_DIR/releases/pokoin-api-${sha:0:12}-aarch64"
+  dir="/tmp/pokoin-rust-rollback-$sha"
+  served=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$PI_HOST" "'$prev_release' --version" 2> /dev/null || true)
+  if ! grep -q "\"commit\":\"$sha\"" <<< "$served"; then
+    log "rollback: $prev_release is not a $sha build, so the Pi keeps serving what it serves" | tee -a "$logf"
+    return 1
+  fi
+  digest=$(ssh -o BatchMode=yes -o ConnectTimeout=10 "$PI_HOST" "sha256sum '$prev_release'" 2> /dev/null | cut -d ' ' -f 1 || true)
+  if [[ ! "$digest" =~ ^[0-9a-f]{64}$ ]]; then
+    log "rollback: the digest of $prev_release could not be read, so the Pi keeps serving what it serves" | tee -a "$logf"
+    return 1
+  fi
+  ssh -o BatchMode=yes -o ConnectTimeout=10 "$PI_HOST" "mkdir -p '$dir'" 2> /dev/null || return 1
+  scp -q "$DEPLOY_CWD/scripts/install-pokoin-rust.py" "$PI_HOST:$dir/install.py" || return 1
+  scp -q "$DEPLOY_CWD/deploy/systemd/pokoin-rust-api.service" "$PI_HOST:$dir/api.service" || return 1
+  log "rollback: the Pi goes back to ${sha:0:12} through scripts/install-pokoin-rust.py" | tee -a "$logf"
+  if ssh -o BatchMode=yes -o ConnectTimeout=10 "$PI_HOST" \
+    "python3 '$dir/install.py' --candidate '$prev_release' --commit '$sha' --sha256 '$digest' --unit '$dir/api.service'" \
+    >> "$logf" 2>&1; then
+    status=0
+    log "rollback: the Pi is serving ${sha:0:12} again and answered ready" | tee -a "$logf"
+  else
+    status=1
+    log "ROLLBACK FAILED: the Pi is not back on ${sha:0:12}; the installer's own output is in $logf" | tee -a "$logf"
+  fi
+  ssh -o BatchMode=yes -o ConnectTimeout=10 "$PI_HOST" "rm -rf '$dir'" > /dev/null 2>&1 || true
+  return "$status"
+}
+rollback_release() { # tip prev_pi prev_ov: every target this run switched goes back to what served before it
+  local tip=$1 prev_pi=$2 prev_ov=$3
+  if [[ "$target" != overflow ]]; then
+    if [[ -n "$prev_pi" ]]; then
+      pi_rollback "$prev_pi" || true
+    else
+      log "rollback: the Pi's release before this run could not be read, so the Pi is left as it is" | tee -a "$logf"
+    fi
+  fi
+  if [[ -n "$prev_ov" ]]; then
+    log "rollback: the overflow goes back to ${prev_ov:0:12}" | tee -a "$logf"
+    if step release "$DEPLOY_CWD" "$RELEASE_CMD" "$prev_ov"; then
+      log "rollback: the overflow is serving ${prev_ov:0:12} again" | tee -a "$logf"
+    else
+      log "ROLLBACK FAILED: the overflow is still on $tip; run $RELEASE_CMD $prev_ov by hand" | tee -a "$logf"
+    fi
+  else
+    log "rollback: the overflow's release before this run could not be read, so it is left as it is" | tee -a "$logf"
+  fi
+  return 0
+}
+
 env_snapshot() { # the deployment's PKN_* settings, one NAME=value line each, sorted; empty when unreadable
   local out
   out=$(run_cmd "$DEPLOY_CWD" "$ENV_CMD" 2>&1) || true
@@ -497,7 +576,7 @@ tail_steps() { # tip: the website step, then the nightly-job step
 }
 
 run_sha() { # tip: the steps in order; records the final state
-  local tip=$1 failed_step="" settings_before=""
+  local tip=$1 failed_step="" settings_before="" prev_pi="" prev_ov=""
   step_failed=""
   record "$tip" started
   logf=$st/log/$tip.log
@@ -505,6 +584,15 @@ run_sha() { # tip: the steps in order; records the final state
   log "deploying $tip (target: $target)" | tee -a "$logf"
   # the deployment's settings, read before anything of this run can change them
   settings_before=$(env_snapshot)
+  # the releases this run is about to switch away from, read while they still serve, so a failed verify has
+  # somewhere to go back to. Nothing is asked of the Pi or the overflow when the rollback is not armed, and an
+  # overflow-only run never asks the Pi, because that run does not touch it.
+  if rollback_armed; then
+    if [[ "$target" != overflow ]]; then
+      prev_pi=$(pi_snapshot)
+    fi
+    prev_ov=$(overflow_release)
+  fi
   # With POKOIN_DEPLOY_TARGET=overflow this run touches neither the Pi nor SYNC_CMD: `nezopt-k3s.sh sync` follows the Pi's
   # release and rebuilds the env secret from the Pi's settings file, and its unit is blocked on purpose. The overflow
   # target activates the commit itself with scripts/nezopt-k3s.sh release <sha> (docs/NEZOPT_OVERFLOW.md).
@@ -526,6 +614,10 @@ run_sha() { # tip: the steps in order; records the final state
   elif ! tail_steps "$tip"; then failed_step=$step_failed
   fi
   if [[ -n "$failed_step" ]]; then
+    if [[ "$failed_step" == verify ]] && rollback_armed; then
+      log "rolling back the release this run switched to" | tee -a "$logf"
+      rollback_release "$tip" "$prev_pi" "$prev_ov"
+    fi
     record "$tip" failed "$failed_step"
     report "$tip failed $failed_step"
     log "FAILED at $failed_step for $tip (log: $logf). Not retried; see docs/AUTO_DEPLOY.md" | tee -a "$logf"

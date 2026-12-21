@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js';
 import { fetchExactNameCards, imageSrc, preferFullImage } from '@market/api.js';
 import { GAMES, game, gameIdFromHost, publicGamePath } from '@market/game.js';
-import { hasCardmarketGame } from '@market/identity.js';
+import { hasCardmarketGame, suggestMetaParts, suggestNameLines } from '@market/identity.js';
 import { priceGame } from '@market/inventory-price.js';
 import { cardReference, writeListingDrag } from '@market/chat-listing.js';
 import { conditionChipSrc, rarityIconSrc } from '@market/listing-meta.js';
@@ -492,7 +492,7 @@ export function PickBox(props) {
       <label class="c-pick" onPointerDown={(event) => { shiftOnCheck = Boolean(event.shiftKey); }}>
         <input
           type="checkbox"
-                    checked={Boolean(props.picked)}
+          checked={Boolean(props.picked)}
           aria-label={`Select ${props.row.cardName || 'row'} for pricing`}
           onChange={() => {
             const shift = shiftOnCheck;
@@ -652,11 +652,14 @@ export function LocationControl(props) {
             if (showMenu()) {
               const list = items();
               if (e.key === 'ArrowDown') {
+                // Nothing left after the filter: stepping would latch at -1.
+                if (!list.length) return;
                 e.preventDefault();
-                setActive((i) => Math.min(list.length - 1, i + 1));
+                setActive((i) => Math.max(0, Math.min(list.length - 1, i + 1)));
                 return;
               }
               if (e.key === 'ArrowUp') {
+                if (!list.length) return;
                 e.preventDefault();
                 setActive((i) => Math.max(0, i - 1));
                 return;
@@ -668,9 +671,21 @@ export function LocationControl(props) {
                 return;
               }
               if (e.key === 'Escape') {
+                // Ending the box edit is the editor's business: the desk's Escape
+                // would throw the queue selection away underneath it.
+                e.preventDefault();
+                e.stopPropagation();
+                setFiltering(false);
                 setOpen(false);
                 return;
               }
+            }
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              e.stopPropagation();
+              setDraft(props.row.location ?? '');
+              e.currentTarget.blur();
+              return;
             }
             if (e.key === 'Enter') e.currentTarget.blur();
           }}
@@ -763,6 +778,8 @@ export function PriceControl(props) {
     && !(priceTyped() && String(priceTyped()).trim());
   const unpricedOnLoad = () => Boolean(props.priceOnLoad) && !(Number(row().pricePkn) > 0);
   let priceField = null;
+  /** Escape restores the box; the blur that follows must then commit nothing. */
+  let priceEscaping = false;
   createEffect(
     // `undefined` while the seller types: their text is the value, and nothing
     // the row does may repaint the field under them.
@@ -804,6 +821,11 @@ export function PriceControl(props) {
           setPriceTyped(e.currentTarget.value);
         }}
         onBlur={(e) => {
+          if (priceEscaping) {
+            priceEscaping = false;
+            setPriceTyped(null);
+            return;
+          }
           const r = row();
           const commit = priceFieldBlur(r, e.currentTarget.value, currency(), priceTyped() !== null);
           setPriceTyped(null);
@@ -818,7 +840,11 @@ export function PriceControl(props) {
         onKeyDown={(e) => {
           if (e.key === 'Enter') e.currentTarget.blur();
           if (e.key === 'Escape') {
-            setPriceTyped(null);
+            // The price goes back to what the row holds and the box closes without a
+            // write; the queue keeps its selection and its staged bulk edits (P0-WEB-3).
+            e.preventDefault();
+            e.stopPropagation();
+            priceEscaping = true;
             e.currentTarget.value = priceInputFromPkn(row().pricePkn, currency());
             e.currentTarget.blur();
           }
@@ -1049,6 +1075,8 @@ function PrintingSuggestList(props) {
         <For each={props.results}>
           {(card, i) => {
             const hero = () => suggestHeroSrc(card);
+            const names = suggestNameLines(card);
+            const meta = suggestMetaParts(card, ' ');
             return (
               <ThumbZoom
                 src={hero()}
@@ -1070,9 +1098,16 @@ function PrintingSuggestList(props) {
                   }}
                 >
                   <Show when={card.image}><img class="scan-replace-thumb" src={card.image} alt="" /></Show>
-                  <span class="scan-replace-name">{card.name}</span>
+                  <span class="scan-replace-name">
+                    <span class="scan-replace-title">{names.title}</span>
+                    <Show when={names.sub}><span class="scan-replace-sub">{names.sub}</span></Show>
+                  </span>
                   <em class="scan-replace-meta">
-                    <span>{[card.set, card.number].filter(Boolean).join(' ')}</span>
+                    <span class="scan-replace-meta-text">
+                      <span class="scan-replace-before">{meta.before}</span>
+                      <Show when={meta.number}><b class="scan-replace-num">{meta.number}</b></Show>
+                      <Show when={meta.after}><span class="scan-replace-after">{meta.after}</span></Show>
+                    </span>
                     <Show when={card.set}>
                       <span class="scan-replace-set-icon" aria-hidden="true">
                         <ExpansionMark
@@ -1096,9 +1131,13 @@ function PrintingSuggestList(props) {
 
 function suggestKeyDown(e, { results, active, setActive, onPick, onEscape }) {
   if (e.key === 'ArrowDown') {
+    // An empty list has nowhere to walk, and stepping it latched the cursor at -1,
+    // where it stayed until the next results arrived. (P1-WEB-10)
+    if (!results.length) return;
     e.preventDefault();
-    setActive((i) => Math.min(results.length - 1, i + 1));
+    setActive((i) => Math.max(0, Math.min(results.length - 1, i + 1)));
   } else if (e.key === 'ArrowUp') {
+    if (!results.length) return;
     e.preventDefault();
     setActive((i) => Math.max(0, i - 1));
   } else if (e.key === 'Enter' && results[active]) {
@@ -1385,7 +1424,12 @@ function ReplacePrinting(props) {
             active: active(),
             setActive,
             onPick: pickHit,
-            onEscape: () => props.onClose(),
+            onEscape: () => {
+              // Closing the picker is this search's business; the desk must not also
+              // run its cancel underneath (P0-WEB-3).
+              e.stopPropagation();
+              props.onClose();
+            },
           })}
         />
       </span>

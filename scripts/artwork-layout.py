@@ -84,7 +84,7 @@ MEP_ILLUSTRATION_RE = re.compile(r"\bmep\s*0?(?:3[7-9]|4[0-9]|5[0-9]|6[0-3])\b",
 # JP First Partner illustration 101/M-P–124/M-P and Paldea M-P 125–127.
 # Not 019/M-P McDonald's (framed window).
 MP_ILLUSTRATION_RE = re.compile(
-    r"\b1(?:0[1-9]|1[0-9]|2[0-4])\s*/\s*m-p\b|\bm-p\s*12[5-7]\b",
+    r"\b1(?:0[1-9]|1[0-9]|2[0-7])\s*/\s*m-p\b|\bm-p\s*12[5-7]\b",
     re.I,
 )
 # Regular reverse / Poké Ball / Master Ball foil keeps the framed art box.

@@ -74,13 +74,14 @@ import { GameSelect, LangToggle, PrintLangToggle } from './SearchToggles.jsx';
 import { afterPaint as navigateAfterPaint } from '../lib/yield-nav.js';
 
 // ---------------------------------------------------------------------------
-// Lazy engine: one chunk (ranker + catalog), loaded on focus or idle.
+// Lazy engine: one chunk (ranker + catalog), loaded on focus or first key.
+// The same module market/src/search-recall.js loads, so one download serves both.
 const [engine, setEngine] = createSignal(null);
 let enginePromise = null;
 
 export function loadSuggestEngine() {
   if (!enginePromise) {
-    enginePromise = import('../lib/suggest-engine.js').then(
+    enginePromise = import('@market/suggest-engine.js').then(
       (module) => {
         setEngine(() => module);
         return module;
@@ -102,9 +103,9 @@ const RESULTS_COUNT_DELAY_MS = 150;
 const SEARCH_MAX_CHARS = 200;
 
 /**
- * Evaluate the engine on search intent (pointer down, focus, first key), after
- * the browser paints that interaction. Its chunks are already in the HTTP
- * cache: index.html prefetches them at idle priority (vite.config.js).
+ * Evaluate the engine on search intent (pointer over, pointer down, focus,
+ * first key), after the browser paints that interaction. Nothing in the HTML
+ * downloads it earlier: index.html carries no prefetch for it (vite.config.js).
  */
 function loadSuggestEngineOnIntent() {
   if (enginePromise) return;
@@ -1036,7 +1037,10 @@ export default function SearchBox(props) {
           <GameSelect />
           <LangToggle />
         </div>
-        <span class={['search-input-wrap', { 'has-value': query().length > 0 }]}>
+        <span
+          class={['search-input-wrap', { 'has-value': query().length > 0 }]}
+          onPointerEnter={() => loadSuggestEngineOnIntent()}
+        >
           <input
             id={inputId}
             type="search"

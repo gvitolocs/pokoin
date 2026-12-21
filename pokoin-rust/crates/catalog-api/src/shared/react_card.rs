@@ -569,6 +569,16 @@ pub fn to_react_card(row: &Value) -> Value {
     for (key, value) in quote_entries(&normalized) {
         card.insert(key, value);
     }
+    // The sold median is the only figure a card with no ask may show ("Last
+    // sold"). Only a positive one travels: a null / zero median must leave the
+    // tile with no sold quote, never a fabricated 0 EUR.
+    let median_sold_eur = js::number(js::nullish_or(
+        js::get(&normalized, "medianSoldEur"),
+        js::get(&normalized, "median_sold_eur"),
+    ));
+    if median_sold_eur.is_finite() && median_sold_eur > 0.0 {
+        card.insert("medianSoldEur".into(), js::js_json_number(median_sold_eur));
+    }
 
     Value::Object(card)
 }
@@ -1019,6 +1029,24 @@ mod tests {
         // The day counts behind the percentage travel with it, or the tile drops the chip.
         assert_eq!(card["trendRecentDays"], json!(6));
         assert_eq!(card["trendBaselineDays"], json!(5));
+    }
+
+    #[test]
+    fn to_react_card_forwards_a_positive_sold_median_only() {
+        // "Last sold" needs the median; a null or zero one must stay absent so
+        // the tile renders "No offers" rather than a fabricated 0 EUR.
+        let card = to_react_card(&json!({ "card_id": 1, "medianSoldEur": 12.0 }));
+        assert_eq!(card["medianSoldEur"], json!(12));
+        let snake = to_react_card(&json!({ "card_id": 1, "median_sold_eur": 4.5 }));
+        assert_eq!(snake["medianSoldEur"], json!(4.5));
+        for row in [
+            json!({ "card_id": 1, "medianSoldEur": null }),
+            json!({ "card_id": 1, "medianSoldEur": 0 }),
+            json!({ "card_id": 1 }),
+        ] {
+            let card = to_react_card(&row);
+            assert!(card.get("medianSoldEur").is_none(), "{row}");
+        }
     }
 
     #[test]

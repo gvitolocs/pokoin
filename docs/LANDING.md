@@ -164,7 +164,7 @@ A tiny inline script in `<head>` sets `document.documentElement.classList.add("j
 | `home/landing.js` | Nav, reveals, counters, idle RPC, SW unregister, cookie banner Accept. |
 | `home/logo.png` | Nav + hero mark (7339 bytes). Also `/pokoin-512.png`. |
 | `home/favicon-48x48.png` / `favicon-96x96.png` | Google Search favicon (multiples of 48px). First `<link rel="icon">` on `/`. |
-| `home/working.html` + `home/working.gif` | API-down page. Copied to `/working.html`. Never show Cloudflare Tunnel 1033. No cookie banner. |
+| `home/working.html` + `home/working.gif` + `home/working.js` | API-down page. Copied to `/working.html`; the retry poller is the external `/home/working.js`, so the page has no inline script and the CSP needs no hash. Also loaded by the Worker fallback. Never show Cloudflare Tunnel 1033. No cookie banner. |
 | `home/satoshi.woff2` | Self-hosted Satoshi variable font. |
 | `scripts/build-web.sh` | Production build: landing + the Solid app (`/market/*`) into `dist-web/`. |
 | `vercel.json` | Headers, www redirect, `/marketplace*` (slash and no-slash) → `/market/index.html`, card shortlinks 302 to `/marketplace/en/cards/:id` (fallback; live hop is Cloudflare Worker `pokoin-shortlink`), `/api/*` → `api.pokoin.com`. |

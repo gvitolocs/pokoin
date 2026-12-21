@@ -34,6 +34,11 @@ function cardId(card) {
   return String(card?.id || card?.card_id || '');
 }
 
+/** Magic tip / rules cards are not singles: "Tip: …" never belongs in the grid. */
+export function isTipCardName(name) {
+  return /^tip:\s/i.test(String(name || '').trim());
+}
+
 export function createEnglishBrowseState(expansions, random = Math.random) {
   return {
     queue: shuffledCopy(westernCatalogExpansions(expansions), random).map((row) => ({
@@ -93,6 +98,9 @@ export async function fillEnglishBrowse(state, {
       }
       const nationality = String(card.nationality || '').trim().toLowerCase();
       if (nationality === 'japanese' || nationality === 'chinese') {
+        return false;
+      }
+      if (isTipCardName(card.name)) {
         return false;
       }
       if (!isSetDeskCard(card)) {

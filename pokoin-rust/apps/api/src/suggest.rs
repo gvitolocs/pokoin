@@ -5,12 +5,14 @@ use axum::extract::State;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use pokoin_api_common::compact::{
+    encode as compact_encode, Wanted, C1_CONTENT_TYPE, C1_FORMAT_HEADER,
+};
 use pokoin_search::{
     assemble_pokemon_suggest, catalog_sql_needed, clean_print_language, clean_text, empty_suggest,
     group_suggest_hits, parse_limit, redis_search_query, suggest_meili_hit_limit, SuggestHitPage,
     SuggestParts,
 };
-use pokoin_api_common::compact::{encode as compact_encode, Wanted, C1_CONTENT_TYPE, C1_FORMAT_HEADER};
 use serde_json::{json, Value};
 
 use crate::AppState;
@@ -51,11 +53,15 @@ pub async fn suggest(
     headers: HeaderMap,
     uri: axum::http::Uri,
 ) -> Response {
-
     let path = uri.path_and_query().map(|pq| pq.as_str()).unwrap_or("");
     let query_string = path.split_once('?').map(|(_, q)| q).unwrap_or("");
     // `?format=c1` / `c1v2`, or the c1 media type in `Accept`: the same body, columnar.
-    let wanted = Wanted::from_parts(headers.get(header::ACCEPT).and_then(|value| value.to_str().ok()), query_string);
+    let wanted = Wanted::from_parts(
+        headers
+            .get(header::ACCEPT)
+            .and_then(|value| value.to_str().ok()),
+        query_string,
+    );
     let params: Vec<(String, String)> =
         serde_urlencoded::from_str(query_string).unwrap_or_default();
     let param = |name: &str| {
@@ -66,7 +72,7 @@ pub async fn suggest(
     };
     let game = game_from(&headers, param("game").or_else(|| param("marketplaceGame")));
     if game != "pokemon" {
-        return multigame_suggest(state,headers,uri).await;
+        return multigame_suggest(state, headers, uri).await;
     }
     let query = clean_text(param("q").or_else(|| param("query")).unwrap_or(""), 80);
     let search_language = {
@@ -84,11 +90,18 @@ pub async fn suggest(
         }
     };
     let hydrate = param("hydrate") == Some("1");
-    let offset = param("offset").and_then(|value| value.parse::<i64>().ok()).unwrap_or(0).clamp(0, 10_000);
+    let offset = param("offset")
+        .and_then(|value| value.parse::<i64>().ok())
+        .unwrap_or(0)
+        .clamp(0, 10_000);
     let progressive = param("progressive") == Some("1") || offset > 0;
-    let row_limit = if progressive { parse_limit(param("limit"), 50, 500) } else if hydrate {
+    let row_limit = if progressive {
+        parse_limit(param("limit"), 50, 500)
+    } else if hydrate {
         parse_limit(param("limit"), 1000, 1000)
-    } else { POPUP_ROWS };
+    } else {
+        POPUP_ROWS
+    };
     let group_limit = if hydrate {
         row_limit
     } else {
@@ -100,45 +113,62 @@ pub async fn suggest(
             .unwrap_or("all"),
     );
     if query.is_empty() {
-        return json_as(wanted, 
+        return json_as(
+            wanted,
             &empty_suggest(&query, &game, "empty_query"),
             "public, max-age=5, s-maxage=30",
         );
     }
     if !language_ok(&search_language) {
-        return json_as(wanted, 
+        return json_as(
+            wanted,
             &empty_suggest(&query, &game, "meili_unavailable"),
             "public, max-age=5, s-maxage=15",
         );
     }
-    let hit_limit = if progressive { row_limit } else if hydrate || print_language != "all" {
+    let hit_limit = if progressive {
+        row_limit
+    } else if hydrate || print_language != "all" {
         1000
-    } else { suggest_meili_hit_limit(group_limit) };
+    } else {
+        suggest_meili_hit_limit(group_limit)
+    };
     let started = Instant::now();
     let page = if state.config.search_engine == "redis" {
         match redis_hits(&state, &query, "all", hit_limit, offset).await {
             Ok(page) => page,
             Err(error) => {
                 tracing::error!(%error, "redis suggest failed");
-                return json_as(wanted, 
+                return json_as(
+                    wanted,
                     &empty_suggest(&query, &game, "redis_error"),
                     "public, max-age=5, s-maxage=15",
                 );
             }
         }
     } else if state.config.search_engine == "meili" && state.config.meili_url.is_some() {
-        match meili_hits(&state, &query, hit_limit, offset, param("match") == Some("all")).await {
+        match meili_hits(
+            &state,
+            &query,
+            hit_limit,
+            offset,
+            param("match") == Some("all"),
+        )
+        .await
+        {
             Ok(page) => page,
             Err(error) => {
                 tracing::error!(%error, "marketplace-suggest failed");
-                return json_as(wanted, 
+                return json_as(
+                    wanted,
                     &empty_suggest(&query, &game, "meili_error"),
                     "public, max-age=5, s-maxage=15",
                 );
             }
         }
     } else {
-        return json_as(wanted, 
+        return json_as(
+            wanted,
             &empty_suggest(&query, &game, "meili_unavailable"),
             "public, max-age=5, s-maxage=15",
         );
@@ -149,7 +179,11 @@ pub async fn suggest(
     );
     let mut groups = group_suggest_hits(
         &page.hits,
-        if progressive { page.hits.len().max(1) as i64 } else { group_limit },
+        if progressive {
+            page.hits.len().max(1) as i64
+        } else {
+            group_limit
+        },
         if progressive {
             page.hits.len().max(1) as i64
         } else if hydrate || print_language != "all" {
@@ -207,7 +241,8 @@ pub async fn suggest(
     body["offset"] = json!(offset);
     body["nextOffset"] = json!(offset + incoming);
     body["exhaustive"] = json!(incoming < hit_limit || offset + incoming >= estimated);
-    json_as(wanted, 
+    json_as(
+        wanted,
         &body,
         "public, max-age=5, s-maxage=30, stale-while-revalidate=120",
     )
@@ -643,15 +678,29 @@ fn printing_ct_id(printing: &Value) -> Option<i64> {
     let id = printing
         .get("card_id")
         .or_else(|| printing.get("id"))
-        .and_then(|v| v.as_str().map(str::to_owned).or_else(|| v.as_i64().map(|n| n.to_string())))?;
-    let id = id.trim().parse::<i64>().ok().filter(|n| *n > 0 && n % 2 == 0)?;
+        .and_then(|v| {
+            v.as_str()
+                .map(str::to_owned)
+                .or_else(|| v.as_i64().map(|n| n.to_string()))
+        })?;
+    let id = id
+        .trim()
+        .parse::<i64>()
+        .ok()
+        .filter(|n| *n > 0 && n % 2 == 0)?;
     Some(id / 2)
 }
 
 fn suggest_ct_ids(groups: &[Value]) -> Vec<i64> {
     let mut ids = groups
         .iter()
-        .flat_map(|group| group.get("printings").and_then(|v| v.as_array()).into_iter().flatten())
+        .flat_map(|group| {
+            group
+                .get("printings")
+                .and_then(|v| v.as_array())
+                .into_iter()
+                .flatten()
+        })
         .filter_map(printing_ct_id)
         .collect::<Vec<_>>();
     ids.sort_unstable();
@@ -683,8 +732,6 @@ fn title_language(value: &str) -> String {
         _ => "en".into(),
     }
 }
-
-
 
 /// `json_ok` in the representation the client asked for. The compact form is
 /// sent as `application/json` so the edge compresses it, marks itself with
@@ -753,11 +800,64 @@ fn _json_error() -> Response {
         .into_response()
 }
 
-async fn multigame_suggest(state:AppState,headers:HeaderMap,uri:axum::http::Uri)->Response {
- let p=crate::catalog_api::params(&uri);
- let game=game_from(&headers,p.get("game").or_else(||p.get("marketplaceGame")).map(String::as_str));
- let query=clean_text(p.get("q").or_else(||p.get("query")).map(String::as_str).unwrap_or(""),80);
- if query.is_empty(){return json_ok(&empty_suggest(&query,&game,"empty_query"),"public, max-age=5, s-maxage=30")}
+/// A needle shorter than this is a 1–2 character typo. The zero-row fallback is a
+/// `word_similarity` scan of the whole catalogue (~1.3–3.3 s on a 125k-row Magic
+/// table) and such a needle matches nothing worth the scan, so it is skipped.
+const FALLBACK_MIN_NEEDLE_CHARS: usize = 3;
+
+/// Whether the zero-row fallback pass is worth running for `needle`.
+fn fallback_scan_wanted(needle: &str) -> bool {
+    needle.trim().chars().count() >= FALLBACK_MIN_NEEDLE_CHARS
+}
+
+/// The fallback pass, in a transaction of its own under `SET LOCAL
+/// statement_timeout`: a scan that outlives the budget is cancelled by the server
+/// instead of running to completion and holding a Postgres worker.
+async fn fallback_ids(
+    pool: &sqlx::PgPool,
+    sql: &str,
+    needle: &str,
+    like: &str,
+    row_limit: i64,
+    tokens: &[String],
+) -> Result<Vec<i64>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("set local statement_timeout='1500ms'")
+        .execute(&mut *tx)
+        .await?;
+    let mut statement = sqlx::query_scalar::<_, i64>(sql)
+        .bind(needle)
+        .bind(like)
+        .bind(row_limit);
+    for token in tokens {
+        statement = statement.bind(crate::game_search::like_pattern(token));
+    }
+    let ids = statement.fetch_all(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(ids)
+}
+
+async fn multigame_suggest(state: AppState, headers: HeaderMap, uri: axum::http::Uri) -> Response {
+    let p = crate::catalog_api::params(&uri);
+    let game = game_from(
+        &headers,
+        p.get("game")
+            .or_else(|| p.get("marketplaceGame"))
+            .map(String::as_str),
+    );
+    let query = clean_text(
+        p.get("q")
+            .or_else(|| p.get("query"))
+            .map(String::as_str)
+            .unwrap_or(""),
+        80,
+    );
+    if query.is_empty() {
+        return json_ok(
+            &empty_suggest(&query, &game, "empty_query"),
+            "public, max-age=5, s-maxage=30",
+        );
+    }
     // Same token coverage as the satellite results page: a character plus an
     // expansion code (`luffy op01`) or a code without its hyphen (`op01`) has to
     // find that expansion, not the rows whose name happens to resemble the phrase.
@@ -857,7 +957,9 @@ async fn multigame_suggest(state:AppState,headers:HeaderMap,uri:axum::http::Uri)
 
     // Fallback pass only when the fast indexed pass returned 0 rows (typos or
     // hyphen-stripped set codes whose search_text only stores the hyphenated form).
-    if ids.is_empty() {
+    // Gated on needle length, and a scan that times out answers no suggestions
+    // rather than failing the request or leaving a worker holding the catalogue.
+    if ids.is_empty() && fallback_scan_wanted(&needle) {
         let sql = format!(
             r#"select m.card_id from (
  select c.card_id,c.item_kind,c.search_weight,
@@ -868,29 +970,70 @@ async fn multigame_suggest(state:AppState,headers:HeaderMap,uri:axum::http::Uri)
  order by {ranking},case when m.item_kind='single' then 0 else 1 end,m.search_weight desc,m.card_id desc limit $3"#,
             predicate = coverage.predicate("$1", "$2"),
         );
-        let mut statement = sqlx::query_scalar::<_, i64>(&sql)
-            .bind(&needle)
-            .bind(&like)
-            .bind(row_limit);
-        for token in &tokens {
-            statement = statement.bind(crate::game_search::like_pattern(token));
-        }
-        ids = match statement.fetch_all(&pool).await {
-            Ok(r) => r,
-            Err(e) => return crate::catalog_api::failure(&e),
+        ids = match fallback_ids(&pool, &sql, &needle, &like, row_limit, &tokens).await {
+            Ok(ids) => ids,
+            Err(error) => {
+                tracing::warn!(%error, game = %game, needle = %needle,
+                    "satellite typeahead fallback scan skipped");
+                Vec::new()
+            }
         };
     }
- let cards=match crate::catalog_api::cards(&pool,&ids,&game).await {Ok(r)=>r,Err(e)=>return crate::catalog_api::failure(&e)};
- let mut groups=vec![];let mut names=HashMap::<String,usize>::new();
- for raw in cards {
-  let card=pokoin_catalog::react_record(&raw);let name=card["name"].as_str().unwrap_or("");if name.is_empty(){continue}
-  let key=name.to_lowercase();
-  let index=if let Some(i)=names.get(&key){*i}else {
-   if groups.len()>=cap as usize{continue}
-   let i=groups.len();groups.push(json!({"name":name,"printings":[]}));names.insert(key,i);i
-  };
-  let rows=groups[index]["printings"].as_array_mut().unwrap();if rows.len()<6{rows.push(card)}
- }
- let shown=groups.iter().map(|g|g["printings"].as_array().unwrap().len()).sum::<usize>();
- json_ok(&json!({"query":query,"game":game,"groups":groups,"count":shown,"shown":shown}),"public, max-age=5, s-maxage=30")
+    let cards = match crate::catalog_api::cards(&pool, &ids, &game).await {
+        Ok(r) => r,
+        Err(e) => return crate::catalog_api::failure(&e),
+    };
+    let mut groups = vec![];
+    let mut names = HashMap::<String, usize>::new();
+    for raw in cards {
+        let card = pokoin_catalog::react_record(&raw);
+        let name = card["name"].as_str().unwrap_or("");
+        if name.is_empty() {
+            continue;
+        }
+        let key = name.to_lowercase();
+        let index = if let Some(i) = names.get(&key) {
+            *i
+        } else {
+            if groups.len() >= cap as usize {
+                continue;
+            }
+            let i = groups.len();
+            groups.push(json!({"name":name,"printings":[]}));
+            names.insert(key, i);
+            i
+        };
+        let rows = groups[index]["printings"].as_array_mut().unwrap();
+        if rows.len() < 6 {
+            rows.push(card)
+        }
+    }
+    let shown = groups
+        .iter()
+        .map(|g| g["printings"].as_array().unwrap().len())
+        .sum::<usize>();
+    json_ok(
+        &json!({"query":query,"game":game,"groups":groups,"count":shown,"shown":shown}),
+        "public, max-age=5, s-maxage=30",
+    )
+}
+
+#[cfg(test)]
+mod fallback_tests {
+    use super::fallback_scan_wanted;
+
+    #[test]
+    fn a_one_or_two_character_needle_skips_the_catalogue_scan() {
+        assert!(!fallback_scan_wanted(""));
+        assert!(!fallback_scan_wanted("o"));
+        assert!(!fallback_scan_wanted("01"));
+        assert!(!fallback_scan_wanted("  ab  "));
+    }
+
+    #[test]
+    fn a_three_character_or_longer_needle_runs_the_scan() {
+        assert!(fallback_scan_wanted("op0"));
+        assert!(fallback_scan_wanted("luffy"));
+        assert!(fallback_scan_wanted("  charizard "));
+    }
 }
