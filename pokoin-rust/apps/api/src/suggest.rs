@@ -758,18 +758,41 @@ async fn multigame_suggest(state:AppState,headers:HeaderMap,uri:axum::http::Uri)
  let game=game_from(&headers,p.get("game").or_else(||p.get("marketplaceGame")).map(String::as_str));
  let query=clean_text(p.get("q").or_else(||p.get("query")).map(String::as_str).unwrap_or(""),80);
  if query.is_empty(){return json_ok(&empty_suggest(&query,&game,"empty_query"),"public, max-age=5, s-maxage=30")}
- let Some(pool)=crate::catalog_api::game_pool(&state,&game).await else{return crate::catalog_api::response(StatusCode::SERVICE_UNAVAILABLE,json!({"error":"Marketplace database unavailable."}),"no-store")};
- let cap=crate::catalog_api::limit(&p,"limit",12,24);
- let needle=query.to_lowercase();let like=format!("%{needle}%");
     // Same token coverage as the satellite results page: a character plus an
     // expansion code (`luffy op01`) or a code without its hyphen (`op01`) has to
     // find that expansion, not the rows whose name happens to resemble the phrase.
+    let needle = query.to_lowercase();
     let tokens = crate::game_search::query_tokens(&needle);
     let idx_tokens = crate::game_search::index_tokens(&needle);
+    // A phrase with no alphanumeric characters at all (`%%%`, `___`, `///`) can
+    // never match a candidate row: answer empty without dialing the pool.
+    if tokens.is_empty() && idx_tokens.is_empty() {
+        return json_ok(
+            &json!({"query": query, "game": game, "groups": [], "count": 0, "shown": 0}),
+            "public, max-age=5, s-maxage=30",
+        );
+    }
+    let Some(pool) = crate::catalog_api::game_pool(&state, &game).await else {
+        return crate::catalog_api::response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"error":"Marketplace database unavailable."}),
+            "no-store",
+        );
+    };
+    let cap = crate::catalog_api::limit(&p, "limit", 12, 24);
+    let like = crate::game_search::like_pattern(&needle);
     let coverage = crate::game_search::Coverage::new(tokens.len(), 4);
     let ranking = coverage.ranking("$1");
     let row_limit = (cap * 8).max(48);
     let idx_first = 4 + tokens.len();
+    let trigrams = crate::game_search::trigram_tokens(&idx_tokens);
+    // Short tokens (`v` in `039 v`) are filtered exactly inside the small
+    // materialized CTE instead of leaving the trigram pass to match them lossily.
+    let outer = if tokens.is_empty() {
+        String::new()
+    } else {
+        format!(" where {}", coverage.all("m.tflat"))
+    };
 
     // Fast indexed pass: hits `marketplace_search_candidates_search_text_trgm_idx`
     // (GIN) or `name_prefix`/`set_prefix` (btree) in ~5-25 ms instead of a full
@@ -785,7 +808,7 @@ async fn multigame_suggest(state:AppState,headers:HeaderMap,uri:axum::http::Uri)
  from public.marketplace_search_candidates c
  where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null
   and ({fast_pred}))
- select m.card_id from matched m
+ select m.card_id from matched m{outer}
  order by {ranking},case when m.item_kind='single' then 0 else 1 end,m.search_weight desc,m.card_id desc limit $3"#
         );
         let mut statement = sqlx::query_scalar::<_, i64>(&fast_sql)
@@ -793,12 +816,10 @@ async fn multigame_suggest(state:AppState,headers:HeaderMap,uri:axum::http::Uri)
             .bind(&like)
             .bind(row_limit);
         for token in &tokens {
-            statement = statement.bind(format!("%{token}%"));
+            statement = statement.bind(crate::game_search::like_pattern(token));
         }
-        if crate::game_search::has_trigram_token(&idx_tokens) {
-            for token in &idx_tokens {
-                statement = statement.bind(format!("%{token}%"));
-            }
+        for token in &trigrams {
+            statement = statement.bind(crate::game_search::like_pattern(token));
         }
         ids = match statement.fetch_all(&pool).await {
             Ok(r) => r,
@@ -815,8 +836,8 @@ async fn multigame_suggest(state:AppState,headers:HeaderMap,uri:axum::http::Uri)
  from public.marketplace_search_candidates c
  where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null
   and ((c.name_prefix >= ${lo_idx} and c.name_prefix < ${hi_idx}) or (c.set_prefix >= ${lo_idx} and c.set_prefix < ${hi_idx}))
-  and c.search_text ilike $2)
- select m.card_id from matched m
+  and c.search_text ilike $2 escape '\')
+ select m.card_id from matched m{outer}
  order by {ranking},case when m.item_kind='single' then 0 else 1 end,m.search_weight desc,m.card_id desc limit $3"#
             );
             let mut statement = sqlx::query_scalar::<_, i64>(&prefix_sql)
@@ -824,7 +845,7 @@ async fn multigame_suggest(state:AppState,headers:HeaderMap,uri:axum::http::Uri)
                 .bind(&like)
                 .bind(row_limit);
             for token in &tokens {
-                statement = statement.bind(format!("%{token}%"));
+                statement = statement.bind(crate::game_search::like_pattern(token));
             }
             statement = statement.bind(&tokens[0]).bind(&hi);
             ids = match statement.fetch_all(&pool).await {
@@ -852,7 +873,7 @@ async fn multigame_suggest(state:AppState,headers:HeaderMap,uri:axum::http::Uri)
             .bind(&like)
             .bind(row_limit);
         for token in &tokens {
-            statement = statement.bind(format!("%{token}%"));
+            statement = statement.bind(crate::game_search::like_pattern(token));
         }
         ids = match statement.fetch_all(&pool).await {
             Ok(r) => r,
