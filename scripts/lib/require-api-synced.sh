@@ -4,19 +4,23 @@
 #   scripts/lib/require-api-synced.sh [--repo-dir DIR] <target-commit>
 #
 # Modes:
-#   - When POKOIN_API_HEALTH_URL is set (e.g. file:// in tests or a custom HTTP endpoint):
-#     reads the release SHA from JSON `.release` or HTTP `x-pokoin-release` header.
-#   - Default (production deploys from nezopt): checks BOTH live origins directly so neither can lag behind:
+#   - Default (production deploys from nezopt): checks BOTH live origins directly and fails closed when either one
+#     cannot be probed, so neither can lag behind unnoticed:
 #     1. pi-home:        ssh pi-home 'curl -fsS http://127.0.0.1:18082/health' -> .release
 #     2. nespc overflow: ssh nes@192.168.178.47 'readlink ~/pokoin-overflow/data/rust/current' -> releases/<sha>
-#     Falls back to cache-busted HTTPS x-pokoin-release probes if SSH is unavailable (ignoring the
-#     intentional "nez-k3s" overflow label when a hex commit SHA is returned).
+#   - POKOIN_API_HEALTH_URL verifies ONE endpoint instead (file:// in tests, or a custom HTTP endpoint): the release
+#     SHA is read from JSON `.release` or the HTTP `x-pokoin-release` header. Since it says nothing about the other
+#     origin, it is accepted only with POKOIN_API_ALLOW_SINGLE_ORIGIN=1.
+#   - With POKOIN_API_ALLOW_SINGLE_ORIGIN=1 and no SSH route to either host, the cache-busted HTTPS
+#     x-pokoin-release probe of pokoin.com is tried as that one origin (ignoring the intentional "nez-k3s"
+#     overflow label when a hex commit SHA is returned).
 #
 # Environment:
-#   POKOIN_API_HEALTH_URL   Optional single endpoint override (accepts file:///... for tests).
-#   POKOIN_API_PI_SSH       SSH target for pi-home (default: pi-home)
-#   POKOIN_API_OVERFLOW_SSH SSH target for nespc overflow (default: nes@192.168.178.47)
-#   POKOIN_ALLOW_API_SKEW   Set to 1 only for an explicit emergency override.
+#   POKOIN_API_HEALTH_URL          Optional single endpoint override (accepts file:///... for tests).
+#   POKOIN_API_PI_SSH              SSH target for pi-home (default: pi-home)
+#   POKOIN_API_OVERFLOW_SSH        SSH target for nespc overflow (default: nes@192.168.178.47)
+#   POKOIN_API_ALLOW_SINGLE_ORIGIN  Set to 1 to accept a check that covers one origin only.
+#   POKOIN_ALLOW_API_SKEW          Set to 1 only for an explicit emergency override.
 set -euo pipefail
 
 usage() {
@@ -78,7 +82,7 @@ check_origin_sha() {
     printf '%s\n' "$undeployed" | sed 's/^/  /' >&2
     echo "Deploy the Rust API to BOTH pi-home and nespc overflow first:" >&2
     echo "  scripts/build-pokoin-rust-release.sh && scripts/deploy-pokoin-rust.sh" >&2
-    echo "  ssh nes@192.168.178.47 'POKOIN_REPO=\$HOME/Projects/pokoin ~/Projects/pokoin/scripts/nezopt-k3s.sh release ${TARGET_SHA:0:12}'" >&2
+    echo "  ssh nes@192.168.178.47 'POKOIN_REPO=\$HOME/Projects/pokoin ~/Projects/pokoin/scripts/nezopt-k3s.sh release ${TARGET_SHA}'" >&2
     echo "Emergency override: POKOIN_ALLOW_API_SKEW=1" >&2
     exit 1
   fi
@@ -114,7 +118,14 @@ read_url_release() {
   printf '%s\n' "$rel"
 }
 
+SINGLE_ORIGIN="${POKOIN_API_ALLOW_SINGLE_ORIGIN:-0}"
+
 if [ -n "${POKOIN_API_HEALTH_URL:-}" ]; then
+  if [ "$SINGLE_ORIGIN" != "1" ]; then
+    echo "require-api-synced: REFUSED POKOIN_API_HEALTH_URL verifies one endpoint only: it says nothing about the other origin." >&2
+    echo "  Unset POKOIN_API_HEALTH_URL to probe both live origins, or accept a one-origin check with POKOIN_API_ALLOW_SINGLE_ORIGIN=1." >&2
+    exit 1
+  fi
   if ! LIVE_SHA="$(read_url_release "$POKOIN_API_HEALTH_URL" 1)"; then
     echo "require-api-synced: REFUSED cannot reach live API endpoint ($POKOIN_API_HEALTH_URL)" >&2
     exit 1
@@ -125,21 +136,39 @@ fi
 
 PI_SSH="${POKOIN_API_PI_SSH:-pi-home}"
 OVERFLOW_SSH="${POKOIN_API_OVERFLOW_SSH:-nes@192.168.178.47}"
-CHECKED=0
+PI_OK=0
+OV_OK=0
 
 if PI_JSON="$(ssh -n -o BatchMode=yes -o ConnectTimeout=5 "$PI_SSH" 'curl -fsS --max-time 5 http://127.0.0.1:18082/health' 2>/dev/null)"; then
   PI_SHA="$(printf '%s\n' "$PI_JSON" | jq -r '.release // empty' 2>/dev/null || true)"
   check_origin_sha "pi-home" "$PI_SHA"
-  CHECKED=$((CHECKED + 1))
+  PI_OK=1
 fi
 
 if OV_LINK="$(ssh -n -o BatchMode=yes -o ConnectTimeout=5 "$OVERFLOW_SSH" 'readlink "$HOME/pokoin-overflow/data/rust/current"' 2>/dev/null)"; then
   OV_SHA="${OV_LINK##*/}"
   check_origin_sha "nespc-overflow" "$OV_SHA"
-  CHECKED=$((CHECKED + 1))
+  OV_OK=1
 fi
 
-if [ "$CHECKED" -gt 0 ]; then
+if [ "$PI_OK" = 1 ] && [ "$OV_OK" = 1 ]; then
+  echo "require-api-synced: OK pi-home and nespc-overflow both verified for ${TARGET_SHA:0:12}"
+  exit 0
+fi
+
+missing=""
+[ "$PI_OK" = 1 ] || missing="pi-home"
+[ "$OV_OK" = 1 ] || missing="${missing:+$missing and }nespc-overflow"
+
+if [ "$SINGLE_ORIGIN" != "1" ]; then
+  echo "require-api-synced: REFUSED $missing could not be probed over ssh — BOTH pi-home and nespc-overflow have to be verified." >&2
+  echo "  Fix ssh to $PI_SSH and $OVERFLOW_SSH, or accept a one-origin check with POKOIN_API_ALLOW_SINGLE_ORIGIN=1." >&2
+  echo "  Emergency override: POKOIN_ALLOW_API_SKEW=1" >&2
+  exit 1
+fi
+
+if [ "$PI_OK" = 1 ] || [ "$OV_OK" = 1 ]; then
+  echo "require-api-synced: WARNING POKOIN_API_ALLOW_SINGLE_ORIGIN=1 — $missing was never verified; the origin that was is clean through ${TARGET_SHA:0:12}" >&2
   exit 0
 fi
 
@@ -152,5 +181,5 @@ for i in 1 2 3 4 5; do
   fi
 done
 
-echo "require-api-synced: REFUSED could not verify live Rust API release from pi-home, nespc-overflow, or $HTTPS_URL" >&2
+echo "require-api-synced: REFUSED could not verify live Rust API release from $PI_SSH, $OVERFLOW_SSH, or $HTTPS_URL" >&2
 exit 1
