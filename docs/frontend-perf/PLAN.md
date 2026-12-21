@@ -26,7 +26,7 @@ Read `node_modules/solid-js/CHEATSHEET.md` before writing Solid code. The
 ## Phase B — optimise the React app (fair optimised-React baseline)
 - [x] B1 Typeahead ranking: byte-identical (35,604-query oracle vs the original module, 0 diffs), 18.5× faster in Node.
 - [x] B2 Firestore off the entry chunk (cloud/fp-decouple, merged).
-- [x] B3 (Solid) engine off the entry, evaluated on search intent, chunks prefetched. React: spec queued for Qwen (`useSuggestEngine`).
+- [x] B3 (Solid) engine off the entry, evaluated on search intent. React: spec queued for Qwen (`useSuggestEngine`). The idle `index.html` chunk prefetch was later removed: it downloaded the 562 kB ranker on a cold `/marketplace` and fetched it again on the import. One `suggest` chunk now (named in `solid/vite.config.js`), loaded on pointer-enter / focus / first key.
 - [x] B4 Expansion symbols load cdn.pokoin.com directly (no 301 per symbol).
 - [ ] B5 Duplicate image requests in the suggest popup — the bench counts real downloads; verify on the next run.
 - [ ] B6 art-shade canvas sampling (getImageData per image) off the input path.

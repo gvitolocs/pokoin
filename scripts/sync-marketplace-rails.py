@@ -519,6 +519,7 @@ def sold_trend_map(rows, *, today=None):
                 **trend,
                 "language": None,
                 "facet": f"{window_days}d:{TREND_FALLBACK_FACET}",
+                "medianPkn": ordered_days[0][1],
             }
             continue
         near_mint.setdefault(cid, {})[language] = (
@@ -529,6 +530,7 @@ def sold_trend_map(rows, *, today=None):
                 **trend,
                 "language": language,
                 "facet": f"{window_days}d:{TREND_CONDITION}:{language}",
+                "medianPkn": ordered_days[0][1],
             },
         )
     out: dict[str, dict] = {}
@@ -651,6 +653,10 @@ def stamp_trend(cards: list[dict]) -> list[dict]:
     The obsolete keys are CLEARED when this run found no qualifying trend, so a
     payload can never keep last release's percentage: what the tile receives is
     either this run's figure with its day counts, or nothing at all.
+
+    A card the tile SQL gave no `medianSoldEur` also picks up the latest sold
+    median of the same window, converted at PKN_USDT_PRICE — the honest "Last
+    sold" figure. A card that already carries a positive median keeps it.
     """
     trend = tile_trend_map()
     for card in cards or []:
@@ -663,6 +669,14 @@ def stamp_trend(cards: list[dict]) -> list[dict]:
         card["trendRecentDays"] = entry["recentDays"]
         card["trendBaselineDays"] = entry["baselineDays"]
         card["trendFacet"] = entry["facet"]
+        try:
+            existing = float(card.get("medianSoldEur"))
+        except (TypeError, ValueError):
+            existing = 0.0
+        if existing <= 0:
+            median_eur = eur_from_pkn(entry.get("medianPkn"))
+            if median_eur is not None:
+                card["medianSoldEur"] = median_eur
     return cards
 
 
@@ -1519,6 +1533,22 @@ def pkn_from_eur(eur) -> float | None:
     if amount <= 0 or rate <= 0:
         return None
     return round(amount / rate, 2)
+
+
+def eur_from_pkn(pkn) -> float | None:
+    """The EUR half of `pkn_from_eur`: 1 PKN = PKN_USDT_PRICE EUR.
+
+    This is the figure `market/src/tile-quote.js` reads as `medianSoldEur` and
+    shows as "Last sold", so it is only ever a real sold median — never an ask.
+    """
+    try:
+        amount = float(pkn)
+        rate = float(PKN_USDT_PRICE)
+    except (TypeError, ValueError):
+        return None
+    if amount <= 0 or rate <= 0:
+        return None
+    return round(amount * rate, 2)
 
 
 def overlay_pkn(cards: list[dict]) -> list[dict]:

@@ -1610,7 +1610,7 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 }
 .scan-replace-list button {
   display: grid;
-  grid-template-columns: 1.9rem 1fr auto;
+  grid-template-columns: 1.9rem fit-content(55%) minmax(0, 1fr);
   gap: 0.5rem;
   align-items: center;
   width: 100%;
@@ -1649,6 +1649,49 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   font-style: normal;
   color: var(--muted);
   font-size: 0.76rem;
+}
+/* The name cell: the search-language name over the English one, each on one line. */
+.scan-replace-name {
+  display: grid;
+  min-width: 0;
+  gap: 0.04rem;
+  line-height: 1.2;
+}
+.scan-replace-title,
+.scan-replace-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scan-replace-sub {
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.1;
+}
+/* One line for the set text, ending at the symbol: the free space stays between
+   the name and the set words, and only those words take the cut. */
+.scan-replace-list .scan-replace-meta {
+  justify-content: flex-end;
+  min-width: 0;
+}
+.scan-replace-meta-text {
+  display: flex;
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  min-width: 0;
+}
+.scan-replace-before,
+.scan-replace-after {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+/* The collector number out of the muted set line; it and the symbol stay whole. */
+.scan-replace-num {
+  color: #fff;
+  flex: none;
+  font-weight: 700;
 }
 .scan-replace-set-icon {
   display: inline-flex;
@@ -1799,7 +1842,7 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
 
 .scan-help { width: min(52rem, 94vw); max-height: 88vh; overflow: auto; }
 .scan-help-note { color: var(--muted); margin: 0 0 0.8rem; }
-.scan-help-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+.scan-help-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1rem; margin-bottom: 1rem; }
 .scan-help h3 { margin: 0 0 0.4rem; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--yellow); }
 .scan-help dl { margin: 0; }
 .scan-help dl div { display: grid; grid-template-columns: 11rem 1fr; gap: 0.6rem; padding: 0.2rem 0; border-bottom: 1px solid var(--scan-line); }
@@ -1812,6 +1855,13 @@ button.chip { cursor: pointer; font: inherit; font-size: 0.8rem; font-weight: 70
   border-bottom-width: 2px;
   border-radius: 5px;
   background: #000;
+}
+
+/* 11rem of key plus its meaning cannot fit a 344–390px phone: stack the rows so the
+   help sheet never scrolls sideways, where the whole point was to be readable. */
+@media (max-width: 720px) {
+  .scan-help dl div { grid-template-columns: minmax(0, 1fr); gap: 0.15rem; }
+  .scan-help dd { overflow-wrap: anywhere; }
 }
 
 .scan-done {

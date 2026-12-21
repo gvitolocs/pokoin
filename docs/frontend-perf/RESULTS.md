@@ -85,6 +85,12 @@ three builds served the same way and calling the live `api.pokoin.com`.
   `bindRailControls` forced a layout per rail. Addressed after ab1: engine
   chunks are prefetched (no evaluation) and evaluated on search intent; rail
   controls sync from the ResizeObserver's first callback.
+- A live Playwright pass on `pokoin.com/marketplace` later showed that prefetch
+  link was itself the regression: the cold load downloaded the 562 kB decoded
+  `suggest-rank` chunk (and `localized-names` twice over) before any search. The
+  `index.html` engine prefetch is gone; the ranker is one named `suggest` chunk
+  fetched on pointer-enter / focus / first key, and the card desk reads
+  `localized-names-data.js` instead of the ranker-carrying `localized-names.js`.
 - Solid typing script time (2.1 s vs 1.5 s React, mobile) came from row
   derivations recomputed on every read; addressed with per-row memos and a
   per-printing card/thumb cache. Era matching (`matchTcgEra`) is memoised for

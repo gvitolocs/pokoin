@@ -18,8 +18,23 @@ use serde_json::json;
 use crate::{limits, ApiState};
 
 pub const SATELLITE_HOSTS: [&str; 17] = [
-    "magic", "yugioh", "fab", "fleshandblood", "digimon", "dbs", "dragonball", "vanguard", "onepiece",
-    "lorcana", "starwars", "unionarena", "riftbound", "gundam", "sorcery", "palworld", "cyberpunk",
+    "magic",
+    "yugioh",
+    "fab",
+    "fleshandblood",
+    "digimon",
+    "dbs",
+    "dragonball",
+    "vanguard",
+    "onepiece",
+    "lorcana",
+    "starwars",
+    "unionarena",
+    "riftbound",
+    "gundam",
+    "sorcery",
+    "palworld",
+    "cyberpunk",
 ];
 
 const BASE_ORIGINS: [&str; 7] = [
@@ -80,12 +95,19 @@ fn url_origin(entry: &str) -> Result<String, ()> {
         return Err(());
     }
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let host_port = authority.rsplit('@').next().unwrap_or("").to_ascii_lowercase();
+    let host_port = authority
+        .rsplit('@')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
     if host_port.is_empty() {
         return Err(());
     }
     let default_port = if scheme == "https" { ":443" } else { ":80" };
-    let host_port = host_port.strip_suffix(default_port).unwrap_or(&host_port).to_owned();
+    let host_port = host_port
+        .strip_suffix(default_port)
+        .unwrap_or(&host_port)
+        .to_owned();
     Ok(format!("{scheme}://{host_port}"))
 }
 
@@ -97,17 +119,29 @@ fn first_header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
 pub fn cors_headers(request: &HeaderMap) -> Vec<(HeaderName, HeaderValue)> {
     let mut out: Vec<(HeaderName, HeaderValue)> = vec![
         (header::VARY, HeaderValue::from_static("Origin")),
-        (header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS")),
-        (header::ACCESS_CONTROL_MAX_AGE, HeaderValue::from_static("86400")),
+        (
+            header::ACCESS_CONTROL_ALLOW_METHODS,
+            HeaderValue::from_static("GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS"),
+        ),
+        (
+            header::ACCESS_CONTROL_MAX_AGE,
+            HeaderValue::from_static("86400"),
+        ),
     ];
     let origin = first_header(request, "origin").unwrap_or("");
     if !origin.is_empty() && origin != "null" && allowed_origins().iter().any(|o| o == origin) {
         if let Ok(v) = HeaderValue::from_str(origin) {
             out.push((header::ACCESS_CONTROL_ALLOW_ORIGIN, v));
-            out.push((header::ACCESS_CONTROL_ALLOW_CREDENTIALS, HeaderValue::from_static("true")));
+            out.push((
+                header::ACCESS_CONTROL_ALLOW_CREDENTIALS,
+                HeaderValue::from_static("true"),
+            ));
         }
     } else {
-        out.push((header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*")));
+        out.push((
+            header::ACCESS_CONTROL_ALLOW_ORIGIN,
+            HeaderValue::from_static("*"),
+        ));
     }
     let mut kept: Vec<String> = Vec::new();
     if let Some(requested) = first_header(request, "access-control-request-headers") {
@@ -116,13 +150,21 @@ pub fn cors_headers(request: &HeaderMap) -> Vec<(HeaderName, HeaderValue)> {
             if token.is_empty() || kept.contains(&token) || kept.len() >= MAX_ALLOW_HEADERS {
                 continue;
             }
-            if token.len() > 64 || !token.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') {
+            if token.len() > 64
+                || !token
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            {
                 continue;
             }
             kept.push(token);
         }
     }
-    let allow = if kept.is_empty() { DEFAULT_ALLOW_HEADERS.to_owned() } else { kept.join(",") };
+    let allow = if kept.is_empty() {
+        DEFAULT_ALLOW_HEADERS.to_owned()
+    } else {
+        kept.join(",")
+    };
     if let Ok(v) = HeaderValue::from_str(&allow) {
         out.push((header::ACCESS_CONTROL_ALLOW_HEADERS, v));
     }
@@ -136,12 +178,20 @@ pub fn merge_cors(response: &mut HeaderMap, request: &HeaderMap) {
     for value in response.get_all(header::VARY).iter() {
         for token in value.to_str().unwrap_or("").split(',') {
             let t = token.trim();
-            if !t.is_empty() && t != "*" && !t.eq_ignore_ascii_case("origin") && !vary.iter().any(|v| v == t) {
+            if !t.is_empty()
+                && t != "*"
+                && !t.eq_ignore_ascii_case("origin")
+                && !vary.iter().any(|v| v == t)
+            {
                 vary.push(t.to_owned());
             }
         }
     }
-    let names: Vec<HeaderName> = response.keys().filter(|k| k.as_str().starts_with("access-control-") || *k == header::VARY).cloned().collect();
+    let names: Vec<HeaderName> = response
+        .keys()
+        .filter(|k| k.as_str().starts_with("access-control-") || *k == header::VARY)
+        .cloned()
+        .collect();
     for name in names {
         response.remove(&name);
     }
@@ -165,11 +215,19 @@ impl Cidr {
     fn contains(&self, ip: &IpAddr) -> bool {
         match (self.net, ip) {
             (IpAddr::V4(n), IpAddr::V4(a)) => {
-                let mask = if self.prefix == 0 { 0 } else { u32::MAX << (32 - u32::from(self.prefix)) };
+                let mask = if self.prefix == 0 {
+                    0
+                } else {
+                    u32::MAX << (32 - u32::from(self.prefix))
+                };
                 u32::from(n) & mask == u32::from(*a) & mask
             }
             (IpAddr::V6(n), IpAddr::V6(a)) => {
-                let mask = if self.prefix == 0 { 0 } else { u128::MAX << (128 - u32::from(self.prefix)) };
+                let mask = if self.prefix == 0 {
+                    0
+                } else {
+                    u128::MAX << (128 - u32::from(self.prefix))
+                };
                 u128::from(n) & mask == u128::from(*a) & mask
             }
             _ => false,
@@ -184,7 +242,10 @@ fn parse_cidrs(text: &str) -> Vec<Cidr> {
         if entry.is_empty() {
             continue;
         }
-        let (addr, prefix) = entry.split_once('/').map(|(a, p)| (a, Some(p))).unwrap_or((entry, None));
+        let (addr, prefix) = entry
+            .split_once('/')
+            .map(|(a, p)| (a, Some(p)))
+            .unwrap_or((entry, None));
         let Some(ip) = normalize_ip(addr) else {
             tracing::error!(entry, "invalid trusted proxy entry");
             continue;
@@ -208,7 +269,8 @@ fn parse_cidrs(text: &str) -> Vec<Cidr> {
 fn trusted_proxies() -> &'static Vec<Cidr> {
     static LIST: OnceLock<Vec<Cidr>> = OnceLock::new();
     LIST.get_or_init(|| {
-        let text = std::env::var("POKOIN_TRUSTED_PROXY_CIDRS").unwrap_or_else(|_| "127.0.0.1/32,::1/128".into());
+        let text = std::env::var("POKOIN_TRUSTED_PROXY_CIDRS")
+            .unwrap_or_else(|_| "127.0.0.1/32,::1/128".into());
         parse_cidrs(&text)
     })
 }
@@ -238,9 +300,15 @@ pub fn resolve_client_ip(peer: Option<IpAddr>, headers: &HeaderMap) -> (String, 
     resolve_with(peer, headers, trusted_proxies())
 }
 
-fn resolve_with(peer: Option<IpAddr>, headers: &HeaderMap, list: &[Cidr]) -> (String, &'static str) {
+fn resolve_with(
+    peer: Option<IpAddr>,
+    headers: &HeaderMap,
+    list: &[Cidr],
+) -> (String, &'static str) {
     let peer = peer.map(|p| normalize_ip(&p.to_string()).unwrap_or(p));
-    let peer_text = peer.map(|p| p.to_string()).unwrap_or_else(|| "unknown".into());
+    let peer_text = peer
+        .map(|p| p.to_string())
+        .unwrap_or_else(|| "unknown".into());
     let Some(peer_ip) = peer.filter(|p| is_trusted(p, list)) else {
         return (peer_text, "peer");
     };
@@ -252,10 +320,18 @@ fn resolve_with(peer: Option<IpAddr>, headers: &HeaderMap, list: &[Cidr]) -> (St
             }
         }
     }
-    let xff: Vec<&str> = headers.get_all("x-forwarded-for").iter().filter_map(|v| v.to_str().ok()).collect();
+    let xff: Vec<&str> = headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .collect();
     if !xff.is_empty() {
         let joined = xff.join(",");
-        let entries: Vec<&str> = joined.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+        let entries: Vec<&str> = joined
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
         if entries.len() <= 20 {
             for entry in entries.iter().rev() {
                 match normalize_ip(entry) {
@@ -269,7 +345,13 @@ fn resolve_with(peer: Option<IpAddr>, headers: &HeaderMap, list: &[Cidr]) -> (St
     (peer_text, "peer")
 }
 
-const CLIENT_IP_HEADERS: [&str; 5] = ["cf-connecting-ip", "x-forwarded-for", "x-real-ip", "true-client-ip", "x-client-ip"];
+const CLIENT_IP_HEADERS: [&str; 5] = [
+    "cf-connecting-ip",
+    "x-forwarded-for",
+    "x-real-ip",
+    "true-client-ip",
+    "x-client-ip",
+];
 
 /// `applyTrustedClientIp(req)`: only the trusted answer reaches handlers.
 pub fn apply_trusted_client_ip(peer: Option<IpAddr>, headers: &mut HeaderMap) -> String {
@@ -278,7 +360,12 @@ pub fn apply_trusted_client_ip(peer: Option<IpAddr>, headers: &mut HeaderMap) ->
         headers.remove(name);
     }
     if let Ok(v) = HeaderValue::from_str(&ip) {
-        for name in ["cf-connecting-ip", "x-forwarded-for", "x-real-ip", "x-pokoin-client-ip"] {
+        for name in [
+            "cf-connecting-ip",
+            "x-forwarded-for",
+            "x-real-ip",
+            "x-pokoin-client-ip",
+        ] {
             headers.insert(HeaderName::from_static(name), v.clone());
         }
     }
@@ -287,7 +374,10 @@ pub fn apply_trusted_client_ip(peer: Option<IpAddr>, headers: &mut HeaderMap) ->
 
 /// `clientIp(req)` for handlers (the security layer stamped `x-pokoin-client-ip`).
 pub fn client_ip(headers: &HeaderMap) -> String {
-    first_header(headers, "x-pokoin-client-ip").filter(|s| !s.is_empty()).map(str::to_owned).unwrap_or_else(|| resolve_client_ip(None, headers).0)
+    first_header(headers, "x-pokoin-client-ip")
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| resolve_client_ip(None, headers).0)
 }
 
 // ---- cache-poisoning guard -------------------------------------------------------
@@ -298,7 +388,12 @@ pub fn game_selected_outside_url(uri: &Uri, headers: &HeaderMap) -> bool {
     if query.has("game") {
         return false;
     }
-    for name in ["x-pokoin-game", "x-pokoin-host", "x-forwarded-host", "x-original-host"] {
+    for name in [
+        "x-pokoin-game",
+        "x-pokoin-host",
+        "x-forwarded-host",
+        "x-original-host",
+    ] {
         if first_header(headers, name).is_some_and(|v| !v.trim().is_empty()) {
             return true;
         }
@@ -306,8 +401,16 @@ pub fn game_selected_outside_url(uri: &Uri, headers: &HeaderMap) -> bool {
     let origin = first_header(headers, "origin").unwrap_or("").trim();
     if !origin.is_empty() {
         if let Ok(o) = url_origin(origin) {
-            let host = o.split("://").nth(1).unwrap_or("").split(':').next().unwrap_or("");
-            return SATELLITE_HOSTS.iter().any(|s| host == format!("{s}.pokoin.com"));
+            let host = o
+                .split("://")
+                .nth(1)
+                .unwrap_or("")
+                .split(':')
+                .next()
+                .unwrap_or("");
+            return SATELLITE_HOSTS
+                .iter()
+                .any(|s| host == format!("{s}.pokoin.com"));
         }
     }
     false
@@ -334,16 +437,58 @@ struct RouteLimit {
     class: LimitClass,
 }
 
-fn route_limits() -> [RouteLimit; 7] {
+fn route_limits() -> [RouteLimit; 14] {
     use LimitClass::{BestEffort, Global};
     [
-        RouteLimit { method: Method::POST, path: "/api/register-email", scope: "register-email-ip", limit: 10, window_seconds: 3600, class: Global },
-        RouteLimit { method: Method::POST, path: "/api/verify-email-signup", scope: "verify-signup-ip", limit: 30, window_seconds: 3600, class: Global },
+        RouteLimit {
+            method: Method::POST,
+            path: "/api/register-email",
+            scope: "register-email-ip",
+            limit: 10,
+            window_seconds: 3600,
+            class: Global,
+        },
+        RouteLimit {
+            method: Method::POST,
+            path: "/api/verify-email-signup",
+            scope: "verify-signup-ip",
+            limit: 30,
+            window_seconds: 3600,
+            class: Global,
+        },
         // Recognition proxies: each call is GPU/CPU work on a scan worker.
-        RouteLimit { method: Method::POST, path: "/api/scan/identify", scope: "scan-identify-ip", limit: 120, window_seconds: 60, class: BestEffort },
-        RouteLimit { method: Method::POST, path: "/api/scan/identify-album", scope: "scan-identify-album-ip", limit: 30, window_seconds: 60, class: BestEffort },
-        RouteLimit { method: Method::GET, path: "/api/scan/print", scope: "scan-print-ip", limit: 240, window_seconds: 60, class: BestEffort },
-        RouteLimit { method: Method::GET, path: "/api/scan/catalogs", scope: "scan-catalogs-ip", limit: 60, window_seconds: 60, class: BestEffort },
+        RouteLimit {
+            method: Method::POST,
+            path: "/api/scan/identify",
+            scope: "scan-identify-ip",
+            limit: 120,
+            window_seconds: 60,
+            class: BestEffort,
+        },
+        RouteLimit {
+            method: Method::POST,
+            path: "/api/scan/identify-album",
+            scope: "scan-identify-album-ip",
+            limit: 30,
+            window_seconds: 60,
+            class: BestEffort,
+        },
+        RouteLimit {
+            method: Method::GET,
+            path: "/api/scan/print",
+            scope: "scan-print-ip",
+            limit: 240,
+            window_seconds: 60,
+            class: BestEffort,
+        },
+        RouteLimit {
+            method: Method::GET,
+            path: "/api/scan/catalogs",
+            scope: "scan-catalogs-ip",
+            limit: 60,
+            window_seconds: 60,
+            class: BestEffort,
+        },
         // Journey steps: a page emits a couple of dozen, so the ceiling is roomy
         // and the class is the fail-open one — a reporting route must never be the
         // reason a write queue emptied.
@@ -355,17 +500,83 @@ fn route_limits() -> [RouteLimit; 7] {
             window_seconds: 60,
             class: BestEffort,
         },
+        // Money-moving routes: the method that changes a balance, a payout or an order.
+        // Per IP on the fail-closed global store, so the two LB origins count against one
+        // bucket instead of halving the ceiling. Every window is an hour and every ceiling
+        // is far above what a person does, so the only traffic these catch is scripted.
+        RouteLimit {
+            method: Method::POST,
+            path: "/api/transfer-account-balance",
+            scope: "money-transfer-ip",
+            limit: 60,
+            window_seconds: 3600,
+            class: Global,
+        },
+        RouteLimit {
+            method: Method::POST,
+            path: "/api/request-pkn-withdraw",
+            scope: "pkn-withdraw-ip",
+            limit: 30,
+            window_seconds: 3600,
+            class: Global,
+        },
+        RouteLimit {
+            method: Method::POST,
+            path: "/api/create-pkn-checkout-session",
+            scope: "pkn-checkout-ip",
+            limit: 60,
+            window_seconds: 3600,
+            class: Global,
+        },
+        RouteLimit {
+            method: Method::POST,
+            path: "/api/create-order-checkout-session",
+            scope: "order-checkout-ip",
+            limit: 120,
+            window_seconds: 3600,
+            class: Global,
+        },
+        // One endpoint, five actions (create, pay, decline, cancel, read-notifications).
+        RouteLimit {
+            method: Method::POST,
+            path: "/api/money-request",
+            scope: "money-request-ip",
+            limit: 300,
+            window_seconds: 3600,
+            class: Global,
+        },
+        RouteLimit {
+            method: Method::POST,
+            path: "/api/marketplace-orders",
+            scope: "marketplace-orders-ip",
+            limit: 240,
+            window_seconds: 3600,
+            class: Global,
+        },
+        RouteLimit {
+            method: Method::POST,
+            path: "/api/marketplace-buy-orders",
+            scope: "marketplace-buy-orders-ip",
+            limit: 240,
+            window_seconds: 3600,
+            class: Global,
+        },
     ]
 }
 
 fn route_limit(method: &Method, pathname: &str) -> Option<RouteLimit> {
-    route_limits().into_iter().find(|e| e.method == *method && e.path == pathname)
+    route_limits()
+        .into_iter()
+        .find(|e| e.method == *method && e.path == pathname)
 }
 
 /// The request-security middleware (`prepareRequest` + `enforceRouteLimits` + the
 /// securedWriteHead response pass). Apply it as the outermost API layer.
 pub async fn security_layer(api: ApiState, mut req: Request, next: Next) -> Response {
-    let peer = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip());
+    let peer = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|c| c.0.ip());
     let ip = apply_trusted_client_ip(peer, req.headers_mut());
     let request_headers = req.headers().clone();
     if req.method() == Method::OPTIONS {
@@ -383,15 +594,43 @@ pub async fn security_layer(api: ApiState, mut req: Request, next: Next) -> Resp
     if let Some(entry) = route_limit(req.method(), &pathname) {
         let identity = limits::ip_rate_identity(&ip);
         let verdict = match entry.class {
-            LimitClass::Global => limits::limit_global(&api, entry.scope, &identity, entry.limit, entry.window_seconds).await,
-            LimitClass::BestEffort => limits::limit_best_effort(&api, entry.scope, &identity, entry.limit, entry.window_seconds).await,
+            LimitClass::Global => {
+                limits::limit_global(
+                    &api,
+                    entry.scope,
+                    &identity,
+                    entry.limit,
+                    entry.window_seconds,
+                )
+                .await
+            }
+            LimitClass::BestEffort => {
+                limits::limit_best_effort(
+                    &api,
+                    entry.scope,
+                    &identity,
+                    entry.limit,
+                    entry.window_seconds,
+                )
+                .await
+            }
         };
         if !verdict.allowed || verdict.backend == "error" {
-            let retry = if verdict.retry_after_sec > 0 { verdict.retry_after_sec } else { entry.window_seconds as u64 };
-            let mut response = Response::new(Body::from(json!({"error": "Too many requests. Try again later.", "code": "rate_limited"}).to_string()));
+            let retry = if verdict.retry_after_sec > 0 {
+                verdict.retry_after_sec
+            } else {
+                entry.window_seconds as u64
+            };
+            let mut response = Response::new(Body::from(
+                json!({"error": "Too many requests. Try again later.", "code": "rate_limited"})
+                    .to_string(),
+            ));
             *response.status_mut() = StatusCode::TOO_MANY_REQUESTS;
             let h = response.headers_mut();
-            h.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+            h.insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/json"),
+            );
             h.insert(header::RETRY_AFTER, HeaderValue::from(retry));
             h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
             merge_cors(h, &request_headers);
@@ -403,8 +642,14 @@ pub async fn security_layer(api: ApiState, mut req: Request, next: Next) -> Resp
     let headers = response.headers_mut();
     merge_cors(headers, &request_headers);
     if outside {
-        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
-        headers.insert(HeaderName::from_static("cdn-cache-control"), HeaderValue::from_static("no-store"));
+        headers.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-store"),
+        );
+        headers.insert(
+            HeaderName::from_static("cdn-cache-control"),
+            HeaderValue::from_static("no-store"),
+        );
     }
     response
 }
@@ -429,15 +674,41 @@ mod tests {
     #[test]
     fn cors_policy() {
         let c = cors_headers(&h(&[("origin", "https://onepiece.pokoin.com")]));
-        let get = |c: &Vec<(HeaderName, HeaderValue)>, k: &str| c.iter().find(|(n, _)| n == k).map(|(_, v)| v.to_str().unwrap().to_owned());
-        assert_eq!(get(&c, "access-control-allow-origin").unwrap(), "https://onepiece.pokoin.com");
+        let get = |c: &Vec<(HeaderName, HeaderValue)>, k: &str| {
+            c.iter()
+                .find(|(n, _)| n == k)
+                .map(|(_, v)| v.to_str().unwrap().to_owned())
+        };
+        assert_eq!(
+            get(&c, "access-control-allow-origin").unwrap(),
+            "https://onepiece.pokoin.com"
+        );
         assert_eq!(get(&c, "access-control-allow-credentials").unwrap(), "true");
-        let c = cors_headers(&h(&[("origin", "https://evil.pokoin.com.example"), ("access-control-request-headers", "X-Foo, authorization,BAD_HEADER,x-foo")]));
+        let c = cors_headers(&h(&[
+            ("origin", "https://evil.pokoin.com.example"),
+            (
+                "access-control-request-headers",
+                "X-Foo, authorization,BAD_HEADER,x-foo",
+            ),
+        ]));
         assert_eq!(get(&c, "access-control-allow-origin").unwrap(), "*");
         assert!(get(&c, "access-control-allow-credentials").is_none());
-        assert_eq!(get(&c, "access-control-allow-headers").unwrap(), "x-foo,authorization");
-        assert_eq!(get(&cors_headers(&h(&[("origin", "http://localhost:5173")])), "access-control-allow-origin").unwrap(), "*");
-        let mut resp = h(&[("access-control-allow-origin", "*"), ("vary", "Accept-Encoding, origin")]);
+        assert_eq!(
+            get(&c, "access-control-allow-headers").unwrap(),
+            "x-foo,authorization"
+        );
+        assert_eq!(
+            get(
+                &cors_headers(&h(&[("origin", "http://localhost:5173")])),
+                "access-control-allow-origin"
+            )
+            .unwrap(),
+            "*"
+        );
+        let mut resp = h(&[
+            ("access-control-allow-origin", "*"),
+            ("vary", "Accept-Encoding, origin"),
+        ]);
         merge_cors(&mut resp, &h(&[("origin", "https://pokoin.com")]));
         assert_eq!(resp["access-control-allow-origin"], "https://pokoin.com");
         assert_eq!(resp["vary"], "Origin, Accept-Encoding");
@@ -451,35 +722,102 @@ mod tests {
             (Method::GET, "/api/scan/print"),
             (Method::GET, "/api/scan/catalogs"),
         ] {
-            let entry = route_limit(&method, path).unwrap_or_else(|| panic!("{path} has a route limit"));
+            let entry =
+                route_limit(&method, path).unwrap_or_else(|| panic!("{path} has a route limit"));
             assert_eq!(entry.class, LimitClass::BestEffort, "{path}");
             assert!(entry.limit > 0 && entry.window_seconds > 0);
         }
         // Signup stays on the fail-closed global store; health stays unlimited.
-        assert_eq!(route_limit(&Method::POST, "/api/register-email").unwrap().class, LimitClass::Global);
+        assert_eq!(
+            route_limit(&Method::POST, "/api/register-email")
+                .unwrap()
+                .class,
+            LimitClass::Global
+        );
         assert!(route_limit(&Method::GET, "/api/scan/health").is_none());
         assert!(route_limit(&Method::GET, "/api/scan/identify").is_none());
+    }
+
+    #[test]
+    fn money_routes_are_route_limited_on_the_global_store() {
+        for path in [
+            "/api/transfer-account-balance",
+            "/api/request-pkn-withdraw",
+            "/api/create-pkn-checkout-session",
+            "/api/create-order-checkout-session",
+            "/api/money-request",
+            "/api/marketplace-orders",
+            "/api/marketplace-buy-orders",
+        ] {
+            let entry = route_limit(&Method::POST, path).expect("a route limit");
+            assert_eq!(entry.class, LimitClass::Global, "{path}");
+            assert_eq!(entry.window_seconds, 3600, "{path}");
+            assert!(entry.limit >= 30, "{path} must not block a normal flow");
+        }
+        // Reads stay unlimited: only the method that moves money is counted.
+        assert!(route_limit(&Method::GET, "/api/money-request").is_none());
+        assert!(route_limit(&Method::GET, "/api/marketplace-orders").is_none());
+        assert!(route_limit(&Method::GET, "/api/marketplace-buy-orders").is_none());
     }
 
     #[test]
     fn client_ip_resolution() {
         let list = parse_cidrs("127.0.0.1/32,::1/128");
         let lo: IpAddr = "127.0.0.1".parse().unwrap();
-        assert_eq!(resolve_with(Some(lo), &h(&[("cf-connecting-ip", "203.0.113.9")]), &list).0, "203.0.113.9");
-        assert_eq!(resolve_with(Some(lo), &h(&[("cf-connecting-ip", "1.1.1.1, 2.2.2.2"), ("x-forwarded-for", "9.9.9.9, 127.0.0.1")]), &list).0, "9.9.9.9");
+        assert_eq!(
+            resolve_with(Some(lo), &h(&[("cf-connecting-ip", "203.0.113.9")]), &list).0,
+            "203.0.113.9"
+        );
+        assert_eq!(
+            resolve_with(
+                Some(lo),
+                &h(&[
+                    ("cf-connecting-ip", "1.1.1.1, 2.2.2.2"),
+                    ("x-forwarded-for", "9.9.9.9, 127.0.0.1")
+                ]),
+                &list
+            )
+            .0,
+            "9.9.9.9"
+        );
         let outsider: IpAddr = "198.51.100.7".parse().unwrap();
-        assert_eq!(resolve_with(Some(outsider), &h(&[("cf-connecting-ip", "1.2.3.4")]), &list), ("198.51.100.7".into(), "peer"));
-        assert_eq!(normalize_ip("[::ffff:10.0.0.1]").unwrap().to_string(), "10.0.0.1");
-        assert_eq!(resolve_with(Some(lo), &h(&[("x-forwarded-for", "garbage")]), &list).0, "127.0.0.1");
+        assert_eq!(
+            resolve_with(
+                Some(outsider),
+                &h(&[("cf-connecting-ip", "1.2.3.4")]),
+                &list
+            ),
+            ("198.51.100.7".into(), "peer")
+        );
+        assert_eq!(
+            normalize_ip("[::ffff:10.0.0.1]").unwrap().to_string(),
+            "10.0.0.1"
+        );
+        assert_eq!(
+            resolve_with(Some(lo), &h(&[("x-forwarded-for", "garbage")]), &list).0,
+            "127.0.0.1"
+        );
     }
 
     #[test]
     fn game_outside_url() {
         let u: Uri = "/api/x?q=1".parse().unwrap();
-        assert!(game_selected_outside_url(&u, &h(&[("x-pokoin-game", "one_piece")])));
-        assert!(game_selected_outside_url(&u, &h(&[("origin", "https://onepiece.pokoin.com")])));
-        assert!(!game_selected_outside_url(&u, &h(&[("origin", "https://pokoin.com")])));
+        assert!(game_selected_outside_url(
+            &u,
+            &h(&[("x-pokoin-game", "one_piece")])
+        ));
+        assert!(game_selected_outside_url(
+            &u,
+            &h(&[("origin", "https://onepiece.pokoin.com")])
+        ));
+        assert!(!game_selected_outside_url(
+            &u,
+            &h(&[("origin", "https://pokoin.com")])
+        ));
         let u: Uri = "/api/x?game=one_piece".parse().unwrap();
-        assert!(!game_selected_outside_url(&u, &h(&[("x-pokoin-game", "one_piece")])));
+        assert!(!game_selected_outside_url(
+            &u,
+            &h(&[("x-pokoin-game", "one_piece")])
+        ));
     }
 }

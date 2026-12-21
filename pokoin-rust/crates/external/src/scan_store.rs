@@ -983,6 +983,15 @@ pub async fn list_open_batches(db: &DbPools, seller_uid: &str) -> ApiResult<Valu
     ))
 }
 
+/// How many scan tabs one seller may hold open at once.
+const MAX_OPEN_BATCHES: i64 = 20;
+
+/// The per-seller lock that makes the open-tab cap and its insert one step
+/// (S-P2-5). Keyed by the seller's uid, so one seller never queues behind
+/// another's.
+const CREATE_BATCH_LOCK_SQL: &str =
+    "select pg_advisory_xact_lock(hashtext('scan_batch_create:' || $1))";
+
 /// Create a fresh open scan batch (PowerTools-style "+ New tab").
 pub async fn create_batch(
     db: &DbPools,
@@ -991,20 +1000,30 @@ pub async fn create_batch(
     defaults: &Value,
 ) -> ApiResult<Value> {
     let pool = writer(db).await?;
+    let clean_title = rules::clean_scan_text(title, 60);
+    let normalized = rules::normalize_defaults(defaults, &rules::default_batch_defaults());
+    let now_ms = crate::time_util::now_ms();
+    let mut tx = pool.begin().await?;
+    // The cap and the insert are one step under a per-seller advisory lock: two
+    // tabs opened together used to both count 19 and both land, so the cap only
+    // held for one seller at a time by luck. The key is the seller's own uid, so
+    // one seller never queues behind another's.
+    sqlx::query(CREATE_BATCH_LOCK_SQL)
+        .bind(seller_uid)
+        .execute(&mut *tx)
+        .await?;
     let open_count: i64 = sqlx::query_scalar(
         "select count(*) from public.scan_batches where seller_uid = $1 and status = 'open'",
     )
     .bind(seller_uid)
-    .fetch_one(&pool)
+    .fetch_one(&mut *tx)
     .await?;
-    if open_count >= 20 {
-        return Err(ApiError::conflict(
-            "You already have 20 open scan tabs. Close or submit one first.",
-        )
+    if open_count >= MAX_OPEN_BATCHES {
+        return Err(ApiError::conflict(format!(
+            "You already have {MAX_OPEN_BATCHES} open scan tabs. Close or submit one first."
+        ))
         .with_code("too_many_tabs"));
     }
-    let clean_title = rules::clean_scan_text(title, 60);
-    let normalized = rules::normalize_defaults(defaults, &rules::default_batch_defaults());
     let row = sqlx::query(
         "insert into public.scan_batches (seller_uid, status, title, defaults, defaults_version, defaults_history)
          values ($1, 'open', $2, $3::jsonb, 1, jsonb_build_array(jsonb_build_object('version', 1, 'defaults', $3::jsonb, 'changedAt', $4)))
@@ -1013,9 +1032,10 @@ pub async fn create_batch(
     .bind(seller_uid)
     .bind(&clean_title)
     .bind(&normalized)
-    .bind(crate::time_util::now_ms())
-    .fetch_one(&pool)
+    .bind(now_ms)
+    .fetch_one(&mut *tx)
     .await?;
+    tx.commit().await?;
     let mut val = row_value(&row);
     if let Some(obj) = val.as_object_mut() {
         obj.insert("active_count".into(), json!(0));
@@ -1418,7 +1438,7 @@ pub async fn ingest_scan(db: &DbPools, token: &str, body: &Value) -> ApiResult<V
     let pool = writer(db).await?;
     let mut tx = pool.begin().await?;
 
-    let Some(session) = session_for_token(&mut tx, token, true).await? else {
+    let Some((session, batch)) = lock_phone_session(&mut tx, token).await? else {
         tx.commit().await?;
         return Err(session_gone(false));
     };
@@ -1528,11 +1548,11 @@ pub async fn ingest_scan(db: &DbPools, token: &str, body: &Value) -> ApiResult<V
     )
     .await?;
     let batch_id = session["batch_id"].as_str().unwrap_or_default().to_string();
-    let batch_seller = session["seller_uid"].as_str().unwrap_or_default();
-    // Open or closed is decided by the row this transaction has just locked. The
-    // `batch_status` joined with the session is the value that was committed before
-    // the lock, so a submit that closed the batch in between stayed invisible here.
-    let batch = lock_batch(&mut tx, batch_seller, &batch_id, true).await?;
+    // `batch` is the row this transaction locked, ahead of the session
+    // (`lock_phone_session`), so open or closed is decided by what was committed
+    // at that moment. The `batch_status` joined with the session is the value
+    // that was committed before the lock, so a submit that closed the batch in
+    // between stayed invisible there.
     if batch
         .get("item_position")
         .and_then(Value::as_i64)
@@ -1913,6 +1933,43 @@ async fn lock_batch(
     Ok(value)
 }
 
+/// The phone's session and its batch, locked in the one canonical order: the
+/// batch first, then the session. `switch_session_batch` locks the two rows the
+/// same way, so a phone scan crossing a tab switch cannot take them in the
+/// opposite order and deadlock (S-P1-2).
+///
+/// The session is read unlocked to learn its batch, the batch is locked, then the
+/// session is locked and re-read. A tab switch that landed in between retargeted
+/// the session to another batch, so the pair is retried once on the new batch;
+/// if it moved again the scan is refused rather than written to a batch the
+/// seller is not looking at.
+async fn lock_phone_session(
+    conn: &mut sqlx::PgConnection,
+    token: &str,
+) -> ApiResult<Option<(Value, Value)>> {
+    for _ in 0..2 {
+        let Some(probed) = session_for_token(conn, token, false).await? else {
+            return Ok(None);
+        };
+        let batch_id = probed["batch_id"].as_str().unwrap_or_default().to_string();
+        let seller_uid = probed["seller_uid"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let batch = lock_batch(conn, &seller_uid, &batch_id, true).await?;
+        let Some(session) = session_for_token(conn, token, true).await? else {
+            return Ok(None);
+        };
+        if session["batch_id"].as_str().unwrap_or_default() == batch_id {
+            return Ok(Some((session, batch)));
+        }
+    }
+    Err(
+        ApiError::conflict("This scan tab moved to another batch mid-scan. Pair again.")
+            .with_code("session_retargeted"),
+    )
+}
+
 async fn touch_sessions(conn: &mut sqlx::PgConnection, batch_id: &str) -> ApiResult<()> {
     sqlx::query("update public.scan_sessions set last_activity_at = now() where batch_id = $1::uuid and status <> 'ended'")
         .bind(batch_id)
@@ -2020,7 +2077,7 @@ pub async fn phone_set_defaults(db: &DbPools, token: &str, body: &Value) -> ApiR
     let mut tx = pool.begin().await?;
     let now = OffsetDateTime::now_utc();
     let now_ms = crate::time_util::now_ms();
-    let Some(session) = session_for_token(&mut tx, token, true).await? else {
+    let Some((session, batch)) = lock_phone_session(&mut tx, token).await? else {
         tx.commit().await?;
         return Err(session_gone(false));
     };
@@ -2042,14 +2099,10 @@ pub async fn phone_set_defaults(db: &DbPools, token: &str, body: &Value) -> ApiR
     }
     let session_id = session["id"].as_str().unwrap_or_default().to_string();
     let batch_id = session["batch_id"].as_str().unwrap_or_default().to_string();
-    let batch = sqlx::query("select * from public.scan_batches where id = $1::uuid for update")
-        .bind(&batch_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .map(|row| row_value(&row));
-    let Some(batch) = batch else {
+
+    if batch.get("id").is_none() {
         return Err(ApiError::not_found("Batch not found."));
-    };
+    }
     if batch.get("status").and_then(Value::as_str) != Some("open") {
         return Err(ApiError::new(409, "This batch is already closed.").with_code("batch_closed"));
     }
@@ -4058,7 +4111,10 @@ pub async fn mutate_batch(
 
 #[cfg(test)]
 mod tests {
-    use super::{session_id_of, session_rank, END_BATCH_SESSIONS_SQL, RETARGET_SESSION_SQL};
+    use super::{
+        session_id_of, session_rank, CREATE_BATCH_LOCK_SQL, END_BATCH_SESSIONS_SQL,
+        MAX_OPEN_BATCHES, RETARGET_SESSION_SQL,
+    };
     use serde_json::json;
 
     /// The live shape of the scan tables, the same dump the database tests
@@ -4155,5 +4211,109 @@ mod tests {
         );
         assert_eq!(session_id_of(&connected), "s1");
         assert_eq!(session_id_of(&json!({ "status": "waiting" })), "");
+    }
+
+    /// This module's own source, for the invariants no database can show.
+    const STORE_SOURCE: &str = include_str!("scan_store.rs");
+
+    /// One function's body, from its `async fn name(` to the next one.
+    fn fn_body(name: &str) -> &str {
+        let head = format!("async fn {name}(");
+        let start = STORE_SOURCE
+            .find(&head)
+            .unwrap_or_else(|| panic!("{head} is in the source"));
+        let rest = &STORE_SOURCE[start..];
+        let end = [rest.find("\nasync fn "), rest.find("\npub async fn ")]
+            .into_iter()
+            .flatten()
+            .min()
+            .unwrap_or(rest.len());
+        &rest[..end]
+    }
+
+    /// The one canonical lock order: a transaction that locks both tables takes
+    /// `scan_batches` first and `scan_sessions` second, so a phone scan crossing
+    /// a tab switch cannot take them the other way round and deadlock (S-P1-2).
+    #[test]
+    fn a_session_and_its_batch_are_always_locked_batch_first() {
+        let locked = fn_body("lock_phone_session");
+        let probed = locked
+            .find("session_for_token(conn, token, false)")
+            .expect("the session is read unlocked to learn its batch");
+        let batch = locked.find("lock_batch(").expect("the batch is locked");
+        let session = locked
+            .find("session_for_token(conn, token, true)")
+            .expect("the session is locked after it");
+        assert!(probed < batch && batch < session, "batch, then session");
+        assert!(
+            locked.contains(r#"session["batch_id"].as_str().unwrap_or_default() == batch_id"#),
+            "the locked session is re-checked against the batch the lock was taken on"
+        );
+        assert!(
+            locked.contains("for _ in 0..2"),
+            "a retarget mid-flight is retried once, not written through"
+        );
+
+        // Both phone paths that touch two tables go through it.
+        for name in ["ingest_scan", "phone_set_defaults"] {
+            let path = fn_body(name);
+            assert!(
+                path.contains("lock_phone_session("),
+                "{name} locks the two tables the one way"
+            );
+            assert!(
+                !path.contains("session_for_token(&mut tx, token, true)"),
+                "{name} no longer locks the session on its own"
+            );
+        }
+        // A heartbeat and a leave touch the session only, so they hold no second
+        // order to keep.
+        for name in ["heartbeat", "leave"] {
+            assert!(
+                !fn_body(name).contains("lock_batch("),
+                "{name} locks no batch, so its session lock cannot cross one"
+            );
+        }
+        // The tab switch keeps the same order it always did.
+        let switched = fn_body("switch_session_batch");
+        assert!(
+            switched.find("lock_batch(").unwrap_or(usize::MAX)
+                < switched.find("lock_session(").unwrap_or(0),
+            "the switch locks the batch before the session"
+        );
+    }
+
+    /// The open-tab cap is one step with its insert, under a lock the seller's own
+    /// uid keys (S-P2-5): two tabs opened together used to both count 19 and both
+    /// land.
+    #[test]
+    fn the_open_tab_cap_and_its_insert_are_one_locked_step() {
+        assert_eq!(MAX_OPEN_BATCHES, 20);
+        assert!(
+            CREATE_BATCH_LOCK_SQL.contains("pg_advisory_xact_lock"),
+            "the lock lives as long as the transaction"
+        );
+        assert!(
+            CREATE_BATCH_LOCK_SQL.contains("'scan_batch_create:' || $1"),
+            "the lock is keyed by the seller, so one never queues behind another"
+        );
+        let body = fn_body("create_batch");
+        let begin = body.find("pool.begin()").expect("one transaction");
+        let lock = body.find("CREATE_BATCH_LOCK_SQL").expect("the lock");
+        let count = body
+            .find("select count(*) from public.scan_batches")
+            .expect("the cap");
+        let insert = body
+            .find("insert into public.scan_batches")
+            .expect("the insert");
+        let commit = body.find("tx.commit()").expect("the commit");
+        assert!(
+            begin < lock && lock < count && count < insert && insert < commit,
+            "lock, count, insert and commit are one step"
+        );
+        assert!(
+            body.contains("&mut *tx"),
+            "the cap and the insert run inside it"
+        );
     }
 }

@@ -125,6 +125,8 @@ export function DefaultsBar(props) {
   let locationSent = String(untrack(() => d().location ?? ''));
 
   createEffect(sizeOpen, (open) => {
+    // The desk counts this dialog as a modal: no row hotkey may land behind it.
+    props.onStackSetupChange?.(open);
     if (!open) return undefined;
     const onDoc = (event) => {
       if (sizeMenu && !sizeMenu.contains(event.target)) setSizeOpen(false);
@@ -248,6 +250,7 @@ export function DefaultsBar(props) {
       locationSent = location;
       setLocationDraft(location);
     },
+    closeStackSetup: () => setSizeOpen(false),
   });
   // Giuseppe 2026-10-04: the location applies while typing — a short pause is
   // enough, no Enter. Blur and Enter still commit immediately.
@@ -365,7 +368,18 @@ export function DefaultsBar(props) {
         </div>
         {/* Location + gear: the stack setup (cards per stack, stack, position)
             lives behind the gear, not on the bar. Every scan is one card. */}
-        <div ref={(el) => { sizeMenu = el; }} class={['sd-field grow sd-location', { 'is-full': props.stackFull, 'is-off': locationState().off }]}>
+        <div
+          ref={(el) => { sizeMenu = el; }}
+          class={['sd-field grow sd-location', { 'is-full': props.stackFull, 'is-off': locationState().off }]}
+          onKeyDown={(e) => {
+            // Escape belongs to this bar: it shuts the stack setup, it never
+            // reaches the desk's cancel underneath the dialog (P0-WEB-3).
+            if (e.key !== 'Escape' || !sizeOpen()) return;
+            e.preventDefault();
+            e.stopPropagation();
+            setSizeOpen(false);
+          }}
+        >
           <label for="scan-default-location">Location</label>
           <span class="sd-location-input">
             <input
@@ -396,11 +410,14 @@ export function DefaultsBar(props) {
                 if (showBoxMenu()) {
                   const list = menuItems();
                   if (e.key === 'ArrowDown') {
+                    // Nothing left after the filter: stepping would latch at -1.
+                    if (!list.length) return;
                     e.preventDefault();
-                    setBoxActive((i) => Math.min(list.length - 1, i + 1));
+                    setBoxActive((i) => Math.max(0, Math.min(list.length - 1, i + 1)));
                     return;
                   }
                   if (e.key === 'ArrowUp') {
+                    if (!list.length) return;
                     e.preventDefault();
                     setBoxActive((i) => Math.max(0, i - 1));
                     return;
@@ -411,9 +428,19 @@ export function DefaultsBar(props) {
                     return;
                   }
                   if (e.key === 'Escape') {
+                    // The box list closes; the desk's cancel must not run over a
+                    // selection the seller just made (P0-WEB-3).
+                    e.preventDefault();
+                    e.stopPropagation();
                     setBoxMenuOpen(false);
                     return;
                   }
+                }
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.currentTarget.blur();
+                  return;
                 }
                 blurOnEnter(e);
               }}

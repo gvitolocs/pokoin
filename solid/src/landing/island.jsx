@@ -22,12 +22,6 @@ function whenIdle(fn) {
 /** Longest a Popular chip waits for its warmed list before filling the box anyway. */
 const CHIP_WAIT_MS = 1500;
 
-/** The idle chip warm costs ~200 kB of engine plus its pages: not on slow or metered links. */
-function canWarmAtIdle() {
-  const link = typeof navigator === 'undefined' ? null : navigator.connection;
-  return !(link?.saveData || /(?:^|-)[23]g$/.test(String(link?.effectiveType || '')));
-}
-
 function mountSearch(form) {
   let mounted = null;
   let landing = null;
@@ -85,20 +79,20 @@ function mountSearch(form) {
     });
   }
   // Popular searches: fill the field and open the typeahead instead of leaving
-  // the page. Each chip's query is warmed ahead (SearchBox prewarmSuggest:
-  // engine, every suggest page, the results total, then the first thumbnails
-  // on hover / focus / touch), so the click paints its final list in one frame.
+  // the page. A chip warms its own query — one first suggest page — on hover,
+  // focus or touch, so the click paints without a round trip. Nothing warms on
+  // page load: chips most visitors never tap must not cost a dozen requests.
   const chips = [...(form.parentElement?.querySelectorAll('[data-landing-query]') || [])];
-  const warm = (query, thumbs) => start()
-    .then(() => (landing?.popularWarmable() ? landing.warmPopular(query, { thumbs }) : null));
+  const warm = (query) => start()
+    .then(() => (landing?.popularWarmable() ? landing.warmPopular(query) : null));
   for (const chip of chips) {
     const query = chip.getAttribute('data-landing-query') || '';
-    const warmThumbs = () => {
-      warm(query, true).catch(() => {});
+    const warmQuery = () => {
+      warm(query).catch(() => {});
     };
-    chip.addEventListener('pointerenter', warmThumbs, { once: true });
-    chip.addEventListener('focus', warmThumbs, { once: true });
-    chip.addEventListener('touchstart', warmThumbs, { once: true, passive: true });
+    chip.addEventListener('pointerenter', warmQuery, { once: true });
+    chip.addEventListener('focus', warmQuery, { once: true });
+    chip.addEventListener('touchstart', warmQuery, { once: true, passive: true });
     chip.addEventListener('click', (event) => {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.button) return;
       event.preventDefault();
@@ -109,7 +103,7 @@ function mountSearch(form) {
             fill(input, query, true);
             return undefined;
           }
-          const ready = landing.warmPopular(query, { thumbs: true }).catch(() => {});
+          const ready = landing.warmPopular(query).catch(() => {});
           return Promise.race([ready, new Promise((resolve) => setTimeout(resolve, CHIP_WAIT_MS))]).then(() => {
             input.focus();
             landing.fillSuggest(input, query);
@@ -120,15 +114,6 @@ function mountSearch(form) {
     });
   }
   whenIdle(startQuietly);
-  // A page per chip, for chips most visitors never tap: pay the idle warm for
-  // the first one only. The rest still warm ahead of a click, on their own
-  // pointer, focus or touch.
-  const firstChip = chips[0];
-  if (firstChip && canWarmAtIdle()) {
-    whenIdle(() => {
-      warm(firstChip.getAttribute('data-landing-query') || '', false).catch(() => {});
-    });
-  }
 }
 
 /** Type `value` into the SearchBox input the way a visitor would. */
