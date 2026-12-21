@@ -193,6 +193,7 @@ async fn setup(answer: Answer, doc: Option<Value>) -> Option<Env> {
         include_str!("sql/flow_listings.sql"),
         include_str!("../../../../scripts/sql/096_marketplace_outbox.sql"),
         include_str!("../../../../scripts/sql/115_seller_api_grants.sql"),
+        include_str!("../../../../scripts/sql/166_seller_api_key_binding.sql"),
         include_str!("../../../../scripts/sql/118_unpriced_paused_inventory.sql"),
         include_str!("../../../../scripts/sql/138_seller_pricing_groups.sql"),
         include_str!("sql/flow_riftbound_blueprints.sql"),

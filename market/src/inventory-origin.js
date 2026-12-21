@@ -6,6 +6,7 @@
  */
 
 import { isLiveInventoryListing } from './inventory-listings.js';
+import { normalizeConditionGrade } from './condition-filter.js';
 
 /** Origin ids in the order the inventory filter lists them. */
 export const ORIGINS = ['pokoin', 'cardrails', 'cardtrader', 'cardmarket', 'tcgplayer', 'csv'];
@@ -21,14 +22,17 @@ export const ORIGIN_LABELS = {
 
 const CARDTRADER_SOURCES = new Set(['cardtrader_seller_import', 'cardtrader_csv_import', 'cardtrader_live', 'cardtrader']);
 const CARDMARKET_SOURCES = new Set(['powertools_csv_import', 'cardmarket_csv_import']);
+const POKOIN_SOURCES = new Set(['pokoin_scan_batch', 'pokoin_user_nft', 'pokoin_collection_import']);
 
 /**
  * Origin of one listing row. An `origin` the API computed wins (it knows the
- * Card Rails connector keys); then an import `source`, then the Card Rails
- * key, then the source listing id prefix. The import beats the key: Card Rails
- * also binds keys to listings it pulled in from an existing CardTrader import,
- * and those came from CardTrader. A `ct:` id alone says nothing: Pokoin rows
- * pushed to CardTrader carry one too.
+ * Card Rails connector keys); then an import `source`, then Pokoin's own
+ * sources, then the Card Rails key, then the source listing id prefix. Pokoin
+ * wrote the rows of its own writers, so a connector key never calls them Card
+ * Rails; the connector only ever leaves `source` at its default. The import
+ * beats the key: Card Rails also binds keys to listings it pulled in from an
+ * existing CardTrader import, and those came from CardTrader. A `ct:` id alone
+ * says nothing: Pokoin rows pushed to CardTrader carry one too.
  */
 export function listingOrigin(row) {
   const given = String(row?.origin ?? '').trim().toLowerCase();
@@ -39,6 +43,7 @@ export function listingOrigin(row) {
   if (CARDMARKET_SOURCES.has(source)) return 'cardmarket';
   if (source === 'tcgplayer_csv_import') return 'tcgplayer';
   if (source === 'stock_csv_import') return 'csv';
+  if (POKOIN_SOURCES.has(source)) return 'pokoin';
   if (row?.cardrailsKey === true || row?.cardrails_key === true) return 'cardrails';
   if (id.startsWith('pt:') || id.startsWith('cm:')) return 'cardmarket';
   if (id.startsWith('tp:')) return 'tcgplayer';
@@ -62,6 +67,13 @@ function gradedOf(row) {
   return `graded:${cert || `${company}${grade ? ` ${grade}` : ''}`}`;
 }
 
+/** `PO` and `Poor` are one grade; an alias the scale does not know stays as written. */
+function conditionOf(row) {
+  const raw = String(row?.condition ?? '').trim();
+  if (!raw) return 'NM';
+  return normalizeConditionGrade(raw) || raw.toUpperCase();
+}
+
 /**
  * Same physical printing in the same state: card id, condition, language,
  * finish, first edition, and the slab for graded copies. '' without a card id.
@@ -71,7 +83,7 @@ export function duplicateKey(row) {
   if (!cardId) return '';
   const parts = [
     cardId,
-    String(row?.condition || '').trim().toUpperCase() || 'NM',
+    conditionOf(row),
     String(row?.language || '').trim().toUpperCase() || 'EN',
     finishOf(row),
     (row?.firstEdition ?? row?.first_edition) === true ? '1st' : '',

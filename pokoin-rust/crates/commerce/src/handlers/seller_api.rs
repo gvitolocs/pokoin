@@ -2,7 +2,7 @@
 //! an inventory tool calls with its grant.
 //!
 //! `GET|POST /api/seller-api-grants` — Firebase sign-in. List, create, revoke,
-//! set a webhook URL, send a test webhook.
+//! set a webhook URL, send a test webhook, remove what one token created.
 //!
 //! `POST /api/cardrails/connector` and `POST /api/seller-api/v1` — `Bearer
 //! pkn_…`. One body `{ action, … }`: `connect`, `locations`, `webhook`,
@@ -29,6 +29,26 @@ use pokoin_external::price_check::{condition_key, Match, PriceItem};
 
 const GRANT_COLUMNS: &str = "id, client, label, scope, token_prefix, webhook_url, created_at, last_used_at";
 
+/// Listings this token created and that are still on the shelf: rows of the
+/// seller's own default source with no external listing id, bound to the grant
+/// by a `created` key (166). A `matched` key pointed at a copy that was already
+/// there, so revoking the token must not remove it.
+const CREATED_LISTINGS_SQL: &str = "(select count(*)::bigint from public.seller_api_listing_keys k \
+   join public.marketplace_user_listings l on l.id = k.listing_id \
+  where k.grant_id = g.id and k.binding = 'created' \
+    and l.source = 'pokoin_user_listing' and coalesce(l.source_listing_id, '') = '' \
+    and l.status in ('active', 'paused'))";
+
+/// The same rows, taken off the shelf. Softly: Pokoin keeps the history, and an
+/// import (`cardtrader_seller_import`), a Scan Desk batch, or a copy CardTrader
+/// knows (`ct:` id) never matches this predicate.
+const UNLIST_CREATED_SQL: &str = "update public.marketplace_user_listings \
+    set status = 'inactive', quantity_available = 0, updated_at = now() \
+  where seller_uid = $1 and source = 'pokoin_user_listing' and coalesce(source_listing_id, '') = '' \
+    and status in ('active', 'paused') \
+    and exists (select 1 from public.seller_api_listing_keys k \
+                 where k.grant_id = $2 and k.listing_id = marketplace_user_listings.id and k.binding = 'created')";
+
 fn grant_json(row: &sqlx::postgres::PgRow) -> Result<Value, sqlx::Error> {
     let stamp = |column: &str| -> Value {
         row.try_get::<Option<chrono::DateTime<chrono::Utc>>, _>(column)
@@ -46,12 +66,14 @@ fn grant_json(row: &sqlx::postgres::PgRow) -> Result<Value, sqlx::Error> {
         "webhookUrl": row.try_get::<String, _>("webhook_url")?,
         "createdAt": stamp("created_at"),
         "lastUsedAt": stamp("last_used_at"),
+        "createdListingCount": row.try_get::<Option<i64>, _>("created_listings").ok().flatten().unwrap_or(0),
     }))
 }
 
 async fn list_grants(state: &DomainState, uid: &str) -> Result<Vec<Value>, ApiError> {
     let rows = sqlx::query(&format!(
-        "select {GRANT_COLUMNS} from public.seller_api_grants where seller_uid = $1 and revoked_at is null order by created_at"
+        "select {GRANT_COLUMNS}, {CREATED_LISTINGS_SQL} as created_listings \
+         from public.seller_api_grants g where g.seller_uid = $1 and g.revoked_at is null order by g.created_at"
     ))
     .bind(uid)
     .fetch_all(state.write_db())
@@ -105,6 +127,59 @@ async fn revoke_grant(state: &DomainState, uid: &str, body: &Value) -> Result<Va
     Ok(json!({ "ok": true, "revoked": id.to_string() }))
 }
 
+/// Remove from the shelf only what this token created (`UNLIST_CREATED_SQL`).
+/// An active or a revoked token both answer: revoking it and then clearing the
+/// copies it left behind is the normal order.
+async fn unlist_created(state: &DomainState, uid: &str, body: &Value) -> Result<Value, ApiError> {
+    let id = grant_id(body)?;
+    let mut tx = state.write_db().begin().await.map_err(api::store_error)?;
+    let owned = sqlx::query_scalar::<_, i64>(
+        "select count(*)::bigint from public.seller_api_grants where id = $1 and seller_uid = $2",
+    )
+    .bind(id)
+    .bind(uid)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(api::store_error)?;
+    if owned == 0 {
+        return Err(ApiError::not_found("Token not found."));
+    }
+    // The cards first, while the rows still describe themselves: the write drops
+    // them from the market, and each card's caches must be dropped by game and
+    // card id.
+    let rows = sqlx::query(
+        "select distinct l.marketplace_game as game, l.card_id as card_id from public.marketplace_user_listings l \
+          where l.seller_uid = $1 and l.source = 'pokoin_user_listing' and coalesce(l.source_listing_id, '') = '' \
+            and l.status in ('active', 'paused') \
+            and exists (select 1 from public.seller_api_listing_keys k \
+                         where k.grant_id = $2 and k.listing_id = l.id and k.binding = 'created')",
+    )
+    .bind(uid)
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(api::store_error)?;
+    let unlisted = sqlx::query(UNLIST_CREATED_SQL)
+        .bind(uid)
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(api::store_error)?
+        .rows_affected();
+    tx.commit().await.map_err(api::store_error)?;
+    // The seller's own book stamps itself on `updated_at`, so it is stale
+    // already; the market and search caches need each card dropped.
+    for row in &rows {
+        let card = row.try_get::<Option<String>, _>("card_id").ok().flatten().unwrap_or_default();
+        if card.is_empty() {
+            continue;
+        }
+        let game = row.try_get::<Option<String>, _>("game").ok().flatten().unwrap_or_default();
+        crate::listing_sync::invalidate(state, if game.is_empty() { "pokemon" } else { &game }, &card, uid).await;
+    }
+    Ok(json!({ "ok": true, "unlisted": unlisted }))
+}
+
 async fn set_webhook(state: &DomainState, grant: uuid::Uuid, uid: &str, raw: &str) -> Result<String, ApiError> {
     let url = api::clean_webhook_url(raw)?;
     let updated = sqlx::query(
@@ -148,7 +223,8 @@ async fn test_webhook(state: &DomainState, uid: &str, body: &Value) -> Result<Va
     Ok(json!({ "ok": true, "eventId": event_id }))
 }
 
-/// `POST /api/seller-api-grants` — `{ action: create | revoke | webhook | test }`
+/// `POST /api/seller-api-grants` — `{ action: create | revoke | webhook | test |
+/// unlist-created }`
 pub async fn seller_api_grants_post(
     State(state): State<DomainState>,
     AuthedUser(claims): AuthedUser,
@@ -158,6 +234,7 @@ pub async fn seller_api_grants_post(
     let out = match text_field(&body, &["action"], 20).as_str() {
         "create" => create_grant(&state, &claims.uid, &body).await?,
         "revoke" => revoke_grant(&state, &claims.uid, &body).await?,
+        "unlist-created" => unlist_created(&state, &claims.uid, &body).await?,
         "webhook" => {
             let url = set_webhook(&state, grant_id(&body)?, &claims.uid, &text_field(&body, &["url", "webhookUrl"], 600)).await?;
             json!({ "ok": true, "webhookUrl": url })
@@ -674,7 +751,7 @@ pub fn listing_body(item: &Value, seller_name: &str, country: &str) -> Result<Va
         "cardId": card,
         "pricePkn": price_pkn,
         "quantityAvailable": item["quantity"],
-        "condition": live::field(item, "condition", 20).to_uppercase(),
+        "condition": condition_key(&live::field(item, "condition", 20)),
         "language": live::field(item, "language", 10).to_uppercase(),
         "reverse": finish == "reverse" || finish == "reverse_holo",
         "firstEdition": item["firstEdition"] == true || finish == "first_edition",
@@ -925,8 +1002,9 @@ async fn list(state: &DomainState, grant: &Grant, body: &Value) -> Result<Value,
             .map_err(api::store_error)?;
         if let Some(id) = matched {
             let claimed: Option<Option<uuid::Uuid>> = sqlx::query_scalar(
-                "insert into public.seller_api_listing_keys (grant_id, idempotency_key, listing_id) values ($1, $2, $3) \
-                 on conflict (grant_id, idempotency_key) do update set listing_id = excluded.listing_id \
+                "insert into public.seller_api_listing_keys (grant_id, idempotency_key, listing_id, binding) \
+                 values ($1, $2, $3, 'matched') \
+                 on conflict (grant_id, idempotency_key) do update set listing_id = excluded.listing_id, binding = 'matched' \
                  where seller_api_listing_keys.listing_id is null returning listing_id",
             )
             .bind(grant.id)
@@ -947,6 +1025,21 @@ async fn list(state: &DomainState, grant: &Grant, body: &Value) -> Result<Value,
                 Some(id) => id,
                 None => bound().await?.unwrap_or(id),
             };
+            // The product is now known to be this shelf row: link it, so later
+            // calls match it even when the import row changes hands. The key
+            // above already records the match, so a failed link only warns.
+            if let Err(error) = sqlx::query(
+                "insert into public.marketplace_cardtrader_product_links (seller_uid, ct_product_id, listing_id, origin) \
+                 values ($1, $2, $3, 'match') on conflict do nothing",
+            )
+            .bind(&grant.seller_uid)
+            .bind(&product)
+            .bind(id)
+            .execute(db)
+            .await
+            {
+                tracing::warn!(%error, product = %product, "seller api: ct product match not linked");
+            }
             let mut answer = existing(id);
             answer["matched"] = json!("cardtrader_product");
             return Ok(answer);
@@ -1596,7 +1689,7 @@ pub fn update_patch(item: &Value) -> Result<Value, ApiError> {
         }
     }
     if given("condition") {
-        let condition = live::field(item, "condition", 20).to_uppercase();
+        let condition = condition_key(&live::field(item, "condition", 20));
         // The marketplace update resets an empty condition/language to its
         // default; normalize here so a repeat of the same item is a no-op.
         patch["condition"] = json!(if condition.is_empty() { "NM" } else { &condition });

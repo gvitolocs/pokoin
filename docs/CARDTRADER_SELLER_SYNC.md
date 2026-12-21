@@ -102,7 +102,7 @@ idempotency key, and what a retry, a crash or a replay does:
 | Step | Idempotency key | Retry | Crash | Replay / race |
 | --- | --- | --- | --- | --- |
 | Card Rails asks `sold-prices` for unpriced copies | none (read) | same answer | nothing written | — |
-| Card Rails `list` → `seller_api_listing_keys` + `marketplace_user_listings` | `(grant_id, idempotency_key)`, Card Rails sends `cardrails:<item id>` | a bound key answers its listing (`created: false`) | the key is bound in the insert's own transaction (`BIND_API_KEY_SQL`, compare-and-set on `listing_id is null`): a crash leaves no row and an unbound key (the retry creates it) or both | two attempts at once both insert; one binds, the other rolls back (`409 list_key_bound`) and answers the bound row |
+| Card Rails `list` → `seller_api_listing_keys` + `marketplace_user_listings` | `(grant_id, idempotency_key)`, Card Rails sends `cardrails:<item id>` | a bound key answers its listing (`created: false`) | the key is bound in the insert's own transaction (`BIND_API_KEY_SQL`, compare-and-set on `listing_id is null`, `binding = 'created'` — 166): a crash leaves no row and an unbound key (the retry creates it) or both | two attempts at once both insert; one binds, the other rolls back (`409 list_key_bound`) and answers the bound row |
 | Card Rails attaches the listing id | Card Rails `inventory_items.pokoin_listing_id is null` | — | its pull links a copy to the one listing with its facets and location | — |
 | Price → on sale | the row's state: `paused` and `price_pkn = 0` | `update` with the same price: `changed: false` | single statement | `job price-unpriced-listings` compares-and-sets on "still paused at 0 with stock" |
 | Reconcile push claim | `source_listing_id` compare-and-set `"" → ct:pending:link-<ms>` | a claimed listing is not a candidate | the claim stays; see in-doubt | the outbox push uses the same claim (`ct:pending:<event>`), so only one of them ever creates |
@@ -114,6 +114,18 @@ idempotency key, and what a retry, a crash or a replay does:
 Every CardTrader write lists the gross-up of the Pokoin price, never the
 Pokoin price itself (that is already net, and CardTrader would take its fee
 twice): see [PRICING.md](PRICING.md#writing-to-cardtrader-the-fee-once-2026-10-21).
+
+A `list` that names a product the shelf already has answers that listing and
+binds its key as `binding = 'matched'` (166), recording the pairing in
+`marketplace_cardtrader_product_links` with `origin = 'match'`. Only a `created`
+key makes a row Card Rails in the seller's book
+([INVENTORY_ORIGIN.md](INVENTORY_ORIGIN.md)), so a matched CardTrader import or
+Scan Desk copy keeps the channel that brought it, and **Remove its listings**
+(`POST /api/seller-api-grants {"action":"unlist-created","id":…}`) takes down
+only a token's own creations — never an import, a batch, or a listing that
+carries a `ct:` id. `list` and `update` also canonicalize the condition they are
+sent (`PO`, `DMG` → `Poor`), so a Card Rails copy and a scan of the same card
+group onto one CardTrader product instead of two.
 
 Why the Vendetta copies of 2026-10-20 stayed paused: Pokoin's quote read only
 Pokémon tables, so Card Rails got no price for any Riftbound copy and listed
