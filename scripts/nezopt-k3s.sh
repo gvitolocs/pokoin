@@ -4,8 +4,9 @@
 #
 #   scripts/nezopt-k3s.sh up             # start / create the k3s container
 #   scripts/nezopt-k3s.sh sync           # Pi Rust release (x86 build) + env + sitemaps → nezopt, restart pods if changed
-#   scripts/nezopt-k3s.sh release <sha>  # one full commit onto the overflow: build if missing, switch `current`,
-#                                        # restart the pods. Never the Pi, never the env secret, never a kubectl apply
+#   scripts/nezopt-k3s.sh release <sha>  # one full commit onto the overflow (it must be on origin/main): build if
+#                                        # missing, switch `current`, restart the pods. Never the Pi, never the env
+#                                        # secret, never a kubectl apply
 #   scripts/nezopt-k3s.sh apply          # kubectl apply infra/k3s/pokoin-overflow.yaml + pokoin-security.yaml
 #   scripts/nezopt-k3s.sh network        # Docker network, DB attachments, scan + Hermes bridges (idempotent)
 #   scripts/nezopt-k3s.sh secret         # only rebuild the env secrets (pods, CronJobs) from $POKOIN_ENV_SOURCE
@@ -77,6 +78,15 @@ MANIFEST="$HERE/infra/k3s/pokoin-overflow.yaml"
 say() { echo "== $*"; }
 die() { echo "nezopt-k3s: $*" >&2; exit 1; }
 kc() { docker exec -i "$CONTAINER" kubectl "$@"; }
+
+# The 5-minute sync timer, the Pi's notify hook and a hand-run `release` all move `$BASE/data/rust/current` and roll
+# the same pods, so only one of them runs at a time. Blocking (not `-n`): a notice that arrives during a run must
+# wait and go afterwards, not be dropped — `follow` is what catches up with the Pi inside the locked run.
+acquire_sync_lock() {
+  mkdir -p "$STATE"
+  exec 8>"${POKOIN_K3S_SYNC_LOCK:-$STATE/k3s-sync.lock}"
+  flock 8
+}
 
 up() {
   mkdir -p "$BASE/k3s" "$BASE/data/rust/releases" "$BASE/data/seo" "$BASE/data/extension" "$BASE/data/meili"
@@ -590,14 +600,17 @@ follow() {
   done
 }
 
-sync() { follow release sync_once; }
+# The lock covers the whole follow loop, so no `release` can switch `current` between its rounds.
+sync() { acquire_sync_lock; follow release sync_once; }
 
 # One full commit, onto the overflow, with no Pi anywhere in the way. `sync` follows the Pi's release and rebuilds the
 # env secret from the Pi's settings file, and its unit is blocked on purpose (docs/NEZOPT_OVERFLOW.md), so calling it
 # from elsewhere would go around that block. This does the release half only: check the sha, build if the binary is
 # missing, move `current`, prune, restart the two Deployments. Never ssh, never sync_secret/sync_seo/sync_extension,
 # never apply/create/patch/set env, never the network function: the pods and their secret stay exactly as they are.
-#   scripts/nezopt-k3s.sh release <sha>   # exit 2 when <sha> is not a full commit of $REPO; nothing is touched then
+# It runs under the sync lock, so it never interleaves with the timer's `sync`.
+#   scripts/nezopt-k3s.sh release <sha>   # exit 2, touching nothing, when <sha> is not a full 40-character commit of
+#                                         # $REPO that is merged into origin/main
 release() {
   local sha="${1:-}" name
   if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
@@ -611,6 +624,16 @@ release() {
       exit 2
     fi
   fi
+  # Only what is merged into main is releasable: this is what the deploy gate tells an operator to run and what the
+  # nightly auto-deploy runs with origin/main's tip (docs/AUTO_DEPLOY.md). Anything else is unreviewed branch work.
+  if ! git -C "$REPO" merge-base --is-ancestor "$sha" origin/main 2> /dev/null; then
+    git -C "$REPO" fetch -q origin main 2> /dev/null || true
+    if ! git -C "$REPO" merge-base --is-ancestor "$sha" origin/main 2> /dev/null; then
+      echo "nezopt-k3s: $sha is not on origin/main: merge it first; nothing was built and the overflow keeps its release" >&2
+      exit 2
+    fi
+  fi
+  acquire_sync_lock
   name="${sha:0:12}"
   if release_active "$sha"; then
     say "rust release $name is already current: nothing was built and nothing was restarted"
@@ -662,6 +685,10 @@ install_timer() {
   local unit_dir="$HOME/.config/systemd/user"
   mkdir -p "$BASE/bin" "$unit_dir"
   install -m 0755 "$0" "$BASE/bin/nezopt-k3s.sh"
+  # build_release runs scripts/require-free-space.sh from its own directory, so the timer's copy needs it next to it:
+  # without it every release build of the timer died on a missing file.
+  [[ -f "$HERE/require-free-space.sh" ]] || die "no $HERE/require-free-space.sh to install next to the timer's copy"
+  install -m 0755 "$HERE/require-free-space.sh" "$BASE/bin/require-free-space.sh"
   mkdir -p "$BASE/bin/infra/k3s" && cp "$MANIFEST" "$(dirname "$MANIFEST")/pokoin-security.yaml" "$BASE/bin/infra/k3s/"
   cat >"$unit_dir/pokoin-overflow-sync.service" <<UNIT
 [Unit]

@@ -15,6 +15,8 @@
 # --promote prints how many of Cloudflare's retained versions this host uploaded through the CI gate. An id it
 # did not record is still promoted (the rollback path), until every retained version went through the gate: then
 # such an id is refused, because it cannot be an older-than-the-gate rollback target any more.
+# --promote also re-runs the live Rust API skew check (scripts/lib/require-api-synced.sh) for the promoted commit, or
+# for origin/main when the id carries no recorded commit; a promote is never allowed past undeployed pokoin-rust/.
 #
 # WRANGLER=<path> picks the wrangler binary (default: wrangler on PATH, else npx wrangler@4).
 set -euo pipefail
@@ -105,9 +107,17 @@ case "${1:-}" in
       PROMOTE_SHA=-
       PROMOTE_KIND=promoted-unrecorded
     fi
+    # The live API skew check runs on every promote, including the rollback path: skipping it for an id this host
+    # did not upload is what would let a web release that is ahead of undeployed pokoin-rust/ changes take traffic.
+    # Such an id has no commit of its own, so the newest thing this host could be asked to serve — origin/main — is
+    # what the live origins are checked against.
     if [ -n "$PROMOTE_SHA" ] && [ "$PROMOTE_SHA" != "-" ]; then
-      bash "$ROOT/scripts/lib/require-api-synced.sh" --repo-dir "$ROOT" "$PROMOTE_SHA"
+      skew_target="$PROMOTE_SHA"
+    else
+      echo "publish-web: version $VERSION_ID has no recorded commit; checking the live API against origin/main"
+      skew_target=origin/main
     fi
+    bash "$ROOT/scripts/lib/require-api-synced.sh" --repo-dir "$ROOT" "$skew_target"
     "${WRANGLER_CMD[@]}" versions deploy "$VERSION_ID@100%" --name pokoin-web -y
     record_version "$VERSION_ID" "$PROMOTE_SHA" "$PROMOTE_KIND"
     exit 0
