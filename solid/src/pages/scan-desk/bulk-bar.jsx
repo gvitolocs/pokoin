@@ -288,6 +288,15 @@ export function BulkEditBar(props) {
     document.addEventListener('mousedown', onDoc);
     return () => document.removeEventListener('mousedown', onDoc);
   });
+  // The desk counts either popover as a modal: no row hotkey may land behind it,
+  // and its Escape closes the popover instead of throwing the selection away.
+  createEffect(() => flagsOpen() || locOpen(), (open) => props.onPopoversChange?.(open));
+  props.api?.({
+    closePopovers: () => {
+      setFlagsOpen(false);
+      setLocOpen(false);
+    },
+  });
   // A batch moved to the collection has no price to set for a card: a choice
   // still in the form would be written from behind a hidden field.
   createEffect(() => props.showPricing, (show) => {
@@ -350,7 +359,16 @@ export function BulkEditBar(props) {
           onChange={(next) => set('foilState', next ? next : UNCHANGED)}
         />
       </div>
-      <div ref={(el) => { flagsMenu = el; }} class={['scan-bulk-flags', { 'is-staged': flagsHeld() > 0 }]}>
+      <div
+        ref={(el) => { flagsMenu = el; }}
+        class={['scan-bulk-flags', { 'is-staged': flagsHeld() > 0 }]}
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape' || !flagsOpen()) return;
+          e.preventDefault();
+          e.stopPropagation();
+          setFlagsOpen(false);
+        }}
+      >
         <button
           type="button"
           class="btn ghost"
@@ -385,7 +403,16 @@ export function BulkEditBar(props) {
           </div>
         </Show>
       </div>
-      <div ref={(el) => { locMenu = el; }} class={['scan-bulk-loc', { 'is-staged': locMode() !== 'keep' }]}>
+      <div
+        ref={(el) => { locMenu = el; }}
+        class={['scan-bulk-loc', { 'is-staged': locMode() !== 'keep' }]}
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape' || !locOpen()) return;
+          e.preventDefault();
+          e.stopPropagation();
+          setLocOpen(false);
+        }}
+      >
         <button
           type="button"
           class={['btn ghost scan-bulk-loc-btn', { 'is-set': locMode() === 'set', 'is-clear': locMode() === 'clear', 'is-staged': locMode() !== 'keep' }]}
@@ -436,6 +463,10 @@ export function BulkEditBar(props) {
                     const clean = locDraft().trim();
                     if (clean) applyBoxSelection(clean, { resolve: true });
                   } else if (event.key === 'Escape') {
+                    // Close the box popover; the queue keeps its selection and
+                    // every edit staged in this bar (P0-WEB-3).
+                    event.preventDefault();
+                    event.stopPropagation();
                     setLocOpen(false);
                   }
                 }}

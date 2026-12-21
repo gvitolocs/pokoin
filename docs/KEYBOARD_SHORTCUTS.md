@@ -31,6 +31,13 @@ focused (`data-pokoin-hotkeys="qty"`). Letter keys edit the draft
 copies, Esc/Delete cancel. Queue row keys still fire when no text field is
 focused. Ordinary inputs never receive a shortcut.
 
+A **focused control** owns its own keys: on a `<button>`, link, `<summary>`,
+`<select>`, checkbox/radio or `[role=button|menuitem|option|checkbox|switch|tab]`
+the desk releases Enter, Space and the plain letters, so the keyboard activates
+the control instead of running the row key as well (P0-WEB-2). Arrows, Delete,
+Backspace and every `Alt` chord stay with the desk — they have no native meaning
+there. `confirm` is therefore the queue container and its rows only.
+
 ## PowerTools Pokémon keys → Pokoin
 
 | Shortcut | PT context | PowerTools behaviour | Pokoin equivalent | Conflict | Proposed handling |
@@ -60,10 +67,10 @@ focused. Ordinary inputs never receive a shortcut.
 | `]` | add article | S-Chinese | `ZH` | — | Bind (`BracketRight`) |
 | `z` | add article | Indonesian | `ID` | — | Bind |
 | `x` | add article | Thai | `TH` | — | Bind |
-| `Enter`, `Space` | add article | create the article; in the stock edit panel `Enter` is registered with the force flag, so it confirms even when Quantity is not focused | **confirm** the focused row (ambiguous → accepted) and move to the next row needing review | — | Bind |
+| `Enter`, `Space` | add article | create the article; in the stock edit panel `Enter` is registered with the force flag, so it confirms even when Quantity is not focused | **confirm** the focused row (ambiguous → accepted) and move to the next row needing review | on a button or checkbox the browser also activates the control | Bind to the queue and its rows; a focused control keeps the key |
 | `c` | add article | create & copy: add the article, keep it selected for another identity | **duplicate** the focused row as a new article (same printing, qty 1) and focus the copy | — | Bind |
 | `Delete` | add article | cancel (discard the article being added) | **remove** the focused scan row (Undo restores) | — | Bind |
-| `Esc` | add article (single-card) | cancel | close popover / clear the qty buffer; **never deletes** | PT discards on Esc | Deviate on purpose: Esc deletes nothing on a batch of hundreds |
+| `Esc` | add article (single-card) | cancel | close what the desk opened (confirm, popover, stack setup, bulk popover, picker, help); with nothing open it only hands focus back to the queue; **never deletes** | PT discards on Esc | Deviate on purpose: a batch of hundreds must not answer Esc by losing the selection or the staged bulk edit (P0-WEB-3) |
 | `v` | by expansion | previous card | previous row | — | Bind |
 | `b` | by expansion | next card (skip) | next row | — | Bind |
 | digits | add article | typed into Quantity | set focused row quantity (buffer, 1–99) | — | Bind |

@@ -180,6 +180,11 @@ export const VAULT_LOOP_SVG = `<svg class="wm-scene" viewBox="0 0 420 206" fill=
   </g>
 </svg>`;
 
+/**
+ * The fallback document carries no inline <script>: the edge CSP is `script-src
+ * 'self'` with no hash (docs/WEB_HOST.md), so the retry poller is the static
+ * /home/working.js that Cloudflare serves even while the origin is down.
+ */
 export function workingPageHtml({ mode = 'maintenance' } = {}) {
   const isOffline = mode === 'offline';
   const badge = isOffline ? 'OFFLINE · WAITING FOR CONNECTION' : 'MAINTENANCE · RECONNECTING';
@@ -443,52 +448,7 @@ export function workingPageHtml({ mode = 'maintenance' } = {}) {
       <p class="wm-brand">POKOIN</p>
     </section>
   </main>
-  <script>
-    (function () {
-      var secs = 20;
-      var statusEl = document.getElementById('wm-status');
-      var btn = document.getElementById('wm-retry');
-      var badgeEl = document.getElementById('wm-badge');
-      var subEl = document.getElementById('wm-sub');
-      var fillEl = document.getElementById('wm-fill');
-      function syncNet() {
-        if (navigator.onLine === false) {
-          badgeEl.textContent = 'OFFLINE · WAITING FOR CONNECTION';
-          subEl.textContent = 'Your connection dropped. We will reconnect automatically as soon as your network is back.';
-        } else {
-          badgeEl.textContent = 'MAINTENANCE · RECONNECTING';
-          subEl.textContent = 'Pokoin is briefly offline for maintenance. Your collection, binders, and orders are completely safe.';
-        }
-      }
-      function checkNow() {
-        if (navigator.onLine === false) {
-          statusEl.textContent = 'Still offline — waiting for network…';
-          return;
-        }
-        btn.disabled = true;
-        statusEl.textContent = 'Checking Pokoin status…';
-        fetch('/api/healthz', { cache: 'no-store', headers: { Accept: 'application/json' } })
-          .then(function (r) { if (r.ok) location.reload(); else reset(); })
-          .catch(reset);
-      }
-      function reset() {
-        btn.disabled = false;
-        secs = 20;
-        statusEl.textContent = 'Checking status in ' + secs + 's…';
-        if (fillEl) { fillEl.style.animation = 'none'; fillEl.offsetHeight; fillEl.style.animation = ''; }
-      }
-      btn.addEventListener('click', checkNow);
-      window.addEventListener('online', function () { syncNet(); checkNow(); });
-      window.addEventListener('offline', syncNet);
-      syncNet();
-      setInterval(function () {
-        if (navigator.onLine === false) { statusEl.textContent = 'Waiting for network connection…'; return; }
-        secs -= 1;
-        if (secs <= 0) { checkNow(); }
-        else { statusEl.textContent = 'Checking status in ' + secs + 's…'; }
-      }, 1000);
-    })();
-  </script>
+  <script src="/home/working.js" defer></script>
 </body>
 </html>`;
 }
