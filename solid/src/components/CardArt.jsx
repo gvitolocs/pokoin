@@ -86,7 +86,7 @@ export default function CardArt(props) {
   const shown = () => retryImageUrl(current(), retry());
   const cardId = () => props.card?.id || props.card?.card_id || '';
   let errorSent = false;
-  let img;
+  const [imgEl, setImgEl] = createSignal(null);
   let retryTimer = 0;
   const clearRetry = () => {
     clearTimeout(retryTimer);
@@ -201,13 +201,14 @@ export default function CardArt(props) {
     '--art-figure-mask': activeFigureCutout() ? 'none' : `url("${cdnFetchUrl(figureMask())}")`,
     ...figureOriginStyle(),
   }));
-  // An effect tracked on figureMask(), not a one-shot onMount: the desk often
-  // hydrates `card.version` after first paint, and a tile whose mask arrived
-  // late would otherwise never get hover listeners at all.
-  createEffect(() => {
-    const mask = figureMask();
-    const node = img?.closest('.tile');
-    if (!node || !mask) return undefined;
+  // Solid 2.0 requires the two-argument createEffect(compute, effect) form; a
+  // single-argument call crashes at runtime reading `.effect` off undefined.
+  // Tracking both figureMask() and the mounted element ensures tiles whose
+  // `card.version` or <img> hydrates after first paint still bind hover cleanly.
+  createEffect(
+    () => [figureMask(), imgEl()?.closest('.tile') || null],
+    ([mask, node]) => {
+      if (!node || !mask) return undefined;
     // CSS exit is 220ms. The margin lets the scale and 3D tilt land on the
     // painting before the layers unmount.
     const exitMs = 240;
@@ -366,9 +367,9 @@ export default function CardArt(props) {
   );
 
   const image = () => (
-    <Show when={props.full || gateOpen()} fallback={<span ref={(node) => { img = node; }} class="tile-ph" aria-hidden="true" />}>
+    <Show when={props.full || gateOpen()} fallback={<span ref={setImgEl} class="tile-ph" aria-hidden="true" />}>
       <img
-        ref={(node) => { img = node; }}
+        ref={setImgEl}
         class={[props.class, { 'is-lang-scan': Boolean(langScanLanguage(current())) }]}
         alt={props.alt || ''}
         loading={props.loading}
