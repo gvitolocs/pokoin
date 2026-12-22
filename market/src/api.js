@@ -1516,6 +1516,28 @@ export function submitCardTraderSyncDecisions(payload, token) {
   });
 }
 
+/** Fetch daily repricing >=10% price-drop alerts for the signed-in seller. */
+export function fetchPriceDropAlerts(token, { status = 'pending', batchId = '' } = {}) {
+  const params = new URLSearchParams({ status: String(status || 'pending') });
+  if (batchId) params.set('batchId', String(batchId));
+  return getJson(`/api/marketplace-price-drop-alerts?${params}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: 'no-store',
+  });
+}
+
+/** Keep new prices or restore previous prices for >=10% daily price-drop alerts. */
+export function submitPriceDropAlerts(payload, token) {
+  return getJson('/api/marketplace-price-drop-alerts', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload || {}),
+  });
+}
+
 export function cancelListing(listingId, token, sellerUid) {
   const id = String(listingId || '');
   const params = new URLSearchParams({ id });

@@ -170,6 +170,11 @@ pub fn router(state: DomainState) -> Router {
         .route("/api/seller-api/v1", post(handlers::seller_api::seller_api_v1))
         // pricer: a pricing group (or a strategy on chosen listings) applied
         .route("/api/marketplace-pricing-groups/apply", post(handlers::pricer::apply_post))
+        .route(
+            "/api/marketplace-price-drop-alerts",
+            get(handlers::price_drop_alerts::alerts_get)
+                .post(handlers::price_drop_alerts::alerts_post),
+        )
         // TCGplayer sync box: seller switch, and the device the box calls
         .route(
             "/api/channel-sync",

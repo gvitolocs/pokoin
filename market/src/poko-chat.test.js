@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   isCardTraderSyncPrompt,
+  isPriceDropAlertPrompt,
   normalizePokoEvent,
   pokoEventsSignature,
 } from './poko-chat.js';
@@ -52,4 +53,11 @@ test('isCardTraderSyncPrompt matches the source or the metadata kind', () => {
   assert.equal(isCardTraderSyncPrompt({ source: 'hermes', metadata: { kind: 'other' } }), false);
   assert.equal(isCardTraderSyncPrompt(null), false);
   assert.equal(isCardTraderSyncPrompt(undefined), false);
+});
+test('isPriceDropAlertPrompt matches the source or the metadata kind', () => {
+  assert.equal(isPriceDropAlertPrompt({ source: 'price_drop_alert' }), true);
+  assert.equal(isPriceDropAlertPrompt({ metadata: { kind: 'price_drop_alert' } }), true);
+  assert.equal(isPriceDropAlertPrompt({ source: 'cardtrader_sync_prompt' }), false);
+  assert.equal(isPriceDropAlertPrompt(null), false);
+  assert.equal(isPriceDropAlertPrompt(undefined), false);
 });
