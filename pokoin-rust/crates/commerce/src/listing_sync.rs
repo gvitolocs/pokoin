@@ -617,13 +617,14 @@ pub fn group_leave(before: &Value, after: &Value, siblings: i64) -> Option<Value
 }
 
 /// Live members of a product other than this listing (`$1` seller, `$2`
-/// source, `$3` the listing).
-pub const SIBLINGS_SQL: &str = "select count(*)::bigint from public.marketplace_user_listings where seller_uid = $1 and source_listing_id = $2 and id <> $3 and status in ('active', 'paused')";
+/// source, `$3` the listing). A paused listing is off sale, so it is not a live
+/// member: only `active` rows count.
+pub const SIBLINGS_SQL: &str = "select count(*)::bigint from public.marketplace_user_listings where seller_uid = $1 and source_listing_id = $2 and id <> $3 and status = 'active'";
 /// The listing leaves its group: no product until the reconcile pushes it again.
 pub const LEAVE_GROUP_SQL: &str = "update public.marketplace_user_listings set source_listing_id = '' where id = $1 and source_listing_id = $2";
 /// The product's link row named the listing that left: it passes to the
 /// oldest member still on the product (`$3` seller), or goes when none is.
-pub const HAND_OVER_LINK_SQL: &str = "with next as (select id from public.marketplace_user_listings where seller_uid = $3 and source_listing_id = $2 and id <> $1 and status in ('active', 'paused') order by created_at, id limit 1) \
+pub const HAND_OVER_LINK_SQL: &str = "with next as (select id from public.marketplace_user_listings where seller_uid = $3 and source_listing_id = $2 and id <> $1 and status = 'active' order by created_at, id limit 1) \
      update public.marketplace_cardtrader_product_links set listing_id = (select id from next), updated_at = now() \
      where listing_id = $1 and 'ct:' || ct_product_id = $2 and exists (select 1 from next)";
 pub const DROP_LEFT_LINK_SQL: &str = "delete from public.marketplace_cardtrader_product_links where listing_id = $1 and 'ct:' || ct_product_id = $2";
@@ -1112,4 +1113,55 @@ pub fn start(state: &DomainState) {
             let _ = drain_once(&state).await;
         }
     });
+}
+
+#[cfg(test)]
+mod off_sale_tests {
+    use super::{cardtrader_edit, facets_to_push, group_leave};
+    use serde_json::{json, Value};
+
+    /// A linked listing, then the same listing paused: still linked to the
+    /// same product, same copies, same price — only the status moved.
+    fn linked_pair(after_status: &str) -> (Value, Value) {
+        let before = json!({
+            "source_listing_id": "ct:123456",
+            "status": "active",
+            "quantity_available": 3,
+            "price_pkn": 400,
+            "card_id": "220962",
+            "condition": "NM",
+            "language": "EN",
+        });
+        let mut after = before.clone();
+        after["status"] = json!(after_status);
+        (before, after)
+    }
+
+    /// Pausing is off sale: no CardTrader edit, no facet push, and the copy
+    /// leaves its group (its copies come off the product) when it shares one.
+    #[test]
+    fn pausing_a_linked_listing_is_off_sale() {
+        let (before, after) = linked_pair("paused");
+        assert_eq!(cardtrader_edit(&before, &after), None);
+        assert_eq!(facets_to_push(&before, &after), None);
+    }
+
+    /// A paused copy that shares its product leaves the group: `quantityDelta`
+    /// is its held copies, negative, so the product keeps the live siblings.
+    #[test]
+    fn pausing_a_shared_listing_leaves_the_group() {
+        let (before, after) = linked_pair("paused");
+        let leave = group_leave(&before, &after, 2).expect("a paused copy leaves the group");
+        assert_eq!(leave["productId"], json!("123456"));
+        assert_eq!(leave["leaveGroup"], json!(true));
+        assert_eq!(leave["quantityDelta"], json!(-3));
+    }
+
+    /// A paused copy standing alone on its product has no siblings to hand the
+    /// product to, so it does not leave a group — the caller destroys it.
+    #[test]
+    fn pausing_a_standalone_listing_does_not_leave_a_group() {
+        let (before, after) = linked_pair("paused");
+        assert_eq!(group_leave(&before, &after, 0), None);
+    }
 }

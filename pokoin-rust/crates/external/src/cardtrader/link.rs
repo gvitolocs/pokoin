@@ -764,12 +764,14 @@ fn sibling_candidates_sql() -> String {
 }
 
 /// The seller's listings on CardTrader by Pokoin (never CardTrader's own
-/// imports), for the groups a new copy joins.
+/// imports), for the groups a new copy joins. Only `active`: a paused listing is
+/// off sale, so it is not a live group member a new copy joins (and a paused
+/// member is detached, docs/CARDTRADER_SELLER_SYNC.md).
 const LINKED_GROUPS_SQL: &str = r#"
       select to_jsonb(listing) as listing from public.marketplace_user_listings as listing
       where listing.seller_uid = $1
         and listing.source_listing_id ~ '^ct:[0-9]+$'
-        and listing.status in ('active', 'paused')
+        and listing.status = 'active'
         and coalesce(listing.source, '') <> $2
 "#;
 
