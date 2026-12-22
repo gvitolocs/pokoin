@@ -1628,6 +1628,7 @@ async fn update_listing_bulk_item(
     let status = live::field(body, "status", 20);
     let inactive = status == "inactive"
         || status == "sold_out"
+        || status == "paused"
         || (body.get("quantityAvailable").is_some()
             && live::number(&body["quantityAvailable"]) == 0.0);
     let sql = format!(
@@ -1698,6 +1699,18 @@ async fn update_listing_bulk_item(
     }
     let destroy = inactive && !source.is_empty() && !leaving;
     let edit = leave.or_else(|| sync::cardtrader_edit(&before, &row));
+    // A paused listing that stands alone on its product is destroyed: the event
+    // below carries the captured `source` to CardTrader, and the row is detached
+    // here, inside the transaction, so a later reconcile never re-links it or
+    // counts it as live stock. Inactive and sold-out keep their source
+    // (listing_unlist_flow.rs); only paused is cleared.
+    if destroy && status == "paused" {
+        sqlx::query(sync::LEAVE_GROUP_SQL)
+            .bind(uuid)
+            .bind(&source)
+            .execute(&mut *tx)
+            .await?;
+    }
     let queued = sync::enqueue(
         &mut tx,
         sync::event(
@@ -1793,6 +1806,7 @@ pub(crate) async fn update_listing_guarded(
     let status = live::field(body, "status", 20);
     let inactive = status == "inactive"
         || status == "sold_out"
+        || status == "paused"
         || (body.get("quantityAvailable").is_some()
             && live::number(&body["quantityAvailable"]) == 0.0);
     let sql=format!("with written as (update public.marketplace_user_listings set {} where id = $1::uuid and seller_uid = ${} returning *) select to_jsonb(written) as listing from written",sets.join(", "),values.len());
@@ -1860,6 +1874,18 @@ pub(crate) async fn update_listing_guarded(
     }
     let destroy = inactive && !source.is_empty() && !leaving;
     let edit = leave.or_else(|| sync::cardtrader_edit(&before, &row));
+    // A paused listing that stands alone on its product is destroyed: the event
+    // below carries the captured `source` to CardTrader, and the row is detached
+    // here, inside the transaction, so a later reconcile never re-links it or
+    // counts it as live stock. Inactive and sold-out keep their source
+    // (listing_unlist_flow.rs); only paused is cleared.
+    if destroy && status == "paused" {
+        sqlx::query(sync::LEAVE_GROUP_SQL)
+            .bind(uuid)
+            .bind(&source)
+            .execute(&mut *tx)
+            .await?;
+    }
     let queued=sync::enqueue(&mut tx,sync::event(&row,&json!({"sellerUid":claims.uid,"mutation":sync::mutation(&existing,body,&status),"destroyCardtrader":destroy,"sourceListingId":source,"cardtraderEdit":edit}),state.now_ms())).await?;
     // A facet change of a listing that stands alone on its product goes to
     // CardTrader here: inside the seller's request, under the row lock, before
@@ -1949,6 +1975,7 @@ async fn update_listing_run_price_inner(
     let status = live::field(body, "status", 20);
     let inactive = status == "inactive"
         || status == "sold_out"
+        || status == "paused"
         || (body.get("quantityAvailable").is_some()
             && live::number(&body["quantityAvailable"]) == 0.0);
     let sql = format!(
@@ -2022,6 +2049,18 @@ async fn update_listing_run_price_inner(
     }
     let destroy = inactive && !source.is_empty() && !leaving;
     let edit = leave.or_else(|| sync::cardtrader_edit(&before, &row));
+    // A paused listing that stands alone on its product is destroyed: the event
+    // below carries the captured `source` to CardTrader, and the row is detached
+    // here, inside the transaction, so a later reconcile never re-links it or
+    // counts it as live stock. Inactive and sold-out keep their source
+    // (listing_unlist_flow.rs); only paused is cleared.
+    if destroy && status == "paused" {
+        sqlx::query(sync::LEAVE_GROUP_SQL)
+            .bind(uuid)
+            .bind(&source)
+            .execute(&mut *tx)
+            .await?;
+    }
     let queued = sync::enqueue(
         &mut tx,
         sync::event(

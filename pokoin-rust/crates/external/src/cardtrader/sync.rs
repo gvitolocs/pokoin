@@ -16,12 +16,16 @@ use crate::error::{clean_text, clean_text_value, i64_field, ApiError, ApiResult,
 use crate::firebase::FirestoreStore;
 
 /// The columns the planner reads ([`ListingRow`]), nothing more: the reconcile
-/// holds every listing of the seller for the whole run.
+/// holds every listing of the seller for the whole run. A paused listing is off
+/// sale, so it is not live CardTrader inventory: leaving it out lets its product
+/// resolve as an import, where [`reconcile_linked_listings`] catches the off-sale
+/// row and cleans up the ghost. `sold_out` stays — a sold copy is settled by the
+/// sale accounting, not a ghost.
 const LOAD_SELLER_LISTINGS_SQL: &str = r#"
       select id, card_id, quantity_available, status, source_listing_id, created_at
       from public.marketplace_user_listings
       where seller_uid = $1
-        and status in ('active', 'paused', 'sold_out')
+        and status in ('active', 'sold_out')
 "#;
 
 const LOAD_PRODUCT_LINKS_SQL: &str = r#"
@@ -117,6 +121,16 @@ const GROUP_WRITTEN_AFTER_SQL: &str = r#"
         select 1 from public.marketplace_user_listings
         where seller_uid = $1 and source_listing_id = $2 and updated_at > $3::timestamptz
       ) as fresh
+"#;
+
+/// Whether an active listing still sells from this product (`$1` seller,
+/// `$2` the `ct:<product_id>` source): a ghost's product is never destroyed
+/// while an active sibling holds copies on it.
+const HAS_ACTIVE_SIBLING_SQL: &str = r#"
+      select exists (
+        select 1 from public.marketplace_user_listings
+        where seller_uid = $1 and source_listing_id = $2 and status = 'active' and quantity_available > 0
+      ) as has_sibling
 "#;
 
 const APPLY_CT_QUANTITY_SQL: &str = r#"
@@ -893,6 +907,16 @@ pub async fn reconcile_cardtrader_inventory(args: ReconcileArgs<'_>) -> ApiResul
         Some(direction) => direction,
         None => crate::cardtrader::link::read_direction(firestore, &seller_uid).await,
     };
+    // A ghost is a live CardTrader product whose only Pokoin listing is off
+    // sale (paused/inactive/sold-out) — stock the seller took off Pokoin but
+    // CardTrader still sells. Auto-destroying it is a CardTrader write, so it
+    // needs this run to hold the lock (`exclusive`), a complete export
+    // (`allow_destructive`), a direction that pushes to CardTrader, and the
+    // env kill-switch off (`POKOIN_CT_AUTO_DESTROY_GHOSTS=0` disables it).
+    let can_auto_destroy_ghosts = exclusive
+        && allow_destructive
+        && direction.pushes()
+        && std::env::var("POKOIN_CT_AUTO_DESTROY_GHOSTS").as_deref() != Ok("0");
     let mut result = reconcile_linked_listings(
         &PgReconcileStore(db),
         firestore,
@@ -904,6 +928,7 @@ pub async fn reconcile_cardtrader_inventory(args: ReconcileArgs<'_>) -> ApiResul
         &export,
         export_started_at.as_deref(),
         direction.imports(),
+        can_auto_destroy_ghosts,
         &emit,
     )
     .await?;
@@ -1145,6 +1170,17 @@ pub(crate) trait ReconcileStore: Send + Sync {
     fn group_written_after<'a>(&'a self, _seller_uid: &'a str, _source: &'a str, _since: &'a str) -> BoxFuture<'a, bool> {
         Box::pin(async { false })
     }
+    /// Whether an active listing still sells from this CardTrader product
+    /// (`ct_product_id`, the bare id): ghost cleanup never destroys a product an
+    /// active sibling holds copies on. `false` for the in-memory mocks, which
+    /// have no other listings.
+    fn has_active_sibling<'a>(
+        &'a self,
+        _seller_uid: &'a str,
+        _ct_product_id: &'a str,
+    ) -> BoxFuture<'a, ApiResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
     #[allow(clippy::too_many_arguments)]
     fn upsert_link<'a>(
         &'a self,
@@ -1192,6 +1228,29 @@ impl ReconcileStore for PgReconcileStore<'_> {
                 // Unknown: refuse the raise.
                 Err(_) => true,
             }
+        })
+    }
+
+    fn has_active_sibling<'a>(
+        &'a self,
+        seller_uid: &'a str,
+        ct_product_id: &'a str,
+    ) -> BoxFuture<'a, ApiResult<bool>> {
+        Box::pin(async move {
+            let source = ct_source_listing_id(ct_product_id);
+            let rows = self
+                .0
+                .query(
+                    "pokemon",
+                    HAS_ACTIVE_SIBLING_SQL,
+                    &[json!(seller_uid), json!(source)],
+                )
+                .await?;
+            Ok(rows
+                .first()
+                .and_then(|row| row.get("has_sibling"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false))
         })
     }
 
@@ -1291,6 +1350,7 @@ pub(crate) async fn reconcile_linked_listings(
     export: &ProductsExport,
     export_started_at: Option<&str>,
     import_new: bool,
+    can_auto_destroy_ghosts: bool,
     emit: &(dyn Fn(Value) + Send + Sync),
 ) -> ApiResult<Value> {
     let listings = store.seller_listings(seller_uid).await?;
@@ -1343,6 +1403,10 @@ pub(crate) async fn reconcile_linked_listings(
 
     emit(json!({ "phase": "import", "processed": 0, "total": plan.actions.len(), "inventory": summary["inventory"], "pokemonInventory": summary["pokemonInventory"] }));
 
+    // A 429 stops auto-destroying ghosts for this run: the rest are reported and
+    // retried by the next reconcile (their link row keeps `missing_from_ct =
+    // false`, so they are still ghosts).
+    let mut ghost_destroy_stopped = false;
     let mut processed = 0i64;
     for action in &plan.actions {
         let result: ApiResult<()> = async {
@@ -1440,11 +1504,78 @@ pub(crate) async fn reconcile_linked_listings(
                             summary["errorItems"].as_array_mut().unwrap().push(json!({ "ctProductId": product_id, "reason": "import_failed" }));
                             return Ok(());
                         };
+                        let listing_id = clean_text_value(created.get("id").unwrap_or(&Value::Null), 80);
+                        let row_status = clean_text_value(created.get("status").unwrap_or(&Value::Null), 20);
+                        // A ghost: a live CardTrader product whose only Pokoin
+                        // listing is off sale (paused/inactive/sold-out). The plan
+                        // counted it as an import; it is not one, and leaving it
+                        // silently for sale is the bug this catches
+                        // (docs/CARDTRADER_SELLER_SYNC.md). `!reactivate` is
+                        // `missing_from_ct == false`: a link row exists, so the
+                        // product was never truly absent from CardTrader.
+                        if crate::cardtrader::push::off_sale(&row_status) && !reactivate {
+                            ensure_counter(&mut summary, "imported", -1);
+                            summary["ghostOffSale"].incr(1);
+                            if let Some(items) = summary["ghostOffSaleItems"].as_array_mut() {
+                                if items.len() < 50 {
+                                    items.push(json!({
+                                        "ctProductId": product_id,
+                                        "listingId": listing_id,
+                                        "status": row_status,
+                                        "cardName": clean_text_value(created.get("card_name").unwrap_or(&Value::Null), 120),
+                                    }));
+                                }
+                            }
+                            tracing::warn!(
+                                seller_uid = %seller_uid,
+                                product_id = %product_id,
+                                listing_id = %listing_id,
+                                status = %row_status,
+                                "cardtrader reconcile: off-sale listing still for sale on CardTrader (ghost)"
+                            );
+                            if can_auto_destroy_ghosts && !ghost_destroy_stopped {
+                                // Never destroy a product an active listing still
+                                // sells from; an unknown answer (a database error)
+                                // is treated as "has a sibling", so the ghost is
+                                // only reported and the next reconcile retries it.
+                                let has_sibling = store.has_active_sibling(seller_uid, product_id).await.unwrap_or(true);
+                                if !has_sibling {
+                                    let _ = ct.update_product(token, product_id, json!({ "quantity": 0 })).await;
+                                    match ct.destroy_product(token, product_id).await {
+                                        Ok(_) => {
+                                            store
+                                                .upsert_link(seller_uid, product_id, &listing_id, &product.blueprint_id, 0, "ghost_cleanup", true)
+                                                .await?;
+                                            summary["ghostsDestroyed"].incr(1);
+                                        }
+                                        // Already gone: the product is off CardTrader.
+                                        Err(error) if error.code.as_deref() == Some("cardtrader_http_404") => {
+                                            store
+                                                .upsert_link(seller_uid, product_id, &listing_id, &product.blueprint_id, 0, "ghost_cleanup", true)
+                                                .await?;
+                                            summary["ghostsDestroyed"].incr(1);
+                                        }
+                                        // Rate limited: stop destroying ghosts for
+                                        // this run. The link row keeps
+                                        // missing_from_ct = false, so the rest are
+                                        // still ghosts the next reconcile retries.
+                                        Err(error) if error.code.as_deref() == Some("cardtrader_http_429") => {
+                                            ghost_destroy_stopped = true;
+                                            summary["ghostDestroyFailed"].incr(1);
+                                        }
+                                        Err(_) => {
+                                            summary["ghostDestroyFailed"].incr(1);
+                                        }
+                                    }
+                                }
+                            }
+                            return Ok(());
+                        }
                         store
                             .upsert_link(
                                 seller_uid,
                                 product_id,
-                                &clean_text_value(created.get("id").unwrap_or(&Value::Null), 80),
+                                &listing_id,
                                 &product.blueprint_id,
                                 product.quantity,
                                 "import",
@@ -1901,4 +2032,342 @@ pub async fn with_last_sold(db: &DbPools, rows: Vec<Value>) -> Vec<Value> {
             row
         })
         .collect()
+}
+
+#[cfg(test)]
+mod ghost_tests {
+    use super::{reconcile_linked_listings, ReconcileStore};
+    use crate::cardtrader::client::CardTraderClient;
+    use crate::cardtrader::sync_core::{
+        normalize_product, ListingRow, NormalizedProduct, ProductsExport,
+    };
+    use crate::error::ApiResult;
+    use crate::firebase::MemoryFirestore;
+    use futures_util::future::BoxFuture;
+    use serde_json::{json, Value};
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    /// Every `upsert_link` the mock records: `(ct_product_id, origin, missing_from_ct, qty)`.
+    type UpsertLog = Arc<Mutex<Vec<(String, String, bool, i64)>>>;
+
+    /// An in-memory [`ReconcileStore`]: empty listings (so the product resolves
+    /// as an import), a fixed `link_missing` map, the off-sale row
+    /// `import_listing` answers, a configurable `has_active_sibling`, and every
+    /// `upsert_link` recorded as `(ct_product_id, origin, missing_from_ct, qty)`.
+    struct MockStore {
+        link_missing: HashMap<String, bool>,
+        import_result: Option<Value>,
+        has_sibling: bool,
+        upserted: UpsertLog,
+    }
+
+    impl MockStore {
+        fn new(
+            link_missing: HashMap<String, bool>,
+            import_result: Value,
+            has_sibling: bool,
+        ) -> Self {
+            Self {
+                link_missing,
+                import_result: Some(import_result),
+                has_sibling,
+                upserted: Arc::new(Mutex::new(Vec::new())),
+            }
+        }
+    }
+
+    impl ReconcileStore for MockStore {
+        fn seller_listings<'a>(
+            &'a self,
+            _seller_uid: &'a str,
+        ) -> BoxFuture<'a, ApiResult<Vec<ListingRow>>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+        fn link_missing_flags<'a>(
+            &'a self,
+            _seller_uid: &'a str,
+        ) -> BoxFuture<'a, ApiResult<HashMap<String, bool>>> {
+            let flags = self.link_missing.clone();
+            Box::pin(async move { Ok(flags) })
+        }
+        fn card_metadata<'a>(&'a self, _card_ids: &'a [String]) -> BoxFuture<'a, Value> {
+            Box::pin(async { json!({}) })
+        }
+        fn apply_quantity<'a>(
+            &'a self,
+            _listing_id: &'a str,
+            _quantity: i64,
+            _export_started_at: Option<&'a str>,
+        ) -> BoxFuture<'a, ApiResult<Option<Value>>> {
+            Box::pin(async { Ok(None) })
+        }
+        fn link_listing<'a>(
+            &'a self,
+            _listing_id: &'a str,
+            _product: &'a NormalizedProduct,
+        ) -> BoxFuture<'a, ApiResult<Option<Value>>> {
+            Box::pin(async { Ok(None) })
+        }
+        #[allow(clippy::too_many_arguments)]
+        fn import_listing<'a>(
+            &'a self,
+            _seller_uid: &'a str,
+            _seller_name: &'a str,
+            _seller_country: &'a str,
+            _product: &'a NormalizedProduct,
+            _card_id: &'a str,
+            _reactivate_hidden: bool,
+            _meta: &'a Value,
+        ) -> BoxFuture<'a, ApiResult<Option<Value>>> {
+            let result = self.import_result.clone();
+            Box::pin(async move { Ok(result) })
+        }
+        fn delist<'a>(&'a self, _listing_id: &'a str) -> BoxFuture<'a, ApiResult<Option<Value>>> {
+            Box::pin(async { Ok(None) })
+        }
+        #[allow(clippy::too_many_arguments)]
+        fn upsert_link<'a>(
+            &'a self,
+            _seller_uid: &'a str,
+            ct_product_id: &'a str,
+            _listing_id: &'a str,
+            _blueprint_id: &'a str,
+            quantity: i64,
+            origin: &'a str,
+            missing_from_ct: bool,
+        ) -> BoxFuture<'a, ApiResult<()>> {
+            let log = self.upserted.clone();
+            let ct_product_id = ct_product_id.to_string();
+            let origin = origin.to_string();
+            Box::pin(async move {
+                log.lock()
+                    .unwrap()
+                    .push((ct_product_id, origin, missing_from_ct, quantity));
+                Ok(())
+            })
+        }
+        fn has_active_sibling<'a>(
+            &'a self,
+            _seller_uid: &'a str,
+            _ct_product_id: &'a str,
+        ) -> BoxFuture<'a, ApiResult<bool>> {
+            let has = self.has_sibling;
+            Box::pin(async move { Ok(has) })
+        }
+        #[allow(clippy::too_many_arguments)]
+        fn record_sync<'a>(
+            &'a self,
+            _seller_uid: &'a str,
+            _ok: bool,
+            _incomplete: bool,
+            _error: &'a str,
+            _summary: &'a Value,
+            _export_count: i64,
+            _complete: bool,
+        ) -> BoxFuture<'a, ApiResult<()>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    /// A fake CardTrader: `PUT`/`DELETE /products/:id` answer `delete_status`
+    /// for DELETE (200 success, 404 already gone, 429 rate limited); every call
+    /// is logged as `"<METHOD> <path>"`.
+    async fn fake_ct(delete_status: u16) -> (String, Arc<Mutex<Vec<String>>>) {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let seen = log.clone();
+        let app = axum::Router::new().fallback(move |request: axum::extract::Request| {
+            let seen = seen.clone();
+            async move {
+                let method = request.method().clone();
+                let path = request.uri().path().to_string();
+                seen.lock().unwrap().push(format!("{method} {path}"));
+                if method == axum::http::Method::DELETE && delete_status != 200 {
+                    let status = axum::http::StatusCode::from_u16(delete_status).unwrap();
+                    return (status, axum::Json(json!({ "error": "no" })));
+                }
+                (
+                    axum::http::StatusCode::OK,
+                    axum::Json(json!({ "ok": true })),
+                )
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        (format!("http://{addr}"), log)
+    }
+
+    /// The ghost product: live on CardTrader (id 900001), a mapped blueprint
+    /// (110481 → card 220962), no Pokoin user data field.
+    fn ghost_product() -> NormalizedProduct {
+        normalize_product(&json!({
+            "id": 900001, "blueprint_id": 110481, "game_id": 5, "quantity": 1,
+            "name_en": "Espurr", "price_cents": 250,
+            "properties_hash": { "condition": "Near Mint", "pokemon_language": "en", "collector_number": "58/102" },
+        }))
+    }
+
+    async fn run_reconcile(
+        store: &MockStore,
+        can_auto_destroy: bool,
+        delete_status: u16,
+    ) -> (Value, Arc<Mutex<Vec<String>>>) {
+        let (base, log) = fake_ct(delete_status).await;
+        let ct = CardTraderClient::with_base(base);
+        let firestore = MemoryFirestore::new();
+        let export = ProductsExport {
+            products: vec![ghost_product()],
+            ..Default::default()
+        };
+        let emit = |_: Value| {};
+        let result = reconcile_linked_listings(
+            store,
+            &firestore,
+            &ct,
+            "token",
+            "seller-1",
+            "alice",
+            "IT",
+            &export,
+            None,
+            true,
+            can_auto_destroy,
+            &emit,
+        )
+        .await
+        .expect("reconcile");
+        (result, log)
+    }
+
+    fn missing_false() -> HashMap<String, bool> {
+        let mut map = HashMap::new();
+        map.insert("900001".to_string(), false);
+        map
+    }
+
+    /// An off-sale listing whose product is still live on CardTrader and whose
+    /// link row says the product was never absent (`missing_from_ct = false`):
+    /// with auto-destroy on it is destroyed, reported as a ghost, and not an
+    /// import.
+    #[tokio::test]
+    async fn an_inactive_ghost_is_destroyed_when_auto_destroy_is_on() {
+        let store = MockStore::new(
+            missing_false(),
+            json!({ "id": "listing-1", "status": "inactive", "card_name": "Espurr" }),
+            false,
+        );
+        let (result, log) = run_reconcile(&store, true, 200).await;
+        let summary = &result["summary"];
+        assert_eq!(summary["ghostOffSale"], json!(1));
+        assert_eq!(summary["ghostsDestroyed"], json!(1));
+        assert_eq!(summary["ghostDestroyFailed"], json!(0));
+        assert_eq!(summary["imported"], json!(0), "a ghost is not an import");
+        assert_eq!(
+            summary["ghostOffSaleItems"][0]["ctProductId"],
+            json!("900001")
+        );
+        assert_eq!(
+            summary["ghostOffSaleItems"][0]["listingId"],
+            json!("listing-1")
+        );
+        assert_eq!(summary["ghostOffSaleItems"][0]["status"], json!("inactive"));
+        let calls = log.lock().unwrap();
+        assert!(
+            calls.contains(&"PUT /products/900001".to_string()),
+            "quantity zeroed first"
+        );
+        assert!(
+            calls.contains(&"DELETE /products/900001".to_string()),
+            "the ghost product is destroyed"
+        );
+        let upserted = store.upserted.lock().unwrap();
+        assert!(
+            upserted
+                .iter()
+                .any(|(pid, origin, missing, qty)| pid == "900001"
+                    && origin == "ghost_cleanup"
+                    && *missing
+                    && *qty == 0),
+            "the link row is marked missing_from_ct: {upserted:?}"
+        );
+    }
+
+    /// The same ghost with auto-destroy off: reported, never touched on
+    /// CardTrader, and not counted as an import.
+    #[tokio::test]
+    async fn an_inactive_ghost_is_only_reported_when_auto_destroy_is_off() {
+        let store = MockStore::new(
+            missing_false(),
+            json!({ "id": "listing-1", "status": "inactive", "card_name": "Espurr" }),
+            false,
+        );
+        let (result, log) = run_reconcile(&store, false, 200).await;
+        let summary = &result["summary"];
+        assert_eq!(summary["ghostOffSale"], json!(1));
+        assert_eq!(summary["ghostsDestroyed"], json!(0));
+        assert_eq!(summary["imported"], json!(0));
+        assert!(
+            log.lock().unwrap().is_empty(),
+            "no CardTrader write when auto-destroy is off"
+        );
+        assert!(
+            store.upserted.lock().unwrap().is_empty(),
+            "no link cleanup when auto-destroy is off"
+        );
+    }
+
+    /// An off-sale row that shares its product with an active sibling: the
+    /// sibling still sells from it, so it is never destroyed.
+    #[tokio::test]
+    async fn a_ghost_with_an_active_sibling_is_not_destroyed() {
+        let store = MockStore::new(
+            missing_false(),
+            json!({ "id": "listing-1", "status": "inactive", "card_name": "Espurr" }),
+            true,
+        );
+        let (result, log) = run_reconcile(&store, true, 200).await;
+        let summary = &result["summary"];
+        assert_eq!(summary["ghostOffSale"], json!(1));
+        assert_eq!(summary["ghostsDestroyed"], json!(0));
+        assert!(
+            log.lock().unwrap().is_empty(),
+            "an active sibling still sells from the product"
+        );
+        assert!(store.upserted.lock().unwrap().is_empty());
+    }
+
+    /// A product that was truly missing (`missing_from_ct = true`, so
+    /// `reactivate = true`) and is restocked: a normal import, never a ghost.
+    #[tokio::test]
+    async fn a_restocked_product_is_a_normal_import_not_a_ghost() {
+        let mut link_missing = HashMap::new();
+        link_missing.insert("900001".to_string(), true);
+        let store = MockStore::new(
+            link_missing,
+            json!({ "id": "listing-1", "status": "active", "card_name": "Espurr" }),
+            false,
+        );
+        let (result, log) = run_reconcile(&store, true, 200).await;
+        let summary = &result["summary"];
+        assert_eq!(
+            summary["ghostOffSale"],
+            json!(0),
+            "reactivate=true is not a ghost"
+        );
+        assert_eq!(summary["ghostsDestroyed"], json!(0));
+        assert_eq!(summary["imported"], json!(1), "counted as a normal import");
+        assert!(log.lock().unwrap().is_empty(), "a restock is not destroyed");
+        let upserted = store.upserted.lock().unwrap();
+        assert!(
+            upserted
+                .iter()
+                .any(|(pid, origin, missing, _)| pid == "900001"
+                    && origin == "import"
+                    && !*missing),
+            "the restock is linked normally: {upserted:?}"
+        );
+    }
 }

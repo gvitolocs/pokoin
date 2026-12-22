@@ -90,6 +90,10 @@ pub fn empty_summary() -> Value {
         "errors": 0,
         "unresolvedItems": [],
         "errorItems": [],
+        "ghostOffSale": 0,
+        "ghostsDestroyed": 0,
+        "ghostDestroyFailed": 0,
+        "ghostOffSaleItems": [],
     })
 }
 

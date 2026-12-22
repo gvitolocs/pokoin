@@ -632,9 +632,11 @@ pub fn is_pending_source(source: &str) -> bool {
     source.starts_with("ct:pending:")
 }
 
-/// Statuses in which a listing must not stay for sale on CardTrader.
+/// Statuses in which a listing must not stay for sale on CardTrader. A paused
+/// listing is off sale too: it leaves its group and, standing alone on a
+/// product, destroys it (docs/CARDTRADER_SELLER_SYNC.md).
 pub fn off_sale(status: &str) -> bool {
-    matches!(status, "inactive" | "sold_out")
+    matches!(status, "inactive" | "sold_out" | "paused")
 }
 
 /// Upsert the push link row (`marketplace_cardtrader_product_links`).
