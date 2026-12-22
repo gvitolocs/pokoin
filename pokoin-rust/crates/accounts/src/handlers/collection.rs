@@ -13,8 +13,8 @@ use serde_json::{json, Value as Json};
 
 use crate::domain::collection::{
     list_owned_collection, live_listings_from_rows, merge_live_listings,
-    remove_owned_collection_item, LiveListings, OwnedCollection, LIVE_LISTINGS_LINKED_SQL,
-    LIVE_LISTINGS_SQL,
+    remove_owned_collection_item, update_owned_collection_item, LiveListings, OwnedCollection,
+    LIVE_LISTINGS_LINKED_SQL, LIVE_LISTINGS_SQL,
 };
 use crate::error::{ApiError, Result};
 use crate::sql::{MarketplaceDb, SqlError, SqlParam};
@@ -22,7 +22,8 @@ use crate::state::DomainState;
 
 use super::{json_cached, number_field, parse_body, require_claims, string_field};
 
-/// `GET /api/marketplace-collection`, `POST ?action=remove`.
+/// `GET /api/marketplace-collection`, `POST ?action=remove`, and
+/// `POST ?action=update|price|trade` (the two aliases spell the same write).
 pub async fn marketplace_collection(
     State(state): State<DomainState>,
     Query(query): Query<std::collections::HashMap<String, String>>,
@@ -42,17 +43,55 @@ async fn marketplace_collection_inner(
     body: &Bytes,
 ) -> Result<Response> {
     let action = query.get("action").map(String::as_str).unwrap_or("");
-    if action != "remove" {
+    if !matches!(action, "remove" | "update" | "price" | "trade") {
         return Err(ApiError::bad_request("Unknown collection action."));
     }
     let claims = require_claims(state, headers).await?;
     let firestore = state.firestore()?;
     let body = parse_body(body);
     let item_id = string_field(&body, "itemId");
-    let quantity = number_field(&body, "quantity");
-    let result =
-        remove_owned_collection_item(&firestore, &claims.uid, &item_id, quantity).await?;
+    let result = if action == "remove" {
+        remove_owned_collection_item(
+            &firestore,
+            &claims.uid,
+            &item_id,
+            number_field(&body, "quantity"),
+        )
+        .await?
+    } else {
+        update_owned_collection_item(
+            &firestore,
+            &claims.uid,
+            &item_id,
+            price_pkn_field(&body)?,
+            for_trade_field(&body),
+        )
+        .await?
+    };
     Ok(json_cached(StatusCode::OK, result, "private, no-store"))
+}
+
+/// `pricePkn`: omitted stays `None`, an explicit `null` is `Some(None)` (clear),
+/// and a string or a boolean is a 400 rather than a silent zero.
+#[allow(clippy::result_large_err)]
+fn price_pkn_field(body: &Json) -> Result<Option<Option<f64>>> {
+    let Some(value) = body.get("pricePkn") else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(Some(None));
+    }
+    match value.as_f64() {
+        Some(number) => Ok(Some(Some(number))),
+        None => Err(ApiError::bad_request(
+            "Trade price must be a positive amount.",
+        )),
+    }
+}
+
+/// `forTrade` only when the body carries a real boolean.
+fn for_trade_field(body: &Json) -> Option<bool> {
+    body.get("forTrade").and_then(Json::as_bool)
 }
 
 /// `GET /api/marketplace-collection`.

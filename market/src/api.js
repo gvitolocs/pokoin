@@ -3945,6 +3945,24 @@ export function removeCollectionItem({ itemId, quantity = 1 } = {}, token) {
   });
 }
 
+/**
+ * Persisted trade/ask price on a held item (`pricePkn`, `forTrade`).
+ * A priced collection item stays not for sale: this never lists it.
+ */
+export function updateOwnedCollectionItem({ itemId, pricePkn, forTrade } = {}, token) {
+  const body = { itemId };
+  if (pricePkn !== undefined) body.pricePkn = pricePkn;
+  if (forTrade !== undefined) body.forTrade = forTrade;
+  return getJson('/api/marketplace-collection?action=update', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(body),
+  });
+}
+
 export function fetchPortfolio({ id = '', limit } = {}) {
   const cap = Number.isFinite(Number(limit))
     ? Number(limit)

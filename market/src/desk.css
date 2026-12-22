@@ -576,6 +576,30 @@
   color: var(--yellow);
 }
 
+.collection-trade-pill {
+  justify-self: start;
+  padding: 0.2rem 0.6rem;
+  border: 1px solid var(--g5);
+  border-radius: 999px;
+  background: var(--g2);
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+}
+
+.collection-trade-pill.on {
+  border-color: var(--yellow);
+  background: var(--yellow);
+  color: #111;
+}
+
+.collection-trade-pill:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 @media (max-width: 800px) {
   .collection-split,
   .collection-tile-grid {

@@ -350,7 +350,8 @@ export default function SafeHoldings(props) {
       safeItemId: null,
       maxQuantity: 99,
       ...card,
-      tradeValuePkn: null,
+      // A card picked from the collection or a desk carries its saved ask.
+      tradeValuePkn: card.tradeValuePkn ?? (Number(card.pricePkn) > 0 ? Number(card.pricePkn) : null),
     };
     if (side === 'my') setMySide((prev) => [...prev, entry]);
     else setTheirSide((prev) => [...prev, entry]);

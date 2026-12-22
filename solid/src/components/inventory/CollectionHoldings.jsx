@@ -7,8 +7,9 @@ import {
   imageSrc,
   removeCollectionItem,
   requestNftShipping,
+  updateOwnedCollectionItem,
 } from '@market/api.js';
-import { collectionRowMatches, isNftHolding, partitionHoldings, splitOwnedDesk, suggestedHoldingAsk } from '@market/collection-holdings.js';
+import { collectionRowMatches, initialHoldingAsks, isNftHolding, partitionHoldings, splitOwnedDesk, suggestedHoldingAsk } from '@market/collection-holdings.js';
 import { formatSellerPrice, pknFromPriceInput, priceInputFromPkn } from '@market/seller-currency.js';
 import { game } from '@market/game.js';
 import { inventoryBooks } from '@market/inventory-book.js';
@@ -106,14 +107,14 @@ function HoldingRow(props) {
         <FacetChips chips={chips()} />
         <Show when={props.onAsk}>
           <label class="collection-ask">
-            <span>Ask</span>
+            <span>Trade / Ask</span>
             <span class="collection-ask-field">
               <input
                 inputmode="decimal"
                 class={{ 'is-suggested': Boolean(props.suggested) }}
                 value={priceInputFromPkn(props.ask, props.currency)}
                 placeholder="0"
-                aria-label={`Ask price for ${cardLabel(row())}`}
+                aria-label={`Trade or ask price for ${cardLabel(row())}`}
                 onChange={(event) => {
                   props.onAsk(row().id, pknFromPriceInput(event.target.value, props.currency) ?? '');
                 }}
@@ -121,6 +122,19 @@ function HoldingRow(props) {
               <em class="collection-ask-unit">{props.currency || sellerCurrency()}</em>
             </span>
           </label>
+        </Show>
+        <Show when={props.onToggleTrade}>
+          <button
+            type="button"
+            class={['collection-trade-pill', { on: row().forTrade === true }]}
+            aria-pressed={row().forTrade === true}
+            data-testid="collection-trade-toggle"
+            title="Open to trades. Stays unlisted on Pokoin and CardTrader."
+            disabled={props.busy}
+            onClick={() => props.onToggleTrade(row())}
+          >
+            For trade
+          </button>
         </Show>
         <Show when={props.onList}>
           <button type="button" class="btn ghost collection-move" disabled={props.busy} onClick={() => props.onList(row())}>
@@ -303,6 +317,23 @@ export default function CollectionHoldings(props) {
     }
   });
 
+  // A saved trade price seeds its own input from the first paint and is never
+  // replaced by a market suggestion, so those rows count as edited.
+  createEffect(rows, (value) => {
+    const saved = initialHoldingAsks(value || []);
+    const ids = Object.keys(saved);
+    if (!ids.length) return;
+    const marks = suggestedAsks();
+    const stale = ids.filter((id) => marks[id]);
+    for (const id of ids) editedAsks.add(id);
+    if (stale.length) {
+      const next = { ...marks };
+      for (const id of stale) delete next[id];
+      setSuggestedAsks(next);
+    }
+    setAsks((current) => ({ ...current, ...saved }));
+  });
+
   const nft = createMemo(() => partitionOf(rows() || []).nft);
   const desk = createMemo(() => deskOf(rows() || [], listings()));
   const shippable = () => nft().filter(canShip);
@@ -336,6 +367,60 @@ export default function CollectionHoldings(props) {
       setSuggestedAsks(next);
     }
     setAsks((current) => ({ ...current, [id]: value }));
+  }
+
+  /**
+   * Save the seller's trade/asking price on the holding itself. It never lists
+   * the card: the price lives on the collection doc, not on a marketplace row.
+   */
+  async function saveHoldingPrice(itemId, value) {
+    if (props.preview) return;
+    const id = String(itemId || '');
+    if (!id) return;
+    const price = Number(value);
+    const pricePkn = Number.isFinite(price) && price > 0 ? price : null;
+    try {
+      const token = await getBearer();
+      await updateOwnedCollectionItem({ itemId: id, pricePkn }, token);
+      setRows((current) => (current || []).map((item) => (
+        item.id === id ? { ...item, pricePkn } : item
+      )));
+    } catch (err) {
+      console.error('collection trade price save failed', err);
+      setError("Couldn't save the trade price. Try again.");
+    }
+  }
+
+  /** Open a held item to trades, or close it again. Still never a listing. */
+  async function toggleHoldingTrade(row) {
+    const id = String(row?.id || '');
+    if (!id) return;
+    if (props.preview) {
+      setRows((current) => (current || []).map((item) => (
+        item.id === id ? { ...item, forTrade: item.forTrade !== true } : item
+      )));
+      return;
+    }
+    try {
+      const token = await getBearer();
+      const result = await updateOwnedCollectionItem({
+        itemId: id,
+        forTrade: row.forTrade !== true,
+      }, token);
+      const forTrade = result?.forTrade === true;
+      setRows((current) => (current || []).map((item) => (
+        item.id === id ? { ...item, forTrade } : item
+      )));
+    } catch (err) {
+      console.error('collection trade flag failed', err);
+      setError(err?.message || "Couldn't update the trade flag. Try again.");
+    }
+  }
+
+  /** Typing in the ask box saves at once, so the price survives a reload. */
+  function onAskChange(id, value) {
+    setAsk(id, value);
+    void saveHoldingPrice(id, value);
   }
 
   const heldKey = createMemo(() => heldPhysical().map((entry) => [
@@ -455,6 +540,14 @@ export default function CollectionHoldings(props) {
   async function holdListing(entry) {
     const listingId = String(entry.listing?.id || '');
     if (!listingId) return;
+    // The seller's ask survives Listed → Collection: it is saved on the holding,
+    // never on the cancelled listing.
+    const held = entry.holding;
+    const price = Number(entry.listing?.pricePkn ?? entry.listing?.price_pkn ?? 0);
+    if (held?.id && Number.isFinite(price) && price > 0) {
+      setAsk(held.id, price);
+      void saveHoldingPrice(held.id, price);
+    }
     if (props.preview) {
       setListings((current) => (current || []).map((row) => (
         String(row.id) === listingId ? { ...row, status: 'inactive' } : row
@@ -657,7 +750,8 @@ export default function CollectionHoldings(props) {
                           ask={asks()[entry().holding.id] || ''}
                           currency={sellerCurrency()}
                           suggested={Boolean(suggestedAsks()[entry().holding.id])}
-                          onAsk={setAsk}
+                          onAsk={onAskChange}
+                          onToggleTrade={(row) => { void toggleHoldingTrade(row); }}
                           busy={busy()}
                           onList={(holding) => { void runMove(() => listHolding(holding)); }}
                           onPointerDown={(event, card) => pointer.onPointerDown(event, { ...dragPayload(card), id: card.id }, 'held')}

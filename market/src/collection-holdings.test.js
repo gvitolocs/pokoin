@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { splitOwnedDesk } from './collection-holdings.js';
+import { initialHoldingAsks, persistedHoldingPricePkn, splitOwnedDesk } from './collection-holdings.js';
 
 test('splitOwnedDesk keeps unlinked physical collection copies held even when the same cardId is listed', () => {
   const holdings = [
@@ -30,4 +30,31 @@ test('splitOwnedDesk keeps unlinked physical collection copies held even when th
       ['linked', 'lst-3', 'scan:3'],
     ],
   );
+});
+
+test('persistedHoldingPricePkn reads the saved trade price and never a zero or a junk value', () => {
+  assert.equal(persistedHoldingPricePkn({ pricePkn: 250 }), 250);
+  assert.equal(persistedHoldingPricePkn({ pricePkn: '12.5' }), 12.5);
+  assert.equal(persistedHoldingPricePkn({ tradeValuePkn: 90 }), 90);
+  assert.equal(persistedHoldingPricePkn({ pricePkn: 250, tradeValuePkn: 90 }), 250);
+  assert.equal(persistedHoldingPricePkn({ pricePkn: null, tradeValuePkn: 90 }), 90);
+  assert.equal(persistedHoldingPricePkn({ pricePkn: 0 }), null);
+  assert.equal(persistedHoldingPricePkn({ pricePkn: -4 }), null);
+  assert.equal(persistedHoldingPricePkn({ pricePkn: '' }), null);
+  assert.equal(persistedHoldingPricePkn({ pricePkn: 'abc' }), null);
+  assert.equal(persistedHoldingPricePkn({ pricePkn: Number.NaN }), null);
+  assert.equal(persistedHoldingPricePkn({}), null);
+  assert.equal(persistedHoldingPricePkn(), null);
+});
+
+test('initialHoldingAsks maps only the rows that carry a saved price', () => {
+  const rows = [
+    { id: 'scan:1', pricePkn: 250 },
+    { id: 'scan:2' },
+    { id: 'scan:3', pricePkn: 0 },
+    { id: 'scan:4', tradeValuePkn: 12.5 },
+  ];
+  assert.deepEqual(initialHoldingAsks(rows), { 'scan:1': 250, 'scan:4': 12.5 });
+  assert.deepEqual(initialHoldingAsks([]), {});
+  assert.deepEqual(initialHoldingAsks(), {});
 });
