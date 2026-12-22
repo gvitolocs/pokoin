@@ -562,7 +562,7 @@ pub fn metrics() -> health::Metrics {
 
 fn eval_marketplace_probe(v: &serde_json::Value) -> Finding {
     let ok = v["ok"].as_bool().unwrap_or(false);
-    let meta = Meta::new("marketplace", "Pokoin Marketplace").group("Pokoin");
+    let meta = Meta::new("deadman", "Pokoin Marketplace").group("Pokoin");
     if ok {
         let cards = v["summary"]["api"]["homeCards"].as_u64().unwrap_or(0);
         let mkt_imgs = v["summary"]["marketplace"]["loadedImgs"].as_u64().unwrap_or(0);
@@ -585,5 +585,36 @@ fn eval_marketplace_probe(v: &serde_json::Value) -> Finding {
             crate::secretary::clip(&reasons.join("; "), 400)
         };
         found("marketplace.web".into(), Sev::Crit, msg, 2, meta)
+    }
+}
+
+#[cfg(test)]
+mod marketplace_tests {
+    use super::*;
+
+    #[test]
+    fn eval_marketplace_probe_reports_ok_and_crit_findings() {
+        let ok = eval_marketplace_probe(&serde_json::json!({
+            "ok": true,
+            "failures": [],
+            "summary": {
+                "api": { "homeCards": 97 },
+                "marketplace": { "loadedImgs": 32 },
+                "landing": { "loadedImgs": 17 }
+            }
+        }));
+        assert_eq!(ok.key, "marketplace.web");
+        assert_eq!(ok.sev, Sev::Ok);
+        assert_eq!(ok.meta.as_ref().expect("meta").kind, "deadman");
+        assert!(ok.detail.contains("97 home cards"));
+
+        let bad = eval_marketplace_probe(&serde_json::json!({
+            "ok": false,
+            "failures": ["marketplace JS exception: TypeError: Cannot read properties of undefined (reading 'effect')"]
+        }));
+        assert_eq!(bad.key, "marketplace.web");
+        assert_eq!(bad.sev, Sev::Crit);
+        assert_eq!(bad.meta.as_ref().expect("meta").kind, "deadman");
+        assert!(bad.detail.contains("reading 'effect'"));
     }
 }
