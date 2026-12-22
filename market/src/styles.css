@@ -42,7 +42,11 @@
   --buysell-buy: var(--yellow);
   --buysell-sell: var(--ct-blue);
   --border: #5c5c5c;
-  --font: Geist, ui-sans-serif, system-ui, -apple-system, sans-serif;
+  /* The emoji families trail the text faces so a glyph Geist lacks lands on a colour
+     emoji font instead of a tofu box: Geist, ui-sans-serif and the platform system
+     UI face carry no emoji on Linux, and the symbol fonts the bare fallback reaches
+     (DejaVu, Noto Sans Symbols) cover at best part of the set, monochrome. */
+  --font: Geist, ui-sans-serif, system-ui, -apple-system, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji";
   --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --max: 80rem;
   --tcg-corner: 5% / 3.571%;
@@ -1870,6 +1874,19 @@ button, input, select { font: inherit; color: inherit; }
 }
 
 main { flex: 1; padding: 1.25rem; }
+/* `.shell` is a column of topbar / main / footer with `min-height: 100vh`, and
+   `main { flex: 1 }` stretches an empty one to the fold. So on the first frame the
+   footer already sits inside the viewport, and when the page paints it is shoved
+   500-800px down: every pixel of that old box counts, which is the 0.12-0.69 CLS
+   measured on the marketplace desks. Reserving a full viewport *below* the topbar
+   puts the footer under the fold before any content arrives, so the later push only
+   moves a box nobody can see. `svh` (not `dvh`) keeps it under the fold on phones
+   when the browser UI hides and the viewport grows; the `vh` line is the fallback
+   for engines that reject `svh`/`env()` inside `calc()`. */
+.shell > main {
+  min-height: calc(100vh - var(--topbar-h));
+  min-height: calc(100svh - var(--topbar-h) - env(safe-area-inset-top, 0px));
+}
 .page, .card-page {
   max-width: var(--max);
   margin: 0 auto;
@@ -4529,6 +4546,17 @@ html:root:root .card-page.flutter-page .asset-header.shaded {
   padding: 0.1em 0.44em;
   line-height: 1.25;
   vertical-align: middle;
+}
+
+/* The desk title's species/type emoji (Card.jsx), and the only place emoji letters
+   sit alone: leading the stack with the colour emoji faces is what fixes them,
+   because a trailing fallback can be intercepted by a Linux symbols font that
+   carries a monochrome — or no — 🔺. Safe here because a digit never renders in
+   this span, and those are the glyphs an emoji face does steal. */
+.asset-emoji {
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", var(--font);
+  font-weight: 400;
+  letter-spacing: normal;
 }
 
 .asset-native-set {
@@ -7708,6 +7736,20 @@ span.shop-flag {
   flex: 1 1 12rem;
   min-width: 0;
   justify-content: flex-end;
+  /* The set wordmark arrives with the set info, after the symbol is already
+     painted. `align-items: flex-end` on .page-head pins the box's bottom, so the
+     growth moved its top and jolted the browse bar and grid below (CLS 0.129 at
+     t=300ms on the set desks). Reserving the mark's own height keeps the box, and
+     therefore the desk, still. `align-content` holds the line to the bottom so a
+     set with no wordmark looks exactly as it did: the symbol was, and stays,
+     flush with the head's baseline rather than centred in the reserved strip. */
+  min-height: 5.25rem;
+  align-content: flex-end;
+}
+
+@media (max-width: 480px) {
+  /* .set-wordmark drops to 4.25rem in the stacked head (desk.css). */
+  .set-desk .page-actions { min-height: 4.25rem; }
 }
 
 .set-wordmark {

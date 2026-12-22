@@ -536,11 +536,15 @@ function CardDesk(props) {
       if (cached.card.canonicalPath) replaceToCanonical(cached.card.canonicalPath);
     }
   } else {
+  // No `fresh`: router.js `preloadCard` already asked for this exact URL while
+  // the desk chunk loaded, and `fresh` skips both the in-flight read and the
+  // memory copy — a second /api/marketplace-card-page for the same card on
+  // every desk load. A stored copy still paints at once and `onUpdate`
+  // revalidates it in the background, which is what this branch is for.
   fetchCard(cardId, {
     lang,
     slug: untrack(() => props.slug || ''),
     includeOffers: false,
-    fresh: Boolean(cached),
     onUpdate: showCard,
   })
     .then(showCard)

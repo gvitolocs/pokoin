@@ -28,9 +28,12 @@ import { createPrefetchQueue, linkTarget, prefetchBlocked } from './prefetch-que
  * - Viewport: after each navigation, the first few visible card / set tiles —
  *   never on a marketplace home or a satellite game, where the grid is not what
  *   the visitor is about to open.
- * - Desk: once a card desk loads, its related cards and its set.
- * - Arrows: the previous and the next card, with everything their desk shows
- *   (`warmDeskNeighbor`, asked once per neighbour per desk).
+ * - Desk: once a card desk loads, its set, and — Pokémon only — its related
+ *   cards. A satellite desk mount queues no card page behind the desk it painted.
+ * - Arrows: the previous and the next card. An arrow's own hover / focus / touch
+ *   warms its card page, scan and listings at full speed; the mount's automatic
+ *   warm is that same card page on Pokémon and nothing on a satellite game
+ *   (`warmDeskNeighbor`).
  * Loads run at idle with `priority: 'low'`, at most 4 at once, newest intent
  * first; a click elsewhere or Back aborts the rest. Nothing on Save-Data / 2g,
  * and nothing while the tab is hidden.
@@ -112,13 +115,18 @@ const targetOf = (url) => linkTarget(url.pathname, { base: gameBasename(), cardI
  *
  * `price` is whether the account is Silver — the desk knows, the queue must not
  * ask — and gates only the graph window, the one warm that is not everybody's.
+ *
+ * A desk mount schedules this warm automatically for both arrows, and the full
+ * neighbour desk is eight reads per card: the storm that saturated the satellite
+ * two-connection pool. The automatic warm is therefore one card-page read on
+ * Pokémon, and nothing at all on a satellite game — there the arrow's own hover
+ * / focus / touch intent (`localPreload`) is what queues a card page.
  */
 export function warmDeskNeighbor(card, { lang = 'en', slug = '', price = false } = {}) {
   const id = String(card?.id || card || '');
   if (!/^\d+$/.test(id)) return false;
-  return queue.add({
-    kind: 'desk', key: `desk:${lang}:${id}`, id, lang, slug, price, card,
-  });
+  if (!isPokemonGame()) return false;
+  return queue.add({ kind: 'card', key: `card:${lang}:${id}`, id, lang, slug, price, card });
 }
 
 let scanTimers = [];
@@ -197,12 +205,22 @@ export function localPreload({ delay = 60 } = {}) {
   };
 }
 
-/** Once a card desk's page has loaded and the browser is idle: its related cards, then its set. */
+/**
+ * Once a card desk's page has loaded and the browser is idle: its set, then its
+ * related cards.
+ *
+ * The related loop is Pokémon only. On a satellite game a desk mount queues a
+ * card page per related tile — up to a dozen reads behind the desk's own — and
+ * the arrow warm beside it asked for eight more each. Hover, focus and touch on
+ * a related tile are the intent that earns one of those reads (`localPreload`);
+ * a mount nobody pointed at is not.
+ */
 export function prefetchAfterDesk(page, { lang = 'en' } = {}) {
   if (!page?.card || blocked()) return;
   idle(() => {
     const set = setSlug(page.card.set || page.card.set_name || '');
     if (set) queue.add({ kind: 'set', key: `set:${set}`, slug: set });
+    if (!isPokemonGame()) return;
     for (const card of relatedFromPage(page).reverse()) {
       const id = String(card.id || '');
       if (id) queue.add({ kind: 'card', key: `card:${lang}:${id}`, id, lang, slug: '', card });

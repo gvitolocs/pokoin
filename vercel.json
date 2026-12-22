@@ -1389,6 +1389,14 @@
       "destination": "/market/index.html"
     },
     {
+      "source": "/sell/",
+      "destination": "/market/index.html"
+    },
+    {
+      "source": "/sell",
+      "destination": "/market/index.html"
+    },
+    {
       "source": "/bought/",
       "destination": "/market/index.html"
     },
