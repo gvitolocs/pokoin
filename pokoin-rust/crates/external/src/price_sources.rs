@@ -815,19 +815,18 @@ pub struct CmFloorGroups {
 /// table can be weeks old and still be the newest answer anyone has; 7 days is
 /// as long as that is worth quoting. The price engine's own freshness rules are
 /// `CM_SNAPSHOT_MAX_AGE_DAYS` and `CM_SNAPSHOT_FACET_MAX_AGE_DAYS`.
-pub const CM_FLOOR_MAX_AGE_DAYS: i64 = 7;
+/// Keep daily, weekly, and monthly Cardmarket facet sweeps alive (up to 31
+/// days); `merge_quoted_floors` always prefers the newest `observed_at` per
+/// facet so daily > weekly > monthly automatically.
+pub const CM_FLOOR_MAX_AGE_DAYS: i64 = 31;
 
-/// How old the price engine's published snapshot may be. The engine collects
-/// all week and publishes one snapshot on Monday, so during the week the
-/// published one *is* the answer; 8 days is that week plus a day of slack for
-/// a publish that lands a little late.
-pub const CM_SNAPSHOT_MAX_AGE_DAYS: i64 = 8;
+/// How old the price engine's published snapshot may be (covers weekly and
+/// monthly publish cadences cleanly).
+pub const CM_SNAPSHOT_MAX_AGE_DAYS: i64 = 31;
 
-/// How old a facet inside the published snapshot may be. A walk starts the day
-/// after a publish and finishes before the next one, so a facet is up to 14
-/// days old by the time the following week's snapshot is read: 15 keeps that
-/// facet alive for its whole week without quoting a price two walks old.
-pub const CM_SNAPSHOT_FACET_MAX_AGE_DAYS: i64 = 15;
+/// How old a facet inside the published snapshot may be (covers daily, weekly,
+/// and monthly sweeps).
+pub const CM_SNAPSHOT_FACET_MAX_AGE_DAYS: i64 = 31;
 
 /// Both seller types: the number the guide's `low` and TCGNotify's ask cannot
 /// give, because neither separates who is selling. The price engine's published

@@ -57,7 +57,7 @@ test('the scanned offers answer the seller chips, and the cheapest seller wins',
   const cheapest = inventoryMarketValue(held, row, 'cardmarketoffers');
   assert.equal(cheapest.value, 150);
   assert.match(cheapest.title, /5 offers seen\./);
-  assert.match(cheapest.title, /Scanned 2026-12-10; kept 7 days\./);
+  assert.match(cheapest.title, /Scanned 2026-12-10; kept 31 days\./);
   // The guide chip has no guide row here, and a card no scan reached is empty.
   assert.equal(inventoryMarketValue(held, row, 'cardmarket'), null);
   assert.equal(inventoryMarketValue(prices({ sources: { cardmarketoffers: {} } }), row, 'cardmarketoffers'), null);
