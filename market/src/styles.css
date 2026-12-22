@@ -17038,8 +17038,19 @@ img.is-lang-scan {
   display: none;
 }
 
-/* A narrow bar (the desktop column) drops the word Offer and shortens "No offers yet" before it would truncate or wrap. */
-@container (max-width: 300px) {
+/* Mobile always uses the concise "No offers" label (never "No offers yet" / "No offers y..."). */
+@media (max-width: 720px) {
+  .offer-bar-none-long {
+    display: none;
+  }
+
+  .offer-bar-none-short {
+    display: inline;
+  }
+}
+
+/* A narrow bar (the desktop/tablet column) drops the word Offer and shortens "No offers yet" before it would truncate or wrap. */
+@container (max-width: 350px) {
   .offer-bar-label {
     display: none;
   }
