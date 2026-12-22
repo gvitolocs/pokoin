@@ -782,7 +782,7 @@ mod tests {
             forwards: Vec::new(),
             k3s_container: "pokoin-k3s".into(),
             k3s_namespace: "pokoin-overflow".into(),
-            cdn_health_url: String::new(), host_backup_dir: PathBuf::new(), host_backup_hosts: Vec::new(),
+            cdn_health_url: String::new(), marketplace_probe_script: String::new(), host_backup_dir: PathBuf::new(), host_backup_hosts: Vec::new(),
             writer_record: PathBuf::from("../deploy/ops/nezopt-user/writer-postgres.expected.json"),
         }
     }

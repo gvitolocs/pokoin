@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 
 /// The key the queue asks for first: the same one `crate::alarm` puts before the others.
 const KEY_SHOP: &str = alarm::FIRST;
+const KEY_MARKETPLACE: &str = "marketplace.down";
 const KEY_CARDRAILS: &str = "cardrails.down";
 const KEY_MACHINES: &str = "machines.single";
 const KEY_DISK_MAIN: &str = "disk.main";
@@ -61,6 +62,8 @@ const SKIP_MOUNTS: [&str; 2] = ["/snap", "/var/snap"];
 
 /// The shop has to fail this many `pi-health` runs in a row (its timer runs every minute).
 const SHOP_BAD_RUNS: u32 = 2;
+/// The live browser + API marketplace check has to fail this many `sentinel` runs in a row.
+const MARKETPLACE_BAD_RUNS: u32 = 2;
 /// CardRails has to fail this many of those runs in a row.
 const CARDRAILS_BAD_RUNS: u32 = 3;
 /// A check that cannot run is only worth an alarm after this many runs in a row.
@@ -99,6 +102,13 @@ const SAY_SHOP: Say = Say {
                 alarm says nothing about the databases.",
     back: "The shop answers again",
     back_text: "The public health check of the shop is good when the main server asks it.",
+};
+
+const SAY_MARKETPLACE: Say = Say {
+    open: "The marketplace failed to load",
+    open_text: "The live browser and API check of the marketplace failed twice in a row when                 the main server ran it. Customers may be seeing a broken or crashed page even                 if the health endpoint still answers. Look at the latest deploy and browser errors.",
+    back: "The marketplace loads again",
+    back_text: "The live browser and API check of the marketplace is good when the main server runs it.",
 };
 
 const SAY_CARDRAILS: Say = Say {
@@ -539,6 +549,65 @@ fn read_stamp(name: &str) -> Option<i64> {
 /// One child run with a hard total limit, for a command that crosses the network or may never
 /// answer. Its pipes are drained while it runs, so a long answer cannot fill them and hang the
 /// child; at the limit the child is killed and there is no answer at all.
+/// Like [`capped`], but starts the child in its own process group (`process_group(0)`) so a
+/// timeout kills the entire subtree (e.g. Node + headless Chrome) with zero orphaned processes.
+pub(crate) fn capped_pg(program: &str, args: &[&str], limit: Duration) -> Result<String> {
+    use std::os::unix::process::CommandExt;
+    let mut child = Command::new(program)
+        .args(args)
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .with_context(|| format!("spawn {program}"))?;
+    let pgid = child.id() as libc::pid_t;
+    let mut out = child
+        .stdout
+        .take()
+        .ok_or_else(|| anyhow!("{program} has no stdout pipe"))?;
+    let mut err = child
+        .stderr
+        .take()
+        .ok_or_else(|| anyhow!("{program} has no stderr pipe"))?;
+    nonblocking(out.as_raw_fd()).context("stdout")?;
+    nonblocking(err.as_raw_fd()).context("stderr")?;
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let stop = Instant::now() + limit;
+    let status = loop {
+        drain(&mut out, &mut stdout)?;
+        drain(&mut err, &mut stderr)?;
+        match child.try_wait()? {
+            Some(done) => break done,
+            None if Instant::now() >= stop => {
+                if pgid > 0 {
+                    unsafe {
+                        libc::kill(-pgid, libc::SIGTERM);
+                    }
+                    std::thread::sleep(Duration::from_millis(200));
+                    unsafe {
+                        libc::kill(-pgid, libc::SIGKILL);
+                    }
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+                bail!("{program} did not answer within {} s", limit.as_secs());
+            }
+            None => std::thread::sleep(POLL),
+        }
+    };
+    drain(&mut out, &mut stdout)?;
+    drain(&mut err, &mut stderr)?;
+    if !status.success() {
+        let tail = String::from_utf8_lossy(&stderr);
+        bail!(
+            "{program} exited {status}: {}",
+            secretary::clip(tail.trim(), 200)
+        );
+    }
+    Ok(String::from_utf8_lossy(&stdout).into_owned())
+}
+
 fn capped(program: &str, args: &[&str], limit: Duration) -> Result<String> {
     let mut child = Command::new(program)
         .args(args)
@@ -788,6 +857,8 @@ struct Seen {
     main: Disk,
     /// `None` = the web server was not asked, so nothing about it may change.
     web: Option<Disk>,
+    /// `None` = live marketplace browser probe not configured or errored.
+    marketplace: Option<bool>,
     peer_stamp: Option<i64>,
     age: i64,
     may_open: bool,
@@ -816,11 +887,12 @@ fn ask_web(now: i64) -> bool {
     state.link != pi::Link::Down && state.maintenance_until <= now
 }
 
-fn probe_sentinel(dl: &alarm::Deadline, now: i64) -> Seen {
+fn probe_sentinel(dl: &alarm::Deadline, now: i64, marketplace: Option<bool>) -> Seen {
     let age = env::get_num(CHECK_AGE_KEY, CHECK_AGE_S);
     Seen {
         main: main_disk(dl),
         web: ask_web(now).then(|| web_disk(dl)),
+        marketplace,
         peer_stamp: read_stamp(STAMP_PI_HEALTH),
         age,
         may_open: may_start_checks(age),
@@ -878,6 +950,17 @@ fn apply_sentinel(s: &mut alarm::Store, seen: &Seen, now: i64) {
         seen.may_open,
         now,
     );
+    if let Some(ok) = seen.marketplace {
+        streak(
+            s,
+            KEY_MARKETPLACE,
+            !ok,
+            MARKETPLACE_BAD_RUNS,
+            &SAY_MARKETPLACE,
+            true,
+            now,
+        );
+    }
     stale_stamp(
         s,
         KEY_CHECKS_PI_HEALTH,
@@ -966,14 +1049,14 @@ fn apply_pi_health(s: &mut alarm::Store, seen: &Watched, now: i64) {
 /// probe, no ask, no state file, no stamp. A dry run still says what it would see. The phase ends
 /// with the queue written: the sender is started and not waited for, so a slow answer of the route
 /// holds up no check.
-pub fn sentinel_phase(dry_run: bool) {
+pub fn sentinel_phase(dry_run: bool, marketplace: Option<bool>) {
     let dl = alarm::Deadline::start();
     let now = chrono::Utc::now().timestamp();
     let shown = dry_run || alarm::dry();
     if !shown && alarm::url().is_none() {
         return;
     }
-    let seen = probe_sentinel(&dl, now);
+    let seen = probe_sentinel(&dl, now, marketplace);
     if shown {
         let mut s = alarm::snapshot();
         apply_sentinel(&mut s, &seen, now);
@@ -1083,6 +1166,7 @@ mod tests {
         Seen {
             main,
             web,
+            marketplace: None,
             peer_stamp: stamp,
             age: i64::MAX,
             may_open: true,
@@ -1583,6 +1667,7 @@ mod tests {
         let at = |stamp| Seen {
             main: Disk::Healthy,
             web: None,
+            marketplace: None,
             peer_stamp: stamp,
             age: 600,
             may_open: true,
@@ -1613,6 +1698,7 @@ mod tests {
         let early = Seen {
             main: Disk::Unknown,
             web: None,
+            marketplace: None,
             peer_stamp: None,
             age: 600,
             may_open: false,
@@ -1748,5 +1834,39 @@ mod tests {
         // A journal this user cannot read answers with success and no line: that is no answer.
         assert!(WEB_PROBE
             .contains("test -n \"$(journalctl -k -n1 -o cat)\" || echo pokoin-ops-klog-no"));
+    }
+
+    #[test]
+    fn marketplace_fault_opens_after_two_bad_runs_and_recovers_on_first_good_one() {
+        let mut store = alarm::Store::default();
+        let mut s1 = seen(Disk::Healthy, None, Some(100));
+        s1.marketplace = Some(false);
+        apply_sentinel(&mut store, &s1, 100);
+        assert!(!store.faults.contains_key(KEY_MARKETPLACE), "one bad run must not page");
+
+        apply_sentinel(&mut store, &s1, 400);
+        let entry = store.faults.get(KEY_MARKETPLACE).expect("two bad runs open fault");
+        assert!(entry.active);
+        let msg = entry.pending.first().expect("fault message queued");
+        assert_eq!(msg.kind, alarm::Kind::Fault);
+        assert_eq!(msg.title, SAY_MARKETPLACE.open);
+        assert!(alarm::body(KEY_MARKETPLACE, msg).is_ok());
+
+        let mut ok_seen = seen(Disk::Healthy, None, Some(700));
+        ok_seen.marketplace = Some(true);
+        apply_sentinel(&mut store, &ok_seen, 700);
+        let ended = store.faults.get(KEY_MARKETPLACE).expect("over queued");
+        let over = ended.pending.last().expect("recovery message queued");
+        assert_eq!(over.kind, alarm::Kind::Over);
+        assert!(alarm::body(KEY_MARKETPLACE, over).is_ok());
+    }
+
+    #[test]
+    fn marketplace_none_leaves_alarm_queue_untouched() {
+        let mut store = alarm::Store::default();
+        let s = seen(Disk::Healthy, None, Some(100));
+        apply_sentinel(&mut store, &s, 100);
+        assert!(!store.faults.contains_key(KEY_MARKETPLACE));
+        assert!(!store.counters.contains_key(KEY_MARKETPLACE));
     }
 }

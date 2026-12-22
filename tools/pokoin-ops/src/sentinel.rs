@@ -713,6 +713,14 @@ fn run_checks(cfg: &Cfg, state: &mut State, now: i64) -> Vec<CheckOut> {
     outs
 }
 
+
+fn marketplace_probe_ok(outs: &[CheckOut]) -> Option<bool> {
+    outs.iter()
+        .find(|o| o.prefix == "marketplace" && o.complete)
+        .and_then(|o| o.findings.iter().find(|f| f.key == "marketplace.web"))
+        .map(|f| f.sev == Sev::Ok)
+}
+
 pub fn run(role: Role, dry_run: bool) -> Result<()> {
     let cfg = Cfg::from_env(role)?;
     let path = env::state_dir().join(format!("sentinel-{}.json", if role == Role::Pi { "pi" } else { "nezopt" }));
@@ -781,7 +789,7 @@ pub fn run(role: Role, dry_run: bool) -> Result<()> {
             }
         }
         if role == Role::Nezopt {
-            crate::faults::sentinel_phase(true);
+            crate::faults::sentinel_phase(true, marketplace_probe_ok(&outs));
         }
         return Ok(());
     }
@@ -842,7 +850,7 @@ pub fn run(role: Role, dry_run: bool) -> Result<()> {
         eprintln!("{err:#}");
     }
     if role == Role::Nezopt {
-        crate::faults::sentinel_phase(false);
+        crate::faults::sentinel_phase(false, marketplace_probe_ok(&outs));
     }
     if delivered { Ok(()) } else { Err(anyhow!("alert mail not delivered; will retry next run")) }
 }

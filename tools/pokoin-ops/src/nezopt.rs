@@ -39,6 +39,8 @@ pub struct NezCfg {
     pub k3s_container: String,
     pub k3s_namespace: String,
     pub cdn_health_url: String,
+    /// Optional path to `scripts/pokoin-marketplace-probe.mjs` for live browser + API verification.
+    pub marketplace_probe_script: String,
     pub host_backup_dir: PathBuf,
     pub host_backup_hosts: Vec<String>,
 }
@@ -61,6 +63,7 @@ impl NezCfg {
             k3s_container: env::get_or("POKOIN_K3S_CONTAINER", "pokoin-k3s"),
             k3s_namespace: env::get_or("POKOIN_K3S_NAMESPACE", "pokoin-overflow"),
             cdn_health_url: env::get_or("POKOIN_SENTINEL_CDN_HEALTH_URL", "http://127.0.0.1:18088/health"),
+            marketplace_probe_script: env::get_or("POKOIN_MARKETPLACE_PROBE_SCRIPT", ""),
             host_backup_dir: env::get("POKOIN_SENTINEL_HOST_BACKUP_DIR")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| env::home().join("data/host-config-backups")),
@@ -339,6 +342,19 @@ pub fn checks(cfg: &Cfg, nz: &NezCfg, state: &mut State, now: i64) -> Vec<CheckO
             Ok(vec![f])
         }));
     }
+    if !nz.marketplace_probe_script.trim().is_empty() {
+        let script = nz.marketplace_probe_script.clone();
+        outs.push(crate::sentinel::check("marketplace", 2, || {
+            let raw = crate::faults::capped_pg("node", &[&script], Duration::from_secs(35))?;
+            let line = raw
+                .lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .ok_or_else(|| anyhow!("marketplace probe returned empty output"))?;
+            let v: serde_json::Value = serde_json::from_str(line)?;
+            Ok(vec![eval_marketplace_probe(&v)])
+        }));
+    }
 
     // (e) forwards: the local target of every active `ssh -R` unit, plus extras.
     outs.push(crate::sentinel::check("forward", 1, || {
@@ -541,5 +557,33 @@ pub fn metrics() -> health::Metrics {
         load: std::fs::read_to_string("/proc/loadavg").map(|t| health::parse_loadavg(&t)).unwrap_or([0.0; 3]),
         mem_used_pct: mem,
         swap_used_pct: swap,
+    }
+}
+
+fn eval_marketplace_probe(v: &serde_json::Value) -> Finding {
+    let ok = v["ok"].as_bool().unwrap_or(false);
+    let meta = Meta::new("marketplace", "Pokoin Marketplace").group("Pokoin");
+    if ok {
+        let cards = v["summary"]["api"]["homeCards"].as_u64().unwrap_or(0);
+        let mkt_imgs = v["summary"]["marketplace"]["loadedImgs"].as_u64().unwrap_or(0);
+        let land_imgs = v["summary"]["landing"]["loadedImgs"].as_u64().unwrap_or(0);
+        found(
+            "marketplace.web".into(),
+            Sev::Ok,
+            format!("ok ({cards} home cards, {mkt_imgs} marketplace imgs, {land_imgs} landing imgs, 0 JS errors)"),
+            2,
+            meta,
+        )
+    } else {
+        let reasons: Vec<&str> = v["failures"]
+            .as_array()
+            .map(|arr| arr.iter().filter_map(|x| x.as_str()).collect())
+            .unwrap_or_default();
+        let msg = if reasons.is_empty() {
+            "live browser/API probe failed".to_string()
+        } else {
+            crate::secretary::clip(&reasons.join("; "), 400)
+        };
+        found("marketplace.web".into(), Sev::Crit, msg, 2, meta)
     }
 }
