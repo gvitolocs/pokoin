@@ -1151,6 +1151,61 @@
   align-self: flex-start;
 }
 
+/* Daily repricing >=10% price-drop alert inside a Poko bubble */
+.poko-drop-card {
+  border-color: rgb(255 110 92 / 0.34);
+}
+
+.poko-sync-pill.is-drop,
+.poko-row-badge.is-drop {
+  border-color: rgb(255 110 92 / 0.45);
+  background: rgb(255 91 87 / 0.18);
+  color: #ffa59e;
+}
+
+.poko-drop-prices {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.28rem;
+  margin-top: 0.14rem;
+  font-size: 0.7rem;
+}
+
+.poko-drop-old {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.poko-drop-arrow {
+  color: var(--muted);
+  font-size: 0.64rem;
+}
+
+.poko-drop-new {
+  color: var(--text);
+  font-weight: 800;
+}
+
+.poko-drop-pct {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.04rem 0.34rem;
+  border-radius: 999px;
+  border: 1px solid rgb(255 91 87 / 0.4);
+  background: rgb(255 91 87 / 0.16);
+  color: #ff9d9a;
+  font-size: 0.6rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.poko-drop-restore-btn {
+  border-color: rgb(255 211 61 / 0.38) !important;
+  background: rgb(255 211 61 / 0.12) !important;
+  color: #ffe270 !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .chat-dock,
   .chat-fab,

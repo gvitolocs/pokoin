@@ -149,6 +149,7 @@ pub async fn remove_members(db: &PgPool, uid: &str, ids: &[Uuid]) -> ApiResult<u
 
 /// The listing columns the plan and the price check need.
 const ROW_COLUMNS: &str = "l.id::text as id, l.card_id, l.card_name, l.set_name, l.collector_number,
+  coalesce(l.card_image_url, '') as card_image_url,
   l.condition, l.language, l.foil_state, coalesce(l.reverse, false) as reverse,
   coalesce(l.first_edition, false) as first_edition, coalesce(l.graded, false) as graded,
   coalesce(l.signed, false) as signed, coalesce(l.altered, false) as altered,

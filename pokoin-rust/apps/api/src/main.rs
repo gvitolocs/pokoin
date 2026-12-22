@@ -859,6 +859,7 @@ fn commerce_fallback_router() -> Router {
         "/api/cardrails/connector",
         "/api/seller-api/v1",
         "/api/marketplace-pricing-groups/apply",
+        "/api/marketplace-price-drop-alerts",
         "/api/account-addresses",
         "/api/marketplace-shipping-options",
         "/api/marketplace-checkout-quote",

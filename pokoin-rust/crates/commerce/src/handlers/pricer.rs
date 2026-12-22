@@ -428,6 +428,7 @@ pub async fn run_plan(
             PlanOutcome::Unchanged => unchanged += 1,
             PlanOutcome::Change { current, comp_pkn, target, activate } => plan.push(json!({
                 "listingId": id, "cardId": row["card_id"], "cardName": row["card_name"], "setName": row["set_name"],
+                "cardImageUrl": row["card_image_url"],
                 "collectorNumber": row["collector_number"], "condition": row["condition"], "language": row["language"],
                 "game": row["marketplace_game"], "status": row["status"],
                 "current": current, "compPkn": comp_pkn,
@@ -438,6 +439,7 @@ pub async fn run_plan(
         scoped += 1;
     }
     let mut applied = 0;
+    let mut applied_ids: Vec<String> = Vec::new();
     let mut left = 0;
     let mut failed = Vec::new();
     if apply && !plan.is_empty() {
@@ -482,6 +484,7 @@ pub async fn run_plan(
             let guard_ref = &guard;
             async move {
                 let mut b_applied = 0usize;
+                let mut b_applied_ids: Vec<String> = Vec::new();
                 let mut b_left = 0usize;
                 let mut b_queued = false;
                 let mut b_failed: Vec<Value> = Vec::new();
@@ -493,6 +496,7 @@ pub async fn run_plan(
                     {
                         Ok(Some(queued)) => {
                             b_applied += 1;
+                            b_applied_ids.push(id);
                             if queued {
                                 b_queued = true;
                             }
@@ -503,12 +507,15 @@ pub async fn run_plan(
                         }
                     }
                 }
-                (b_applied, b_left, b_queued, b_failed)
+                (b_applied, b_applied_ids, b_left, b_queued, b_failed)
             }
         }))
         .buffer_unordered(APPLY_CONCURRENCY);
-        while let Some((b_applied, b_left, b_queued, b_failed)) = results.next().await {
+        while let Some((b_applied, b_applied_ids, b_left, b_queued, b_failed)) =
+            results.next().await
+        {
             applied += b_applied;
+            applied_ids.extend(b_applied_ids);
             left += b_left;
             if b_queued {
                 any_queued = true;
@@ -525,7 +532,8 @@ pub async fn run_plan(
         .count();
     Ok(json!({
         "plan": plan, "scoped": scoped, "noComp": no_comp, "unchanged": unchanged,
-        "activated": activated, "applied": applied, "left": left, "failed": failed,
+        "activated": activated, "applied": applied, "appliedIds": applied_ids,
+        "left": left, "failed": failed,
         "dryRun": !apply, "explain": explain,
     }))
 }
@@ -580,7 +588,9 @@ pub async fn apply_group(
             .map_err(from_external)?;
     }
     out["groupId"] = json!(group_id);
+    out["groupName"] = group["name"].clone();
     out["strategyId"] = strategy["id"].clone();
+    out["strategyName"] = strategy["name"].clone();
     Ok(out)
 }
 
@@ -942,6 +952,10 @@ pub async fn run_daily(state: &DomainState, apply: bool) -> Result<Value, ApiErr
         .await
         .map_err(from_external)?;
     let (mut done, mut failed, mut changed) = (0, Vec::new(), 0);
+    let mut drops_by_seller: std::collections::BTreeMap<
+        String,
+        Vec<super::price_drop_alerts::DropCandidate>,
+    > = std::collections::BTreeMap::new();
     for (uid, group_id) in &groups {
         match apply_group(state, uid, group_id, None, apply, "daily").await {
             Ok(out) => {
@@ -951,13 +965,34 @@ pub async fn run_daily(state: &DomainState, apply: bool) -> Result<Value, ApiErr
                 } else {
                     out["plan"].as_array().map_or(0, |p| p.len() as u64)
                 };
+                if apply {
+                    let drops = super::price_drop_alerts::collect_drop_candidates(&out);
+                    if !drops.is_empty() {
+                        drops_by_seller
+                            .entry(uid.clone())
+                            .or_default()
+                            .extend(drops);
+                    }
+                }
             }
             Err(error) => failed.push(json!({ "groupId": group_id, "error": error.message })),
         }
     }
-    Ok(
-        json!({ "groups": groups.len(), "done": done, "changed": changed, "failed": failed, "apply": apply }),
-    )
+    let mut drop_alerts = 0usize;
+    if apply {
+        for (uid, candidates) in drops_by_seller {
+            drop_alerts +=
+                super::price_drop_alerts::record_and_notify_seller(state, &uid, candidates).await;
+        }
+    }
+    Ok(json!({
+        "groups": groups.len(),
+        "done": done,
+        "changed": changed,
+        "dropAlerts": drop_alerts,
+        "failed": failed,
+        "apply": apply,
+    }))
 }
 
 #[cfg(test)]

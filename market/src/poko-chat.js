@@ -205,6 +205,14 @@ export function isCardTraderSyncPrompt(event) {
   return event?.source === 'cardtrader_sync_prompt' || event?.metadata?.kind === 'cardtrader_sync_prompt';
 }
 
+/**
+ * A Poko turn alerting the seller that daily repricing dropped one or more
+ * listings by at least 10% in a single day, with 1-click Keep / Restore actions.
+ */
+export function isPriceDropAlertPrompt(event) {
+  return event?.source === 'price_drop_alert' || event?.metadata?.kind === 'price_drop_alert';
+}
+
 /** Keep optimistic local-* rows until a matching server user turn arrives. */
 export function reconcilePokoEvents(current, serverEvents) {
   const server = mergePokoEvents(serverEvents);
