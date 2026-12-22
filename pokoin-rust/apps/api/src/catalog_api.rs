@@ -1305,7 +1305,11 @@ async fn pokemon_japanese_index(pool: &PgPool) -> Arc<PokemonJapaneseIndex> {
 }
 
 fn lookup_japanese_card_name(index: &PokemonJapaneseIndex, english: &str) -> Option<String> {
-    let raw = english.split_whitespace().collect::<Vec<_>>().join(" ");
+    let raw = english
+        .replace(['\u{2019}', '\u{2018}', '\u{02BC}'], "'")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     if raw.is_empty() {
         return None;
     }
@@ -1315,18 +1319,113 @@ fn lookup_japanese_card_name(index: &PokemonJapaneseIndex, english: &str) -> Opt
     if let Some(hit) = index.names_lower.get(&raw.to_lowercase()) {
         return Some(hit.clone());
     }
+    // Longest/most-specific prefixes first (e.g. `mega tokyo's ` before `mega `,
+    // `team rocket's ` before `rocket's `). Kept in parity with
+    // `market/src/localized-names-data.js` (`JP_PREFIXES`).
     let prefixes: &[(&str, &str)] = &[
+        ("tree of beginning's ", "はじまりの樹の"),
+        ("rescue team dx's ", "救助隊DXの"),
+        ("crystal tower's ", "結晶塔の"),
+        ("team galactic's ", "ギンガ団の"),
         ("team rocket's ", "ロケット団の"),
-        ("rocket's ", "ロケット団の"),
+        ("team plasma's ", "プラズマ団の"),
+        ("team magma's ", "マグマ団の"),
+        ("team japan's ", "チームジャパンの"),
+        ("team aqua's ", "アクア団の"),
+        ("mega tokyo's ", "メガトウキョーの"),
+        ("origin forme ", "オリジン"),
+        ("single strike ", "いちげき"),
+        ("rapid strike ", "れんげき"),
+        ("lt. surge's ", "マチスの"),
+        ("alto mare's ", "アルトマーレの"),
+        ("hiroshima's ", "ヒロシマの"),
+        ("poképark's ", "ポケパークの"),
+        ("pokepark's ", "ポケパークの"),
+        ("yokohama's ", "ヨコハマの"),
+        ("kanazawa's ", "カナザワの"),
+        ("imakuni?'s ", "イマクニ？の"),
+        ("giovanni's ", "サカキの"),
+        ("larousse's ", "ラルースの"),
+        ("lizabeth's ", "リザベスの"),
+        ("falkner's ", "ハヤトの"),
+        ("whitney's ", "アカネの"),
+        ("jasmine's ", "ミカンの"),
+        ("sabrina's ", "ナツメの"),
+        ("cynthia's ", "シロナの"),
+        ("fukuoka's ", "フクオカの"),
+        ("shibuya's ", "シブヤの"),
+        ("sapporo's ", "サッポロの"),
+        ("phantom's ", "ファントムの"),
+        ("rebecca's ", "レベッカの"),
+        ("kathryn's ", "キャスリンの"),
+        ("detective ", "名探偵"),
+        ("galarian ", "ガラル"),
+        ("paldean ", "パルデア"),
+        ("hisuian ", "ヒスイ"),
         ("shining ", "ひかる"),
         ("radiant ", "かがやく"),
-        ("dark ", "わるい"),
-        ("light ", "やさしい"),
+        ("armored ", "アーマード"),
+        ("surfing ", "なみのり"),
+        ("rocket's ", "ロケット団の"),
+        ("blaine's ", "カツラの"),
+        ("marnie's ", "マリィの"),
+        ("lillie's ", "リーリエの"),
+        ("steven's ", "ダイゴの"),
+        ("janine's ", "アンズの"),
+        ("forina's ", "ファウンスの"),
+        ("samiya's ", "サミーヤの"),
+        ("butler's ", "バトラーの"),
+        ("tohoku's ", "トウホクの"),
+        ("ooyama's ", "オーヤマの"),
+        ("oakley's ", "ザンナーの"),
+        ("audrey's ", "オードリーの"),
+        ("easter's ", "イースターの"),
+        ("______'s ", "＿の"),
+        ("flying ", "そらをとぶ"),
+        ("primal ", "ゲンシ"),
         ("alolan ", "アローラ"),
-        ("galarian ", "ガラル"),
-        ("hisuian ", "ヒスイ"),
-        ("paldean ", "パルデア"),
+        ("misty's ", "カスミの"),
+        ("erika's ", "エリカの"),
+        ("brock's ", "タケシの"),
+        ("ethan's ", "ヒビキの"),
+        ("arven's ", "ペパーの"),
+        ("larry's ", "アオキの"),
+        ("holon's ", "ホロンの"),
+        ("lance's ", "ワタルの"),
+        ("clair's ", "イブキの"),
+        ("pryce's ", "ヤナギの"),
+        ("morty's ", "マツバの"),
+        ("bugsy's ", "ツクシの"),
+        ("chuck's ", "シジマの"),
+        ("karen's ", "カリンの"),
+        ("bruno's ", "シバの"),
+        ("lisia's ", "ルチアの"),
+        ("aaron's ", "アーロンの"),
+        ("annie's ", "リオンの"),
+        ("ilene's ", "アイリーンの"),
+        ("pitch's ", "ピッチの"),
+        ("_____'s ", "＿の"),
+        ("light ", "やさしい"),
+        ("iono's ", "ナンジャモの"),
+        ("koga's ", "キョウの"),
+        ("will's ", "イツキの"),
+        ("rika's ", "チリの"),
+        ("rota's ", "オルドランの"),
+        ("aura's ", "波導の"),
+        ("kidd's ", "キッドの"),
+        ("rafe's ", "リュウの"),
+        ("ross's ", "ロスの"),
+        ("shep's ", "シェップの"),
+        ("dark ", "わるい"),
         ("mega ", "M"),
+        ("hop's ", "ホップの"),
+        ("ash's ", "サトシの"),
+        ("may's ", "ハルカの"),
+        ("red's ", "レッドの"),
+        ("sea's ", "海の"),
+        ("sky's ", "空の"),
+        ("sid's ", "シドの"),
+        ("n's ", "Nの"),
         ("m ", "M"),
     ];
     let mut body = raw.as_str();
@@ -1518,4 +1617,42 @@ pub async fn localize(pool:&PgPool,rows:&mut [Value],lang:&str,game:&str)->Resul
   }
  }
  Ok(())
+}
+
+#[cfg(test)]
+mod japanese_name_tests {
+    use super::*;
+
+    fn sample_index() -> PokemonJapaneseIndex {
+        let mut idx = PokemonJapaneseIndex::default();
+        for (en, ja) in [
+            ("Comfey", "キュワワー"),
+            ("Clefairy", "ピッピ"),
+            ("Zoroark", "ゾロアーク"),
+            ("Snorlax", "カビゴン"),
+            ("Bellibolt", "ハラバリー"),
+            ("Pikachu", "ピカチュウ"),
+            ("Charizard", "リザードン"),
+            ("Palkia", "パルキア"),
+        ] {
+            idx.names_exact.insert(en.into(), ja.into());
+            idx.names_lower.insert(en.to_lowercase(), ja.into());
+        }
+        idx
+    }
+
+    #[test]
+    fn lookup_japanese_card_name_composes_trainer_owner_and_promo_prefixes() {
+        let idx = sample_index();
+        assert_eq!(lookup_japanese_card_name(&idx, "Lillie's Comfey").as_deref(), Some("リーリエのキュワワー"));
+        assert_eq!(lookup_japanese_card_name(&idx, "Lillie\u{2019}s Clefairy ex").as_deref(), Some("リーリエのピッピ ex"));
+        assert_eq!(lookup_japanese_card_name(&idx, "N's Zoroark ex").as_deref(), Some("Nのゾロアーク ex"));
+        assert_eq!(lookup_japanese_card_name(&idx, "Hop's Snorlax").as_deref(), Some("ホップのカビゴン"));
+        assert_eq!(lookup_japanese_card_name(&idx, "Iono's Bellibolt ex").as_deref(), Some("ナンジャモのハラバリー ex"));
+        assert_eq!(lookup_japanese_card_name(&idx, "_____'s Pikachu").as_deref(), Some("＿のピカチュウ"));
+        assert_eq!(lookup_japanese_card_name(&idx, "Mega Tokyo's Pikachu").as_deref(), Some("メガトウキョーのピカチュウ"));
+        assert_eq!(lookup_japanese_card_name(&idx, "Mega Charizard EX").as_deref(), Some("Mリザードン EX"));
+        assert_eq!(lookup_japanese_card_name(&idx, "Origin Forme Palkia VSTAR").as_deref(), Some("オリジンパルキア VSTAR"));
+        assert_eq!(lookup_japanese_card_name(&idx, "Unknown Trainer Card"), None);
+    }
 }
