@@ -78,6 +78,7 @@ async fn setup() -> Option<Env> {
         include_str!("sql/flow_listings.sql"),
         include_str!("../../../../scripts/sql/096_marketplace_outbox.sql"),
         include_str!("../../../../scripts/sql/115_seller_api_grants.sql"),
+        include_str!("../../../../scripts/sql/166_seller_api_key_binding.sql"),
         include_str!("../../../../scripts/sql/118_unpriced_paused_inventory.sql"),
         "drop table if exists public.seller_pricing_group_members, public.seller_pricing_groups, public.scan_batches cascade;
          create table public.scan_batches (id uuid primary key default gen_random_uuid(), seller_uid text not null,

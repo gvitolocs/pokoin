@@ -27,6 +27,7 @@ use sqlx::postgres::PgPoolOptions;
 use sqlx::PgPool;
 use tower::ServiceExt;
 
+use pokoin_accounts::domain::cardrails::{new_seller_grant, CardRailsCodeStore, PostgresCardRailsCodeStore};
 use pokoin_commerce::auth::{AuthError, Claims, TokenVerifier};
 use pokoin_commerce::config::CommerceConfig;
 use pokoin_commerce::state::DomainState;
@@ -84,6 +85,62 @@ async fn shelf_text(pool: &PgPool, sql: &str) -> String {
     sqlx::query_scalar(sql).fetch_one(pool).await.expect("text")
 }
 
+/// Why one idempotency key row exists: `created` by the connector, or `matched`
+/// onto a listing that was already on the shelf (166).
+async fn key_binding(pool: &PgPool, grant: &str, key: &str) -> String {
+    shelf_text(
+        pool,
+        &format!(
+            "select binding from public.seller_api_listing_keys \
+             where grant_id = '{grant}' and idempotency_key = '{key}'"
+        ),
+    )
+    .await
+}
+
+/// The seller's `Accedi con Pokoin` sign-in grant, live or revoked.
+async fn sign_in_grant(pool: &PgPool, revoked: bool) -> String {
+    let (state, newest) = if revoked {
+        ("is not null", "order by revoked_at desc limit 1")
+    } else {
+        ("is null", "")
+    };
+    shelf_text(
+        pool,
+        &format!(
+            "select id::text from public.seller_api_grants where seller_uid = 'seller-1' \
+             and label = 'Accedi con Pokoin' and revoked_at {state} {newest}"
+        ),
+    )
+    .await
+}
+
+/// The shelf rows this token created, as `GET /api/seller-api-grants` counts them.
+async fn created_count(pool: &PgPool, grant: &str) -> i64 {
+    count(
+        pool,
+        &format!(
+            "select count(*) from public.marketplace_user_listings l \
+             where l.seller_uid = 'seller-1' and l.source = 'pokoin_user_listing' \
+               and coalesce(l.source_listing_id, '') = '' and l.status in ('active', 'paused') \
+               and exists (select 1 from public.seller_api_listing_keys k \
+                            where k.grant_id = '{grant}' and k.listing_id = l.id and k.binding = 'created')"
+        ),
+    )
+    .await
+}
+
+/// `status|quantity_available` of one shelf row.
+async fn shelf_state(pool: &PgPool, id: uuid::Uuid) -> String {
+    shelf_text(
+        pool,
+        &format!(
+            "select status || '|' || quantity_available::text from public.marketplace_user_listings where id = '{id}'"
+        ),
+    )
+    .await
+}
+
 #[tokio::test]
 async fn a_grant_connects_sets_stock_lists_and_hears_every_event() {
     let Ok(url) = std::env::var("POKOIN_TEST_DATABASE_URL") else {
@@ -118,6 +175,7 @@ async fn a_grant_connects_sets_stock_lists_and_hears_every_event() {
         .execute(&pool).await.unwrap();
     run_sql(&pool, include_str!("../../../../scripts/sql/096_marketplace_outbox.sql")).await;
     run_sql(&pool, include_str!("../../../../scripts/sql/115_seller_api_grants.sql")).await;
+    run_sql(&pool, include_str!("../../../../scripts/sql/166_seller_api_key_binding.sql")).await;
     run_sql(&pool, "drop table if exists public.seller_pricing_group_members, public.seller_pricing_groups cascade;").await;
     run_sql(&pool, include_str!("../../../../scripts/sql/138_seller_pricing_groups.sql")).await;
     let mine: uuid::Uuid = sqlx::query_scalar(
@@ -503,14 +561,15 @@ async fn a_grant_connects_sets_stock_lists_and_hears_every_event() {
     assert!(moved["listing"]["signed"].is_boolean() && moved["listing"]["altered"].is_boolean());
 
     // --- the owner's book names each row's origin ---------------------------
-    // Only a `cardrails:` key marks a connector row (docs/INVENTORY_ORIGIN.md);
-    // the `list:cr_1` copy and the hand-made row stay Pokoin.
+    // A `created` key on a cardrails grant marks a connector row, whatever the
+    // idempotency key reads like (docs/INVENTORY_ORIGIN.md); the hand-made row
+    // stays Pokoin.
     run_sql(&pool, include_str!("../../../../scripts/sql/137_seller_api_listing_keys_listing_idx.sql")).await;
     let (status, book) = call(&app, "GET", "/api/marketplace-listings?sellerUid=seller-1&nativeOnly=1&limit=500", "seller-1", Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{book}");
     let origin_of = |id: &Value| book["listings"].as_array().unwrap().iter().find(|l| &l["id"] == id).map(|l| l["origin"].clone());
     assert_eq!(origin_of(&saved["listingId"]), Some(json!("cardrails")), "{book}");
-    assert_eq!(origin_of(&listed["listingId"]), Some(json!("pokoin")));
+    assert_eq!(origin_of(&listed["listingId"]), Some(json!("cardrails")), "{book}");
     assert_eq!(origin_of(&json!(mine.to_string())), Some(json!("pokoin")));
     assert!(!book.to_string().contains("cardrails_key"));
 
@@ -828,6 +887,200 @@ async fn a_grant_connects_sets_stock_lists_and_hears_every_event() {
         .expect("the first listed card");
     assert_eq!(plain["ctProductId"], Value::Null);
 
+    // --- a match is not a creation -------------------------------------------
+    // A Scan Desk copy the seller also pushed to CardTrader. The call points at
+    // a row that was already on the shelf, so it binds a `matched` key: the row
+    // keeps the channel that brought it (docs/INVENTORY_ORIGIN.md), the product
+    // stays linked as a match (089), and the seller's own book says so.
+    run_sql(
+        &pool,
+        "insert into public.marketplace_search_candidates (card_id) values (807777), (806390) on conflict do nothing",
+    )
+    .await;
+    let scanned: uuid::Uuid = sqlx::query_scalar(
+        "insert into public.marketplace_user_listings (card_id, seller_uid, seller_country, price_pkn, quantity_available, \
+           source, source_listing_id, location) \
+         values ('807777', 'seller-1', 'IT', 1200, 1, 'pokoin_scan_batch', 'ct:2600000009', 'BIN-07') returning id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let (status, scan_matched) = connector(
+        &app,
+        &token,
+        json!({"action":"list","channel":"pokoin","idempotencyKey":"cardrails:cr_ct9","item":{
+            "identity":{"publicId":"807777","game":"pokemon"},"quantity":1,"priceEurCents":1200,
+            "condition":"PO","language":"EN","ctProductId":"2600000009"}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{scan_matched}");
+    assert_eq!(
+        (
+            scan_matched["listingId"].clone(),
+            scan_matched["created"].clone(),
+            scan_matched["matched"].clone()
+        ),
+        (json!(scanned.to_string()), json!(false), json!("cardtrader_product")),
+        "{scan_matched}"
+    );
+    assert_eq!(key_binding(&pool, &grant_id, "cardrails:cr_ct9").await, "matched");
+    // The earlier match of an import (cr_ct6) reads as a match too, never as a
+    // creation of the connector.
+    assert_eq!(key_binding(&pool, &grant_id, "cardrails:cr_ct6").await, "matched");
+    assert_eq!(
+        shelf_text(
+            &pool,
+            "select origin from public.marketplace_cardtrader_product_links \
+               where seller_uid = 'seller-1' and ct_product_id = '2600000009'"
+        )
+        .await,
+        "match"
+    );
+    let (_, book) = call(&app, "GET", "/api/marketplace-listings?sellerUid=seller-1&nativeOnly=1&limit=500", "seller-1", Value::Null).await;
+    let origin_in = |book: &Value, id: uuid::Uuid| {
+        book["listings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id.to_string())
+            .map(|row| row["origin"].clone())
+    };
+    assert_eq!(origin_in(&book, scanned), Some(json!("pokoin")), "{book}");
+    assert_eq!(origin_in(&book, untouched), Some(json!("cardtrader")), "{book}");
+
+    // --- a tool's condition aliases are stored canonically -------------------
+    // Card Rails sends `PO`, `DMG`, `DAMAGED`; Pokoin's scale says `Poor`. The
+    // seller's scan settings still answer `PO`, because that is what the Card
+    // Rails validator expects.
+    let (_, recond) = connector(&app, &token, update(json!({"condition":"DMG"}), &cr_id)).await;
+    assert_eq!(recond["changed"], json!(true), "{recond}");
+    assert_eq!(recond["listing"]["condition"], "Poor", "{recond}");
+    let (status, settings) = connector(&app, &token, json!({"action":"scan-settings"})).await;
+    assert_eq!(status, StatusCode::OK, "{settings}");
+    assert_eq!(settings["scanSettings"]["condition"], "PO", "{settings}");
+
+    // --- a revoked token still says which rows it created --------------------
+    let (status, third) = call(&app, "POST", "/api/seller-api-grants", "seller-1", json!({"action":"create","client":"Card Rails"})).await;
+    assert_eq!(status, StatusCode::OK, "{third}");
+    let third_token = third["token"].as_str().unwrap().to_string();
+    let third_grant = third["grant"]["id"].as_str().unwrap().to_string();
+    let (status, made) = connector(
+        &app,
+        &third_token,
+        json!({"action":"list","channel":"pokoin","idempotencyKey":"cardrails:cr_rev","item":{
+            "identity":{"publicId":"555001","game":"pokemon"},"quantity":1,"priceEurCents":500,
+            "condition":"PO","language":"EN"}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    let made_id = uuid::Uuid::parse_str(made["listingId"].as_str().unwrap()).unwrap();
+    assert_eq!(key_binding(&pool, &third_grant, "cardrails:cr_rev").await, "created");
+    // `PO` on the way in is `Poor` on the shelf.
+    assert_eq!(
+        shelf_text(&pool, &format!("select condition from public.marketplace_user_listings where id = '{made_id}'")).await,
+        "Poor"
+    );
+    let (status, _) = call(&app, "POST", "/api/seller-api-grants", "seller-1", json!({"action":"revoke","id":third_grant})).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = connector(&app, &third_token, json!({"action":"connect"})).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (_, book) = call(&app, "GET", "/api/marketplace-listings?sellerUid=seller-1&nativeOnly=1&limit=500", "seller-1", Value::Null).await;
+    assert_eq!(origin_in(&book, made_id), Some(json!("cardrails")), "{book}");
+
+    // --- a re-sign-in moves the connector's keys -----------------------------
+    // Card Rails signs in again and gets a new token. The keys it claimed die
+    // with the old grant unless they move, and without them it re-lists every
+    // card it already listed and forgets the external id it reads back.
+    let sign_in_store = PostgresCardRailsCodeStore::new(pokoin_accounts::sql::MarketplaceDb::from_pool(pool.clone()));
+    let encryption_key = "11".repeat(32);
+    let (old_token, first_grant) = new_seller_grant(&encryption_key).expect("sign-in grant");
+    assert!(sign_in_store.replace_sign_in_grant("seller-1", first_grant).await.unwrap());
+    let rotated_item = json!({"action":"list","channel":"pokoin","idempotencyKey":"cardrails:rot1","item":{
+        "identity":{"publicId":"555001","game":"pokemon"},"quantity":1,"priceEurCents":900,"condition":"NM","language":"EN"}});
+    let (status, signed) = connector(&app, &old_token, rotated_item.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{signed}");
+    let signed_id = uuid::Uuid::parse_str(signed["listingId"].as_str().unwrap()).unwrap();
+    let (status, page) = connector(&app, &old_token, json!({"action":"listings","limit":500})).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let key_of = |page: &Value, id: uuid::Uuid| {
+        page["listings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["listingId"] == id.to_string())
+            .map(|row| row["externalKey"].clone())
+    };
+    assert_eq!(key_of(&page, signed_id), Some(json!("cardrails:rot1")), "{page}");
+    // Signing in again: the previous grant dies and its keys move with it.
+    let (new_token, next_grant) = new_seller_grant(&encryption_key).expect("sign-in grant");
+    assert!(sign_in_store.replace_sign_in_grant("seller-1", next_grant).await.unwrap());
+    let (status, _) = connector(&app, &old_token, json!({"action":"connect"})).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "the rotated-away token is dead");
+    let (status, _) = connector(&app, &new_token, json!({"action":"connect"})).await;
+    assert_eq!(status, StatusCode::OK, "the new sign-in grant is a live cardrails grant");
+    let old_sign_in = sign_in_grant(&pool, true).await;
+    let live_sign_in = sign_in_grant(&pool, false).await;
+    assert!(!old_sign_in.is_empty() && !live_sign_in.is_empty() && old_sign_in != live_sign_in);
+    assert_eq!(
+        count(&pool, &format!("select count(*) from public.seller_api_listing_keys where grant_id = '{old_sign_in}'")).await,
+        0,
+        "no key stays on the revoked sign-in grant"
+    );
+    assert_eq!(
+        count(&pool, &format!("select count(*) from public.seller_api_listing_keys where grant_id = '{live_sign_in}'")).await,
+        1
+    );
+    let (status, page) = connector(&app, &new_token, json!({"action":"listings","limit":500})).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(key_of(&page, signed_id), Some(json!("cardrails:rot1")), "{page}");
+    // The idempotency key survived too: the same call answers that listing.
+    let (status, replay) = connector(&app, &new_token, rotated_item).await;
+    assert_eq!(
+        (status, replay["created"].clone(), replay["listingId"].clone()),
+        (StatusCode::OK, json!(false), json!(signed_id.to_string())),
+        "{replay}"
+    );
+
+    // --- removing what one token created -------------------------------------
+    let expected = created_count(&pool, &grant_id).await;
+    assert!(expected > 0, "the token created listings earlier in this flow");
+    let (status, grants) = call(&app, "GET", "/api/seller-api-grants", "seller-1", Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{grants}");
+    assert_eq!(
+        grants["grants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["id"] == grant_id)
+            .map(|g| g["createdListingCount"].clone()),
+        Some(json!(expected)),
+        "{grants}"
+    );
+    let (status, _) = call(&app, "POST", "/api/seller-api-grants", "seller-2", json!({"action":"unlist-created","id":grant_id})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "another seller cannot empty it");
+    assert_eq!(created_count(&pool, &grant_id).await, expected);
+    let (status, cleared) = call(&app, "POST", "/api/seller-api-grants", "seller-1", json!({"action":"unlist-created","id":grant_id})).await;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    assert_eq!(cleared["unlisted"], json!(expected), "{cleared}");
+    // Its own creations are off the shelf.
+    for made in [
+        uuid::Uuid::parse_str(listed["listingId"].as_str().unwrap()).unwrap(),
+        cr_id,
+    ] {
+        assert_eq!(shelf_state(&pool, made).await, "inactive|0", "{made}");
+    }
+    // An import, a Scan Desk batch and a copy CardTrader knows are untouched.
+    assert_eq!(shelf_state(&pool, imported).await, "active|1");
+    assert_eq!(shelf_state(&pool, untouched).await, "active|7");
+    assert_eq!(shelf_state(&pool, scanned).await, "active|1");
+    assert_eq!(
+        shelf_state(&pool, uuid::Uuid::parse_str(own["listingId"].as_str().unwrap()).unwrap()).await,
+        "active|1"
+    );
+    assert_eq!(created_count(&pool, &grant_id).await, 0);
+    let (_, again) = call(&app, "POST", "/api/seller-api-grants", "seller-1", json!({"action":"unlist-created","id":grant_id})).await;
+    assert_eq!(again["unlisted"], json!(0), "{again}");
+
     // --- test webhook and revoke --------------------------------------------
     let (status, _) = call(&app, "POST", "/api/seller-api-grants", "seller-1", json!({"action":"test","id":other["grant"]["id"]})).await;
     assert_eq!(status, StatusCode::CONFLICT, "a grant with no webhook URL has nothing to test");
@@ -841,5 +1094,25 @@ async fn a_grant_connects_sets_stock_lists_and_hears_every_event() {
     assert_eq!(status, StatusCode::UNAUTHORIZED, "a revoked token stops at once");
     assert_eq!(count(&pool, "select count(*) from public.seller_webhook_deliveries where delivered_at is null").await, 0);
     let (_, left) = call(&app, "GET", "/api/seller-api-grants", "seller-1", Value::Null).await;
-    assert_eq!(left["grants"].as_array().unwrap().len(), 1);
+    let live_grants: Vec<String> = left["grants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| g["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        live_grants,
+        vec![other["grant"]["id"].as_str().unwrap().to_string(), live_sign_in.clone()],
+        "revoked tokens leave the list, in creation order: {left}"
+    );
+    assert_eq!(
+        left["grants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["id"] == live_sign_in)
+            .map(|g| g["createdListingCount"].clone()),
+        Some(json!(1)),
+        "the listing the rotated key created still belongs to the sign-in grant: {left}"
+    );
 }
