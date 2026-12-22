@@ -3467,6 +3467,91 @@ async fn poko_chat_history_is_the_default_get_action() {
 }
 
 #[tokio::test]
+async fn poko_chat_history_exposes_sync_prompt_metadata_and_omits_it_otherwise() {
+    let transport = ScriptedTransport::new();
+    // Firestore answers DESC; the handler reverses the page into chat order.
+    transport.on_method("POST", ":runQuery", |_| {
+        HttpResponse::json(
+            200,
+            serde_json::json!([
+                { "document": document(
+                    &format!("projects/{TEST_PROJECT}{DOCS}/poko_conversations/user-1/events/evt_prompt"),
+                    serde_json::json!({
+                        "role": { "stringValue": "assistant" },
+                        "text": { "stringValue": "3 CardTrader listings are not on Pokoin yet." },
+                        "source": { "stringValue": "cardtrader_sync_prompt" },
+                        "metadata": { "mapValue": { "fields": {
+                            "kind": { "stringValue": "cardtrader_sync_prompt" },
+                            "batchId": { "stringValue": "batch-1" },
+                            "truncated": { "booleanValue": false },
+                            "productIds": { "arrayValue": { "values": [
+                                { "stringValue": "ct-1" }, { "stringValue": "ct-2" }] } },
+                            "items": { "arrayValue": { "values": [
+                                { "mapValue": { "fields": {
+                                    "ctProductId": { "stringValue": "ct-1" },
+                                    "cardName": { "stringValue": "Pikachu" },
+                                    "mismatchKind": { "stringValue": "ct_only" } } } }
+                            ] } }
+                        } } },
+                        "createdAt": { "timestampValue": "2026-12-20T00:00:00Z" }
+                    })) },
+                { "document": document(
+                    &format!("projects/{TEST_PROJECT}{DOCS}/poko_conversations/user-1/events/evt_plain"),
+                    serde_json::json!({
+                        "role": { "stringValue": "user" },
+                        "text": { "stringValue": "quanto vale Pikachu?" },
+                        "createdAt": { "timestampValue": "2026-12-19T00:00:00Z" }
+                    })) }
+            ]),
+        )
+    });
+    let app = router(test_state(&transport));
+    let now = chrono::Utc::now().timestamp();
+    let token = sign_id_token(id_token_claims("user-1", "a@b.co", now));
+
+    let (status, body, _) = call(
+        &app,
+        "GET",
+        "/api/poko-chat?action=history",
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body={body}");
+    let events = body["events"].as_array().unwrap();
+    assert_eq!(events.len(), 2);
+
+    // An ordinary turn keeps the shape it always had: no metadata key at all.
+    assert_eq!(events[0]["id"], serde_json::json!("evt_plain"));
+    assert!(events[0].get("metadata").is_none(), "body={body}");
+
+    let prompt = &events[1];
+    assert_eq!(prompt["id"], serde_json::json!("evt_prompt"));
+    assert_eq!(
+        prompt["source"],
+        serde_json::json!("cardtrader_sync_prompt")
+    );
+    assert_eq!(
+        prompt["metadata"]["kind"],
+        serde_json::json!("cardtrader_sync_prompt")
+    );
+    assert_eq!(prompt["metadata"]["batchId"], serde_json::json!("batch-1"));
+    assert_eq!(prompt["metadata"]["truncated"], serde_json::json!(false));
+    assert_eq!(
+        prompt["metadata"]["productIds"],
+        serde_json::json!(["ct-1", "ct-2"])
+    );
+    assert_eq!(
+        prompt["metadata"]["items"][0]["ctProductId"],
+        serde_json::json!("ct-1")
+    );
+    assert_eq!(
+        prompt["metadata"]["items"][0]["mismatchKind"],
+        serde_json::json!("ct_only")
+    );
+}
+
+#[tokio::test]
 async fn poko_chat_post_needs_a_message_card_or_image() {
     let transport = ScriptedTransport::new();
     let app = router(test_state(&transport));

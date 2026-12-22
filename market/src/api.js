@@ -1491,6 +1491,31 @@ export function fetchCardTraderSyncStatus(token) {
   });
 }
 
+/**
+ * The seller's remembered choices on CardTrader listings that are not listed on
+ * Pokoin. `status: 'all'` also returns handled rows, so a prompt can show what
+ * was already decided; `'pending'` is the count behind the Poko badge.
+ */
+export function fetchCardTraderSyncDecisions(token, { status = 'pending' } = {}) {
+  const params = new URLSearchParams({ status: String(status || 'pending') });
+  return getJson(`/api/cardtrader-sync-decisions?${params}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: 'no-store',
+  });
+}
+
+/** Record per-item or bulk sync decisions (`import_to_pokoin`, `keep_ct_only`, `remove_from_ct`). */
+export function submitCardTraderSyncDecisions(payload, token) {
+  return getJson('/api/cardtrader-sync-decisions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload || {}),
+  });
+}
+
 export function cancelListing(listingId, token, sellerUid) {
   const id = String(listingId || '');
   const params = new URLSearchParams({ id });
