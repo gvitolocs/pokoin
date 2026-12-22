@@ -2,7 +2,7 @@
  * served from `/card-images/figure-cutouts/<ver>.webp?v=<rev>` on both CDN origins.
  * Total verified versions: 3459.
  * Regenerate via `node scripts/generate-figure-cutouts-manifest.mjs --dir <figure-cutouts> --rev <heal-N>` (--rev required). */
-export const FIGURE_CUTOUT_REV = 'heal-6';
+export const FIGURE_CUTOUT_REV = 'heal-7';
 
 export const FIGURE_CUTOUT_V_DELTAS_B36 = [
   '4pjq g c a 12 c 54 2 2 2 2 2 2 2 2 2 2 2 6 16 ug 2 2 2 2 2 2 2 2 2 u gi 2 2 2 2 2 2 2 2 2 2 2 4w 2a',
