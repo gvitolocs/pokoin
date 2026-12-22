@@ -15,7 +15,8 @@ use serde_json::{json, Map, Value as Json};
 use tracing::Instrument;
 
 use crate::domain::portfolio_catalog::{
-    catalog_select_sql, is_undefined_table, listing_join_sql, react_image_urls, urls_join_sql,
+    catalog_select_sql, is_undefined_table, listing_grouped_join_sql, react_image_urls,
+    urls_grouped_join_sql, urls_join_sql,
 };
 use crate::domain::portfolio_history::{
     add_utc_days, backdate_unfreeze_day, build_daily_series_with_segments, clean_days, field_i64,
@@ -1270,6 +1271,52 @@ async fn portfolio_movers_inner(
 const PORTFOLIO_SHORT_CACHE: &str = "public, max-age=15, s-maxage=30";
 const PORTFOLIO_CACHE: &str = "public, max-age=15, s-maxage=30, stale-while-revalidate=60";
 
+/// How long one origin worker reuses a public Explore portfolio list. The list is not
+/// user-specific — every visitor to `/marketplace/explore` sees the same market snapshot —
+/// so a single shared entry absorbs the cold re-computes that the edge `s-maxage=30` cannot
+/// (a fresh edge miss after expiry, or a burst that races the edge to origin). Kept under
+/// `s-maxage` so the origin never answers staler than the cache in front of it.
+const PORTFOLIO_ORIGIN_TTL: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Keys are `(game, limit)` — only the card-id-less list view is cached, so the key space
+/// is the set of games times the small handful of limits the clients use, never per-card.
+type PortfolioCacheKey = (String, i64);
+
+/// Entries older than `ttl` are treated as absent (and pruned on write). `Mutex` is never
+/// held across an `await`; the pattern mirrors the referral name cache in this crate.
+fn portfolio_cache() -> &'static Mutex<HashMap<PortfolioCacheKey, (std::time::Instant, Json)>> {
+    static CACHE: OnceLock<Mutex<HashMap<PortfolioCacheKey, (std::time::Instant, Json)>>> =
+        OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The bounded cache read: a live entry for `(game, limit)`, else `None`.
+fn portfolio_cache_get(game: &str, limit: i64, ttl: std::time::Duration) -> Option<Json> {
+    let entries = portfolio_cache().lock().ok()?;
+    let (stored, payload) = entries.get(&(game.to_string(), limit))?;
+    if stored.elapsed() < ttl {
+        Some(payload.clone())
+    } else {
+        None
+    }
+}
+
+/// Stores a payload for `(game, limit)`, dropping any expired entry first and clearing the
+/// whole table if it somehow outgrows a generous cap — games × limits never approach it.
+fn portfolio_cache_put(game: &str, limit: i64, payload: Json, ttl: std::time::Duration) {
+    let Ok(mut entries) = portfolio_cache().lock() else {
+        return;
+    };
+    entries.retain(|_, (stored, _)| stored.elapsed() < ttl);
+    if entries.len() > 128 {
+        entries.clear();
+    }
+    entries.insert(
+        (game.to_string(), limit),
+        (std::time::Instant::now(), payload),
+    );
+}
+
 /// Per-game catalog pools. The Pokemon catalog is the configured default; every
 /// other game resolves its own URL (the state's environment when it was given one,
 /// else the process environment: explicit env, else derived from the base URL's
@@ -1312,7 +1359,7 @@ async fn query_by_id(
     has_listings: bool,
     has_cheap: bool,
 ) -> Result<Vec<Json>> {
-    let parts = catalog_select_sql(has_listings, has_cheap);
+    let parts = catalog_select_sql(has_listings, has_cheap, false);
     let sql = format!(
         "select {} from public.marketplace_search_candidates c {}{}{} \
          where c.card_id = $1::bigint or c.ct_id = $1::bigint \
@@ -1333,7 +1380,14 @@ async fn query_pokemon_priced(
     limit: i64,
     has_listings: bool,
 ) -> Result<Vec<Json>> {
-    let listing_join = if has_listings { listing_join_sql() } else { "" };
+    // The Explore list scans the whole cheap catalog: aggregate the (small) listing book
+    // and the URL table once and join them back by `card_id`, instead of re-running a
+    // correlated `left join lateral` aggregate for every candidate row (see the helpers).
+    let listing_join = if has_listings {
+        listing_grouped_join_sql()
+    } else {
+        ""
+    };
     let listing_floor = if has_listings {
         "listings.floor_pkn"
     } else {
@@ -1411,7 +1465,7 @@ async fn query_pokemon_priced(
                cheap.cheapest_price_pkn asc \
            ) ranked \
           order by floor_pkn desc, qty desc, card_id limit $1",
-        urls = urls_join_sql(),
+        urls = urls_grouped_join_sql(),
     );
     db.query_json(&sql, &[SqlParam::Int(limit)])
         .await
@@ -1425,7 +1479,7 @@ async fn query_catalog_list(
     has_listings: bool,
     pokemon: bool,
 ) -> Result<Vec<Json>> {
-    let parts = catalog_select_sql(has_listings, false);
+    let parts = catalog_select_sql(has_listings, false, true);
     let from_sql = if pokemon {
         "(select * from public.marketplace_search_candidates \
            where item_kind = 'single' and product_type = 'card' \
@@ -1442,7 +1496,7 @@ async fn query_catalog_list(
         parts.select,
         from_sql,
         parts.listing_join,
-        urls_join_sql(),
+        urls_grouped_join_sql(),
     );
     db.query_json(&sql, &[SqlParam::Int(limit)])
         .await
@@ -1598,6 +1652,14 @@ pub async fn marketplace_portfolio(
         Ok(db) => db,
         Err(error) => return portfolio_failure(&state, error, &game, &generated),
     };
+    // The public Explore list is the same for every visitor; serve it from the shared
+    // origin cache while it is fresh, so a cold edge miss does not re-run the catalog scan.
+    let cacheable = card_id.is_empty();
+    if cacheable {
+        if let Some(payload) = portfolio_cache_get(&game, limit, PORTFOLIO_ORIGIN_TTL) {
+            return portfolio_ok(payload, PORTFOLIO_CACHE);
+        }
+    }
     match load_portfolio(&db, limit, &card_id, &game).await {
         Ok(rows) => {
             let payload = payload_from_rows(&rows, &game, &generated);
@@ -1610,6 +1672,9 @@ pub async fn marketplace_portfolio(
                 let mut body = empty_payload(&game, &generated);
                 body["id"] = json!(card_id);
                 return portfolio_ok(body, PORTFOLIO_SHORT_CACHE);
+            }
+            if cacheable && !empty {
+                portfolio_cache_put(&game, limit, payload.clone(), PORTFOLIO_ORIGIN_TTL);
             }
             portfolio_ok(payload, PORTFOLIO_CACHE)
         }
@@ -1806,3 +1871,37 @@ impl GamePriceSource for WatchedGames {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The cache is a process-global static, so each case uses its own game name and never
+    // asserts on the whole table — only on its own keys — to stay isolated under `--test`
+    // parallelism.
+    #[test]
+    fn portfolio_cache_round_trips_a_fresh_list() {
+        let game = "test-cache-hit";
+        let payload = json!({ "items": [{ "id": "12", "totalPkn": 5 }] });
+        // Nothing stored yet: a miss.
+        assert!(portfolio_cache_get(game, 400, PORTFOLIO_ORIGIN_TTL).is_none());
+        portfolio_cache_put(game, 400, payload.clone(), PORTFOLIO_ORIGIN_TTL);
+        // A zero TTL treats even a just-written entry as expired.
+        assert!(portfolio_cache_get(game, 400, std::time::Duration::ZERO).is_none());
+        // The live TTL returns exactly what was stored.
+        let hit = portfolio_cache_get(game, 400, PORTFOLIO_ORIGIN_TTL);
+        assert_eq!(hit, Some(payload));
+        // A different limit is a different key.
+        assert!(portfolio_cache_get(game, 48, PORTFOLIO_ORIGIN_TTL).is_none());
+    }
+
+    #[test]
+    fn portfolio_cache_key_is_per_game() {
+        portfolio_cache_put(
+            "test-cache-a",
+            400,
+            json!({"items": []}),
+            PORTFOLIO_ORIGIN_TTL,
+        );
+        assert!(portfolio_cache_get("test-cache-b", 400, PORTFOLIO_ORIGIN_TTL).is_none());
+    }
+}

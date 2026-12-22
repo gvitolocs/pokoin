@@ -395,6 +395,7 @@ fn tile_cards(
                 ("trend_facet", "trendFacet"),
                 ("trend_recent_days", "trendRecentDays"),
                 ("trend_baseline_days", "trendBaselineDays"),
+                ("median_sold_eur", "medianSoldEur"),
             ] {
                 if let Some(val) = row.get(snake).filter(|v| !v.is_null()) {
                     card[camel] = val.clone();

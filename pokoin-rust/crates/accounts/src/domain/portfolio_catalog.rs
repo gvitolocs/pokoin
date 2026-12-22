@@ -612,6 +612,13 @@ pub fn holding_from_row(row: &Json, game: &str) -> Json {
         }
     };
     let price_pkn = number_or_zero(row, "floor_pkn");
+    // `totalPkn` is the *whole active listing book* for this card: SQL
+    // `sum(quantity_available * price_pkn)` over every non-CardTrader seller's live
+    // listing, falling back to floor price × eligible quantity when there are none. The
+    // Explore "Most valuable" rail sorts on it, so a cheap common listed in bulk, or one
+    // absurd single ask, legitimately surfaces a large number — it is the aggregate of
+    // real seller listings, not a corrupted column or a sentinel. The per-unit floor is
+    // `pricePkn`. Do not "fix" this by shrinking it: it is the portfolio's value total.
     let total_pkn = {
         let raw = number_or_zero(row, "total_pkn");
         if raw != 0.0 {
@@ -809,6 +816,13 @@ pub struct CatalogSelect {
 }
 
 /// `listingJoinSql()`.
+///
+/// A correlated `left join lateral` that aggregates one seller's book per candidate
+/// row. Correct for a single-card lookup (`query_by_id`), where the outer scan is
+/// already one row; on a full catalog scan it re-runs the aggregate for every
+/// candidate, which is what made the public Explore list cold at seconds. The list
+/// queries use [`listing_grouped_join_sql`] instead — same columns, same aliases, one
+/// aggregation of the (small) listings table joined back by `card_id`.
 pub const fn listing_join_sql() -> &'static str {
     "left join lateral ( \
        select min(listings.price_pkn)::float8 as floor_pkn, \
@@ -853,8 +867,49 @@ pub const fn urls_join_sql() -> &'static str {
      ) urls on true"
 }
 
-/// `catalogSelectSql({hasListings, hasCheap})`.
-pub fn catalog_select_sql(has_listings: bool, has_cheap: bool) -> CatalogSelect {
+/// The whole-book aggregate, done once and joined by `card_id`, for the catalog *list*
+/// queries. Column-for-column identical to [`listing_join_sql`] — every consumer reads
+/// these through `coalesce(..)`, so a `left join` that misses (a card with no native
+/// listings) yields the same NULLs the always-present lateral row yielded. This turns a
+/// per-candidate correlated aggregate (one pass over `marketplace_user_listings` per row,
+/// which is what a full catalog scan pays) into a single grouped scan.
+pub const fn listing_grouped_join_sql() -> &'static str {
+    "left join ( \
+       select card_id, \
+              min(price_pkn)::float8 as floor_pkn, \
+              sum(quantity_available * price_pkn)::float8 as total_pkn, \
+              sum(quantity_available)::int as qty, \
+              count(*)::int as listing_count, \
+              bool_or(sealed) as sealed, \
+              max(card_name) as card_name, \
+              max(collector_number) as collector_number, \
+              max(condition) as condition, \
+              max(language) as language \
+         from public.marketplace_user_listings \
+        where status = 'active' \
+          and quantity_available > 0 \
+          and coalesce(source, '') not ilike '%cardtrader%' \
+        group by card_id \
+     ) listings on listings.card_id = c.card_id::text"
+}
+
+/// The `en` canonical path per card, taken once (`min(canonical_path)` is exactly the
+/// lateral's `order by canonical_path limit 1`) and joined by `card_id`, for the catalog
+/// list queries. Equivalent to [`urls_join_sql`] — see its note.
+pub const fn urls_grouped_join_sql() -> &'static str {
+    "left join ( \
+       select card_id, min(canonical_path) as canonical_path \
+         from public.marketplace_card_urls \
+        where language = 'en' \
+        group by card_id \
+     ) urls on urls.card_id = c.card_id"
+}
+
+/// `catalogSelectSql({hasListings, hasCheap})`. `grouped` picks the one-pass grouped
+/// joins ([`listing_grouped_join_sql`] / [`urls_grouped_join_sql`]) over the per-row
+/// laterals — the list scans ask for it, the single-card lookup does not. The emitted
+/// `select` list is unchanged either way; only the `listing_join` / `cheap_join` differ.
+pub fn catalog_select_sql(has_listings: bool, has_cheap: bool, grouped: bool) -> CatalogSelect {
     let floor = match (has_listings, has_cheap) {
         (true, true) => "coalesce(listings.floor_pkn, cheap.floor_pkn, 0)".to_string(),
         (true, false) => "coalesce(listings.floor_pkn, 0)".to_string(),
@@ -904,7 +959,11 @@ pub fn catalog_select_sql(has_listings: bool, has_cheap: bool) -> CatalogSelect 
     };
     CatalogSelect {
         listing_join: if has_listings {
-            listing_join_sql().to_string()
+            if grouped {
+                listing_grouped_join_sql().to_string()
+            } else {
+                listing_join_sql().to_string()
+            }
         } else {
             String::new()
         },
@@ -925,5 +984,101 @@ pub fn catalog_select_sql(has_listings: bool, has_cheap: bool) -> CatalogSelect 
              {collector} as collector_number, {condition} as condition, {language} as language, \
              c.cdn_image_url, c.image_url, urls.canonical_path"
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The grouped join is a drop-in for the per-row lateral: same aggregate columns, and
+    /// every one is read through `coalesce` by the caller, so a card with no listings (a
+    /// `left join` miss) yields the same defaults the always-present lateral row produced.
+    #[test]
+    fn grouped_listing_join_carries_every_lateral_column() {
+        let grouped = listing_grouped_join_sql();
+        let lateral = listing_join_sql();
+        for column in [
+            "floor_pkn",
+            "total_pkn",
+            "qty",
+            "listing_count",
+            "sealed",
+            "card_name",
+            "collector_number",
+            "condition",
+            "language",
+        ] {
+            assert!(
+                grouped.contains(&format!("as {column}")),
+                "grouped listing join lost {column}"
+            );
+            assert!(
+                lateral.contains(&format!("as {column}")),
+                "lateral lost {column}"
+            );
+        }
+        // Same source table and the same exclusion of CardTrader-sourced listings.
+        assert!(grouped.contains("public.marketplace_user_listings"));
+        assert!(grouped.contains("not ilike '%cardtrader%'"));
+        assert!(grouped.contains("listings.card_id = c.card_id::text"));
+    }
+
+    #[test]
+    fn grouped_urls_join_matches_the_lateral_min_path() {
+        let grouped = urls_grouped_join_sql();
+        // `order by canonical_path limit 1` == `min(canonical_path)`; en-only; joined by
+        // the bigint card id, exactly like the lateral.
+        assert!(grouped.contains("min(canonical_path) as canonical_path"));
+        assert!(grouped.contains("language = 'en'"));
+        assert!(grouped.contains("urls.card_id = c.card_id"));
+    }
+
+    /// The two join shapes are selected by the `grouped` flag, but they must emit the
+    /// *identical* projection, or the list and the single-card read would drift apart.
+    #[test]
+    fn grouped_and_lateral_select_are_identical() {
+        for (listings, cheap) in [(true, false), (true, true), (false, true), (false, false)] {
+            let lateral = catalog_select_sql(listings, cheap, false);
+            let grouped = catalog_select_sql(listings, cheap, true);
+            assert_eq!(
+                lateral.select, grouped.select,
+                "select drifted for {listings}/{cheap}"
+            );
+            if listings {
+                assert!(lateral.listing_join.contains("left join lateral"));
+                assert!(grouped.listing_join.contains("group by card_id"));
+                assert!(!grouped.listing_join.contains("left join lateral"));
+            }
+        }
+    }
+
+    /// `totalPkn` is the whole active listing book — a real seller aggregate — not a
+    /// per-unit price. The Explore "Most valuable" rail sorts on it, so a cheap common
+    /// listed in bulk, or a single huge ask, shows a large number truthfully.
+    #[test]
+    fn holding_total_is_the_listing_book_not_a_misread_unit_price() {
+        // A basic-Energy-like row: floor 5 PKN, book total 1_467_790 across many listings.
+        let book = json!({
+            "card_id": "1234",
+            "floor_pkn": 5.0,
+            "total_pkn": 1_467_790.0,
+            "qty": 293558,
+        });
+        let row = holding_from_row(&book, "pokemon");
+        assert_eq!(row["pricePkn"], json!(5)); // unit floor stays the real cheapest ask.
+        assert_eq!(row["totalPkn"], json!(1_467_790)); // value is the book, verbatim.
+
+        // No native listings: `totalPkn` falls back to floor × eligible quantity (the cheap
+        // cache), never a sentinel like the leftover `ct_id` or a bogus column.
+        let catalog = json!({
+            "card_id": "1234",
+            "ct_id": 617,
+            "floor_pkn": 30.0,
+            "total_pkn": 0.0,
+            "qty": 1,
+        });
+        let row = holding_from_row(&catalog, "pokemon");
+        assert_eq!(row["totalPkn"], json!(30));
     }
 }
