@@ -13,6 +13,7 @@
 //! | `version` | `pokoin_version_sets.version` | `{"version":…,"versionCount":n}` | version-set `printings` |
 //! | `set-index` | `all` | `{"game":…}` | expansion-page `expansions` |
 //! | `related` | public card id | `{}` | at most 12 related tile rows, best first |
+//! | `home` | `default` | `{"game":…,"sections":…}` | satellite home `cards` |
 //!
 //! A snapshot the builder has not confirmed within the kind's freshness window
 //! is ignored and the route answers from its live query, so a stopped CronJob
@@ -29,6 +30,7 @@ pub const ARTIST: &str = "artist";
 pub const VERSION: &str = "version";
 pub const SET_INDEX: &str = "set-index";
 pub const RELATED: &str = "related";
+pub const HOME: &str = "home";
 
 /// Seconds a snapshot stays servable after the builder last confirmed it.
 pub fn max_age(kind: &str) -> i64 {
@@ -39,6 +41,8 @@ pub fn max_age(kind: &str) -> i64 {
         ARTIST => 2 * 86_400,
         // build-lists-versions runs hourly.
         VERSION => 6 * 3600,
+        // build-lists --kind=home; a day of missed builds still serves.
+        HOME => 24 * 3600,
         // Daily full rebuild; a card's neighbours are catalogue facts.
         _ => 3 * 86_400,
     }
@@ -182,5 +186,27 @@ impl Body {
     pub fn finish(mut self) -> Vec<u8> {
         self.0.push(b'}');
         self.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_home_snapshot_has_its_own_freshness_window() {
+        assert_eq!(HOME, "home");
+        assert_eq!(max_age(HOME), 24 * 3600);
+        // An unlisted kind keeps the catalogue-wide default, so a new kind the
+        // builder has not named yet is never served for longer than a day.
+        assert_eq!(max_age("unknown"), 3 * 86_400);
+    }
+
+    #[test]
+    fn clean_key_accepts_the_slugs_the_builder_stores() {
+        assert_eq!(clean_key("Default").as_deref(), Some("default"));
+        assert_eq!(clean_key("set-index").as_deref(), Some("set-index"));
+        assert_eq!(clean_key("has space"), None);
+        assert_eq!(clean_key(""), None);
     }
 }

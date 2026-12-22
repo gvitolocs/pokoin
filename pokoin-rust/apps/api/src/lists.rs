@@ -40,7 +40,8 @@ use tower::ServiceExt;
 
 use crate::{catalog_api, related, AppState};
 use pokoin_api_common::{compact, stages};
-use pokoin_catalog_api::shared::page_snapshot;
+use pokoin_catalog_api::pages::home_page;
+use pokoin_catalog_api::shared::{page_snapshot, sold_trends};
 use pokoin_shared_dictionary::SharedDictionary;
 
 /// The RFC 9842 shared dictionary for `c1v2` list snapshots: raw content
@@ -65,6 +66,8 @@ const LIST_CACHE_DICT_FALLBACK: &str = "public, max-age=120, s-maxage=0";
 /// The SPA's set-desk page size; a set is complete when a page comes back short.
 const SET_PAGE: usize = 400;
 const ARTIST_LIMIT: usize = 20_000;
+/// The satellite home rail size the route asks for at its upper bound.
+const HOME_LIMIT: i64 = 48;
 
 fn clean_key(raw: Option<&str>) -> Option<String> {
     let key = raw.unwrap_or("").trim().to_ascii_lowercase();
@@ -385,7 +388,16 @@ fn options(args: &[String]) -> Options {
         }
     }
     if o.kinds.is_empty() {
-        o.kinds = vec!["median".into(), "set".into(), "artist".into(), "name".into(), "version".into(), "related".into(), "seller".into()];
+        o.kinds = vec![
+            "median".into(),
+            "set".into(),
+            "artist".into(),
+            "name".into(),
+            "version".into(),
+            "related".into(),
+            "seller".into(),
+            "home".into(),
+        ];
     }
     o
 }
@@ -421,7 +433,7 @@ fn enc(s: &str) -> &str {
     s
 }
 
-/// `pokoin-api job build-lists [--kind=median,set,artist,name,species,version,related,related-delta,seller] [--game=pokemon,magic] [--key=slug] [--dry-run] [--force]`
+/// `pokoin-api job build-lists [--kind=median,set,artist,name,species,version,related,related-delta,seller,home] [--game=pokemon,magic] [--key=slug] [--dry-run] [--force]`
 pub async fn build(app: Router, state: AppState, args: &[String]) -> anyhow::Result<()> {
     let o = options(args);
     let games = if o.games.is_empty() { configured_games() } else { o.games.clone() };
@@ -462,6 +474,15 @@ async fn build_game(app: &Router, state: &AppState, o: &Options, game: &str) -> 
             match build_medians(&pool).await {
                 Ok(n) => tracing::info!(%game, medians = n, "build-lists medians"),
                 Err(error) => kind_failed(game, "median", &error),
+            }
+        }
+        // A satellite home is three SQL queries on a two-connection pool
+        // (2.5–5.0 s on Magic, 1.16 s on Yu-Gi-Oh!); storing it turns every
+        // `/api/marketplace-home-page` request into one indexed read.
+        if o.kinds.iter().any(|k| k == "home") && game != "pokemon" {
+            match build_home(&pool, game).await {
+                Ok(n) => tracing::info!(%game, home = n, "build-lists home"),
+                Err(error) => kind_failed(game, "home", &error),
             }
         }
         if o.kinds.iter().any(|k| k == "set") {
@@ -630,17 +651,75 @@ async fn build_artists(app: &Router, pool: &PgPool, game: &str, only: Option<&st
             .map(|rows| rows.iter().filter_map(|r| r.get("slug").and_then(Value::as_str)).filter_map(|s| clean_key(Some(s))).collect())
             .unwrap_or_default(),
     };
-    let jobs: Vec<_> = slugs.into_iter().map(|slug| {
-        let app = app.clone();
-        let game = game.to_owned();
-        async move {
-            let body = get(&app, &game, &format!(
-                "/api/marketplace-artist-cards?artistSlug={}&limit={ARTIST_LIMIT}&tiles=1", enc(&slug)
-            )).await?;
-            anyhow::Ok((slug, body, None))
-        }
-    }).collect();
+    let jobs: Vec<_> = slugs
+        .into_iter()
+        .map(|slug| {
+            let app = app.clone();
+            let pool = pool.clone();
+            let game = game.to_owned();
+            async move {
+                let mut body = get(
+                    &app,
+                    &game,
+                    &format!(
+                        "/api/marketplace-artist-cards?artistSlug={}&limit={ARTIST_LIMIT}&tiles=1",
+                        enc(&slug)
+                    ),
+                )
+                .await?;
+                stamp_sold_medians(&pool, &mut body).await;
+                anyhow::Ok((slug, body, None))
+            }
+        })
+        .collect();
     store_all(pool, "artist", game, jobs, 2, Some(artist_page)).await
+}
+
+/// The sold median a tile with no ask shows ("Last sold"). The artist desk body
+/// is raw tile rows — the route never runs the sold-trend overlay — so the
+/// builder stamps it here, as every desk that stores tile rows does.
+async fn stamp_sold_medians(pool: &PgPool, body: &mut Value) {
+    let Some(cards) = body.get_mut("cards").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let blueprint_ids: Vec<i64> = cards.iter().filter_map(card_blueprint_id).collect();
+    if blueprint_ids.is_empty() {
+        return;
+    }
+    let Ok(trends) = sold_trends::read_sold_trends(pool, &blueprint_ids).await else {
+        return;
+    };
+    if trends.is_empty() {
+        return;
+    }
+    for card in cards.iter_mut() {
+        let Some(bp) = card_blueprint_id(card) else {
+            continue;
+        };
+        let Some(trend) = trends.get(&bp) else {
+            continue;
+        };
+        if let (Some(eur), Some(obj)) = (
+            sold_trends::median_sold_eur(trend.latest_median_pkn),
+            card.as_object_mut(),
+        ) {
+            obj.insert("medianSoldEur".into(), json!(eur));
+        }
+    }
+}
+
+/// The blueprint (CardTrader) id a tile row is keyed by.
+fn card_blueprint_id(card: &Value) -> Option<i64> {
+    let raw = card
+        .get("ct_id")
+        .or_else(|| card.get("blueprint_id"))
+        .filter(|value| !value.is_null())?;
+    match raw {
+        Value::Number(number) => number.as_i64(),
+        Value::String(text) => text.trim().parse().ok(),
+        _ => None,
+    }
+    .filter(|id| *id > 0)
 }
 
 /// `kind=name` key: hex of the trimmed, lowercased card name. Collision-free
@@ -958,6 +1037,32 @@ async fn prune_pages(pool: &PgPool, kind: &str) {
         .await;
 }
 
+/// The satellite home (`kind=home`, key `default`): the whole card window as
+/// `rows`, the rail ids as `head`. One key per game database.
+fn home_snapshot_page(game: &str, snapshot: &Value) -> Option<Page> {
+    let cards = snapshot
+        .get("cards")
+        .and_then(Value::as_array)
+        .filter(|c| !c.is_empty())?;
+    let sections = snapshot.get("sections")?.as_object()?;
+    Some(Page {
+        key: "default".into(),
+        head: json!({ "game": game, "sections": Value::Object(sections.clone()) }),
+        rows: cards.iter().map(page_snapshot::text).collect(),
+        c1: None,
+    })
+}
+
+/// The prebuilt home a satellite answers from: the live build the route would
+/// run, stored so `/api/marketplace-home-page` reads it back in one statement.
+async fn build_home(pool: &PgPool, game: &str) -> anyhow::Result<usize> {
+    let snapshot = home_page::build_home_snapshot_for_storage(pool, game, HOME_LIMIT).await?;
+    let Some(page) = home_snapshot_page(game, &snapshot) else {
+        return Ok(0);
+    };
+    store_pages(pool, page_snapshot::HOME, &[page]).await
+}
+
 /// One page per CLIP version set: the printings `/api/marketplace-version-set`
 /// answers for any member card.
 async fn build_versions(app: &Router, pool: &PgPool, game: &str, only: Option<&str>) -> anyhow::Result<usize> {
@@ -1227,3 +1332,49 @@ async fn build_medians(pool: &PgPool) -> anyhow::Result<usize> {
     Ok(rows.len())
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_lists_stores_the_satellite_home_by_default() {
+        let o = options(&[]);
+        assert!(o.kinds.iter().any(|kind| kind == "home"));
+        // An explicit `--kind=home` builds nothing else.
+        let o = options(&["--kind=home".to_string()]);
+        assert_eq!(o.kinds, vec!["home".to_string()]);
+    }
+
+    #[test]
+    fn the_home_page_stores_every_card_and_the_rail_ids() {
+        let snapshot = json!({
+            "cards": [{ "id": "1" }, { "id": "2" }],
+            "sections": { "bestSellerIds": ["1", "2"] },
+            "source": "snapshot",
+        });
+        let page = home_snapshot_page("magic", &snapshot).expect("a built home is stored");
+        assert_eq!(page.key, "default");
+        assert_eq!(page.head["game"], json!("magic"));
+        assert_eq!(page.head["sections"]["bestSellerIds"], json!(["1", "2"]));
+        assert_eq!(page.rows.len(), 2);
+        assert_eq!(
+            serde_json::from_str::<Value>(&page.rows[0]).ok(),
+            Some(json!({ "id": "1" }))
+        );
+    }
+
+    #[test]
+    fn a_home_build_that_produced_nothing_is_not_stored() {
+        assert!(home_snapshot_page("magic", &json!({ "cards": [], "sections": {} })).is_none());
+        assert!(home_snapshot_page("magic", &json!({ "sections": {} })).is_none());
+        assert!(home_snapshot_page("magic", &json!({ "cards": [{ "id": "1" }] })).is_none());
+    }
+
+    #[test]
+    fn a_tile_row_is_keyed_by_its_blueprint_id() {
+        assert_eq!(card_blueprint_id(&json!({ "blueprint_id": 42 })), Some(42));
+        assert_eq!(card_blueprint_id(&json!({ "ct_id": "42" })), Some(42));
+        assert_eq!(card_blueprint_id(&json!({ "ct_id": 0 })), None);
+        assert_eq!(card_blueprint_id(&json!({})), None);
+    }
+}
