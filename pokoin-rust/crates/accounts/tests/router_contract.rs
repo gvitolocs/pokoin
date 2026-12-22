@@ -933,6 +933,342 @@ async fn marketplace_collection_remove_deletes_at_zero_quantity() {
     assert!(commit["writes"][0].get("delete").is_some());
 }
 
+/// One owned collection doc, answered on `GET`, plus the write the update answers with.
+fn script_collection_doc(transport: &Arc<ScriptedTransport>, id: &str, fields: serde_json::Value) {
+    let name = format!("projects/{TEST_PROJECT}{DOCS}/user_card_collections/{id}");
+    transport.on(&format!("user_card_collections/{id}"), move |_| {
+        HttpResponse::json(200, document(&name, fields.clone()))
+    });
+    transport.on_json(":commit", 200, serde_json::json!({ "writeResults": [{}] }));
+}
+
+fn owned_collection_token() -> String {
+    let now = chrono::Utc::now().timestamp();
+    sign_id_token(id_token_claims("user-1", "a@b.co", now))
+}
+
+fn collection_doc_fields(extra: serde_json::Value) -> serde_json::Value {
+    let mut fields = serde_json::json!({
+        "uid": { "stringValue": "user-1" },
+        "quantity": { "integerValue": "2" },
+        "ownershipType": { "stringValue": "physical" }
+    });
+    for (key, value) in extra.as_object().unwrap() {
+        fields[key.clone()] = value.clone();
+    }
+    fields
+}
+
+/// The fields of the single Firestore write the update sent.
+fn collection_commit_fields(transport: &Arc<ScriptedTransport>) -> serde_json::Value {
+    let commit: serde_json::Value =
+        serde_json::from_slice(&transport.requests_to(":commit")[0].body).unwrap();
+    commit["writes"][0]["update"]["fields"].clone()
+}
+
+#[tokio::test]
+async fn marketplace_collection_get_includes_the_persisted_trade_price() {
+    let transport = ScriptedTransport::new();
+    let doc = |id: &str, extra: serde_json::Value| {
+        serde_json::json!({ "document": document(
+            &format!("projects/{TEST_PROJECT}{DOCS}/user_card_collections/{id}"),
+            collection_doc_fields(extra)
+        ) })
+    };
+    script_run_query(
+        &transport,
+        serde_json::json!([
+            doc(
+                "scan:1",
+                serde_json::json!({
+                    "cardName": { "stringValue": "Pikachu" },
+                    "pricePkn": { "doubleValue": 250.5 },
+                    "forTrade": { "booleanValue": true }
+                })
+            ),
+            // The older field is the fallback while `pricePkn` is absent.
+            doc(
+                "scan:2",
+                serde_json::json!({
+                    "cardName": { "stringValue": "Eevee" },
+                    "tradeValuePkn": { "integerValue": "90" }
+                })
+            ),
+            doc(
+                "scan:3",
+                serde_json::json!({ "cardName": { "stringValue": "Ditto" } })
+            )
+        ]),
+    );
+    let app = router(test_state(&transport));
+    let (status, body, headers) = call(
+        &app,
+        "GET",
+        "/api/marketplace-collection",
+        Some(&owned_collection_token()),
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["cache-control"], "private, no-store");
+    // Collection order is by name: Ditto, Eevee, Pikachu.
+    let items = body["items"].as_array().unwrap();
+    assert_eq!(items[0]["cardName"], serde_json::json!("Ditto"));
+    assert!(items[0]["pricePkn"].is_null());
+    assert_eq!(items[0]["forTrade"], serde_json::json!(false));
+    assert_eq!(items[1]["pricePkn"], serde_json::json!(90));
+    assert_eq!(items[2]["pricePkn"], serde_json::json!(250.5));
+    assert_eq!(items[2]["forTrade"], serde_json::json!(true));
+}
+
+#[tokio::test]
+async fn marketplace_collection_update_persists_the_trade_price_and_for_trade() {
+    let transport = ScriptedTransport::new();
+    script_collection_doc(
+        &transport,
+        "scan:1",
+        collection_doc_fields(serde_json::json!({})),
+    );
+    let app = router(test_state(&transport));
+    let (status, body, headers) = call(
+        &app,
+        "POST",
+        "/api/marketplace-collection?action=update",
+        Some(&owned_collection_token()),
+        Some(serde_json::json!({ "itemId": "scan:1", "pricePkn": 250, "forTrade": true })),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["cache-control"], "private, no-store");
+    assert_eq!(body["ok"], serde_json::json!(true));
+    assert_eq!(body["itemId"], serde_json::json!("scan:1"));
+    // An integral price stays an integer, the Pokoin PKN convention.
+    assert_eq!(body["pricePkn"], serde_json::json!(250));
+    assert_eq!(body["forTrade"], serde_json::json!(true));
+
+    let fields = collection_commit_fields(&transport);
+    assert_eq!(
+        fields["pricePkn"],
+        serde_json::json!({ "integerValue": "250" })
+    );
+    assert_eq!(
+        fields["forTrade"],
+        serde_json::json!({ "booleanValue": true })
+    );
+    assert!(fields.get("quantity").is_none());
+    let commit: serde_json::Value =
+        serde_json::from_slice(&transport.requests_to(":commit")[0].body).unwrap();
+    let mask = commit["writes"][0]["updateMask"]["fieldPaths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|path| path.as_str().unwrap().to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(mask, vec!["pricePkn", "forTrade", "updatedAt"]);
+
+    // A priced holding stays strictly not for sale: the write lands on the
+    // collection doc alone, never on a marketplace listing.
+    assert!(transport.requests_to(":commit").iter().all(|request| {
+        let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+        body["writes"].as_array().unwrap().iter().all(|write| {
+            write["update"]["name"]
+                .as_str()
+                .or_else(|| write["transform"]["document"].as_str())
+                .unwrap_or("")
+                .contains("user_card_collections")
+        })
+    }));
+}
+
+#[tokio::test]
+async fn marketplace_collection_update_price_and_trade_aliases_write_the_same_row() {
+    for action in ["price", "trade"] {
+        let transport = ScriptedTransport::new();
+        script_collection_doc(
+            &transport,
+            "scan:1",
+            collection_doc_fields(serde_json::json!({})),
+        );
+        let app = router(test_state(&transport));
+        let uri = format!("/api/marketplace-collection?action={action}");
+        let (status, body, _) = call(
+            &app,
+            "POST",
+            &uri,
+            Some(&owned_collection_token()),
+            Some(serde_json::json!({ "itemId": "scan:1", "pricePkn": 12.5, "forTrade": false })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["pricePkn"], serde_json::json!(12.5));
+        assert_eq!(body["forTrade"], serde_json::json!(false));
+        let fields = collection_commit_fields(&transport);
+        assert_eq!(
+            fields["pricePkn"],
+            serde_json::json!({ "doubleValue": 12.5 })
+        );
+    }
+}
+
+#[tokio::test]
+async fn marketplace_collection_update_clears_the_price_on_null_or_zero() {
+    for price in [serde_json::Value::Null, serde_json::json!(0)] {
+        let transport = ScriptedTransport::new();
+        script_collection_doc(
+            &transport,
+            "scan:1",
+            collection_doc_fields(serde_json::json!({ "pricePkn": { "doubleValue": 250.0 } })),
+        );
+        let app = router(test_state(&transport));
+        let (status, body, _) = call(
+            &app,
+            "POST",
+            "/api/marketplace-collection?action=update",
+            Some(&owned_collection_token()),
+            Some(serde_json::json!({ "itemId": "scan:1", "pricePkn": price })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body["pricePkn"].is_null());
+        // A clear is a null field, and an omitted `forTrade` is left untouched.
+        let fields = collection_commit_fields(&transport);
+        assert_eq!(
+            fields["pricePkn"],
+            serde_json::json!({ "nullValue": serde_json::Value::Null })
+        );
+        assert!(fields.get("forTrade").is_none());
+    }
+}
+
+#[tokio::test]
+async fn marketplace_collection_update_rejects_a_negative_invalid_or_oversized_price() {
+    for price in [
+        serde_json::json!(-5),
+        serde_json::json!("250"),
+        serde_json::json!(true),
+        serde_json::json!(100_000_001),
+    ] {
+        let transport = ScriptedTransport::new();
+        script_collection_doc(
+            &transport,
+            "scan:1",
+            collection_doc_fields(serde_json::json!({})),
+        );
+        let app = router(test_state(&transport));
+        let (status, body, _) = call(
+            &app,
+            "POST",
+            "/api/marketplace-collection?action=update",
+            Some(&owned_collection_token()),
+            Some(serde_json::json!({ "itemId": "scan:1", "pricePkn": price })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            body,
+            serde_json::json!({ "error": "Trade price must be a positive amount." })
+        );
+        assert!(transport.requests_to(":commit").is_empty());
+    }
+}
+
+#[tokio::test]
+async fn marketplace_collection_update_refuses_another_owners_item_with_404() {
+    let transport = ScriptedTransport::new();
+    transport.on("user_card_collections/scan:1", |_| {
+        HttpResponse::json(
+            200,
+            document(
+                &format!("projects/{TEST_PROJECT}{DOCS}/user_card_collections/scan:1"),
+                serde_json::json!({
+                    "uid": { "stringValue": "someone-else" },
+                    "quantity": { "integerValue": "1" }
+                }),
+            ),
+        )
+    });
+    let app = router(test_state(&transport));
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/marketplace-collection?action=update",
+        Some(&owned_collection_token()),
+        Some(serde_json::json!({ "itemId": "scan:1", "pricePkn": 250 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        body,
+        serde_json::json!({ "error": "Collection item not found." })
+    );
+    assert!(transport.requests_to(":commit").is_empty());
+}
+
+#[tokio::test]
+async fn marketplace_collection_update_refuses_for_trade_on_an_nft_holding() {
+    let transport = ScriptedTransport::new();
+    script_collection_doc(
+        &transport,
+        "scan:1",
+        collection_doc_fields(serde_json::json!({ "ownershipType": { "stringValue": "nft" } })),
+    );
+    let app = router(test_state(&transport));
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/marketplace-collection?action=update",
+        Some(&owned_collection_token()),
+        Some(serde_json::json!({ "itemId": "scan:1", "forTrade": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body,
+        serde_json::json!({ "error": "NFT holdings are not listed for trade." })
+    );
+    assert!(transport.requests_to(":commit").is_empty());
+}
+
+#[tokio::test]
+async fn marketplace_collection_update_needs_a_field_and_an_item_id() {
+    let transport = ScriptedTransport::new();
+    script_collection_doc(
+        &transport,
+        "scan:1",
+        collection_doc_fields(serde_json::json!({})),
+    );
+    let app = router(test_state(&transport));
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/marketplace-collection?action=update",
+        Some(&owned_collection_token()),
+        Some(serde_json::json!({ "itemId": "scan:1" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body,
+        serde_json::json!({ "error": "Nothing to update on this collection item." })
+    );
+
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/marketplace-collection?action=update",
+        Some(&owned_collection_token()),
+        Some(serde_json::json!({ "pricePkn": 250 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body,
+        serde_json::json!({ "error": "Collection item id is required." })
+    );
+}
+
 #[tokio::test]
 async fn news_comments_get_requires_a_valid_article_id() {
     let transport = ScriptedTransport::new();

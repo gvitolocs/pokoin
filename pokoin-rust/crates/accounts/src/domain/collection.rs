@@ -122,6 +122,48 @@ fn doc_nullable(document: &Document, key: &str) -> Json {
     }
 }
 
+/// Largest trade/asking price a collection holding may carry, in PKN.
+pub const TRADE_PRICE_MAX: f64 = 100_000_000.0;
+
+/// A stored PKN amount as clean JSON: two decimals, and an integer when
+/// integral so the wire form matches the rest of the Pokoin PKN conventions.
+fn pkn_price_json(value: f64) -> Json {
+    let value = (value * 100.0).round() / 100.0;
+    if value.fract() == 0.0 && value.abs() < 9.0e15 {
+        json!(value as i64)
+    } else {
+        serde_json::Number::from_f64(value)
+            .map(Json::Number)
+            .unwrap_or(Json::Null)
+    }
+}
+
+/// The owner's trade/asking price on a collection doc: `pricePkn`, falling back
+/// to the older `tradeValuePkn` while the field is absent. Null when the price
+/// is missing, null, zero, negative or not finite — a price is never `0`.
+pub fn price_pkn_json(document: &Document) -> Json {
+    let key = if document.get("pricePkn").is_some() {
+        "pricePkn"
+    } else {
+        "tradeValuePkn"
+    };
+    match document.get(key).and_then(|value| value.as_f64()) {
+        Some(value) if value.is_finite() && value > 0.0 => pkn_price_json(value),
+        _ => Json::Null,
+    }
+}
+
+/// A requested trade price, validated and rounded to two decimals.
+#[allow(clippy::result_large_err)]
+fn normalize_trade_price(value: f64) -> Result<f64> {
+    if !value.is_finite() || value <= 0.0 || value > TRADE_PRICE_MAX {
+        return Err(ApiError::bad_request(
+            "Trade price must be a positive amount.",
+        ));
+    }
+    Ok((value * 100.0).round() / 100.0)
+}
+
 /// `isNftRow` over a typed Firestore document.
 pub fn is_nft_document(document: &Document) -> bool {
     let marker = |key: &str, expected: &str| document.get_str(key) == expected;
@@ -187,6 +229,7 @@ pub fn public_collection_item(id: &str, document: &Document) -> Json {
         "sourceOrderId": doc_string(document, "sourceOrderId"),
         "sourceListingId": doc_string(document, "sourceListingId"),
         "listingId": doc_nullable(document, "listingId"),
+        "pricePkn": price_pkn_json(document),
         "forTrade": doc_bool(document, "forTrade"),
         "createdAt": document.get("createdAt").as_ref().and_then(iso_timestamp),
         "updatedAt": document.get("updatedAt").as_ref().and_then(iso_timestamp),
@@ -593,6 +636,91 @@ pub async fn set_owned_collection_trade(
     Ok(json!({ "ok": true, "itemId": id, "forTrade": for_trade }))
 }
 
+/// `POST /api/marketplace-collection?action=update`: store or clear the owner's
+/// personal trade/asking price on a held item, and optionally flip `forTrade`.
+///
+/// `price_pkn` tells omitted (`None`) apart from an explicit clear (`Some(None)`,
+/// which a zero amount also means). A priced collection item stays strictly NOT
+/// for sale: this never writes `marketplace_user_listings` or any CardTrader
+/// state, so an ask never turns into a listing.
+#[allow(clippy::result_large_err)]
+pub async fn update_owned_collection_item(
+    firestore: &Firestore,
+    uid: &str,
+    item_id: &str,
+    price_pkn: Option<Option<f64>>,
+    for_trade: Option<bool>,
+) -> Result<Json> {
+    let owner = uid.trim();
+    if owner.is_empty() {
+        return Err(ApiError::unauthorized("Authentication required."));
+    }
+    let id = item_id.trim();
+    if id.is_empty() {
+        return Err(ApiError::bad_request("Collection item id is required."));
+    }
+    if price_pkn.is_none() && for_trade.is_none() {
+        return Err(ApiError::bad_request(
+            "Nothing to update on this collection item.",
+        ));
+    }
+
+    let reference = firestore.doc(format!("{COLLECTION}/{id}"));
+    let document = reference.get().await?;
+    let Some(document) = document else {
+        return Err(ApiError::not_found("Collection item not found."));
+    };
+    if document.get_str("uid") != owner {
+        // Not the owner: behave exactly like a missing document.
+        return Err(ApiError::not_found("Collection item not found."));
+    }
+    if for_trade == Some(true) && is_nft_document(&document) {
+        return Err(ApiError::bad_request(
+            "NFT holdings are not listed for trade.",
+        ));
+    }
+
+    let mut data = DocData::new();
+    let price = match price_pkn {
+        // A zero amount is the seller clearing the ask, not an invalid price.
+        Some(Some(0.0)) => {
+            data = data.set("pricePkn", Value::Null);
+            Json::Null
+        }
+        Some(Some(value)) => {
+            let normalized = normalize_trade_price(value)?;
+            data = data.set(
+                "pricePkn",
+                if normalized.fract() == 0.0 {
+                    Value::Integer(normalized as i64)
+                } else {
+                    Value::Double(normalized)
+                },
+            );
+            pkn_price_json(normalized)
+        }
+        Some(None) => {
+            data = data.set("pricePkn", Value::Null);
+            Json::Null
+        }
+        // Untouched: the stored price is the answer.
+        None => price_pkn_json(&document),
+    };
+    let trade = for_trade.unwrap_or_else(|| doc_bool(&document, "forTrade"));
+    if let Some(value) = for_trade {
+        data = data.bool("forTrade", value);
+    }
+    reference
+        .set(data.server_timestamp("updatedAt"), true)
+        .await?;
+    Ok(json!({
+        "ok": true,
+        "itemId": id,
+        "pricePkn": price,
+        "forTrade": trade,
+    }))
+}
+
 /// `physicalPayloadFromScanRow` result: deterministic doc id + payload.
 pub struct ScanOwnershipPayload {
     pub doc_id: String,
@@ -741,5 +869,98 @@ mod tests {
         assert_eq!(str_field("game"), "riftbound");
         assert_eq!(str_field("marketplaceGame"), "riftbound");
         assert_eq!(str_field("setName"), "Riftbound | League of Legends");
+    }
+
+    fn collection_doc(fields: Json) -> Document {
+        serde_json::from_value(json!({
+            "name": format!("projects/p/databases/(default)/documents/{COLLECTION}/scan:1"),
+            "fields": fields,
+        }))
+        .expect("document")
+    }
+
+    #[test]
+    fn price_pkn_json_reads_the_stored_trade_price() {
+        let null = Json::Null;
+        assert_eq!(price_pkn_json(&collection_doc(json!({}))), null);
+        assert_eq!(
+            price_pkn_json(&collection_doc(
+                json!({ "pricePkn": { "nullValue": null } })
+            )),
+            null
+        );
+        assert_eq!(
+            price_pkn_json(&collection_doc(
+                json!({ "pricePkn": { "integerValue": "250" } })
+            )),
+            json!(250)
+        );
+        assert_eq!(
+            price_pkn_json(&collection_doc(
+                json!({ "pricePkn": { "doubleValue": 12.345 } })
+            )),
+            json!(12.35)
+        );
+        // Zero, negative and non-finite amounts are never a price.
+        for stored in [
+            json!({ "pricePkn": { "doubleValue": 0.0 } }),
+            json!({ "pricePkn": { "doubleValue": -4.0 } }),
+            json!({ "pricePkn": { "stringValue": "abc" } }),
+        ] {
+            assert_eq!(price_pkn_json(&collection_doc(stored)), null);
+        }
+        // The older field is the fallback while `pricePkn` is absent, but an
+        // explicit null `pricePkn` wins over a stale trade value.
+        assert_eq!(
+            price_pkn_json(&collection_doc(
+                json!({ "tradeValuePkn": { "integerValue": "90" } })
+            )),
+            json!(90)
+        );
+        assert_eq!(
+            price_pkn_json(&collection_doc(json!({
+                "pricePkn": { "nullValue": null },
+                "tradeValuePkn": { "integerValue": "90" },
+            }))),
+            null
+        );
+    }
+
+    #[test]
+    fn public_collection_item_exposes_the_trade_price() {
+        let document = collection_doc(json!({
+            "uid": { "stringValue": "user-1" },
+            "cardName": { "stringValue": "Pikachu" },
+            "pricePkn": { "doubleValue": 250.5 },
+            "forTrade": { "booleanValue": true },
+        }));
+        let item = public_collection_item("scan:1", &document);
+        assert_eq!(item["pricePkn"], json!(250.5));
+        assert_eq!(item["forTrade"], json!(true));
+        let bare = public_collection_item("scan:1", &collection_doc(json!({})));
+        assert_eq!(bare["pricePkn"], Json::Null);
+    }
+
+    #[test]
+    fn normalize_trade_price_rejects_a_non_positive_or_oversized_amount() {
+        assert_eq!(normalize_trade_price(250.0).unwrap(), 250.0);
+        assert_eq!(normalize_trade_price(12.345).unwrap(), 12.35);
+        assert_eq!(normalize_trade_price(12.344).unwrap(), 12.34);
+        assert_eq!(
+            normalize_trade_price(TRADE_PRICE_MAX).unwrap(),
+            TRADE_PRICE_MAX
+        );
+        for rejected in [
+            0.0,
+            -1.0,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            TRADE_PRICE_MAX + 1.0,
+        ] {
+            let error = normalize_trade_price(rejected).expect_err("rejected price");
+            assert_eq!(error.status(), axum::http::StatusCode::BAD_REQUEST);
+            assert_eq!(error.message(), "Trade price must be a positive amount.");
+        }
     }
 }
