@@ -288,11 +288,16 @@ async fn listing_game(
     }
     Ok(game)
 }
-/// A listing the Card Rails Seller API connector created for its own seller.
+/// A listing the Seller API connector created for its own seller (166): a
+/// `created` key on a `cardrails` grant of the same seller. No `revoked_at`
+/// filter: origin is provenance, not live authorisation, so a connector row
+/// stays Card Rails after the seller revokes the token it was made with.
+/// Rows the call only *matched* to a listing that already existed carry a
+/// `matched` binding and keep their own origin.
 const CARDRAILS_KEY_SQL: &str = "exists (select 1 from public.seller_api_listing_keys k \
 join public.seller_api_grants g on g.id = k.grant_id \
 where k.listing_id = listings.id and g.seller_uid = listings.seller_uid \
-and k.idempotency_key like 'cardrails:%')";
+and k.binding = 'created' and g.client = 'cardrails')";
 fn read_sql(
     query: &HashMap<String, String>,
     seller: &str,
@@ -976,8 +981,11 @@ pub(crate) async fn create_listing(
 /// Binds a Seller API `list` idempotency key to the new row in the insert's
 /// own transaction: only while the key is still unbound (compare-and-set),
 /// so two attempts with one key never both commit a row, and a crash leaves
-/// either no row and an unbound key (the retry creates it) or both.
-pub(crate) const BIND_API_KEY_SQL: &str = "update public.seller_api_listing_keys set listing_id = $3 \
+/// either no row and an unbound key (the retry creates it) or both. The bind
+/// is a `created` one (166): this path makes the listing, which is what the
+/// inventory origin and the grant's created count read.
+pub(crate) const BIND_API_KEY_SQL: &str = "update public.seller_api_listing_keys \
+    set listing_id = $3, binding = 'created' \
      where grant_id = $1 and idempotency_key = $2 and listing_id is null";
 
 /// [`create_listing`] for a Seller API `list` call: `api_key` is the grant

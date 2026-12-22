@@ -190,6 +190,7 @@ async fn a_box_syncs_listings_and_a_channel_sale_is_not_a_pokoin_sale() {
     run_sql(&pool, SCHEMA_SQL).await;
     run_sql(&pool, include_str!("../../../../scripts/sql/096_marketplace_outbox.sql")).await;
     run_sql(&pool, include_str!("../../../../scripts/sql/115_seller_api_grants.sql")).await;
+    run_sql(&pool, include_str!("../../../../scripts/sql/166_seller_api_key_binding.sql")).await;
     run_sql(&pool, include_str!("../../../../scripts/sql/127_channel_sync.sql")).await;
     run_sql(&pool, include_str!("../../../../scripts/sql/128_channel_synced_audit.sql")).await;
     run_sql(&pool, TRIGGER_SQL).await;

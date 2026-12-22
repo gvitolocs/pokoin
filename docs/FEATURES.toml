@@ -232,8 +232,12 @@ status = "partial"
 id = "seller-api"
 name = "Third-party connector lists stock through grants and the Seller API"
 money = true
-entry = ["solid/src/components/profile/SellerApiPanel.jsx"]
+entry = ["solid/src/components/profile/SellerApiPanel.jsx", "market/src/api.js"]
 proof = ["pokoin-rust/crates/commerce/tests/seller_api_flow.rs::a_grant_connects_sets_stock_lists_and_hears_every_event"]
+# the one flow test drives connect, stock, list, update, unlist, sales, events, the webhook and revoke, and
+# with them: a ctProductId match binding its key 'matched' (not 'created'), the product link of a match,
+# PO/DMG stored as Poor while scan-settings keeps answering PO, createdListingCount, unlist-created touching
+# only the token's own rows, and a re-sign-in moving the connector's idempotency keys onto the new grant.
 status = "proved"
 
 [[flow]]
@@ -305,7 +309,22 @@ id = "cardrails-authorize"
 name = "Third-party app authorizes via PKCE and gets a token"
 money = true
 entry = ["solid/src/pages/ConnectCardRails.jsx", "market/src/cardrails-connect.js"]
-proof = ["pokoin-rust/crates/accounts/tests/cardrails.rs::authorize_mints_a_code_and_the_redirect_deep_link"]
+proof = ["pokoin-rust/crates/accounts/tests/cardrails.rs::authorize_mints_a_code_and_the_redirect_deep_link", "pokoin-rust/crates/accounts/tests/cardrails.rs::the_exchange_hands_card_rails_a_seller_grant_when_asked", "pokoin-rust/crates/commerce/tests/seller_api_flow.rs::a_grant_connects_sets_stock_lists_and_hears_every_event"]
+# a sign-in grant is minted by the exchange and replaced by the next one: the flow test's last block checks
+# against real Postgres that the old token's idempotency keys move to the new grant, so the tool keeps reading
+# its own externalKey and never lists a card twice after the seller signs in again.
+status = "proved"
+
+[[flow]]
+id = "inventory-origin"
+name = "Seller sees which channel brought each row and which ones look duplicated"
+money = false
+entry = ["solid/src/pages/Inventory.jsx", "solid/src/components/inventory/InventoryBoard.jsx", "solid/src/components/inventory/ListingEditDrawer.jsx", "solid/src/pages/ScanDesk.jsx"]
+proof = ["market/src/inventory-origin.test.js", "pokoin-rust/crates/commerce/src/listing_origin.rs::pokoin_sources_outrank_the_cardrails_key", "pokoin-rust/crates/commerce/src/listing_origin.rs::cardrails_key_marks_a_connector_creation", "pokoin-rust/crates/commerce/tests/seller_api_flow.rs::a_grant_connects_sets_stock_lists_and_hears_every_event"]
+# docs/INVENTORY_ORIGIN.md: an import source names the channel, Pokoin's own writers stay Pokoin, only a
+# binding = 'created' key (166) on a cardrails grant marks a row Card Rails, and it stays so after the token
+# is revoked. The two twins are kept identical by their own tests; seller_api_flow asserts the labels on the real
+# book read, against a database (it skips without POKOIN_TEST_DATABASE_URL).
 status = "proved"
 
 [[flow]]

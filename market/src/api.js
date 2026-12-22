@@ -1278,7 +1278,8 @@ export function connectCardTrader(token, cardTraderToken) {
   });
 }
 
-/** The seller's live API tokens (Card Rails and other inventory apps). */
+/** The seller's live API tokens (Card Rails and other inventory apps), each
+ * with `createdListingCount`: the shelf listings that token created. */
 export function fetchSellerApiGrants(token) {
   return getJson('/api/seller-api-grants', {
     headers: {
@@ -1288,7 +1289,12 @@ export function fetchSellerApiGrants(token) {
   });
 }
 
-/** `{ action: 'create' | 'revoke' | 'webhook' | 'test', … }` on the seller's API tokens. */
+/**
+ * `{ action: 'create' | 'revoke' | 'webhook' | 'test' | 'unlist-created', … }`
+ * on the seller's API tokens. `unlist-created` also takes `id`: it takes off the
+ * shelf only the listings that token created, never an import or a copy it
+ * matched to an existing listing.
+ */
 export function sellerApiGrantAction(token, body) {
   return getJson('/api/seller-api-grants', {
     method: 'POST',
