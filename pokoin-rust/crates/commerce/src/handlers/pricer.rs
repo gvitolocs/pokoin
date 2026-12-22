@@ -81,25 +81,76 @@ pub async fn seller_strategies(uid: &str) -> Result<Vec<Value>, ApiError> {
 /// What the seller nets on CardTrader and their CardTrader account id, when
 /// connected: comps are netted at that rate and exclude the seller's own
 /// CardTrader offers so an undercut strategy never undercuts itself.
-async fn seller_ct_profile(
-    state: &DomainState,
-    uid: &str,
-) -> (Option<pokoin_external::ct_fees::Channel>, Vec<String>) {
+///
+/// "Not connected" and "could not tell" are different answers, and the old code
+/// collapsed both into `(None, [])`: an Apply that could not read the integration
+/// priced against the seller's own live offers and undercut itself by a cent per
+/// run, with nothing in the response to show for it.
+enum CtProfile {
+    /// No usable CardTrader integration: nothing to net, nothing to exclude.
+    Absent,
+    /// Connected, and the account whose offers must stay out of the comps.
+    Connected {
+        channel: pokoin_external::ct_fees::Channel,
+        account_id: String,
+    },
+    /// Firestore would not answer (or answered with a connected doc that carries
+    /// no account id), so the seller's own offers cannot be identified.
+    Unverified(&'static str),
+}
+
+async fn seller_ct_profile(state: &DomainState, uid: &str) -> CtProfile {
     let Some(fs) = FirestoreRest::from_env() else {
-        return (None, Vec::new());
+        return CtProfile::Unverified("no Firebase Admin credentials");
     };
     let Ok(doc) = pokoin_external::cardtrader::integration::read_pricing_doc(&fs, uid).await else {
-        return (None, Vec::new());
+        return CtProfile::Unverified("the CardTrader integration could not be read");
     };
-    if !doc.exists {
-        return (None, Vec::new());
+    let status = pokoin_external::cardtrader::integration::safe_status_from_doc(&doc);
+    if !doc.exists || status.get("connected") != Some(&Value::Bool(true)) {
+        return CtProfile::Absent;
     }
+    let Some(account_id) = pokoin_external::ct_fees::seller_ct_account_id(&doc.data) else {
+        // Enabled with a token but no `metadata.user.id`: whatever the comps
+        // say, this seller's own offers are in them unlabelled.
+        return CtProfile::Unverified("the connected integration has no CardTrader account id");
+    };
     let channel =
         pokoin_external::ct_fees::resolve_seller_channel_pool(state.read_db(), &doc.data).await;
-    let exclude = pokoin_external::ct_fees::seller_ct_account_id(&doc.data)
-        .into_iter()
-        .collect();
-    (Some(channel), exclude)
+    CtProfile::Connected {
+        channel,
+        account_id,
+    }
+}
+
+/// The Apply refusal: the seller's own CardTrader offers cannot be identified,
+/// so pricing them would be writing a self-undercut.
+fn apply_identity_error(reason: &'static str) -> ApiError {
+    const MESSAGE: &str = "Could not verify your CardTrader account, so nothing was written.";
+    ApiError::new(axum::http::StatusCode::BAD_GATEWAY, MESSAGE)
+        .with_code("ct_identity_unavailable")
+        .with_meta(json!({ "reason": reason }))
+}
+
+/// The comp read's `(channel, exclude)` from the profile. `apply` fails closed on
+/// an unverifiable identity: a dry run that shows a slightly wrong comp is
+/// recoverable, a written price that raced its own undercut is not.
+fn ct_comps(
+    profile: CtProfile,
+    apply: bool,
+) -> Result<(Option<pokoin_external::ct_fees::Channel>, Vec<String>), Box<ApiError>> {
+    match profile {
+        CtProfile::Absent => Ok((None, Vec::new())),
+        CtProfile::Connected {
+            channel,
+            account_id,
+        } => Ok((Some(channel), vec![account_id])),
+        CtProfile::Unverified(reason) if !apply => {
+            tracing::warn!(reason, "pricer: CardTrader identity unverified");
+            Ok((None, Vec::new()))
+        }
+        CtProfile::Unverified(reason) => Err(Box::new(apply_identity_error(reason))),
+    }
 }
 
 /// Pokoin's own sold feed (the last 90 days of `marketplace_sales`), through
@@ -158,6 +209,9 @@ pub async fn comps_for(
             sources: price_check::ReadSources::ALL,
             unified: false,
         },
+        // A read for the board, not a write: an unverified CardTrader identity
+        // shows the comp as it is, it does not fail the request.
+        false,
     )
     .await
     .map(|(comps, _)| comps)
@@ -166,14 +220,16 @@ pub async fn comps_for(
 /// Strategy-scoped comp reader: only fetches the external source(s) `strategy`
 /// actually needs (skipping Firestore sold feeds, Cardmarket, TCGplayer, etc.
 /// for CardTrader offer strategies) and uses the in-memory PKP3 price book
-/// fast-path with seller self-exclusion.
+/// fast-path with seller self-exclusion. `apply` is whether the caller writes the
+/// prices it gets: an Apply cannot price without its own CardTrader identity.
 pub async fn comps_for_strategy(
     state: &DomainState,
     uid: &str,
     rows: &[Value],
     strategy: &Value,
+    apply: bool,
 ) -> Result<HashMap<String, Value>, Box<ApiError>> {
-    comps_for_strategy_with_channel(state, uid, rows, strategy)
+    comps_for_strategy_with_channel(state, uid, rows, strategy, apply)
         .await
         .map(|(comps, _)| comps)
 }
@@ -187,6 +243,7 @@ pub async fn comps_for_strategy_with_channel(
     uid: &str,
     rows: &[Value],
     strategy: &Value,
+    apply: bool,
 ) -> Result<
     (
         HashMap<String, Value>,
@@ -209,6 +266,7 @@ pub async fn comps_for_strategy_with_channel(
             sources,
             unified: false,
         },
+        apply,
     )
     .await
 }
@@ -218,6 +276,7 @@ async fn comps_for_opts(
     uid: &str,
     rows: &[Value],
     base_opts: price_check::ReadOpts,
+    require_ct: bool,
 ) -> Result<
     (
         HashMap<String, Value>,
@@ -232,7 +291,7 @@ async fn comps_for_opts(
             if need_ct {
                 seller_ct_profile(state, uid).await
             } else {
-                (None, Vec::new())
+                CtProfile::Absent
             }
         },
         async {
@@ -243,7 +302,7 @@ async fn comps_for_opts(
             }
         }
     );
-    let (channel, exclude_ct_sellers) = ct_profile;
+    let (channel, exclude_ct_sellers) = ct_comps(ct_profile, require_ct)?;
 
     // Group rows by game and deduplicate PriceItems by `price_check_key` so
     // multiple copies of the same card/condition/language/finish are only
@@ -349,7 +408,7 @@ pub async fn run_plan(
     apply: bool,
     group: Option<&str>,
 ) -> Result<Value, ApiError> {
-    let (comps, channel) = comps_for_strategy_with_channel(state, uid, rows, strategy)
+    let (comps, channel) = comps_for_strategy_with_channel(state, uid, rows, strategy, apply)
         .await
         .map_err(|error| *error)?;
     let mut plan = Vec::new();
@@ -899,4 +958,62 @@ pub async fn run_daily(state: &DomainState, apply: bool) -> Result<Value, ApiErr
     Ok(
         json!({ "groups": groups.len(), "done": done, "changed": changed, "failed": failed, "apply": apply }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ct_comps, CtProfile};
+    use axum::http::StatusCode;
+    use pokoin_external::ct_fees::Channel;
+
+    #[test]
+    fn a_connected_identity_nets_at_its_rate_and_excludes_itself() {
+        let (channel, exclude) = ct_comps(
+            CtProfile::Connected {
+                channel: Channel::Direct,
+                account_id: "9911".into(),
+            },
+            true,
+        )
+        .expect("Apply proceeds on a verified identity");
+        assert_eq!(channel, Some(Channel::Direct));
+        assert_eq!(exclude, vec!["9911".to_string()]);
+    }
+
+    #[test]
+    fn a_seller_without_cardtrader_prices_the_market_as_it_is() {
+        for apply in [false, true] {
+            let (channel, exclude) = ct_comps(CtProfile::Absent, apply).unwrap();
+            assert_eq!(channel, None);
+            assert!(exclude.is_empty());
+        }
+    }
+
+    /// The self-undercut ratchet: with the identity unreadable the comps kept the
+    /// seller's own live offers in them, so every Apply found its own ask and cut
+    /// it by a cent.
+    #[test]
+    fn an_apply_that_cannot_verify_the_seller_writes_nothing() {
+        for reason in [
+            "no Firebase Admin credentials",
+            "the CardTrader integration could not be read",
+            "the connected integration has no CardTrader account id",
+        ] {
+            let error = ct_comps(CtProfile::Unverified(reason), true)
+                .err()
+                .unwrap_or_else(|| panic!("Apply must fail closed on {reason}"));
+            assert_eq!(error.status, StatusCode::BAD_GATEWAY);
+            assert_eq!(error.code.as_deref(), Some("ct_identity_unavailable"));
+            assert_eq!(
+                error.meta.as_ref().and_then(|meta| meta["reason"].as_str()),
+                Some(reason),
+                "the response says which read failed"
+            );
+        }
+        // A dry run only shows numbers, so it keeps going and says nothing of its
+        // own — it writes no price to regret.
+        let (channel, exclude) = ct_comps(CtProfile::Unverified("read failed"), false).unwrap();
+        assert_eq!(channel, None);
+        assert!(exclude.is_empty());
+    }
 }

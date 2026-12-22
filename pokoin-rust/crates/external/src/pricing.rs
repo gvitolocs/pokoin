@@ -2097,7 +2097,9 @@ mod tests {
                     );
                     // What the push lists (`cardtrader::push::ct_ask_eur`): the
                     // ask in cents, times two for the PKN ask.
-                    let listed = fees.gross_at(target.round() as i128, channel)
+                    let listed = fees
+                        .gross_at(target.round() as i128, channel)
+                        .expect("target gross-up")
                         * crate::ct_fees::PKN_PER_CENT;
                     assert!(
                         listed < ask as i128,

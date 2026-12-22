@@ -684,6 +684,38 @@ fn is_missing_table(error: &sqlx::Error) -> bool {
     error.as_database_error().and_then(|e| e.code()).as_deref() == Some("42P01")
 }
 
+/// Pokoin's own listing-photo origins, as the photo upload and the scan desk
+/// write them. A listing's `photoUrls` is seller-editable JSON, and what is
+/// picked here is fetched **by this server** and pushed to CardTrader — so
+/// without this allowlist any HTTPS URL (a VPS on the Pi's own network, an
+/// internal endpoint, someone else's bucket) became a server-side fetch.
+fn is_pokoin_listing_photo(candidate: &str) -> bool {
+    const EXTENSIONS: [&str; 4] = [".jpg", ".jpeg", ".png", ".webp"];
+    let Ok(parsed) = url::Url::parse(candidate) else {
+        return false;
+    };
+    // Exact hosts, no credentials, no port, no query or fragment:
+    // `pokoin.com.evil.tld`, `evil.tld#@pokoin.com` and a proxying `:8080` must
+    // all fall out.
+    if parsed.scheme() != "https"
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.port().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return false;
+    }
+    let path = parsed.path();
+    let hosted = match parsed.host_str().unwrap_or("") {
+        "pokoin.com" | "api.pokoin.com" => path.starts_with("/api/user-photos/listing/"),
+        "cdn.pokoin.com" => path.starts_with("/user-photos/listing/"),
+        _ => false,
+    };
+    let name = path.to_ascii_lowercase();
+    hosted && EXTENSIONS.iter().any(|ext| name.ends_with(ext))
+}
+
 fn extract_listing_photo_urls(listing: &Value) -> Vec<String> {
     let raw = listing
         .get("photoUrls")
@@ -701,11 +733,12 @@ fn extract_listing_photo_urls(listing: &Value) -> Vec<String> {
         }
         let url = if trimmed.starts_with("/api/user-photos/") {
             format!("https://api.pokoin.com{trimmed}")
-        } else if trimmed.starts_with("https://") {
-            trimmed.to_string()
         } else {
-            continue;
+            trimmed.to_string()
         };
+        if !is_pokoin_listing_photo(&url) {
+            continue;
+        }
         if !out.iter().any(|e| e == &url) {
             out.push(url);
         }
@@ -755,6 +788,9 @@ async fn sync_listing_photos_to_cardtrader(
     }
     let http = match reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
+        // The proxy serves the bytes; a redirect would be an escape from the
+        // allowlist above, so it is not followed.
+        .redirect(reqwest::redirect::Policy::none())
         .build()
     {
         Ok(c) => c,
@@ -986,5 +1022,83 @@ mod multigame_tests {
         });
         let err = product_body_for_game(&listing, None).expect_err("must refuse");
         assert_eq!(err.code.as_deref(), Some("cardtrader_blueprint_unknown"));
+    }
+}
+
+#[cfg(test)]
+mod photo_tests {
+    use super::*;
+
+    #[test]
+    fn pokoin_listing_photos_are_kept() {
+        for url in [
+            "https://api.pokoin.com/api/user-photos/listing/uid1/ab12.jpg",
+            "https://pokoin.com/api/user-photos/listing/uid1/ab12.jpeg",
+            "https://cdn.pokoin.com/user-photos/listing/uid1/ab12.png",
+            "https://cdn.pokoin.com/user-photos/listing/uid1/AB12.WEBP",
+        ] {
+            assert!(is_pokoin_listing_photo(url), "{url} is Pokoin's own");
+        }
+    }
+
+    #[test]
+    fn anything_else_is_not_fetched_by_the_server() {
+        for url in [
+            // The audit's primitive: an arbitrary HTTPS host this process would
+            // fetch and hand on to CardTrader.
+            "https://evil.example/frontpage.jpg",
+            // Host look-alikes.
+            "https://pokoin.com.evil.example/api/user-photos/listing/a.jpg",
+            "https://evil.pokoin.com/api/user-photos/listing/a.jpg",
+            "https://api.pokoin.com.evil.example/api/user-photos/listing/a.jpg",
+            "https://user@cdn.pokoin.com/user-photos/listing/a.jpg",
+            // Internal and non-TLS targets.
+            "https://127.0.0.1:8080/api/user-photos/listing/a.jpg",
+            "https://169.254.169.254/latest/meta-data.jpg",
+            "https://[fd00::1]/api/user-photos/listing/a.jpg",
+            "http://api.pokoin.com/api/user-photos/listing/a.jpg",
+            // Our own host, wrong tree.
+            "https://api.pokoin.com/api/user-photos/chat/uid1/a.jpg",
+            "https://api.pokoin.com/api/admin/listing/a.jpg",
+            "https://cdn.pokoin.com/card-images/a.jpg",
+            // A port, query or fragment turns the same path into a different
+            // resource (and a different host:port).
+            "https://api.pokoin.com:8443/api/user-photos/listing/a.jpg",
+            "https://api.pokoin.com/api/user-photos/listing/a.jpg?x=1",
+            "https://api.pokoin.com/api/user-photos/listing/a.jpg#x",
+            // Not an image.
+            "https://api.pokoin.com/api/user-photos/listing/a.sh",
+            "https://api.pokoin.com/api/user-photos/listing/a",
+            // The legacy public bucket: not ours to fetch.
+            "https://pokoin-user-photos.r2.dev/user-photos/listing/a.jpg",
+        ] {
+            assert!(!is_pokoin_listing_photo(url), "{url} must not be fetched");
+        }
+    }
+
+    #[test]
+    fn only_two_allowed_photos_of_a_listing_are_pushed() {
+        let listing = json!({
+            "photoUrls": [
+                "/api/user-photos/listing/uid1/one.jpg",
+                "https://evil.example/two.jpg",
+                "https://cdn.pokoin.com/user-photos/listing/uid1/three.png",
+                "https://api.pokoin.com/api/user-photos/listing/uid1/four.jpg",
+                "https://api.pokoin.com/api/user-photos/listing/uid1/four.jpg",
+            ]
+        });
+        assert_eq!(
+            extract_listing_photo_urls(&listing),
+            vec![
+                "https://api.pokoin.com/api/user-photos/listing/uid1/one.jpg".to_string(),
+                "https://cdn.pokoin.com/user-photos/listing/uid1/three.png".to_string(),
+            ],
+            "the relative path is absoluteised, the foreign URL dropped, and the cap held"
+        );
+        let foreign = json!({"photoUrls": ["https://evil.example/a.jpg"]});
+        assert!(extract_listing_photo_urls(&foreign).is_empty());
+        assert!(extract_listing_photo_urls(&json!([])).is_empty());
+        let not_an_array = json!({"photo_urls": "not-an-array"});
+        assert!(extract_listing_photo_urls(&not_an_array).is_empty());
     }
 }

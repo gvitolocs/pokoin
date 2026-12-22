@@ -193,18 +193,34 @@ pub fn is_one_day_ready_integration(doc: &FirestoreDoc) -> bool {
 
 pub async fn disconnect_integration(firestore: &dyn FirestoreStore, uid: &str) -> ApiResult<()> {
     let now = crate::time_util::iso_from_ms(crate::time_util::now_ms());
+    let mut payload = json!({
+        "enabled": false,
+        "encryptedToken": Value::Null,
+        "encryptedSharedSecret": Value::Null,
+        "disconnectedAt": now.clone(),
+        "updatedAt": now,
+    });
+    // `oneDayReady` is what a sync saw on the account that is going away, and a
+    // reconnect merges the prior metadata back in
+    // (`store_connected_integration`): left standing, it keeps a later, non-1DR
+    // account permanently on the 1DR paths. The whole `metadata` map is rewritten
+    // because a Firestore patch masks top-level keys — a partial map would replace
+    // the field anyway, so the rest of it (country, feeEra, user) goes with it.
+    if let Some(map) = read_integration_doc(firestore, uid)
+        .await
+        .unwrap_or_default()
+        .data
+        .get("metadata")
+        .and_then(Value::as_object)
+        .filter(|map| map.contains_key("oneDayReady"))
+        .cloned()
+    {
+        let mut metadata = Value::Object(map);
+        metadata["oneDayReady"] = Value::Null;
+        payload["metadata"] = metadata;
+    }
     firestore
-        .merge_doc(
-            COLLECTION,
-            &integration_doc_id(uid),
-            json!({
-                "enabled": false,
-                "encryptedToken": Value::Null,
-                "encryptedSharedSecret": Value::Null,
-                "disconnectedAt": now.clone(),
-                "updatedAt": now,
-            }),
-        )
+        .merge_doc(COLLECTION, &integration_doc_id(uid), payload)
         .await
 }
 
@@ -288,5 +304,47 @@ mod tests {
         let doc = read_integration_doc(&firestore, "nobody").await.unwrap();
         assert!(!doc.exists);
         assert_eq!(safe_status_from_doc(&doc)["connected"], false);
+    }
+
+    /// The reconnect trap: `store_connected_integration` merges the prior
+    /// metadata back in, so a seller who disconnects a 1-day-ready account and
+    /// reconnects a hub (non-1DR) one stayed pinned to the 1DR paths.
+    #[tokio::test]
+    async fn disconnect_clears_the_account_type_flag() {
+        std::env::set_var("CARDTRADER_TOKEN_ENCRYPTION_KEY", KEY);
+        let firestore = MemoryFirestore::new();
+        let info =
+            json!({"app": {"id": "7", "name": "App"}, "user": {"id": "5", "username": "sel"}});
+        store_connected_integration(&firestore, "u2", "e@x.y", "tok", &info)
+            .await
+            .unwrap();
+        mark_one_day_ready(&firestore, "u2", true).await.unwrap();
+        let doc = read_integration_doc(&firestore, "u2").await.unwrap();
+        assert!(is_one_day_ready_integration(&doc));
+
+        disconnect_integration(&firestore, "u2").await.unwrap();
+        let doc = read_integration_doc(&firestore, "u2").await.unwrap();
+        assert_eq!(doc.data["enabled"], json!(false));
+        assert!(
+            doc.data["metadata"]
+                .get("oneDayReady")
+                .is_none_or(Value::is_null),
+            "the flag is nulled, not left standing"
+        );
+        // The rest of the map survives: a patch masks top-level keys, so the
+        // rewrite carries them with it.
+        assert_eq!(doc.data["metadata"]["user"]["username"], "sel");
+        assert!(doc.data["metadata"].get("firstSyncAt").is_some());
+
+        let hub = json!({"app": {"id": "7"}, "user": {"id": "9", "username": "hub"}});
+        store_connected_integration(&firestore, "u2", "e@x.y", "tok2", &hub)
+            .await
+            .unwrap();
+        let doc = read_integration_doc(&firestore, "u2").await.unwrap();
+        assert_eq!(doc.data["metadata"]["user"]["username"], "hub");
+        assert!(
+            !is_one_day_ready_integration(&doc),
+            "the new account is not 1-day-ready and must not be treated as one"
+        );
     }
 }
