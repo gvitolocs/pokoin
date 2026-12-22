@@ -1,7 +1,7 @@
 import { createEffect, createSignal, For, onSettled, Show, untrack } from 'solid-js';
 import { useLocation } from '@solidjs/router';
 import { listConversations, sendChatMessage, uploadChatPhoto } from '@market/chat-client.js';
-import { fetchCardTraderSyncDecisions } from '@market/api.js';
+import { fetchCardTraderSyncDecisions, fetchPriceDropAlerts } from '@market/api.js';
 import {
   addChatTag,
   beginCardDrag,
@@ -31,6 +31,7 @@ import { MESSAGES_UNREAD_EVENT, MESSAGES_UNREAD_REFRESH_MS, unreadMessagesCount 
 import {
   getActiveDeskCard,
   isCardTraderSyncPrompt,
+  isPriceDropAlertPrompt,
   isPokoPeer,
   POKO_DISPLAY,
   POKO_PEER,
@@ -54,6 +55,7 @@ import Avatar from './Avatar.jsx';
 import ChatListingTag from './ChatListingTag.jsx';
 import ChatPhotos from './ChatPhotos.jsx';
 import ChatText from './ChatText.jsx';
+import PokoPriceDropAlertCard from './PokoPriceDropAlertCard.jsx';
 import PokoSyncDecisionCard from './PokoSyncDecisionCard.jsx';
 import PokoThinking from './PokoThinking.jsx';
 
@@ -80,6 +82,7 @@ function ConversationList(props) {
   const [overUid, setOverUid] = createSignal('');
   const [error, setError] = createSignal('');
   const syncPending = () => Number(props.pokoPendingDecisions?.() || 0);
+  const dropPending = () => Number(props.pokoPendingDropAlerts?.() || 0);
 
   createEffect(signedIn, (on) => {
     if (!on) return undefined;
@@ -156,6 +159,9 @@ function ConversationList(props) {
                   <Show when={syncPending() > 0}>
                     <span class="poko-row-badge">{syncPending() > 9 ? '9+' : syncPending()} sync</span>
                   </Show>
+                  <Show when={dropPending() > 0}>
+                    <span class="poko-row-badge is-drop">{dropPending() > 9 ? '9+' : dropPending()} {dropPending() === 1 ? 'drop' : 'drops'}</span>
+                  </Show>
                 </strong>
                 <em>Ask about cards — drop one to attach</em>
               </span>
@@ -211,6 +217,7 @@ export default function ChatDock() {
   const [unread, setUnread] = createSignal(0);
   // CardTrader listings waiting on the seller's sync decision, inside Poko.
   const [pokoPendingDecisions, setPokoPendingDecisions] = createSignal(0);
+  const [pokoPendingDropAlerts, setPokoPendingDropAlerts] = createSignal(0);
   // This Poko conversation's page-chip state: × turned it off, or these card ids were sent.
   const [chipOff, setChipOff] = createSignal(false);
   const [chipUsed, setChipUsed] = createSignal([]);
@@ -332,6 +339,7 @@ export default function ChatDock() {
         if (!on) {
           setUnread(0);
           setPokoPendingDecisions(0);
+          setPokoPendingDropAlerts(0);
         }
         return undefined;
       }
@@ -363,14 +371,31 @@ export default function ChatDock() {
           /* badge is best-effort */
         }
       };
+      const refreshDrops = async () => {
+        try {
+          const token = await getBearer();
+          if (!token || !live) return;
+          const result = await fetchPriceDropAlerts(token, { status: 'pending' });
+          if (!live) return;
+          const pending = Number.isFinite(Number(result?.pendingCount))
+            ? Number(result.pendingCount)
+            : (Array.isArray(result?.alerts) ? result.alerts.length : 0);
+          setPokoPendingDropAlerts(pending);
+        } catch (_) {
+          /* badge is best-effort */
+        }
+      };
       refresh();
       refreshSync();
+      refreshDrops();
       const timer = setInterval(refresh, MESSAGES_UNREAD_REFRESH_MS);
       const syncTimer = setInterval(refreshSync, MESSAGES_UNREAD_REFRESH_MS);
+      const dropTimer = setInterval(refreshDrops, MESSAGES_UNREAD_REFRESH_MS);
       return () => {
         live = false;
         clearInterval(timer);
         clearInterval(syncTimer);
+        clearInterval(dropTimer);
       };
     },
   );
@@ -443,7 +468,7 @@ export default function ChatDock() {
   const threadError = () => error() || (poko() ? pokoThread.error() : thread.error());
   const peerRef = () => ({ uid: dock().peer, username: poko() ? POKO_PEER : handle() });
   const me = () => ({ uid: authUser()?.uid, username: accountProfile()?.username });
-  const badgeCount = () => unread() + pokoPendingDecisions();
+  const badgeCount = () => unread() + pokoPendingDecisions() + pokoPendingDropAlerts();
 
   async function addPhotoFiles(files) {
     const room = MAX_CHAT_PHOTOS - photos().length;
@@ -625,6 +650,7 @@ export default function ChatDock() {
             fallback={(
               <ConversationList
                 pokoPendingDecisions={pokoPendingDecisions}
+                pokoPendingDropAlerts={pokoPendingDropAlerts}
                 onPoko={() => openThread(POKO_PEER, POKO_DISPLAY, text())}
                 onOpen={(row) => openThread(row.peerUid, row.peerUsername, text(), {
                   displayName: row.peerDisplayName,
@@ -662,6 +688,17 @@ export default function ChatDock() {
                         onUpdated={(count) => {
                           const next = Number(count);
                           if (Number.isFinite(next)) setPokoPendingDecisions(next);
+                        }}
+                      />
+                    </Show>
+                    <Show when={poko() && isPriceDropAlertPrompt(event())}>
+                      <PokoPriceDropAlertCard
+                        event={event()}
+                        getBearer={getBearer}
+                        signedIn={signedIn}
+                        onUpdated={(count) => {
+                          const next = Number(count);
+                          if (Number.isFinite(next)) setPokoPendingDropAlerts(next);
                         }}
                       />
                     </Show>

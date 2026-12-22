@@ -14,7 +14,7 @@ import { chatPreviewsLookSame, mergeChatPreviewRows, paintableChatPreviews, read
 import { LISTING_DRAG_TYPE, readListingDrag, tagKey } from '@market/chat-listing.js';
 import { game } from '@market/game.js';
 import { createMoneyRequest, payMoneyRequest, requestStatusLabel, respondMoneyRequest } from '@market/money-requests.js';
-import { isCardTraderSyncPrompt, isPokoPeer, POKO_DISPLAY, POKO_PEER, pokoPreview, readPokoHistory } from '@market/poko-chat.js';
+import { isCardTraderSyncPrompt, isPriceDropAlertPrompt, isPokoPeer, POKO_DISPLAY, POKO_PEER, pokoPreview, readPokoHistory } from '@market/poko-chat.js';
 import { warmSellerFromChat } from '@market/seller-seed.js';
 import { acceptTrayDrop, messagesTrayId } from '@market/tray-drag.js';
 import { MAX_CHAT_PHOTOS, imageFilesFromClipboard, photoFileToJpeg } from '@market/user-photos.js';
@@ -24,6 +24,7 @@ import Avatar from '../components/Avatar.jsx';
 import ChatListingTag from '../components/ChatListingTag.jsx';
 import ChatPhotos from '../components/ChatPhotos.jsx';
 import ChatText from '../components/ChatText.jsx';
+import PokoPriceDropAlertCard from '../components/PokoPriceDropAlertCard.jsx';
 import PokoSyncDecisionCard from '../components/PokoSyncDecisionCard.jsx';
 import PokoThinking from '../components/PokoThinking.jsx';
 import { createChatThread } from '../lib/chat-thread.js';
@@ -461,6 +462,9 @@ function PokoConversation() {
                   <ChatPhotos urls={event().images || []} />
                   <Show when={isCardTraderSyncPrompt(event())}>
                     <PokoSyncDecisionCard event={event()} getBearer={getBearer} signedIn={signedIn} />
+                  </Show>
+                  <Show when={isPriceDropAlertPrompt(event())}>
+                    <PokoPriceDropAlertCard event={event()} getBearer={getBearer} signedIn={signedIn} />
                   </Show>
                   <Show when={tagsOf(event()).length}>
                     <span class="chat-tags">
