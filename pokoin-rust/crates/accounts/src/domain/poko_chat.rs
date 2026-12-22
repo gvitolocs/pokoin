@@ -598,7 +598,7 @@ pub fn serialize_event(document: &crate::firestore::Document) -> Json {
         .and_then(Json::as_array)
         .cloned()
         .unwrap_or_default();
-    json!({
+    let mut event = json!({
         "id": document.id(),
         "role": role,
         "mine": role == "user",
@@ -610,7 +610,13 @@ pub fn serialize_event(document: &crate::firestore::Document) -> Json {
         "turnId": field_str(&plain, &["turnId"]),
         "clientTurnId": field_str(&plain, &["clientTurnId"]),
         "createdAt": firestore_time_iso(plain.get("createdAt")),
-    })
+    });
+    // Only an object reaches the web: the interactive CardTrader sync prompt
+    // carries its items there, an ordinary turn carries no metadata at all.
+    if let Some(metadata) = plain.get("metadata").filter(|value| value.is_object()) {
+        event["metadata"] = metadata.clone();
+    }
+    event
 }
 
 /// `cleanClientTurnId(value)`.

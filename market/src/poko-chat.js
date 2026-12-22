@@ -125,6 +125,7 @@ export function normalizePokoEvent(row = {}) {
     listings: cards,
     images: Array.isArray(row.images) ? row.images : [],
     source: String(row.source || ''),
+    metadata: row?.metadata && typeof row.metadata === 'object' ? row.metadata : null,
     turnId: String(row.turnId || ''),
     clientTurnId: String(row.clientTurnId || ''),
     createdAt: row.createdAt || null,
@@ -187,10 +188,21 @@ export function pokoEventsSignature(events = []) {
       String(row?.role || ''),
       String(row?.text || ''),
       String(row?.source || ''),
+      String(row?.metadata?.kind || ''),
+      String(row?.metadata?.batchId || ''),
       images,
       cards,
     ].join('\0');
   }).join('|');
+}
+
+/**
+ * A Poko turn that asks the seller to decide what happens to CardTrader
+ * listings not actively listed on Pokoin. The renderer swaps its plain bubble
+ * for the interactive sync card on these.
+ */
+export function isCardTraderSyncPrompt(event) {
+  return event?.source === 'cardtrader_sync_prompt' || event?.metadata?.kind === 'cardtrader_sync_prompt';
 }
 
 /** Keep optimistic local-* rows until a matching server user turn arrives. */
