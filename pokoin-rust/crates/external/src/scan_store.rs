@@ -98,6 +98,33 @@ async fn enforce_limit(
     Ok(())
 }
 
+/// Bucket of a scan Connect limit. Every identity goes through the shared
+/// hashed/versioned builder: `scan_rate_limits.bucket` is readable by anything
+/// with SELECT on the table, so it must never hold a client IP (or any other
+/// raw identity) as text.
+fn bucket(scope: &str, identity: &str) -> String {
+    pokoin_api_common::limits::rate_limit_bucket(scope, identity)
+}
+
+/// Who a pairing claim is limited by: the caller's IP and, when the edge
+/// resolved none (`""` / `"unknown"`), the one-time code it is claiming. Keying
+/// the missing IP on its own would give every IP-less caller the same bucket, so
+/// one flood of anonymous claims would lock the pairing feature out for
+/// everyone; a per-code bucket still bounds the guesses against that code.
+fn pairing_identity(ip: &str, pin: &str, qr: &str) -> String {
+    let ip = ip.trim();
+    if !ip.is_empty() && ip != "unknown" {
+        return ip.to_string();
+    }
+    if !pin.is_empty() {
+        return format!("pin:{pin}");
+    }
+    if !qr.is_empty() {
+        return format!("qr:{qr}");
+    }
+    "pair-without-identity".to_string()
+}
+
 /// `createPairing` — 20 attempts at a free 4-digit PIN.
 pub async fn create_pairing(
     conn: &mut sqlx::PgConnection,
@@ -387,7 +414,7 @@ pub async fn start_session(db: &DbPools, seller_uid: &str, batch_id: &str) -> Ap
     if session.is_none() {
         enforce_limit(
             &mut tx,
-            &format!("start:{seller_uid}"),
+            &bucket("scan-session-start", seller_uid),
             rules::LIMIT_SESSION_START_PER_SELLER,
             now_ms,
         )
@@ -464,7 +491,7 @@ pub async fn regenerate_pairing(
     }
     enforce_limit(
         &mut tx,
-        &format!("regen:{session_id}"),
+        &bucket("scan-pairing-regen", session_id),
         rules::LIMIT_PAIRING_REGEN_PER_SESSION,
         now_ms,
     )
@@ -601,6 +628,27 @@ fn session_gone(idle: bool) -> ApiError {
     }
 }
 
+/// The candidate pairing with its session, locked but **not** consumed: the
+/// session gates run on the row it returns, and only a claim that passes them
+/// deletes the pairing by id. Reads through the open batch, newest pairing first,
+/// so an expired sibling row for the same PIN cannot eat a live claim.
+const CLAIM_PAIRING_SQL: &str = "select p.id::text as pairing_id, s.*
+                                   from public.scan_pairings p
+                                   join public.scan_sessions s on s.id = p.session_id
+                                   join public.scan_batches b on b.id = s.batch_id and b.status = 'open'
+                                  where p.expires_at > now()
+                                    and (
+                                      ($1 <> '' and $2 <> '' and p.pin = $1 and p.qr_secret = $2)
+                                      or ($1 <> '' and $2 = '' and p.pin = $1)
+                                      or ($1 = '' and $2 <> '' and p.qr_secret = $2)
+                                    )
+                                  order by p.created_at desc
+                                  limit 1
+                                  for update of s, p";
+
+/// Consumes the one pairing row a validated claim matched.
+const CONSUME_PAIRING_SQL: &str = "delete from public.scan_pairings where id = $1::uuid";
+
 /// `claimPairing` — phone claims PIN/QR and receives a phone token.
 pub async fn claim_pairing(
     db: &DbPools,
@@ -629,11 +677,13 @@ pub async fn claim_pairing(
         String::new()
     };
 
-    // Per-IP pairing buckets key on the /64 for IPv6: a PIN guesser must not
-    // get a fresh budget per address.
-    let ip_key = pokoin_api_common::limits::ip_rate_identity(ip);
-    let ip_bucket = format!("pairfail:ip:{ip_key}");
-    let global_bucket = "pairfail:global".to_string();
+    // Pairing buckets hold no raw IP: the identity is hashed by the shared
+    // builder, which also folds IPv6 to its /64 so a guesser gets no fresh
+    // budget per address.
+    let pair_identity = pairing_identity(ip, &code, &secret);
+    let ip_bucket = bucket("scan-pair-fail-ip", &pair_identity);
+    let global_bucket = bucket("scan-pair-fail-global", "all");
+    let try_bucket = bucket("scan-pair-try-ip", &pair_identity);
     if limit_hits(
         &mut tx,
         &global_bucket,
@@ -650,51 +700,28 @@ pub async fn claim_pairing(
     {
         return Err(too_many(rules::LIMIT_PAIR_FAIL_PER_IP, now_ms));
     }
-    let tries = limit_increment(
-        &mut tx,
-        &format!("pairtry:ip:{ip_key}"),
-        rules::LIMIT_PAIR_TRY_PER_IP,
-        now_ms,
-    )
-    .await?;
+    let tries = limit_increment(&mut tx, &try_bucket, rules::LIMIT_PAIR_TRY_PER_IP, now_ms).await?;
     if tries > rules::LIMIT_PAIR_TRY_PER_IP.max {
         return Err(too_many(rules::LIMIT_PAIR_TRY_PER_IP, now_ms));
     }
 
-    let mut claimed_session_id: Option<String> = None;
-    if !code.is_empty() || !secret.is_empty() {
-        let row = sqlx::query(
-            "delete from public.scan_pairings
-              where expires_at > now()
-                and (
-                  ($1 <> '' and $2 <> '' and pin = $1 and qr_secret = $2)
-                  or ($1 <> '' and $2 = '' and pin = $1)
-                  or ($1 = '' and $2 <> '' and qr_secret = $2)
-                )
-              returning session_id::text as session_id",
-        )
-        .bind(&code)
-        .bind(&secret)
-        .fetch_optional(&mut *tx)
-        .await?;
-        claimed_session_id = row.and_then(|row| row.try_get::<String, _>("session_id").ok());
-    }
-
     let mut session: Option<Value> = None;
-    if let Some(session_id) = &claimed_session_id {
-        let row = sqlx::query(
-            "select s.* from public.scan_sessions s
-             join public.scan_batches b on b.id = s.batch_id and b.status = 'open'
-             where s.id = $1::uuid for update of s",
-        )
-        .bind(session_id)
-        .fetch_optional(&mut *tx)
-        .await?;
+    let mut claimed_pairing: Option<String> = None;
+    if !code.is_empty() || !secret.is_empty() {
+        let row = sqlx::query(CLAIM_PAIRING_SQL)
+            .bind(&code)
+            .bind(&secret)
+            .fetch_optional(&mut *tx)
+            .await?;
         if let Some(row) = row {
             let value = row_value(&row);
             let ok = value.get("status").and_then(Value::as_str) == Some("waiting")
                 && !rules::is_idle_expired(&value, now_ms);
             if ok {
+                claimed_pairing = value
+                    .get("pairing_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
                 session = Some(value);
             }
         }
@@ -712,6 +739,15 @@ pub async fn claim_pairing(
         tx.commit().await?;
         return Err(ApiError::bad_request("Code not valid or expired.").with_code("invalid_code"));
     };
+
+    // Consume the code now that the claim is proven, and by id so a sibling
+    // pairing for the same PIN stays available to its own session.
+    if let Some(pairing_id) = &claimed_pairing {
+        sqlx::query(CONSUME_PAIRING_SQL)
+            .bind(pairing_id)
+            .execute(&mut *tx)
+            .await?;
+    }
 
     let phone_token = rules::random_secret(32);
     let label = rules::device_label(user_agent, device);
@@ -732,9 +768,10 @@ pub async fn claim_pairing(
     let batch_row = sqlx::query(
         "select defaults, defaults_version,
                 (select count(*) from public.scan_items where batch_id = $1::uuid and status = 'active') as active_cards
-           from public.scan_batches where id = $1::uuid",
+           from public.scan_batches where id = $1::uuid and seller_uid = $2",
     )
     .bind(&batch_id)
+    .bind(updated["seller_uid"].as_str().unwrap_or_default())
     .fetch_optional(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -1527,7 +1564,7 @@ pub async fn ingest_scan(db: &DbPools, token: &str, body: &Value) -> ApiResult<V
     if session.get("paused") == Some(&Value::Bool(true)) {
         return Err(ApiError::conflict("Scanning is paused on the dashboard.").with_code("paused"));
     }
-    let scan_bucket = format!("scan:{}", session["id"].as_str().unwrap_or_default());
+    let scan_bucket = bucket("scan-ingest", session["id"].as_str().unwrap_or_default());
     if limit_hits(
         &mut tx,
         &scan_bucket,
@@ -1907,6 +1944,11 @@ impl ScanOwnership for MemoryScanOwnership {
     }
 }
 
+/// A batch is only ever read or locked through its owner: a session's `batch_id`
+/// is data, and two sellers' rows share one id space.
+const LOCK_OWN_BATCH_SQL: &str =
+    "select * from public.scan_batches where id = $1::uuid and seller_uid = $2 for update";
+
 async fn lock_batch(
     conn: &mut sqlx::PgConnection,
     seller_uid: &str,
@@ -1916,13 +1958,11 @@ async fn lock_batch(
     if !rules::is_uuid(batch_id) {
         return Err(ApiError::not_found("Batch not found."));
     }
-    let row = sqlx::query(
-        "select * from public.scan_batches where id = $1::uuid and seller_uid = $2 for update",
-    )
-    .bind(batch_id)
-    .bind(seller_uid)
-    .fetch_optional(&mut *conn)
-    .await?;
+    let row = sqlx::query(LOCK_OWN_BATCH_SQL)
+        .bind(batch_id)
+        .bind(seller_uid)
+        .fetch_optional(&mut *conn)
+        .await?;
     let value = row
         .as_ref()
         .map(row_value)
@@ -2964,33 +3004,6 @@ pub async fn submit_batch(
         ))
         .with_code("not_ready"));
     }
-
-    let stock_rows: Vec<Value> = if write_pokoin
-        && rows.iter().any(|row| {
-            !row.get("location")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim()
-                .is_empty()
-        }) {
-        sqlx::query(
-            "select location
-               from public.marketplace_user_listings
-              where seller_uid = $1
-                and status in ('active', 'paused')
-                and quantity_available > 0
-                and nullif(location, '') is not null",
-        )
-        .bind(seller_uid)
-        .fetch_all(&mut *tx)
-        .await?
-        .iter()
-        .map(row_value)
-        .collect()
-    } else {
-        Vec::new()
-    };
-    let _ = stock_rows;
 
     struct Created {
         item_id: String,
@@ -4112,7 +4125,8 @@ pub async fn mutate_batch(
 #[cfg(test)]
 mod tests {
     use super::{
-        session_id_of, session_rank, CREATE_BATCH_LOCK_SQL, END_BATCH_SESSIONS_SQL,
+        bucket, pairing_identity, session_id_of, session_rank, CLAIM_PAIRING_SQL,
+        CONSUME_PAIRING_SQL, CREATE_BATCH_LOCK_SQL, END_BATCH_SESSIONS_SQL, LOCK_OWN_BATCH_SQL,
         MAX_OPEN_BATCHES, RETARGET_SESSION_SQL,
     };
     use serde_json::json;
@@ -4315,5 +4329,108 @@ mod tests {
             body.contains("&mut *tx"),
             "the cap and the insert run inside it"
         );
+    }
+
+    #[test]
+    fn a_rate_bucket_never_carries_the_raw_identity() {
+        let ip = bucket("scan-pair-fail-ip", "203.0.113.9");
+        assert!(ip.starts_with("pokoin:rl:v1:scan-pair-fail-ip:"));
+        // Anything with SELECT on scan_rate_limits could read a raw IP back out.
+        assert!(!ip.contains("203.0.113.9"));
+        assert_eq!(ip, bucket("scan-pair-fail-ip", "203.0.113.9"));
+        assert_ne!(ip, bucket("scan-pair-fail-ip", "203.0.113.10"));
+        // The fail and try windows of one caller are separate, as are the per-IP
+        // and the global window.
+        assert_ne!(ip, bucket("scan-pair-try-ip", "203.0.113.9"));
+        assert_ne!(
+            bucket("scan-pair-fail-global", "all"),
+            bucket("scan-pair-fail-ip", "all")
+        );
+        // One IPv6 /64 is one caller, a different /64 is not.
+        let same = bucket("scan-pair-fail-ip", "2001:db8:1:2::9");
+        assert_eq!(bucket("scan-pair-fail-ip", "2001:db8:1:2::1"), same);
+        assert_ne!(bucket("scan-pair-fail-ip", "2001:db8:1:3::1"), same);
+    }
+
+    #[test]
+    fn an_unresolved_ip_is_limited_per_code_instead_of_globally() {
+        assert_eq!(
+            pairing_identity("203.0.113.9", "1234", "secret"),
+            "203.0.113.9"
+        );
+        assert_eq!(
+            pairing_identity("  203.0.113.9 ", "1234", ""),
+            "203.0.113.9"
+        );
+        // Empty and "unknown" both mean "the edge could not resolve a peer". They
+        // must fall back to the code being claimed, or a single flood of anonymous
+        // claims would pair-lock every other seller out of Scan Connect.
+        for unresolved in ["", "   ", "unknown"] {
+            for scope in ["scan-pair-fail-ip", "scan-pair-try-ip"] {
+                let a = bucket(scope, &pairing_identity(unresolved, "1234", ""));
+                let b = bucket(scope, &pairing_identity(unresolved, "5678", ""));
+                assert_ne!(a, b, "{scope} collapsed two anonymous callers");
+            }
+        }
+        assert_eq!(
+            pairing_identity("unknown", "", "aB3_-cD4eF5"),
+            "qr:aB3_-cD4eF5"
+        );
+        // Nothing to key on at all is still one named bucket, not an empty one.
+        assert_eq!(pairing_identity("", "", ""), "pair-without-identity");
+    }
+
+    #[test]
+    fn a_pairing_is_consumed_only_after_its_session_passes() {
+        let claim = CLAIM_PAIRING_SQL.to_ascii_lowercase();
+        // A delete before the session gates ran burned a code the seller still had.
+        assert!(
+            claim.starts_with("select"),
+            "the claim reads the pairing first"
+        );
+        assert!(
+            !claim.contains("delete"),
+            "the delete is CONSUME_PAIRING_SQL"
+        );
+        assert!(
+            claim.contains("for update"),
+            "two tabs cannot connect on one code"
+        );
+        assert!(
+            claim.contains("join public.scan_sessions s"),
+            "the gated row"
+        );
+        assert!(
+            claim.contains("b.status = 'open'"),
+            "a closed batch is no claim"
+        );
+        assert!(
+            claim.contains("p.expires_at > now()"),
+            "an expired code is no claim"
+        );
+        assert!(
+            claim.contains("order by p.created_at desc"),
+            "newest pairing first"
+        );
+        assert!(claim.contains("limit 1"), "one pairing is claimed per call");
+
+        let consume = CONSUME_PAIRING_SQL.to_ascii_lowercase();
+        assert!(consume.contains("delete from public.scan_pairings"));
+        // By id, so the same PIN on another session survives this claim.
+        assert!(
+            consume.contains("where id = $1::uuid"),
+            "only the matched row goes"
+        );
+        assert!(
+            !consume.contains("pin"),
+            "deleting by pin burns a sibling's code"
+        );
+    }
+
+    #[test]
+    fn a_batch_is_only_ever_locked_through_its_owner() {
+        let lock = LOCK_OWN_BATCH_SQL.to_ascii_lowercase();
+        assert!(lock.contains("where id = $1::uuid and seller_uid = $2"));
+        assert!(lock.ends_with("for update"));
     }
 }
