@@ -316,6 +316,16 @@ proof = ["pokoin-rust/crates/accounts/tests/cardrails.rs::authorize_mints_a_code
 status = "proved"
 
 [[flow]]
+id = "collection-trade-price"
+name = "Seller keeps a trade or ask price on a held collection item"
+money = true
+entry = ["solid/src/components/inventory/CollectionHoldings.jsx", "solid/src/components/inventory/SafeHoldings.jsx"]
+proof = ["pokoin-rust/crates/accounts/tests/router_contract.rs::marketplace_collection_get_includes_the_persisted_trade_price", "pokoin-rust/crates/accounts/tests/router_contract.rs::marketplace_collection_update_persists_the_trade_price_and_for_trade", "pokoin-rust/crates/accounts/tests/router_contract.rs::marketplace_collection_update_clears_the_price_on_null_or_zero", "pokoin-rust/crates/accounts/tests/router_contract.rs::marketplace_collection_update_refuses_another_owners_item_with_404", "pokoin-rust/crates/accounts/tests/router_contract.rs::marketplace_collection_update_refuses_for_trade_on_an_nft_holding", "pokoin-rust/crates/accounts/src/domain/collection.rs::price_pkn_json_reads_the_stored_trade_price", "market/src/collection-holdings.test.js::persistedHoldingPricePkn reads the saved trade price and never a zero or a junk value"]
+# A priced holding stays unlisted: the write touches user_card_collections only, never a marketplace_user_listings
+# row or CardTrader state, so an ask is a trade valuation and not a sale waiting to happen.
+status = "proved"
+
+[[flow]]
 id = "inventory-origin"
 name = "Seller sees which channel brought each row and which ones look duplicated"
 money = false
