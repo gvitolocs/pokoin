@@ -4559,9 +4559,20 @@ html:root:root .card-page.flutter-page .asset-header.shaded {
   letter-spacing: normal;
 }
 
+.asset-set-group {
+  display: inline;
+  min-width: 0;
+}
+
 .asset-native-set {
-  color: rgb(255 255 255 / 0.72);
+  color: rgb(255 255 255 / 0.74);
   font-weight: 600;
+}
+
+.asset-native-set::before {
+  content: " · ";
+  color: var(--muted);
+  font-weight: 400;
 }
 
 .asset-title-tools,
@@ -4577,9 +4588,78 @@ html:root:root .card-page.flutter-page .asset-header.shaded {
   margin: 0;
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.28rem 0.48rem;
   color: var(--muted);
   font-size: 0.92rem;
   line-height: 1.35;
+}
+
+.asset-sub .rarity-kind {
+  margin-left: 0;
+}
+
+.asset-artist-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32em;
+  padding: 0.12rem 0.52rem 0.12rem 0.42rem;
+  border: 1px solid rgb(255 255 255 / 0.24);
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.07);
+  color: var(--yellow);
+  font-weight: 700;
+  font-size: 0.84rem;
+  line-height: 1.25;
+  white-space: nowrap;
+  max-width: 100%;
+  text-decoration: none;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.asset-artist-chip:hover {
+  border-color: rgb(255 215 92 / 0.55);
+  background: rgb(255 255 255 / 0.13);
+  text-decoration: none;
+}
+
+.asset-artist-chip.is-static {
+  cursor: default;
+  color: rgb(255 255 255 / 0.82);
+}
+
+.asset-artist-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.asset-artist-icon {
+  width: 0.85em;
+  height: 0.85em;
+  flex: 0 0 auto;
+  opacity: 0.88;
+}
+
+@media (max-width: 720px) {
+  .asset-set-group.has-native-set {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.1rem;
+    flex: 0 0 100%;
+    min-width: 0;
+  }
+
+  .asset-set-group.has-native-set .asset-native-set {
+    font-size: 0.82rem;
+    line-height: 1.3;
+  }
+
+  .asset-set-group.has-native-set .asset-native-set::before {
+    content: none;
+  }
 }
 
 .quote-pill {
@@ -13319,9 +13399,14 @@ dialog.zoom:not([open]) {
   .asset-sub {
     order: 4;
     flex: 0 0 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    gap: 0.24rem 0.42rem;
+    white-space: normal;
+    overflow: visible;
+  }
+
+  .asset-artist-chip {
+    font-size: 0.78rem;
+    padding: 0.1rem 0.44rem 0.1rem 0.36rem;
   }
 
   .asset-header .share-copied {
