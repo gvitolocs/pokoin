@@ -106,9 +106,12 @@ impl FirebaseJwksVerifier {
     }
 
     async fn decode(&self, token: &str) -> ApiResult<DecodedToken> {
-        let header = jsonwebtoken::decode_header(token)
-            .map_err(|_| ApiError::new(401, "Invalid or expired sign-in token.").with_code("auth/invalid-token"))?;
-        let kid = header.kid.ok_or_else(|| ApiError::new(401, "Invalid or expired sign-in token.").with_code("auth/invalid-token"))?;
+        let header = jsonwebtoken::decode_header(token).map_err(|_| {
+            ApiError::new(401, "Invalid or expired sign-in token.").with_code("auth/invalid-token")
+        })?;
+        let kid = header.kid.ok_or_else(|| {
+            ApiError::new(401, "Invalid or expired sign-in token.").with_code("auth/invalid-token")
+        })?;
         {
             let keys = self.keys.read().await;
             // An empty map is the first load; an unknown kid refetches at most
@@ -125,20 +128,38 @@ impl FirebaseJwksVerifier {
             let keys = self.keys.read().await;
             keys.get(&kid).cloned()
         };
-        let jwk = key_json.ok_or_else(|| ApiError::new(401, "Invalid or expired sign-in token.").with_code("auth/invalid-token"))?;
-        let decoding_key = DecodingKey::from_jwk(&serde_json::from_value::<jsonwebtoken::jwk::Jwk>(jwk.clone()).map_err(|_| ApiError::new(401, "Invalid or expired sign-in token.").with_code("auth/invalid-token"))?)
-            .map_err(|_| ApiError::new(401, "Invalid or expired sign-in token.").with_code("auth/invalid-token"))?;
+        let jwk = key_json.ok_or_else(|| {
+            ApiError::new(401, "Invalid or expired sign-in token.").with_code("auth/invalid-token")
+        })?;
+        let decoding_key = DecodingKey::from_jwk(
+            &serde_json::from_value::<jsonwebtoken::jwk::Jwk>(jwk.clone()).map_err(|_| {
+                ApiError::new(401, "Invalid or expired sign-in token.")
+                    .with_code("auth/invalid-token")
+            })?,
+        )
+        .map_err(|_| {
+            ApiError::new(401, "Invalid or expired sign-in token.").with_code("auth/invalid-token")
+        })?;
         let mut validation = Validation::new(Algorithm::RS256);
         validation.set_audience(&[&self.project_id]);
-        validation.iss = Some(HashSet::from([format!("{ISSUER_PREFIX}{}", self.project_id)]));
+        validation.iss = Some(HashSet::from([format!(
+            "{ISSUER_PREFIX}{}",
+            self.project_id
+        )]));
         let claims = jsonwebtoken::decode::<Map<String, Value>>(token, &decoding_key, &validation)
-            .map_err(|_| ApiError::new(401, "Invalid or expired sign-in token.").with_code("auth/invalid-token"))?
+            .map_err(|_| {
+                ApiError::new(401, "Invalid or expired sign-in token.")
+                    .with_code("auth/invalid-token")
+            })?
             .claims;
         let uid = claims
             .get("sub")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| ApiError::new(401, "Invalid or expired sign-in token.").with_code("auth/invalid-token"))?
+            .ok_or_else(|| {
+                ApiError::new(401, "Invalid or expired sign-in token.")
+                    .with_code("auth/invalid-token")
+            })?
             .to_string();
         let pick = |key: &str| claims.get(key).and_then(Value::as_str).map(str::to_string);
         let flag = |key: &str| claims.get(key).and_then(Value::as_bool) == Some(true);
@@ -154,11 +175,17 @@ impl FirebaseJwksVerifier {
 
 /// Verifier seam so tests inject identities without network.
 pub trait TokenVerifier: Send + Sync {
-    fn verify<'a>(&'a self, authorization: Option<&'a str>) -> futures_util::future::BoxFuture<'a, ApiResult<DecodedToken>>;
+    fn verify<'a>(
+        &'a self,
+        authorization: Option<&'a str>,
+    ) -> futures_util::future::BoxFuture<'a, ApiResult<DecodedToken>>;
 }
 
 impl TokenVerifier for FirebaseJwksVerifier {
-    fn verify<'a>(&'a self, authorization: Option<&'a str>) -> futures_util::future::BoxFuture<'a, ApiResult<DecodedToken>> {
+    fn verify<'a>(
+        &'a self,
+        authorization: Option<&'a str>,
+    ) -> futures_util::future::BoxFuture<'a, ApiResult<DecodedToken>> {
         Box::pin(async move {
             let header = authorization.unwrap_or_default();
             let token = header
@@ -167,10 +194,11 @@ impl TokenVerifier for FirebaseJwksVerifier {
                 .trim()
                 .to_string();
             if token.is_empty() {
-                return Err(ApiError::new(401, "Missing Pokoin bearer token.").with_code("auth/missing-token"));
+                return Err(ApiError::new(401, "Missing Pokoin bearer token.")
+                    .with_code("auth/missing-token"));
             }
             self.decode(&token).await
-})
+        })
     }
 }
 
@@ -186,14 +214,22 @@ pub struct StaticVerifier {
 
 #[cfg(any(test, feature = "test-util"))]
 impl TokenVerifier for StaticVerifier {
-    fn verify<'a>(&'a self, authorization: Option<&'a str>) -> futures_util::future::BoxFuture<'a, ApiResult<DecodedToken>> {
+    fn verify<'a>(
+        &'a self,
+        authorization: Option<&'a str>,
+    ) -> futures_util::future::BoxFuture<'a, ApiResult<DecodedToken>> {
         let header = authorization.unwrap_or_default().to_string();
         let map = self.uid_email.clone();
         let unverified = self.unverified_uid_email.clone();
         Box::pin(async move {
-            let token = header.strip_prefix("Bearer ").unwrap_or_default().trim().to_string();
+            let token = header
+                .strip_prefix("Bearer ")
+                .unwrap_or_default()
+                .trim()
+                .to_string();
             if token.is_empty() {
-                return Err(ApiError::new(401, "Missing Pokoin bearer token.").with_code("auth/missing-token"));
+                return Err(ApiError::new(401, "Missing Pokoin bearer token.")
+                    .with_code("auth/missing-token"));
             }
             let uid = token.strip_prefix("test-").unwrap_or(&token).to_string();
             let (email, email_verified) = match map.get(&uid) {
@@ -207,7 +243,7 @@ impl TokenVerifier for StaticVerifier {
                 name: None,
                 picture: None,
             })
-})
+        })
     }
 }
 
@@ -222,11 +258,19 @@ pub struct FirestoreDoc {
 /// seller_integrations, cardtrader_webhook_events, marketplace_sales,
 /// users. Production talks to the Firestore REST API; tests use Memory.
 pub trait FirestoreStore: Send + Sync {
-    fn get_doc<'a>(&'a self, collection: &'a str, id: &'a str) -> futures_util::future::BoxFuture<'a, ApiResult<FirestoreDoc>>;
+    fn get_doc<'a>(
+        &'a self,
+        collection: &'a str,
+        id: &'a str,
+    ) -> futures_util::future::BoxFuture<'a, ApiResult<FirestoreDoc>>;
     /// Several docs of one collection, in `ids` order (a missing doc has
     /// `exists: false`). REST answers with one `documents:batchGet` per
     /// [`BATCH_GET_MAX`] ids instead of a round trip per doc.
-    fn get_docs<'a>(&'a self, collection: &'a str, ids: &'a [String]) -> futures_util::future::BoxFuture<'a, ApiResult<Vec<FirestoreDoc>>> {
+    fn get_docs<'a>(
+        &'a self,
+        collection: &'a str,
+        ids: &'a [String],
+    ) -> futures_util::future::BoxFuture<'a, ApiResult<Vec<FirestoreDoc>>> {
         Box::pin(async move {
             let mut out = Vec::with_capacity(ids.len());
             for id in ids {
@@ -236,10 +280,24 @@ pub trait FirestoreStore: Send + Sync {
         })
     }
     /// set(..., {merge: true})
-    fn merge_doc<'a>(&'a self, collection: &'a str, id: &'a str, fields: Value) -> futures_util::future::BoxFuture<'a, ApiResult<()>>;
+    fn merge_doc<'a>(
+        &'a self,
+        collection: &'a str,
+        id: &'a str,
+        fields: Value,
+    ) -> futures_util::future::BoxFuture<'a, ApiResult<()>>;
     /// doc.create() — fails with 409-style AlreadyExists when present.
-    fn create_doc<'a>(&'a self, collection: &'a str, id: &'a str, fields: Value) -> futures_util::future::BoxFuture<'a, ApiResult<()>>;
-    fn delete_doc<'a>(&'a self, collection: &'a str, id: &'a str) -> futures_util::future::BoxFuture<'a, ApiResult<()>>;
+    fn create_doc<'a>(
+        &'a self,
+        collection: &'a str,
+        id: &'a str,
+        fields: Value,
+    ) -> futures_util::future::BoxFuture<'a, ApiResult<()>>;
+    fn delete_doc<'a>(
+        &'a self,
+        collection: &'a str,
+        id: &'a str,
+    ) -> futures_util::future::BoxFuture<'a, ApiResult<()>>;
     /// runTransaction-style read-then-conditional-merge used by the webhook
     /// cancel-restore path. `fields` may inspect the current doc.
     fn merge_doc_if<'a>(
@@ -264,7 +322,10 @@ pub trait FirestoreStore: Send + Sync {
     ) -> futures_util::future::BoxFuture<'a, ApiResult<Vec<FirestoreDoc>>> {
         let _ = (collection, field, value, limit);
         Box::pin(async move {
-            Err(ApiError::new(501, "This Firestore store cannot run queries.").with_code("firestore_query_unsupported"))
+            Err(
+                ApiError::new(501, "This Firestore store cannot run queries.")
+                    .with_code("firestore_query_unsupported"),
+            )
         })
     }
 
@@ -287,7 +348,10 @@ impl MemoryFirestore {
         Self::default()
     }
     pub async fn seed(&self, collection: &str, id: &str, fields: Value) {
-        self.docs.write().await.insert((collection.into(), id.into()), fields);
+        self.docs
+            .write()
+            .await
+            .insert((collection.into(), id.into()), fields);
     }
 }
 
@@ -312,20 +376,35 @@ impl FirestoreStore for MemoryFirestore {
         false
     }
 
-    fn get_doc<'a>(&'a self, collection: &'a str, id: &'a str) -> futures_util::future::BoxFuture<'a, ApiResult<FirestoreDoc>> {
+    fn get_doc<'a>(
+        &'a self,
+        collection: &'a str,
+        id: &'a str,
+    ) -> futures_util::future::BoxFuture<'a, ApiResult<FirestoreDoc>> {
         let collection = collection.to_string();
         let id = id.to_string();
         let docs = self.docs.clone();
         Box::pin(async move {
             let guard = docs.read().await;
             match guard.get(&(collection, id)) {
-                Some(data) => Ok(FirestoreDoc { exists: true, data: data.clone() }),
-                None => Ok(FirestoreDoc { exists: false, data: json!({}) }),
+                Some(data) => Ok(FirestoreDoc {
+                    exists: true,
+                    data: data.clone(),
+                }),
+                None => Ok(FirestoreDoc {
+                    exists: false,
+                    data: json!({}),
+                }),
             }
-})
+        })
     }
 
-    fn merge_doc<'a>(&'a self, collection: &'a str, id: &'a str, fields: Value) -> futures_util::future::BoxFuture<'a, ApiResult<()>> {
+    fn merge_doc<'a>(
+        &'a self,
+        collection: &'a str,
+        id: &'a str,
+        fields: Value,
+    ) -> futures_util::future::BoxFuture<'a, ApiResult<()>> {
         let collection = collection.to_string();
         let id = id.to_string();
         let docs = self.docs.clone();
@@ -334,10 +413,15 @@ impl FirestoreStore for MemoryFirestore {
             let entry = guard.entry((collection, id)).or_insert_with(|| json!({}));
             deep_merge(entry, &fields);
             Ok(())
-})
+        })
     }
 
-    fn create_doc<'a>(&'a self, collection: &'a str, id: &'a str, fields: Value) -> futures_util::future::BoxFuture<'a, ApiResult<()>> {
+    fn create_doc<'a>(
+        &'a self,
+        collection: &'a str,
+        id: &'a str,
+        fields: Value,
+    ) -> futures_util::future::BoxFuture<'a, ApiResult<()>> {
         let collection = collection.to_string();
         let id = id.to_string();
         let docs = self.docs.clone();
@@ -348,17 +432,21 @@ impl FirestoreStore for MemoryFirestore {
             }
             guard.insert((collection, id), fields);
             Ok(())
-})
+        })
     }
 
-    fn delete_doc<'a>(&'a self, collection: &'a str, id: &'a str) -> futures_util::future::BoxFuture<'a, ApiResult<()>> {
+    fn delete_doc<'a>(
+        &'a self,
+        collection: &'a str,
+        id: &'a str,
+    ) -> futures_util::future::BoxFuture<'a, ApiResult<()>> {
         let collection = collection.to_string();
         let id = id.to_string();
         let docs = self.docs.clone();
         Box::pin(async move {
             docs.write().await.remove(&(collection, id));
             Ok(())
-})
+        })
     }
 
     fn merge_doc_if(
@@ -373,14 +461,17 @@ impl FirestoreStore for MemoryFirestore {
         let docs = self.docs.clone();
         Box::pin(async move {
             let mut guard = docs.write().await;
-            let current = guard.get(&(collection.clone(), id.clone())).cloned().unwrap_or(Value::Null);
+            let current = guard
+                .get(&(collection.clone(), id.clone()))
+                .cloned()
+                .unwrap_or(Value::Null);
             if !predicate(&current) {
                 return Ok(false);
             }
             let entry = guard.entry((collection, id)).or_insert_with(|| json!({}));
             deep_merge(entry, &fields);
             Ok(true)
-})
+        })
     }
 
     fn query_where_gte<'a>(
@@ -405,7 +496,10 @@ impl FirestoreStore for MemoryFirestore {
                         .is_some_and(|stored| stored >= value.as_str())
                 })
                 .take(limit as usize)
-                .map(|(_, data)| FirestoreDoc { exists: true, data: data.clone() })
+                .map(|(_, data)| FirestoreDoc {
+                    exists: true,
+                    data: data.clone(),
+                })
                 .collect();
             Ok(out)
         })
@@ -429,17 +523,30 @@ pub const BATCH_GET_MAX: usize = 100;
 
 /// A `documents:batchGet` answer (`[{found: doc} | {missing: name}]`, any
 /// order) back in `ids` order. `root` is `projects/<p>/databases/(default)/documents`.
-fn batch_get_docs(root: &str, collection: &str, ids: &[String], entries: &[Value]) -> Vec<FirestoreDoc> {
+fn batch_get_docs(
+    root: &str,
+    collection: &str,
+    ids: &[String],
+    entries: &[Value],
+) -> Vec<FirestoreDoc> {
     let found: HashMap<&str, &Value> = entries
         .iter()
         .filter_map(|entry| entry.get("found"))
         .filter_map(|doc| Some((doc.get("name")?.as_str()?, doc)))
         .collect();
     ids.iter()
-        .map(|id| match found.get(format!("{root}/{collection}/{id}").as_str()) {
-            Some(doc) => FirestoreDoc { exists: true, data: FirestoreRest::unflatten(doc) },
-            None => FirestoreDoc { exists: false, data: json!({}) },
-        })
+        .map(
+            |id| match found.get(format!("{root}/{collection}/{id}").as_str()) {
+                Some(doc) => FirestoreDoc {
+                    exists: true,
+                    data: FirestoreRest::unflatten(doc),
+                },
+                None => FirestoreDoc {
+                    exists: false,
+                    data: json!({}),
+                },
+            },
+        )
         .collect()
 }
 
@@ -461,9 +568,17 @@ fn urlencode(value: &str) -> String {
 
 impl FirestoreRest {
     pub fn from_env() -> Option<Self> {
-        let project_id = std::env::var("FIREBASE_PROJECT_ID").ok()?.trim().to_string();
-        let client_email = std::env::var("FIREBASE_CLIENT_EMAIL").ok()?.trim().to_string();
-        let private_key = std::env::var("FIREBASE_PRIVATE_KEY").ok()?.replace("\\n", "\n");
+        let project_id = std::env::var("FIREBASE_PROJECT_ID")
+            .ok()?
+            .trim()
+            .to_string();
+        let client_email = std::env::var("FIREBASE_CLIENT_EMAIL")
+            .ok()?
+            .trim()
+            .to_string();
+        let private_key = std::env::var("FIREBASE_PRIVATE_KEY")
+            .ok()?
+            .replace("\\n", "\n");
         if project_id.is_empty() || client_email.is_empty() || private_key.is_empty() {
             return None;
         }
@@ -522,7 +637,10 @@ impl FirestoreRest {
             .and_then(Value::as_str)
             .ok_or_else(|| ApiError::new(500, "Google token endpoint returned no access token."))?
             .to_string();
-        let expires_in = response.get("expires_in").and_then(Value::as_i64).unwrap_or(3600);
+        let expires_in = response
+            .get("expires_in")
+            .and_then(Value::as_i64)
+            .unwrap_or(3600);
         *self.token.write().await = Some((token.clone(), now + expires_in * 1000));
         Ok(token)
     }
@@ -588,6 +706,14 @@ fn firestore_value(value: &Value) -> Value {
         Value::Array(items) => json!({
             "arrayValue": { "values": items.iter().map(firestore_value).collect::<Vec<_>>() }
         }),
+        // A genuine Firestore timestamp: the single-key sentinel
+        // `{"__firestoreTimestamp": "<rfc3339>"}` encodes to a real
+        // `timestampValue`, not a string. `plain_value` decodes it back on read.
+        Value::Object(map) if map.len() == 1 && map.contains_key("__firestoreTimestamp") => {
+            json!({
+                "timestampValue": map.get("__firestoreTimestamp").and_then(Value::as_str).unwrap_or_default()
+            })
+        }
         Value::Object(map) => {
             let mut fields = Map::new();
             for (key, item) in map {
@@ -596,6 +722,21 @@ fn firestore_value(value: &Value) -> Value {
             json!({ "mapValue": { "fields": Value::Object(fields) } })
         }
     }
+}
+
+/// A genuine Firestore `timestampValue` sentinel. [`firestore_value`] encodes it
+/// to `{"timestampValue": "<rfc3339>"}` (a real Firestore `Timestamp`) and
+/// [`plain_value`] decodes it back on read. Use it for fields that must be a
+/// Firestore `Timestamp` — e.g. a Poko event `createdAt` — instead of an ISO
+/// string, so the console and every reader see a native timestamp.
+pub fn firestore_timestamp_value(rfc3339: &str) -> Value {
+    json!({ "__firestoreTimestamp": rfc3339.to_string() })
+}
+
+/// [`firestore_timestamp_value`] of right now: an RFC3339 UTC stamp in the shape
+/// Node's `new Date().toISOString()` produces ("2026-10-08T12:00:00.000Z").
+pub fn firestore_now_timestamp() -> Value {
+    firestore_timestamp_value(&crate::time_util::iso_from_ms(crate::time_util::now_ms()))
 }
 
 fn plain_value(wrapper: &Value) -> Value {
@@ -629,7 +770,12 @@ fn plain_value(wrapper: &Value) -> Value {
         return Value::Null;
     }
     if let Some(array) = wrapper.get("arrayValue").and_then(|a| a.get("values")) {
-        return Value::Array(array.as_array().map(|rows| rows.iter().map(plain_value).collect()).unwrap_or_default());
+        return Value::Array(
+            array
+                .as_array()
+                .map(|rows| rows.iter().map(plain_value).collect())
+                .unwrap_or_default(),
+        );
     }
     if let Some(map) = wrapper.get("mapValue").and_then(|m| m.get("fields")) {
         let mut out = Map::new();
@@ -647,7 +793,11 @@ fn plain_value(wrapper: &Value) -> Value {
 }
 
 impl FirestoreStore for FirestoreRest {
-    fn get_doc<'a>(&'a self, collection: &'a str, id: &'a str) -> futures_util::future::BoxFuture<'a, ApiResult<FirestoreDoc>> {
+    fn get_doc<'a>(
+        &'a self,
+        collection: &'a str,
+        id: &'a str,
+    ) -> futures_util::future::BoxFuture<'a, ApiResult<FirestoreDoc>> {
         Box::pin(async move {
             let token = self.access_token().await?;
             let response = self
@@ -657,15 +807,25 @@ impl FirestoreStore for FirestoreRest {
                 .send()
                 .await?;
             if response.status() == reqwest::StatusCode::NOT_FOUND {
-                return Ok(FirestoreDoc { exists: false, data: json!({}) });
+                return Ok(FirestoreDoc {
+                    exists: false,
+                    data: json!({}),
+                });
             }
             let response = response.error_for_status()?;
             let payload: Value = response.json().await?;
-            Ok(FirestoreDoc { exists: true, data: Self::unflatten(&payload) })
-})
+            Ok(FirestoreDoc {
+                exists: true,
+                data: Self::unflatten(&payload),
+            })
+        })
     }
 
-    fn get_docs<'a>(&'a self, collection: &'a str, ids: &'a [String]) -> futures_util::future::BoxFuture<'a, ApiResult<Vec<FirestoreDoc>>> {
+    fn get_docs<'a>(
+        &'a self,
+        collection: &'a str,
+        ids: &'a [String],
+    ) -> futures_util::future::BoxFuture<'a, ApiResult<Vec<FirestoreDoc>>> {
         Box::pin(async move {
             if ids.is_empty() {
                 return Ok(Vec::new());
@@ -689,7 +849,12 @@ impl FirestoreStore for FirestoreRest {
         })
     }
 
-    fn merge_doc<'a>(&'a self, collection: &'a str, id: &'a str, fields: Value) -> futures_util::future::BoxFuture<'a, ApiResult<()>> {
+    fn merge_doc<'a>(
+        &'a self,
+        collection: &'a str,
+        id: &'a str,
+        fields: Value,
+    ) -> futures_util::future::BoxFuture<'a, ApiResult<()>> {
         Box::pin(async move {
             let token = self.access_token().await?;
             let (body, mask) = Self::patch_body(&fields);
@@ -704,14 +869,22 @@ impl FirestoreStore for FirestoreRest {
                 .error_for_status()?;
             let _ = response;
             Ok(())
-})
+        })
     }
 
-    fn create_doc<'a>(&'a self, collection: &'a str, id: &'a str, fields: Value) -> futures_util::future::BoxFuture<'a, ApiResult<()>> {
+    fn create_doc<'a>(
+        &'a self,
+        collection: &'a str,
+        id: &'a str,
+        fields: Value,
+    ) -> futures_util::future::BoxFuture<'a, ApiResult<()>> {
         Box::pin(async move {
             let token = self.access_token().await?;
             let (body, _) = Self::patch_body(&fields);
-            let url = format!("{}?currentDocument.exists=false", self.doc_url(collection, id));
+            let url = format!(
+                "{}?currentDocument.exists=false",
+                self.doc_url(collection, id)
+            );
             let status = self
                 .http
                 .post(&url)
@@ -724,10 +897,14 @@ impl FirestoreStore for FirestoreRest {
                 return Err(ApiError::new(409, "already exists"));
             }
             Ok(())
-})
+        })
     }
 
-    fn delete_doc<'a>(&'a self, collection: &'a str, id: &'a str) -> futures_util::future::BoxFuture<'a, ApiResult<()>> {
+    fn delete_doc<'a>(
+        &'a self,
+        collection: &'a str,
+        id: &'a str,
+    ) -> futures_util::future::BoxFuture<'a, ApiResult<()>> {
         Box::pin(async move {
             let token = self.access_token().await?;
             self.http
@@ -737,7 +914,7 @@ impl FirestoreStore for FirestoreRest {
                 .await?
                 .error_for_status()?;
             Ok(())
-})
+        })
     }
 
     fn merge_doc_if<'a>(
@@ -756,7 +933,7 @@ impl FirestoreStore for FirestoreRest {
             }
             self.merge_doc(collection, id, fields).await?;
             Ok(true)
-})
+        })
     }
 
     fn query_where_gte<'a>(
@@ -804,7 +981,10 @@ impl FirestoreStore for FirestoreRest {
             Ok(entries
                 .iter()
                 .filter_map(|entry| entry.get("document"))
-                .map(|doc| FirestoreDoc { exists: true, data: Self::unflatten(doc) })
+                .map(|doc| FirestoreDoc {
+                    exists: true,
+                    data: Self::unflatten(doc),
+                })
                 .collect())
         })
     }
@@ -814,4 +994,63 @@ impl FirestoreStore for FirestoreRest {
 pub fn decode_jwt_segment(segment: &str) -> Option<Value> {
     let bytes = URL_SAFE_NO_PAD.decode(segment).ok()?;
     serde_json::from_slice(&bytes).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_timestamp_sentinel_encodes_to_a_firestore_timestamp_value() {
+        let sentinel = firestore_timestamp_value("2026-12-22T10:00:00.000Z");
+        assert_eq!(
+            firestore_value(&sentinel),
+            json!({ "timestampValue": "2026-12-22T10:00:00.000Z" })
+        );
+        // A plain ISO string is still a stringValue, never mistaken for a timestamp.
+        assert_eq!(
+            firestore_value(&json!("2026-12-22T10:00:00.000Z")),
+            json!({ "stringValue": "2026-12-22T10:00:00.000Z" })
+        );
+        // now() yields a genuine timestamp sentinel.
+        let encoded = firestore_value(&firestore_now_timestamp());
+        assert!(encoded
+            .get("timestampValue")
+            .and_then(Value::as_str)
+            .is_some());
+    }
+
+    #[test]
+    fn patch_body_emits_a_timestamp_value_and_masks_the_field() {
+        let fields = json!({
+            "role": "assistant",
+            "createdAt": firestore_now_timestamp(),
+        });
+        let (body, mask) = FirestoreRest::patch_body(&fields);
+        assert!(body["fields"]["createdAt"].get("timestampValue").is_some());
+        assert_eq!(body["fields"]["role"]["stringValue"], json!("assistant"));
+        assert!(mask.contains("updateMask.fieldPaths=createdAt"));
+        assert!(mask.contains("updateMask.fieldPaths=role"));
+    }
+
+    #[tokio::test]
+    async fn memory_firestore_stores_a_timestamped_event_cleanly() {
+        let store = MemoryFirestore::new();
+        let stamp = firestore_timestamp_value("2026-12-22T10:00:00.000Z");
+        store
+            .merge_doc(
+                "poko_conversations",
+                "seller-1/events/evt-1",
+                json!({ "role": "assistant", "text": "hi", "createdAt": stamp.clone() }),
+            )
+            .await
+            .expect("merge succeeds");
+        let doc = store
+            .get_doc("poko_conversations", "seller-1/events/evt-1")
+            .await
+            .expect("get succeeds");
+        assert!(doc.exists);
+        assert_eq!(doc.data["createdAt"], stamp);
+        assert_eq!(doc.data["role"], json!("assistant"));
+    }
 }

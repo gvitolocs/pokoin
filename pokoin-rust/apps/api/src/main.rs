@@ -2,14 +2,14 @@ mod body_validation;
 mod card_identity;
 mod game_search;
 
-mod http_cache;
-mod related;
+mod catalog_api;
 mod ct_deals;
+mod http_cache;
 mod jobs;
 mod lists;
-mod catalog_api;
 mod rails;
 mod read_cache;
+mod related;
 mod request_log;
 mod scan_ownership;
 mod search_page;
@@ -67,7 +67,8 @@ async fn main() -> anyhow::Result<()> {
         tracing_subscriber::fmt()
             .json()
             .with_env_filter(
-                tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+                tracing_subscriber::EnvFilter::try_from_default_env()
+                    .unwrap_or_else(|_| "info".into()),
             )
             .init();
         let name = args.get(2).cloned().unwrap_or_default();
@@ -137,9 +138,11 @@ const SHUTDOWN_DRAIN: Duration = Duration::from_secs(10);
 /// Wait up to `deadline` for every listener to finish its graceful stop;
 /// `false` when some are still open.
 async fn drain(servers: &mut tokio::task::JoinSet<()>, deadline: Duration) -> bool {
-    tokio::time::timeout(deadline, async { while servers.join_next().await.is_some() {} })
-        .await
-        .is_ok()
+    tokio::time::timeout(deadline, async {
+        while servers.join_next().await.is_some() {}
+    })
+    .await
+    .is_ok()
 }
 
 /// SIGTERM (systemd stop) or Ctrl-C.
@@ -172,9 +175,12 @@ async fn serve_listener(
     let stop = async move {
         let _ = stopping.wait_for(|stop| *stop).await;
     };
-    if let Err(error) = axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
-        .with_graceful_shutdown(stop)
-        .await
+    if let Err(error) = axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(stop)
+    .await
     {
         tracing::error!(listener = name, %error, "required listener stopped");
         std::process::exit(1);
@@ -277,7 +283,9 @@ async fn build_lists(args: &[String]) -> anyhow::Result<()> {
         *state.db.write().await = Some(pokoin_db::pool(&url, state.config.db_pool_max).await?);
     }
     if let Some(url) = state.config.valkey_url.clone() {
-        if let Ok(Ok(conn)) = tokio::time::timeout(Duration::from_secs(3), connect_redis(&url)).await {
+        if let Ok(Ok(conn)) =
+            tokio::time::timeout(Duration::from_secs(3), connect_redis(&url)).await
+        {
             *state.redis.write().await = Some(conn);
         }
     }
@@ -320,7 +328,12 @@ impl WarmBackoff {
 fn jitter_unit() -> f64 {
     use std::hash::{BuildHasher, Hasher};
     let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
-    hasher.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+    hasher.write_u128(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0),
+    );
     (hasher.finish() >> 11) as f64 / (1u64 << 53) as f64
 }
 
@@ -485,11 +498,26 @@ fn router(state: AppState) -> Router {
             "/api/marketplace-home/spotlight",
             get(rails::spotlight).options(rails::options),
         )
-        .route("/api/marketplace-list", get(lists::list).options(rails::options))
-        .route("/api/c1-dictionary", get(lists::dictionary).options(rails::options))
-        .route("/api/marketplace-daily-medians", get(lists::daily_medians).options(rails::options))
-        .route("/api/marketplace-related", get(related::handler).options(rails::options))
-        .route("/api/client-error", axum::routing::post(request_log::client_error).options(rails::options))
+        .route(
+            "/api/marketplace-list",
+            get(lists::list).options(rails::options),
+        )
+        .route(
+            "/api/c1-dictionary",
+            get(lists::dictionary).options(rails::options),
+        )
+        .route(
+            "/api/marketplace-daily-medians",
+            get(lists::daily_medians).options(rails::options),
+        )
+        .route(
+            "/api/marketplace-related",
+            get(related::handler).options(rails::options),
+        )
+        .route(
+            "/api/client-error",
+            axum::routing::post(request_log::client_error).options(rails::options),
+        )
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             read_cache::read_cache,
@@ -515,7 +543,9 @@ async fn build_full_router(state: AppState) -> Router {
     let api_state = pokoin_api_common::ApiState::from_env();
     let mut accounts_state = pokoin_accounts::DomainState::from_env();
     if let Ok(api) = &api_state {
-        accounts_state = accounts_state.with_limiter(Arc::new(pokoin_api_common::limits::GlobalRateLimiter::new(api.clone())));
+        accounts_state = accounts_state.with_limiter(Arc::new(
+            pokoin_api_common::limits::GlobalRateLimiter::new(api.clone()),
+        ));
     }
     let accounts = pokoin_accounts::router(accounts_state.clone());
     // Scan submit writes the same `user_card_collections` documents the accounts
@@ -523,7 +553,10 @@ async fn build_full_router(state: AppState) -> Router {
     // instance, with the credentials and endpoint that client already has.
     let accounts_firestore = accounts_state.firestore().ok();
     let commerce_redis = match state.config.valkey_url.as_deref() {
-        Some(url) => tokio::time::timeout(Duration::from_secs(2), connect_redis(url)).await.ok().and_then(Result::ok),
+        Some(url) => tokio::time::timeout(Duration::from_secs(2), connect_redis(url))
+            .await
+            .ok()
+            .and_then(Result::ok),
         None => None,
     };
     let (commerce, external) = match read_url {
@@ -546,24 +579,25 @@ async fn build_full_router(state: AppState) -> Router {
                     pokoin_commerce::config::log_pkn_switches(&commerce_config);
                     let commerce_state = pokoin_commerce::DomainState::with_pools(
                         commerce_config,
-                            read_db.clone(),
-                            write_db.clone(),
-                            commerce_redis,
-                            Arc::new(pokoin_commerce::FirebaseVerifier::new(
-                                std::env::var("FIREBASE_PROJECT_ID").unwrap_or_default(),
-                                reqwest::Client::new(),
-                            )),
-                            pokoin_commerce::FirestoreClient::from_env(reqwest::Client::new()).ok(),
-                        );
+                        read_db.clone(),
+                        write_db.clone(),
+                        commerce_redis,
+                        Arc::new(pokoin_commerce::FirebaseVerifier::new(
+                            std::env::var("FIREBASE_PROJECT_ID").unwrap_or_default(),
+                            reqwest::Client::new(),
+                        )),
+                        pokoin_commerce::FirestoreClient::from_env(reqwest::Client::new()).ok(),
+                    );
                     // Paid-order fulfilment drives CardTrader inline like Node's
                     // webhook; without credentials the steps stay retryable.
-                    let commerce_state = match pokoin_commerce::cardtrader_adapter::NativeCardTrader::from_env() {
-                        Ok(adapter) => commerce_state.with_cardtrader(Arc::new(adapter)),
-                        Err(error) => {
-                            tracing::warn!(error = %error.message, "CardTrader fulfilment adapter not configured");
-                            commerce_state
-                        }
-                    };
+                    let commerce_state =
+                        match pokoin_commerce::cardtrader_adapter::NativeCardTrader::from_env() {
+                            Ok(adapter) => commerce_state.with_cardtrader(Arc::new(adapter)),
+                            Err(error) => {
+                                tracing::warn!(error = %error.message, "CardTrader fulfilment adapter not configured");
+                                commerce_state
+                            }
+                        };
                     *state.commerce.write().await = Some(commerce_state.clone());
                     let commerce = pokoin_commerce::router(commerce_state);
                     let external = match build_external_router(
@@ -594,7 +628,8 @@ async fn build_full_router(state: AppState) -> Router {
     };
 
     let security_api = api_state.as_ref().ok().cloned();
-    let routes = match api_state.map(|api| pokoin_api_common::RouteState::new(api, accounts_state)) {
+    let routes = match api_state.map(|api| pokoin_api_common::RouteState::new(api, accounts_state))
+    {
         Ok(route_state) => Router::new()
             .merge(pokoin_catalog_api::router(route_state.clone()))
             .merge(pokoin_search_api::router(route_state.clone()))
@@ -624,17 +659,26 @@ async fn build_full_router(state: AppState) -> Router {
     // _http_security.prepareRequest + _route_limits: trusted client IP, preflight,
     // the authoritative CORS pass and the global route limits wrap every route.
     if let Some(api) = security_api {
-        inner = inner.layer(axum::middleware::from_fn_with_state(api, security_middleware));
+        inner = inner.layer(axum::middleware::from_fn_with_state(
+            api,
+            security_middleware,
+        ));
     }
     // Node normalised the path (trailing slash, `/api/x.js`, `:params` -> query)
     // before routing, so the normaliser wraps the whole router.
-    let normalized = tower::Layer::layer(&axum::middleware::from_fn(system::normalize_request), inner);
+    let normalized =
+        tower::Layer::layer(&axum::middleware::from_fn(system::normalize_request), inner);
     Router::new()
         .fallback_service(normalized)
         // A panicking handler answers 500 (logged with its path) instead of
         // unwinding the connection task.
-        .layer(axum::middleware::from_fn(pokoin_api_common::panic::catch_panic))
-        .layer(axum::middleware::from_fn_with_state(state, request_log::log_request))
+        .layer(axum::middleware::from_fn(
+            pokoin_api_common::panic::catch_panic,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            state,
+            request_log::log_request,
+        ))
         .layer(axum::middleware::from_fn(http_cache::conditional))
 }
 
@@ -649,23 +693,41 @@ async fn security_middleware(
 /// The public edge (api.pokoin.com origin, `POKOIN_EDGE_BIND`, Pi :18079) and the
 /// disk CDN (cdn.pokoin.com origin, `POKOIN_CDN_BIND`, Pi :18081). Both are off
 /// unless their bind variable is set, so the binary can run beside the Node edge.
-async fn spawn_edge_listeners(api: Router, servers: &mut tokio::task::JoinSet<()>, stopping: &tokio::sync::watch::Receiver<bool>) -> anyhow::Result<()> {
-    let env=|key:&str|std::env::var(key).ok().filter(|v|!v.trim().is_empty());
-    let edge_bind=env("POKOIN_EDGE_BIND");let cdn_bind=env("POKOIN_CDN_BIND");
+async fn spawn_edge_listeners(
+    api: Router,
+    servers: &mut tokio::task::JoinSet<()>,
+    stopping: &tokio::sync::watch::Receiver<bool>,
+) -> anyhow::Result<()> {
+    let env = |key: &str| std::env::var(key).ok().filter(|v| !v.trim().is_empty());
+    let edge_bind = env("POKOIN_EDGE_BIND");
+    let cdn_bind = env("POKOIN_CDN_BIND");
     // Bind every requested listener before announcing startup. A failed edge/CDN
     // must fail the service, so health can never claim a successful cutover.
-    let mut listeners=Vec::new();
-    if edge_bind.is_some()||cdn_bind.is_some(){
-        let cdn=pokoin_edge::Cdn::start(pokoin_edge::CdnConfig::from_env()).await;
-        if let Some(bind)=cdn_bind{let listener=tokio::net::TcpListener::bind(&bind).await?;listeners.push(("cdn",bind,listener,cdn.router()));}
-        if let Some(bind)=edge_bind{let listener=tokio::net::TcpListener::bind(&bind).await?;let edge=pokoin_edge::edge_router(pokoin_edge::EdgeConfig::from_env(),api.clone(),cdn.router()).layer(axum::middleware::from_fn(http_cache::edge));listeners.push(("edge",bind,listener,edge));}
+    let mut listeners = Vec::new();
+    if edge_bind.is_some() || cdn_bind.is_some() {
+        let cdn = pokoin_edge::Cdn::start(pokoin_edge::CdnConfig::from_env()).await;
+        if let Some(bind) = cdn_bind {
+            let listener = tokio::net::TcpListener::bind(&bind).await?;
+            listeners.push(("cdn", bind, listener, cdn.router()));
+        }
+        if let Some(bind) = edge_bind {
+            let listener = tokio::net::TcpListener::bind(&bind).await?;
+            let edge = pokoin_edge::edge_router(
+                pokoin_edge::EdgeConfig::from_env(),
+                api.clone(),
+                cdn.router(),
+            )
+            .layer(axum::middleware::from_fn(http_cache::edge));
+            listeners.push(("edge", bind, listener, edge));
+        }
     }
-    if let Some(bind)=env("POKOIN_CT_DEALS_BIND"){
-        let listener=tokio::net::TcpListener::bind(&bind).await?;listeners.push(("ct-deals",bind,listener,ct_deals::router(api)));
+    if let Some(bind) = env("POKOIN_CT_DEALS_BIND") {
+        let listener = tokio::net::TcpListener::bind(&bind).await?;
+        listeners.push(("ct-deals", bind, listener, ct_deals::router(api)));
     }
-    for (name,bind,listener,app) in listeners{
+    for (name, bind, listener, app) in listeners {
         tracing::info!(phase="bind",listener=name,%bind,"startup");
-        servers.spawn(serve_listener(name,listener,app,stopping.clone()));
+        servers.spawn(serve_listener(name, listener, app, stopping.clone()));
     }
     Ok(())
 }
@@ -740,6 +802,7 @@ fn external_fallback_router() -> Router {
         "/api/cardtrader-disconnect",
         "/api/cardtrader-import-dry-run",
         "/api/cardtrader-sync",
+        "/api/cardtrader-sync-decisions",
         "/api/cardtrader-assets",
         "/api/cardtrader-zero",
         "/api/cardtrader-zero-sort",

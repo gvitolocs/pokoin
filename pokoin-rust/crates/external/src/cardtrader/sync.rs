@@ -3,12 +3,17 @@
 //! gate, vanished-product sale evidence, checkout holds, and the
 //! one-day-ready asset mode are preserved exactly.
 
+#![allow(clippy::result_large_err)]
+
 use std::collections::{HashMap, HashSet};
 
 use futures_util::future::BoxFuture;
 use serde_json::{json, Value};
 
 use crate::cardtrader::client::CardTraderClient;
+use crate::cardtrader::decisions::{
+    DecisionRecord, MismatchKind, PendingPromptCandidate, SyncDecision,
+};
 use crate::cardtrader::integration as ct_integration;
 use crate::cardtrader::sync_core::*;
 use crate::db::{bound_query, rows_to_json, DbPools};
@@ -131,6 +136,20 @@ const HAS_ACTIVE_SIBLING_SQL: &str = r#"
         select 1 from public.marketplace_user_listings
         where seller_uid = $1 and source_listing_id = $2 and status = 'active' and quantity_available > 0
       ) as has_sibling
+"#;
+
+/// The off-sale Pokoin listing behind a CT product (`ct:<id>`), if any: an
+/// inactive/paused/sold-out row. The planner never sees it (it loads only
+/// active/sold_out), so a product whose only listing is off sale resolves as an
+/// import; this is how the decision layer tells `off_sale_on_pokoin` from a
+/// true `ct_only` and records the listing to link a removal against.
+const FIND_EXISTING_OFF_SALE_SQL: &str = r#"
+      select id, status, card_name
+      from public.marketplace_user_listings
+      where seller_uid = $1 and source_listing_id = $2
+        and status in ('inactive', 'paused', 'sold_out')
+      order by updated_at desc
+      limit 1
 "#;
 
 const APPLY_CT_QUANTITY_SQL: &str = r#"
@@ -307,13 +326,21 @@ const SOLD_BY_BLUEPRINT_SQL: &str = r#"
 "#;
 
 pub async fn load_seller_listings(db: &DbPools, seller_uid: &str) -> ApiResult<Vec<ListingRow>> {
-    let rows = db.query("pokemon", LOAD_SELLER_LISTINGS_SQL, &[json!(seller_uid)]).await?;
+    let rows = db
+        .query("pokemon", LOAD_SELLER_LISTINGS_SQL, &[json!(seller_uid)])
+        .await?;
     Ok(rows.iter().map(listing_row).collect())
 }
 
 /// CardTrader product id → its product link's `missing_from_ct`.
-pub async fn load_link_missing_flags(db: &DbPools, seller_uid: &str) -> ApiResult<HashMap<String, bool>> {
-    match db.query("pokemon", LOAD_PRODUCT_LINKS_SQL, &[json!(seller_uid)]).await {
+pub async fn load_link_missing_flags(
+    db: &DbPools,
+    seller_uid: &str,
+) -> ApiResult<HashMap<String, bool>> {
+    match db
+        .query("pokemon", LOAD_PRODUCT_LINKS_SQL, &[json!(seller_uid)])
+        .await
+    {
         Ok(rows) => Ok(rows
             .iter()
             .map(|link| {
@@ -338,7 +365,14 @@ pub async fn upsert_product_link(
     origin: &str,
     missing_from_ct: bool,
 ) -> ApiResult<()> {
-    if let Err(error) = db.write("pokemon", FREE_STALE_LINK_SQL, &[json!(seller_uid), json!(ct_product_id), json!(listing_id)]).await {
+    if let Err(error) = db
+        .write(
+            "pokemon",
+            FREE_STALE_LINK_SQL,
+            &[json!(seller_uid), json!(ct_product_id), json!(listing_id)],
+        )
+        .await
+    {
         if !error.is_table_missing() {
             return Err(error);
         }
@@ -351,7 +385,11 @@ pub async fn upsert_product_link(
                 json!(seller_uid),
                 json!(ct_product_id),
                 json!(listing_id),
-                json!(if blueprint_id.is_empty() { String::new() } else { blueprint_id.to_string() }),
+                json!(if blueprint_id.is_empty() {
+                    String::new()
+                } else {
+                    blueprint_id.to_string()
+                }),
                 json!(quantity),
                 json!(origin),
                 json!(missing_from_ct),
@@ -383,7 +421,10 @@ pub async fn record_seller_sync(
                 json!(seller_uid),
                 json!(ok),
                 json!(incomplete),
-                json!(clean_text(Some(if error.is_empty() { "" } else { error }), 500)),
+                json!(clean_text(
+                    Some(if error.is_empty() { "" } else { error }),
+                    500
+                )),
                 json!(summary.to_string()),
                 json!(complete),
                 json!(export_count),
@@ -398,7 +439,10 @@ pub async fn record_seller_sync(
 }
 
 pub async fn read_seller_sync(db: &DbPools, seller_uid: &str) -> ApiResult<Option<Value>> {
-    match db.query("pokemon", READ_SELLER_SYNC_SQL, &[json!(seller_uid)]).await {
+    match db
+        .query("pokemon", READ_SELLER_SYNC_SQL, &[json!(seller_uid)])
+        .await
+    {
         Ok(rows) => Ok(rows.first().cloned()),
         Err(error) if error.is_table_missing() => Ok(None),
         Err(error) => Err(error),
@@ -420,9 +464,17 @@ pub async fn card_metadata_many(db: &DbPools, card_ids: &[String], game: &str) -
         return json!({});
     }
     let game = crate::db::normalize_game(game);
-    let fallback = if game == "pokemon" { "Pokemon".to_string() } else { game.clone() };
+    let fallback = if game == "pokemon" {
+        "Pokemon".to_string()
+    } else {
+        game.clone()
+    };
     match db
-        .query(&game, CARD_METADATA_MANY_SQL, &[json!(ids), json!(fallback)])
+        .query(
+            &game,
+            CARD_METADATA_MANY_SQL,
+            &[json!(ids), json!(fallback)],
+        )
         .await
     {
         Ok(rows) => {
@@ -441,7 +493,11 @@ pub async fn card_metadata_many(db: &DbPools, card_ids: &[String], game: &str) -
 }
 
 /// `applyCtQuantity` — absolute CT quantity minus checkout holds.
-pub async fn apply_ct_quantity(db: &DbPools, listing_id: &str, quantity: i64) -> ApiResult<Option<Value>> {
+pub async fn apply_ct_quantity(
+    db: &DbPools,
+    listing_id: &str,
+    quantity: i64,
+) -> ApiResult<Option<Value>> {
     apply_ct_quantity_since(db, listing_id, quantity, None).await
 }
 
@@ -459,21 +515,31 @@ pub async fn apply_ct_quantity_since(
     let qty = quantity.clamp(0, 999_999);
     let since = export_started_at.map(|at| json!(at)).unwrap_or(Value::Null);
     let rows = db
-        .write("pokemon", APPLY_CT_QUANTITY_SQL, &[json!(listing_id), json!(qty), since])
+        .write(
+            "pokemon",
+            APPLY_CT_QUANTITY_SQL,
+            &[json!(listing_id), json!(qty), since],
+        )
         .await?;
     Ok(rows.first().cloned())
 }
 
 /// The writer's clock, the same clock that stamps `updated_at`.
 pub async fn writer_clock(db: &DbPools) -> Option<String> {
-    match db.write("pokemon", "select clock_timestamp()::text as now", &[]).await {
+    match db
+        .write("pokemon", "select clock_timestamp()::text as now", &[])
+        .await
+    {
         Ok(rows) => rows
             .first()
             .and_then(|row| row.get("now"))
             .and_then(Value::as_str)
             .map(str::to_string),
         Err(error) => {
-            tracing::warn!("cardtrader reconcile writer clock unavailable: {}", error.message);
+            tracing::warn!(
+                "cardtrader reconcile writer clock unavailable: {}",
+                error.message
+            );
             None
         }
     }
@@ -486,7 +552,11 @@ pub fn import_lock_key(seller_uid: &str, source_listing_id: &str) -> String {
 
 /// A product's Pokoin price: its CardTrader ask net of the commission the
 /// seller pays on it, whole PKN (prices are digits only).
-pub fn net_product_prices(products: &mut [NormalizedProduct], rule: crate::ct_fees::FeeRule, channel: crate::ct_fees::Channel) {
+pub fn net_product_prices(
+    products: &mut [NormalizedProduct],
+    rule: crate::ct_fees::FeeRule,
+    channel: crate::ct_fees::Channel,
+) {
     for product in products {
         product.price_pkn = product
             .price_pkn
@@ -497,7 +567,9 @@ pub fn net_product_prices(products: &mut [NormalizedProduct], rule: crate::ct_fe
 
 /// `delistCtListing` — seller removed it on CardTrader: inactive, not sold.
 pub async fn delist_ct_listing(db: &DbPools, listing_id: &str) -> ApiResult<Option<Value>> {
-    let rows = db.write("pokemon", DELIST_CT_LISTING_SQL, &[json!(listing_id)]).await?;
+    let rows = db
+        .write("pokemon", DELIST_CT_LISTING_SQL, &[json!(listing_id)])
+        .await?;
     Ok(rows.first().cloned())
 }
 
@@ -518,17 +590,41 @@ const LINK_PENDING_GROUP_SQL: &str = r#"
 "#;
 
 /// `linkExistingListing` — attach a pokoin-only listing to the CT product.
-pub async fn link_existing_listing(db: &DbPools, listing_id: &str, product: &NormalizedProduct) -> ApiResult<Option<Value>> {
+pub async fn link_existing_listing(
+    db: &DbPools,
+    listing_id: &str,
+    product: &NormalizedProduct,
+) -> ApiResult<Option<Value>> {
     let source_listing_id = ct_source_listing_id(&product.id);
-    let claimed = db.write("pokemon", LINK_PENDING_GROUP_SQL, &[json!(listing_id), json!(source_listing_id)]).await?;
+    let claimed = db
+        .write(
+            "pokemon",
+            LINK_PENDING_GROUP_SQL,
+            &[json!(listing_id), json!(source_listing_id)],
+        )
+        .await?;
     if !claimed.is_empty() {
         let id = listing_id.to_string();
         let copies: i64 = claimed
             .iter()
-            .filter(|row| matches!(row.get("status").and_then(Value::as_str), Some("active") | Some("paused")))
-            .map(|row| row.get("quantity_available").and_then(Value::as_i64).unwrap_or(0).max(0))
+            .filter(|row| {
+                matches!(
+                    row.get("status").and_then(Value::as_str),
+                    Some("active") | Some("paused")
+                )
+            })
+            .map(|row| {
+                row.get("quantity_available")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0)
+                    .max(0)
+            })
             .sum();
-        let mut row = claimed.iter().find(|row| clean_text_value(row.get("id").unwrap_or(&Value::Null), 80) == id).or(claimed.first()).cloned();
+        let mut row = claimed
+            .iter()
+            .find(|row| clean_text_value(row.get("id").unwrap_or(&Value::Null), 80) == id)
+            .or(claimed.first())
+            .cloned();
         if let Some(row) = row.as_mut() {
             // What the claimed copies hold now: a copy sold or removed on
             // Pokoin while the create was in doubt is still on the product.
@@ -567,18 +663,24 @@ pub async fn create_imported_listing(
     let qty = product.quantity.clamp(0, 999_999);
     let price_pkn = product.price_pkn;
     let Some(price_pkn) = price_pkn.filter(|p| *p > 0.0) else {
-        return Err(ApiError::new(500, "CardTrader product has no usable price.").with_code("no_price"));
+        return Err(
+            ApiError::new(500, "CardTrader product has no usable price.").with_code("no_price"),
+        );
     };
     if qty <= 0 {
-        return Err(ApiError::new(500, "CardTrader product quantity is zero.").with_code("zero_qty"));
+        return Err(
+            ApiError::new(500, "CardTrader product quantity is zero.").with_code("zero_qty")
+        );
     }
     let source_listing_id = ct_source_listing_id(&product.id);
     let country = clean_text(Some(seller_country), 2).to_uppercase();
-    let country_code = if country.len() == 2 && country.chars().all(|c| c.is_ascii_uppercase()) && country != "EU" {
-        country
-    } else {
-        String::new()
-    };
+    let country_code =
+        if country.len() == 2 && country.chars().all(|c| c.is_ascii_uppercase()) && country != "EU"
+        {
+            country
+        } else {
+            String::new()
+        };
     let stock_location = clean_text(Some(location), 120);
 
     // Find-then-insert runs in one writer transaction under an advisory lock
@@ -591,19 +693,38 @@ pub async fn create_imported_listing(
         .execute(&mut *tx)
         .await?;
     let find_params = [json!(seller_uid), json!(source_listing_id)];
-    let existing = rows_to_json(&bound_query(FIND_EXISTING_BY_SOURCE_SQL, &find_params).fetch_all(&mut *tx).await?);
+    let existing = rows_to_json(
+        &bound_query(FIND_EXISTING_BY_SOURCE_SQL, &find_params)
+            .fetch_all(&mut *tx)
+            .await?,
+    );
     if let Some(found) = existing.first().cloned() {
         let found_status = clean_text_value(found.get("status").unwrap_or(&Value::Null), 40);
         let found_location = clean_text_value(found.get("location").unwrap_or(&Value::Null), 120);
         let write = if found_status == "inactive" && reactivate_hidden {
-            Some((REACTIVATE_HIDDEN_SQL, vec![found["id"].clone(), json!(qty), json!(price_pkn), json!(stock_location)]))
+            Some((
+                REACTIVATE_HIDDEN_SQL,
+                vec![
+                    found["id"].clone(),
+                    json!(qty),
+                    json!(price_pkn),
+                    json!(stock_location),
+                ],
+            ))
         } else if !stock_location.is_empty() && found_location.is_empty() {
-            Some((PATCH_LOCATION_IF_EMPTY_SQL, vec![found["id"].clone(), json!(stock_location)]))
+            Some((
+                PATCH_LOCATION_IF_EMPTY_SQL,
+                vec![found["id"].clone(), json!(stock_location)],
+            ))
         } else {
             None
         };
         let row = match write {
-            Some((sql, params)) => rows_to_json(&bound_query(sql, &params).fetch_all(&mut *tx).await?).first().cloned(),
+            Some((sql, params)) => {
+                rows_to_json(&bound_query(sql, &params).fetch_all(&mut *tx).await?)
+                    .first()
+                    .cloned()
+            }
             None => None,
         };
         tx.commit().await?;
@@ -625,7 +746,11 @@ pub async fn create_imported_listing(
             marketplace_game.to_string()
         }
     };
-    let game = if marketplace_game.is_empty() { "pokemon" } else { marketplace_game };
+    let game = if marketplace_game.is_empty() {
+        "pokemon"
+    } else {
+        marketplace_game
+    };
     // Every game's seller listings live in the shared marketplace writer
     // (marketplace_game column), as in Node. The port wrote non-Pokemon
     // imports to the per-game writer, which load_seller_listings never reads,
@@ -633,7 +758,11 @@ pub async fn create_imported_listing(
     let insert_params = [
         json!(card_id),
         json!(seller_uid),
-        json!(if clean_text(Some(seller_name), 120).is_empty() { "Pokoin seller".to_string() } else { clean_text(Some(seller_name), 120) }),
+        json!(if clean_text(Some(seller_name), 120).is_empty() {
+            "Pokoin seller".to_string()
+        } else {
+            clean_text(Some(seller_name), 120)
+        }),
         json!(country_code),
         json!(product.condition),
         json!(product.language),
@@ -642,31 +771,61 @@ pub async fn create_imported_listing(
         json!(product.signed),
         json!(product.reverse),
         json!(product.first_edition),
-        json!(if product.reverse { "reverse" } else { "standard" }),
+        json!(if product.reverse {
+            "reverse"
+        } else {
+            "standard"
+        }),
         json!(product.graded),
-        json!(if product.description.is_empty() { String::new() } else { product.description.clone() }),
+        json!(if product.description.is_empty() {
+            String::new()
+        } else {
+            product.description.clone()
+        }),
         json!(SOURCE_IMPORT),
         json!(source_listing_id),
-        json!(if card_name.is_empty() { card_id.to_string() } else { card_name }),
-        json!(clean_text_value(meta.get("card_image_url").unwrap_or(&Value::Null), 800)),
+        json!(if card_name.is_empty() {
+            card_id.to_string()
+        } else {
+            card_name
+        }),
+        json!(clean_text_value(
+            meta.get("card_image_url").unwrap_or(&Value::Null),
+            800
+        )),
         json!(set_name),
-        json!(clean_text_value(meta.get("collector_number").unwrap_or(&Value::Null), 80)),
+        json!(clean_text_value(
+            meta.get("collector_number").unwrap_or(&Value::Null),
+            80
+        )),
         json!(product.altered),
         json!(game),
         json!(stock_location),
     ];
-    let rows = rows_to_json(&bound_query(CREATE_IMPORTED_LISTING_SQL, &insert_params).fetch_all(&mut *tx).await?);
+    let rows = rows_to_json(
+        &bound_query(CREATE_IMPORTED_LISTING_SQL, &insert_params)
+            .fetch_all(&mut *tx)
+            .await?,
+    );
     tx.commit().await?;
     Ok(rows.first().cloned())
 }
 
 /// `hideImportedCardTraderListings` — disconnect/1-DR hide path.
-pub async fn hide_imported_cardtrader_listings(db: &DbPools, seller_uid: &str, keep_sold_out: bool) -> ApiResult<i64> {
+pub async fn hide_imported_cardtrader_listings(
+    db: &DbPools,
+    seller_uid: &str,
+    keep_sold_out: bool,
+) -> ApiResult<i64> {
     let rows = db
         .write(
             "pokemon",
             HIDE_IMPORTED_LISTINGS_SQL,
-            &[json!(seller_uid), json!(SOURCE_IMPORT), json!(keep_sold_out)],
+            &[
+                json!(seller_uid),
+                json!(SOURCE_IMPORT),
+                json!(keep_sold_out),
+            ],
         )
         .await?;
     let _ = db
@@ -681,7 +840,11 @@ pub async fn hide_imported_cardtrader_listings(db: &DbPools, seller_uid: &str, k
         let card_id = clean_text_value(row.get("card_id").unwrap_or(&Value::Null), 80);
         if !card_id.is_empty() && seen.insert(card_id.clone()) {
             let _ = db
-                .write("pokemon", "select public.refresh_marketplace_blueprint_price_summary($1)", &[json!(card_id)])
+                .write(
+                    "pokemon",
+                    "select public.refresh_marketplace_blueprint_price_summary($1)",
+                    &[json!(card_id)],
+                )
                 .await;
         }
     }
@@ -693,7 +856,10 @@ pub async fn hide_imported_cardtrader_listings(db: &DbPools, seller_uid: &str, k
 /// stock — they are CardTrader's, re-imported on reconnect) and the 1-DR
 /// asset mirror. `sold_out` rows stay: they are the seller's sales history
 /// and feed sold comps. Returns (deleted listings, deleted 1-DR assets).
-pub async fn delete_imported_cardtrader_stock(db: &DbPools, seller_uid: &str) -> ApiResult<(i64, i64)> {
+pub async fn delete_imported_cardtrader_stock(
+    db: &DbPools,
+    seller_uid: &str,
+) -> ApiResult<(i64, i64)> {
     let listings = db
         .write(
             "pokemon",
@@ -725,16 +891,31 @@ pub async fn delete_imported_cardtrader_stock(db: &DbPools, seller_uid: &str) ->
         let card_id = clean_text_value(row.get("card_id").unwrap_or(&Value::Null), 80);
         if !card_id.is_empty() && seen.insert(card_id.clone()) {
             let _ = db
-                .write("pokemon", "select public.refresh_marketplace_blueprint_price_summary($1)", &[json!(card_id)])
+                .write(
+                    "pokemon",
+                    "select public.refresh_marketplace_blueprint_price_summary($1)",
+                    &[json!(card_id)],
+                )
                 .await;
         }
     }
     Ok((listings.len() as i64, assets.len() as i64))
 }
 
-pub async fn read_one_day_ready_assets(db: &DbPools, seller_uid: &str, limit: i64) -> ApiResult<Vec<Value>> {
+pub async fn read_one_day_ready_assets(
+    db: &DbPools,
+    seller_uid: &str,
+    limit: i64,
+) -> ApiResult<Vec<Value>> {
     let bounded = limit.clamp(1, 2000);
-    match db.query("pokemon", READ_1DR_ASSETS_SQL, &[json!(seller_uid), json!(bounded)]).await {
+    match db
+        .query(
+            "pokemon",
+            READ_1DR_ASSETS_SQL,
+            &[json!(seller_uid), json!(bounded)],
+        )
+        .await
+    {
         Ok(rows) => Ok(rows),
         Err(error) if error.is_table_missing() => Ok(Vec::new()),
         Err(error) => Err(error),
@@ -780,7 +961,20 @@ pub struct ReconcileArgs<'a> {
 }
 
 pub async fn reconcile_cardtrader_inventory(args: ReconcileArgs<'_>) -> ApiResult<Value> {
-    let ReconcileArgs { firestore, db, ct, uid, seller_name, token, one_day_ready, on_progress, power_tools_by_game, preview_games_only, direction, exclusive } = args;
+    let ReconcileArgs {
+        firestore,
+        db,
+        ct,
+        uid,
+        seller_name,
+        token,
+        one_day_ready,
+        on_progress,
+        power_tools_by_game,
+        preview_games_only,
+        direction,
+        exclusive,
+    } = args;
     let emit = |partial: Value| {
         if let Some(callback) = &on_progress {
             callback(partial);
@@ -797,7 +991,17 @@ pub async fn reconcile_cardtrader_inventory(args: ReconcileArgs<'_>) -> ApiResul
         None => match ct_integration::decrypt_integration_token(firestore, &seller_uid).await {
             Ok(token) => token,
             Err(error) => {
-                let _ = record_seller_sync(db, &seller_uid, false, true, &error.message, &summary, 0, false).await;
+                let _ = record_seller_sync(
+                    db,
+                    &seller_uid,
+                    false,
+                    true,
+                    &error.message,
+                    &summary,
+                    0,
+                    false,
+                )
+                .await;
                 return Ok(json!({
                     "ok": false, "incomplete": true, "connected": false,
                     "destructiveSkipped": true,
@@ -811,7 +1015,8 @@ pub async fn reconcile_cardtrader_inventory(args: ReconcileArgs<'_>) -> ApiResul
     let mut seller_country = String::new();
     if let Ok(user) = firestore.get_doc("users", &seller_uid).await {
         if user.exists {
-            let raw = clean_text_value(user.data.get("shipFromCountry").unwrap_or(&Value::Null), 2).to_uppercase();
+            let raw = clean_text_value(user.data.get("shipFromCountry").unwrap_or(&Value::Null), 2)
+                .to_uppercase();
             if raw.len() == 2 && raw.chars().all(|c| c.is_ascii_uppercase()) && raw != "EU" {
                 seller_country = raw;
             }
@@ -828,7 +1033,17 @@ pub async fn reconcile_cardtrader_inventory(args: ReconcileArgs<'_>) -> ApiResul
                 ready
             }
             Err(error) => {
-                let _ = record_seller_sync(db, &seller_uid, false, true, &error.message, &summary, 0, false).await;
+                let _ = record_seller_sync(
+                    db,
+                    &seller_uid,
+                    false,
+                    true,
+                    &error.message,
+                    &summary,
+                    0,
+                    false,
+                )
+                .await;
                 return Ok(json!({
                     "ok": false, "incomplete": true, "connected": true,
                     "destructiveSkipped": true,
@@ -848,7 +1063,17 @@ pub async fn reconcile_cardtrader_inventory(args: ReconcileArgs<'_>) -> ApiResul
         Err(error) => {
             summary["errors"].incr(1);
             summary["errorItems"].as_array_mut().unwrap().push(json!({ "reason": if error.message.is_empty() { "export_failed".to_string() } else { error.message.clone() } }));
-            let _ = record_seller_sync(db, &seller_uid, false, true, &error.message, &summary, 0, false).await;
+            let _ = record_seller_sync(
+                db,
+                &seller_uid,
+                false,
+                true,
+                &error.message,
+                &summary,
+                0,
+                false,
+            )
+            .await;
             return Ok(json!({
                 "ok": false, "incomplete": true, "connected": true, "destructiveSkipped": true,
                 "error": if error.message.is_empty() { "CardTrader inventory export failed.".to_string() } else { error.message.clone() },
@@ -886,11 +1111,25 @@ pub async fn reconcile_cardtrader_inventory(args: ReconcileArgs<'_>) -> ApiResul
         preview["phase"] = json!("preview_games");
         preview["games"] = games.clone();
         preview["previewGamesOnly"] = json!(true);
-        return Ok(json!({ "ok": true, "connected": true, "previewGamesOnly": true, "games": games, "summary": preview }));
+        return Ok(
+            json!({ "ok": true, "connected": true, "previewGamesOnly": true, "games": games, "summary": preview }),
+        );
     }
 
     if one_day_ready {
-        return reconcile_one_day_ready_assets(db, firestore, ct, &seller_uid, products, allow_destructive, gate_reason, &mut summary, &emit, &token).await;
+        return reconcile_one_day_ready_assets(
+            db,
+            firestore,
+            ct,
+            &seller_uid,
+            products,
+            allow_destructive,
+            gate_reason,
+            &mut summary,
+            &emit,
+            &token,
+        )
+        .await;
     }
 
     // Pokoin prices a CardTrader product at what the seller nets there, after
@@ -934,16 +1173,23 @@ pub async fn reconcile_cardtrader_inventory(args: ReconcileArgs<'_>) -> ApiResul
     .await?;
     let mut amended = false;
     if let Some(by_game) = power_tools_by_game.as_ref() {
-        let (mut reconcile, locations) = crate::cardtrader::link::power_tools_reconcile(products, by_game);
-        match crate::cardtrader::link::apply_power_tools_locations(db, &seller_uid, &locations).await {
+        let (mut reconcile, locations) =
+            crate::cardtrader::link::power_tools_reconcile(products, by_game);
+        match crate::cardtrader::link::apply_power_tools_locations(db, &seller_uid, &locations)
+            .await
+        {
             Ok(applied) => reconcile["locationsApplied"] = json!(applied),
             Err(error) => {
                 reconcile["error"] = json!(error.message);
                 result["summary"]["errors"].incr(1);
             }
         }
-        let review = reconcile["ctOnly"].as_array().is_some_and(|rows| !rows.is_empty())
-            || reconcile["ptOnly"].as_array().is_some_and(|rows| !rows.is_empty());
+        let review = reconcile["ctOnly"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty())
+            || reconcile["ptOnly"]
+                .as_array()
+                .is_some_and(|rows| !rows.is_empty());
         result["summary"]["powerToolsReconcile"] = reconcile;
         result["summary"]["needsPowerToolsReview"] = json!(review);
         amended = true;
@@ -959,19 +1205,22 @@ pub async fn reconcile_cardtrader_inventory(args: ReconcileArgs<'_>) -> ApiResul
     // Pokoin → CardTrader: list what is only on Pokoin, after the plan linked
     // every Pokoin listing that already has a CardTrader twin.
     if direction.pushes() {
-        let pushed = match crate::cardtrader::link::push_gate(result["complete"] == true, exclusive) {
+        let pushed = match crate::cardtrader::link::push_gate(result["complete"] == true, exclusive)
+        {
             Some(reason) => json!({ "blocked": reason, "pushed": 0 }),
-            None => crate::cardtrader::link::push_unlisted(
-                db,
-                ct,
-                &token,
-                &seller_uid,
-                crate::cardtrader::link::PushBudget::from_env(),
-                products,
-                export_started_at.as_deref(),
-                channel,
-            )
-            .await,
+            None => {
+                crate::cardtrader::link::push_unlisted(
+                    db,
+                    ct,
+                    &token,
+                    &seller_uid,
+                    crate::cardtrader::link::PushBudget::from_env(),
+                    products,
+                    export_started_at.as_deref(),
+                    channel,
+                )
+                .await
+            }
         };
         if pushed.get("error").is_some_and(|error| !error.is_null()) {
             result["summary"]["errors"].incr(1);
@@ -989,7 +1238,11 @@ pub async fn reconcile_cardtrader_inventory(args: ReconcileArgs<'_>) -> ApiResul
             &seller_uid,
             result["summary"]["errors"].as_i64().unwrap_or(0) == 0,
             !complete,
-            if complete { "" } else { result["gateReason"].as_str().unwrap_or_default() },
+            if complete {
+                ""
+            } else {
+                result["gateReason"].as_str().unwrap_or_default()
+            },
             &result["summary"],
             result["summary"]["inventory"].as_i64().unwrap_or(0),
             complete,
@@ -1139,11 +1392,26 @@ async fn backfill_unlocated_ct_listings(
 /// reconcile, as a trait so the executor runs against an in-memory store in
 /// tests. [`PgReconcileStore`] is the production one.
 pub(crate) trait ReconcileStore: Send + Sync {
-    fn seller_listings<'a>(&'a self, seller_uid: &'a str) -> BoxFuture<'a, ApiResult<Vec<ListingRow>>>;
-    fn link_missing_flags<'a>(&'a self, seller_uid: &'a str) -> BoxFuture<'a, ApiResult<HashMap<String, bool>>>;
+    fn seller_listings<'a>(
+        &'a self,
+        seller_uid: &'a str,
+    ) -> BoxFuture<'a, ApiResult<Vec<ListingRow>>>;
+    fn link_missing_flags<'a>(
+        &'a self,
+        seller_uid: &'a str,
+    ) -> BoxFuture<'a, ApiResult<HashMap<String, bool>>>;
     fn card_metadata<'a>(&'a self, card_ids: &'a [String]) -> BoxFuture<'a, Value>;
-    fn apply_quantity<'a>(&'a self, listing_id: &'a str, quantity: i64, export_started_at: Option<&'a str>) -> BoxFuture<'a, ApiResult<Option<Value>>>;
-    fn link_listing<'a>(&'a self, listing_id: &'a str, product: &'a NormalizedProduct) -> BoxFuture<'a, ApiResult<Option<Value>>>;
+    fn apply_quantity<'a>(
+        &'a self,
+        listing_id: &'a str,
+        quantity: i64,
+        export_started_at: Option<&'a str>,
+    ) -> BoxFuture<'a, ApiResult<Option<Value>>>;
+    fn link_listing<'a>(
+        &'a self,
+        listing_id: &'a str,
+        product: &'a NormalizedProduct,
+    ) -> BoxFuture<'a, ApiResult<Option<Value>>>;
     #[allow(clippy::too_many_arguments)]
     fn import_listing<'a>(
         &'a self,
@@ -1161,13 +1429,21 @@ pub(crate) trait ReconcileStore: Send + Sync {
     /// quantity is left alone until the job closes them.
     /// `Err` when they cannot be read (the table missing included): the
     /// caller then holds every shared product's quantity.
-    fn consolidating<'a>(&'a self, _seller_uid: &'a str) -> BoxFuture<'a, Result<HashSet<String>, String>> {
+    fn consolidating<'a>(
+        &'a self,
+        _seller_uid: &'a str,
+    ) -> BoxFuture<'a, Result<HashSet<String>, String>> {
         Box::pin(async { Ok(HashSet::new()) })
     }
     /// Whether any member of a product (`source`) was written after the
     /// export was taken: then the export may predate a sale or an edit, and a
     /// copy the group gains from it may not exist.
-    fn group_written_after<'a>(&'a self, _seller_uid: &'a str, _source: &'a str, _since: &'a str) -> BoxFuture<'a, bool> {
+    fn group_written_after<'a>(
+        &'a self,
+        _seller_uid: &'a str,
+        _source: &'a str,
+        _since: &'a str,
+    ) -> BoxFuture<'a, bool> {
         Box::pin(async { false })
     }
     /// Whether an active listing still sells from this CardTrader product
@@ -1203,28 +1479,117 @@ pub(crate) trait ReconcileStore: Send + Sync {
         export_count: i64,
         complete: bool,
     ) -> BoxFuture<'a, ApiResult<()>>;
+
+    /// Whether the ask-and-remember decision flow is on. `true` for the real
+    /// store (Postgres + migration 167) and the decision tests; `false` for the
+    /// legacy in-memory mocks, so their behaviour is byte-identical to before.
+    fn decisions_enabled(&self) -> bool {
+        false
+    }
+    /// Every remembered decision for the seller, keyed by `ct_product_id`.
+    fn load_decisions<'a>(
+        &'a self,
+        _seller_uid: &'a str,
+    ) -> BoxFuture<'a, ApiResult<HashMap<String, DecisionRecord>>> {
+        Box::pin(async { Ok(HashMap::new()) })
+    }
+    /// The off-sale Pokoin listing behind a CT product: `(listing_id, status,
+    /// card_name)`, `None` when the product is CT-only (never on Pokoin).
+    fn find_existing_off_sale<'a>(
+        &'a self,
+        _seller_uid: &'a str,
+        _ct_product_id: &'a str,
+    ) -> BoxFuture<'a, ApiResult<Option<(String, String, String)>>> {
+        Box::pin(async { Ok(None) })
+    }
+    /// Record (or refresh) a pending mismatch; `true` when the caller should
+    /// notify (pending and not yet notified).
+    fn upsert_pending_decision<'a>(
+        &'a self,
+        _seller_uid: &'a str,
+        _item: &'a PendingPromptCandidate,
+    ) -> BoxFuture<'a, ApiResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+    /// Stamp the batched prompt's event id on the notified products.
+    fn mark_decisions_notified<'a>(
+        &'a self,
+        _seller_uid: &'a str,
+        _ct_product_ids: &'a [String],
+        _event_id: &'a str,
+    ) -> BoxFuture<'a, ApiResult<()>> {
+        Box::pin(async { Ok(()) })
+    }
+    /// Stamp `resolved_at` once a decision has been carried out.
+    fn mark_decision_resolved<'a>(
+        &'a self,
+        _seller_uid: &'a str,
+        _ct_product_id: &'a str,
+    ) -> BoxFuture<'a, ApiResult<()>> {
+        Box::pin(async { Ok(()) })
+    }
+    /// Delete pending rows a complete export no longer contains; the count.
+    fn prune_absent_pending_decisions<'a>(
+        &'a self,
+        _seller_uid: &'a str,
+        _present_ct_ids: &'a [String],
+    ) -> BoxFuture<'a, ApiResult<i64>> {
+        Box::pin(async { Ok(0) })
+    }
 }
 
 pub(crate) struct PgReconcileStore<'d>(pub &'d DbPools);
 
 impl ReconcileStore for PgReconcileStore<'_> {
-    fn seller_listings<'a>(&'a self, seller_uid: &'a str) -> BoxFuture<'a, ApiResult<Vec<ListingRow>>> {
+    fn seller_listings<'a>(
+        &'a self,
+        seller_uid: &'a str,
+    ) -> BoxFuture<'a, ApiResult<Vec<ListingRow>>> {
         Box::pin(load_seller_listings(self.0, seller_uid))
     }
 
-    fn consolidating<'a>(&'a self, seller_uid: &'a str) -> BoxFuture<'a, Result<HashSet<String>, String>> {
+    fn consolidating<'a>(
+        &'a self,
+        seller_uid: &'a str,
+    ) -> BoxFuture<'a, Result<HashSet<String>, String>> {
         Box::pin(async move {
-            match self.0.write("pokemon", OPEN_CONSOLIDATIONS_SQL, &[json!(seller_uid)]).await {
-                Ok(rows) => Ok(rows.iter().map(|row| clean_text_value(row.get("kept_product_id").unwrap_or(&Value::Null), 80)).collect()),
+            match self
+                .0
+                .write("pokemon", OPEN_CONSOLIDATIONS_SQL, &[json!(seller_uid)])
+                .await
+            {
+                Ok(rows) => Ok(rows
+                    .iter()
+                    .map(|row| {
+                        clean_text_value(row.get("kept_product_id").unwrap_or(&Value::Null), 80)
+                    })
+                    .collect()),
                 Err(error) => Err(error.message),
             }
         })
     }
 
-    fn group_written_after<'a>(&'a self, seller_uid: &'a str, source: &'a str, since: &'a str) -> BoxFuture<'a, bool> {
+    fn group_written_after<'a>(
+        &'a self,
+        seller_uid: &'a str,
+        source: &'a str,
+        since: &'a str,
+    ) -> BoxFuture<'a, bool> {
         Box::pin(async move {
-            match self.0.write("pokemon", GROUP_WRITTEN_AFTER_SQL, &[json!(seller_uid), json!(source), json!(since)]).await {
-                Ok(rows) => rows.first().and_then(|row| row.get("fresh")).and_then(Value::as_bool).unwrap_or(true),
+            match self
+                .0
+                .write(
+                    "pokemon",
+                    GROUP_WRITTEN_AFTER_SQL,
+                    &[json!(seller_uid), json!(source), json!(since)],
+                )
+                .await
+            {
+                Ok(rows) => rows
+                    .first()
+                    .and_then(|row| row.get("fresh"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true),
                 // Unknown: refuse the raise.
                 Err(_) => true,
             }
@@ -1254,7 +1619,10 @@ impl ReconcileStore for PgReconcileStore<'_> {
         })
     }
 
-    fn link_missing_flags<'a>(&'a self, seller_uid: &'a str) -> BoxFuture<'a, ApiResult<HashMap<String, bool>>> {
+    fn link_missing_flags<'a>(
+        &'a self,
+        seller_uid: &'a str,
+    ) -> BoxFuture<'a, ApiResult<HashMap<String, bool>>> {
         Box::pin(load_link_missing_flags(self.0, seller_uid))
     }
 
@@ -1262,11 +1630,25 @@ impl ReconcileStore for PgReconcileStore<'_> {
         Box::pin(card_metadata_many(self.0, card_ids, "pokemon"))
     }
 
-    fn apply_quantity<'a>(&'a self, listing_id: &'a str, quantity: i64, export_started_at: Option<&'a str>) -> BoxFuture<'a, ApiResult<Option<Value>>> {
-        Box::pin(apply_ct_quantity_since(self.0, listing_id, quantity, export_started_at))
+    fn apply_quantity<'a>(
+        &'a self,
+        listing_id: &'a str,
+        quantity: i64,
+        export_started_at: Option<&'a str>,
+    ) -> BoxFuture<'a, ApiResult<Option<Value>>> {
+        Box::pin(apply_ct_quantity_since(
+            self.0,
+            listing_id,
+            quantity,
+            export_started_at,
+        ))
     }
 
-    fn link_listing<'a>(&'a self, listing_id: &'a str, product: &'a NormalizedProduct) -> BoxFuture<'a, ApiResult<Option<Value>>> {
+    fn link_listing<'a>(
+        &'a self,
+        listing_id: &'a str,
+        product: &'a NormalizedProduct,
+    ) -> BoxFuture<'a, ApiResult<Option<Value>>> {
         Box::pin(link_existing_listing(self.0, listing_id, product))
     }
 
@@ -1314,7 +1696,16 @@ impl ReconcileStore for PgReconcileStore<'_> {
         origin: &'a str,
         missing_from_ct: bool,
     ) -> BoxFuture<'a, ApiResult<()>> {
-        Box::pin(upsert_product_link(self.0, seller_uid, ct_product_id, listing_id, blueprint_id, quantity, origin, missing_from_ct))
+        Box::pin(upsert_product_link(
+            self.0,
+            seller_uid,
+            ct_product_id,
+            listing_id,
+            blueprint_id,
+            quantity,
+            origin,
+            missing_from_ct,
+        ))
     }
 
     fn record_sync<'a>(
@@ -1327,7 +1718,102 @@ impl ReconcileStore for PgReconcileStore<'_> {
         export_count: i64,
         complete: bool,
     ) -> BoxFuture<'a, ApiResult<()>> {
-        Box::pin(record_seller_sync(self.0, seller_uid, ok, incomplete, error, summary, export_count, complete))
+        Box::pin(record_seller_sync(
+            self.0,
+            seller_uid,
+            ok,
+            incomplete,
+            error,
+            summary,
+            export_count,
+            complete,
+        ))
+    }
+
+    fn decisions_enabled(&self) -> bool {
+        true
+    }
+
+    fn load_decisions<'a>(
+        &'a self,
+        seller_uid: &'a str,
+    ) -> BoxFuture<'a, ApiResult<HashMap<String, DecisionRecord>>> {
+        Box::pin(
+            async move { crate::cardtrader::decisions::load_decisions(self.0, seller_uid).await },
+        )
+    }
+
+    fn find_existing_off_sale<'a>(
+        &'a self,
+        seller_uid: &'a str,
+        ct_product_id: &'a str,
+    ) -> BoxFuture<'a, ApiResult<Option<(String, String, String)>>> {
+        Box::pin(async move {
+            let source = ct_source_listing_id(ct_product_id);
+            let rows = self
+                .0
+                .write(
+                    "pokemon",
+                    FIND_EXISTING_OFF_SALE_SQL,
+                    &[json!(seller_uid), json!(source)],
+                )
+                .await?;
+            Ok(rows.first().map(|row| {
+                (
+                    clean_text_value(row.get("id").unwrap_or(&Value::Null), 80),
+                    clean_text_value(row.get("status").unwrap_or(&Value::Null), 20),
+                    clean_text_value(row.get("card_name").unwrap_or(&Value::Null), 240),
+                )
+            }))
+        })
+    }
+
+    fn upsert_pending_decision<'a>(
+        &'a self,
+        seller_uid: &'a str,
+        item: &'a PendingPromptCandidate,
+    ) -> BoxFuture<'a, ApiResult<bool>> {
+        Box::pin(async move {
+            crate::cardtrader::decisions::upsert_pending_mismatch(self.0, seller_uid, item).await
+        })
+    }
+
+    fn mark_decisions_notified<'a>(
+        &'a self,
+        seller_uid: &'a str,
+        ct_product_ids: &'a [String],
+        event_id: &'a str,
+    ) -> BoxFuture<'a, ApiResult<()>> {
+        Box::pin(async move {
+            crate::cardtrader::decisions::mark_notified(
+                self.0,
+                seller_uid,
+                ct_product_ids,
+                event_id,
+            )
+            .await
+        })
+    }
+
+    fn mark_decision_resolved<'a>(
+        &'a self,
+        seller_uid: &'a str,
+        ct_product_id: &'a str,
+    ) -> BoxFuture<'a, ApiResult<()>> {
+        Box::pin(async move {
+            crate::cardtrader::decisions::mark_resolved(self.0, seller_uid, ct_product_id).await
+        })
+    }
+
+    fn prune_absent_pending_decisions<'a>(
+        &'a self,
+        seller_uid: &'a str,
+        present_ct_ids: &'a [String],
+    ) -> BoxFuture<'a, ApiResult<i64>> {
+        Box::pin(async move {
+            crate::cardtrader::decisions::prune_absent_pending(self.0, seller_uid, present_ct_ids)
+                .await
+        })
     }
 }
 
@@ -1366,9 +1852,21 @@ pub(crate) async fn reconcile_linked_listings(
             None
         }
     };
-    let plan = plan_inventory_reconcile_with(export, &listings, &link_missing, consolidating.as_ref(), true, true);
-    let mut summary_note = consolidating.is_none().then_some("open_consolidations_unreadable");
-    let quantity_of: HashMap<&str, i64> = listings.iter().map(|row| (row.id.as_str(), row.quantity_available)).collect();
+    let plan = plan_inventory_reconcile_with(
+        export,
+        &listings,
+        &link_missing,
+        consolidating.as_ref(),
+        true,
+        true,
+    );
+    let mut summary_note = consolidating
+        .is_none()
+        .then_some("open_consolidations_unreadable");
+    let quantity_of: HashMap<&str, i64> = listings
+        .iter()
+        .map(|row| (row.id.as_str(), row.quantity_available))
+        .collect();
     let mut summary = plan.summary.clone();
     for key in APPLIED_COUNTERS {
         summary[key] = json!(0);
@@ -1383,25 +1881,47 @@ pub(crate) async fn reconcile_linked_listings(
     }
 
     // First row wins on a duplicate id, as the linear find did.
-    let mut product_by_id: HashMap<&str, &NormalizedProduct> = HashMap::with_capacity(export.products.len());
+    let mut product_by_id: HashMap<&str, &NormalizedProduct> =
+        HashMap::with_capacity(export.products.len());
     for product in &export.products {
         product_by_id.entry(product.id.as_str()).or_insert(product);
     }
 
+    // Ask-and-remember decisions: when on, a CT product with no active Pokoin
+    // listing is never force-imported nor auto-destroyed — it is recorded as a
+    // pending mismatch and queued for ONE batched Poko prompt, and a remembered
+    // choice is honoured. Loaded once; `newly_unnotified` collects the products
+    // whose prompt has not been sent yet this run.
+    let decisions_on = store.decisions_enabled();
+    let decisions = if decisions_on {
+        store.load_decisions(seller_uid).await.unwrap_or_default()
+    } else {
+        HashMap::new()
+    };
+    let mut newly_unnotified: Vec<PendingPromptCandidate> = Vec::new();
+
     emit(json!({ "phase": "export_done", "processed": 0, "total": plan.actions.len() }));
 
-    // Batch metadata for imports (per game).
+    // Batch metadata for imports (per game). With decisions on, every import
+    // candidate needs its card metadata for the prompt preview, not just the
+    // ones a push direction would import.
     let import_card_ids: Vec<String> = plan
         .actions
         .iter()
         .filter_map(|action| match action {
-            PlannedAction::Import { card_id, .. } if import_new && !card_id.is_empty() => Some(card_id.clone()),
+            PlannedAction::Import { card_id, .. }
+                if (import_new || decisions_on) && !card_id.is_empty() =>
+            {
+                Some(card_id.clone())
+            }
             _ => None,
         })
         .collect();
     let meta_by_card = store.card_metadata(&import_card_ids).await;
 
-    emit(json!({ "phase": "import", "processed": 0, "total": plan.actions.len(), "inventory": summary["inventory"], "pokemonInventory": summary["pokemonInventory"] }));
+    emit(
+        json!({ "phase": "import", "processed": 0, "total": plan.actions.len(), "inventory": summary["inventory"], "pokemonInventory": summary["pokemonInventory"] }),
+    );
 
     // A 429 stops auto-destroying ghosts for this run: the rest are reported and
     // retried by the next reconcile (their link row keeps `missing_from_ct =
@@ -1487,6 +2007,120 @@ pub(crate) async fn reconcile_linked_listings(
                         store.upsert_link(seller_uid, product_id, listing_id, &product.blueprint_id, quantity, origin, false).await?;
                     }
                     Ok(())
+                }
+                PlannedAction::Import { product_id, card_id, .. } if decisions_on => {
+                    let Some(product) = product_by_id.get(product_id.as_str()) else {
+                        return Ok(());
+                    };
+                    let decision = decisions.get(product_id.as_str()).map(|record| record.decision);
+                    match decision {
+                        // Remembered: leave it on CardTrader, never import or notify.
+                        // The plan counted this as an import; it is not one.
+                        Some(SyncDecision::KeepCtOnly) => {
+                            ensure_counter(&mut summary, "imported", -1);
+                            summary["keptCtOnly"].incr(1);
+                            Ok(())
+                        }
+                        // Remembered: import into Pokoin now (reactivating an
+                        // off-sale row), link it, and resolve the decision.
+                        Some(SyncDecision::ImportToPokoin) => {
+                            let meta = meta_by_card.get(card_id).cloned().unwrap_or(json!({}));
+                            let created = store
+                                .import_listing(seller_uid, seller_name, seller_country, product, card_id, true, &meta)
+                                .await?;
+                            let Some(created) = created else {
+                                summary["errors"].incr(1);
+                                summary["errorItems"].as_array_mut().unwrap().push(json!({ "ctProductId": product_id, "reason": "import_failed" }));
+                                return Ok(());
+                            };
+                            let listing_id = clean_text_value(created.get("id").unwrap_or(&Value::Null), 80);
+                            store
+                                .upsert_link(seller_uid, product_id, &listing_id, &product.blueprint_id, product.quantity, "import", false)
+                                .await?;
+                            // The plan already counted this import; nothing to add.
+                            let _ = store.mark_decision_resolved(seller_uid, product_id).await;
+                            Ok(())
+                        }
+                        // Remembered: take it off CardTrader. A CardTrader write,
+                        // so it needs the lock and a complete export, never a
+                        // product an active sibling still sells from, and stops on
+                        // the first 429 like the ghost pass.
+                        Some(SyncDecision::RemoveFromCt) => {
+                            // Never an import: undo the plan's count whatever the gates below do.
+                            ensure_counter(&mut summary, "imported", -1);
+                            if can_auto_destroy_ghosts && !ghost_destroy_stopped {
+                                let has_sibling = store.has_active_sibling(seller_uid, product_id).await.unwrap_or(true);
+                                if !has_sibling {
+                                    let _ = ct.update_product(token, product_id, json!({ "quantity": 0 })).await;
+                                    let existing = store.find_existing_off_sale(seller_uid, product_id).await.ok().flatten();
+                                    let listing_id = existing.as_ref().map(|(id, _, _)| id.as_str()).unwrap_or("");
+                                    let removed = match ct.destroy_product(token, product_id).await {
+                                        Ok(_) => true,
+                                        // Already gone off CardTrader: settled.
+                                        Err(error) if error.code.as_deref() == Some("cardtrader_http_404") => true,
+                                        Err(error) if error.code.as_deref() == Some("cardtrader_http_429") => {
+                                            ghost_destroy_stopped = true;
+                                            false
+                                        }
+                                        Err(_) => false,
+                                    };
+                                    if removed {
+                                        if !listing_id.is_empty() {
+                                            store
+                                                .upsert_link(seller_uid, product_id, listing_id, &product.blueprint_id, 0, "user_removed", true)
+                                                .await?;
+                                        }
+                                        summary["removedFromCt"].incr(1);
+                                        summary["ghostsDestroyed"].incr(1);
+                                        let _ = store.mark_decision_resolved(seller_uid, product_id).await;
+                                    } else {
+                                        summary["errors"].incr(1);
+                                    }
+                                }
+                            }
+                            Ok(())
+                        }
+                        // Pending or no decision yet: record the mismatch and
+                        // queue it for the one batched prompt. Never imported and
+                        // never destroyed here — that is the whole point.
+                        _ => {
+                            // Awaiting the seller: never an import, undo the plan's count.
+                            ensure_counter(&mut summary, "imported", -1);
+                            let existing = store.find_existing_off_sale(seller_uid, product_id).await.unwrap_or(None);
+                            let (mismatch_kind, existing_listing_id) = match &existing {
+                                Some((listing_id, _, _)) => (MismatchKind::OffSaleOnPokoin, Some(listing_id.clone())),
+                                None => (MismatchKind::CtOnly, None),
+                            };
+                            let meta = meta_by_card.get(card_id).cloned().unwrap_or(json!({}));
+                            let card_name = if !product.name.is_empty() {
+                                product.name.clone()
+                            } else {
+                                clean_text_value(meta.get("card_name").unwrap_or(&Value::Null), 240)
+                            };
+                            let candidate = PendingPromptCandidate {
+                                ct_product_id: product_id.clone(),
+                                blueprint_id: product.blueprint_id.clone(),
+                                card_id: card_id.clone(),
+                                game: marketplace_game_for_product(product).to_string(),
+                                card_name,
+                                set_name: clean_text_value(meta.get("set_name").unwrap_or(&Value::Null), 240),
+                                card_image_url: clean_text_value(meta.get("card_image_url").unwrap_or(&Value::Null), 500),
+                                condition: product.condition.to_string(),
+                                language: product.language.to_string(),
+                                ct_quantity: product.quantity,
+                                ct_price_pkn: product.price_pkn.unwrap_or(0.0),
+                                sealed: false,
+                                mismatch_kind,
+                                existing_listing_id,
+                            };
+                            let needs_notify = store.upsert_pending_decision(seller_uid, &candidate).await.unwrap_or(false);
+                            summary["awaitingDecision"].incr(1);
+                            if needs_notify {
+                                newly_unnotified.push(candidate);
+                            }
+                            Ok(())
+                        }
+                    }
                 }
                 PlannedAction::Import { .. } if !import_new => {
                     summary["notImported"].incr(1);
@@ -1591,7 +2225,10 @@ pub(crate) async fn reconcile_linked_listings(
         .await;
         if let Err(error) = result {
             summary["errors"].incr(1);
-            summary["errorItems"].as_array_mut().unwrap().push(json!({ "reason": error.message }));
+            summary["errorItems"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({ "reason": error.message }));
         }
         processed += 1;
         if processed % 25 == 0 || processed == plan.actions.len() as i64 {
@@ -1604,14 +2241,61 @@ pub(crate) async fn reconcile_linked_listings(
         }
     }
 
+    if decisions_on {
+        // Pending rows that vanished from a complete export are stale: drop them
+        // so they cannot be re-prompted forever.
+        if plan.allow_destructive {
+            let present: Vec<String> = export
+                .products
+                .iter()
+                .map(|product| product.id.clone())
+                .collect();
+            let _ = store
+                .prune_absent_pending_decisions(seller_uid, &present)
+                .await;
+        }
+        // One batched Poko message per reconcile run; failures never fail the sync.
+        if !newly_unnotified.is_empty() {
+            let event_id = format!("ct-sync-{}", uuid::Uuid::new_v4());
+            match crate::cardtrader::decisions::notify_seller_via_poko(
+                firestore,
+                seller_uid,
+                &newly_unnotified,
+                &event_id,
+            )
+            .await
+            {
+                Ok(()) => {
+                    let ids: Vec<String> = newly_unnotified
+                        .iter()
+                        .map(|candidate| candidate.ct_product_id.clone())
+                        .collect();
+                    let _ = store
+                        .mark_decisions_notified(seller_uid, &ids, &event_id)
+                        .await;
+                    summary["pokoNotified"].set_i64(ids.len() as i64);
+                }
+                Err(error) => {
+                    tracing::warn!(seller_uid, error = %error.message, "cardtrader reconcile: poko sync prompt failed");
+                }
+            }
+        }
+    }
+
     // Destructive pass: vanished products with sale evidence classification.
     if plan.allow_destructive {
         // (product_id, listing row) for linked listings whose product left the
         // export. Synthetic import placeholders are never removal candidates.
-        let listing_by_id: HashMap<&str, &ListingRow> = listings.iter().map(|row| (row.id.as_str(), row)).collect();
+        let listing_by_id: HashMap<&str, &ListingRow> =
+            listings.iter().map(|row| (row.id.as_str(), row)).collect();
         let mut vanished: Vec<(String, ListingRow)> = Vec::new();
         for action in &plan.actions {
-            if let PlannedAction::Remove { product_id, listing_id, source_id } = action {
+            if let PlannedAction::Remove {
+                product_id,
+                listing_id,
+                source_id,
+            } = action
+            {
                 if listing_id.starts_with("import:") {
                     continue;
                 }
@@ -1645,7 +2329,8 @@ pub(crate) async fn reconcile_linked_listings(
         }
         let mut marked: HashSet<String> = HashSet::new();
         for (product_id, listing) in vanished {
-            let verdict = classify_vanished_product(&product_id, listing.created_ms, sales.as_ref());
+            let verdict =
+                classify_vanished_product(&product_id, listing.created_ms, sales.as_ref());
             match verdict {
                 VanishedVerdict::Sold { sales: matched } => {
                     let _ = store.apply_quantity(&listing.id, 0, None).await?;
@@ -1699,9 +2384,15 @@ pub(crate) async fn reconcile_linked_listings(
             if marked.insert(product_id.clone()) {
                 // A link row that cannot be written is one error, never the
                 // end of the run: the listings are already settled above.
-                if let Err(error) = store.upsert_link(seller_uid, &product_id, &listing.id, "", 0, "import", true).await {
+                if let Err(error) = store
+                    .upsert_link(seller_uid, &product_id, &listing.id, "", 0, "import", true)
+                    .await
+                {
                     summary["errors"].incr(1);
-                    summary["errorItems"].as_array_mut().unwrap().push(json!({ "ctProductId": product_id, "reason": error.message }));
+                    summary["errorItems"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(json!({ "ctProductId": product_id, "reason": error.message }));
                 }
             }
         }
@@ -1765,9 +2456,19 @@ async fn record_missing_link(
     if link_missing.contains_key(product_id) || listing_id.starts_with("import:") {
         return Ok(());
     }
-    let Some(product) = product_by_id.get(product_id) else { return Ok(()) };
+    let Some(product) = product_by_id.get(product_id) else {
+        return Ok(());
+    };
     store
-        .upsert_link(seller_uid, product_id, listing_id, &product.blueprint_id, product.quantity, "match", false)
+        .upsert_link(
+            seller_uid,
+            product_id,
+            listing_id,
+            &product.blueprint_id,
+            product.quantity,
+            "match",
+            false,
+        )
         .await?;
     ensure_counter(summary, "linksRecorded", 1);
     Ok(())
@@ -1885,7 +2586,10 @@ async fn reconcile_one_day_ready_assets(
             Ok(_) => rows.push(row),
             Err(error) => {
                 summary["errors"].incr(1);
-                summary["errorItems"].as_array_mut().unwrap().push(json!({ "ctProductId": product.id, "reason": error.message }));
+                summary["errorItems"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({ "ctProductId": product.id, "reason": error.message }));
             }
         }
         processed += 1;
@@ -1910,7 +2614,9 @@ async fn reconcile_one_day_ready_assets(
             .len() as i64;
         summary["removed"].set_i64(removed);
     }
-    let hidden = hide_imported_cardtrader_listings(db, seller_uid, false).await.unwrap_or(0);
+    let hidden = hide_imported_cardtrader_listings(db, seller_uid, false)
+        .await
+        .unwrap_or(0);
     summary["hiddenListings"] = json!(hidden);
     let totals = one_day_ready_totals(&rows);
     summary["assets"] = totals["products"].clone();
@@ -1919,7 +2625,10 @@ async fn reconcile_one_day_ready_assets(
 
     // 1dr sales since the last successful sync, once each.
     let mut one_day_ready_sales = 0i64;
-    let evidence_from = incremental_evidence_from(last_ok_sync_ms(db, seller_uid).await, crate::time_util::now_ms());
+    let evidence_from = incremental_evidence_from(
+        last_ok_sync_ms(db, seller_uid).await,
+        crate::time_util::now_ms(),
+    );
     if let Ok(orders) = ct
         .fetch_seller_sale_orders(token, &evidence_from, 100, 50)
         .await
@@ -2008,14 +2717,20 @@ async fn reconcile_one_day_ready_assets(
 pub async fn with_last_sold(db: &DbPools, rows: Vec<Value>) -> Vec<Value> {
     let ids: Vec<String> = rows
         .iter()
-        .filter_map(|row| row.get("blueprint_id").map(|v| crate::error::clean_text_value(v, 40)))
+        .filter_map(|row| {
+            row.get("blueprint_id")
+                .map(|v| crate::error::clean_text_value(v, 40))
+        })
         .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()))
         .collect::<std::collections::HashSet<_>>()
         .into_iter()
         .collect();
     let mut book = std::collections::HashMap::new();
     if !ids.is_empty() {
-        if let Ok(sold_rows) = db.query("pokemon", SOLD_BY_BLUEPRINT_SQL, &[json!(ids)]).await {
+        if let Ok(sold_rows) = db
+            .query("pokemon", SOLD_BY_BLUEPRINT_SQL, &[json!(ids)])
+            .await
+        {
             book = last_sold_book(&sold_rows);
         }
     }
@@ -2172,8 +2887,8 @@ mod ghost_tests {
 
     /// A fake CardTrader: `PUT`/`DELETE /products/:id` answer `delete_status`
     /// for DELETE (200 success, 404 already gone, 429 rate limited); every call
-    /// is logged as `"<METHOD> <path>"`.
-    async fn fake_ct(delete_status: u16) -> (String, Arc<Mutex<Vec<String>>>) {
+    /// is logged as `"<METHOD> <path>"`. Shared with `decision_tests`.
+    pub(super) async fn fake_ct(delete_status: u16) -> (String, Arc<Mutex<Vec<String>>>) {
         let log = Arc::new(Mutex::new(Vec::new()));
         let seen = log.clone();
         let app = axum::Router::new().fallback(move |request: axum::extract::Request| {
@@ -2201,8 +2916,9 @@ mod ghost_tests {
     }
 
     /// The ghost product: live on CardTrader (id 900001), a mapped blueprint
-    /// (110481 → card 220962), no Pokoin user data field.
-    fn ghost_product() -> NormalizedProduct {
+    /// (110481 → card 220962), no Pokoin user data field. Shared with
+    /// `decision_tests`.
+    pub(super) fn ghost_product() -> NormalizedProduct {
         normalize_product(&json!({
             "id": 900001, "blueprint_id": 110481, "game_id": 5, "quantity": 1,
             "name_en": "Espurr", "price_cents": 250,
@@ -2369,5 +3085,485 @@ mod ghost_tests {
                     && !*missing),
             "the restock is linked normally: {upserted:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod decision_tests {
+    use super::ghost_tests::{fake_ct, ghost_product};
+    use super::{reconcile_linked_listings, ReconcileStore};
+    use crate::cardtrader::client::CardTraderClient;
+    use crate::cardtrader::decisions::{
+        DecisionRecord, MismatchKind, PendingPromptCandidate, SyncDecision,
+    };
+    use crate::cardtrader::sync_core::{ListingRow, NormalizedProduct, ProductsExport};
+    use crate::error::ApiResult;
+    use crate::firebase::{FirestoreStore, MemoryFirestore};
+    use futures_util::future::BoxFuture;
+    use serde_json::{json, Value};
+    use std::collections::{HashMap, HashSet};
+    use std::sync::{Arc, Mutex};
+
+    /// An in-memory [`ReconcileStore`] with decisions on: preset remembered
+    /// decisions and off-sale rows, and in-memory sets standing in for the
+    /// `cardtrader_sync_decisions` table — `upsert_pending_decision` answers
+    /// like the SQL (pending and not yet notified), `mark_decisions_notified`
+    /// stamps the notified set.
+    type UpsertedLinkLog = Arc<Mutex<Vec<(String, String, bool, i64)>>>;
+
+    struct DecisionMockStore {
+        decisions: HashMap<String, DecisionRecord>,
+        off_sale: HashMap<String, (String, String, String)>,
+        has_sibling: bool,
+        import_result: Option<Value>,
+        notified: Arc<Mutex<HashSet<String>>>,
+        resolved: Arc<Mutex<HashSet<String>>>,
+        pending: Arc<Mutex<Vec<PendingPromptCandidate>>>,
+        upserted: UpsertedLinkLog,
+    }
+
+    impl DecisionMockStore {
+        fn new() -> Self {
+            Self {
+                decisions: HashMap::new(),
+                off_sale: HashMap::new(),
+                has_sibling: false,
+                import_result: Some(
+                    json!({ "id": "listing-1", "status": "active", "card_name": "Espurr" }),
+                ),
+                notified: Arc::new(Mutex::new(HashSet::new())),
+                resolved: Arc::new(Mutex::new(HashSet::new())),
+                pending: Arc::new(Mutex::new(Vec::new())),
+                upserted: Arc::new(Mutex::new(Vec::new())),
+            }
+        }
+
+        /// A remembered choice for product 900001, as `load_decisions` would
+        /// hand it back.
+        fn remember(&mut self, decision: SyncDecision, kind: MismatchKind, listing: Option<&str>) {
+            self.decisions.insert(
+                "900001".to_string(),
+                DecisionRecord {
+                    ct_product_id: "900001".to_string(),
+                    blueprint_id: "110481".to_string(),
+                    card_id: "220962".to_string(),
+                    game: "pokemon".to_string(),
+                    card_name: "Espurr".to_string(),
+                    set_name: String::new(),
+                    card_image_url: String::new(),
+                    condition: "NM".to_string(),
+                    language: "EN".to_string(),
+                    ct_quantity: 1,
+                    ct_price_pkn: 2.5,
+                    sealed: false,
+                    mismatch_kind: kind,
+                    existing_listing_id: listing.map(str::to_string),
+                    decision,
+                    resolved_at: None,
+                    notified_event_id: String::new(),
+                    notified_at: None,
+                    decided_at: None,
+                    last_seen_at: "2026-12-22T00:00:00Z".to_string(),
+                },
+            );
+        }
+    }
+
+    impl ReconcileStore for DecisionMockStore {
+        fn decisions_enabled(&self) -> bool {
+            true
+        }
+        fn seller_listings<'a>(
+            &'a self,
+            _seller_uid: &'a str,
+        ) -> BoxFuture<'a, ApiResult<Vec<ListingRow>>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+        fn link_missing_flags<'a>(
+            &'a self,
+            _seller_uid: &'a str,
+        ) -> BoxFuture<'a, ApiResult<HashMap<String, bool>>> {
+            let mut map = HashMap::new();
+            map.insert("900001".to_string(), false);
+            Box::pin(async move { Ok(map) })
+        }
+        fn card_metadata<'a>(&'a self, _card_ids: &'a [String]) -> BoxFuture<'a, Value> {
+            Box::pin(async { json!({}) })
+        }
+        fn apply_quantity<'a>(
+            &'a self,
+            _listing_id: &'a str,
+            _quantity: i64,
+            _export_started_at: Option<&'a str>,
+        ) -> BoxFuture<'a, ApiResult<Option<Value>>> {
+            Box::pin(async { Ok(None) })
+        }
+        fn link_listing<'a>(
+            &'a self,
+            _listing_id: &'a str,
+            _product: &'a NormalizedProduct,
+        ) -> BoxFuture<'a, ApiResult<Option<Value>>> {
+            Box::pin(async { Ok(None) })
+        }
+        #[allow(clippy::too_many_arguments)]
+        fn import_listing<'a>(
+            &'a self,
+            _seller_uid: &'a str,
+            _seller_name: &'a str,
+            _seller_country: &'a str,
+            _product: &'a NormalizedProduct,
+            _card_id: &'a str,
+            _reactivate_hidden: bool,
+            _meta: &'a Value,
+        ) -> BoxFuture<'a, ApiResult<Option<Value>>> {
+            let result = self.import_result.clone();
+            Box::pin(async move { Ok(result) })
+        }
+        fn delist<'a>(&'a self, _listing_id: &'a str) -> BoxFuture<'a, ApiResult<Option<Value>>> {
+            Box::pin(async { Ok(None) })
+        }
+        #[allow(clippy::too_many_arguments)]
+        fn upsert_link<'a>(
+            &'a self,
+            _seller_uid: &'a str,
+            ct_product_id: &'a str,
+            _listing_id: &'a str,
+            _blueprint_id: &'a str,
+            quantity: i64,
+            origin: &'a str,
+            missing_from_ct: bool,
+        ) -> BoxFuture<'a, ApiResult<()>> {
+            let log = self.upserted.clone();
+            let ct_product_id = ct_product_id.to_string();
+            let origin = origin.to_string();
+            Box::pin(async move {
+                log.lock()
+                    .unwrap()
+                    .push((ct_product_id, origin, missing_from_ct, quantity));
+                Ok(())
+            })
+        }
+        fn has_active_sibling<'a>(
+            &'a self,
+            _seller_uid: &'a str,
+            _ct_product_id: &'a str,
+        ) -> BoxFuture<'a, ApiResult<bool>> {
+            let has = self.has_sibling;
+            Box::pin(async move { Ok(has) })
+        }
+        #[allow(clippy::too_many_arguments)]
+        fn record_sync<'a>(
+            &'a self,
+            _seller_uid: &'a str,
+            _ok: bool,
+            _incomplete: bool,
+            _error: &'a str,
+            _summary: &'a Value,
+            _export_count: i64,
+            _complete: bool,
+        ) -> BoxFuture<'a, ApiResult<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn load_decisions<'a>(
+            &'a self,
+            _seller_uid: &'a str,
+        ) -> BoxFuture<'a, ApiResult<HashMap<String, DecisionRecord>>> {
+            let decisions = self.decisions.clone();
+            Box::pin(async move { Ok(decisions) })
+        }
+        fn find_existing_off_sale<'a>(
+            &'a self,
+            _seller_uid: &'a str,
+            ct_product_id: &'a str,
+        ) -> BoxFuture<'a, ApiResult<Option<(String, String, String)>>> {
+            let found = self.off_sale.get(ct_product_id).cloned();
+            Box::pin(async move { Ok(found) })
+        }
+        fn upsert_pending_decision<'a>(
+            &'a self,
+            _seller_uid: &'a str,
+            item: &'a PendingPromptCandidate,
+        ) -> BoxFuture<'a, ApiResult<bool>> {
+            let pending = self.pending.clone();
+            let notified = self.notified.clone();
+            let ct_product_id = item.ct_product_id.clone();
+            let candidate = item.clone();
+            Box::pin(async move {
+                pending.lock().unwrap().push(candidate);
+                Ok(!notified.lock().unwrap().contains(&ct_product_id))
+            })
+        }
+        fn mark_decisions_notified<'a>(
+            &'a self,
+            _seller_uid: &'a str,
+            ct_product_ids: &'a [String],
+            _event_id: &'a str,
+        ) -> BoxFuture<'a, ApiResult<()>> {
+            let notified = self.notified.clone();
+            let ids = ct_product_ids.to_vec();
+            Box::pin(async move {
+                notified.lock().unwrap().extend(ids);
+                Ok(())
+            })
+        }
+        fn mark_decision_resolved<'a>(
+            &'a self,
+            _seller_uid: &'a str,
+            ct_product_id: &'a str,
+        ) -> BoxFuture<'a, ApiResult<()>> {
+            let resolved = self.resolved.clone();
+            let ct_product_id = ct_product_id.to_string();
+            Box::pin(async move {
+                resolved.lock().unwrap().insert(ct_product_id);
+                Ok(())
+            })
+        }
+        fn prune_absent_pending_decisions<'a>(
+            &'a self,
+            _seller_uid: &'a str,
+            _present_ct_ids: &'a [String],
+        ) -> BoxFuture<'a, ApiResult<i64>> {
+            Box::pin(async { Ok(0) })
+        }
+    }
+
+    /// One complete-export reconcile of the ghost product against the mock,
+    /// with auto-destroy configurable, exactly like the ghost tests.
+    async fn run(
+        store: &DecisionMockStore,
+        firestore: &MemoryFirestore,
+        can_auto_destroy: bool,
+    ) -> (Value, Arc<Mutex<Vec<String>>>) {
+        let (base, log) = fake_ct(200).await;
+        let ct = CardTraderClient::with_base(base);
+        let export = ProductsExport {
+            products: vec![ghost_product()],
+            ..Default::default()
+        };
+        let emit = |_: Value| {};
+        let result = reconcile_linked_listings(
+            store,
+            firestore,
+            &ct,
+            "token",
+            "seller-1",
+            "alice",
+            "IT",
+            &export,
+            None,
+            true,
+            can_auto_destroy,
+            &emit,
+        )
+        .await
+        .expect("reconcile");
+        (result, log)
+    }
+
+    async fn prompt_event_count(firestore: &MemoryFirestore) -> usize {
+        firestore
+            .query_where_gte("poko_conversations/seller-1/events", "source", "", 50)
+            .await
+            .expect("events")
+            .len()
+    }
+
+    /// Spec test (2): an undecided CT-only mismatch is recorded as pending, one
+    /// batched Poko message goes out with a genuine Firestore timestamp, the
+    /// product is neither imported nor destroyed — and the second reconcile of
+    /// the same store never prompts again.
+    #[tokio::test]
+    async fn an_undecided_ct_only_mismatch_is_pending_prompted_once_and_never_touched() {
+        let store = DecisionMockStore::new();
+        let firestore = MemoryFirestore::new();
+        let (result, log) = run(&store, &firestore, true).await;
+        let summary = &result["summary"];
+        assert_eq!(summary["awaitingDecision"], json!(1));
+        assert_eq!(summary["pokoNotified"], json!(1));
+        assert_eq!(summary["imported"], json!(0), "never force-imported");
+        assert_eq!(summary["removedFromCt"], json!(0));
+        assert_eq!(summary["ghostsDestroyed"], json!(0), "never auto-destroyed");
+        assert!(log.lock().unwrap().is_empty(), "no CardTrader write");
+
+        {
+            let pending = store.pending.lock().unwrap();
+            assert_eq!(pending.len(), 1);
+            assert_eq!(pending[0].ct_product_id, "900001");
+            assert_eq!(pending[0].mismatch_kind, MismatchKind::CtOnly);
+            assert_eq!(pending[0].existing_listing_id, None);
+        }
+        assert!(store.notified.lock().unwrap().contains("900001"));
+
+        let events = firestore
+            .query_where_gte("poko_conversations/seller-1/events", "source", "", 50)
+            .await
+            .expect("events");
+        assert_eq!(events.len(), 1, "exactly ONE batched message");
+        assert_eq!(events[0].data["source"], json!("cardtrader_sync_prompt"));
+        assert_eq!(events[0].data["role"], json!("assistant"));
+        assert_eq!(events[0].data["metadata"]["count"], json!(1));
+        assert_eq!(events[0].data["metadata"]["ctOnlyCount"], json!(1));
+        assert!(
+            events[0].data["createdAt"]
+                .get("__firestoreTimestamp")
+                .is_some(),
+            "a genuine Firestore timestamp"
+        );
+
+        // Second reconcile: the row is pending but already notified — no
+        // duplicate prompt, still no import or destroy.
+        let (result2, log2) = run(&store, &firestore, true).await;
+        assert_eq!(result2["summary"]["awaitingDecision"], json!(1));
+        assert_eq!(
+            result2["summary"]["pokoNotified"],
+            json!(0),
+            "no duplicate prompt"
+        );
+        assert_eq!(result2["summary"]["imported"], json!(0));
+        assert_eq!(prompt_event_count(&firestore).await, 1);
+        assert!(log2.lock().unwrap().is_empty());
+    }
+
+    /// Spec test (2), off-sale half: a CT product whose Pokoin listing is off
+    /// sale is recorded as `off_sale_on_pokoin` with that listing's id.
+    #[tokio::test]
+    async fn an_off_sale_mismatch_records_its_listing_and_prompts_once() {
+        let mut store = DecisionMockStore::new();
+        store.off_sale.insert(
+            "900001".to_string(),
+            (
+                "listing-9".to_string(),
+                "inactive".to_string(),
+                "Espurr".to_string(),
+            ),
+        );
+        let firestore = MemoryFirestore::new();
+        let (result, log) = run(&store, &firestore, true).await;
+        assert_eq!(result["summary"]["awaitingDecision"], json!(1));
+        assert_eq!(result["summary"]["pokoNotified"], json!(1));
+        assert_eq!(result["summary"]["imported"], json!(0));
+        assert!(log.lock().unwrap().is_empty());
+        let pending = store.pending.lock().unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].mismatch_kind, MismatchKind::OffSaleOnPokoin);
+        assert_eq!(pending[0].existing_listing_id.as_deref(), Some("listing-9"));
+    }
+
+    /// Spec test (3): a remembered `keep_ct_only` is honoured silently — no
+    /// import, no link, no CardTrader write, no prompt, no pending row.
+    #[tokio::test]
+    async fn a_remembered_keep_ct_only_is_skipped_silently() {
+        let mut store = DecisionMockStore::new();
+        store.remember(SyncDecision::KeepCtOnly, MismatchKind::CtOnly, None);
+        let firestore = MemoryFirestore::new();
+        let (result, log) = run(&store, &firestore, true).await;
+        let summary = &result["summary"];
+        assert_eq!(summary["keptCtOnly"], json!(1));
+        assert_eq!(summary["awaitingDecision"], json!(0));
+        assert_eq!(summary["pokoNotified"], json!(0));
+        assert_eq!(summary["imported"], json!(0));
+        assert!(log.lock().unwrap().is_empty());
+        assert!(store.pending.lock().unwrap().is_empty());
+        assert!(store.upserted.lock().unwrap().is_empty());
+        assert_eq!(prompt_event_count(&firestore).await, 0);
+    }
+
+    /// Spec test (4): a remembered `import_to_pokoin` imports with
+    /// reactivation, links the listing, marks the decision resolved, and never
+    /// prompts.
+    #[tokio::test]
+    async fn a_remembered_import_to_pokoin_imports_links_and_resolves() {
+        let mut store = DecisionMockStore::new();
+        store.remember(SyncDecision::ImportToPokoin, MismatchKind::CtOnly, None);
+        let firestore = MemoryFirestore::new();
+        let (result, log) = run(&store, &firestore, true).await;
+        let summary = &result["summary"];
+        assert_eq!(summary["imported"], json!(1));
+        assert_eq!(summary["awaitingDecision"], json!(0));
+        assert_eq!(summary["pokoNotified"], json!(0));
+        assert!(
+            log.lock().unwrap().is_empty(),
+            "an import needs no CardTrader write"
+        );
+        let upserted = store.upserted.lock().unwrap();
+        assert!(
+            upserted
+                .iter()
+                .any(|(pid, origin, missing, qty)| pid == "900001"
+                    && origin == "import"
+                    && !*missing
+                    && *qty == 1),
+            "the imported listing is linked: {upserted:?}"
+        );
+        assert!(store.resolved.lock().unwrap().contains("900001"));
+        assert!(store.pending.lock().unwrap().is_empty());
+    }
+
+    /// Spec test (5): a remembered `remove_from_ct` zeroes and destroys the
+    /// product on CardTrader, marks the link missing with quantity 0, and
+    /// resolves the decision.
+    #[tokio::test]
+    async fn a_remembered_remove_from_ct_destroys_and_resolves() {
+        let mut store = DecisionMockStore::new();
+        store.remember(
+            SyncDecision::RemoveFromCt,
+            MismatchKind::OffSaleOnPokoin,
+            Some("listing-9"),
+        );
+        store.off_sale.insert(
+            "900001".to_string(),
+            (
+                "listing-9".to_string(),
+                "inactive".to_string(),
+                "Espurr".to_string(),
+            ),
+        );
+        let firestore = MemoryFirestore::new();
+        let (result, log) = run(&store, &firestore, true).await;
+        let summary = &result["summary"];
+        assert_eq!(summary["removedFromCt"], json!(1));
+        assert_eq!(summary["ghostsDestroyed"], json!(1));
+        assert_eq!(summary["awaitingDecision"], json!(0));
+        assert_eq!(summary["pokoNotified"], json!(0));
+        let calls = log.lock().unwrap();
+        assert!(
+            calls.contains(&"PUT /products/900001".to_string()),
+            "quantity zeroed first"
+        );
+        assert!(
+            calls.contains(&"DELETE /products/900001".to_string()),
+            "the product is destroyed"
+        );
+        drop(calls);
+        let upserted = store.upserted.lock().unwrap();
+        assert!(
+            upserted
+                .iter()
+                .any(|(pid, origin, missing, qty)| pid == "900001"
+                    && origin == "user_removed"
+                    && *missing
+                    && *qty == 0),
+            "the link row is marked missing: {upserted:?}"
+        );
+        assert!(store.resolved.lock().unwrap().contains("900001"));
+    }
+
+    /// The same remembered `remove_from_ct` while an active sibling still sells
+    /// from the product: never touched on CardTrader, never resolved.
+    #[tokio::test]
+    async fn a_remove_from_ct_with_an_active_sibling_is_left_alone() {
+        let mut store = DecisionMockStore::new();
+        store.has_sibling = true;
+        store.remember(SyncDecision::RemoveFromCt, MismatchKind::CtOnly, None);
+        let firestore = MemoryFirestore::new();
+        let (result, log) = run(&store, &firestore, true).await;
+        assert_eq!(result["summary"]["removedFromCt"], json!(0));
+        assert!(
+            log.lock().unwrap().is_empty(),
+            "an active sibling still sells from it"
+        );
+        assert!(store.upserted.lock().unwrap().is_empty());
+        assert!(store.resolved.lock().unwrap().is_empty());
+        assert_eq!(prompt_event_count(&firestore).await, 0);
     }
 }
