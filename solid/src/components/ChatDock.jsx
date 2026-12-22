@@ -700,6 +700,22 @@ export default function ChatDock() {
                           const next = Number(count);
                           if (Number.isFinite(next)) setPokoPendingDropAlerts(next);
                         }}
+                        onAskPoko={(row) => {
+                          if (row?.cardId) {
+                            addChatTag({
+                              kind: 'card',
+                              cardId: row.cardId,
+                              cardName: row.cardName,
+                              setName: row.setName,
+                              condition: row.condition,
+                              language: row.language,
+                              imageUrl: row.cardImageUrl,
+                              pricePkn: row.newPricePkn,
+                              game: row.game || 'pokemon',
+                            });
+                          }
+                          updateText(`Why did ${row?.cardName || 'this card'} drop ${Number(row?.dropPct || 0).toFixed(1)}%? Was it downballed or a real market dip?`);
+                        }}
                       />
                     </Show>
                     <Show when={(event().listings || event().cards || []).length}>
