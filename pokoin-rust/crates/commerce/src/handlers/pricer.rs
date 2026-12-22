@@ -980,7 +980,30 @@ pub async fn run_daily(state: &DomainState, apply: bool) -> Result<Value, ApiErr
     }
     let mut drop_alerts = 0usize;
     if apply {
-        for (uid, candidates) in drops_by_seller {
+        for (uid, mut candidates) in drops_by_seller {
+            let listing_ids: Vec<Uuid> = candidates.iter().map(|c| c.listing_id).collect();
+            if let Ok(rows) =
+                pricing_store::listing_rows(state.write_db(), &uid, &listing_ids).await
+            {
+                if let Ok((comps, _)) = comps_for_opts(
+                    state,
+                    &uid,
+                    &rows,
+                    price_check::ReadOpts {
+                        zero_only: false,
+                        all_sellers: true,
+                        exclude_ct_sellers: Vec::new(),
+                        use_price_book: true,
+                        sources: price_check::ReadSources::default(),
+                        unified: false,
+                    },
+                    false,
+                )
+                .await
+                {
+                    super::price_drop_alerts::attach_insights(&mut candidates, &comps);
+                }
+            }
             drop_alerts +=
                 super::price_drop_alerts::record_and_notify_seller(state, &uid, candidates).await;
         }

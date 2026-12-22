@@ -1,12 +1,13 @@
 //! Daily repricing price-drop alerts (>=10% single-day drop) delivered via Poko chat.
 //!
 //! When `pricer::run_daily` applies a group's new prices, any listing whose net
-//! `price_pkn` dropped by at least [`DROP_ALERT_MIN_PCT`] (10%) is recorded in
-//! `public.seller_pricing_drop_alerts` and bundled into ONE Poko chat message per
-//! seller (`poko_conversations/{uid}/events/{batch_id}`).
+//! `price_pkn` dropped by at least [`DROP_ALERT_MIN_PCT`] (10%) is enriched with
+//! cross-market insights + Poko's downball opinion, recorded in
+//! `public.seller_pricing_drop_alerts`, and bundled into ONE Poko chat message
+//! per seller (`poko_conversations/{uid}/events/{batch_id}`).
 //!
 //! The seller can review the alert card inside Poko chat (`ChatDock` / `/messages`)
-//! and either:
+//! with the live card price graph, cross-market insights, and Poko's opinion, then:
 //! - **Keep**: acknowledge the new price (listing stays in its auto-daily group).
 //! - **Restore old price**: restore `old_price_pkn` via `listings::update_listing_guarded`
 //!   with `GroupGuard::Manual`, which syncs the restored price back to CardTrader AND
@@ -46,6 +47,7 @@ pub struct DropCandidate {
     pub old_price_pkn: f64,
     pub new_price_pkn: f64,
     pub drop_pct: f64,
+    pub insights: Value,
 }
 
 fn is_table_missing(error: &sqlx::Error) -> bool {
@@ -77,6 +79,270 @@ fn num_json(value: f64) -> Value {
         json!((value * 100.0).round() / 100.0)
     } else {
         json!(0)
+    }
+}
+
+fn positive_pkn(entry: Option<&Value>) -> Option<f64> {
+    let obj = entry?.as_object()?;
+    for key in ["pkn", "grossPkn"] {
+        if let Some(v) = obj.get(key).and_then(Value::as_f64) {
+            if v.is_finite() && v > 0.0 {
+                return Some((v * 100.0).round() / 100.0);
+            }
+        }
+    }
+    None
+}
+
+fn first_facet_pkn(map: Option<&Value>, keys: &[&str]) -> Option<f64> {
+    let obj = map?.as_object()?;
+    for key in keys {
+        if let Some(v) = positive_pkn(obj.get(*key)) {
+            return Some(v);
+        }
+    }
+    None
+}
+
+fn first_facet_offers(map: Option<&Value>, keys: &[&str]) -> Option<i64> {
+    let obj = map?.as_object()?;
+    for key in keys {
+        if let Some(n) = obj
+            .get(*key)
+            .and_then(|entry| entry.get("offers"))
+            .and_then(Value::as_i64)
+        {
+            if n > 0 {
+                return Some(n);
+            }
+        }
+    }
+    None
+}
+
+fn pct_vs_anchor(new_price: f64, anchor: f64) -> Option<f64> {
+    if !new_price.is_finite() || !anchor.is_finite() || anchor <= 0.0 {
+        return None;
+    }
+    let pct = ((new_price - anchor) / anchor) * 100.0;
+    Some((pct * 10.0).round() / 10.0)
+}
+
+/// Build structured cross-market insights and Poko's downball opinion for a
+/// 10%+ price drop. Poko's wording stays neutral (never names external
+/// European marketplaces) and quotes concrete comparisons.
+pub fn build_insights(
+    old_price_pkn: f64,
+    new_price_pkn: f64,
+    drop_pct_val: f64,
+    comp: Option<&Value>,
+) -> Value {
+    const FACET_KEYS: &[&str] = &["CLFE", "CLF", "CL", "CF", "C", ""];
+    const STRICT_FACET_KEYS: &[&str] = &["CLFE", "CLF", "CL", "CF", "C"];
+    const GUIDE_KEYS: &[&str] = &["F", ""];
+    const US_KEYS: &[&str] = &["FE", "F", ""];
+
+    let sources = comp.and_then(|c| c.get("sources"));
+
+    let sold_median_pkn = first_facet_pkn(
+        sources
+            .and_then(|s| s.get("cardtrader"))
+            .and_then(|c| c.get("sold")),
+        FACET_KEYS,
+    )
+    .or_else(|| {
+        first_facet_pkn(
+            sources
+                .and_then(|s| s.get("pokoin"))
+                .and_then(|p| p.get("sold")),
+            &["CL", "C", ""],
+        )
+    });
+
+    let cm_offers = sources.and_then(|s| s.get("cardmarketoffers"));
+    let cm_pro = first_facet_pkn(cm_offers.and_then(|m| m.get("pro")), STRICT_FACET_KEYS);
+    let cm_priv = first_facet_pkn(cm_offers.and_then(|m| m.get("private")), STRICT_FACET_KEYS);
+    let market_floor_pkn = match (cm_pro, cm_priv) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    };
+
+    let cm_guide = sources.and_then(|s| s.get("cardmarket"));
+    let market_trend_pkn = first_facet_pkn(cm_guide.and_then(|g| g.get("trend")), GUIDE_KEYS);
+    let market_avg30_pkn = first_facet_pkn(cm_guide.and_then(|g| g.get("avg30")), GUIDE_KEYS);
+
+    let us_market_pkn = first_facet_pkn(
+        sources
+            .and_then(|s| s.get("tcgplayer"))
+            .and_then(|t| t.get("market")),
+        US_KEYS,
+    );
+
+    let active_offers = comp.and_then(|c| {
+        first_facet_offers(c.get("ctMatch"), FACET_KEYS)
+            .or_else(|| first_facet_offers(c.get("ctMatchZero"), FACET_KEYS))
+            .or_else(|| {
+                c.get("listingCount")
+                    .and_then(Value::as_i64)
+                    .filter(|n| *n > 0)
+            })
+    });
+
+    let vs_sold_pct = sold_median_pkn.and_then(|s| pct_vs_anchor(new_price_pkn, s));
+    let vs_floor_pct = market_floor_pkn.and_then(|f| pct_vs_anchor(new_price_pkn, f));
+    let vs_trend_pct = market_trend_pkn
+        .or(market_avg30_pkn)
+        .and_then(|t| pct_vs_anchor(new_price_pkn, t));
+
+    let thin_book = active_offers.is_some_and(|n| n <= 2);
+    let deep_below_sold = vs_sold_pct.is_some_and(|p| p <= -15.0);
+    let deep_below_floor = vs_floor_pct.is_some_and(|p| p <= -15.0);
+    let deep_below_trend_thin =
+        vs_trend_pct.is_some_and(|p| p <= -20.0) && active_offers.is_some_and(|n| n <= 3);
+    let cliff_on_thin = drop_pct_val >= 25.0 && thin_book;
+
+    let mut anchors_checked = 0usize;
+    let mut anchors_aligned = 0usize;
+    for pct in [vs_sold_pct, vs_floor_pct, vs_trend_pct]
+        .into_iter()
+        .flatten()
+    {
+        anchors_checked += 1;
+        if pct >= -10.0 {
+            anchors_aligned += 1;
+        }
+    }
+
+    let (verdict, recommended_action, confidence, opinion) = if deep_below_sold
+        || deep_below_floor
+        || deep_below_trend_thin
+        || cliff_on_thin
+    {
+        let mut reasons: Vec<String> = Vec::new();
+        if let Some(p) = vs_sold_pct.filter(|p| *p <= -10.0) {
+            reasons.push(format!("{:.0}% below recent sales", p.abs()));
+        }
+        if let Some(p) = vs_floor_pct.filter(|p| *p <= -10.0) {
+            reasons.push(format!("{:.0}% below the broader market floor", p.abs()));
+        } else if let Some(p) = vs_trend_pct.filter(|p| *p <= -15.0) {
+            reasons.push(format!("{:.0}% below the 30-day market trend", p.abs()));
+        }
+        if let Some(n) = active_offers.filter(|n| *n <= 3) {
+            let noun = if n == 1 { "offer" } else { "offers" };
+            reasons.push(format!("only {n} active {noun} on this slice"));
+        }
+        let detail = if reasons.is_empty() {
+            format!("a sharp -{drop_pct_val:.1}% single-day cliff")
+        } else {
+            reasons.join(" and ")
+        };
+        let conf = if (deep_below_sold && deep_below_floor)
+            || (deep_below_sold && thin_book)
+            || (deep_below_floor && thin_book)
+        {
+            "high"
+        } else {
+            "medium"
+        };
+        (
+                "likely_downballed",
+                "restore",
+                conf,
+                format!(
+                    "Looks downballed — the new price sits {detail}. Restoring your old price avoids selling into a temporary lowball."
+                ),
+            )
+    } else if thin_book {
+        let n = active_offers.unwrap_or(1);
+        let noun = if n == 1 { "offer" } else { "offers" };
+        (
+                "thin_market",
+                "restore",
+                "medium",
+                format!(
+                    "Thin market — only {n} active {noun} moved this price down by {drop_pct_val:.1}% with limited sales confirmation. Check the chart before keeping the cut."
+                ),
+            )
+    } else if anchors_checked > 0 && anchors_aligned == anchors_checked {
+        let depth = active_offers
+            .map(|n| format!(" across {n} active offers"))
+            .unwrap_or_default();
+        let conf = if anchors_checked >= 2 || active_offers.is_some_and(|n| n >= 5) {
+            "high"
+        } else {
+            "medium"
+        };
+        (
+                "market_dip",
+                "keep",
+                conf,
+                format!(
+                    "Looks like a real market dip — broader market levels line up with your new price{depth}. Keeping it keeps your listing competitive."
+                ),
+            )
+    } else {
+        let rec = if drop_pct_val >= 20.0 {
+            "restore"
+        } else {
+            "keep"
+        };
+        let hint = if old_price_pkn > 0.0 && drop_pct_val >= 20.0 {
+            "Check the 3-month chart below — a 20%+ single-day drop with sparse comps is worth reviewing before keeping."
+        } else {
+            "Limited cross-market history for this exact condition and language — inspect the 3-month chart below to decide."
+        };
+        ("unclear", rec, "low", hint.to_string())
+    };
+
+    let mut out = json!({
+        "verdict": verdict,
+        "recommendedAction": recommended_action,
+        "confidence": confidence,
+        "opinion": opinion,
+    });
+    if let Some(v) = sold_median_pkn {
+        out["soldMedianPkn"] = num_json(v);
+    }
+    if let Some(v) = market_floor_pkn {
+        out["marketFloorPkn"] = num_json(v);
+    }
+    if let Some(v) = market_trend_pkn {
+        out["marketTrendPkn"] = num_json(v);
+    }
+    if let Some(v) = market_avg30_pkn {
+        out["marketAvg30Pkn"] = num_json(v);
+    }
+    if let Some(v) = us_market_pkn {
+        out["usMarketPkn"] = num_json(v);
+    }
+    if let Some(n) = active_offers {
+        out["activeOffers"] = json!(n);
+    }
+    if let Some(v) = vs_sold_pct {
+        out["vsSoldPct"] = json!(v);
+    }
+    if let Some(v) = vs_floor_pct {
+        out["vsMarketFloorPct"] = json!(v);
+    }
+    if let Some(v) = vs_trend_pct {
+        out["vsTrendPct"] = json!(v);
+    }
+    out
+}
+
+/// Attach cross-market insights and Poko's downball opinion to each drop
+/// candidate using full cross-market comps keyed by `listing_id`.
+pub fn attach_insights(candidates: &mut [DropCandidate], comps: &HashMap<String, Value>) {
+    for item in candidates {
+        let key = item.listing_id.to_string();
+        item.insights = build_insights(
+            item.old_price_pkn,
+            item.new_price_pkn,
+            item.drop_pct,
+            comps.get(&key),
+        );
     }
 }
 
@@ -115,6 +381,7 @@ pub fn collect_drop_candidates(apply_out: &Value) -> Vec<DropCandidate> {
         let Some(pct) = drop_pct(old_price, new_price) else {
             continue;
         };
+        let insights = build_insights(old_price, new_price, pct, None);
         drops.push(DropCandidate {
             group_id: group_id.clone(),
             group_name: group_name.clone(),
@@ -131,6 +398,7 @@ pub fn collect_drop_candidates(apply_out: &Value) -> Vec<DropCandidate> {
             old_price_pkn: old_price,
             new_price_pkn: new_price,
             drop_pct: pct,
+            insights,
         });
     }
     drops
@@ -139,6 +407,10 @@ pub fn collect_drop_candidates(apply_out: &Value) -> Vec<DropCandidate> {
 /// Plain-text Poko summary for a batch of >=10% daily price drops (no markdown).
 pub fn alert_text(candidates: &[DropCandidate]) -> String {
     let count = candidates.len();
+    let downballed = candidates
+        .iter()
+        .filter(|item| item.insights["verdict"] == "likely_downballed")
+        .count();
     let examples: Vec<String> = candidates
         .iter()
         .take(4)
@@ -163,8 +435,14 @@ pub fn alert_text(candidates: &[DropCandidate]) -> String {
         format!(" ({})", examples.join(", "))
     };
     let noun = if count == 1 { "listing" } else { "listings" };
+    let flag_note = if downballed > 0 {
+        let verb = if downballed == 1 { "looks" } else { "look" };
+        format!(" {downballed} {verb} downballed.")
+    } else {
+        String::new()
+    };
     format!(
-        "Daily repricing lowered {count} {noun} by 10% or more{sample}. Review below to keep the new price or restore the previous one."
+        "Daily repricing lowered {count} {noun} by 10% or more{sample}.{flag_note} Open any card below to inspect its chart, market insights, and my take."
     )
 }
 
@@ -214,6 +492,7 @@ fn build_metadata(batch_id: &str, saved: &[(Uuid, &DropCandidate)]) -> Value {
                 "oldPricePkn": num_json(item.old_price_pkn),
                 "newPricePkn": num_json(item.new_price_pkn),
                 "dropPct": item.drop_pct,
+                "insights": item.insights,
                 "status": "pending",
             })
         })
@@ -231,12 +510,12 @@ const INSERT_ALERT_SQL: &str = "
   insert into public.seller_pricing_drop_alerts (
     seller_uid, batch_id, group_id, group_name, strategy_id, strategy_name,
     listing_id, card_id, marketplace_game, card_name, set_name, card_image_url,
-    condition, language, old_price_pkn, new_price_pkn, drop_pct,
+    condition, language, old_price_pkn, new_price_pkn, drop_pct, insights,
     status, notified_event_id, notified_at
   ) values (
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9, $10, $11, $12,
-    $13, $14, $15, $16, $17,
+    $13, $14, $15, $16, $17, $18,
     'pending', $2, now()
   )
   returning id";
@@ -252,10 +531,17 @@ pub async fn record_and_notify_seller(
     if candidates.is_empty() {
         return 0;
     }
-    // Biggest percentage drops first, then higher-value cards first.
+    // Downballed cards first, then biggest percentage drops, then higher-value cards.
     candidates.sort_by(|a, b| {
-        b.drop_pct
-            .total_cmp(&a.drop_pct)
+        let rank = |item: &DropCandidate| match item.insights["verdict"].as_str() {
+            Some("likely_downballed") => 0u8,
+            Some("thin_market") => 1u8,
+            Some("unclear") => 2u8,
+            _ => 3u8,
+        };
+        rank(a)
+            .cmp(&rank(b))
+            .then_with(|| b.drop_pct.total_cmp(&a.drop_pct))
             .then_with(|| b.old_price_pkn.total_cmp(&a.old_price_pkn))
             .then_with(|| a.card_name.cmp(&b.card_name))
     });
@@ -286,6 +572,7 @@ pub async fn record_and_notify_seller(
             .bind(item.old_price_pkn)
             .bind(item.new_price_pkn)
             .bind(item.drop_pct)
+            .bind(&item.insights)
             .fetch_one(db)
             .await
         {
@@ -384,6 +671,7 @@ const LIST_ALERTS_SQL: &str = "
     'oldPricePkn', old_price_pkn::float8,
     'newPricePkn', new_price_pkn::float8,
     'dropPct', drop_pct::float8,
+    'insights', coalesce(insights, '{}'::jsonb),
     'status', status,
     'notifiedEventId', notified_event_id,
     'notifiedAt', to_char(notified_at at time zone 'utc', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'),
@@ -668,6 +956,59 @@ mod tests {
     }
 
     #[test]
+    fn build_insights_flags_downball_and_stays_brand_neutral() {
+        let comp = json!({
+            "ctMatch": { "CL": { "pkn": 7500.0, "offers": 2 } },
+            "sources": {
+                "cardtrader": { "sold": { "CL": { "pkn": 10000.0 } } },
+                "cardmarketoffers": {
+                    "pro": { "CL": { "pkn": 9600.0 } },
+                    "private": { "CL": { "pkn": 9400.0 } }
+                },
+                "cardmarket": { "trend": { "F": { "pkn": 9800.0 } } }
+            }
+        });
+        let ins = build_insights(10000.0, 7500.0, 25.0, Some(&comp));
+        assert_eq!(ins["verdict"], "likely_downballed");
+        assert_eq!(ins["recommendedAction"], "restore");
+        assert_eq!(ins["confidence"], "high");
+        assert_eq!(ins["soldMedianPkn"], 10000);
+        assert_eq!(ins["marketFloorPkn"], 9400);
+        assert_eq!(ins["activeOffers"], 2);
+        let opinion = ins["opinion"].as_str().unwrap().to_ascii_lowercase();
+        assert!(opinion.contains("downball"));
+        assert!(!opinion.contains("cardmarket"));
+        assert!(!opinion.contains("cardtrader"));
+    }
+
+    #[test]
+    fn build_insights_recognizes_real_market_dip() {
+        let comp = json!({
+            "ctMatch": { "CL": { "pkn": 8200.0, "offers": 12 } },
+            "sources": {
+                "cardtrader": { "sold": { "CL": { "pkn": 8400.0 } } },
+                "cardmarketoffers": {
+                    "pro": { "CL": { "pkn": 8300.0 } }
+                }
+            }
+        });
+        let ins = build_insights(10000.0, 8200.0, 18.0, Some(&comp));
+        assert_eq!(ins["verdict"], "market_dip");
+        assert_eq!(ins["recommendedAction"], "keep");
+        assert_eq!(ins["confidence"], "high");
+    }
+
+    #[test]
+    fn build_insights_flags_thin_market_when_few_offers_without_sales() {
+        let comp = json!({
+            "ctMatch": { "CL": { "pkn": 8500.0, "offers": 1 } }
+        });
+        let ins = build_insights(10000.0, 8500.0, 15.0, Some(&comp));
+        assert_eq!(ins["verdict"], "thin_market");
+        assert_eq!(ins["recommendedAction"], "restore");
+    }
+
+    #[test]
     fn collect_drop_candidates_only_includes_applied_ten_pct_drops() {
         let id_drop = Uuid::new_v4().to_string();
         let id_small = Uuid::new_v4().to_string();
@@ -727,7 +1068,7 @@ mod tests {
     }
 
     #[test]
-    fn alert_text_is_plain_text_and_lists_biggest_drops() {
+    fn alert_text_mentions_downball_count_and_stays_plain_text() {
         let item = DropCandidate {
             group_id: "pg_1".into(),
             group_name: "1CENTULTRA".into(),
@@ -744,10 +1085,12 @@ mod tests {
             old_price_pkn: 1000.0,
             new_price_pkn: 840.0,
             drop_pct: 16.0,
+            insights: json!({ "verdict": "likely_downballed" }),
         };
         let text = alert_text(&[item]);
         assert!(text.contains("1 listing by 10% or more"));
         assert!(text.contains("Snorlax (-16.0%)"));
+        assert!(text.contains("1 looks downballed"));
         assert!(!text.contains("**"));
     }
 }
