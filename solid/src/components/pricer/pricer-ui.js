@@ -127,7 +127,7 @@ export function selectRows(set, rows, on) {
   return next;
 }
 
-/** 'all' | 'some' | 'none' of `rows` in `set` (the page checkbox). */
+/** 'all' | 'some' | 'none' of `rows` in `set` (the select-all checkbox). */
 export function selectionState(set, rows) {
   let hit = 0;
   let total = 0;
