@@ -4480,13 +4480,14 @@ html:root:root .card-page.flutter-page .asset-header.shaded {
 .asset-title-row,
 .asset-sub-row {
   display: flex;
-  align-items: flex-start;
-  gap: 0.55rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.55rem;
   min-width: 0;
 }
 
-.asset-title-row {
-  align-items: center;
+.asset-sub-row {
+  row-gap: 0.35rem;
 }
 
 .asset-header .offer-wrap {
@@ -4522,7 +4523,7 @@ html:root:root .card-page.flutter-page .asset-header.shaded {
 
 .asset-title-row h1 {
   margin: 0;
-  flex: 1;
+  flex: 1 1 14rem;
   min-width: 0;
   display: flex;
   flex-wrap: wrap;
@@ -4546,6 +4547,10 @@ html:root:root .card-page.flutter-page .asset-header.shaded {
   padding: 0.1em 0.44em;
   line-height: 1.25;
   vertical-align: middle;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* The desk title's species/type emoji (Card.jsx), and the only place emoji letters
@@ -4584,9 +4589,14 @@ html:root:root .card-page.flutter-page .asset-header.shaded {
   padding-top: 0.12rem;
 }
 
+.asset-quotes {
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+
 .asset-sub {
   margin: 0;
-  flex: 1;
+  flex: 1 1 18rem;
   min-width: 0;
   display: flex;
   flex-wrap: wrap;
@@ -4643,6 +4653,71 @@ html:root:root .card-page.flutter-page .asset-header.shaded {
 }
 
 @media (max-width: 720px) {
+  /* Match .card-desk and .topbar at 720px: flatten header rows so h1 keeps the
+     top line with the corner buttons, quotes and subtitle take full width, and
+     the offer bar drops cleanly to the bottom — preventing squeezed 80px
+     columns at 481-720px (phablets, split-screen, portrait mini-tablets). */
+  .asset-header {
+    padding: 0.8rem 0.9rem;
+    gap: 0.25rem 0.5rem;
+    overflow: hidden;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    align-content: center;
+  }
+
+  .asset-title-row,
+  .asset-sub-row {
+    display: contents;
+  }
+
+  .asset-title-row h1 {
+    order: 1;
+    flex: 1 1 0;
+    min-width: 0;
+    font-size: clamp(1.32rem, 4.2vw, 1.65rem);
+    white-space: normal;
+    overflow: visible;
+  }
+
+  .asset-header .asset-title-tools {
+    order: 2;
+    padding-top: 0;
+  }
+
+  .asset-header .asset-quotes {
+    order: 3;
+    flex: 0 0 100%;
+    margin-left: 0;
+    padding-top: 0;
+  }
+
+  .asset-sub {
+    order: 4;
+    flex: 0 0 100%;
+    gap: 0.24rem 0.42rem;
+    white-space: normal;
+    overflow: visible;
+  }
+
+  .asset-header .quote-help {
+    order: 5;
+    flex: 0 0 100%;
+  }
+
+  .asset-header .offer-wrap {
+    order: 6;
+    flex: 0 0 100%;
+    min-width: 0;
+    max-width: none;
+    margin-top: 0.3rem;
+  }
+
+  .asset-header .share-copied {
+    display: none;
+  }
+
   .asset-set-group.has-native-set {
     display: flex;
     flex-direction: column;
@@ -12780,6 +12855,11 @@ dialog.zoom:not([open]) {
    readable plot and takes whatever the column has left — and the plot's own floor
    drops to match, so it fills the row instead of bursting past it by 8px. */
 @media (min-width: 721px) and (max-width: 1000px) {
+  .asset-header .offer-wrap {
+    flex: 0 1 15.5rem;
+    min-width: 11.5rem;
+  }
+
   .card-desk {
     grid-template-columns: clamp(190px, 27vw, 240px) minmax(0, 1fr) minmax(0, 1fr);
     grid-template-areas:
@@ -12789,6 +12869,22 @@ dialog.zoom:not([open]) {
       "offers offers offers"
       "form form form";
     grid-template-rows: auto minmax(11.5rem, 1fr) auto auto auto;
+  }
+
+  .art-num-row {
+    gap: 0.25rem;
+  }
+
+  .art-nav {
+    width: 1.9rem;
+    height: 2rem;
+  }
+
+  .collector-badge {
+    height: 2rem;
+    line-height: calc(2rem - 2px);
+    padding: 0 0.4rem;
+    font-size: 0.68rem;
   }
 
   .desk-graph .sold-graph {
@@ -13341,76 +13437,21 @@ dialog.zoom:not([open]) {
     max-width: none;
   }
 
-  /* Rows flatten (display: contents) so the quote pills can join the title
-     line beside the corner buttons; the sub line then keeps the full width
-     for set + number + artist. */
+  /* Tighter phone-only header sizing (the stacked layout itself activates at 720px). */
   .asset-header {
     min-height: 5.75rem;
     padding: 0.7rem 0.8rem;
     gap: 0.2rem 0.45rem;
     border-radius: 12px;
-    overflow: hidden;
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    align-content: center;
   }
 
-  .asset-title-row,
-  .asset-sub-row {
-    display: contents;
-  }
-
-  /* The name keeps the row with the corner buttons only; the price pills
-     drop to their own line so "Pikachu" is not cut to "Pikac…". */
   .asset-title-row h1 {
-    order: 1;
-    flex: 1 1 0;
     font-size: 1.35rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .asset-header .asset-title-tools {
-    order: 2;
-    padding-top: 0;
-  }
-
-  .asset-header .asset-quotes {
-    order: 3;
-    flex: 0 0 100%;
-    padding-top: 0;
-  }
-
-  .asset-header .quote-help {
-    order: 5;
-    flex: 0 0 100%;
-  }
-
-  .asset-header .offer-wrap {
-    order: 6;
-    flex: 0 0 100%;
-    min-width: 0;
-    max-width: none;
-    margin-top: 0.3rem;
-  }
-
-  .asset-sub {
-    order: 4;
-    flex: 0 0 100%;
-    gap: 0.24rem 0.42rem;
-    white-space: normal;
-    overflow: visible;
   }
 
   .asset-artist-chip {
     font-size: 0.78rem;
     padding: 0.1rem 0.44rem 0.1rem 0.36rem;
-  }
-
-  .asset-header .share-copied {
-    display: none;
   }
 
   .asset-header .quote-pill {
