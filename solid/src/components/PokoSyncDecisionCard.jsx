@@ -1,4 +1,4 @@
-import { createSignal, For, onMount, Show } from 'solid-js';
+import { createSignal, For, onSettled, Show } from 'solid-js';
 import { fetchCardTraderSyncDecisions, submitCardTraderSyncDecisions } from '@market/api.js';
 
 const PENDING = 'pending';
@@ -75,7 +75,7 @@ export default function PokoSyncDecisionCard(props) {
   const visibleItems = () => (showAll() ? items() : items().slice(0, PREVIEW_LIMIT));
   const hiddenCount = () => Math.max(0, items().length - PREVIEW_LIMIT);
 
-  onMount(async () => {
+  onSettled(() => { (async () => {
     if (!props.signedIn?.()) return;
     try {
       const token = await props.getBearer?.();
@@ -95,6 +95,7 @@ export default function PokoSyncDecisionCard(props) {
     } catch (_) {
       /* the prompt preview stays on screen */
     }
+    })();
   });
 
   async function submit(body, key) {
