@@ -511,7 +511,9 @@ pub async fn run_plan(
             }
         }))
         .buffer_unordered(APPLY_CONCURRENCY);
-        while let Some((b_applied, b_applied_ids, b_left, b_queued, b_failed)) = results.next().await {
+        while let Some((b_applied, b_applied_ids, b_left, b_queued, b_failed)) =
+            results.next().await
+        {
             applied += b_applied;
             applied_ids.extend(b_applied_ids);
             left += b_left;
@@ -950,8 +952,10 @@ pub async fn run_daily(state: &DomainState, apply: bool) -> Result<Value, ApiErr
         .await
         .map_err(from_external)?;
     let (mut done, mut failed, mut changed) = (0, Vec::new(), 0);
-    let mut drops_by_seller: std::collections::BTreeMap<String, Vec<super::price_drop_alerts::DropCandidate>> =
-        std::collections::BTreeMap::new();
+    let mut drops_by_seller: std::collections::BTreeMap<
+        String,
+        Vec<super::price_drop_alerts::DropCandidate>,
+    > = std::collections::BTreeMap::new();
     for (uid, group_id) in &groups {
         match apply_group(state, uid, group_id, None, apply, "daily").await {
             Ok(out) => {
@@ -981,16 +985,14 @@ pub async fn run_daily(state: &DomainState, apply: bool) -> Result<Value, ApiErr
                 super::price_drop_alerts::record_and_notify_seller(state, &uid, candidates).await;
         }
     }
-    Ok(
-        json!({
-            "groups": groups.len(),
-            "done": done,
-            "changed": changed,
-            "dropAlerts": drop_alerts,
-            "failed": failed,
-            "apply": apply,
-        }),
-    )
+    Ok(json!({
+        "groups": groups.len(),
+        "done": done,
+        "changed": changed,
+        "dropAlerts": drop_alerts,
+        "failed": failed,
+        "apply": apply,
+    }))
 }
 
 #[cfg(test)]

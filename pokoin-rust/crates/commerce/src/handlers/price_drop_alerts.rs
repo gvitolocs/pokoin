@@ -49,11 +49,7 @@ pub struct DropCandidate {
 }
 
 fn is_table_missing(error: &sqlx::Error) -> bool {
-    error
-        .as_database_error()
-        .and_then(|e| e.code())
-        .as_deref()
-        == Some("42P01")
+    error.as_database_error().and_then(|e| e.code()).as_deref() == Some("42P01")
 }
 
 /// Percentage drop from `old_price_pkn` to `new_price_pkn` when it meets or
@@ -318,7 +314,9 @@ pub async fn record_and_notify_seller(
     let now_iso = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
 
     if let Ok(fs) = state.firestore() {
-        if let Ok(event_path) = fs.nested_path(("poko_conversations", seller_uid), "events", &batch_id) {
+        if let Ok(event_path) =
+            fs.nested_path(("poko_conversations", seller_uid), "events", &batch_id)
+        {
             if let Err(error) = fs
                 .set_document(
                     &event_path,
@@ -342,7 +340,9 @@ pub async fn record_and_notify_seller(
             }
         }
         if let Ok(conv_path) = fs.document_path("poko_conversations", seller_uid) {
-            let pending_count = count_pending(db, seller_uid).await.unwrap_or(saved.len() as i64);
+            let pending_count = count_pending(db, seller_uid)
+                .await
+                .unwrap_or(saved.len() as i64);
             if let Err(error) = fs
                 .set_document(
                     &conv_path,
@@ -397,7 +397,7 @@ const LIST_ALERTS_SQL: &str = "
   order by created_at desc, drop_pct desc, id
   limit $4";
 
-async fn count_pending(db: &PgPool, uid: &str) -> Result<i64, ApiError> {
+async fn count_pending(db: &PgPool, uid: &str) -> Result<i64, sqlx::Error> {
     match sqlx::query_scalar::<_, i64>(
         "select count(*) from public.seller_pricing_drop_alerts where seller_uid = $1 and status = 'pending'",
     )
@@ -407,7 +407,7 @@ async fn count_pending(db: &PgPool, uid: &str) -> Result<i64, ApiError> {
     {
         Ok(n) => Ok(n),
         Err(error) if is_table_missing(&error) => Ok(0),
-        Err(error) => Err(error.into()),
+        Err(error) => Err(error),
     }
 }
 
@@ -544,8 +544,9 @@ pub async fn alerts_post(
                     .or_else(|| item["id"].as_str())
                     .unwrap_or("")
                     .trim();
-                let id = Uuid::parse_str(raw_id)
-                    .map_err(|_| ApiError::bad_request("Each decision requires a valid alertId."))?;
+                let id = Uuid::parse_str(raw_id).map_err(|_| {
+                    ApiError::bad_request("Each decision requires a valid alertId.")
+                })?;
                 let raw_action = item["action"]
                     .as_str()
                     .or_else(|| item["decision"].as_str())
