@@ -552,6 +552,17 @@ fn rank_record(row: &serde_json::Value, weight: f64, order: usize) -> SearchRow 
         put_str("trendFacet", "trend_facet", &mut map);
         put_num("trendRecentDays", "trend_recent_days", &mut map);
         put_num("trendBaselineDays", "trend_baseline_days", &mut map);
+        // The sold median a tile with no ask shows ("Last sold"). The candidate
+        // row carries it snake_case from `apply_sold_trends_snake`; a payload
+        // that already projected it may spell it camelCase. Only a positive
+        // figure travels, exactly as `react_record` does.
+        if let Some(median) = row
+            .get("median_sold_eur")
+            .or_else(|| row.get("medianSoldEur"))
+            .filter(|value| value.as_f64().is_some_and(|n| n.is_finite() && n > 0.0))
+        {
+            map.insert("medianSoldEur".into(), median.clone());
+        }
         if map.is_empty() {
             None
         } else {

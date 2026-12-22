@@ -664,7 +664,7 @@ spec:
             - /app/pokoin-api
             - job
             - build-lists
-            - --kind=set
+            - --kind=set,home
             env:
             - name: POKOIN_RUST_BIND
               value: 127.0.0.1:18082
