@@ -72,6 +72,8 @@ export default [
   { path: '/profile', component: Profile },
   { path: '/dashboard', component: SellerHome },
   { path: '/inventory', component: RedirectTo, info: { to: '/mypokoin' } },
+  // Marketing/markdown shorthand: the seller desk is the place where you list cards.
+  { path: '/sell', component: RedirectTo, info: { to: '/mypokoin' } },
   { path: '/collection', component: RedirectTo, info: { to: '/mypokoin/collection' } },
   { path: '/safe', component: RedirectTo, info: { to: '/mypokoin/safe' } },
   { path: '/ambassador', component: RedirectTo, info: { to: '/ambassadorprogram' } },

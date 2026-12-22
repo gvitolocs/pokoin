@@ -37,6 +37,8 @@ export default function ExpansionMark(props) {
         class={props.class ? `set-shortcut-sym ${props.class}` : 'set-shortcut-sym'}
         src={src()}
         alt=""
+        loading="lazy"
+        decoding="async"
         onError={() => {
           rememberImageFallback(src(), DEAD_IMAGE, { keepMs: 24 * 60 * 60_000 });
           setFailed((n) => n + 1);
