@@ -24,7 +24,7 @@ create extension if not exists pgcrypto;
 create table public.marketplace_user_listings (
   id uuid primary key default gen_random_uuid(),
   card_id text not null, seller_uid text not null,
-  card_name text not null default '', set_name text not null default '', collector_number text not null default '',
+  card_name text not null default '', card_image_url text not null default '', set_name text not null default '', collector_number text not null default '',
   condition text not null default 'NM', language text not null default 'EN', foil_state text not null default 'standard',
   reverse boolean not null default false, first_edition boolean not null default false, graded boolean not null default false,
   signed boolean not null default false, altered boolean not null default false,
