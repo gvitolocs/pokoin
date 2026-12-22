@@ -581,6 +581,46 @@ or `stale_db_link` (product already gone: its link is marked
 never touched, and a write is refused when the export had unparsed rows. Each
 seller prints one summary line: `cardtrader off-sale audit {json}`.
 
+## Ask-and-remember mismatches (2026-12-22)
+
+Instead of silently force-importing a CT-only product or auto-destroying an
+off-sale one, reconcile asks the seller once and remembers the answer forever.
+Rows live in `public.cardtrader_sync_decisions` (migration 167), keyed
+`(seller_uid, ct_product_id)`, with `decision` in `pending`,
+`import_to_pokoin`, `keep_ct_only`, `remove_from_ct` and
+`mismatch_kind` in `ct_only`, `off_sale_on_pokoin`.
+
+During `cardtrader-seller-reconcile`, every import candidate (any direction)
+consults the table:
+
+- **Remembered `keep_ct_only`**: counted as `keptCtOnly`, never touched.
+- **Remembered `import_to_pokoin`**: imported with reactivation, linked,
+  `resolved_at` stamped.
+- **Remembered `remove_from_ct`**: zeroed and destroyed on CardTrader (sibling
+  gate, 404 = gone, 429 stops the run like the ghost pass), link marked
+  `missing_from_ct`, counted as `removedFromCt`/`ghostsDestroyed`.
+- **Pending / unknown**: recorded as a pending mismatch (metadata refreshed,
+  a decided row is never overwritten) and counted as `awaitingDecision`. It is
+  **never** force-imported nor destroyed.
+
+One batched Poko message per run covers all newly pending products: one
+assistant event in `poko_conversations/{uid}/events` (id `ct-sync-<uuid>`,
+genuine Firestore `timestampValue` `createdAt`, `source:
+cardtrader_sync_prompt`, up to 6 card previews, metadata with the product ids
+and up to 25 item rows), plus `lastPromptEventId`/`pendingSyncDecisionsCount`
+on the conversation doc. Products already notified are never prompted again;
+pending rows a complete export no longer contains are pruned. Summary keys:
+`awaitingDecision`, `keptCtOnly`, `removedFromCt`, `pokoNotified`. A failed
+notification only warns — the sync still succeeds and retries next run.
+
+Seller choices are carried out by `GET/POST /api/cardtrader-sync-decisions`
+(`?status=pending|all`; POST body `{"decisions":[{"ctProductId","decision"}]}`
+and/or `{"applyToAllPending","mismatchKind"}`). POST persists each choice
+first, then executes it: `remove_from_ct` is capped at 50 CardTrader writes
+per request (200 ms apart; the remainder waits for the next reconcile), and
+`import_to_pokoin` imports once from a single fresh export with net prices.
+Response: `{ok, applied, failed, pendingCount}`.
+
 ## Operations
 
 ```bash

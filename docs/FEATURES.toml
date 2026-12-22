@@ -281,6 +281,14 @@ proof = ["pokoin-rust/crates/external/src/cardtrader/integration.rs::connect_dis
 status = "partial"
 
 [[flow]]
+id = "cardtrader-sync-decisions"
+name = "Seller decides CT-only/off-sale CardTrader mismatches once via a Poko prompt and the choice is remembered forever"
+money = true
+entry = ["pokoin-rust/crates/external/src/cardtrader/sync.rs", "pokoin-rust/crates/external/src/routes/cardtrader.rs", "docs/CARDTRADER_SELLER_SYNC.md"]
+proof = ["pokoin-rust/crates/external/src/cardtrader/sync.rs::an_undecided_ct_only_mismatch_is_pending_prompted_once_and_never_touched", "pokoin-rust/crates/external/src/cardtrader/sync.rs::an_off_sale_mismatch_records_its_listing_and_prompts_once", "pokoin-rust/crates/external/src/cardtrader/sync.rs::a_remembered_keep_ct_only_is_skipped_silently", "pokoin-rust/crates/external/src/cardtrader/sync.rs::a_remembered_import_to_pokoin_imports_links_and_resolves", "pokoin-rust/crates/external/src/cardtrader/sync.rs::a_remembered_remove_from_ct_destroys_and_resolves", "pokoin-rust/crates/external/src/firebase.rs::a_timestamp_sentinel_encodes_to_a_firestore_timestamp_value"]
+status = "partial"
+
+[[flow]]
 id = "channel-sync-tcgplayer"
 name = "Seller's TCGplayer sync box syncs stock and pulls orders"
 money = true
