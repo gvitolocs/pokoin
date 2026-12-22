@@ -528,3 +528,9 @@ Clobbopus 22-01..07 shows Munkidori 27, Cufant 23-01..07 shows Fezandipiti 28, C
 Sunny Form SIR 10-07 is the Lileep SIR file, Appletun SIR 21-07 shows Okidogi 26-07. Their
 reverse holos now share one key per slot; they cannot join the real painting until the
 scan is right.
+
+### Stamped, holo-variant, WCD, and JP/EN reprint joins (22 December 2026)
+
+Giuseppe's report: Manaphy Lv.20 (`Diamond & Pearl 9/130` vs `Burger King DP Promos 2008 Reverse Holo 9/130`) rendered as two separate tiles on Nakaoka's Artist Gallery because cosmos holo foil vs non-holo artbox + set stamp split its 5 printings across `v227910` and `v285786`. A full catalog audit of same-name + same-collector-number (`n/m` and `DPBP#n`) splits across stamped/promo/WCD/holo-variant reprints reviewed 47 candidates on contact sheets and confirmed 40 exact-same-artwork groups (76 printings moved across 48 emptied keys into 40 pinned `artbox-pin` receiving keys).
+
+`scripts/sql-fixes/20261222_reprint_version_artwork_joins.sql` applies the joins idempotently on the writer, copies missing `art_layout` / illustrator metadata, refreshes `artwork_cluster_sort`, and invalidates affected `version`, `artist`, `set`, and `related` page snapshots. Revert: `scripts/sql-fixes/20261222_reprint_version_artwork_joins.revert.sql` (backups: `version_artwork_join_20261222`, `_sets`, `_artists`).
