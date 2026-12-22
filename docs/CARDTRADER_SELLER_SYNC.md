@@ -528,6 +528,59 @@ and the complete-export fallback. TLC checks:
 
 See [`../specs/README.md`](../specs/README.md) for the commands.
 
+## Off-sale listings stay off sale (2026-12-22)
+
+`inactive`, `paused` and `sold_out` are all off sale
+(`cardtrader::push::off_sale`): a Pokoin listing in any of these statuses must
+never stay for sale on CardTrader. `paused` was the gap — rows set to it kept
+their product listed, and reconcile counted the live product under `imported`.
+
+- Unlist/edit paths treat `destroy` on a `paused` row like any other
+  off-sale status: the CardTrader product is destroyed and `source_listing_id`
+  is cleared in the same transaction, so later reconciles cannot re-match it.
+- Reconcile's sibling and leave-group queries count only `status = 'active'`
+  rows as live siblings, so pausing a listing no longer keeps the product
+  selling in its group.
+
+**Ghosts.** A ghost is a live CardTrader product whose only Pokoin listing is
+off sale — stock taken off Pokoin that CardTrader still sells (for example a
+status changed straight in Postgres, with no outbox event). Reconcile now
+detects it: the Import branch decrements `imported`, increments
+`ghostOffSale`, logs a warning and appends up to 50 entries to
+`ghostOffSaleItems`. Auto-destroy needs the run to hold the seller lock, a
+complete export, a direction that pushes to CardTrader, and the kill-switch
+unset (`POKOIN_CT_AUTO_DESTROY_GHOSTS=0` disables it; reporting stays on).
+A destroy skips any product an `active` sibling still sells, treats 404 as
+already gone, and stops the run's ghost destroys at the first 429. Summary
+keys: `ghostOffSale`, `ghostsDestroyed`, `ghostDestroyFailed`,
+`ghostOffSaleItems`.
+
+**Manual audit.** `pokoin-api job cardtrader-off-sale-audit` checks the same
+invariant outside reconcile, per seller, dry-run by default:
+
+```bash
+# report only — no CardTrader or database writes
+pokoin-api job cardtrader-off-sale-audit --seller=<uid>
+pokoin-api job cardtrader-off-sale-audit              # every CT-connected seller
+
+# destroy ghosts directly (zero quantity then DELETE, five writes per second,
+# 404 = gone, stop at the first 429) and mark confirmed-gone links
+pokoin-api job cardtrader-off-sale-audit --seller=<uid> --apply
+pokoin-api job cardtrader-off-sale-audit --apply --unlink --csv=/tmp/off-sale.csv
+
+# queue the destroys through public.marketplace_outbox instead
+pokoin-api job cardtrader-off-sale-audit --apply --via-outbox
+```
+
+Flags: `--statuses=<csv>` (default `inactive,paused,sold_out`; `active` is
+rejected), `--sealed-only`, `--via-outbox`, `--unlink` (clears
+`source_listing_id` on rows confirmed gone), `--csv=<path>`, `--seller=<uid>`.
+Each off-sale listing classifies as `live_ghost` (product still on CardTrader)
+or `stale_db_link` (product already gone: its link is marked
+`missing_from_ct` with quantity 0). A product with an `active` sibling is
+never touched, and a write is refused when the export had unparsed rows. Each
+seller prints one summary line: `cardtrader off-sale audit {json}`.
+
 ## Operations
 
 ```bash

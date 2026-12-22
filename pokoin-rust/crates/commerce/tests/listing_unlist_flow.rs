@@ -163,6 +163,22 @@ impl Env {
         self.unlist_as(id, SELLER).await
     }
 
+    /// The Pause button: `{ "status": "paused" }`, signed in as `bearer`.
+    async fn pause_as(&self, id: Uuid, bearer: &str) -> (StatusCode, Value) {
+        call(
+            &self.app,
+            "PATCH",
+            &format!("/api/marketplace-listings?id={id}"),
+            bearer,
+            json!({ "sellerUid": bearer, "status": "paused" }),
+        )
+        .await
+    }
+
+    async fn pause(&self, id: Uuid) -> (StatusCode, Value) {
+        self.pause_as(id, SELLER).await
+    }
+
     /// The row as the database holds it now; `None` once it is gone.
     async fn row(&self, id: Uuid) -> Option<Value> {
         sqlx::query_scalar::<_, Value>(
@@ -283,6 +299,40 @@ async fn unlisting_a_linked_listing_destroys_its_cardtrader_product() {
         "the destroy takes the product off, no edit alongside it: {event}"
     );
     assert_eq!(event["mutation"], "LISTING_DELETED", "{event}");
+}
+
+/// Pausing is off sale too: a copy standing alone on a CardTrader product is
+/// destroyed off Pokoin, and — unlike an unlist, which keeps the link for the
+/// reconcile — the paused row is detached (`source_listing_id = ''`) inside the
+/// same transaction, so a later reconcile never re-links it or counts it as live
+/// stock while its product is gone (docs/CARDTRADER_SELLER_SYNC.md).
+#[tokio::test]
+async fn pausing_a_linked_listing_destroys_its_product_and_detaches_the_row() {
+    let _serial = serial().lock().await;
+    let Some(env) = setup().await else { return };
+    let id = env.listing(LINKED, 2).await;
+    let (status, body) = env.pause(id).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let row = env.row(id).await.expect("the row survives its own pause");
+    assert_eq!(
+        (row["status"].clone(), row["source_listing_id"].clone()),
+        (json!("paused"), json!("")),
+        "{row}: detached, its product is destroyed"
+    );
+    let event = env.event(id).await;
+    assert_eq!(
+        (
+            event["destroyCardtrader"].clone(),
+            event["sourceListingId"].clone()
+        ),
+        (json!(true), json!(LINKED)),
+        "{event}: the event still names the product to destroy"
+    );
+    assert_eq!(event["mutation"], "LISTING_DEACTIVATED", "{event}");
+    assert!(
+        event["cardtraderEdit"].is_null(),
+        "the destroy takes the product off, no edit alongside it: {event}"
+    );
 }
 
 /// A seller's identical copies are one CardTrader product, so unlisting one of
