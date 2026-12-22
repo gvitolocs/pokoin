@@ -181,7 +181,7 @@ test('the two Cardmarket chips read the professional and the private offer separ
   assert.match(pro.title, /Cheapest professional or powerseller Cardmarket offer with this card's condition, language, finish and 1st edition, as listed\./);
   assert.match(pro.title, /3 offers seen\./);
   assert.match(pro.title, /The other kind of seller asks 20 PKN\./);
-  assert.match(pro.title, /Scanned 2026-11-10; kept 7 days\.$/);
+  assert.match(pro.title, /Scanned 2026-11-10; kept 31 days\.$/);
   const priv = inventoryMarketValue({ 824942: scanned }, ita, 'cardmarketprivate');
   assert.equal(priv.value, 20);
   assert.match(priv.title, /Cheapest private Cardmarket offer/);
@@ -257,6 +257,64 @@ test('CardTrader thin-book outlier flags asks >= 2.5x above Cardmarket guide tre
   }, dhelmise, 'cardtrader');
   assert.equal(liquid.offers, 26);
   assert.equal(liquid.outlier, null);
+});
+
+test('CardTrader outlier check prefers facet-matched Cardmarket offers over flat guide trend', () => {
+  // Snorlax Skyridge EN SP: CT ask €115 (23000 PKN) vs CM EN SP €58 (11600 PKN) = 1.98x (NOT an outlier),
+  // even though flat CM guide trend €30.36 (6072 PKN) would falsely flag 3.8x.
+  const snorlax = { cardId: '255520', condition: 'SP', language: 'EN' };
+  const matched = inventoryMarketValue({
+    '255520:SP:EN:': {
+      ctMatchedPkn: 21036,
+      ctMatchedGrossPkn: 23000,
+      ctMatch: { CLFE: { pkn: 21036, grossPkn: 23000, offers: 2 } },
+      sources: {
+        cardmarket: { trend: { '': { pkn: 6072, eur: 30.36 } } },
+        cardmarketoffers: {
+          asOf: '2026-12-19',
+          pro: { CLFE: { pkn: 12000, eur: 60, offers: 8 }, '': { pkn: 4994, eur: 24.97 } },
+          private: { CLFE: { pkn: 11600, eur: 58, offers: 14 }, '': { pkn: 4900, eur: 24.5 } },
+        },
+      },
+    },
+  }, snorlax, 'cardtrader');
+  assert.equal(matched.outlier, null);
+
+  // When CT ask IS >= 2.5x above the facet-matched CM offer floor, flag against the matched floor (not minimum/guide).
+  const overpriced = inventoryMarketValue({
+    '255520:SP:EN:': {
+      ctMatchedPkn: 31000,
+      ctMatchedGrossPkn: 34800,
+      ctMatch: { CLFE: { pkn: 31000, grossPkn: 34800, offers: 1 } },
+      sources: {
+        cardmarket: { trend: { '': { pkn: 6072, eur: 30.36 } } },
+        cardmarketoffers: {
+          asOf: '2026-12-19',
+          pro: { CLFE: { pkn: 12000, eur: 60, offers: 8 } },
+          private: { CLFE: { pkn: 11600, eur: 58, offers: 14 } },
+        },
+      },
+    },
+  }, snorlax, 'cardtrader');
+  assert.deepEqual(overpriced.outlier, { ratio: 3, refLabel: 'CM', refPkn: 11600 });
+  assert.match(overpriced.title, /3× above Cardmarket offers/);
+
+  // Steps down to CLF / CL / C when CLFE is absent, before falling back to guide trend.
+  const partialFacet = inventoryMarketValue({
+    '255520:SP:EN:': {
+      ctMatchedPkn: 21036,
+      ctMatchedGrossPkn: 23000,
+      ctMatch: { CLFE: { pkn: 21036, grossPkn: 23000, offers: 2 } },
+      sources: {
+        cardmarket: { trend: { '': { pkn: 6072, eur: 30.36 } } },
+        cardmarketoffers: {
+          asOf: '2026-12-19',
+          private: { CL: { pkn: 11600, eur: 58, offers: 5 } },
+        },
+      },
+    },
+  }, snorlax, 'cardtrader');
+  assert.equal(partialFacet.outlier, null);
 });
 
 test('CardTrader Zero pro and Zero normal stay strictly separate', () => {

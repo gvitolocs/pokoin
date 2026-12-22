@@ -140,6 +140,28 @@ export function marketAmountLabel(pkn, currency = 'PKN') {
   return fiat || `${formatPknNumber(amount, { maximumFractionDigits: 0 })} PKN`;
 }
 
+/**
+ * Cardmarket reference for the CardTrader thin-book outlier warning:
+ * prefers facet-matched Cardmarket offers from the daily/weekly/monthly DB
+ * (matching condition, language, finish, and 1st edition) before falling back
+ * to the un-faceted Cardmarket price guide trend.
+ */
+function cardmarketOutlierRef(entry, row) {
+  const flags = finishFlags(row);
+  const scanned = entry.sources?.cardmarketoffers;
+  if (scanned && typeof scanned === 'object') {
+    const keys = /[GSA]/.test(flags) ? [''] : ['CLFE', 'CLF', 'CL', 'CF', 'C'];
+    for (const k of keys) {
+      const vals = [positive(scanned.pro?.[k]?.pkn), positive(scanned.private?.[k]?.pkn)].filter((v) => v != null);
+      if (vals.length) {
+        return { pkn: Math.min(...vals), matched: k !== '', key: k };
+      }
+    }
+  }
+  const guidePkn = positive(entry.sources?.cardmarket?.trend?.[/[RH]/.test(flags) ? 'F' : '']?.pkn);
+  return guidePkn != null ? { pkn: guidePkn, matched: false, key: '' } : null;
+}
+
 export function inventoryMarketValue(prices, row, source) {
   const entry = prices[priceCheckKey(row)] || prices[String(row?.cardId || row?.card_id || '')];
   if (!entry) return null;
@@ -175,7 +197,7 @@ export function inventoryMarketValue(prices, row, source) {
     const seen = Number(offer?.offers) > 0 ? ` ${Number(offer.offers)} ${Number(offer.offers) === 1 ? 'offer' : 'offers'} seen.` : '';
     const short = offer?.countsComplete === false ? ' The scan stopped before the last page, so this is an upper bound.' : '';
     const asOf = /^\d{4}-\d{2}-\d{2}/.test(String(scanned?.asOf || ''))
-      ? ` Scanned ${String(scanned.asOf).slice(0, 10)}; kept 7 days.`
+      ? ` Scanned ${String(scanned.asOf).slice(0, 10)}; kept 31 days.`
       : '';
     return { currency: 'PKN', value, title: `${facet}, as listed.${seen}${compare}${short}${asOf}` };
   }
@@ -205,7 +227,7 @@ export function inventoryMarketValue(prices, row, source) {
     const count = offers.reduce((sum, offer) => sum + (Number(offer.offers) || 0), 0);
     const seen = count > 0 ? ` ${count} ${count === 1 ? 'offer' : 'offers'} seen.` : '';
     const asOf = /^\d{4}-\d{2}-\d{2}/.test(String(scanned?.asOf || ''))
-      ? ` Scanned ${String(scanned.asOf).slice(0, 10)}; kept 7 days.`
+      ? ` Scanned ${String(scanned.asOf).slice(0, 10)}; kept 31 days.`
       : '';
     return {
       currency: 'PKN', value,
@@ -254,17 +276,19 @@ export function inventoryMarketValue(prices, row, source) {
         : entry.ctBasis === 'zero'
           ? 'Zero'
           : 'pro';
-    const cmTrendPkn = positive(entry.sources?.cardmarket?.trend?.[/[RH]/.test(finishFlags(row)) ? 'F' : '']?.pkn);
+    const cmRef = cardmarketOutlierRef(entry, row);
     const cmpBase = ask ?? value;
-    const cmRatio = cmTrendPkn != null && cmpBase >= 50 ? (cmpBase / cmTrendPkn) : null;
+    const cmRatio = cmRef != null && cmpBase >= 50 ? (cmpBase / cmRef.pkn) : null;
     const outlier = cmRatio != null && cmRatio >= 2.5
-      ? { ratio: Math.round(cmRatio * 10) / 10, refLabel: 'CM', refPkn: cmTrendPkn }
+      ? { ratio: Math.round(cmRatio * 10) / 10, refLabel: 'CM', refPkn: cmRef.pkn }
       : null;
     const depthNote = offers != null
       ? ` ${offers} matching ${offersLabel} ${offers === 1 ? 'offer' : 'offers'} seen.`
       : '';
     const outlierNote = outlier
-      ? ` Warning: ${outlier.ratio}× above Cardmarket guide trend (${formatPknNumber(cmTrendPkn, { maximumFractionDigits: 0 })} PKN) — thin-book CardTrader slice.`
+      ? (cmRef.matched
+        ? ` Warning: ${outlier.ratio}× above Cardmarket offers (${formatPknNumber(cmRef.pkn, { maximumFractionDigits: 0 })} PKN, matched facets) — thin-book CardTrader slice.`
+        : ` Warning: ${outlier.ratio}× above Cardmarket guide trend (${formatPknNumber(cmRef.pkn, { maximumFractionDigits: 0 })} PKN) — thin-book CardTrader slice.`)
       : '';
     const baseTitle = zeroTier === 'all'
       ? 'Cheapest CardTrader Zero seller (pro or normal) with the same language and finish, in this condition or better (latest daily dump).'
