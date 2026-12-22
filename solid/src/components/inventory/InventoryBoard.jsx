@@ -907,7 +907,7 @@ export default function InventoryBoard(props) {
     const key = String(id || '');
     if (!key) return;
     if (shift && pickAnchor) {
-      const ids = pageEntries().map((row) => rowId(row)).filter(Boolean);
+      const ids = view().map((row) => rowId(row)).filter(Boolean);
       const from = ids.indexOf(pickAnchor);
       const to = ids.indexOf(key);
       if (from >= 0 && to >= 0) {
@@ -1016,6 +1016,7 @@ export default function InventoryBoard(props) {
       : undefined,
   ));
   const filteredValuePkn = createMemo(() => sumInventoryValuePkn(view()));
+  const viewSelectionState = createMemo(() => selectionState(selected(), view()));
   const selectedRowsList = createMemo(() => {
     const ids = selected();
     if (!ids.size) return [];
@@ -1678,13 +1679,25 @@ export default function InventoryBoard(props) {
           <div class={['inv-table', { 'has-mkt': pricerOn(), 'has-pick': Boolean(props.pricing) }]}>
             <div class="inv-head">
               <Show when={props.pricing}>
-                <label class="inv-pick">
+                <label
+                  class="inv-pick"
+                  title={
+                    viewSelectionState() === 'all'
+                      ? `Deselect all ${view().length.toLocaleString('en-US')} matching ${view().length === 1 ? 'listing' : 'listings'}`
+                      : `Select all ${view().length.toLocaleString('en-US')} matching ${view().length === 1 ? 'listing' : 'listings'}`
+                  }
+                >
                   <input
                     type="checkbox"
-                    aria-label="Select every listing on this page"
-                    checked={selectionState(selected(), pageEntries()) === 'all'}
-                    prop:indeterminate={selectionState(selected(), pageEntries()) === 'some'}
-                    onChange={(event) => setSelected(selectRows(selected(), pageEntries(), event.target.checked))}
+                    aria-label={
+                      viewSelectionState() === 'all'
+                        ? `Deselect all ${view().length} matching ${view().length === 1 ? 'listing' : 'listings'}`
+                        : `Select all ${view().length} matching ${view().length === 1 ? 'listing' : 'listings'}`
+                    }
+                    disabled={view().length === 0}
+                    checked={viewSelectionState() === 'all'}
+                    prop:indeterminate={viewSelectionState() === 'some'}
+                    onChange={(event) => setSelected(selectRows(selected(), view(), event.target.checked))}
                   />
                 </label>
               </Show>
