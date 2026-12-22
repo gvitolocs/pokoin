@@ -1,5 +1,5 @@
 import { PNG_ONLY_SYMBOLS } from './expansion-symbols-png.js';
-import { game, isPokemonGame } from './game.js';
+import { isPokemonGame } from './game.js';
 import { setAbbrev } from './identity.js';
 import { TCG_ERA_CATALOG, TCG_ERA_ORDER, eraHaystack, matchTcgEra, tcgEraYears } from './tcg-eras.js';
 
@@ -403,12 +403,6 @@ export function isSetVariant(row = {}) {
     .test(`${row.slug || ''} ${row.name || ''}`);
 }
 
-/** Game-scoped CDN prefix for satellite expansion art (never the Pokémon tree). */
-function satelliteExpansionPrefix(hostname) {
-  const slug = game(hostname).slug;
-  return slug ? `/card-images/${slug}/expansions` : '';
-}
-
 export function expansionLogoSrc(row = {}, hostname) {
   const fromApi = String(row.logoImageUrl || '').trim();
   if (fromApi) return fromApi;
@@ -450,12 +444,14 @@ export function expansionSymbolSources(row = {}, hostname) {
     row.defaultSymbolUrl || row.symbolImageUrl || row.expansionSymbolUrl || '',
   ).trim();
   const slug = String(row.slug || '').trim();
-  // Satellite: game-scoped symbols only. Pokémon `/expansions/symbols/unleashed.png`
-  // must not paint on Riftbound Unleashed.
+  // Satellite: game-scoped symbols only, and only the ones the catalog stamped.
+  // Pokémon `/expansions/symbols/unleashed.png` must not paint on Riftbound
+  // Unleashed — and a guessed `/symbols/{slug}.png` must not paint at all: the
+  // satellite symbol tree was never ingested, so guessing asked the CDN for one
+  // file per set (538 of 775 Magic sets 404'd on /magic/marketplace/sets) and
+  // each tile sat on a blank box until its error landed. No stamp, no <img>.
   if (!isPokemonGame(hostname)) {
-    if (fromApi) return [withSymbolCache(fromApi)];
-    const base = satelliteExpansionPrefix(hostname);
-    return base && slug ? [withSymbolCache(`${base}/symbols/${slug}.png`)] : [];
+    return fromApi ? [withSymbolCache(fromApi)] : [];
   }
   // Prize Pack series and their variants use the stamp printed on the cards.
   const prizePackSlug = slug || String(row.name || '').normalize('NFKD')

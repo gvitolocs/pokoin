@@ -31,6 +31,8 @@ function SetGuideLogo(props) {
           src={logo()}
           alt=""
           draggable="false"
+          loading="lazy"
+          decoding="async"
           onError={() => {
             rememberImageFallback(logo(), DEAD_IMAGE, { keepMs: 24 * 60 * 60_000 });
             setWordmarkDead(true);
