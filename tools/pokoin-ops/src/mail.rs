@@ -142,6 +142,10 @@ fn agent() -> ureq::Agent {
     ureq::AgentBuilder::new()
         .timeout(TIMEOUT)
         .user_agent(UA)
+        // RFC 8620 /.well-known/jmap commonly redirects (307) to /jmap/session on the same host;
+        // ureq strips Authorization across redirects by default, which causes Stalwart to answer
+        // with an unauthenticated session whose primaryAccounts map is empty.
+        .redirect_auth_headers(ureq::RedirectAuthHeaders::SameHost)
         .build()
 }
 
@@ -586,6 +590,9 @@ mod tests {
         primary_mail: bool,
         /// false: no mailbox of the account carries a role.
         with_roles: bool,
+        /// true: /.well-known/jmap responds 307 -> /jmap/session (like Stalwart), and /jmap/session
+        /// omits primaryAccounts unless Authorization is preserved across the redirect.
+        redirect_session: bool,
         refused: Refused,
     }
 
@@ -662,8 +669,28 @@ mod tests {
 
     fn jmap_answer(base: &str, gets: &AtomicUsize, request: &Seen, mock: &Mock) -> (u16, String) {
         if request.request.starts_with("GET /.well-known/jmap") {
+            if mock.redirect_session {
+                return (307, "/jmap/session".to_string());
+            }
             if gets.fetch_add(1, Ordering::SeqCst) < mock.flaky {
                 return (429, r#"{"error":"too many"}"#.to_string());
+            }
+            let capability = if mock.primary_mail {
+                JMAP_MAIL
+            } else {
+                JMAP_SUBMISSION
+            };
+            let session = format!(
+                r#"{{"capabilities":{{"{JMAP_CORE}":{{"maxSizeUpload":33554432}}}},"accounts":{{"acct-1":{{"name":"pokoin","isPersonal":true}}}},"primaryAccounts":{{"{capability}":"acct-1"}},"apiUrl":"{base}/jmap/","session":"s-1","username":"no-reply@pokoin.com"}}"#
+            );
+            return (200, session);
+        }
+        if request.request.starts_with("GET /jmap/session") {
+            if request.auth.is_empty() {
+                let unauth = format!(
+                    r#"{{"capabilities":{{"{JMAP_CORE}":{{"maxSizeUpload":33554432}}}},"accounts":{{}},"primaryAccounts":{{}},"apiUrl":"{base}/jmap/","session":"s-unauth","username":""}}"#
+                );
+                return (200, unauth);
             }
             let capability = if mock.primary_mail {
                 JMAP_MAIL
@@ -764,6 +791,13 @@ mod tests {
         status: u16,
         body: &str,
     ) -> std::io::Result<()> {
+        if status == 307 {
+            let head = format!(
+                "HTTP/1.1 307 Temporary Redirect\r\nlocation: {body}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            );
+            stream.write_all(head.as_bytes())?;
+            return stream.flush();
+        }
         let reason = if status == 429 {
             "Too Many Requests"
         } else {
@@ -798,6 +832,7 @@ mod tests {
                 flaky: 0,
                 primary_mail: true,
                 with_roles: true,
+                redirect_session: false,
                 refused: Refused::Nothing,
             },
             false,
@@ -882,6 +917,7 @@ mod tests {
                 flaky: 1,
                 primary_mail: false,
                 with_roles: false,
+                redirect_session: false,
                 refused: Refused::Nothing,
             },
             true,
@@ -915,6 +951,43 @@ mod tests {
         }
     }
 
+    /// RFC 8620 /.well-known/jmap redirects (307) to /jmap/session on Stalwart; Basic auth must
+    /// stay attached across that same-host redirect so Stalwart returns primaryAccounts.
+    #[test]
+    fn send_html_preserves_basic_auth_across_well_known_jmap_redirect() {
+        let (seen, _g) = jmap_env(
+            Mock {
+                flaky: 0,
+                primary_mail: true,
+                with_roles: true,
+                redirect_session: true,
+                refused: Refused::Nothing,
+            },
+            false,
+        );
+        send_html("[pokoin nespc] redirect test", "ok", "<p>ok</p>").unwrap();
+
+        let got = requests(&seen);
+        let paths: Vec<&str> = got.iter().map(|r| r.request.as_str()).collect();
+        assert_eq!(
+            paths,
+            vec![
+                "GET /.well-known/jmap HTTP/1.1",
+                "GET /jmap/session HTTP/1.1",
+                "POST /jmap/ HTTP/1.1",
+                "POST /jmap/ HTTP/1.1"
+            ],
+            "{paths:?}"
+        );
+        let expected_auth = format!("Basic {}", base64_encode(b"no-reply@pokoin.com:s3cr3t"));
+        assert_eq!(got[0].auth, expected_auth);
+        assert_eq!(got[1].auth, expected_auth);
+
+        for key in [JMAP_URL_KEY, JMAP_USER_KEY, JMAP_PASS_KEY, FROM_KEY, TO_KEY] {
+            std::env::remove_var(key);
+        }
+    }
+
     #[test]
     fn send_html_reports_a_jmap_create_the_server_refused() {
         for (refused, method, why) in [
@@ -930,6 +1003,7 @@ mod tests {
                     flaky: 0,
                     primary_mail: true,
                     with_roles: true,
+                    redirect_session: false,
                     refused,
                 },
                 false,
