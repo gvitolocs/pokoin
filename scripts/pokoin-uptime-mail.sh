@@ -1,7 +1,41 @@
 #!/bin/bash
 # Probe public /healthz from nezopt (not the Pi). Mail Giuseppe on down/up.
 # Pi cannot send this mail if the box itself is dead.
+# Transport order: our own Stalwart submission (POKOIN_UPTIME_SMTP_HOST), then Resend, then
+# sendmail, then a direct MX delivery. With a host set, nothing else is ever tried.
 set -u
+
+# The env files first, and never over a value the environment already holds: a systemd
+# Environment= line wins over the file, exactly as in pokoin-ops (src/env.rs). Same order as
+# there, so the first file that defines a key decides it. ENV_FILE adds one more, last.
+load_env_file() { # <path>
+  local path="$1" line key value
+  [ -r "$path" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    line="${line#"${line%%[![:space:]]*}"}"
+    case "$line" in '' | '#'*) continue ;; esac
+    line="${line#export }"
+    key="${line%%=*}"
+    [ "$key" = "$line" ] && continue
+    case "$key" in '' | *[!A-Za-z0-9_]*) continue ;; esac
+    [ -n "${!key:-}" ] && continue
+    value="${line#*=}"
+    value="${value#"${value%%[![:space:]]*}"}"
+    value="${value%"${value##*[![:space:]]}"}"
+    case "$value" in
+      \"?*\") value="${value:1:${#value}-2}" ;;
+      \'?*\') value="${value:1:${#value}-2}" ;;
+    esac
+    export "$key=$value"
+  done <"$path"
+}
+
+for envf in /etc/pokoin/uptime-mail.env /etc/pokoin/alerts.env \
+  "${HOME}/.config/pokoin/uptime-mail.env" "${HOME}/.config/pokoin/alerts.env" "${ENV_FILE:-}"; do
+  load_env_file "$envf"
+done
+
 STATE_DIR="${POKOIN_UPTIME_STATE:-/var/lib/pokoin-uptime}"
 TO="${POKOIN_UPTIME_MAIL_TO:-vitologiuseppe17@gmail.com}"
 FROM="${POKOIN_UPTIME_MAIL_FROM:-Pokoin uptime <no-reply@pokoin.com>}"
@@ -10,15 +44,6 @@ REMIND_SEC="${POKOIN_UPTIME_REMIND_SEC:-1800}"
 CONFIRM="${POKOIN_UPTIME_CONFIRM:-2}"
 LOG="${POKOIN_UPTIME_LOG:-/var/log/pokoin-uptime-mail.log}"
 UA='pokoin-uptime-mail/1'
-
-for envf in /etc/pokoin/uptime-mail.env "${HOME}/.config/pokoin/uptime-mail.env"; do
-  if [ -f "$envf" ]; then
-    set -a
-    # shellcheck disable=SC1090
-    . "$envf"
-    set +a
-  fi
-done
 
 mkdir -p "$STATE_DIR" 2>/dev/null || STATE_DIR="${HOME}/.local/state/pokoin-uptime"
 mkdir -p "$STATE_DIR" 2>/dev/null || true
@@ -63,11 +88,71 @@ send_mail() {
   local subject="$1"
   local text="$2"
   python3 - "$TO" "$FROM" "$subject" "$text" <<'PY'
-import json, os, smtplib, subprocess, sys, urllib.request
+import json, os, smtplib, ssl, subprocess, sys, urllib.request
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 
 to, from_header, subject, body = sys.argv[1:5]
+
+msg = EmailMessage()
+msg["To"] = to
+msg["From"] = from_header
+msg["Subject"] = subject
+msg["Date"] = formatdate(localtime=True)
+msg["Message-ID"] = make_msgid(domain="pokoin.com")
+msg.set_content(body)
+
+def via_sendmail():
+    for cmd in (["sendmail", "-t", "-oi"], ["mail", "-s", subject, to]):
+        try:
+            if cmd[0] == "mail":
+                subprocess.run(cmd, input=body.encode(), check=True)
+            else:
+                subprocess.run(cmd, input=msg.as_bytes(), check=True)
+            return True
+        except (FileNotFoundError, subprocess.CalledProcessError):
+            continue
+    return False
+
+smtp_host = os.environ.get("POKOIN_UPTIME_SMTP_HOST", "").strip()
+
+def via_our_mail_server():
+    """Our own Stalwart submission: mail.pokoin.com. 465 is implicit TLS, any other port must
+    upgrade with STARTTLS. A TLS or login failure ends the send here: it never continues in
+    plaintext, and it never quietly falls through to a third party."""
+    try:
+        port = int((os.environ.get("POKOIN_UPTIME_SMTP_PORT") or "587").strip())
+    except ValueError:
+        raise SystemExit("mail failed: POKOIN_UPTIME_SMTP_PORT is not a number")
+    context = ssl.create_default_context()
+    if port == 465:
+        # 465 speaks TLS from the first byte: there is no plaintext window to upgrade out of.
+        smtp = smtplib.SMTP_SSL(smtp_host, port, context=context, timeout=20)
+    else:
+        smtp = smtplib.SMTP(smtp_host, port, timeout=20)
+    with smtp:
+        smtp.ehlo()
+        if port != 465:
+            smtp.starttls(context=context)
+            smtp.ehlo()
+        user = os.environ.get("POKOIN_UPTIME_SMTP_USER", "").strip()
+        password = os.environ.get("POKOIN_UPTIME_SMTP_PASS", "").strip()
+        if user:
+            smtp.login(user, password)
+        elif not smtp.has_extn("auth"):
+            raise SystemExit(f"mail failed: {smtp_host} offers no AUTH and POKOIN_UPTIME_SMTP_USER is empty")
+        smtp.send_message(msg)
+
+if smtp_host:
+    try:
+        via_our_mail_server()
+    except SystemExit:
+        raise
+    except Exception as err:
+        # One line, and no second try: a half-open TLS session must not become a plaintext one.
+        raise SystemExit(f"mail failed: {smtp_host} port {os.environ.get('POKOIN_UPTIME_SMTP_PORT') or '587'}: {type(err).__name__}: {err}")
+    raise SystemExit(0)
+
 resend_key = (
     os.environ.get("POKOIN_UPTIME_RESEND_API_KEY")
     or os.environ.get("RESEND_API_KEY")
@@ -95,6 +180,8 @@ if resend_key:
         with urllib.request.urlopen(req, timeout=20) as resp:
             if 200 <= resp.status < 300:
                 raise SystemExit(0)
+    except SystemExit:
+        raise
     except Exception as err:
         last = err
         if hasattr(err, "read"):
@@ -103,44 +190,6 @@ if resend_key:
             except Exception:
                 pass
         raise SystemExit(f"resend failed: {last}")
-
-msg = EmailMessage()
-msg["To"] = to
-msg["From"] = from_header
-msg["Subject"] = subject
-msg["Date"] = formatdate(localtime=True)
-msg["Message-ID"] = make_msgid(domain="pokoin.com")
-msg.set_content(body)
-
-smtp_host = os.environ.get("POKOIN_UPTIME_SMTP_HOST", "").strip()
-smtp_port = int(os.environ.get("POKOIN_UPTIME_SMTP_PORT") or "587")
-smtp_user = os.environ.get("POKOIN_UPTIME_SMTP_USER", "").strip()
-smtp_pass = os.environ.get("POKOIN_UPTIME_SMTP_PASS", "").strip()
-
-def via_sendmail():
-    for cmd in (["sendmail", "-t", "-oi"], ["mail", "-s", subject, to]):
-        try:
-            if cmd[0] == "mail":
-                subprocess.run(cmd, input=body.encode(), check=True)
-            else:
-                subprocess.run(cmd, input=msg.as_bytes(), check=True)
-            return True
-        except (FileNotFoundError, subprocess.CalledProcessError):
-            continue
-    return False
-
-if smtp_host:
-    with smtplib.SMTP(smtp_host, smtp_port, timeout=20) as smtp:
-        smtp.ehlo()
-        try:
-            smtp.starttls()
-            smtp.ehlo()
-        except smtplib.SMTPException:
-            pass
-        if smtp_user:
-            smtp.login(smtp_user, smtp_pass)
-        smtp.send_message(msg)
-    raise SystemExit(0)
 
 if via_sendmail():
     raise SystemExit(0)
@@ -155,6 +204,8 @@ for mx, port in (("gmail-smtp-in.l.google.com", 25), ("gmail-smtp-in.l.google.co
                 smtp.ehlo()
             smtp.send_message(msg)
         raise SystemExit(0)
+    except SystemExit:
+        raise
     except Exception as err:
         last_err = err
 raise SystemExit(f"mail failed: {last_err}")
