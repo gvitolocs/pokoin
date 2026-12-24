@@ -592,6 +592,31 @@ set on CardTrader stay theirs, and it asks each listing of the database again be
 (`skipped: {"changed": 3}`). A link that does not let Pokoin write is reported (`writes: false`,
 `writeRefusal`) and never written, and `--apply` holds the reconcile lock of the seller for its write pass
 or stops at `stoppedBy: busy`.
+Five options widen that pass, and none is read unless typed whole: `--own` also corrects the
+seller's own products (`import` or `match`, never a product with no link row), `--location=<text>`
+compares only the listings whose `location` starts with that text, letter case aside,
+`--pair=<ct>:<pokoin>` corrects only that pair while the others stay counted and reported, and
+`--override-link` writes through a link that does not let Pokoin write (the record keeps
+`writeRefusal` beside `linkOverride`; `not_connected` and `one_day_ready` are never waived).
+`--max=<n>` is the one option that is on without being typed, at 50: a pass that would send more
+sends nothing and stops at `stoppedBy: over_max`, with `wouldRepair` naming how many and a dry run
+saying `overMax: true`, so a run typing none of these options is not the run that predates them
+once more than 50 corrections stand. A narrowing option left blank (`--pair=`), missing its `=`
+(`--max 5`) or given twice is a filter nobody finished typing: it stops the job with an error
+before anything is compared. A `--pair` whose two words match no pair the summary prints,
+compared exactly as printed, is reported as `pairNotFound` with the pairs that do exist, and
+`--apply` stops at `stoppedBy: pair_not_found`. `--own` and `--override-link` are an operator's
+decision taken with the seller, never a default.
+Every game the seller lists is compared, not Pokémon alone: a listing of another game is compared on its
+stored condition, by meaning like any other, and `--game=<slug>` narrows the pass to one game, counted per
+game in `comparedByGame` and `mismatchesByGame`. Its word is `push::condition_word` over the blueprint's
+`editable_properties`, read once per game, so it is a word that blueprint allows. A database or blueprint
+that cannot be read is `skipped.blueprint_unknown`; a condition the blueprint allows no word for, or a
+blueprint that names no condition at all, is `skipped.condition_unsupported` (the save path sends its
+default word there, this pass writes nothing): both are reported with their canonical word and never
+written. A word that means another grade than the stored condition - the push table maps the short
+codes, not the long spellings - is `skipped.word_differs`, and the write pass refuses it for every
+game, Pokémon included.
 
 ## Ask-and-remember mismatches (2026-12-22)
 

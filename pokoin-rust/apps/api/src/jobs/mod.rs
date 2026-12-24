@@ -42,11 +42,29 @@ struct Options {
     via_outbox: bool,
     /// `--unlink`: the off-sale audit clears `source_listing_id` on rows confirmed gone.
     unlink: bool,
+    /// `--own`: the condition audit also corrects the seller's own products.
+    own: bool,
+    /// `--location=<text>`: the condition audit compares listings here only.
+    location: Option<String>,
+    /// `--pair=<ct>:<pokoin>`: the condition audit corrects only this condition pair.
+    pair: Option<String>,
+    /// `--override-link`: the condition audit writes a one-way link all the same.
+    override_link: bool,
+    /// `--max=<n>`: how many writes an `--apply` may send.
+    max: Option<String>,
+    /// Every argument as it arrived: the value fields above keep a first value and drop an
+    /// empty one, so a job that must tell an absent option from one typed without a value
+    /// (the condition audit's narrowing options) reads these.
+    given: Vec<String>,
 }
 impl Options {
     fn parse(args: impl IntoIterator<Item = String>) -> Self {
-        let mut options = Self::default();
-        for arg in args {
+        let args: Vec<String> = args.into_iter().collect();
+        let mut options = Self {
+            given: args.clone(),
+            ..Self::default()
+        };
+        for arg in &args {
             if arg == "--dry-run" {
                 options.dry_run = true;
             }
@@ -83,6 +101,26 @@ impl Options {
             }
             if arg == "--unlink" {
                 options.unlink = true;
+            }
+            if arg == "--own" {
+                options.own = true;
+            }
+            if let Some(location) = arg
+                .strip_prefix("--location=")
+                .filter(|v| !v.trim().is_empty())
+            {
+                options
+                    .location
+                    .get_or_insert_with(|| location.trim().to_string());
+            }
+            if let Some(pair) = arg.strip_prefix("--pair=").filter(|v| !v.trim().is_empty()) {
+                options.pair.get_or_insert_with(|| pair.trim().to_string());
+            }
+            if arg == "--override-link" {
+                options.override_link = true;
+            }
+            if let Some(max) = arg.strip_prefix("--max=").filter(|v| !v.trim().is_empty()) {
+                options.max.get_or_insert_with(|| max.trim().to_string());
             }
         }
         options
