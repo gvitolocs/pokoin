@@ -56,6 +56,20 @@ const INTERACTIVE_ROLES = ['button', 'menuitem', 'option', 'checkbox', 'switch',
 /** Input types activated by Enter / Space instead of typed into. */
 const ACTIVATED_INPUT_TYPES = ['checkbox', 'radio', 'button', 'submit', 'reset'];
 
+/** Roles that answer a typed letter by jumping to the entry it starts with. */
+const TYPED_KEY_ROLES = ['option', 'menuitem'];
+
+/**
+ * Whether the focused control has a use of its own for a typed character: a
+ * listbox option or a menu entry typeaheads to the entry that starts with it.
+ * A button, a link, a checkbox or a tab does nothing with a letter, so the desk keeps it.
+ */
+export function ownsTypedKeys(target) {
+  if (!target || typeof target !== 'object') return false;
+  if (typeof target.getAttribute !== 'function') return false;
+  return TYPED_KEY_ROLES.includes(String(target.getAttribute('role') || '').toLowerCase());
+}
+
 /**
  * Whether the key belongs to the focused control rather than the desk: a button,
  * a link, a disclosure, a listbox option, a checkbox… Enter and Space must reach
@@ -141,12 +155,10 @@ export function shortcutFor(event, context = {}) {
     return null;
   }
 
-  // A focused control owns Enter, Space and the plain hotkeys: Enter there is the
-  // browser's own click, Space a checkbox toggle, and stealing either made the
-  // keyboard activate a button *and* run the desk. `confirm` is left to the queue
-  // container and its rows. Arrows / Delete / Backspace and the Alt chords have no
-  // native meaning on a control, so the desk keeps them. (P0-WEB-2)
-  if (interactive && !event.altKey && (key === 'Enter' || key.length === 1)) return null;
+  // Enter and Space on a control are the browser's own click or toggle, and a typed
+  // character stays with it only where it means something (`ownsTypedKeys`, P0-WEB-2).
+  if (interactive && !event.altKey
+    && (key === 'Enter' || key === ' ' || (key.length === 1 && ownsTypedKeys(event.target)))) return null;
 
   if (hotkeyQty) {
     // Digits / backspace type into Quantity (native), like PT.
@@ -374,7 +386,7 @@ export const HELP_SECTIONS = [
   {
     title: 'Queue row',
     rows: [
-      ['Same letter keys', 'Edit the focused row when Qty is not focused'],
+      ['Same letter keys', 'Edit the focused row when no text field has the focus (Qty excepted)'],
       ['Enter / Space', 'Confirm match, go to next that needs review'],
       ['c', 'Copy row as another version'],
       ['Delete', 'Remove scan (undo with ⌘Z)'],

@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, untrack } from 'solid-js';
 import { useDialogFocusTrap } from '../../lib/a11y.js';
 import { encodeQr, qrLogoLayout, qrPath } from '@market/qr.js';
 import { phoneConnectUrl } from '@market/scan-api.js';
@@ -85,7 +85,7 @@ function boxSuggestions(boxes, draft) {
  * this bar; `stackOff` is the seller's switch and `onTouched()` tells the desk
  * the seller has got hold of the Location field; `api` receives
  * `{ commitLocation }` so the desk can apply what is being typed before it
- * creates a row with the box from before.
+ * creates a row with the box from before, and `null` when this bar leaves the page.
  * `pricing` (the `fetchPricingStrategies` answer) fills
  * the Pricing select, last in the row, when `showPricing` (listing for sale).
  */
@@ -134,6 +134,9 @@ export function DefaultsBar(props) {
     document.addEventListener('mousedown', onDoc);
     return () => document.removeEventListener('mousedown', onDoc);
   });
+  // A batch that closes takes this bar with it: the release has to come from here,
+  // because no further report will ever say false.
+  onCleanup(() => props.onStackSetupChange?.(false));
   // An answer only repaints a field the seller is not working in. A defaults
   // write that came back while the box was still being typed used to copy its
   // own value over the text — the seed did the same, and the seller lost the
@@ -252,6 +255,8 @@ export function DefaultsBar(props) {
     },
     closeStackSetup: () => setSizeOpen(false),
   });
+  // The handle belongs to this bar: the desk must not command a control that left with the batch.
+  onCleanup(() => untrack(() => props.api?.(null)));
   // Giuseppe 2026-10-04: the location applies while typing — a short pause is
   // enough, no Enter. Blur and Enter still commit immediately.
   createEffect(() => [locationDraft(), d().location], ([draft, location]) => {
