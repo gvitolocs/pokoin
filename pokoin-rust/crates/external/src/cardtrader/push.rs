@@ -119,14 +119,18 @@ pub fn price_body(pkn: f64, channel: crate::ct_fees::Channel) -> Option<Value> {
 
 /// The properties a Pokémon product carries: condition, language and the
 /// printing flags, spelled the way CardTrader's Pokémon blueprint wants them.
-/// One mapping for both a create ([`product_body`]) and a facet edit of a live
+/// The condition is the one [`crate::price_check::condition_key`] gives a
+/// listing, so every stored spelling reaches the right CardTrader word. One
+/// mapping for both a create ([`product_body`]) and a facet edit of a live
 /// product ([`facet_body`]).
 pub fn pokemon_properties(listing: &Value) -> serde_json::Map<String, Value> {
-    let condition = match field(listing, "condition", 20).to_uppercase().as_str() {
-        "SP" | "LP" => "Slightly Played",
+    let key = crate::price_check::condition_key(&field(listing, "condition", 20));
+    let condition = match key.as_str() {
+        "SP" => "Slightly Played",
         "MP" => "Moderately Played",
-        "PL" | "HP" => "Heavily Played",
-        "PO" => "Poor",
+        "PL" => "Heavily Played",
+        "Poor" => "Poor",
+        // NM, an unset condition, and anything `condition_key` does not know.
         _ => "Near Mint",
     };
     let language = match field(listing, "language", 10).to_uppercase().as_str() {
@@ -972,6 +976,82 @@ pub async fn push_and_link(
         upsert_push_link(writer, uid, listing, &pushed, id, &seller, qty).await?;
     }
     Ok(pushed)
+}
+
+#[cfg(test)]
+mod condition_tests {
+    use super::*;
+
+    /// A stored condition and the CardTrader word a Pokémon product gets for it:
+    /// every spelling `condition_key` knows, plus one it does not.
+    const SENT: &[(&str, &str)] = &[
+        ("", "Near Mint"),
+        ("NM", "Near Mint"),
+        ("M", "Near Mint"),
+        ("MT", "Near Mint"),
+        ("MINT", "Near Mint"),
+        ("Near Mint", "Near Mint"),
+        ("SP", "Slightly Played"),
+        ("LP", "Slightly Played"),
+        ("EX", "Slightly Played"),
+        ("Excellent", "Slightly Played"),
+        ("Slightly Played", "Slightly Played"),
+        ("Lightly Played", "Slightly Played"),
+        ("MP", "Moderately Played"),
+        ("GD", "Moderately Played"),
+        ("Good", "Moderately Played"),
+        ("Moderately Played", "Moderately Played"),
+        ("PL", "Heavily Played"),
+        ("HP", "Heavily Played"),
+        ("PLD", "Heavily Played"),
+        ("Played", "Heavily Played"),
+        ("Heavily Played", "Heavily Played"),
+        ("PO", "Poor"),
+        ("Poor", "Poor"),
+        ("POOR", "Poor"),
+        ("poor", "Poor"),
+        ("DMG", "Poor"),
+        ("Damaged", "Poor"),
+        ("bent corner", "Near Mint"),
+    ];
+
+    fn pokemon_listing(condition: &str) -> Value {
+        json!({
+            "cardId": "41778",
+            "pricePkn": 726,
+            "quantityAvailable": 1,
+            "condition": condition,
+            "language": "EN",
+        })
+    }
+
+    /// The condition word a create and a facet edit of one listing sends.
+    fn sent_conditions(listing: &Value) -> (Value, Value) {
+        let created = product_body(listing).expect("pokemon create body");
+        let edited = facet_body(&json!({}), listing, None).expect("pokemon facet body");
+        let word = |body: &Value| body["properties"]["condition"].clone();
+        (word(&created), word(&edited))
+    }
+
+    #[test]
+    fn stored_conditions_get_their_cardtrader_word_on_create_and_on_edit() {
+        for &(stored, want) in SENT {
+            let listing = pokemon_listing(stored);
+            let (created, edited) = sent_conditions(&listing);
+            assert_eq!(created, want, "{stored} on create");
+            assert_eq!(edited, want, "{stored} on edit");
+        }
+    }
+
+    #[test]
+    fn a_listing_stored_as_poor_is_never_sent_as_near_mint() {
+        for stored in ["Poor", "POOR", "poor", "PO", "DMG", "Damaged"] {
+            let listing = pokemon_listing(stored);
+            let (created, edited) = sent_conditions(&listing);
+            assert_eq!(created, "Poor", "{stored} on create");
+            assert_eq!(edited, "Poor", "{stored} on edit");
+        }
+    }
 }
 
 #[cfg(test)]
