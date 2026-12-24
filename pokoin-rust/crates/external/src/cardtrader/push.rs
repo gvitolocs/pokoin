@@ -124,15 +124,6 @@ pub fn price_body(pkn: f64, channel: crate::ct_fees::Channel) -> Option<Value> {
 /// mapping for both a create ([`product_body`]) and a facet edit of a live
 /// product ([`facet_body`]).
 pub fn pokemon_properties(listing: &Value) -> serde_json::Map<String, Value> {
-    let key = crate::price_check::condition_key(&field(listing, "condition", 20));
-    let condition = match key.as_str() {
-        "SP" => "Slightly Played",
-        "MP" => "Moderately Played",
-        "PL" => "Heavily Played",
-        "Poor" => "Poor",
-        // NM, an unset condition, and anything `condition_key` does not know.
-        _ => "Near Mint",
-    };
     let language = match field(listing, "language", 10).to_uppercase().as_str() {
         "JP" | "JA" | "JPN" => "jp",
         "KO" | "KR" => "ko",
@@ -148,7 +139,7 @@ pub fn pokemon_properties(listing: &Value) -> serde_json::Map<String, Value> {
         _ => "en",
     };
     let mut properties = serde_json::Map::new();
-    properties.insert("condition".into(), json!(condition));
+    properties.insert("condition".into(), json!(pokemon_condition(listing)));
     properties.insert("pokemon_language".into(), json!(language));
     properties.insert("signed".into(), json!(listing["signed"] == true));
     properties.insert("altered".into(), json!(listing["altered"] == true));
@@ -161,6 +152,20 @@ pub fn pokemon_properties(listing: &Value) -> serde_json::Map<String, Value> {
         properties.insert("pokemon_first_edition".into(), json!(true));
     }
     properties
+}
+
+/// The condition word a Pokémon product carries for a listing, from
+/// [`crate::price_check::condition_key`]: what [`pokemon_properties`] says.
+fn pokemon_condition(listing: &Value) -> String {
+    match crate::price_check::condition_key(&field(listing, "condition", 20)).as_str() {
+        "SP" => "Slightly Played",
+        "MP" => "Moderately Played",
+        "PL" => "Heavily Played",
+        "Poor" => "Poor",
+        // NM, an unset condition, and anything `condition_key` does not know.
+        _ => "Near Mint",
+    }
+    .to_string()
 }
 
 /// CardTrader `POST /products` body for a Pokoin listing.
@@ -316,6 +321,33 @@ pub fn ct_condition(condition: &str, possible: &[Value]) -> Option<String> {
     })
 }
 
+/// A facet the blueprint cannot carry: refuse, so nothing is created or
+/// rewritten rather than listed on CardTrader as another copy.
+fn facet_unsupported(what: &str) -> ApiError {
+    ApiError::bad_request(format!("CardTrader has no {what} for this card."))
+        .with_code("cardtrader_facet_unsupported")
+}
+
+/// The condition word a product of a game other than Pokémon carries, spelled
+/// only as its blueprint's `condition` property allows (`None` keeps the default).
+#[allow(clippy::result_large_err)]
+fn blueprint_condition(listing: &Value, editable: &[Value]) -> ApiResult<String> {
+    let condition = field(listing, "condition", 20);
+    let allowed = |name: &str| {
+        editable
+            .iter()
+            .find(|property| property["name"].as_str() == Some(name))
+            .and_then(|property| property["possible_values"].as_array())
+            .cloned()
+    };
+    match allowed("condition") {
+        Some(possible) => {
+            ct_condition(&condition, &possible).ok_or_else(|| facet_unsupported("such condition"))
+        }
+        None => Ok(ct_condition(&condition, &[]).unwrap_or_else(|| "Near Mint".into())),
+    }
+}
+
 /// The properties a non-Pokémon product carries, from its blueprint's
 /// `editable_properties` (`marketplace_<game>.cardtrader_blueprints`): only
 /// properties the blueprint has and values it allows (`riftbound_language`,
@@ -339,23 +371,15 @@ pub fn blueprint_properties(
             .cloned()
             .unwrap_or_default()
     };
-    let refuse = |what: &str| {
-        ApiError::bad_request(format!("CardTrader has no {what} for this card."))
-            .with_code("cardtrader_facet_unsupported")
-    };
     let mut properties = serde_json::Map::new();
-    let condition = field(listing, "condition", 20);
-    let condition = match named(&|name| name == "condition") {
-        Some(property) => {
-            ct_condition(&condition, &possible(property)).ok_or_else(|| refuse("such condition"))?
-        }
-        None => ct_condition(&condition, &[]).unwrap_or_else(|| "Near Mint".into()),
-    };
-    properties.insert("condition".into(), json!(condition));
+    properties.insert(
+        "condition".into(),
+        json!(blueprint_condition(listing, editable)?),
+    );
     if let Some(property) = named(&|name| name.ends_with("_language")) {
         let language = field(listing, "language", 10);
-        let code =
-            ct_language(&language, &possible(property)).ok_or_else(|| refuse("such language"))?;
+        let code = ct_language(&language, &possible(property))
+            .ok_or_else(|| facet_unsupported("such language"))?;
         properties.insert(
             property["name"].as_str().unwrap_or_default().to_string(),
             json!(code),
@@ -390,7 +414,7 @@ pub fn blueprint_properties(
         }
         let property = named(test)
             .filter(|property| boolean(property))
-            .ok_or_else(|| refuse(what))?;
+            .ok_or_else(|| facet_unsupported(what))?;
         properties.insert(
             property["name"].as_str().unwrap_or_default().to_string(),
             json!(true),
@@ -478,13 +502,27 @@ pub fn facet_body(was: &Value, listing: &Value, editable: Option<&[Value]>) -> A
     }))
 }
 
+/// The condition word one listing's product must carry, dispatched exactly as
+/// `facet_properties` is, so one place per game maps a condition to a word.
+#[allow(clippy::result_large_err)]
+pub fn condition_word(listing: &Value, editable: Option<&[Value]>) -> ApiResult<String> {
+    if listing_game(listing) == "pokemon" {
+        return Ok(pokemon_condition(listing));
+    }
+    match editable {
+        Some(editable) => blueprint_condition(listing, editable),
+        None => Err(blueprint_unknown()),
+    }
+}
+
 /// CardTrader `PUT /products/:id` body for a condition fix: the word
-/// [`pokemon_properties`] gives and nothing else. A job that corrects the
-/// condition must not overwrite the language and flags the seller set there.
-pub fn condition_body(listing: &Value) -> Value {
-    let mut properties = pokemon_properties(listing);
-    properties.retain(|name, _| name.as_str() == "condition");
-    json!({ "properties": Value::Object(properties), "error_mode": "strict" })
+/// [`condition_word`] gives, and nothing that overwrites the seller's other facets.
+#[allow(clippy::result_large_err)]
+pub fn condition_body(listing: &Value, editable: Option<&[Value]>) -> ApiResult<Value> {
+    Ok(json!({
+        "properties": { "condition": condition_word(listing, editable)? },
+        "error_mode": "strict",
+    }))
 }
 
 /// What a CardTrader create did, as far as Pokoin can know.
@@ -1075,7 +1113,7 @@ mod condition_tests {
             "graded": true,
             "firstEdition": true,
         });
-        let body = condition_body(&listing);
+        let body = condition_body(&listing, None).expect("condition body");
         let sent = body.as_object().expect("body object");
         assert_eq!(sent.len(), 2);
         assert!(sent.contains_key("properties"));
@@ -1137,6 +1175,77 @@ mod multigame_tests {
         });
         let err = product_body_for_game(&listing, None).expect_err("must refuse");
         assert_eq!(err.code.as_deref(), Some("cardtrader_blueprint_unknown"));
+    }
+
+    /// Stored conditions the two mappings are asked about: one per branch of
+    /// [`ct_condition`], plus words neither of them knows.
+    const STORED: &[&str] = &["", "M", "SP", "LP", "MP", "PL", "PO", "bent corner"];
+
+    /// A listing of `game` stored as `condition`, with no facet but the condition.
+    fn card(game: &str, condition: &str) -> Value {
+        json!({
+            "marketplaceGame": game, "cardId": "41778", "pricePkn": 726,
+            "quantityAvailable": 1, "condition": condition, "language": "EN",
+        })
+    }
+
+    /// [`condition_word`] is the `condition` property of the mapping the same
+    /// call uses, for Pokémon and for a game whose word comes from its blueprint.
+    #[test]
+    fn condition_word_is_the_condition_of_the_same_mapping() {
+        for stored in STORED {
+            let listing = card("pokemon", stored);
+            let properties = pokemon_properties(&listing);
+            let word = condition_word(&listing, None).expect("pokemon word");
+            assert_eq!(word, properties["condition"], "{stored} of pokemon");
+
+            let listing = card("magic", stored);
+            let mapped = blueprint_properties(&listing, &mtg_editable());
+            let word = condition_word(&listing, Some(&mtg_editable()));
+            match (mapped, word) {
+                (Ok(properties), Ok(word)) => {
+                    assert_eq!(word, properties["condition"], "{stored} of magic");
+                }
+                (Err(first), Err(second)) => {
+                    assert_eq!(first.code, second.code, "{stored} of magic");
+                    assert_eq!(second.code.as_deref(), Some("cardtrader_facet_unsupported"));
+                }
+                _ => panic!("condition_word and blueprint_properties differ on {stored}"),
+            }
+        }
+    }
+
+    /// [`condition_word`] refuses as the blueprint mapping does: a condition the
+    /// blueprint allows no word for, and a blueprint that cannot be read.
+    #[test]
+    fn condition_word_refuses_where_the_blueprint_mapping_refuses() {
+        let narrow = vec![json!({"name": "condition", "possible_values": ["Mint"]})];
+        let listing = card("riftbound", "SP");
+        let first = blueprint_properties(&listing, &narrow).expect_err("narrow blueprint");
+        let second = condition_word(&listing, Some(&narrow)).expect_err("narrow word");
+        assert_eq!(first.code, second.code);
+        assert_eq!(second.code.as_deref(), Some("cardtrader_facet_unsupported"));
+        let err = condition_word(&listing, None).expect_err("unknown blueprint");
+        assert_eq!(err.code.as_deref(), Some("cardtrader_blueprint_unknown"));
+    }
+
+    /// A condition fix of another game's product names the condition alone: its
+    /// word comes from the blueprint, and none of the other properties does.
+    #[test]
+    fn condition_body_of_another_game_names_the_condition_alone() {
+        let listing = json!({
+            "marketplaceGame": "riftbound", "cardId": "41778", "pricePkn": 726,
+            "condition": "PL", "language": "IT", "mtg_foil": true, "signed": true,
+        });
+        let body = condition_body(&listing, Some(&mtg_editable())).expect("riftbound body");
+        let sent = body.as_object().expect("body object");
+        assert_eq!(sent.len(), 2);
+        assert!(sent.contains_key("properties"));
+        assert!(sent.contains_key("error_mode"));
+        assert_eq!(body["error_mode"], "strict");
+        let properties = body["properties"].as_object().expect("properties object");
+        assert_eq!(properties.len(), 1);
+        assert_eq!(properties["condition"], "Played");
     }
 }
 
