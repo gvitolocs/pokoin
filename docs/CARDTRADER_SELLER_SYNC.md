@@ -581,6 +581,13 @@ or `stale_db_link` (product already gone: its link is marked
 never touched, and a write is refused when the export had unparsed rows. Each
 seller prints one summary line: `cardtrader off-sale audit {json}`.
 
+**Condition audit.** `pokoin-api job cardtrader-condition-audit --seller=<uid> --csv=/tmp/conditions.csv`
+compares each active listing's condition with the condition its CardTrader product carries (one
+`/products/export` read): `same`, or a mismatch by origin, action (`wouldRepair`, `ownProduct`,
+`siblings`) and pair (`"Near Mint -> Poor"`). A dry run unless `--apply`, which corrects only products
+Pokoin made (`push`) and writes nothing to Pokoin: `pokoin-api job cardtrader-condition-audit --seller=<uid> --apply`.
+A link that does not let Pokoin write is reported (`writes: false`, `writeRefusal`) and never written.
+
 ## Ask-and-remember mismatches (2026-12-22)
 
 Instead of silently force-importing a CT-only product or auto-destroying an
