@@ -8,23 +8,28 @@ Type=oneshot
 Environment=POKOIN_LAN_ADDRESS=192.168.178.47
 Environment=POKOIN_LAN_CONTAINERS="pokoin-marketplace-postgres-15t pokoin-leftover-cdn"
 EnvironmentFile=-%h/.config/pokoin/lan-containers.env
-# A container stopped on purpose and one whose start failed on the missing address are both "exited",
-# and the state alone does not tell them apart. So an exited (or created) container is started only when
-# Docker recorded the bind fault (.State.Error names "cannot assign requested address"), or when it
-# exited 255 or 128 and finished before this boot (.State.FinishedAt earlier than `uptime -s`): a stop by
-# hand exits 0, and anything that stopped during this boot finished after it. Every other case is
-# reported and left be. Nothing runs until the address is on an interface, and the timer calls the unit
-# again until it is. Only a failed docker start fails the unit, which the shared drop-in reports.
+# A container stopped on purpose and one whose start failed on the missing address are both "exited", and
+# an exit code separates them no better: it says nothing about why, and the boot time it would have to be
+# compared against moves whenever the clock is corrected. So the recorded fault is the only reason to start
+# one: an exited (or created) container is started when Docker wrote the bind error into .State.Error.
+# Anything else is named in one line and left be, and a running container says nothing at all. Nothing runs
+# while the address is on no interface, and the timer calls the unit again until it is. The unit fails on a
+# docker start that does not take, on a missing ip or docker, on an empty setting, on a daemon it cannot
+# reach, and on its start time limit; the shared drop-in reports a failed unit (service.d/90-alert.conf).
 ExecStart=/bin/bash -c '\
-ip -o addr show 2>/dev/null | grep -qF " $$POKOIN_LAN_ADDRESS/" || exit 0; \
-boot=$$(date -d "$$(uptime -s)" +%%s); rc=0; \
-for c in $$POKOIN_LAN_CONTAINERS; do d=$$(docker inspect -f "{{.State.Status}}|{{.State.ExitCode}}|{{.State.FinishedAt}}|{{.State.Error}}" "$$c" 2>/dev/null) || { echo "unknown $$c"; continue; }; \
-IFS="|" read -r st ec fin err <<<"$$d"; \
-if [ "$$st" = running ]; then echo "running $$c"; continue; fi; \
+set -f; \
+[ -n "$$POKOIN_LAN_ADDRESS" ] || { echo "no address set"; exit 1; }; \
+set -- $$POKOIN_LAN_CONTAINERS; [ $$# -gt 0 ] || { echo "no containers set"; exit 1; }; \
+command -v docker >/dev/null || { echo "docker not found"; exit 1; }; \
+addrs=$$(ip -o addr show) || { echo "ip failed"; exit 1; }; \
+[ -n "$$addrs" ] || { echo "ip failed"; exit 1; }; \
+[[ "$$addrs" == *" inet $$POKOIN_LAN_ADDRESS/"* ]] || exit 0; \
+rc=0; \
+for c in "$$@"; do d=$$(docker inspect -f "{{.State.Status}}|{{.State.ExitCode}}|{{.State.Error}}" "$$c" 2>&1) || { read -r m <<<"$$d"; echo "unknown $$c: $$m"; [[ "$$d" == *"Docker daemon"* || "$$d" == *"docker API"* ]] && rc=1; continue; }; \
+IFS="|" read -r st ec err <<<"$$d"; \
+if [ "$$st" = running ]; then continue; fi; \
 if [ "$$st" != exited ] && [ "$$st" != created ]; then echo "left stopped $$c (state $$st)"; continue; fi; \
-t=$$(date -d "$$fin" +%%s 2>/dev/null || echo "$$boot"); \
-if [[ "$$err" == *"cannot assign requested address"* ]] || { { [ "$$ec" = 255 ] || [ "$$ec" = 128 ]; } && [ "$$t" -lt "$$boot" ]; }; then docker start "$$c" >/dev/null && echo "started $$c" || { echo "left stopped $$c (docker start failed)"; rc=1; }; \
-else echo "left stopped $$c (exit $$ec, finished $$fin)"; \
-fi; \
+if [[ "$$err" == *"cannot assign requested address"* ]]; then docker start "$$c" >/dev/null && { echo "started $$c"; continue; }; echo "left stopped $$c (docker start failed)"; rc=1; continue; fi; \
+echo "left stopped $$c (exit $$ec, no bind fault recorded)"; \
 done; exit $$rc'
 TimeoutStartSec=2min
