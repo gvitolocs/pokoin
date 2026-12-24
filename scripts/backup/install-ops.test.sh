@@ -317,7 +317,7 @@ t_sites_oracle() {
 t_sites_nezopt() {
   local d="$1" fn line n w i
   local -a names
-  for fn in alerts pi-follow pi-hooks-live; do
+  for fn in alerts lan-containers pi-follow pi-hooks-live; do
     good_cfg; run "$d/install-ops-nezopt.sh" "$fn"
     names=()
     while read -r line; do
