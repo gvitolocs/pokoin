@@ -65,7 +65,7 @@ import { facetSignature } from '@market/scan-pricing.js';
 import { matchesBatchLookup } from './scan-desk/batch-lookup.js';
 import { connectScanStream } from '@market/scan-stream.js';
 import { trackJourney } from '@market/ux-journey.js';
-import { gameIdFromHost } from '@market/game.js';
+import { game, gameIdFromHost } from '@market/game.js';
 import { currencyContext, normalizeStrategy,
   strategyComp } from '@market/pricer.js';
 import { readGridZoom, writeGridZoom } from '@market/grid-zoom.js';
@@ -120,6 +120,7 @@ import {
   batchPricingWasAsked,
   effectiveRowPricing,
   pricingApplyBodies,
+  pricingChoicePatch,
   pricingChoiceValue,
   pricingFailedLine,
   pricingRowReasons,

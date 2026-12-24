@@ -324,7 +324,7 @@ export default function StockNav(props) {
     getBearer()
       .then((token) => fetchCardTraderStatus(token))
       .then((data) => {
-        cachedOneDayReady = accountIsOneDayReady(data);
+        cachedOneDayReady = data?.status?.connected === true && data?.status?.metadata?.oneDayReady === true;
         if (!cancelled) setOneDayReady(cachedOneDayReady);
       })
       .catch(() => {
