@@ -12,6 +12,7 @@ import {
   shouldAskBoxName,
 } from '@market/box-name.js';
 import BoxNameAsk from '../../components/BoxNameAsk.jsx';
+import { SilverPricingGate } from '../../components/pricer/PricerProgressBar.jsx';
 import { FIELD_LABEL, perfRows, perfSink } from './version-sets.js';
 import {
   boxMenuItems,
