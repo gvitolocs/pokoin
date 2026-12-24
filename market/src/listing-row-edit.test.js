@@ -6,9 +6,11 @@ import {
   applyEditedRow,
   buildBulkEditPatch,
   bulkEditSummaryLine,
+  bulkEditTargets,
   bulkFailureLine,
   bulkPatchChunkSize,
   cardFromInventoryRow,
+  cardtraderBulkLine,
   cardtraderLinked,
   cardtraderWarning,
   CUSTOM_PRICING,
@@ -38,6 +40,7 @@ import {
   pricingSavePlan,
   removeListingRow,
   rowEditorReset,
+  selectionFieldSummary,
 } from './listing-row-edit.js';
 
 const CARRIED = [
@@ -741,5 +744,167 @@ test('applyBulkEditedRows updates patched listings, drops removed ids, and prese
       { id: 'y', error: 'CardTrader does not support this facet.' },
     ]),
     '2 listings failed (kept selected). CardTrader does not support this facet.',
+  );
+});
+
+test('bulkEditTargets keeps only the rows the write would really change', () => {
+  const rows = [
+    { id: 'near-mint', condition: 'Near Mint' },
+    { id: 'nm', condition: 'NM' },
+    { id: 'mint', condition: 'M' },
+    { id: 'sp', condition: 'SP' },
+    { id: 'ex', condition: 'Excellent' },
+    { id: 'lp', condition: 'LP' },
+    { id: 'mp', condition: 'MP' },
+    { id: 'blank' },
+  ];
+  // Narrowed to NM: SP/EX/LP are one grade, MP is worse, and both are out.
+  assert.deepEqual(bulkEditTargets(rows, { condition: 'SP' }, 'NM'), ['near-mint', 'nm', 'mint', 'blank']);
+  // Any condition: every row that is not already SP, and nothing that is.
+  assert.deepEqual(
+    bulkEditTargets(rows, { condition: 'SP' }, ''),
+    ['near-mint', 'nm', 'mint', 'mp', 'blank'],
+  );
+  assert.deepEqual(bulkEditTargets(rows, { condition: 'SP' }, 'Any'), ['near-mint', 'nm', 'mint', 'mp', 'blank']);
+  // A location-only patch compares the location, not the condition; clearing
+  // the box skips the listings that hold no box already.
+  const locRows = [
+    { id: 'a', location: 'BOX-1', condition: 'NM' },
+    { id: 'b', location: 'BOX-2', condition: 'NM' },
+    { id: 'c', condition: 'NM' },
+  ];
+  assert.deepEqual(bulkEditTargets(locRows, { location: 'BOX-1' }), ['b', 'c']);
+  assert.deepEqual(bulkEditTargets(locRows, { location: '' }, 'NM'), ['a', 'b']);
+  // Status, language, quantity and flags each hold the row that already matches.
+  const more = [
+    { id: 'live', status: 'active', language: 'EN', quantityAvailable: 3, signed: false, sellerComment: 'hi' },
+    { id: 'paused', status: 'PAUSED', language: 'en', quantity_available: '3', signed: true, seller_comment: 'hi' },
+  ];
+  assert.deepEqual(bulkEditTargets(more, { status: 'paused' }), ['live']);
+  assert.deepEqual(bulkEditTargets(more, { language: 'en' }), []);
+  assert.deepEqual(bulkEditTargets(more, { quantityAvailable: '3' }), []);
+  assert.deepEqual(bulkEditTargets(more, { signed: true }), ['live']);
+  assert.deepEqual(bulkEditTargets(more, { sellerComment: 'hi' }), []);
+  assert.deepEqual(bulkEditTargets(more, { status: 'paused', signed: true }), ['live']);
+  // Nothing staged sends nothing, even with a narrowing picked.
+  assert.deepEqual(bulkEditTargets(rows, {}), []);
+  assert.deepEqual(bulkEditTargets(rows, {}, 'NM'), []);
+  // A row with no listing id cannot be patched.
+  assert.deepEqual(bulkEditTargets([{ condition: 'NM' }, { listing_id: 'x', condition: 'NM' }], { condition: 'SP' }), ['x']);
+});
+
+test('selectionFieldSummary prints the one value the selection holds, or Mixed', () => {
+  assert.deepEqual(selectionFieldSummary([], 'condition'), { count: 0, mixed: false, value: '' });
+  assert.deepEqual(selectionFieldSummary(null, 'condition'), { count: 0, mixed: false, value: '' });
+  assert.deepEqual(
+    selectionFieldSummary([{ condition: 'SP' }, { condition: 'Slightly Played' }], 'condition'),
+    { count: 2, mixed: false, value: 'SP' },
+  );
+  assert.equal(selectionFieldSummary([{ condition: 'NM' }, { condition: 'Poor' }], 'condition').mixed, true);
+  assert.equal(selectionFieldSummary([{ language: 'it' }, { language: 'IT' }], 'language').value, 'IT');
+  assert.equal(selectionFieldSummary([{ language: 'IT' }, { language: 'EN' }], 'language').mixed, true);
+  assert.equal(selectionFieldSummary([{ foilState: 'foil' }, { reverse: true }], 'foilState').mixed, true);
+  assert.equal(selectionFieldSummary([{ quantityAvailable: 4 }, { quantity_available: '4' }], 'quantityAvailable').value, '4');
+  assert.equal(selectionFieldSummary([{ location: 'Box 4 - 12' }, {}], 'location').mixed, true);
+  assert.equal(selectionFieldSummary([{ location: 'Box 4 - 12' }], 'location').value, 'Box 4 - 12');
+  // A row missing the field reads as its default, so a gap is never one value.
+  assert.equal(selectionFieldSummary([{ status: 'paused' }, {}], 'status').mixed, true);
+  assert.equal(selectionFieldSummary([{ status: 'active' }, {}], 'status').value, 'Live');
+  // Only a live row is called Live: the hint says what the listing holds today.
+  assert.equal(selectionFieldSummary([{ status: 'inactive' }], 'status').value, 'Cancelled');
+  assert.equal(selectionFieldSummary([{ status: 'sold_out' }], 'status').value, 'Sold out');
+  assert.equal(selectionFieldSummary([{ condition: 'NM' }], 'nonsense').mixed, false);
+});
+
+test('cardtraderBulkLine follows the staged fields, the rows and the direction', () => {
+  /** A linked row of the owner's book read, on sale and stocked on CardTrader. */
+  const linked = (extra = {}) => ({
+    id: 'l1',
+    cardId: 'base1-4',
+    condition: 'NM',
+    language: 'EN',
+    foilState: 'standard',
+    firstEdition: false,
+    signed: false,
+    altered: false,
+    status: 'active',
+    quantityAvailable: 1,
+    sourceListingId: 'ct:904421',
+    ...extra,
+  });
+  const loose = { id: 'p1', cardId: 'base1-4', condition: 'NM', status: 'active', quantityAvailable: 1 };
+
+  // A sending link is told about a staged facet, and about a quantity.
+  assert.deepEqual(
+    cardtraderBulkLine({ direction: 'both', rows: [linked(), linked({ id: 'l2' })], patch: { condition: 'SP' } }),
+    { kind: 'push', text: 'Changes to 2 CardTrader-linked listings are sent to CardTrader too.' },
+  );
+  assert.equal(
+    cardtraderBulkLine({ direction: 'pokoin_to_ct', rows: [linked()], patch: { quantityAvailable: 3 } }).text,
+    'Changes to 1 CardTrader-linked listing is sent to CardTrader too.',
+  );
+  // One-way import: the change stays on Pokoin, and the bar says that instead.
+  assert.deepEqual(
+    cardtraderBulkLine({ direction: 'ct_to_pokoin', rows: [linked()], patch: { language: 'JP' } }),
+    { kind: 'import', text: 'CardTrader link is one-way: these changes stay on Pokoin.' },
+  );
+  // Fields the server never copies to CardTrader say nothing about it, either way.
+  for (const patch of [{ location: 'BOX-2' }, { location: '' }, { sellerComment: 'hi' }, { sealed: true }, { status: 'active' }]) {
+    for (const direction of ['both', 'pokoin_to_ct', 'ct_to_pokoin', '']) {
+      assert.deepEqual(cardtraderBulkLine({ direction, rows: [linked()], patch }), { kind: 'none', text: '' });
+    }
+  }
+  // Only a row CardTrader still stocks can be sent: sold_out keeps its ct source.
+  assert.deepEqual(
+    cardtraderBulkLine({ direction: 'both', rows: [linked({ status: 'sold_out' })], patch: { condition: 'SP' } }),
+    { kind: 'unknown', text: '1 of these is linked to CardTrader.' },
+  );
+  // The row as the write leaves it is what counts: staged Live puts it back on sale.
+  assert.equal(
+    cardtraderBulkLine({
+      direction: 'both',
+      rows: [linked({ status: 'sold_out' }), linked({ id: 'l2', status: 'sold_out' })],
+      patch: { status: 'active', condition: 'SP' },
+    }).text,
+    'Changes to 2 CardTrader-linked listings are sent to CardTrader too.',
+  );
+  assert.equal(
+    cardtraderBulkLine({
+      direction: 'both',
+      rows: [linked(), linked({ id: 'l2', quantityAvailable: 0 })],
+      patch: { condition: 'SP' },
+    }).text,
+    'Changes to 1 CardTrader-linked listing is sent to CardTrader too.',
+  );
+  // Direction not read (or a 1-Day Ready account): the count, never a claim.
+  assert.deepEqual(
+    cardtraderBulkLine({ direction: '', rows: [linked(), loose], patch: { condition: 'SP' } }),
+    { kind: 'unknown', text: '1 of these is linked to CardTrader.' },
+  );
+  assert.equal(cardtraderBulkLine({ direction: 'sideways', rows: [linked()], patch: { condition: 'SP' } }).kind, 'unknown');
+  // Nothing linked says nothing; nothing staged says nothing.
+  assert.deepEqual(cardtraderBulkLine({ direction: 'both', rows: [loose], patch: { condition: 'SP' } }), { kind: 'none', text: '' });
+  assert.deepEqual(cardtraderBulkLine({ direction: 'both', rows: [linked()], patch: {} }), { kind: 'none', text: '' });
+  // Taking a product off CardTrader is warned in every direction and in none:
+  // the destroy step reads the row's link, never the direction (listing_sync.rs).
+  assert.deepEqual(
+    cardtraderBulkLine({ direction: 'ct_to_pokoin', rows: [linked(), linked({ id: 'l2' })], action: 'delete' }),
+    { kind: 'remove', text: 'They will also be taken off CardTrader.' },
+  );
+  assert.deepEqual(
+    cardtraderBulkLine({ direction: '', rows: [linked(), loose], action: 'delete' }),
+    { kind: 'remove', text: '1 of them will also be taken off CardTrader.' },
+  );
+  assert.equal(
+    cardtraderBulkLine({ direction: 'both', rows: [linked()], patch: { status: 'paused' } }).text,
+    'They will also be taken off CardTrader.',
+  );
+  assert.equal(
+    cardtraderBulkLine({
+      direction: 'ct_to_pokoin',
+      rows: [linked(), linked({ id: 'l2', quantityAvailable: 0 }), loose],
+      patch: { status: 'paused' },
+    }).text,
+    '2 of them will also be taken off CardTrader.',
   );
 });

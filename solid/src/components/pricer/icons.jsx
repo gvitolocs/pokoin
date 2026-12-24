@@ -198,3 +198,93 @@ export function StrategyIcon(props) {
     </Switch>
   );
 }
+
+/** Bulk "Condition": a card with a grade tick. */
+export function ConditionIcon(props) {
+  return (
+    <Icon {...props}>
+      <rect x="5" y="3.5" width="14" height="17" rx="2.5" />
+      <path d="M8.8 12.4 11 14.6l4.2-4.6" />
+    </Icon>
+  );
+}
+
+/** Bulk "Language": a globe. */
+export function LanguageIcon(props) {
+  return (
+    <Icon {...props}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M3.5 12h17" />
+      <path d="M12 3.5c2.3 2.5 2.3 14.5 0 17M12 3.5c-2.3 2.5-2.3 14.5 0 17" />
+    </Icon>
+  );
+}
+
+/** Bulk "Qty": a hash (how many copies). */
+export function QuantityIcon(props) {
+  return (
+    <Icon {...props}>
+      <path d="M9.5 4 8 20M16 4l-1.5 16M4.5 9h15M4 15h15" />
+    </Icon>
+  );
+}
+
+/** Bulk "Location": a labelled storage box. */
+export function LocationIcon(props) {
+  return (
+    <Icon {...props}>
+      <rect x="3.5" y="7" width="17" height="12.5" rx="2" />
+      <path d="M3.5 11.5h17M9.5 7V4h5v3" />
+    </Icon>
+  );
+}
+
+/** Bulk "Flags": a flag on a pole. */
+export function FlagIcon(props) {
+  return (
+    <Icon {...props}>
+      <path d="M6.5 20.5V4" />
+      <path d="M6.5 5h10.5l-2.2 4 2.2 4H6.5z" />
+    </Icon>
+  );
+}
+
+/** Bulk "Status": a power mark (live / paused). */
+export function StatusIcon(props) {
+  return (
+    <Icon {...props}>
+      <path d="M12 3.5v8" />
+      <path d="M7 6.6a7.6 7.6 0 1 0 10 0" />
+    </Icon>
+  );
+}
+
+/** "Only cards that are" narrowing: a funnel. */
+export function FilterIcon(props) {
+  return (
+    <Icon {...props}>
+      <path d="M4 5.5h16l-6.2 7v6.2L10.2 20v-7.5z" />
+    </Icon>
+  );
+}
+
+/** The row preview's old → new step: an arrow right. */
+export function ArrowRightIcon(props) {
+  return (
+    <Icon {...props}>
+      <path d="M4.5 12h13.5" />
+      <path d="M13 6.8 18.2 12 13 17.2" />
+    </Icon>
+  );
+}
+
+/** A one-way CardTrader link: an arrow stopped by a wall. */
+export function OneWayIcon(props) {
+  return (
+    <Icon {...props}>
+      <path d="M3.5 12h12" />
+      <path d="M11.5 7 16.5 12l-5 5" />
+      <path d="M20 5.5v13" />
+    </Icon>
+  );
+}
