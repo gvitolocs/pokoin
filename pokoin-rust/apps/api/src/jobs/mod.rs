@@ -1,6 +1,7 @@
 //! Native one-shot Pi timer jobs. Never invoke the retired Node backend.
 mod account_dates;
 mod cardtrader;
+mod condition_audit;
 mod eur;
 mod facet_prices;
 mod fallback_prices;
@@ -103,6 +104,7 @@ pub async fn run(name: &str) -> Result<()> {
         "cardtrader-fee-once" => fee_once::run(&options).await,
         "cardtrader-fee-profile" => fee_profile::run(&options).await,
         "cardtrader-off-sale-audit" => off_sale_audit::run(&options).await,
+        "cardtrader-condition-audit" => condition_audit::run(&options).await,
         "cardtrader-group-products" => group_products::run(&options).await,
         "pricing-groups-daily" => pricing_groups::run(&options).await,
         "fx-rates-daily" => fx_rates::run(&options).await,
