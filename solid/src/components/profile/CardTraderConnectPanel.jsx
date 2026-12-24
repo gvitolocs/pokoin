@@ -9,6 +9,7 @@ import { isLocationStyleUnconfirmed } from '@market/box-name.js';
 import { MIN_CARDTRADER_TOKEN_LENGTH, describeCardTraderToken } from '@market/cardtrader-token.js';
 import { DASHBOARD_HOME } from '@market/punchouts.js';
 import { getBearer } from '../../stores/auth.js';
+import { invalidateCardtraderStatus } from '../../stores/cardtrader-status.js';
 import CardTraderPowerToolsModal from './CardTraderPowerToolsModal.jsx';
 import { CT_LINK_DIRECTIONS, ctLinkDirection, ctLinkHealth, ctLinkOption, formatSyncSummary, syncReason } from './cardtrader-link.js';
 import WipeAllInventory from './WipeAllInventory.jsx';
@@ -319,6 +320,8 @@ export default function CardTraderConnectPanel(props) {
   async function onDirection(next) {
     if (busy() || syncing() || next === direction()) return;
     setPendingDirection(next);
+    // The inventory board reads this link once per page load; drop that cache.
+    invalidateCardtraderStatus();
     try {
       await runSync({ direction: next }, `Inventory link set to ${ctLinkOption(next).label}. Syncing now…`);
     } finally {

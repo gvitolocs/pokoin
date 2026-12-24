@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Match, Show, Switch, untrack } from 'solid-js';
+import { Portal } from '@solidjs/web';
 import { bulkUpdateListings, cancelListing, fetchPriceChecksByGame, imageSrc } from '@market/api.js';
 import { hasCardmarketGame } from '@market/identity.js';
 import {
@@ -23,12 +24,15 @@ import { leftGroupLine } from '@market/pricing-group-note.js';
 import {
   buildBulkEditPatch,
   bulkEditSummaryLine,
+  bulkEditTargets,
   bulkFailureLine,
   bulkPatchChunkSize,
+  cardtraderBulkLine,
   cardtraderLinked,
   dropsUnsavedEdits,
   LISTING_MAX_COPIES,
   listingRowNode,
+  selectionFieldSummary,
 } from '@market/listing-row-edit.js';
 import { localizeStrategyName, strategyZeroOnly } from '@market/pricer.js';
 import { describeOrigins, findCrossSourceDuplicates, listingOrigin, originFacets, originLabel } from '@market/inventory-origin.js';
@@ -36,7 +40,7 @@ import {
   gamePrices, inventoryMarketLabel, inventoryMarketValue, inventoryStrategyValue, marketAmountLabel, priceCheckGroups,
 } from '@market/inventory-price.js';
 import { conditionChipSrc, conditionShort, conditionTone, listingLanguageFlag } from '@market/listing-meta.js';
-import { countByConditionGrade, normalizeConditionSelection } from '@market/condition-filter.js';
+import { countByConditionGrade, normalizeConditionGrade, normalizeConditionSelection } from '@market/condition-filter.js';
 import ConditionFilter from '../ConditionFilter.jsx';
 import ScanImage from '../ScanImage.jsx';
 import { accountSilver } from '../../stores/account.js';
@@ -48,7 +52,22 @@ import LocationFilter from './LocationFilter.jsx';
 import { Alert } from '../Desk.jsx';
 import NewGroupForm from '../pricer/NewGroupForm.jsx';
 import PricerPopup from '../pricer/PricerPopup.jsx';
-import { TagIcon } from '../pricer/icons.jsx';
+import {
+  ArrowRightIcon,
+  ConditionIcon,
+  FilterIcon,
+  FlagIcon,
+  LanguageIcon,
+  LocationIcon,
+  OneWayIcon,
+  QuantityIcon,
+  SparkleIcon,
+  StatusIcon,
+  TagIcon,
+} from '../pricer/icons.jsx';
+import BuySellIcon from '../buysell/BuySellIcon.jsx';
+import { placeMenu } from '../../pages/scan-desk/pickers.jsx';
+import { cardtraderLinkDirection, ensureCardtraderStatus } from '../../stores/cardtrader-status.js';
 import {
   allSelected,
   groupFilter,
@@ -382,6 +401,9 @@ const BULK_CONDITIONS = [
   ['Poor', 'Poor'],
 ];
 
+/** The narrowing's grades: the chip row above, without its Keep entry (Any is the empty value). */
+const BULK_GRADES = BULK_CONDITIONS.filter(([value]) => value !== 'keep');
+
 const BULK_LANGUAGES = [
   ['keep', 'Keep'],
   ['EN', 'English (EN)'],
@@ -413,6 +435,9 @@ const BULK_FLAGS = [
   ['sealed', 'Sealed'],
 ];
 
+/** Fields whose current value the bar prints on their "Keep" control. */
+const BULK_HELD_KEYS = ['condition', 'language', 'foilState', 'quantityAvailable', 'location', 'status'];
+
 function emptyBulkEditForm() {
   return {
     status: 'keep',
@@ -431,33 +456,59 @@ function emptyBulkEditForm() {
   };
 }
 
+/** The selection holds one value, or the rows disagree. */
+function BulkHeld(props) {
+  return (
+    <Show when={props.info.mixed} fallback={(
+      <Show when={props.info.value}><em class="inv-bulk-held">{props.info.value}</em></Show>
+    )}>
+      <em class="inv-bulk-mixed">Mixed</em>
+    </Show>
+  );
+}
+
 /**
  * The board's selection: "N selected", select every filtered listing, take
  * them out of their group, move them into one ("Add to group ▾" menu with a
- * New group mini-form; moving takes a card out of its old group), bulk edit
- * or delete them all at once, or price them ("Price selected": the pricer pop-up).
+ * New group mini-form; moving takes a card out of its old group), edit every
+ * listing field in place, delete them all at once, or price them.
+ *
+ * The bulk fields live here, not in a pop-over: the staged patch, the condition
+ * narrowing and the CardTrader sentence all sit on the bar itself, so the seller
+ * sees what will change before pressing Apply.
  */
 function SelectionBar(props) {
   const pricing = props.pricing;
+  const bulk = props.bulk;
+  const form = bulk.form;
   const [menuOpen, setMenuOpen] = createSignal(false);
-  const [editOpen, setEditOpen] = createSignal(false);
-  const [editForm, setEditForm] = createSignal(emptyBulkEditForm());
+  const [moreOpen, setMoreOpen] = createSignal(false);
+  const [moreBox, setMoreBox] = createSignal(null);
   const [busy, setBusy] = createSignal(false);
   const [busyMode, setBusyMode] = createSignal('');
   const [busyLabel, setBusyLabel] = createSignal('');
   let wrap;
-  let editWrap;
+  let moreAnchor;
+  let moreMenu;
   const ids = () => [...props.selected];
   const count = () => props.selected.size;
   const inGroup = () => ids().some((id) => pricing.memberships().has(id));
   const strategyName = (id) => localizeStrategyName(pricing.strategies().find((entry) => entry.id === id)?.name, pricing.currencyCtx()) || 'No strategy';
-  const stagedPatch = createMemo(() => buildBulkEditPatch(editForm()));
-  const stagedCount = () => Object.keys(stagedPatch()).length;
-  const ctLinkedCount = createMemo(() => (props.selectedRows || []).filter((row) => cardtraderLinked(row)).length);
-
-  function setEditField(key, value) {
-    setEditForm((prev) => ({ ...prev, [key]: value }));
-  }
+  const setField = (key, value) => bulk.setField(key, value);
+  const stagedCount = () => Object.keys(bulk.patch()).length;
+  const targetCount = () => bulk.targetIds().length;
+  const moreStaged = () => BULK_FLAGS.filter(([key]) => form()[key] !== 'keep').length
+    + (form().commentMode === 'keep' ? 0 : 1);
+  // What CardTrader learns is said about the listings the write really touches.
+  const ctTargets = createMemo(() => {
+    const targets = new Set(bulk.targetIds());
+    return (props.selectedRows || []).filter((row) => targets.has(String(row?.id ?? '')));
+  });
+  const ctLine = createMemo(() => cardtraderBulkLine({
+    direction: bulk.direction(),
+    rows: ctTargets(),
+    patch: bulk.patch(),
+  }));
 
   // Outside clicks close whichever menu is open.
   createEffect(menuOpen, (open) => {
@@ -469,14 +520,47 @@ function SelectionBar(props) {
     return () => document.removeEventListener('pointerdown', onDown);
   });
 
-  createEffect(editOpen, (open) => {
+  createEffect(moreOpen, (open) => {
     if (!open) return undefined;
+    const raf = requestAnimationFrame(() => {
+      moreMenu?.querySelector('select, input, button')?.focus();
+    });
     const onDown = (event) => {
-      if (editWrap && !editWrap.contains(event.target)) setEditOpen(false);
+      if (moreAnchor?.contains(event.target) || moreMenu?.contains(event.target)) return;
+      setMoreOpen(false);
     };
-    document.addEventListener('pointerdown', onDown);
-    return () => document.removeEventListener('pointerdown', onDown);
+    const onKey = (event) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      setMoreOpen(false);
+    };
+    const close = () => setMoreOpen(false);
+    document.addEventListener('pointerdown', onDown, true);
+    document.addEventListener('keydown', onKey, true);
+    window.addEventListener('resize', close);
+    window.addEventListener('scroll', close, true);
+    return () => {
+      cancelAnimationFrame(raf);
+      document.removeEventListener('pointerdown', onDown, true);
+      document.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('resize', close);
+      window.removeEventListener('scroll', close, true);
+      // The menu is a portal: closing it by any way — click, Escape, scroll, a
+      // resize — removes the node holding the focus, so hand it back to the button.
+      if (document.activeElement !== moreAnchor) moreAnchor?.focus();
+    };
   });
+
+  function toggleMore() {
+    if (busy()) return;
+    if (moreOpen()) {
+      setMoreOpen(false);
+      return;
+    }
+    setMenuOpen(false);
+    setMoreBox(placeMenu(moreAnchor, 250, 320));
+    setMoreOpen(true);
+  }
 
   async function run(action, mode = '', label = '') {
     setBusy(true);
@@ -488,7 +572,7 @@ function SelectionBar(props) {
         if (total > 0 && label) setBusyLabel(`${label} ${done}/${total}…`);
       });
       setMenuOpen(false);
-      setEditOpen(false);
+      setMoreOpen(false);
       if (typeof outcome === 'string') {
         if (outcome) props.onDone(outcome);
       } else if (outcome && typeof outcome === 'object') {
@@ -524,11 +608,14 @@ function SelectionBar(props) {
   });
 
   const applyBulkEdit = () => {
-    const patch = stagedPatch();
-    if (!Object.keys(patch).length) return;
+    const patch = bulk.patch();
+    const targets = bulk.targetIds();
+    if (!Object.keys(patch).length || !targets.length) return;
     void run(async (onProgress) => {
-      const result = await props.onBulkEdit(ids(), patch, onProgress);
-      setEditForm(emptyBulkEditForm());
+      const result = await props.onBulkEdit(targets, patch, onProgress);
+      // Keep the staged fields when some listings failed: they stay selected,
+      // so retrying the write is one click.
+      if (!result?.failedIds?.length) bulk.reset();
       return result;
     }, 'edit', 'Saving');
   };
@@ -536,298 +623,357 @@ function SelectionBar(props) {
   const deleteAllSelected = () => {
     const n = count();
     if (!n) return;
-    const ct = ctLinkedCount();
-    const extra = ct > 0
-      ? ` ${ct === n ? 'They will' : `${ct} of them will`} also be taken off CardTrader.`
-      : '';
+    const line = cardtraderBulkLine({
+      direction: bulk.direction(),
+      rows: props.selectedRows || [],
+      action: 'delete',
+    });
+    const extra = line.text ? ` ${line.text}` : '';
     if (!window.confirm(`Remove ${n} ${n === 1 ? 'listing' : 'listings'} from your shop?${extra}`)) return;
     void run((onProgress) => props.onBulkDelete(ids(), onProgress), 'delete', 'Removing');
   };
 
   const none = () => count() === 0;
+  const bulkHeld = (key) => bulk.summary(key);
+  const num = (value) => Number(value || 0).toLocaleString('en-US');
   return (
-    <div class={['pricer-selbar', { 'is-empty': none() }]} role="region" aria-label="Selected listings">
-      <strong class="pricer-selbar-count">{count()} selected</strong>
-      <Show when={props.formatPrice && !none()}>
-        <span class="inv-selbar-val" aria-label="Selected and filtered value">
-          <span class="inv-val-pill is-selected">{props.formatPrice(props.selectedPkn)}</span>
-          <Show when={props.filteredPkn > 0}>
-            <span class="inv-val-of">/ {props.formatPrice(props.filteredPkn)} shown</span>
-          </Show>
-        </span>
-      </Show>
-      <Show when={props.filtered.length > 0 && !allSelected(props.selected, props.filtered)}>
-        <button type="button" class="btn ghost" onClick={() => props.onSelectAll()}>
-          Select all {props.filtered.length}
-        </button>
-      </Show>
-      <button type="button" class="btn ghost" disabled={none() || busy()} onClick={() => props.onClear()}>Clear</button>
-      <button type="button" class="btn ghost" disabled={none() || busy() || !inGroup()} onClick={removeAll}>Remove from group</button>
-      <div
-        class="pricer-menu-wrap"
-        ref={(node) => { wrap = node; }}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') setMenuOpen(false);
-        }}
-      >
-        <button
-          type="button"
-          class="btn ghost"
-          aria-haspopup="true"
-          aria-expanded={String(menuOpen())}
-          disabled={none() || busy()}
-          onClick={() => {
-            setEditOpen(false);
-            setMenuOpen(!menuOpen());
-          }}
-        >
-          Add to group ▾
-        </button>
-        <Show when={menuOpen()}>
-          <div class="pricer-menu">
-            <p class="pricer-menu-head">Move {count()} {count() === 1 ? 'card' : 'cards'} to…</p>
-            <Show when={pricing.groups().length}>
-              <div role="menu" aria-label="Pricing groups">
-                <For each={pricing.groups()} keyed={(group) => group.id}>
-                  {(group) => (
-                    <button type="button" role="menuitem" class="pricer-menu-item" disabled={busy()} onClick={() => moveTo(group())}>
-                      <strong>{group().name}</strong> · {strategyName(group().strategyId)}
-                    </button>
-                  )}
-                </For>
-              </div>
+    <div class={['inv-selbar', { 'is-empty': none() }]} role="region" aria-label="Selected listings">
+      <div class="inv-selbar-line">
+        <strong class="inv-selbar-count">{count()} selected</strong>
+        <Show when={props.formatPrice && !none()}>
+          <span class="inv-selbar-val" aria-label="Selected and filtered value">
+            <span class="inv-val-pill is-selected">{props.formatPrice(props.selectedPkn)}</span>
+            <Show when={props.filteredPkn > 0}>
+              <span class="inv-val-of">/ {props.formatPrice(props.filteredPkn)} shown</span>
             </Show>
-            <Show
-              when={pricing.strategies().length}
-              fallback={(
-                <p class="mypokoin-help">
-                  A group needs a strategy: make one in <a href={props.pricerHref}>Pricer → Strategies</a> first.
-                </p>
-              )}
-            >
-              <NewGroupForm
-                class="pricer-menu-form"
-                idPrefix="board-new-group"
-                ctx={pricing.currencyCtx()}
-                groups={pricing.groups()}
-                strategies={pricing.strategies()}
-                onCreate={createWith}
-              />
-            </Show>
-            <p class="pricer-hint">A card is in at most one group; moving it takes it out of the old one.</p>
-          </div>
+          </span>
         </Show>
-      </div>
-      <div
-        class="pricer-menu-wrap"
-        ref={(node) => { editWrap = node; }}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') setEditOpen(false);
-        }}
-      >
-        <button
-          type="button"
-          class={['btn ghost inv-bulk-edit-btn', { 'is-open': editOpen() }]}
-          aria-haspopup="dialog"
-          aria-expanded={String(editOpen())}
-          disabled={none() || busy()}
-          title={`Edit ${count()} selected ${count() === 1 ? 'listing' : 'listings'}`}
-          onClick={() => {
-            setMenuOpen(false);
-            setEditOpen(!editOpen());
+        <Show when={props.filtered.length > 0 && !allSelected(props.selected, props.filtered)}>
+          <button type="button" class="btn ghost" onClick={() => props.onSelectAll()}>
+            Select all {num(props.filtered.length)}
+          </button>
+        </Show>
+        <button type="button" class="btn ghost" disabled={none() || busy()} onClick={() => props.onClear()}>Clear</button>
+        <button type="button" class="btn ghost" disabled={none() || busy() || !inGroup()} onClick={removeAll}>Remove from group</button>
+        <div
+          class="pricer-menu-wrap"
+          ref={(node) => { wrap = node; }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') setMenuOpen(false);
           }}
         >
-          <EditIcon /> {busyMode() === 'edit' ? (busyLabel() || 'Saving…') : 'Edit selected ▾'}
-        </button>
-        <Show when={editOpen()}>
-          <div class="pricer-menu inv-bulk-edit-menu" role="dialog" aria-label={`Edit ${count()} selected listings`}>
-            <div class="inv-bulk-edit-head">
-              <p class="pricer-menu-head">Edit {count()} selected {count() === 1 ? 'listing' : 'listings'}</p>
-              <button
-                type="button"
-                class="inv-bulk-reset"
-                disabled={stagedCount() === 0 || busy()}
-                onClick={() => setEditForm(emptyBulkEditForm())}
+          <button
+            type="button"
+            class="btn ghost"
+            aria-haspopup="true"
+            aria-expanded={String(menuOpen())}
+            disabled={none() || busy()}
+            onClick={() => {
+              setMoreOpen(false);
+              setMenuOpen(!menuOpen());
+            }}
+          >
+            Add to group ▾
+          </button>
+          <Show when={menuOpen()}>
+            <div class="pricer-menu">
+              <p class="pricer-menu-head">Move {count()} {count() === 1 ? 'card' : 'cards'} to…</p>
+              <Show when={pricing.groups().length}>
+                <div role="menu" aria-label="Pricing groups">
+                  <For each={pricing.groups()} keyed={(group) => group.id}>
+                    {(group) => (
+                      <button type="button" role="menuitem" class="pricer-menu-item" disabled={busy()} onClick={() => moveTo(group())}>
+                        <strong>{group().name}</strong> · {strategyName(group().strategyId)}
+                      </button>
+                    )}
+                  </For>
+                </div>
+              </Show>
+              <Show
+                when={pricing.strategies().length}
+                fallback={(
+                  <p class="mypokoin-help">
+                    A group needs a strategy: make one in <a href={props.pricerHref}>Pricer → Strategies</a> first.
+                  </p>
+                )}
               >
-                Reset
-              </button>
-            </div>
-            <div class="inv-bulk-grid">
-              <label class="inv-bulk-field">
-                <span>Status</span>
-                <select
-                  value={editForm().status}
-                  disabled={busy()}
-                  onChange={(e) => setEditField('status', e.currentTarget.value)}
-                >
-                  <option value="keep">Keep</option>
-                  <option value="active">Live</option>
-                  <option value="paused">Paused</option>
-                </select>
-              </label>
-              <label class="inv-bulk-field">
-                <span>Condition</span>
-                <select
-                  value={editForm().condition}
-                  disabled={busy()}
-                  onChange={(e) => setEditField('condition', e.currentTarget.value)}
-                >
-                  <For each={BULK_CONDITIONS}>
-                    {([val, label]) => <option value={val}>{label}</option>}
-                  </For>
-                </select>
-              </label>
-              <label class="inv-bulk-field">
-                <span>Language</span>
-                <select
-                  value={editForm().language}
-                  disabled={busy()}
-                  onChange={(e) => setEditField('language', e.currentTarget.value)}
-                >
-                  <For each={BULK_LANGUAGES}>
-                    {([val, label]) => <option value={val}>{label}</option>}
-                  </For>
-                </select>
-              </label>
-              <label class="inv-bulk-field">
-                <span>Finish</span>
-                <select
-                  value={editForm().foilState}
-                  disabled={busy()}
-                  onChange={(e) => setEditField('foilState', e.currentTarget.value)}
-                >
-                  <For each={BULK_FINISHES}>
-                    {([val, label]) => <option value={val}>{label}</option>}
-                  </For>
-                </select>
-              </label>
-              <label class="inv-bulk-field">
-                <span>Qty (1–{LISTING_MAX_COPIES})</span>
-                <input
-                  type="number"
-                  min="1"
-                  max={LISTING_MAX_COPIES}
-                  step="1"
-                  placeholder="Keep"
-                  value={editForm().quantity}
-                  disabled={busy()}
-                  onInput={(e) => setEditField('quantity', e.currentTarget.value)}
-                />
-              </label>
-              <label class="inv-bulk-field">
-                <span>Location</span>
-                <select
-                  value={editForm().locationMode}
-                  disabled={busy()}
-                  onChange={(e) => setEditField('locationMode', e.currentTarget.value)}
-                >
-                  <option value="keep">Keep</option>
-                  <option value="set">Set location…</option>
-                  <option value="clear">Clear location</option>
-                </select>
-              </label>
-            </div>
-            <Show when={editForm().locationMode === 'set'}>
-              <label class="inv-bulk-field is-wide">
-                <span>Box / slot</span>
-                <input
-                  type="text"
-                  maxLength="64"
-                  list="inv-bulk-boxes"
-                  placeholder="e.g. BOX-1 · 1-1"
-                  value={editForm().location}
-                  disabled={busy()}
-                  onInput={(e) => setEditField('location', e.currentTarget.value)}
-                />
-                <datalist id="inv-bulk-boxes">
-                  <For each={props.boxes || []}>{(box) => <option value={box.name || box} />}</For>
-                </datalist>
-              </label>
-            </Show>
-            <div class="inv-bulk-flags">
-              <span class="inv-bulk-flags-label">Flags</span>
-              <div class="inv-bulk-flags-grid">
-                <For each={BULK_FLAGS}>
-                  {([key, label]) => (
-                    <label class="inv-bulk-field">
-                      <span>{label}</span>
-                      <select
-                        value={editForm()[key]}
-                        disabled={busy()}
-                        onChange={(e) => setEditField(key, e.currentTarget.value)}
-                      >
-                        <option value="keep">Keep</option>
-                        <option value="on">Yes</option>
-                        <option value="off">No</option>
-                      </select>
-                    </label>
-                  )}
-                </For>
-              </div>
-            </div>
-            <div class="inv-bulk-field is-wide">
-              <span>Comment</span>
-              <select
-                value={editForm().commentMode}
-                disabled={busy()}
-                onChange={(e) => setEditField('commentMode', e.currentTarget.value)}
-              >
-                <option value="keep">Keep</option>
-                <option value="set">Set comment…</option>
-                <option value="clear">Clear comment</option>
-              </select>
-              <Show when={editForm().commentMode === 'set'}>
-                <input
-                  type="text"
-                  maxLength="500"
-                  placeholder="Comment for buyers"
-                  value={editForm().sellerComment}
-                  disabled={busy()}
-                  onInput={(e) => setEditField('sellerComment', e.currentTarget.value)}
+                <NewGroupForm
+                  class="pricer-menu-form"
+                  idPrefix="board-new-group"
+                  ctx={pricing.currencyCtx()}
+                  groups={pricing.groups()}
+                  strategies={pricing.strategies()}
+                  onCreate={createWith}
                 />
               </Show>
+              <p class="pricer-hint">A card is in at most one group; moving it takes it out of the old one.</p>
             </div>
-            <Show when={ctLinkedCount() > 0}>
-              <p class="pricer-hint">
-                Changes to {ctLinkedCount()} CardTrader-linked {ctLinkedCount() === 1 ? 'listing' : 'listings'} sync to CardTrader too.
-              </p>
-            </Show>
-            <div class="inv-bulk-edit-foot">
-              <button type="button" class="btn ghost" disabled={busy()} onClick={() => setEditOpen(false)}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                class="btn"
-                disabled={busy() || stagedCount() === 0}
-                onClick={applyBulkEdit}
-              >
-                {busyMode() === 'edit'
-                  ? (busyLabel() || 'Saving…')
-                  : `Apply to ${count()} ${count() === 1 ? 'listing' : 'listings'}`}
-              </button>
+          </Show>
+        </div>
+        <button
+          type="button"
+          class="btn ghost inv-bulk-del-btn"
+          disabled={none() || busy()}
+          title={`Delete ${count()} selected ${count() === 1 ? 'listing' : 'listings'}`}
+          onClick={deleteAllSelected}
+        >
+          <TrashIcon /> {busyMode() === 'delete' ? (busyLabel() || 'Removing…') : 'Delete selected'}
+        </button>
+        <button
+          type="button"
+          class="btn pricer-price-btn"
+          disabled={none() || busy() || !props.onPrice}
+          title={props.onPrice ? undefined : 'Pokoin Silver required to run pricing strategies'}
+          onClick={() => props.onPrice?.()}
+        >
+          <TagIcon size={16} /> Price selected
+        </button>
+      </div>
+      <Show when={!none()}>
+        <div class="inv-selbar-line inv-bulk-fields">
+          <div class={['inv-bulk-field is-cond', { 'is-staged': form().condition !== 'keep' }]}>
+            <span class="inv-bulk-label"><ConditionIcon size={13} /> Cond <BulkHeld info={bulkHeld('condition')} /></span>
+            <div class="inv-bulk-cond" role="group" aria-label={`Condition for the ${count()} selected listings`}>
+              <For each={BULK_CONDITIONS}>
+                {([value, label]) => (
+                  <button
+                    type="button"
+                    class={['inv-bulk-cond-btn', value === 'keep' ? 'is-keep' : 'is-chip']}
+                    aria-pressed={String(form().condition === value)}
+                    disabled={busy()}
+                    title={value === 'keep' ? 'Leave the condition as each listing has it' : `${label}: set every narrowed listing to this grade`}
+                    onClick={() => setField('condition', value)}
+                  >
+                    <Show when={value === 'keep'} fallback={<CondChip condition={value} width="30" height="21" />}>
+                      Keep
+                    </Show>
+                  </button>
+                )}
+              </For>
             </div>
           </div>
+          <label class={['inv-bulk-field', { 'is-staged': form().language !== 'keep' }]}>
+            <span><LanguageIcon size={13} /> Lang <BulkHeld info={bulkHeld('language')} /></span>
+            <select
+              value={form().language}
+              disabled={busy()}
+              onChange={(event) => setField('language', event.currentTarget.value)}
+            >
+              <For each={BULK_LANGUAGES}>
+                {([value, label]) => <option value={value}>{label}</option>}
+              </For>
+            </select>
+          </label>
+          <label class={['inv-bulk-field', { 'is-staged': form().foilState !== 'keep' }]}>
+            <span><SparkleIcon size={13} /> Finish <BulkHeld info={bulkHeld('foilState')} /></span>
+            <select
+              value={form().foilState}
+              disabled={busy()}
+              onChange={(event) => setField('foilState', event.currentTarget.value)}
+            >
+              <For each={BULK_FINISHES}>
+                {([value, label]) => <option value={value}>{label}</option>}
+              </For>
+            </select>
+          </label>
+          {/* Out of range the patch holds no quantity, so the field is not staged. */}
+          <label class={['inv-bulk-field is-qty', { 'is-staged': bulk.patch().quantityAvailable !== undefined }]}>
+            <span><QuantityIcon size={13} /> Qty <BulkHeld info={bulkHeld('quantityAvailable')} /></span>
+            <input
+              type="number"
+              min="1"
+              max={LISTING_MAX_COPIES}
+              step="1"
+              placeholder="Keep"
+              value={form().quantity}
+              disabled={busy()}
+              title={`Copies for sale on each listing (1–${LISTING_MAX_COPIES})`}
+              onInput={(event) => setField('quantity', event.currentTarget.value)}
+            />
+          </label>
+          <div class={['inv-bulk-field is-loc', { 'is-staged': form().locationMode !== 'keep' }]}>
+            <span class="inv-bulk-label" id="inv-bulk-loc-label"><LocationIcon size={13} /> Location <BulkHeld info={bulkHeld('location')} /></span>
+            <span class="inv-bulk-inline">
+              <select
+                aria-labelledby="inv-bulk-loc-label"
+                value={form().locationMode}
+                disabled={busy()}
+                onChange={(event) => setField('locationMode', event.currentTarget.value)}
+              >
+                <option value="keep">Keep</option>
+                <option value="set">Set…</option>
+                <option value="clear">Clear</option>
+              </select>
+              <Show when={form().locationMode === 'set'}>
+                <input
+                  type="text"
+                  aria-label="Box or slot the listings are stored in"
+                  maxLength="64"
+                  list="inv-bulk-boxes"
+                  placeholder="BOX-1 · 1-1"
+                  value={form().location}
+                  disabled={busy()}
+                  onInput={(event) => setField('location', event.currentTarget.value)}
+                />
+              </Show>
+              <datalist id="inv-bulk-boxes">
+                <For each={props.boxes || []}>{(box) => <option value={box.name || box} />}</For>
+              </datalist>
+            </span>
+          </div>
+          <label class={['inv-bulk-field', { 'is-staged': form().status !== 'keep' }]}>
+            <span><StatusIcon size={13} /> Status <BulkHeld info={bulkHeld('status')} /></span>
+            <select
+              value={form().status}
+              disabled={busy()}
+              onChange={(event) => setField('status', event.currentTarget.value)}
+            >
+              <option value="keep">Keep</option>
+              <option value="active">Live</option>
+              <option value="paused">Paused</option>
+            </select>
+          </label>
+          <div class={['inv-bulk-field', { 'is-staged': moreStaged() > 0 }]}>
+            <span class="inv-bulk-label"><FlagIcon size={13} /> More</span>
+            <button
+              type="button"
+              ref={(node) => { moreAnchor = node; }}
+              class={['btn ghost', { 'is-open': moreOpen() }]}
+              aria-haspopup="dialog"
+              aria-expanded={String(moreOpen())}
+              disabled={busy()}
+              title="Flags and the buyer comment"
+              onClick={toggleMore}
+            >
+              Flags and comment
+              <Show when={moreStaged() > 0}>
+                <b class="inv-bulk-held">{moreStaged()}</b>
+              </Show>
+              <span class="inv-bulk-caret" aria-hidden="true">▾</span>
+            </button>
+            <Show when={moreOpen() && moreBox()}>
+              {(box) => (
+                <Portal mount={document.body}>
+                  <div
+                    ref={(node) => { moreMenu = node; }}
+                    class="inv-bulk-more"
+                    role="dialog"
+                    aria-label={`Flags and comment for the ${count()} selected listings`}
+                    style={{
+                      left: `${box().left}px`,
+                      top: `${box().top}px`,
+                      'min-width': `${box().minWidth}px`,
+                      'max-height': `${box().maxHeight}px`,
+                    }}
+                  >
+                    <p class="pricer-menu-head">Flags and comment</p>
+                    <div class="inv-bulk-more-grid">
+                      <For each={BULK_FLAGS}>
+                        {([key, label]) => (
+                          <label class={['inv-bulk-mini', { 'is-staged': form()[key] !== 'keep' }]}>
+                            <span>{label}</span>
+                            <select
+                              value={form()[key]}
+                              disabled={busy()}
+                              onChange={(event) => setField(key, event.currentTarget.value)}
+                            >
+                              <option value="keep">Keep</option>
+                              <option value="on">Yes</option>
+                              <option value="off">No</option>
+                            </select>
+                          </label>
+                        )}
+                      </For>
+                    </div>
+                    <div class="inv-bulk-mini">
+                      <span id="inv-bulk-comment-label">Comment</span>
+                      <select
+                        aria-labelledby="inv-bulk-comment-label"
+                        value={form().commentMode}
+                        disabled={busy()}
+                        onChange={(event) => setField('commentMode', event.currentTarget.value)}
+                      >
+                        <option value="keep">Keep</option>
+                        <option value="set">Set…</option>
+                        <option value="clear">Clear</option>
+                      </select>
+                      <Show when={form().commentMode === 'set'}>
+                        <input
+                          type="text"
+                          aria-label="Comment shown to buyers"
+                          maxLength="500"
+                          placeholder="Comment for buyers"
+                          value={form().sellerComment}
+                          disabled={busy()}
+                          onInput={(event) => setField('sellerComment', event.currentTarget.value)}
+                        />
+                      </Show>
+                    </div>
+                    <p class="pricer-hint">A field left on Keep is not changed.</p>
+                  </div>
+                </Portal>
+              )}
+            </Show>
+          </div>
+          <div class="inv-bulk-actions">
+            <Show when={stagedCount() > 0}>
+              <button type="button" class="inv-bulk-reset" disabled={busy()} onClick={() => bulk.reset()}>
+                Reset
+              </button>
+            </Show>
+            <button
+              type="button"
+              class="btn"
+              disabled={busy() || stagedCount() === 0 || targetCount() === 0}
+              title={stagedCount() === 0
+                ? 'Pick at least one field to change'
+                : (targetCount() === 0
+                  ? 'These listings already hold every staged value'
+                  : `Change ${targetCount()} ${targetCount() === 1 ? 'listing' : 'listings'}`)}
+              onClick={applyBulkEdit}
+            >
+              {busyMode() === 'edit' ? (busyLabel() || 'Saving…') : `Apply to ${num(targetCount())}`}
+            </button>
+          </div>
+        </div>
+        <Show when={stagedCount() > 0}>
+          <div class="inv-selbar-line inv-bulk-note">
+            <span class="inv-bulk-only">
+              <FilterIcon size={13} />
+              <label class="inv-bulk-only-text">
+                Only cards that are
+                <select
+                  value={bulk.only()}
+                  disabled={busy()}
+                  title="Narrow the write to cards at one condition; the selection stays as it is"
+                  onChange={(event) => bulk.setOnly(event.currentTarget.value)}
+                >
+                  <option value="">Any</option>
+                  <For each={BULK_GRADES}>
+                    {([value, label]) => <option value={value} title={label}>{value}</option>}
+                  </For>
+                </select>
+                now
+              </label>
+              <b class="inv-bulk-will">{num(targetCount())} of the {num(count())} selected will change</b>
+            </span>
+            <Show when={ctLine().text}>
+              <span class="inv-bulk-ct">
+                <Switch fallback={null}>
+                  <Match when={ctLine().kind === 'push' || ctLine().kind === 'remove'}><BuySellIcon /></Match>
+                  <Match when={ctLine().kind === 'import'}><OneWayIcon size={14} /></Match>
+                </Switch>
+                <span>{ctLine().text}</span>
+                <Show when={ctLine().kind === 'import'}>
+                  <a class="inv-bulk-ct-link" href="/profile" title="Change which way CardTrader copies your stock">
+                    Change link
+                  </a>
+                </Show>
+              </span>
+            </Show>
+          </div>
         </Show>
-      </div>
-      <button
-        type="button"
-        class="btn ghost inv-bulk-del-btn"
-        disabled={none() || busy()}
-        title={`Delete ${count()} selected ${count() === 1 ? 'listing' : 'listings'}`}
-        onClick={deleteAllSelected}
-      >
-        <TrashIcon /> {busyMode() === 'delete' ? (busyLabel() || 'Removing…') : 'Delete selected'}
-      </button>
-      <button
-        type="button"
-        class="btn pricer-price-btn"
-        disabled={none() || busy() || !props.onPrice}
-        title={props.onPrice ? undefined : 'Pokoin Silver required to run pricing strategies'}
-        onClick={() => props.onPrice?.()}
-      >
-        <TagIcon size={16} /> Price selected
-      </button>
+      </Show>
     </div>
   );
 }
@@ -1034,6 +1180,63 @@ export default function InventoryBoard(props) {
     },
   );
   const selectedValuePkn = createMemo(() => sumInventoryValuePkn(selectedRowsList()));
+  // Bulk edit is staged on the selection bar itself; the table previews the new
+  // condition, so the form lives here and the bar is handed one `bulk` object.
+  const [bulkForm, setBulkForm] = createSignal(emptyBulkEditForm());
+  const [bulkOnly, setBulkOnly] = createSignal('');
+  const bulkPatch = createMemo(() => buildBulkEditPatch(bulkForm()));
+  const bulkTargetIds = createMemo(() => bulkEditTargets(selectedRowsList(), bulkPatch(), bulkOnly()));
+  const bulkTargetSet = createMemo(() => new Set(bulkTargetIds()));
+  const bulkGrade = createMemo(() => (bulkPatch().condition ? normalizeConditionGrade(bulkPatch().condition) : ''));
+  const bulkSummaries = createMemo(() => {
+    const rows = selectedRowsList();
+    return Object.fromEntries(BULK_HELD_KEYS.map((key) => [key, selectionFieldSummary(rows, key)]));
+  });
+  const ctDirection = createMemo(() => cardtraderLinkDirection({ preview: Boolean(props.preview) }));
+  const bulk = {
+    form: bulkForm,
+    patch: bulkPatch,
+    only: bulkOnly,
+    setOnly: (next) => setBulkOnly(normalizeConditionGrade(next) || ''),
+    setField: (key, value) => {
+      // A narrowing without a staged condition would describe a write that is not there.
+      if (key === 'condition' && value === 'keep') setBulkOnly('');
+      setBulkForm((prev) => ({ ...prev, [key]: value }));
+    },
+    reset: () => {
+      setBulkForm(emptyBulkEditForm());
+      setBulkOnly('');
+    },
+    targetIds: bulkTargetIds,
+    summary: (key) => bulkSummaries()[key] || { count: 0, mixed: false, value: '' },
+    direction: ctDirection,
+  };
+  /** The grade this row would move to, or '' when it holds it already / is not written. */
+  function condPreview(row, id) {
+    const grade = bulkGrade();
+    if (!grade || !bulkTargetSet().has(id)) return '';
+    return (normalizeConditionGrade(row?.condition) || 'NM') === grade ? '' : grade;
+  }
+  const bulkPreviewsCond = createMemo(() => Boolean(bulkGrade() && bulkTargetIds().length));
+  // One CardTrader read per signed-in page load, shared with the other screens.
+  // A selection asks again: that is when the bar needs the direction, and it is
+  // how a read that failed on the way in is tried once more.
+  createEffect(
+    () => {
+      const uid = props.preview ? '' : String(authUser()?.uid || authSession()?.uid || '');
+      return uid ? `${uid}:${selected().size > 0 ? 1 : 0}` : '';
+    },
+    (key) => {
+      if (key) void ensureCardtraderStatus();
+    },
+  );
+  // A fresh selection starts from an empty form: nothing was staged for it yet.
+  createEffect(() => selected().size, (size) => {
+    if (!size) {
+      setBulkForm(emptyBulkEditForm());
+      setBulkOnly('');
+    }
+  });
   // Filter the full book, but mount only one page, as the seller shop does.
   const [page, setPage] = createSignal(() => {
     query(); locationFilter(); gameFilter(); status(); conditions(); language(); origin(); groupPick(); duplicatesOnly(); sort(); mode();
@@ -1471,6 +1674,7 @@ export default function InventoryBoard(props) {
       <Show when={props.pricing && selected().size > 0}>
         <SelectionBar
           pricing={props.pricing}
+          bulk={bulk}
           selected={selected()}
           selectedRows={selectedRowsList()}
           boxes={facets().boxes}
@@ -1676,7 +1880,7 @@ export default function InventoryBoard(props) {
           </Show>
         </Match>
         <Match when={true}>
-          <div class={['inv-table', { 'has-mkt': pricerOn(), 'has-pick': Boolean(props.pricing) }]}>
+          <div class={['inv-table', { 'has-mkt': pricerOn(), 'has-pick': Boolean(props.pricing), 'is-bulk-preview': bulkPreviewsCond() }]}>
             <div class="inv-head">
               <Show when={props.pricing}>
                 <label
@@ -1745,7 +1949,25 @@ export default function InventoryBoard(props) {
                       </span>
                     </span>
                     <span class="inv-cond">
-                      <CondChip condition={row?.condition} titled width="40" height="28" />
+                      <Show
+                        when={condPreview(row, id)}
+                        fallback={<CondChip condition={row?.condition} titled width="40" height="28" />}
+                      >
+                        {(grade) => (
+                          <span
+                            class="inv-cond-preview"
+                            role="img"
+                            aria-label={`Condition changes from ${normalizeConditionGrade(row?.condition) || 'NM'} to ${grade()}`}
+                            title={`The staged bulk edit sets this listing to ${grade()}`}
+                          >
+                            <span class="inv-cond-was" aria-hidden="true">
+                              <CondChip condition={row?.condition} width="30" height="21" />
+                            </span>
+                            <ArrowRightIcon class="inv-cond-arrow" size={13} />
+                            <CondChip condition={grade()} width="34" height="24" />
+                          </span>
+                        )}
+                      </Show>
                     </span>
                     <span class="inv-lang">
                       <Show when={flag} fallback={<span class="inv-flag is-empty" />}>

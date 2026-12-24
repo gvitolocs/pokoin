@@ -3656,7 +3656,7 @@
 .inv-head,
 .inv-row {
   display: grid;
-  grid-template-columns: minmax(var(--inv-card-min, 170px), 1fr) 56px 72px 52px 110px 84px 64px 18px 72px;
+  grid-template-columns: minmax(var(--inv-card-min, 170px), 1fr) var(--inv-cond-w, 56px) 72px 52px 110px 84px 64px 18px 72px;
   gap: 12px;
   align-items: center;
   padding: 8px 16px;
@@ -3959,7 +3959,7 @@
 
 .inv-table.has-mkt .inv-head,
 .inv-table.has-mkt .inv-row {
-  grid-template-columns: minmax(150px, 1fr) 56px 72px 52px 100px 104px 84px 64px 18px 72px;
+  grid-template-columns: minmax(150px, 1fr) var(--inv-cond-w, 56px) 72px 52px 100px 104px 84px 64px 18px 72px;
 }
 
 .inv-mkt {
@@ -4751,11 +4751,6 @@ html.is-pointer-dragging body {
 .mypokoin .pricer-chips .inv-chip {
   min-height: 44px;
 }
-.mypokoin .pricer-selbar .btn {
-  min-height: 34px;
-  padding: 6px 12px;
-  font-size: 13px;
-}
 
 .pricer-cols {
   display: grid;
@@ -5176,61 +5171,56 @@ html.is-pointer-dragging body {
 
 /* Board selection: checkbox column, group chip, selection bar, Add to group menu */
 
-.pricer-selbar {
+.inv-selbar {
+  /* Stays in reach while the seller works down a long book. */
+  position: sticky;
+  top: calc(var(--topbar-h) + 0.25rem);
+  /* Under its own menus, the edit drawer (900) and any modal (1000). */
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 12px;
+  border: 1px solid rgb(255 211 61 / 0.4);
+  border-radius: 11px;
+  /* Opaque, or the board shows through the bar it scrolls under. */
+  background: color-mix(in srgb, var(--yellow) 7%, var(--bg));
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.inv-selbar.is-empty {
+  border-color: var(--g5);
+  background: var(--surface);
+}
+
+.inv-selbar-line {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 7px 12px;
-  border: 1px solid rgb(107 132 232 / 0.45);
-  border-radius: 12px;
-  background: color-mix(in srgb, #3b5bdb 10%, var(--bg));
-  transition: border-color 140ms ease, background 140ms ease;
 }
 
-.pricer-selbar.is-empty {
-  border-color: var(--g4);
-  background: #121018;
-}
-
-.pricer-selbar-count {
-  color: #e6ecff;
+.inv-selbar-count {
+  color: var(--yellow);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 
-.pricer-selbar.is-empty .pricer-selbar-count {
+.inv-selbar.is-empty .inv-selbar-count {
   color: var(--muted);
   font-weight: 650;
 }
 
-.mypokoin .pricer-selbar .btn.pricer-price-btn:not(:disabled),
-.pricer-selbar .btn.pricer-price-btn:not(:disabled) {
-  margin-left: auto;
-  background: linear-gradient(#5273f5, #3451c7);
-  border: 1px solid #6b88ff;
-  color: #fff;
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.3),
-    inset 0 -2px 0 rgb(0 0 0 / 0.2),
-    0 1px 2px rgb(0 0 0 / 0.45),
-    0 6px 18px -6px rgb(82 115 245 / 0.55);
+.mypokoin .inv-selbar .btn,
+.inv-selbar .btn {
+  min-height: 34px;
+  padding: 6px 12px;
+  font-size: 13px;
 }
 
-.mypokoin .pricer-selbar .btn.pricer-price-btn:not(:disabled):active,
-.pricer-selbar .btn.pricer-price-btn:not(:disabled):active {
-  translate: 0 1px;
-  background: linear-gradient(#3451c7, #5273f5);
-}
-
-.mypokoin .pricer-selbar .btn.pricer-price-btn:disabled,
-.pricer-selbar .btn.pricer-price-btn:disabled {
+.mypokoin .inv-selbar .btn.pricer-price-btn,
+.inv-selbar .btn.pricer-price-btn {
   margin-left: auto;
-  background: #1e2130;
-  border: 1px solid var(--g4);
-  color: var(--muted);
-  opacity: 0.72;
-  box-shadow: none;
 }
 
 .pricer-result-line {
@@ -5287,17 +5277,10 @@ html.is-pointer-dragging body {
   border-color: var(--yellow);
 }
 
-.inv-bulk-edit-btn,
 .inv-bulk-del-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-
-.inv-bulk-edit-btn.is-open {
-  border-color: rgb(107 132 232 / 0.7);
-  background: rgb(82 115 245 / 0.16);
-  color: #e6ecff;
 }
 
 .inv-bulk-del-btn:not(:disabled):hover {
@@ -5306,18 +5289,209 @@ html.is-pointer-dragging body {
   color: #fca5a5;
 }
 
-.inv-bulk-edit-menu {
-  left: 0;
-  right: auto;
-  width: min(440px, calc(100vw - 32px));
+/* Bulk edit on the bar: one compact control per listing field. */
+.inv-bulk-fields {
+  align-items: flex-end;
   gap: 10px;
+  padding-top: 7px;
+  border-top: 1px solid rgb(255 211 61 / 0.2);
 }
 
-.inv-bulk-edit-head {
+.inv-bulk-field {
   display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.inv-bulk-label,
+.inv-bulk-field > span:first-child {
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.inv-bulk-field select,
+.inv-bulk-field input {
+  min-width: 0;
+  max-width: 9rem;
+  height: 30px;
+  padding: 4px 7px;
+  border: 1px solid var(--g4);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.inv-bulk-field select:focus,
+.inv-bulk-field input:focus {
+  outline: none;
+  border-color: var(--yellow);
+}
+
+.inv-bulk-field.is-qty input { width: 4.4rem; }
+.inv-bulk-field.is-loc input { width: 7.4rem; }
+.inv-bulk-field .inv-bulk-caret { color: var(--muted); font-size: 9px; }
+
+/* A field the seller staged: yellowed, so Apply has an obvious source. */
+.inv-bulk-field.is-staged select,
+.inv-bulk-field.is-staged input,
+.inv-bulk-field.is-staged .btn {
+  border-color: rgb(255 211 61 / 0.55);
+  background: rgb(255 211 61 / 0.1);
+  color: var(--text);
+}
+
+.inv-bulk-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.inv-bulk-cond {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.inv-bulk-cond-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid var(--g4);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.inv-bulk-cond-btn.is-keep[aria-pressed='true'] {
+  border-color: var(--yellow);
+  color: var(--yellow);
+}
+
+.inv-bulk-cond-btn.is-chip {
+  padding: 0 2px;
+  border-color: transparent;
+  background: transparent;
+}
+
+.inv-bulk-cond-btn img {
+  opacity: 0.45;
+}
+
+.inv-bulk-cond-btn:not(:disabled):hover img {
+  opacity: 0.8;
+}
+
+/* The chosen grade is the one lit chip; the rest stay behind it. */
+.inv-bulk-cond-btn.is-chip[aria-pressed='true'] {
+  box-shadow: 0 0 0 2px var(--yellow);
+}
+
+.inv-bulk-cond-btn.is-chip[aria-pressed='true'] img {
+  opacity: 1;
+}
+
+/* What the selection already holds, printed on the Keep control. */
+.inv-bulk-mixed {
+  padding: 1px 5px;
+  border: 1px dashed rgb(255 211 61 / 0.55);
+  border-radius: 999px;
+  color: var(--yellow);
+  font-size: 9px;
+  font-style: normal;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.inv-bulk-held {
+  padding: 1px 5px;
+  border: 1px solid var(--g5);
+  border-radius: 999px;
+  color: var(--text);
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* Flags and comment live in the only menu the bulk line has. */
+.inv-bulk-more {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
+  padding: 12px;
+  max-width: calc(100vw - 16px);
+  overflow-y: auto;
+  border: 1px solid rgb(255 211 61 / 0.42);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 18px 42px rgb(0 0 0 / 0.6);
+  scrollbar-width: thin;
+}
+
+.inv-bulk-more-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.inv-bulk-mini {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.inv-bulk-mini select,
+.inv-bulk-mini input {
+  min-width: 0;
+  min-height: 30px;
+  padding: 4px 7px;
+  border: 1px solid var(--g4);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.inv-bulk-mini select:focus,
+.inv-bulk-mini input:focus {
+  outline: none;
+  border-color: var(--yellow);
+}
+
+.inv-bulk-mini.is-staged select {
+  border-color: rgb(255 211 61 / 0.55);
+}
+
+.inv-bulk-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
 }
 
 .inv-bulk-reset {
@@ -5342,70 +5516,117 @@ html.is-pointer-dragging body {
   cursor: default;
 }
 
-.inv-bulk-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.inv-bulk-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 11px;
-  font-weight: 650;
+/* Line 3: what the write really touches, and what CardTrader will see. */
+.inv-bulk-note {
+  gap: 6px 14px;
   color: var(--muted);
+  font-size: 11.5px;
 }
 
-.inv-bulk-field select,
-.inv-bulk-field input {
-  width: 100%;
-  min-height: 34px;
-  padding: 5px 8px;
+.inv-bulk-only,
+.inv-bulk-ct {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.inv-bulk-only-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.inv-bulk-only select {
+  height: 26px;
+  padding: 2px 6px;
   border: 1px solid var(--g4);
-  border-radius: 8px;
-  background: var(--g2);
+  border-radius: 7px;
+  background: var(--surface);
   color: var(--text);
   font: inherit;
-  font-size: 12.5px;
-  font-weight: 500;
+  font-size: 11.5px;
+  font-weight: 700;
 }
 
-.inv-bulk-field select:focus,
-.inv-bulk-field input:focus {
+.inv-bulk-only select:focus {
   outline: none;
-  border-color: #6b88ff;
+  border-color: var(--yellow);
 }
 
-.inv-bulk-field.is-wide {
-  gap: 6px;
+.inv-bulk-will {
+  color: var(--yellow);
+  font-variant-numeric: tabular-nums;
 }
 
-.inv-bulk-flags {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
+.inv-bulk-ct {
+  margin-left: auto;
 }
 
-.inv-bulk-flags-label {
-  font-size: 11px;
-  font-weight: 650;
-  color: var(--muted);
+.inv-bulk-ct-link {
+  color: var(--yellow);
+  text-underline-offset: 2px;
 }
 
-.inv-bulk-flags-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
+/* One focus ring for every control of the bar, its portal menu included. */
+.inv-selbar :is(button, select, input, a):focus-visible,
+.inv-bulk-more :is(button, select, input, a):focus-visible {
+  outline: 2px solid var(--yellow);
+  outline-offset: 2px;
 }
 
-.inv-bulk-edit-foot {
-  display: flex;
+/* The staged condition previews on the row: old grade, arrow, new grade. */
+.inv-table.is-bulk-preview {
+  --inv-cond-w: 96px;
+}
+
+.inv-cond-preview {
+  display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  padding-top: 4px;
-  border-top: 1px solid var(--g4);
+  gap: 3px;
+}
+
+.inv-cond-was {
+  display: inline-flex;
+  opacity: 0.4;
+}
+
+.inv-cond-arrow {
+  color: var(--muted);
+  flex: none;
+}
+
+.inv-cond-preview .shop-cond:last-child {
+  box-shadow: 0 0 0 2px var(--yellow);
+}
+
+@media (max-width: 520px) {
+  /* Three lines of bar would cover most of a short screen if it stayed pinned. */
+  .inv-selbar {
+    position: static;
+  }
+
+  /* On a phone every field takes the line it needs instead of being clipped. */
+  .inv-bulk-fields {
+    align-items: stretch;
+  }
+
+  .inv-bulk-field select,
+  .inv-bulk-field input {
+    max-width: none;
+  }
+
+  .inv-bulk-actions,
+  .inv-bulk-ct {
+    margin-left: 0;
+  }
+
+  .inv-bulk-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
 }
 
 .pricer-new-group.pricer-menu-form {
@@ -5416,12 +5637,12 @@ html.is-pointer-dragging body {
 
 .inv-table.has-pick .inv-head,
 .inv-table.has-pick .inv-row {
-  grid-template-columns: 44px minmax(var(--inv-card-min, 150px), 1fr) 56px 72px 52px 110px 84px 64px 18px 72px;
+  grid-template-columns: 44px minmax(var(--inv-card-min, 150px), 1fr) var(--inv-cond-w, 56px) 72px 52px 110px 84px 64px 18px 72px;
 }
 
 .inv-table.has-pick.has-mkt .inv-head,
 .inv-table.has-pick.has-mkt .inv-row {
-  grid-template-columns: 44px minmax(var(--inv-card-min, 140px), 1fr) 56px 72px 52px 100px 104px 84px 64px 18px 72px;
+  grid-template-columns: 44px minmax(var(--inv-card-min, 140px), 1fr) var(--inv-cond-w, 56px) 72px 52px 100px 104px 84px 64px 18px 72px;
 }
 
 /* The row link spans every cell but the checkbox. */
