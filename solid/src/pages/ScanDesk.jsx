@@ -413,7 +413,8 @@ function ScanDeskDesk(props) {
   let queueEl = null;
   let locationInput = null;
   let stackButton = null;
-  /** What the Batch defaults bar can do on command: apply a typed Location now. */
+  /** What the Batch defaults bar can do on command: apply a typed Location now. It reports
+   * `null` when the bar leaves the page, so a removed control is never commanded. */
   let defaultsBar = null;
   /** What the bulk bar can do on command: shut its popovers, the same Escape path. */
   let bulkBar = null;
@@ -581,6 +582,10 @@ function ScanDeskDesk(props) {
     setSubmitting(false);
     setPendingDefaults(null);
     setConfirmOverwriteAll(false);
+    // A bar removed with its dialog open reports false from its own cleanup; this is the
+    // desk's own guarantee that the keyboard is free for the batch that follows.
+    setStackSetupOpen(false);
+    setBulkPopoversOpen(false);
     setPicked(new Set());
     setFocusId('');
     setPending({});

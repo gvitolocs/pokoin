@@ -47,10 +47,34 @@ test('Enter and Space reach a focused button or checkbox natively (P0-WEB-2)', (
     assert.equal(shortcutFor(press(key, button), {}), null, `${key} on a button is the browser's click`);
     assert.equal(shortcutFor(press(key, checkbox), {}), null, `${key} on a checkbox is its toggle`);
   }
-  // The plain hotkeys are letters the control could be labelled with; stealing them
-  // meant a row key ran while the button also took the keystroke.
-  assert.equal(shortcutFor(press('q', button), {}), null);
-  assert.equal(shortcutFor(press('.', el({ tag: 'SPAN', role: 'switch' })), {}), null);
+  // A button has no use for a typed character, so it goes to the desk: a click on
+  // the queue used to switch the row keys off until a field was typed in again.
+  assert.deepEqual(shortcutFor(press('q', button), {}), shortcutFor(press('q', QUEUE), {}));
+  assert.deepEqual(shortcutFor(press('.', el({ tag: 'SPAN', role: 'switch' })), {}), shortcutFor(press('.', QUEUE), {}));
+});
+
+test('a clicked control gives the plain keys back to the desk (P0-WEB-2 follow-up)', () => {
+  const controls = [
+    el({ tag: 'BUTTON' }),
+    el({ tag: 'A' }),
+    el({ tag: 'INPUT', type: 'checkbox' }),
+    el({ tag: 'DIV', role: 'tab' }),
+  ];
+  for (const control of controls) {
+    for (const key of ['q', '7', '/', '?']) {
+      assert.deepEqual(shortcutFor(press(key, control), {}), shortcutFor(press(key, QUEUE), {}), `${key} runs the desk`);
+    }
+    assert.equal(shortcutFor(press(' ', control), {}), null, 'Space stays the control toggle');
+  }
+  assert.equal(shortcutFor(press('Escape', el({ tag: 'BUTTON' })), {}), null, 'Escape on a control is unchanged');
+});
+
+test('a typed character stays with a list entry or a menu item', () => {
+  for (const role of ['option', 'menuitem']) {
+    const control = el({ tag: 'DIV', role });
+    assert.equal(shortcutFor(press('q', control), {}), null, `[role=${role}] jumps to the entry the letter starts`);
+    assert.equal(shortcutFor(press(' ', control), {}), null, `Space on [role=${role}] is its own selection`);
+  }
 });
 
 test('the queue and its rows keep Enter and Space as confirm (P0-WEB-2)', () => {

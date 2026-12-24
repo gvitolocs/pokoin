@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js';
 import { indexToStackPos, STACK_SIZES, stackPosToIndex } from '@market/scan-model.js';
 import { ScanConditionPicker, ScanFlagPicker, ScanRarityPicker } from './pickers.jsx';
 import { bulkEdits, UNCHANGED } from '@market/scan-artwork-versions.js';
@@ -291,12 +291,17 @@ export function BulkEditBar(props) {
   // The desk counts either popover as a modal: no row hotkey may land behind it,
   // and its Escape closes the popover instead of throwing the selection away.
   createEffect(() => flagsOpen() || locOpen(), (open) => props.onPopoversChange?.(open));
+  // A batch that closes takes this bar with it: the release has to come from here,
+  // because no further report will ever say false.
+  onCleanup(() => props.onPopoversChange?.(false));
   props.api?.({
     closePopovers: () => {
       setFlagsOpen(false);
       setLocOpen(false);
     },
   });
+  // The handle belongs to this bar: the desk must not command a control that left with the batch.
+  onCleanup(() => untrack(() => props.api?.(null)));
   // A batch moved to the collection has no price to set for a card: a choice
   // still in the form would be written from behind a hidden field.
   createEffect(() => props.showPricing, (show) => {
