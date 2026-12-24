@@ -1,7 +1,8 @@
 # CI for the JavaScript tests (market/, solid/, workers/, news/, scripts/, bench/). docs/CI.md.
 # `js-gate` is the single required check; it always runs, and fails unless every job below succeeded.
 # Which test files each job runs is written once, in scripts/js-test-groups.txt; `js-inventory` fails when a tracked
-# test file is neither run by a job nor listed with a reason in scripts/js-tests-not-in-gate.txt.
+# test file is neither run by a job nor listed with a reason in scripts/js-tests-not-in-gate.txt. `js-undef` below is
+# the one job that runs no test file: it lints sources.
 # Nothing here deploys, uses a secret, or runs on a self-hosted runner.
 name: js-ci
 on:
@@ -75,9 +76,25 @@ jobs:
         working-directory: solid
       - run: bash scripts/js-run-group.sh solid
 
+  js-undef:
+    # ESLint's `no-undef` over solid/src, market/src and workers. Not a line of scripts/js-test-groups.txt: that file
+    # lists the files a job runs as tests, and a linter takes every source file. docs/CI.md, "JavaScript tests".
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+        working-directory: solid
+      - run: bash scripts/js-undef-check.sh
+
   js-gate:
     # The one required check. Runs even when a job above failed, was cancelled or was skipped.
-    needs: [js-inventory, market, solid]
+    needs: [js-inventory, market, solid, js-undef]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
