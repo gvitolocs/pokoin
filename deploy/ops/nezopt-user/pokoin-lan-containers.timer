@@ -1,0 +1,12 @@
+[Unit]
+Description=Start the LAN-bound containers every minute while an address is missing (pokoin-lan-containers.service)
+
+[Timer]
+OnBootSec=45s
+OnUnitActiveSec=60s
+AccuracySec=5s
+Persistent=false
+Unit=pokoin-lan-containers.service
+
+[Install]
+WantedBy=timers.target
