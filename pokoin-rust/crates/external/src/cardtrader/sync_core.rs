@@ -230,6 +230,9 @@ pub struct NormalizedProduct {
     pub quantity: i64,
     pub name: String,
     pub condition: &'static str,
+    /// CardTrader's own condition word as the export row sent it (`""` when the
+    /// row carries none): what the product says on CardTrader today.
+    pub ct_condition: String,
     pub language: &'static str,
     pub reverse: bool,
     pub first_edition: bool,
@@ -272,12 +275,11 @@ pub fn normalize_product(product: &Value) -> NormalizedProduct {
             .or_else(|| product.pointer("/blueprint/name").and_then(Value::as_str)),
         240,
     );
-    let condition = ct_condition_to_pokoin(
-        props
-            .get("condition")
-            .and_then(Value::as_str)
-            .unwrap_or_default(),
-    );
+    let condition_raw = props
+        .get("condition")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let condition = ct_condition_to_pokoin(condition_raw);
     // Every game names its own facets (`riftbound_language`, `lorcana_foil`,
     // `fow_first_edition`, …); reading only Pokémon's and Magic's made every
     // other game's copy English and non-foil, so a pushed French foil
@@ -317,6 +319,7 @@ pub fn normalize_product(product: &Value) -> NormalizedProduct {
         quantity,
         name,
         condition,
+        ct_condition: clean_text(Some(condition_raw), 40),
         language,
         reverse,
         first_edition,
