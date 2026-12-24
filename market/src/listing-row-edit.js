@@ -6,6 +6,8 @@
  */
 
 import { inventoryMarketValue, marketAmountLabel } from './inventory-price.js';
+import { rowLocationText } from './inventory-listings.js';
+import { normalizeConditionGrade } from './condition-filter.js';
 import { editPriceFields } from './pricing-group-note.js';
 import { localizeStrategyName } from './pricer.js';
 import { MAX_LISTING_PHOTOS } from './user-photos.js';
@@ -694,4 +696,202 @@ export function bulkFailureLine(failed = []) {
   if (!reasons.length) return head;
   const shown = reasons.slice(0, 2).join(' · ');
   return `${head} ${shown}`;
+}
+
+// ── Bulk edit inside the selection bar ──────────────────────────────────────
+
+function rowCondition(row) {
+  return normalizeConditionGrade(field(row, 'condition')) || 'NM';
+}
+
+function rowLanguage(row) {
+  return text(field(row, 'language')).toUpperCase();
+}
+
+/** Finish token the bar's select uses: standard · reverse · foil. */
+function rowFinish(row) {
+  const foil = text(field(row, 'foilState')).toLowerCase();
+  if (foil) return foil;
+  return row?.reverse === true ? 'reverse' : 'standard';
+}
+
+function rowQuantity(row) {
+  return number(field(row, 'quantityAvailable')) ?? 0;
+}
+
+/** The one location a row has, as its own cell shows it. */
+function rowLocationValue(row) {
+  return rowLocationText(row);
+}
+
+function rowStatusValue(row) {
+  return text(field(row, 'status')).toLowerCase() || 'active';
+}
+
+function rowComment(row) {
+  return text(field(row, 'sellerComment'));
+}
+
+/** Off sale in the server's own sense: such a row is never pushed to CardTrader. */
+const OFF_SALE_STATUSES = ['paused', 'inactive', 'sold_out'];
+
+/**
+ * Whether CardTrader stocks the row once this patch is written. The server asks the
+ * row it saved, not the one it read (`facets_to_push`, `cardtrader_edit`), so a
+ * staged Status is part of the answer: a sold-out listing staged Live goes back.
+ */
+function rowOnSaleAfter(row, patch) {
+  const status = text(patch?.status) || rowStatusValue(row);
+  const qty = patch?.quantityAvailable === undefined ? rowQuantity(row) : number(patch.quantityAvailable) ?? 0;
+  return !OFF_SALE_STATUSES.includes(status) && qty > 0;
+}
+
+/** Canonical token a row holds for a bulk field — the value the Keep hint compares. */
+const SUMMARY_TOKEN = Object.freeze({
+  condition: rowCondition,
+  language: rowLanguage,
+  foilState: rowFinish,
+  quantityAvailable: rowQuantity,
+  location: rowLocationValue,
+  status: rowStatusValue,
+  sellerComment: rowComment,
+});
+
+/** The same token as the bar prints it. */
+function summaryLabel(key, token) {
+  if (key === 'foilState') return { standard: 'Standard', reverse: 'Reverse', foil: 'Foil' }[token] || 'Standard';
+  if (key === 'status') return { active: 'Live', paused: 'Paused', inactive: 'Cancelled', sold_out: 'Sold out' }[token] || token.toUpperCase();
+  if (key === 'quantityAvailable') return String(token);
+  if (key === 'location') return token || '—';
+  return String(token || '');
+}
+
+/**
+ * What the selection holds for one bulk field, so "Keep" can say so. `value` is
+ * the shared label; `mixed` is true when rows disagree — a row missing the field
+ * counts as its default, so a gap reads as a disagreement, never as one value.
+ * An empty selection is neither: `{ count: 0, mixed: false, value: '' }`.
+ */
+export function selectionFieldSummary(rows, key) {
+  const read = SUMMARY_TOKEN[key];
+  const list = (Array.isArray(rows) ? rows : []).filter(Boolean);
+  if (!read || !list.length) return { count: list.length, mixed: false, value: '' };
+  let label = null;
+  for (const row of list) {
+    const next = summaryLabel(key, read(row));
+    if (label === null) label = next;
+    else if (label !== next) return { count: list.length, mixed: true, value: '' };
+  }
+  return { count: list.length, mixed: false, value: label || '' };
+}
+
+/** True when this row already holds one staged value (nothing left to write). */
+function rowHoldsPatchValue(row, key, value) {
+  switch (key) {
+    case 'condition': {
+      const grade = normalizeConditionGrade(value);
+      return grade ? rowCondition(row) === grade : text(field(row, 'condition')) === text(value);
+    }
+    case 'language': return rowLanguage(row) === text(value).toUpperCase();
+    case 'foilState': return rowFinish(row) === text(value).toLowerCase();
+    case 'reverse': return (field(row, 'reverse') === true) === (value === true);
+    case 'quantityAvailable': return rowQuantity(row) === number(value);
+    case 'location': return rowLocationValue(row) === text(value);
+    case 'status': return rowStatusValue(row) === text(value).toLowerCase();
+    case 'sellerComment': return rowComment(row) === text(value);
+    case 'firstEdition':
+    case 'signed':
+    case 'altered':
+    case 'sealed':
+      return (field(row, key) === true) === (value === true);
+    // Unknown key: assume the row differs so the patch is still delivered.
+    default: return false;
+  }
+}
+
+function rowHoldsPatch(row, patch) {
+  for (const [key, value] of Object.entries(patch || {})) {
+    if (value === undefined) continue;
+    if (!rowHoldsPatchValue(row, key, value)) return false;
+  }
+  return true;
+}
+
+/**
+ * Listing ids the bulk write actually changes, in input order: rows inside the
+ * `onlyCondition` narrowing (Any or '' = no narrowing) that do not already hold
+ * every staged value. The Apply-to-N number, the CardTrader count, the row
+ * preview and the PATCH body all come from here.
+ */
+export function bulkEditTargets(rows, patch = {}, onlyCondition = '') {
+  if (!Object.keys(patch || {}).some((key) => patch[key] !== undefined)) return [];
+  const only = normalizeConditionGrade(onlyCondition);
+  const ids = [];
+  for (const row of (Array.isArray(rows) ? rows : [])) {
+    if (!row) continue;
+    const id = text(field(row, 'id')) || text(field(row, 'listingId'));
+    if (!id) continue;
+    if (only && rowCondition(row) !== only) continue;
+    if (rowHoldsPatch(row, patch)) continue;
+    ids.push(id);
+  }
+  return ids;
+}
+
+const CT_PUSH_DIRECTIONS = ['pokoin_to_ct', 'both'];
+const CT_IMPORT_DIRECTIONS = ['ct_to_pokoin'];
+
+/** Fields the server copies onto a CardTrader product: its facets (`facets_changed`)
+ * plus the quantity an edit carries (`cardtrader_edit`). Sealed, location, the
+ * buyer comment and a status going live are in neither list. */
+const CARDTRADER_FIELDS = [
+  'condition', 'language', 'foilState', 'reverse', 'firstEdition', 'signed', 'altered', 'graded', 'quantityAvailable',
+];
+
+function cardtraderSeesPatch(patch) {
+  return Object.keys(patch || {}).some((key) => CARDTRADER_FIELDS.includes(key));
+}
+
+/**
+ * The one true CardTrader sentence under the bulk bar (also the delete confirm).
+ * `rows` are the listings this action writes — the targets of a staged edit, the
+ * whole selection for a delete — and `patch` is what is staged. What the server
+ * does with a linked row picks the wording:
+ * - a delete, or a staged pause: its CardTrader product goes, and the destroy
+ *   step reads no link direction, so this is said for every direction and for none.
+ * - a staged facet or quantity: a sending link is told about it, and only for a
+ *   row the write leaves on sale (an off-sale row is never pushed); a one-way
+ *   import keeps the change on Pokoin.
+ * - a staged field CardTrader is never told about: nothing is claimed about it.
+ * - direction not known, or a write it cannot carry: the count of linked rows only.
+ */
+export function cardtraderBulkLine({ direction = '', rows = [], action = 'edit', patch = null } = {}) {
+  const list = (Array.isArray(rows) ? rows : []).filter(Boolean);
+  const linked = list.filter(cardtraderLinked);
+  const n = linked.length;
+  if (!n) return { kind: 'none', text: '' };
+  const countOnly = () => ({
+    kind: 'unknown',
+    text: `${n} ${n === 1 ? 'of these is' : 'of these are'} linked to CardTrader.`,
+  });
+  if (action === 'delete' || OFF_SALE_STATUSES.includes(text(patch?.status))) {
+    // "they" only when every listing this action writes is linked to CardTrader.
+    return {
+      kind: 'remove',
+      text: n === list.length
+        ? 'They will also be taken off CardTrader.'
+        : `${n} of them will also be taken off CardTrader.`,
+    };
+  }
+  if (!cardtraderSeesPatch(patch)) return { kind: 'none', text: '' };
+  const dir = text(direction);
+  if (CT_IMPORT_DIRECTIONS.includes(dir)) {
+    return { kind: 'import', text: 'CardTrader link is one-way: these changes stay on Pokoin.' };
+  }
+  const stocked = linked.filter((row) => rowOnSaleAfter(row, patch)).length;
+  if (!CT_PUSH_DIRECTIONS.includes(dir) || !stocked) return countOnly();
+  return {
+    kind: 'push',
+    text: `Changes to ${stocked} CardTrader-linked ${stocked === 1 ? 'listing is' : 'listings are'} sent to CardTrader too.`,
+  };
 }
