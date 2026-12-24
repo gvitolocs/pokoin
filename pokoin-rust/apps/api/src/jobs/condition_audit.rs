@@ -161,34 +161,9 @@ pub struct Opts {
 
 /// The options that narrow a pass, each naming a value. Absent, they widen
 /// nothing; blank, `=`-less or repeated, they are a filter nobody finished
-/// typing, and this job stops on one rather than running wide.
+/// typing, and this job stops on one rather than running wide. Only the raw
+/// arguments can tell those three apart, so `super::values_typed` reads `given`.
 const NARROWING: [&str; 4] = ["--location", "--pair", "--max", "--game"];
-
-/// Check the narrowing options as they arrived, before anything is compared:
-/// `super::Options` keeps a first value and drops an empty one, so only the raw
-/// arguments can tell an absent option from one typed at the job without a value.
-fn narrowing_typed(given: &[String]) -> Result<()> {
-    for name in NARROWING {
-        let equal = format!("{name}=");
-        let mut times = 0usize;
-        for arg in given {
-            if arg == name {
-                bail!("{name} needs its value in the same argument: {name}=<text>");
-            }
-            let Some(value) = arg.strip_prefix(equal.as_str()) else {
-                continue;
-            };
-            times += 1;
-            if value.trim().is_empty() {
-                bail!("{arg} narrows nothing: pass {name}=<text> or leave it out");
-            }
-        }
-        if times > 1 {
-            bail!("{name} was given {times} times: one value per pass, the first is the one kept");
-        }
-    }
-    Ok(())
-}
 
 /// Every option off, and the ceiling at its default of 50: what a run that
 /// types none of them is.
@@ -210,7 +185,7 @@ impl Opts {
     /// is blank, `=`-less or repeated, a `--pair` without two words, or a `--max`
     /// that is not a count, is an error rather than a wider pass.
     fn parse(options: &Options) -> Result<Self> {
-        narrowing_typed(&options.given)?;
+        super::values_typed(&options.given, &NARROWING)?;
         let location = options
             .location
             .as_deref()

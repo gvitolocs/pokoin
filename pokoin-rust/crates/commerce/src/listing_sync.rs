@@ -809,15 +809,29 @@ impl FacetWrite {
     }
 }
 
+/// `meta` key of [`refused_error`]: the code the refused request carried
+/// (`cardtrader_http_429`, `cardtrader_http_422`, `cardtrader_token_rejected`),
+/// which the refusal message does not repeat.
+pub const REFUSAL_CODE: &str = "cardtraderCode";
+
 /// CardTrader answered and said no, so Pokoin changes nothing. The message
 /// says so in the seller's words: they have to pick another value, retrying
-/// this one would be refused again.
-fn refused_error(message: &str) -> ApiError {
-    ApiError::conflict(format!(
+/// this one would be refused again. The code of that answer rides along in
+/// `meta`, so a caller can still tell a rate limit from a verdict.
+fn refused_error(message: &str, code: Option<&str>) -> ApiError {
+    let refusal = ApiError::conflict(format!(
         "CardTrader refused the change: {}. Nothing was changed.",
         message.trim_end_matches('.')
     ))
-    .with_code("cardtrader_refused")
+    .with_code("cardtrader_refused");
+    match code {
+        Some(code) => {
+            let mut meta = json!({});
+            meta[REFUSAL_CODE] = json!(code);
+            refusal.with_meta(meta)
+        }
+        None => refusal,
+    }
 }
 
 /// Ask CardTrader to rewrite one product's facets, and turn its answer into
@@ -835,7 +849,8 @@ pub async fn push_facets(
     doc: &FirestoreDoc,
     body: &Value,
 ) -> Result<FacetWrite, ApiError> {
-    let token = integration::token_from_doc(doc).map_err(|error| refused_error(&error.message))?;
+    let token = integration::token_from_doc(doc)
+        .map_err(|error| refused_error(&error.message, error.code.as_deref()))?;
     match EditOutcome::of(ct.update_product(&token, product, body.clone()).await) {
         EditOutcome::Applied => Ok(FacetWrite::Applied),
         EditOutcome::Gone => {
@@ -844,7 +859,7 @@ pub async fn push_facets(
         }
         EditOutcome::Refused(error) => {
             tracing::warn!(msg = "cardtrader_facet_refused", seller, product, error = %error.message);
-            Err(refused_error(&error.message))
+            Err(refused_error(&error.message, error.code.as_deref()))
         }
         EditOutcome::InDoubt(error) => {
             tracing::warn!(msg = "cardtrader_facet_unreachable", seller, product, error = %error.message);
