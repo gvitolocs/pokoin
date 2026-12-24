@@ -94,7 +94,6 @@ function ArtistsIndex(props) {
     });
   onSettled(() => () => {
     disposed = true;
-    window.clearTimeout(firstTimer);
     stopRestore();
   });
 
@@ -324,6 +323,7 @@ function ArtistDesk(props) {
 
   onSettled(() => () => {
     disposed = true;
+    window.clearTimeout(firstTimer);
     stopRestore();
   });
 
