@@ -618,6 +618,17 @@ written. A word that means another grade than the stored condition - the push ta
 codes, not the long spellings - is `skipped.word_differs`, and the write pass refuses it for every
 game, Pokémon included.
 
+**Condition set.** `pokoin-api job listing-condition-set --seller=<uid> --location-regex='^box-1-' --from=NM --to=SP --apply --csv=out/graded.csv`
+changes the condition of a seller's active listings in the locations a Postgres regex picks, through the seller's own bulk save
+(`bulk_patch_listings`: row compare, listing event, outbox, cache invalidation, CardTrader facet push under their link rule)
+with the patch `{"condition": <to>}` and nothing else; an existing `--csv` file is never overwritten. A dry run unless `--apply`, at most
+`--max` (200) listings (`stoppedBy: over_max` when more match, `over_scan` with `advice` when the read came back fuller than its bound),
+one listing per request under the seller's reconcile lock (`busy` when another pass holds it), each asked of the writer again directly
+before its own request (`skipped` when it is gone, sold out or regraded by then), ending at the first rate-limited answer
+(`rate_limited`, read from the failed entry's `code`) or on its own clock (`time_budget`); a rerun continues where a pass stopped. Like the
+seller's own bulk edit, a grade of one copy among identical copies separates it from the CardTrader product they share: the summary counts
+those listings (`leftSharedProduct`) and any pricing group the answer named (`leftPricingGroups`).
+
 ## Ask-and-remember mismatches (2026-12-22)
 
 Instead of silently force-importing a CT-only product or auto-destroying an
