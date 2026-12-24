@@ -201,6 +201,24 @@ record `deploy/ops/nezopt-user/writer-postgres.expected.json`, and it
 publishes `:25433`
 ([POSTGRES_VERSION.md](POSTGRES_VERSION.md)).
 
+A reboot can leave the two containers that publish a port on the LAN address
+`192.168.178.47` down: Docker starts them before the host's link has that
+address, so their bind fails (`cannot assign requested address`) and Docker does
+not try again, since `restart=unless-stopped` only brings back a container that
+ran. `deploy/ops/nezopt-user/pokoin-lan-containers.service` with
+`pokoin-lan-containers.timer` starts them once the address exists, and it starts
+a stopped container only when Docker recorded that bind fault for it — a
+container a person stopped stays stopped. Both are user units of user `nes` on
+nespc (the directory name `nezopt-user` is historical), so they run while that
+user's manager runs, which it does from boot because `nes` lingers: the first
+look 45 s after boot, then 60 s after each look starts. The units are installed
+and the timer enabled by `scripts/backup/install-ops-nezopt.sh lan-containers`.
+The unit carries the address and the container list as defaults, and
+`~/.config/pokoin/lan-containers.env` (`POKOIN_LAN_ADDRESS`,
+`POKOIN_LAN_CONTAINERS`; `deploy/ops/nezopt-user/lan-containers.env.example`)
+overrides them; by hand the same is
+`docker start pokoin-marketplace-postgres-15t pokoin-leftover-cdn`.
+
 ## Raspberry Pi origin
 
 | Host | Role |
