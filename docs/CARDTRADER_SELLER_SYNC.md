@@ -583,10 +583,15 @@ seller prints one summary line: `cardtrader off-sale audit {json}`.
 
 **Condition audit.** `pokoin-api job cardtrader-condition-audit --seller=<uid> --csv=/tmp/conditions.csv`
 compares each active listing's condition with the condition its CardTrader product carries (one
-`/products/export` read): `same`, or a mismatch by origin, action (`wouldRepair`, `ownProduct`,
-`siblings`) and pair (`"Near Mint -> Poor"`). A dry run unless `--apply`, which corrects only products
-Pokoin made (`push`) and writes nothing to Pokoin: `pokoin-api job cardtrader-condition-audit --seller=<uid> --apply`.
-A link that does not let Pokoin write is reported (`writes: false`, `writeRefusal`) and never written.
+`/products/export` read), by meaning: two words of one condition under another spelling ('Mint' and
+'Near Mint', 'Damaged' and 'Poor') are `same`, counted in `sameMeaning`, and never written. A mismatch
+counts by origin, action (`wouldRepair`, `ownProduct`, `siblings`) and pair (`"Near Mint -> Poor"`). A dry
+run unless `--apply`, which corrects only products Pokoin made (`push`) and writes nothing to Pokoin: it
+sends the condition property alone (`push::condition_body`), so the language and printing flags the seller
+set on CardTrader stay theirs, and it asks each listing of the database again before its write
+(`skipped: {"changed": 3}`). A link that does not let Pokoin write is reported (`writes: false`,
+`writeRefusal`) and never written, and `--apply` holds the reconcile lock of the seller for its write pass
+or stops at `stoppedBy: busy`.
 
 ## Ask-and-remember mismatches (2026-12-22)
 

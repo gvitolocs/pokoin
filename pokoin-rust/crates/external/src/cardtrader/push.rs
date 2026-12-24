@@ -478,6 +478,15 @@ pub fn facet_body(was: &Value, listing: &Value, editable: Option<&[Value]>) -> A
     }))
 }
 
+/// CardTrader `PUT /products/:id` body for a condition fix: the word
+/// [`pokemon_properties`] gives and nothing else. A job that corrects the
+/// condition must not overwrite the language and flags the seller set there.
+pub fn condition_body(listing: &Value) -> Value {
+    let mut properties = pokemon_properties(listing);
+    properties.retain(|name, _| name.as_str() == "condition");
+    json!({ "properties": Value::Object(properties), "error_mode": "strict" })
+}
+
 /// What a CardTrader create did, as far as Pokoin can know.
 #[derive(Debug)]
 pub enum PushOutcome {
@@ -1051,6 +1060,30 @@ mod condition_tests {
             assert_eq!(created, "Poor", "{stored} on create");
             assert_eq!(edited, "Poor", "{stored} on edit");
         }
+    }
+
+    #[test]
+    fn condition_body_names_the_condition_and_no_other_property() {
+        let listing = json!({
+            "cardId": "41778",
+            "pricePkn": 726,
+            "quantityAvailable": 1,
+            "condition": "SP",
+            "language": "NL",
+            "signed": true,
+            "altered": true,
+            "graded": true,
+            "firstEdition": true,
+        });
+        let body = condition_body(&listing);
+        let sent = body.as_object().expect("body object");
+        assert_eq!(sent.len(), 2);
+        assert!(sent.contains_key("properties"));
+        assert!(sent.contains_key("error_mode"));
+        assert_eq!(body["error_mode"], "strict");
+        let properties = body["properties"].as_object().expect("properties object");
+        assert_eq!(properties.len(), 1);
+        assert_eq!(properties["condition"], "Slightly Played");
     }
 }
 

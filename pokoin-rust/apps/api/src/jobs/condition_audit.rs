@@ -14,24 +14,33 @@
 //! audited: a link that keeps Pokoin off CardTrader (`writes: false`,
 //! `writeRefusal`) runs to the end and is reported, and even `--apply` sends
 //! nothing for it. Only a product Pokoin made (a `push` link row) is corrected,
-//! through the facet write a save uses (`push::facet_body` over
-//! `PUT /products/:id`), so nothing else of the product travels with it; an
-//! `import` or `match` product is the seller's own and is reported only. A
-//! product a live sibling is still selling is never refaceted (`siblings`), a
-//! write is refused when the export had rows it could not read, and the pass is
-//! at most 5 writes a second, stopping at the first 429 (a rerun continues); a
-//! 404 is `gone` and is never retried.
+//! with the body a condition fix needs and nothing more (`push::condition_body`
+//! over `PUT /products/:id`: the condition property alone, `error_mode`
+//! strict), so a language or a printing flag the seller set on CardTrader
+//! survives it; an `import` or `match` product is the seller's own and is
+//! reported only. Two words of one condition are not a mismatch: they are
+//! counted `sameMeaning` and never written. A product a live sibling is still
+//! selling is never refaceted (`siblings`), a listing is asked of the database
+//! again directly before its write (`skipped.changed`), one pass at a time
+//! holds the reconcile lock of the seller (`stoppedBy: busy` otherwise), a write
+//! is refused when the export had rows it could not read, and the pass is at
+//! most 5 writes a second, stopping at the first 429 (a rerun continues); a 404
+//! is `gone` and is never retried.
 use super::{clipped, text, Options};
 use anyhow::{bail, Context, Result};
 use pokoin_commerce::listing_sync::EditOutcome;
 use pokoin_external::cardtrader::sync_core::{self, ProductsExport};
 use pokoin_external::cardtrader::{integration, link, push};
+use pokoin_external::price_check::condition_key;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 /// At most five CardTrader writes a second (`cardtrader-fee-once`).
 const CT_MIN_INTERVAL: Duration = Duration::from_millis(200);
+
+/// How long the reconcile lock of this seller is held without renewing it.
+const LOCK_SECONDS: u64 = 900;
 
 /// How many mismatches the summary shows.
 const SAMPLE_LIMIT: usize = 20;
@@ -66,6 +75,18 @@ const LISTINGS_SQL: &str = r#"
 /// One link origin per product of one seller (`push`, `import`, `match`).
 const LINK_ORIGINS_SQL: &str =
     "select ct_product_id as product_id, origin from public.marketplace_cardtrader_product_links where seller_uid = $1";
+
+/// Is this listing still the only live one on its product? Asked directly before
+/// a write: the plan it comes from was read minutes earlier.
+const ALONE_SQL: &str = r#"
+  select listing.status = 'active' and listing.quantity_available > 0
+           and not exists (select 1 from public.marketplace_user_listings as sib
+                           where sib.seller_uid = listing.seller_uid
+                             and sib.source_listing_id = listing.source_listing_id
+                             and sib.id <> listing.id and sib.status = 'active') as alone
+  from public.marketplace_user_listings as listing
+  where listing.id = $1::uuid and listing.seller_uid = $2
+"#;
 
 /// What a mismatch does with `--apply`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,6 +123,8 @@ pub struct Plan {
     pub unreadable_rows: usize,
     pub compared: usize,
     pub same: usize,
+    /// Part of `same`: one condition, another spelling of it. Never written.
+    pub same_meaning: usize,
     pub not_in_export: usize,
     pub mismatches: Vec<Mismatch>,
     /// Listings this pass left out, by reason.
@@ -142,6 +165,12 @@ impl Writes {
             _ => None,
         }
     }
+}
+
+/// The grade a word means: the push's spelling map, then CardTrader's word
+/// table, so 'Mint' and 'Near Mint' (or 'Damaged' and 'Poor') are one condition.
+fn condition_code(word: &str) -> &'static str {
+    sync_core::ct_condition_to_pokoin(&condition_key(word))
 }
 
 /// Compare each listing's product condition on CardTrader with the condition
@@ -191,8 +220,13 @@ pub fn plan_entries(
             .unwrap_or_default()
             .to_string();
         plan.compared += 1;
-        if pokoin_condition == *ct_condition {
+        // Meanings are compared, not spellings: an equal code is `same`, and one
+        // whose words differ only in spelling is `sameMeaning` as well.
+        if condition_code(&pokoin_condition) == condition_code(ct_condition) {
             plan.same += 1;
+            if pokoin_condition != *ct_condition {
+                plan.same_meaning += 1;
+            }
             continue;
         }
         let origin = origins
@@ -223,6 +257,18 @@ pub fn plan_entries(
         });
     }
     plan
+}
+
+/// Which mismatches a write pass sends: Pokoin's own products only, and none at
+/// all once the link refuses writes (`send`).
+pub fn repairs(plan: &Plan, send: bool) -> Vec<&Mismatch> {
+    if !send {
+        return Vec::new();
+    }
+    plan.mismatches
+        .iter()
+        .filter(|entry| entry.action == Action::Repair)
+        .collect()
 }
 
 fn bump(summary: &mut Value, key: &str) {
@@ -273,6 +319,127 @@ async fn link_origins(
         .collect())
 }
 
+/// The lock the CardTrader reconcile takes around a seller's product writes: one
+/// writer of those products at a time.
+struct Lock {
+    redis: redis::aio::ConnectionManager,
+    key: String,
+    owner: String,
+}
+
+impl Lock {
+    /// `Ok(None)`: another pass holds it, so this one writes nothing.
+    async fn acquire(seller: &str) -> Result<Option<Self>> {
+        let mut redis = super::redis_connection()
+            .await
+            .context("the reconcile lock needs Valkey/Redis")?;
+        let key = pokoin_external::redis::lock_key("ct-reconcile", seller);
+        let owner = format!("condition-audit-{}", std::process::id());
+        let set: Option<String> = redis::cmd("SET")
+            .arg(&key)
+            .arg(&owner)
+            .arg("NX")
+            .arg("EX")
+            .arg(LOCK_SECONDS)
+            .query_async(&mut redis)
+            .await?;
+        Ok(set.map(|_| Self { redis, key, owner }))
+    }
+
+    async fn renew(&mut self) -> Result<()> {
+        let script = redis::Script::new(
+            r#"if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("expire", KEYS[1], ARGV[2]) else return 0 end"#,
+        );
+        let kept: i64 = script
+            .key(&self.key)
+            .arg(&self.owner)
+            .arg(LOCK_SECONDS)
+            .invoke_async(&mut self.redis)
+            .await?;
+        if kept != 1 {
+            bail!("lost the reconcile lock; stopping");
+        }
+        Ok(())
+    }
+
+    async fn release(mut self) {
+        let script = redis::Script::new(
+            r#"if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end"#,
+        );
+        let _: Result<i64, _> = script
+            .key(&self.key)
+            .arg(&self.owner)
+            .invoke_async(&mut self.redis)
+            .await;
+    }
+}
+
+/// Send each correction, at most 5 a second, and stop at the first 429. Every
+/// write is asked of the database again first, and renews the lock it runs under.
+async fn send_repairs(
+    state: &pokoin_external::DomainState,
+    seller: &str,
+    token: &str,
+    sending: &[&Mismatch],
+    rows: &HashMap<String, &Value>,
+    summary: &mut Value,
+    lock: &mut Lock,
+) -> Result<()> {
+    for entry in sending {
+        lock.renew().await?;
+        let Some(row) = rows.get(&entry.listing_id).copied() else {
+            continue;
+        };
+        let alone = state
+            .db
+            .query(
+                "pokemon",
+                ALONE_SQL,
+                &[json!(entry.listing_id), json!(seller)],
+            )
+            .await?;
+        if !alone
+            .first()
+            .and_then(|live| live["alone"].as_bool())
+            .unwrap_or(false)
+        {
+            bump_in(summary, "skipped", "changed");
+            continue;
+        }
+        let started = Instant::now();
+        // The condition of this listing and nothing else: the seller's language
+        // and printing flags on CardTrader are not this job's to name.
+        let body = push::condition_body(row);
+        let outcome = EditOutcome::of(
+            state
+                .cardtrader
+                .update_product(token, &entry.product_id, body)
+                .await,
+        );
+        match outcome {
+            EditOutcome::Applied => bump(summary, "repaired"),
+            EditOutcome::Gone => bump(summary, "gone"),
+            EditOutcome::Refused(error) if error.code.as_deref() == Some("cardtrader_http_429") => {
+                summary["stoppedBy"] = json!("rate_limited");
+                break;
+            }
+            EditOutcome::Refused(error) => {
+                bump(summary, "failed");
+                push_error(summary, entry, &error.message);
+            }
+            EditOutcome::InDoubt(error) => {
+                bump(summary, "inDoubt");
+                push_error(summary, entry, &error.message);
+            }
+        }
+        let spent = started.elapsed();
+        if spent < CT_MIN_INTERVAL {
+            tokio::time::sleep(CT_MIN_INTERVAL - spent).await;
+        }
+    }
+    Ok(())
+}
+
 pub(super) async fn run(options: &Options) -> Result<()> {
     let seller = options
         .seller
@@ -311,7 +478,8 @@ pub(super) async fn run(options: &Options) -> Result<()> {
         "seller": seller, "apply": options.apply, "linked": rows.len(),
         "writes": matches!(writes, Writes::Send),
         "exported": export.products.len(), "notInExport": plan.not_in_export,
-        "compared": plan.compared, "same": plan.same, "mismatches": plan.mismatches.len(),
+        "compared": plan.compared, "same": plan.same, "sameMeaning": plan.same_meaning,
+        "mismatches": plan.mismatches.len(),
         "mismatchesByOrigin": {}, "mismatchesByPair": {},
         "wouldRepair": 0, "ownProduct": 0, "siblings": 0,
         "repaired": 0, "gone": 0, "inDoubt": 0, "failed": 0,
@@ -320,7 +488,7 @@ pub(super) async fn run(options: &Options) -> Result<()> {
     if let Writes::Report(reason) = writes {
         summary["writeRefusal"] = json!(reason);
     }
-    for reason in plan.skipped {
+    for reason in &plan.skipped {
         bump_in(&mut summary, "skipped", reason);
     }
     for entry in &plan.mismatches {
@@ -372,68 +540,40 @@ pub(super) async fn run(options: &Options) -> Result<()> {
     }
 
     if options.apply {
-        // A link Pokoin never writes through: every correction the write would
-        // have sent is counted under its reason, and none of them is sent.
-        let repairs: Vec<&Mismatch> = match writes.refusal(true) {
-            Some(reason) => {
-                let blocked = plan
-                    .mismatches
-                    .iter()
-                    .filter(|entry| entry.action == Action::Repair)
-                    .count();
-                add_in(&mut summary, "skipped", reason, blocked as i64);
-                summary["stoppedBy"] = json!(reason);
-                Vec::new()
-            }
-            None => plan
-                .mismatches
-                .iter()
-                .filter(|entry| entry.action == Action::Repair)
-                .collect(),
-        };
-        let rows_by_id: HashMap<String, &Value> =
-            rows.iter().map(|row| (text(row.get("id")), row)).collect();
-        for entry in repairs {
-            let Some(row) = rows_by_id.get(&entry.listing_id).copied() else {
-                continue;
-            };
-            let started = Instant::now();
-            // The body a save sends for this row, `was` included: only the
-            // condition differs from what the product carries, never a flag.
-            let outcome = match push::facet_body(row, row, None) {
-                Ok(body) => EditOutcome::of(
-                    state
-                        .cardtrader
-                        .update_product(&token, &entry.product_id, body)
-                        .await,
-                ),
-                Err(error) => {
-                    let reason = error.code.unwrap_or_else(|| "facet".to_string());
-                    bump_in(&mut summary, "skipped", &clipped(&reason, 60));
-                    continue;
+        // A link Pokoin never writes through counts every correction it would
+        // have sent under its reason and sends nothing: no lock, no write.
+        let refusal = writes.refusal(true);
+        let sending = repairs(&plan, refusal.is_none());
+        if let Some(reason) = refusal {
+            let blocked = repairs(&plan, true).len();
+            add_in(&mut summary, "skipped", reason, blocked as i64);
+            summary["stoppedBy"] = json!(reason);
+        } else if !sending.is_empty() {
+            // One writer at a time of this seller's CardTrader products: the
+            // lock is the reconcile's, and a pass that cannot take it is busy.
+            match Lock::acquire(&seller).await? {
+                None => summary["stoppedBy"] = json!("busy"),
+                Some(mut lock) => {
+                    let rows_by_id: HashMap<String, &Value> =
+                        rows.iter().map(|row| (text(row.get("id")), row)).collect();
+                    let pass = send_repairs(
+                        &state,
+                        &seller,
+                        &token,
+                        &sending,
+                        &rows_by_id,
+                        &mut summary,
+                        &mut lock,
+                    )
+                    .await;
+                    lock.release().await;
+                    if let Err(error) = pass {
+                        summary["stoppedBy"] = json!("error");
+                        summary["error"] = json!(clipped(&error.to_string(), 300));
+                        println!("cardtrader condition audit {summary}");
+                        return Err(error);
+                    }
                 }
-            };
-            match outcome {
-                EditOutcome::Applied => bump(&mut summary, "repaired"),
-                EditOutcome::Gone => bump(&mut summary, "gone"),
-                EditOutcome::Refused(error)
-                    if error.code.as_deref() == Some("cardtrader_http_429") =>
-                {
-                    summary["stoppedBy"] = json!("rate_limited");
-                    break;
-                }
-                EditOutcome::Refused(error) => {
-                    bump(&mut summary, "failed");
-                    push_error(&mut summary, entry, &error.message);
-                }
-                EditOutcome::InDoubt(error) => {
-                    bump(&mut summary, "inDoubt");
-                    push_error(&mut summary, entry, &error.message);
-                }
-            }
-            let spent = started.elapsed();
-            if spent < CT_MIN_INTERVAL {
-                tokio::time::sleep(CT_MIN_INTERVAL - spent).await;
             }
         }
     }
@@ -443,15 +583,16 @@ pub(super) async fn run(options: &Options) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{plan_entries, writes_allowed, Action, ProductsExport, Writes};
+    use super::{plan_entries, repairs, writes_allowed, Action, ProductsExport, Writes};
     use serde_json::{json, Value};
     use std::collections::HashMap;
 
     const PRODUCT: &str = "900001";
+    const FIRST_ID: &str = "11111111-1111-1111-1111-111111111111";
 
     fn listing(condition: &str) -> Value {
         json!({
-            "id": "11111111-1111-1111-1111-111111111111",
+            "id": FIRST_ID,
             "card_name": "Pikachu", "set_name": "Base Set", "collector_number": "58/102",
             "condition": condition, "language": "EN", "source_listing_id": "ct:900001",
             "quantity_available": 1, "game": "pokemon", "graded": false, "signed": false,
@@ -515,6 +656,30 @@ mod tests {
             &origins("push"),
         );
         assert_eq!((plan.compared, plan.same, plan.mismatches.len()), (1, 1, 0));
+        assert_eq!(plan.same_meaning, 0);
+    }
+
+    /// Each pair of one condition under two spellings: `same`, counted in
+    /// `sameMeaning`, and never a mismatch a write would send.
+    #[test]
+    fn two_spellings_of_one_condition_compare_as_same_and_send_nothing() {
+        // The stored code and the CardTrader word that mean the same condition.
+        for (ct_word, stored) in [
+            ("Mint", "NM"),
+            ("near mint", "NM"),
+            ("Lightly Played", "SP"),
+            ("Played", "PL"),
+            ("Damaged", "PO"),
+        ] {
+            let plan = plan_entries(&[listing(stored)], &export(ct_word), &origins("push"));
+            assert_eq!(
+                (plan.compared, plan.same, plan.same_meaning),
+                (1, 1, 1),
+                "{ct_word} vs {stored}"
+            );
+            assert!(plan.mismatches.is_empty(), "{ct_word} vs {stored}");
+            assert!(repairs(&plan, true).is_empty(), "{ct_word} vs {stored}");
+        }
     }
 
     #[test]
@@ -525,6 +690,7 @@ mod tests {
         assert_eq!(plan.mismatches[0].pokoin_condition, "Moderately Played");
         assert_eq!(plan.mismatches[0].ct_condition, "Near Mint");
         assert_eq!(plan.mismatches[0].product_id, PRODUCT);
+        assert_eq!(repairs(&plan, true).len(), 1);
     }
 
     #[test]
@@ -533,6 +699,7 @@ mod tests {
         assert_eq!(plan.mismatches.len(), 1);
         assert_eq!(plan.mismatches[0].action, Action::OwnProduct);
         assert_eq!(plan.mismatches[0].origin, "import");
+        assert!(repairs(&plan, true).is_empty());
     }
 
     #[test]
@@ -582,6 +749,16 @@ mod tests {
         let plan = plan_entries(&[row], &export("Near Mint"), &origins("push"));
         assert_eq!(plan.mismatches.len(), 1);
         assert_eq!(plan.mismatches[0].action, Action::Siblings);
+        // Not among what `--apply` sends, even though it is a `push` product.
+        assert!(repairs(&plan, true).is_empty());
+    }
+
+    /// A refused link takes the whole write pass away, not one entry of it.
+    #[test]
+    fn a_link_that_refuses_writes_sends_nothing() {
+        let plan = plan_entries(&[listing("MP")], &export("Near Mint"), &origins("push"));
+        assert_eq!(repairs(&plan, true).len(), 1);
+        assert!(repairs(&plan, false).is_empty());
     }
 
     #[test]
@@ -595,9 +772,18 @@ mod tests {
 
     #[test]
     fn identical_copies_of_one_product_are_compared_once() {
-        let rows = vec![listing("MP"), listing("MP")];
-        let plan = plan_entries(&rows, &export("Near Mint"), &origins("push"));
+        let mut copy = listing("MP");
+        copy["id"] = json!("22222222-2222-2222-2222-222222222222");
+        let plan = plan_entries(
+            &[listing("MP"), copy],
+            &export("Near Mint"),
+            &origins("push"),
+        );
         assert_eq!(plan.mismatches.len(), 1);
         assert_eq!(plan.skipped, ["same_product"]);
+        // Two listings of one product, one entry and one write for it.
+        let sending = repairs(&plan, true);
+        assert_eq!(sending.len(), 1);
+        assert_eq!(sending[0].listing_id, FIRST_ID);
     }
 }
