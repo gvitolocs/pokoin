@@ -33,6 +33,7 @@ use uuid::Uuid;
 
 use pokoin_commerce::auth::{AuthError, Claims, TokenVerifier};
 use pokoin_commerce::config::CommerceConfig;
+use pokoin_commerce::handlers::listings::operator_patch_listings;
 use pokoin_commerce::state::DomainState;
 use pokoin_external::cardtrader::client::CardTraderClient;
 use pokoin_external::cardtrader::integration;
@@ -74,6 +75,8 @@ enum Answer {
     Accepted,
     /// 422: it took the request and said no (a property it will not carry).
     Refused,
+    /// 429: it said no only because Pokoin is asking too often.
+    Throttled,
     /// 404: the product is gone.
     Gone,
     /// 500: it never got as far as an answer.
@@ -120,6 +123,10 @@ async fn fake_cardtrader(answer: Answer) -> (String, Arc<Mutex<Vec<Seen>>>) {
                 Answer::Refused => (
                     StatusCode::UNPROCESSABLE_ENTITY,
                     axum::Json(json!({"error": "pokemon_language cannot be it", "error_code": "invalid_property"})),
+                ),
+                Answer::Throttled => (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    axum::Json(json!({ "error": "Too many requests" })),
                 ),
                 Answer::Gone => (
                     StatusCode::NOT_FOUND,
@@ -168,6 +175,8 @@ fn one_day_ready() -> Value {
 struct Env {
     pool: PgPool,
     app: Router,
+    /// The state behind the router: what an operator bulk is called on.
+    state: DomainState,
     seen: Arc<Mutex<Vec<Seen>>>,
     grant: String,
 }
@@ -236,6 +245,7 @@ async fn setup(answer: Answer, doc: Option<Value>) -> Option<Env> {
     Some(Env {
         pool,
         app,
+        state,
         seen,
         grant,
     })
@@ -346,7 +356,8 @@ impl Env {
     async fn row(&self, id: Uuid) -> Value {
         sqlx::query_scalar::<_, Value>(
             "select to_jsonb(v) from (select condition, language, signed, source_listing_id, \
-               price_pkn, quantity_available, status, reverse, first_edition, foil_state \
+               price_pkn, quantity_available, status, reverse, first_edition, foil_state, \
+               seller_uid, card_name, set_name, collector_number, location \
              from public.marketplace_user_listings where id = $1) v",
         )
         .bind(id)
@@ -669,4 +680,231 @@ async fn an_import_only_seller_is_never_refused_a_facet() {
     );
     assert!(env.puts().is_empty(), "nothing reached CardTrader");
     assert_eq!(env.row(id).await["language"], "IT", "Pokoin saved it");
+}
+
+/// The operator's entry (`job listing-condition-set`) is the seller's own bulk
+/// save: the grade moves and nothing else of the row does — not its price, not
+/// its location, not the pricing group it sits in — while the CardTrader facet
+/// PUT and the outbox event are the save path's own. A listing of another seller
+/// is out of reach because the bulk matches every id against the one uid it runs
+/// on.
+#[tokio::test]
+async fn an_operator_condition_bulk_changes_the_condition_only() {
+    let _serial = serial().lock().await;
+    let Some(env) = setup(Answer::Accepted, Some(integration_doc("pokoin_to_ct"))).await else {
+        return;
+    };
+    let id = env.linked_listing().await;
+    sqlx::query("update public.marketplace_user_listings set location = 'box-1-a' where id = $1")
+        .bind(id)
+        .execute(&env.pool)
+        .await
+        .expect("location");
+    // The group tables outlive one test, so the seller starts on their own.
+    for sql in [
+        "delete from public.seller_pricing_group_members where seller_uid = $1",
+        "delete from public.seller_pricing_groups where seller_uid = $1",
+    ] {
+        sqlx::query(sql)
+            .bind(SELLER)
+            .execute(&env.pool)
+            .await
+            .expect("cleared the seller's groups");
+    }
+    // A listing of a named pricing group: a grade is no reason to leave it.
+    sqlx::query(
+        "insert into public.seller_pricing_groups (id, seller_uid, name, strategy_id) \
+         values ('box-1', $1, 'Box 1', 'fast')",
+    )
+    .bind(SELLER)
+    .execute(&env.pool)
+    .await
+    .expect("pricing group");
+    sqlx::query(
+        "insert into public.seller_pricing_group_members (listing_id, group_id, seller_uid) \
+         values ($1, 'box-1', $2)",
+    )
+    .bind(id)
+    .bind(SELLER)
+    .execute(&env.pool)
+    .await
+    .expect("membership");
+    let other: Uuid = sqlx::query_scalar(
+        "insert into public.marketplace_user_listings (card_id, seller_uid, seller_name, \
+           seller_country, marketplace_game, price_pkn, quantity_available, condition, \
+           language, card_name, location) \
+         values ($1, 'seller-2', 'bob', 'IT', 'pokemon', 100, 1, 'NM', 'EN', 'Espeon', 'box-1-b') \
+         returning id",
+    )
+    .bind(CARD)
+    .fetch_one(&env.pool)
+    .await
+    .expect("another seller's listing");
+    let before = env.row(id).await;
+    let answer = operator_patch_listings(
+        &env.state,
+        SELLER,
+        &[id.to_string(), other.to_string()],
+        &json!({ "condition": "SP" }),
+    )
+    .await
+    .expect("operator bulk");
+    assert_eq!(
+        answer["updated"].as_array().map_or(0, Vec::len),
+        1,
+        "{answer}"
+    );
+    assert_eq!(
+        answer["failed"][0]["error"], "Listing not found for this seller.",
+        "the other listing is refused, not written: {answer}"
+    );
+    let after = env.row(id).await;
+    assert_eq!(after["condition"], "SP", "the grade saved");
+    for key in [
+        "language",
+        "signed",
+        "reverse",
+        "first_edition",
+        "foil_state",
+        "source_listing_id",
+        "price_pkn",
+        "quantity_available",
+        "status",
+        "location",
+        "card_name",
+        "set_name",
+        "collector_number",
+        "seller_uid",
+    ] {
+        assert_eq!(
+            after[key], before[key],
+            "{key} is not a condition's to change"
+        );
+    }
+    // The membership survived the write, and the answer named no departure.
+    let group: Option<String> = sqlx::query_scalar(
+        "select group_id from public.seller_pricing_group_members where listing_id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&env.pool)
+    .await
+    .expect("membership after");
+    assert_eq!(group.as_deref(), Some("box-1"), "still in its group");
+    assert_eq!(answer["leftPricingGroups"], json!([]), "{answer}");
+    assert_eq!(env.row(other).await["condition"], "NM", "theirs stands");
+    // The save path's own two writes, once.
+    let puts = env.puts();
+    assert_eq!(puts.len(), 1, "one PUT: {puts:?}");
+    assert_eq!(
+        puts[0].body["properties"]["condition"], "Slightly Played",
+        "CardTrader is told the new grade: {}",
+        puts[0].body
+    );
+    let events = env.events().await;
+    assert_eq!(events.len(), 1, "one listing event: {events:?}");
+    assert_eq!(events[0]["sellerUid"], SELLER, "{events:?}");
+}
+
+/// The narrowed promise of the operator's entry, on the real path: only a grade,
+/// only a seller named, only ids given. Everything else is refused before the
+/// save path runs, so nothing is written and nothing is sent.
+#[tokio::test]
+async fn an_operator_bulk_carries_nothing_but_the_grade() {
+    let _serial = serial().lock().await;
+    let Some(env) = setup(Answer::Accepted, Some(integration_doc("pokoin_to_ct"))).await else {
+        return;
+    };
+    let id = env.linked_listing().await;
+    let before = env.row(id).await;
+    let ids = vec![id.to_string()];
+    let numbered = json!({ "condition": 4 });
+    let priced = json!({ "condition": "SP", "pricePkn": 7 });
+    let status = json!({ "status": "inactive" });
+    let empty = json!({});
+    let grade = json!({ "condition": "SP" });
+    let asking: Vec<(&str, Vec<String>, Value)> = vec![
+        ("", ids.clone(), grade.clone()),
+        (SELLER, vec![], grade.clone()),
+        (SELLER, ids.clone(), empty),
+        (SELLER, ids.clone(), numbered),
+        (SELLER, ids.clone(), priced),
+        (SELLER, ids.clone(), status),
+    ];
+    for (uid, given, patch) in asking {
+        let answer = operator_patch_listings(&env.state, uid, &given, &patch).await;
+        assert!(answer.is_err(), "accepted: {patch}");
+    }
+    assert_eq!(env.row(id).await, before, "nothing was written");
+    assert!(env.puts().is_empty(), "nothing was sent");
+    assert!(env.events().await.is_empty(), "no event was queued");
+}
+
+/// CardTrader's rate limit is the one answer the operator's pass stops on, so it
+/// has to be recognisable without reading a sentence: the failed entry carries the
+/// code CardTrader answered with, and the listing keeps its grade.
+#[tokio::test]
+async fn a_throttled_facet_carries_cardtraders_own_code() {
+    let _serial = serial().lock().await;
+    let Some(env) = setup(Answer::Throttled, Some(integration_doc("pokoin_to_ct"))).await else {
+        return;
+    };
+    let id = env.linked_listing().await;
+    let answer = operator_patch_listings(
+        &env.state,
+        SELLER,
+        &[id.to_string()],
+        &json!({ "condition": "SP" }),
+    )
+    .await
+    .expect("operator bulk");
+    assert_eq!(
+        answer["updated"].as_array().map_or(0, Vec::len),
+        0,
+        "{answer}"
+    );
+    assert_eq!(
+        answer["failed"][0]["code"], "cardtrader_http_429",
+        "{answer}"
+    );
+    assert_eq!(env.row(id).await["condition"], "NM", "nothing was graded");
+    assert_eq!(env.puts().len(), 1, "the PUT CardTrader throttled");
+}
+
+/// A grade of one copy among identical copies takes it out of the CardTrader
+/// product they share, exactly as the seller's own bulk edit does — and the answer
+/// says so, because no PUT went out to tell the caller otherwise.
+#[tokio::test]
+async fn an_operator_grade_of_one_copy_leaves_the_shared_product() {
+    let _serial = serial().lock().await;
+    let Some(env) = setup(Answer::Accepted, Some(integration_doc("pokoin_to_ct"))).await else {
+        return;
+    };
+    let mine = env.linked_listing().await;
+    let sibling = env.linked_listing().await;
+    let answer = operator_patch_listings(
+        &env.state,
+        SELLER,
+        &[mine.to_string()],
+        &json!({ "condition": "SP" }),
+    )
+    .await
+    .expect("operator bulk");
+    let named = json!([mine.to_string()]);
+    assert_eq!(answer["leftSharedProduct"], named, "the answer names it");
+    let row = &answer["updated"][0];
+    assert!(row.get("leftSharedProduct").is_none(), "{row}");
+    assert_eq!(env.row(mine).await["source_listing_id"], "", "it left it");
+    assert_eq!(
+        env.row(sibling).await["source_listing_id"],
+        json!(format!("ct:{PRODUCT}")),
+        "the sibling keeps it"
+    );
+    assert!(env.puts().is_empty(), "a shared product is never PUT");
+    let events = env.events().await;
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(
+        events[0]["cardtraderEdit"]["leaveGroup"],
+        json!(true),
+        "{events:?}"
+    );
 }
