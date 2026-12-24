@@ -1,0 +1,30 @@
+[Unit]
+Description=Start the containers bound to the LAN address once that address exists
+# Docker starts before the host's link carries the address, so a container that publishes a port on it
+# fails its bind and is left alone: restart=unless-stopped only brings back a container that ran.
+
+[Service]
+Type=oneshot
+Environment=POKOIN_LAN_ADDRESS=192.168.178.47
+Environment=POKOIN_LAN_CONTAINERS="pokoin-marketplace-postgres-15t pokoin-leftover-cdn"
+EnvironmentFile=-%h/.config/pokoin/lan-containers.env
+# A container stopped on purpose and one whose start failed on the missing address are both "exited",
+# and the state alone does not tell them apart. So an exited (or created) container is started only when
+# Docker recorded the bind fault (.State.Error names "cannot assign requested address"), or when it
+# exited 255 or 128 and finished before this boot (.State.FinishedAt earlier than `uptime -s`): a stop by
+# hand exits 0, and anything that stopped during this boot finished after it. Every other case is
+# reported and left be. Nothing runs until the address is on an interface, and the timer calls the unit
+# again until it is. Only a failed docker start fails the unit, which the shared drop-in reports.
+ExecStart=/bin/bash -c '\
+ip -o addr show 2>/dev/null | grep -qF " $$POKOIN_LAN_ADDRESS/" || exit 0; \
+boot=$$(date -d "$$(uptime -s)" +%%s); rc=0; \
+for c in $$POKOIN_LAN_CONTAINERS; do d=$$(docker inspect -f "{{.State.Status}}|{{.State.ExitCode}}|{{.State.FinishedAt}}|{{.State.Error}}" "$$c" 2>/dev/null) || { echo "unknown $$c"; continue; }; \
+IFS="|" read -r st ec fin err <<<"$$d"; \
+if [ "$$st" = running ]; then echo "running $$c"; continue; fi; \
+if [ "$$st" != exited ] && [ "$$st" != created ]; then echo "left stopped $$c (state $$st)"; continue; fi; \
+t=$$(date -d "$$fin" +%%s 2>/dev/null || echo "$$boot"); \
+if [[ "$$err" == *"cannot assign requested address"* ]] || { { [ "$$ec" = 255 ] || [ "$$ec" = 128 ]; } && [ "$$t" -lt "$$boot" ]; }; then docker start "$$c" >/dev/null && echo "started $$c" || { echo "left stopped $$c (docker start failed)"; rc=1; }; \
+else echo "left stopped $$c (exit $$ec, finished $$fin)"; \
+fi; \
+done; exit $$rc'
+TimeoutStartSec=2min
