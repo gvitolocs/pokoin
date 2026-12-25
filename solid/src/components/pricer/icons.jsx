@@ -152,6 +152,16 @@ export function TrendIcon(props) {
   );
 }
 
+/** A note on how the numbers were measured: "i" in a circle. */
+export function InfoCircleIcon(props) {
+  return (
+    <Icon {...props}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v6M12 7.5v.5" />
+    </Icon>
+  );
+}
+
 export function ShieldIcon(props) {
   return (
     <Icon {...props}>

@@ -36,6 +36,7 @@ import {
   POKO_DISPLAY,
   POKO_FULL_NAME,
   POKO_PEER,
+  pokoListBlock,
   subscribeActiveDeskCard,
 } from '@market/poko-chat.js';
 import { APP } from '@market/punchouts.js';
@@ -55,6 +56,7 @@ import AppLink from './AppLink.jsx';
 import Avatar from './Avatar.jsx';
 import ChatListingTag from './ChatListingTag.jsx';
 import ChatPhotos from './ChatPhotos.jsx';
+import ChatRankedList from './ChatRankedList.jsx';
 import ChatText from './ChatText.jsx';
 import PokoPriceDropAlertCard from './PokoPriceDropAlertCard.jsx';
 import PokoSilverLock, { pokoLocked } from './PokoSilverLock.jsx';
@@ -689,65 +691,72 @@ export default function ChatDock() {
             >
               <For each={events()} keyed={(event) => event.id}>
                 {(event) => (
-                  <div
-                    class={[
-                      'chat-bubble',
-                      { mine: event().mine, 'is-unavailable': event().source === 'unavailable' || event().source === 'send_failed' },
-                    ]}
-                  >
-                    <Show when={event().text}><ChatText text={event().text} /></Show>
-                    <Show when={event().source === 'unavailable'}><p class="chat-dock-hint">Could not reply — try again.</p></Show>
-                    <Show when={event().source === 'send_failed'}><p class="chat-dock-hint">Not delivered — try again.</p></Show>
-                    <ChatPhotos urls={event().images || []} />
-                    <Show when={poko() && isCardTraderSyncPrompt(event())}>
-                      <PokoSyncDecisionCard
-                        event={event()}
-                        getBearer={getBearer}
-                        signedIn={signedIn}
-                        onUpdated={(count) => {
-                          const next = Number(count);
-                          if (Number.isFinite(next)) setPokoPendingDecisions(next);
-                        }}
-                      />
+                  <>
+                    <div
+                      class={[
+                        'chat-bubble',
+                        { mine: event().mine, 'is-unavailable': event().source === 'unavailable' || event().source === 'send_failed' },
+                      ]}
+                    >
+                      <Show when={event().text}><ChatText text={event().text} /></Show>
+                      <Show when={event().source === 'unavailable'}><p class="chat-dock-hint">Could not reply — try again.</p></Show>
+                      <Show when={event().source === 'send_failed'}><p class="chat-dock-hint">Not delivered — try again.</p></Show>
+                      <ChatPhotos urls={event().images || []} />
+                      <Show when={poko() && isCardTraderSyncPrompt(event())}>
+                        <PokoSyncDecisionCard
+                          event={event()}
+                          getBearer={getBearer}
+                          signedIn={signedIn}
+                          onUpdated={(count) => {
+                            const next = Number(count);
+                            if (Number.isFinite(next)) setPokoPendingDecisions(next);
+                          }}
+                        />
+                      </Show>
+                      <Show when={poko() && isPriceDropAlertPrompt(event())}>
+                        <PokoPriceDropAlertCard
+                          event={event()}
+                          getBearer={getBearer}
+                          signedIn={signedIn}
+                          onUpdated={(count) => {
+                            const next = Number(count);
+                            if (Number.isFinite(next)) setPokoPendingDropAlerts(next);
+                          }}
+                          onAskPoko={blocked() ? undefined : (row) => {
+                            if (row?.cardId) {
+                              addChatTag({
+                                kind: 'card',
+                                cardId: row.cardId,
+                                cardName: row.cardName,
+                                setName: row.setName,
+                                condition: row.condition,
+                                language: row.language,
+                                imageUrl: row.cardImageUrl,
+                                pricePkn: row.newPricePkn,
+                                game: row.game || 'pokemon',
+                              });
+                            }
+                            updateText(`Why did ${row?.cardName || 'this card'} drop ${Number(row?.dropPct || 0).toFixed(1)}%? Was it downballed or a real market dip?`);
+                          }}
+                        />
+                      </Show>
+                      <Show when={(event().listings || event().cards || []).length}>
+                        <span class="chat-tags">
+                          <For each={event().listings || event().cards || []}>
+                            {(row) => <ChatListingTag row={row} peer={peerRef()} me={me()} defaultGame={poko() ? 'pokemon' : ''} />}
+                          </For>
+                        </span>
+                      </Show>
+                      <Show when={!event().text && !(event().listings || event().cards || []).length && !(event().images || []).length && !pokoListBlock(event())}>
+                        <p>…</p>
+                      </Show>
+                    </div>
+                    {/* The list is the answer's own card, beside the bubble rather than in it,
+                        so there is one frame to read rather than a card inside a bubble. */}
+                    <Show when={poko() && pokoListBlock(event())}>
+                      <ChatRankedList event={event()} getBearer={getBearer} />
                     </Show>
-                    <Show when={poko() && isPriceDropAlertPrompt(event())}>
-                      <PokoPriceDropAlertCard
-                        event={event()}
-                        getBearer={getBearer}
-                        signedIn={signedIn}
-                        onUpdated={(count) => {
-                          const next = Number(count);
-                          if (Number.isFinite(next)) setPokoPendingDropAlerts(next);
-                        }}
-                        onAskPoko={blocked() ? undefined : (row) => {
-                          if (row?.cardId) {
-                            addChatTag({
-                              kind: 'card',
-                              cardId: row.cardId,
-                              cardName: row.cardName,
-                              setName: row.setName,
-                              condition: row.condition,
-                              language: row.language,
-                              imageUrl: row.cardImageUrl,
-                              pricePkn: row.newPricePkn,
-                              game: row.game || 'pokemon',
-                            });
-                          }
-                          updateText(`Why did ${row?.cardName || 'this card'} drop ${Number(row?.dropPct || 0).toFixed(1)}%? Was it downballed or a real market dip?`);
-                        }}
-                      />
-                    </Show>
-                    <Show when={(event().listings || event().cards || []).length}>
-                      <span class="chat-tags">
-                        <For each={event().listings || event().cards || []}>
-                          {(row) => <ChatListingTag row={row} peer={peerRef()} me={me()} defaultGame={poko() ? 'pokemon' : ''} />}
-                        </For>
-                      </span>
-                    </Show>
-                    <Show when={!event().text && !(event().listings || event().cards || []).length && !(event().images || []).length}>
-                      <p>…</p>
-                    </Show>
-                  </div>
+                  </>
                 )}
               </For>
               <Show when={poko() && pokoThread.busy()}>
