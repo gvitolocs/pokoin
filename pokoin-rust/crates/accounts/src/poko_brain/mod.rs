@@ -5,6 +5,7 @@
 //! decides whether the website chat uses this path; any error falls back to Hermes.
 
 mod cards;
+mod lang;
 mod memory;
 mod prompt;
 mod providers;
@@ -12,8 +13,9 @@ mod safety;
 mod sanitize;
 mod tools;
 
+use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value as Json};
 
@@ -21,6 +23,7 @@ pub use memory::HonchoConfig;
 pub use providers::{brain_enabled, parse_mode, BrainConfig, BrainMode, Provider, ProviderHealth};
 pub use tools::{MarketToolRunner, ToolRunner};
 
+use lang::Lang;
 use providers::{
     complete, complete_named, CompleteError, CompleteOptions, Completion, ToolChoice, TurnBudget,
 };
@@ -144,7 +147,9 @@ pub async fn reply(deps: &BrainDeps, input: BrainInput) -> Result<BrainReply, Br
     .await;
     log_memory(memory_read.elapsed_ms, memory_read.chars);
 
-    let mut messages = base_messages(&input, &memory_read.block);
+    let want = lang::reply_lang(&input.user_message, &input.history);
+    let own_words = lang::message_words(&input.user_message);
+    let mut messages = base_messages(&input, &memory_read.block, want);
     let mut logs: Vec<ToolCallLog> = Vec::new();
     let mut payloads: Vec<Json> = Vec::new();
     let mut rounds = 0u32;
@@ -199,6 +204,16 @@ pub async fn reply(deps: &BrainDeps, input: BrainInput) -> Result<BrainReply, Br
     if safety::output_unsafe(deps, &text).await {
         text = safety::GUARD_OUTPUT_REPLY.to_string();
         payloads.clear();
+        log_lang(want, "skipped");
+    } else {
+        let (kept, extra_calls, outcome) =
+            ensure_reply_language(deps, &budget, &messages, &answer, want, Some(&own_words)).await;
+        llm_calls += extra_calls;
+        text = sanitize::sanitize_poko_output(&kept);
+        log_lang(want, outcome);
+    }
+    if answer.stopped_at_limit {
+        text = sanitize::trim_incomplete_tail(&text);
     }
     let cards = if payloads.is_empty() {
         Vec::new()
@@ -254,7 +269,7 @@ fn log_memory(memory_ms: u64, memory_chars: u64) {
     tracing::info!(memory_ms, memory_chars, "poko-brain memory");
 }
 
-fn base_messages(input: &BrainInput, memory_block: &str) -> Vec<Json> {
+fn base_messages(input: &BrainInput, memory_block: &str, want: Lang) -> Vec<Json> {
     let mut messages = vec![json!({
         "role": "system",
         "content": prompt::system_prompt(&input.game),
@@ -284,6 +299,7 @@ fn base_messages(input: &BrainInput, memory_block: &str) -> Vec<Json> {
     for turn in bound_history(&input.history) {
         messages.push(json!({ "role": turn.role, "content": turn.text }));
     }
+    messages.push(json!({ "role": "system", "content": want.pin() }));
     messages.push(json!({ "role": "user", "content": input.user_message }));
     messages
 }
@@ -405,5 +421,326 @@ async fn ensure_usable_answer(
         Ok(_) => Err(BrainError::ProvidersFailed),
         Err(CompleteError::Budget) => Err(BrainError::Budget),
         Err(CompleteError::Failed) => Err(BrainError::ProvidersFailed),
+    }
+}
+
+/// The language an answer reads as: as it stands, and again discounting the words the member
+/// itself wrote, because an answer that quotes a card name is not written in that name's
+/// language. `None` means the answer says nothing either way.
+fn answer_lang(text: &str, ignore: Option<&HashSet<String>>) -> Option<Lang> {
+    let direct = lang::detect(text);
+    match ignore {
+        Some(words) => direct.or_else(|| lang::detect_ignoring(text, words)),
+        None => direct,
+    }
+}
+
+/// A retry is worth taking only for an answer that reads as a language of its own. An answer too
+/// short to read, or one in the pinned language, says what it says.
+fn reads_as_other(text: &str, want: Lang, ignore: Option<&HashSet<String>>) -> bool {
+    answer_lang(text, ignore).is_some_and(|found| found != want)
+}
+
+/// The one retry taken when the answer came back in another language than the member wrote in.
+/// Its result is sent only when that result is not in a third language; an answer in the wrong
+/// language is still an answer, and is sent rather than an error. The third value says which
+/// answer was sent.
+async fn ensure_reply_language(
+    deps: &BrainDeps,
+    budget: &TurnBudget,
+    messages: &[Json],
+    answer: &Completion,
+    want: Lang,
+    ignore: Option<&HashSet<String>>,
+) -> (String, u32, &'static str) {
+    let shown = sanitize::sanitize_poko_output(&answer.content);
+    if !reads_as_other(&shown, want, ignore) {
+        return (answer.content.clone(), 0, "pinned");
+    }
+    let left = budget.remaining().unwrap_or(Duration::ZERO);
+    if left < deps.config.call_timeout {
+        return (answer.content.clone(), 0, "skipped");
+    }
+    let mut retry_messages = messages.to_vec();
+    retry_messages.push(json!({ "role": "assistant", "content": &answer.content }));
+    retry_messages.push(json!({ "role": "system", "content": want.retry_pin() }));
+    let retry = complete_named(
+        deps,
+        budget,
+        &answer.provider,
+        &retry_messages,
+        CompleteOptions::plain_text(),
+    )
+    .await;
+    match retry {
+        Ok(retry) => {
+            let attempts = retry.attempts;
+            let retried = sanitize::sanitize_poko_output(&retry.content);
+            if reads_as_other(&retried, want, ignore) {
+                (answer.content.clone(), attempts, "retry-miss")
+            } else {
+                (retry.content, attempts, "retried")
+            }
+        }
+        Err(_) => (answer.content.clone(), 0, "retry-failed"),
+    }
+}
+
+fn log_lang(lang: Lang, outcome: &str) {
+    tracing::info!(
+        language = lang.code(),
+        language_retry = outcome,
+        "poko-brain answer language"
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+
+    use async_trait::async_trait;
+
+    use super::*;
+    use crate::http::{HttpRequest, HttpResponse, HttpTransport, TransportError};
+
+    const QUESTION: &str = "Quanto costa Ampharos ex su Cardmarket in questo momento?";
+    const ENGLISH_ANSWER: &str = "The lowest price is 240 PKN across three listings.";
+    const ITALIAN_ANSWER: &str = "Il prezzo più basso è 240 PKN su tre inserzioni, costa poco.";
+
+    fn answer_in(content: &str) -> Completion {
+        Completion {
+            content: content.to_string(),
+            tool_calls: Vec::new(),
+            assistant_message: json!({ "role": "assistant", "content": content }),
+            provider: "scripted".to_string(),
+            model: "scripted-model".to_string(),
+            attempts: 1,
+            stopped_at_limit: false,
+        }
+    }
+
+    /// Answers handed back in order, with every request body recorded: the count is how many
+    /// calls the turn cost, which is what the retry rule is about.
+    struct RecordingTransport {
+        calls: AtomicUsize,
+        replies: Vec<String>,
+        bodies: Mutex<Vec<Json>>,
+    }
+
+    impl RecordingTransport {
+        fn new(replies: &[&str]) -> Self {
+            Self {
+                calls: AtomicUsize::new(0),
+                replies: replies.iter().map(|text| text.to_string()).collect(),
+                bodies: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn call_count(&self) -> usize {
+            self.calls.load(Ordering::SeqCst)
+        }
+
+        fn body_of(&self, index: usize) -> String {
+            self.bodies
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .get(index)
+                .map(Json::to_string)
+                .unwrap_or_default()
+        }
+    }
+
+    #[async_trait]
+    impl HttpTransport for RecordingTransport {
+        async fn execute(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            let index = self.calls.fetch_add(1, Ordering::SeqCst);
+            let body: Json = serde_json::from_slice(&request.body).unwrap_or(Json::Null);
+            self.bodies
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(body);
+            let content = self.replies.get(index).cloned().unwrap_or_default();
+            Ok(HttpResponse::json(
+                200,
+                json!({ "choices": [{ "message": { "content": content } }] }),
+            ))
+        }
+    }
+
+    struct NoTools;
+
+    #[async_trait]
+    impl ToolRunner for NoTools {
+        async fn run(&self, tool: &str, params: &Json, game: &str) -> Json {
+            let _ = (tool, params, game);
+            json!({ "ok": true })
+        }
+    }
+
+    fn deps_with(transport: Arc<RecordingTransport>) -> BrainDeps {
+        BrainDeps {
+            transport,
+            tools: Arc::new(NoTools),
+            config: BrainConfig {
+                providers: vec![Provider {
+                    name: "scripted".to_string(),
+                    base_url: "http://scripted.invalid/v1".to_string(),
+                    api_key: Some("test-key".to_string()),
+                    model: "scripted-model".to_string(),
+                    extra: None,
+                }],
+                call_timeout: Duration::from_secs(5),
+                budget: Duration::from_secs(30),
+                max_tool_rounds: 1,
+                guard_url: None,
+                guard_model: None,
+                memory: HonchoConfig {
+                    base_url: None,
+                    base_urls: Vec::new(),
+                    api_key: None,
+                    workspace: String::new(),
+                    agent_peer: String::new(),
+                    timeout: Duration::from_millis(50),
+                    search: false,
+                },
+            },
+            health: Arc::new(ProviderHealth::new()),
+        }
+    }
+
+    fn input_in(text: &str) -> BrainInput {
+        BrainInput {
+            user_message: text.to_string(),
+            context_blocks: Vec::new(),
+            history: Vec::new(),
+            game: "pokemon".to_string(),
+            display_name: String::new(),
+            user_id: "member-1".to_string(),
+            session_id: "session-1".to_string(),
+            memory_peer_id: None,
+            memory_session_id: None,
+        }
+    }
+
+    fn budget() -> TurnBudget {
+        TurnBudget::new(Instant::now(), Duration::from_secs(30))
+    }
+
+    #[test]
+    fn the_pinned_language_sits_directly_in_front_of_the_question() {
+        let messages = base_messages(&input_in(QUESTION), "", Lang::It);
+        let last = messages.len() - 1;
+        assert_eq!(messages[last]["content"], json!(QUESTION));
+        assert_eq!(messages[last - 1]["role"], json!("system"));
+        assert_eq!(messages[last - 1]["content"], json!(Lang::It.pin()));
+    }
+
+    #[tokio::test]
+    async fn an_english_answer_to_an_italian_question_buys_exactly_one_retry() {
+        let transport = Arc::new(RecordingTransport::new(&[ITALIAN_ANSWER]));
+        let deps = deps_with(transport.clone());
+        let ignore = lang::message_words(QUESTION);
+        let (kept, calls, outcome) = ensure_reply_language(
+            &deps,
+            &budget(),
+            &[json!({ "role": "user", "content": QUESTION })],
+            &answer_in(ENGLISH_ANSWER),
+            Lang::It,
+            Some(&ignore),
+        )
+        .await;
+
+        assert_eq!(calls, 1, "one retry, never a second");
+        assert_eq!(outcome, "retried");
+        assert_eq!(lang::detect(&kept), Some(Lang::It), "kept: {kept}");
+        let body = transport.body_of(0);
+        assert!(body.contains("Rewrite the answer above"), "{body}");
+        assert!(body.contains("Italian"), "{body}");
+        assert!(body.contains(ENGLISH_ANSWER), "{body}");
+    }
+
+    #[tokio::test]
+    async fn a_retry_still_in_another_language_is_sent_as_it_was_answered() {
+        let transport = Arc::new(RecordingTransport::new(&[
+            "It is 240 PKN, quite cheap here.",
+        ]));
+        let deps = deps_with(transport.clone());
+        let (kept, calls, outcome) = ensure_reply_language(
+            &deps,
+            &budget(),
+            &[],
+            &answer_in(ENGLISH_ANSWER),
+            Lang::It,
+            None,
+        )
+        .await;
+
+        assert_eq!(calls, 1);
+        assert_eq!(outcome, "retry-miss");
+        assert_eq!(transport.call_count(), 1, "a second retry is not taken");
+        assert_eq!(kept, ENGLISH_ANSWER, "the first answer is still an answer");
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_already_says_its_language_buys_no_retry() {
+        let deps = deps_with(Arc::new(RecordingTransport::new(&[])));
+        let (kept, calls, outcome) = ensure_reply_language(
+            &deps,
+            &budget(),
+            &[],
+            &answer_in(ITALIAN_ANSWER),
+            Lang::It,
+            None,
+        )
+        .await;
+
+        assert_eq!(calls, 0);
+        assert_eq!(outcome, "pinned");
+        assert_eq!(kept, ITALIAN_ANSWER);
+    }
+
+    #[tokio::test]
+    async fn an_answer_too_short_to_read_buys_no_retry() {
+        let deps = deps_with(Arc::new(RecordingTransport::new(&[])));
+        let (kept, calls, outcome) = ensure_reply_language(
+            &deps,
+            &budget(),
+            &[],
+            &answer_in("240 PKN."),
+            Lang::It,
+            None,
+        )
+        .await;
+
+        assert_eq!(calls, 0);
+        assert_eq!(outcome, "pinned");
+        assert_eq!(kept, "240 PKN.");
+    }
+
+    #[tokio::test]
+    async fn the_turn_sends_the_pinned_answer_and_counts_the_retry() {
+        let transport = Arc::new(RecordingTransport::new(&[ENGLISH_ANSWER, ITALIAN_ANSWER]));
+        let deps = deps_with(transport.clone());
+        let answered = reply(&deps, input_in(QUESTION))
+            .await
+            .expect("an answer is sent, never an error");
+
+        assert_eq!(transport.call_count(), 2, "the answer and one retry");
+        assert_eq!(answered.llm_calls, 2);
+        assert_eq!(
+            lang::detect(&answered.reply),
+            Some(Lang::It),
+            "{}",
+            answered.reply
+        );
+        assert!(
+            transport.body_of(0).contains("Answer in Italian"),
+            "the first call carries the pinned line"
+        );
+        assert!(
+            transport.body_of(1).contains("Rewrite the answer above"),
+            "the retry says what to rewrite"
+        );
     }
 }

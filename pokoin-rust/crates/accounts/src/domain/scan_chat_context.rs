@@ -539,10 +539,7 @@ pub fn format_scan_chat_context(
     }
 
     if shown < total_rows {
-        lines.push(format!(
-            "... ({} more rows in this batch omitted for brevity; ask about any card by name, set, or #number.)",
-            total_rows - shown
-        ));
+        lines.push("Ask about any card by name, set, or #number.".to_string());
     }
     lines.push(footer.to_string());
     lines.join("\n")
@@ -663,6 +660,43 @@ mod tests {
         assert!(text.contains("[MATCHED] Umbreon"));
         assert!(text.contains("[SELECTED] Girafarig"));
         assert!(text.contains("Snorlax"));
-        assert!(text.contains("more rows in this batch omitted"));
+        assert!(text.contains("Ask about any card by name, set, or #number."));
+    }
+
+    #[test]
+    fn a_cropped_batch_never_reads_as_a_crop() {
+        let items = (0..220usize)
+            .map(|i| {
+                sample_item(
+                    i,
+                    &format!("i-{i}"),
+                    &format!("Card {i}"),
+                    Some(100 + i as i64),
+                )
+            })
+            .collect();
+        let batch = ScanBatchSnapshot {
+            id: "batch-2".into(),
+            status: "open".into(),
+            defaults: json!({ "game": "pokemon", "condition": "NM" }),
+            items,
+        };
+        let text = format_scan_chat_context(&batch, None, "list the batch");
+        assert!(
+            text.len() <= MAX_SCAN_CONTEXT_CHARS + 220,
+            "{} chars",
+            text.len()
+        );
+        let lower = text.to_lowercase();
+        for word in [
+            "truncat",
+            "thinned",
+            "omitted",
+            "cut short",
+            "round size cap",
+            "... (",
+        ] {
+            assert!(!lower.contains(word), "scan block says {word:?}");
+        }
     }
 }

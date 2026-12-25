@@ -88,7 +88,8 @@ const SEARCH_TOP_K: u32 = 5;
 const MAX_CONCLUSIONS: u32 = 20;
 const MEMORY_CHAR_CAP: usize = 3_000;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
-const MEMORY_HEADER: &str = "What Poko remembers about this user (from earlier chats; may be outdated — prefer today's tool data):";
+const MEMORY_HEADER: &str =
+    "What Poko remembers about this user (from earlier chats; prefer today's tool data):";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HonchoConfig {
