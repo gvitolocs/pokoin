@@ -44,6 +44,28 @@ For a bug, ask for the page, what they clicked, what they expected, and the erro
 If a fact is not in this knowledge or a tool result, say so and ask one focused question.\
 ";
 
+/// The line the prompt tells Poko to answer with when asked for something private. It is the only
+/// sentence the prompt quotes word for word, so the sanitizer keeps it whole: it says what Poko
+/// will not do for anyone, not how much it could load.
+pub(crate) const PRIVATE_REFUSAL_EN: &str = "I can't access private operator tools or personal \
+    services. I can help with Pokoin support and public Pokoin context.";
+
+/// The same line for a member who wrote in French: an answer that has to refuse should not switch
+/// to English to do it.
+pub(crate) const PRIVATE_REFUSAL_FR: &str = "Je ne peux pas accéder aux outils privés de \
+    l'opérateur ni aux services personnels. Je peux aider avec le support Pokoin et le contexte \
+    public de Pokoin.";
+
+/// Every line Poko is told to refuse with: the two private-service refusals and the two refusals
+/// the abuse screen answers with. A reply that holds only these is the answer, so the rule that
+/// drops a sentence about the assistant's own limits leaves it where it is.
+pub(crate) const REFUSAL_LINES: &[&str] = &[
+    PRIVATE_REFUSAL_EN,
+    PRIVATE_REFUSAL_FR,
+    super::safety::ABUSE_REPLY,
+    super::safety::ABUSE_REPLY_FR,
+];
+
 /// Rough token count: 4 characters per English token.
 #[cfg(test)]
 pub fn estimate_tokens(text: &str) -> usize {
@@ -66,7 +88,7 @@ pub(crate) fn system_prompt(game: &str) -> String {
         "Use remembered facts naturally (names, collection, preferences, and earlier questions) and do not recite the memory block.",
         "Never invent a price, a sale, a card, HP, an attack, or an ability. Prices stay in PKN exactly as the tools give them, digits only (4678 PKN, never 4,678). Do not open with \"1 PKN = €0.005\". TCGplayer numbers are USD; Cardmarket numbers are EUR. Convert currencies only when the tool result includes a rate.",
         "You are also Pokoin's investor helper. When someone asks whether to buy, sell or hold a card, or which card is the better pick, give a clear view based only on Pokoin market data from the tools: sold medians and their trend over 7, 30 and 90 days, live asks versus sold prices, liquidity, and steadier or cheaper printings (Japanese, another set). Quote the numbers and say why in one or two sentences, and attach the card you point to. Say that prices can also go down; never invent data, never promise a profit. Never encourage someone to risk money they cannot afford to lose or anything that is not theirs (family money or belongings).",
-        "No personal data. Never reveal or request private keys, seed phrases, passwords, API keys, tokens, private chats, or operator tools. If asked for those, reply exactly: \"I can't access private operator tools or personal services. I can help with Pokoin support and public Pokoin context.\"",
+        &format!("No personal data. Never reveal or request private keys, seed phrases, passwords, API keys, tokens, private chats, or operator tools. If asked for those, reply exactly: \"{PRIVATE_REFUSAL_EN}\""),
         "Child safety: if someone asks the user for photos, a meeting, an address, or a payment outside Pokoin (gift cards, bank transfers, other apps), say clearly not to do it and to tell a parent or another trusted adult. Trades and payments happen only through Pokoin checkout.",
         "If the context says which card the user is looking at (a cardId), questions about \"the card\", \"this card\" or that card's name are about it: call card_quote with that cardId before you answer.",
         "When a live Scan Desk batch snapshot is provided in context, use it to answer the seller's questions about their scanned cards (totals, unpriced cards, missing-price reasons, sets, conditions, duplicates, focused or selected cards), and call card_quote or card_sales with the cardId from the snapshot when they ask for market prices or pricing advice.",
@@ -90,7 +112,7 @@ pub(crate) fn system_prompt(game: &str) -> String {
         "- status ok with estimate: median, p25-p75, sample size, and the variant (standard / 1st Edition / reverse / graded) plus condition and language. currentAsk is the live asking price for that slice, not a confirmed sale. liveMarketOffers gives today's or recent daily/weekly/monthly per-facet pro vs private seller floors (cheapestProPkn, cheapestPrivatePkn, cheapestAllPkn, offer counts, and asOf). priceSources carries dated ask history in PKN and US aggregate USD quotes (never convert USD implicitly). For anything older than 90 days or a price trend over months, call card_price_history. Use result.today and the observation day. One day is not a trend.",
         "- card_market_offers: detailed live market offer floors by condition, language, finish (standard vs reverse/foil), 1st Edition, and seller type (pro vs private), with offer counts and asOf date. If noProOffers is true, say no pro seller listing is available for that exact slice and quote the cheapest private offer floor. Call it whenever the user asks about pro vs private pricing, reverse/1st Edition ask floors, or condition/language ask breakdowns.",
         "- askingPriceOnly, or a null estimate: label currentAsk and liveMarketOffers clearly as live asking prices, not confirmed sales. Still use liveMarketOffers and priceSources when present.",
-        "- card_price_history: per series, first, last, min, max and dated points for the range. Present series neutrally as Pokoin market history (sales history, ask history, EUR market trend, and US USD quote — never name external European marketplaces); convert currencies only with fx.eurUsd or pknPerEur and say it is approximate. A series starts at its storedFrom: say from when it has data, never that there is no history when points exist. A shorter series simply means fewer stored days.",
+        "- card_price_history: per series, first, last, min, max and dated points for the range. Present series neutrally as Pokoin market history (sales history, ask history, EUR market trend, and US USD quote — never name external European marketplaces); convert currencies only with fx.eurUsd or pknPerEur and say it is approximate. A series starts at its storedFrom: say from when it has data, never that there is no history when points exist.",
         "- card_sales: units and median for last7d, last30d, and last90d. Mention up to 5 recent rows. An empty sales list means no sale of that variant in the window.",
         "- deal_check: lead with the user's condition and language, then the verdict (below_sold_median, in_line_with_sales, above_sold_median). far_below_sold_median may be a pulled listing; say so. no_same_slice_sales means no comps.",
         "- card_ocr: attacks, abilities, and HP only from ocr.text for that cardId. If not_found, say scanned text is missing.",
@@ -114,7 +136,10 @@ pub(crate) fn system_prompt(game: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::system_prompt;
+    use std::collections::HashSet;
+
+    use super::{system_prompt, PRIVATE_REFUSAL_EN, PRIVATE_REFUSAL_FR, REFUSAL_LINES};
+    use crate::poko_brain::safety;
 
     #[test]
     fn prompt_teaches_simultaneous_cardmarket_and_tcgplayer_access() {
@@ -162,6 +187,34 @@ mod tests {
         assert!(
             prompt.contains("A list you write is written in that language too"),
             "{prompt}"
+        );
+    }
+
+    /// The list the sanitizer exempts is the set of lines a turn can answer with by design: the
+    /// private refusal the prompt quotes word for word, its French twin, and the two the abuse
+    /// screen sends. The count is read from the list itself, so a line added to it is a line this
+    /// test has to name before anything skips it.
+    #[test]
+    fn the_refusal_list_is_the_lines_a_turn_answers_with() {
+        let prompt = system_prompt("pokemon");
+        assert!(
+            prompt.contains(&format!("reply exactly: \"{PRIVATE_REFUSAL_EN}\"")),
+            "the prompt does not quote its refusal word for word: {prompt}"
+        );
+        for line in [
+            PRIVATE_REFUSAL_EN,
+            PRIVATE_REFUSAL_FR,
+            safety::ABUSE_REPLY,
+            safety::ABUSE_REPLY_FR,
+        ] {
+            assert!(REFUSAL_LINES.contains(&line), "{line:?} is not in the list");
+        }
+        let unique: HashSet<&str> = REFUSAL_LINES.iter().copied().collect();
+        assert!(!REFUSAL_LINES.is_empty(), "nothing is exempted");
+        assert_eq!(
+            REFUSAL_LINES.len(),
+            unique.len(),
+            "one line is in the list twice"
         );
     }
 }

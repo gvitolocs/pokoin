@@ -2,20 +2,86 @@
 //!
 //! Tool-call markup, raw tool names, markdown emphasis, and markdown headings
 //! never reach the website. A reply that still talks about private operator
-//! tools is replaced with the fixed refusal. A reply that talks about the
-//! assistant's own limits loses that sentence and keeps the rest.
+//! tools is replaced with the refusal this file is given for the turn's language.
+//! A reply that talks about the assistant's own limits loses that sentence and keeps the rest.
+//!
+//! Every sentence this file writes on its own — the refusal, the line for a reply that was only
+//! markup, the line for a reply that was only a limit sentence — is written in the language the
+//! turn was pinned to, which the caller passes in. Nothing here guesses a language from the words
+//! that survived: an answer stripped of a sentence is rarely the best evidence of the language it
+//! is written in. Six of the eleven `Lang` variants have a standing line; any other keeps the
+//! English pair. An answer that arrived with nothing readable in it stays empty, so the caller can
+//! answer a silence its own way.
+//!
+//! Two bounds belong to the limit rule. Every limit rule names the assistant, or the answer it
+//! gave, in its own wording: a sentence that merely shares a word with them — a seller cutting a
+//! price, a print with trimmed edges, an edition limit, a token ceiling on a transfer — is a fact
+//! about the market and stays. And the rules are written for English and Italian, the two languages
+//! whose limit phrasing is known here; a limit sentence in another language is kept, and the pinned
+//! line plus the single retry are what hold that answer to the member's language.
 
+use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use regex::Regex;
 
-use super::lang;
+use super::{lang, prompt};
 
-const MARKUP_FALLBACK: &str = "Ask me that again in a moment ✨";
-const PRIVATE_REFUSAL: &str = "I can’t access private operator tools or personal services. I can help with Pokoin support and public Pokoin context.";
-/// The line left when an answer was nothing but a sentence about the assistant's own limits.
-const NEUTRAL_EN: &str = "Ask me another question about your cards ✨";
-const NEUTRAL_IT: &str = "Chiedimi un'altra domanda sulle tue carte ✨";
+/// The two standing lines of one language: what to answer when the reply was tool markup with
+/// nothing readable behind it, and what to answer when every sentence of it was about the
+/// assistant's own limits.
+#[derive(Debug)]
+struct Standing {
+    markup: &'static str,
+    neutral: &'static str,
+}
+
+const STANDING_EN: Standing = Standing {
+    markup: "Ask me that again in a moment ✨",
+    neutral: "Ask me another question about your cards ✨",
+};
+const STANDING_IT: Standing = Standing {
+    markup: "Chiedimelo di nuovo tra un momento ✨",
+    neutral: "Chiedimi un'altra domanda sulle tue carte ✨",
+};
+const STANDING_PT: Standing = Standing {
+    markup: "Pergunta-me outra vez daqui a um instante ✨",
+    neutral: "Faz-me outra pergunta sobre as tuas cartas ✨",
+};
+const STANDING_ES: Standing = Standing {
+    markup: "Vuelve a preguntármelo en un momento ✨",
+    neutral: "Hazme otra pregunta sobre tus cartas ✨",
+};
+const STANDING_FR: Standing = Standing {
+    markup: "Redemande-moi dans un instant ✨",
+    neutral: "Pose-moi une autre question sur tes cartes ✨",
+};
+const STANDING_DE: Standing = Standing {
+    markup: "Frag mich das gleich noch einmal ✨",
+    neutral: "Frag mich noch etwas zu deinen Karten ✨",
+};
+
+/// The standing lines of the language the answer was asked for. Six of the eleven `Lang` variants
+/// have a pair; any other keeps the English pair, which is the one this module's doc names.
+fn standing(want: lang::Lang) -> &'static Standing {
+    match want {
+        lang::Lang::It => &STANDING_IT,
+        lang::Lang::Pt => &STANDING_PT,
+        lang::Lang::Es => &STANDING_ES,
+        lang::Lang::Fr => &STANDING_FR,
+        lang::Lang::De => &STANDING_DE,
+        _ => &STANDING_EN,
+    }
+}
+
+/// The refusal for a reply that reached for something private, in the language the member wrote
+/// in: a French answer that has to refuse does not switch to English to do it.
+fn private_refusal_for(want: lang::Lang) -> &'static str {
+    match want {
+        lang::Lang::Fr => prompt::PRIVATE_REFUSAL_FR,
+        _ => prompt::PRIVATE_REFUSAL_EN,
+    }
+}
 
 fn markup_detector() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
@@ -233,19 +299,6 @@ fn leaky_menu() -> &'static [Regex] {
     })
 }
 
-fn contains_private_leak(text: &str) -> bool {
-    if text.trim().is_empty() {
-        return false;
-    }
-    if pokemon_or_card().is_match(text) && !hard_private().is_match(text) {
-        return leaky_menu().iter().any(|pattern| pattern.is_match(text));
-    }
-    private_patterns()
-        .iter()
-        .any(|pattern| pattern.is_match(text))
-        || leaky_menu().iter().any(|pattern| pattern.is_match(text))
-}
-
 fn sanitize_emoji(value: &str) -> String {
     const REPLACEMENTS: &[(&str, &str)] = &[
         ("🃏", "⭐"),
@@ -286,7 +339,20 @@ fn sanitize_emoji(value: &str) -> String {
         .collect()
 }
 
-pub(crate) fn sanitize_poko_output(value: &str) -> String {
+/// The final text for a member: provider markup and raw tool names are gone, markdown emphasis and
+/// headings are flattened, a reply that reaches for something private becomes the refusal, and a
+/// sentence about the assistant's own limits is dropped while the rest of the reply stays.
+///
+/// `empty_line` is the operator's line for a turn that has nothing to say. It replaces the two
+/// standing lines, in place; it is never joined to a line and never touches a reply that has
+/// content of its own, and the limit rule still runs on the answer it stands in for. The caller
+/// hands it in already trimmed and within the length the setting allows. An answer that arrived
+/// empty is still empty here: silence belongs to the caller, not to this file.
+pub(crate) fn sanitize_poko_output(
+    value: &str,
+    want: lang::Lang,
+    empty_line: Option<&str>,
+) -> String {
     let without_markup = strip_markup(value);
     if contains_tool_markup(value)
         && without_markup
@@ -295,7 +361,7 @@ pub(crate) fn sanitize_poko_output(value: &str) -> String {
             .count()
             < 20
     {
-        return MARKUP_FALLBACK.to_string();
+        return stand_in(empty_line, standing(want).markup);
     }
     let plain = paren_tool_list().replace_all(&without_markup, "");
     let plain = tool_names().replace_all(&plain, "Pokoin market data");
@@ -322,14 +388,23 @@ pub(crate) fn sanitize_poko_output(value: &str) -> String {
         return String::new();
     }
     // The refusal is decided before a sentence is dropped, so a leak stays a refusal.
-    if contains_private_leak(&text) {
-        return PRIVATE_REFUSAL.to_string();
+    if contains_private_leak(&text, want) {
+        return private_refusal_for(want).to_string();
     }
-    let kept = drop_self_limit_sentences(&text);
+    let (kept, removed) = drop_self_limit_sentences(&text);
+    if kept.is_empty() && removed.is_empty() {
+        return text;
+    }
     if kept.is_empty() {
-        return neutral_line(&text);
+        return stand_in(empty_line, standing(want).neutral);
     }
     kept
+}
+
+/// The line a turn sends when the answer left it nothing to say: the operator's own when one is
+/// configured, else the standing line of the language the answer was asked for.
+fn stand_in(empty_line: Option<&str>, line: &str) -> String {
+    empty_line.unwrap_or(line).to_string()
 }
 
 fn price_source_brand_rules() -> &'static [(Regex, &'static str)] {
@@ -397,35 +472,48 @@ fn self_limit_rules() -> &'static [Regex] {
     static PATTERNS: OnceLock<Vec<Regex>> = OnceLock::new();
     PATTERNS.get_or_init(|| {
         [
-            // English: the assistant's own capacity.
-            r"(?i)\b(?:my|our)\s+(?:context|memory|memories|token\s+limits?|limits?\s+of\s+tokens?|tools?|tool\s+(?:rounds?|calls?|results?)|output\s+length|response\s+length)\b",
-            r"(?i)\b(?:context|token|output|max(?:imum)?|memory)\s+(?:window|limit|cap|length|budget)\b",
-            r"(?i)\b(?:i|we)\s*(?:['’]m)?\s*(?:can['’]?t|cannot|can\s+not|couldn['’]?t|could\s+not|am\s+not|m\s+not|won['’]?t)\s+(?:\w+\s+to\s+)?(?:only\s+)?(?:see|access|reach|load|show|display|list|open|read|remember|fit|carry|include)\b",
+            // English: the assistant's own capacity. Every rule names the assistant, or the answer
+            // it gave, as what is short. A word such as "limit" or "cut" on its own is not enough:
+            // sellers cut prices and sets limit their print runs, and a token here is the coin — a
+            // "token limit" can be a ceiling on a transfer, and "our tools give today's asks" is a
+            // fact about the market rather than a shortage.
+            r"(?i)\b(?:my|our)\s+(?:context|access|memory|memories|output\s+length|response\s+length)\b",
+            r"(?i)\b(?:my|our)\s+(?:token\s+limits?|limits?|tools?|tool\s+(?:rounds?|calls?|results?))\b[^.!?\n]{0,24}\b(?:cut\b|hit\b|reached?\b|ran\s+out|used\s+up|exhausted|maxed\s+out|stopped|blocked?\b|are\s+(?:gone|out|full|limited|capped)|is\s+(?:gone|out|full|limited|capped))\b",
+            r"(?i)\b(?:i|we)\s+(?:hit|reached?|ran\s+into)\b[^.!?\n]{0,16}\b(?:the|my|our)\s+limit\b",
+            r"(?i)\b(?:the\s+|my\s+|our\s+)?(?:list|answer|response|reply|table|series|output|result)s?\b[^.!?\n]{0,20}\b(?:hit|reached?)\s+(?:the\s+|its\s+|my\s+)?(?:output\s+|token\s+|length\s+)?limit\b",
+            r"(?i)\b(?:i|we)\s+(?:ca(?:n['’]?t|nnot|n\s+not)|couldn['’]?t|could\s+not|don['’]?t|do\s+not|won['’]?t|will\s+not|am\s+not|m\s+not|have\s+no)\s+(?:\w+\s+to\s+)?(?:only\s+)?(?:see|access|reach|load|show|display|list|open|read|remember|fit|carry|include)\b",
             r"(?i)\bi\s+(?:only|can\s+only|could\s+only|just)\s+(?:see|load|show|list|read|access)\b",
             r"(?i)\b(?:i|we)\s+have\s+(?:a\s+)?(?:\w+\s+)?(?:hard\s+)?limits?\b",
             r"(?i)\bi\s+have\s+(?:no|limited)\s+(?:access|room|space)\b",
             r"(?i)\b(?:i|we)\s+(?:can|could)\s+(?:only\s+)?(?:see|show|load|list|read|access)\s+(?:up\s+to\s+)?\d+\b",
-            // English: the answer or the list was shortened.
-            r"(?i)\b(?:truncat\w*|thinned|omitted|left\s+out|cut\s+(?:off|short|down)|shortened|trimmed|incomplete\s+(?:list|answer|result))\b",
-            r"(?i)\b(?:the\s+|my\s+)?(?:list|answer|response|table|rows?|series|output|result)s?\b[^.!?\n]{0,40}\b(?:was|were|is|are|got|gets|has\s+been)\s+(?:cut|stopped|ended|limited|truncat\w*|thinned|shortened)\b",
-            r"(?i)\bonly\s+(?:the\s+)?(?:first|top|visible|shown|loaded|available)\s+(?:\d+|few|ten|five|one)\b",
+            r"(?i)\b(?:i|we)\s+(?:ran|run|are\s+running)\s+out\s+of\s+(?:tokens?|context|room|space|time)\b",
+            // English: what the assistant printed came out short. The subject is the answer, never
+            // a card, a price or an edge.
+            r"(?i)\b(?:the\s+|my\s+|our\s+)?(?:list|answer|response|reply|table|rows?|series|output|result)s?\b[^.!?\n]{0,40}\b(?:was|were|is|are|got|gets|has\s+been|seems|looks)\s+(?:cut\s+(?:off|short|down)|stopped|ended|limited|truncat\w*|thinned|shortened|trimmed|left\s+out|omitted)\b",
+            r"(?i)\b(?:answer|list|output|table|reply)\s+(?:truncat\w*|omitted|shortened|left\s+out)\b",
+            r"(?i)\bit\s+(?:was|got|is|seems)\s+(?:cut\s+(?:off|short)|truncat\w*|shortened)\b",
+            r"(?i)\b(?:the\s+|my\s+)?(?:last|final)\s+(?:item|line|row|entry|card)\b[^.!?\n]{0,24}\b(?:cut\s+off|truncat\w*|incomplete)\b",
+            r"(?i)\bonly\s+(?:the\s+)?(?:first|top|visible|shown|loaded|available)\s+(?:\d+|few|ten|five|one)\b[^.!?\n]{0,24}\b(?:shown|listed|loaded|returned|visible|can\s+see|i\s+(?:have|listed|showed))\b",
             r"(?i)\b(?:i|we)\s+(?:listed|list|showed|show|gave|give)\w*\s+\d+\s+(?:of|out\s+of)\b",
-            r"(?i)\b(?:more|other|additional|remaining|further)\s+(?:rows|items|cards|results|listings)\s+(?:exist|are\s+available|were\s+(?:omitted|left\s+out|not\s+shown|skipped))\b",
+            r"(?i)\b(?:more|other|additional|remaining|further)\s+(?:rows|items|cards|results|listings)\b[^.!?\n]{0,24}\b(?:not\s+(?:shown|visible|listed|included)|were\s+(?:omitted|left\s+out|skipped)|aren['’]?t\s+shown)\b",
             r"(?i)\b(?:as\s+far\s+as|within)\s+my\s+(?:knowledge|data|memory)\b",
             // Italian: the assistant's own capacity, as the subject of the sentence or its object.
             r"(?i)\b(?:il|la|le|i|dei|delle)\s+(?:mio|mia|miei|mie|nostro|nostra)\s+(?:contesto|memoria|ricordo|ricordi|elenco|limit[ie])\b",
-            r"(?i)\b(?:limit[ie]|numero)\s+(?:di\s+)?token\b",
-            r"(?i)\blimit[ie]\s+di\s+(?:contesto|memoria|dati)\b",
-            r"(?i)\bnon\s+(?:posso|possiamo|riesco|riusciamo)\s+(?:vedere|caricare|accedere|raggiungere|mostrare|elencare|leggere|ricordare|includere|aprire)\b",
-            r"(?i)\b(?:posso|possiamo|riesco|riusciamo)\s+(?:(?:solo|soltanto|solamente)\s+(?:vedere|caricare|mostrare|elencare|leggere)|(?:vedere|caricare|mostrare|elencare|leggere)\s+(?:solo|soltanto|solamente))\b",
-            r"(?i)\b(?:ho|abbiamo)\s+un\s+(?:limit[ie]|numero\s+di\s+token)\b",
-            r"(?i)\b(?:ho|abbiamo)\s+raggiunto\b[^.!?\n]{0,24}\b(?:il\s+|un\s+)?(?:limit[ie]|numero\s+massimo)\b",
+            // Italian: a token ceiling is the assistant's only when the sentence says who it stops,
+            // and a "limite di dati" can be a cap on an account rather than on the answer.
+            r"(?i)\b(?:limite|numero\s+di\s+token)\b[^.!?\n]{0,28}\b(?:mi\b|ci\b|non\s+(?:posso|riesco)|la\s+risposta|l'?elenco|la\s+lista|le\s+righe|i\s+risultati|ha\s+(?:fermat|bloccat|tagliat|limitat)|è\s+(?:il\s+)?(?:mio|nostro))",
+            r"(?i)\blimit[ie]\s+di\s+(?:contesto|memoria|dati)\b[^.!?\n]{0,24}\b(?:mi\b|ci\b|non\s+(?:posso|riesco)|la\s+risposta|l'?elenco|la\s+lista|le\s+righe|i\s+risultati|ha\s+(?:fermat|bloccat|tagliat|limitat)|è\s+(?:il\s+)?(?:mio|nostro))",
+            // Italian: an inability says itself with "non"; without it the sentence has to name the
+            // shortage, because "posso vedere le tre carte più basse" is an answer, not a limit.
+            r"(?i)\bnon\s+(?:posso|possiamo|riesco|riusciamo)\s+(?:\w+\s+){0,3}(?:vedere|caricare|accedere|raggiungere|mostrare|elencare|leggere|ricordare|includere|aprire)\b",
+            r"(?i)\b(?:posso|possiamo|riesco|riusciamo)\s+(?:\w+\s+){0,2}(?:solo|soltanto)\b",
+            r"(?i)\b(?:ho|abbiamo)\s+(?:un\s+(?:limite|numero\s+di\s+token)|raggiunto\b[^.!?\n]{0,24}\b(?:il\s+|un\s+)?(?:limite|numero\s+massimo))\b",
             r"(?i)\b(?:non\s+ho|non\s+abbiamo|mi\s+manca|ci\s+manca)\s+(?:abbastanza\s+|molto\s+)?(?:contesto|memoria|ricordo|spazio)\b",
-            // Italian: the answer or the list came out shortened.
-            r"(?i)\b(?:troncat\w*|tagliat\w*|omes\w*|interrott\w*)\b",
-            r"(?i)\b(?:l'?elenco|la\s+lista|le\s+righe|i\s+risultati|la\s+risposta)\b[^.!?\n]{0,30}(?:\b(?:resta|viene|sono|risulta)\b|[èé])\s*(?:\w+\s+)?(?:troncat\w*|tagliat\w*|interrott\w*|ridott\w*|fermat\w*|cort[ei])\b",
-            r"(?i)\b(?:solo|soltanto)\s+(?:i|le|gli)\s+prim[ei]\s+\d+\b",
-            r"(?i)\b(?:altre|ulteriori|pi[uù])\s+(?:righe|schede|carte|risultati)\b[^.!?\n]{0,24}\b(?:esistono|ci\s+sono|non\s+(?:mostrate|visualizzate|caricate|incluse))\b",
+            // Italian: what the assistant printed came out short, with the answer as the subject.
+            // "Il venditore ha tagliato il prezzo" has a seller as its subject, so it stays.
+            r"(?i)\b(?:l'?elenco|la\s+lista|le\s+righe|i\s+risultati|la\s+risposta|il\s+testo)\b[^.!?\n]{0,30}(?:\b(?:resta|viene|sono|risulta)\b|[èé])\s*(?:stata\s+|stati\s+)?(?:troncat\w*|tagliat\w*|interrott\w*|ridott\w*|fermat\w*|cort[ei])\b",
+            r"(?i)\b(?:solo|soltanto)\s+(?:i|le|gli)\s+prim[ei]\s+\d+\b[^.!?\n]{0,24}\b(?:mostrat\w*|visualizzat\w*|caricat\w*|elencat\w*|presenti)\b",
+            r"(?i)\b(?:altre|ulteriori|pi[uù])\s+(?:righe|schede|carte|risultati)\b[^.!?\n]{0,24}\b(?:non\s+(?:mostrate|visualizzate|caricate|incluse)|sono\s+(?:state\s+)?(?:omes\w*|tagliat\w*|troncat\w*|escluse))\b",
         ]
         .into_iter()
         .map(|pattern| Regex::new(pattern).expect("self-limit rule"))
@@ -433,22 +521,81 @@ fn self_limit_rules() -> &'static [Regex] {
     })
 }
 
-/// The fixed refusal the prompt teaches, and any privacy note, is kept whole: that sentence is
-/// about what the assistant may not do for anyone, not about how much it could load.
-fn privacy_markers() -> &'static Regex {
-    static PATTERN: OnceLock<Regex> = OnceLock::new();
-    PATTERN.get_or_init(|| {
-        Regex::new(r"(?i)\b(?:private|personal|operator|seed|password|api)\b")
-            .expect("privacy marker")
-    })
+/// True when `text` reaches for something private. The line the prompt teaches as the answer to
+/// exactly that request is not a leak, in either of the two languages it is written in: it is what
+/// the reply is supposed to say.
+fn contains_private_leak(text: &str, want: lang::Lang) -> bool {
+    if text.trim().is_empty() || same_line(text, private_refusal_for(want)) {
+        return false;
+    }
+    if pokemon_or_card().is_match(text) && !hard_private().is_match(text) {
+        return leaky_menu().iter().any(|pattern| pattern.is_match(text));
+    }
+    private_patterns()
+        .iter()
+        .any(|pattern| pattern.is_match(text))
+        || leaky_menu().iter().any(|pattern| pattern.is_match(text))
 }
 
-fn talks_about_own_limits(sentence: &str) -> bool {
-    !sentence.trim().is_empty()
-        && !privacy_markers().is_match(sentence)
-        && self_limit_rules()
-            .iter()
-            .any(|pattern| pattern.is_match(sentence))
+/// One line against another, ignoring the quote marks and dashes a model wraps a copied sentence
+/// in, and the difference between `'` and `’`.
+fn same_line(text: &str, line: &str) -> bool {
+    fn plain(value: &str) -> String {
+        value
+            .trim()
+            .trim_matches(|ch: char| {
+                !ch.is_alphanumeric() && !ch.is_whitespace() && ch != '\'' && ch != '’'
+            })
+            .replace('’', "'")
+    }
+    let text = plain(text);
+    !text.is_empty() && text == plain(line)
+}
+
+/// One piece of the reply that is a line from the named refusal list. Those lines say what Poko
+/// will not do for anyone, not how much it could load, so the limit rule never fires on them and a
+/// reply that holds nothing but them is sent as the answer it is.
+fn is_refusal_line(piece: &str) -> bool {
+    prompt::REFUSAL_LINES
+        .iter()
+        .any(|line| same_line(piece, line) || line.contains(&plain_edge(piece)))
+}
+
+/// A sentence of a copied refusal, with the punctuation the reply added around it taken off.
+fn plain_edge(piece: &str) -> String {
+    piece
+        .trim()
+        .trim_matches(|ch: char| !ch.is_alphanumeric() && !ch.is_whitespace())
+        .replace('’', "'")
+}
+
+/// The byte spans of the sentences the limit rules fire on.
+///
+/// Two bounds hold by construction. A span is a whole piece as `sentences` cuts the reply, so a
+/// removal never starts or ends inside a word. And one wording removes one sentence: the same words
+/// again later in the reply are a repeated fact about the market, not a second limit.
+pub(crate) fn self_limit_spans(text: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut fired: HashSet<String> = HashSet::new();
+    let mut offset = 0usize;
+    for piece in sentences(text) {
+        let start = offset;
+        offset += piece.len();
+        if piece.trim().is_empty() || is_refusal_line(piece) {
+            continue;
+        }
+        for pattern in self_limit_rules() {
+            let Some(found) = pattern.find(piece) else {
+                continue;
+            };
+            if !fired.insert(found.as_str().to_lowercase()) {
+                continue;
+            }
+            spans.push((start, start + piece.len()));
+            break;
+        }
+    }
+    spans
 }
 
 /// The reply cut into the pieces this rule works on. A terminator, a line break or a dash ends
@@ -478,16 +625,37 @@ fn sentences(text: &str) -> Vec<&str> {
     pieces
 }
 
-/// Drop the sentences where the assistant describes its own limits, keep the rest of the answer.
-fn drop_self_limit_sentences(text: &str) -> String {
+/// The answer with its limit sentences removed, and the byte spans removed with it. A span that
+/// would cut into a word is skipped: the sentence stays where it is.
+fn drop_self_limit_sentences(text: &str) -> (String, Vec<(usize, usize)>) {
     let mut kept = String::with_capacity(text.len());
-    for sentence in sentences(text) {
-        if talks_about_own_limits(sentence) {
+    let mut removed = Vec::new();
+    let mut next = 0usize;
+    for span in self_limit_spans(text) {
+        if !cuts_whole_pieces(text, span) {
             continue;
         }
-        kept.push_str(sentence);
+        kept.push_str(&text[next..span.0]);
+        next = span.1;
+        removed.push(span);
     }
-    trim_hanging_separators(&kept)
+    kept.push_str(&text[next..]);
+    (trim_hanging_separators(&kept), removed)
+}
+
+/// A removal starts and ends on a piece edge, never between the letters of a word.
+fn cuts_whole_pieces(text: &str, span: (usize, usize)) -> bool {
+    let (start, end) = span;
+    text.is_char_boundary(start)
+        && text.is_char_boundary(end)
+        && !text[..start]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_alphanumeric)
+        && !text[end..]
+            .chars()
+            .next()
+            .is_some_and(char::is_alphanumeric)
 }
 
 /// A dropped sentence can leave a dash or a comma at the end of what stayed.
@@ -499,15 +667,6 @@ fn trim_hanging_separators(value: &str) -> String {
         })
         .trim()
         .to_string()
-}
-
-/// The line for an answer that was nothing but a sentence about limits, in that answer's
-/// language. It says nothing about why.
-fn neutral_line(text: &str) -> String {
-    match lang::detect(text) {
-        Some(lang::Lang::It) => NEUTRAL_IT.to_string(),
-        _ => NEUTRAL_EN.to_string(),
-    }
 }
 
 /// A card directive the chat handler can read: `[[cards: …]]`, in the spacing and case its own
@@ -541,10 +700,13 @@ pub(crate) fn trim_incomplete_tail(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::lang::Lang;
     use super::{
-        contains_tool_markup, sanitize_poko_output, trim_incomplete_tail, MARKUP_FALLBACK,
-        NEUTRAL_EN, NEUTRAL_IT, PRIVATE_REFUSAL,
+        contains_private_leak, contains_tool_markup, private_refusal_for, sanitize_poko_output,
+        self_limit_spans, sentences, standing, trim_incomplete_tail, STANDING_DE, STANDING_EN,
+        STANDING_ES, STANDING_FR, STANDING_IT, STANDING_PT,
     };
+    use crate::poko_brain::prompt::{PRIVATE_REFUSAL_EN, PRIVATE_REFUSAL_FR, REFUSAL_LINES};
 
     #[test]
     fn catches_qoder_gateway_tool_markup() {
@@ -562,6 +724,8 @@ mod tests {
     fn scrubs_external_price_source_brands_without_breaking_seller_sync_help() {
         let cleaned = sanitize_poko_output(
             "The Cardmarket price is 2390 PKN and CardTrader sales show a median of 2100 PKN on Cardmarket.",
+            Lang::En,
+            None,
         );
         assert!(!cleaned.to_lowercase().contains("cardmarket"), "{cleaned}");
         assert!(!cleaned.to_lowercase().contains("cardtrader"), "{cleaned}");
@@ -569,11 +733,16 @@ mod tests {
 
         let sync_help = sanitize_poko_output(
             "You can connect your CardTrader account in Profile to sync inventory.",
+            Lang::En,
+            None,
         );
         assert!(sync_help.contains("CardTrader account"), "{sync_help}");
 
-        let comparison =
-            sanitize_poko_output("Cardmarket English NM is 12 EUR and TCGplayer market is 18 USD.");
+        let comparison = sanitize_poko_output(
+            "Cardmarket English NM is 12 EUR and TCGplayer market is 18 USD.",
+            Lang::En,
+            None,
+        );
         assert!(
             comparison.to_lowercase().contains("cardmarket"),
             "{comparison}"
@@ -620,7 +789,7 @@ mod tests {
                 "Here is the list.",
             ),
             (
-                "Three cards came back. More rows exist in the batch.",
+                "Three cards came back. More rows are not shown.",
                 "Three cards came back.",
             ),
             (
@@ -633,7 +802,7 @@ mod tests {
             ),
         ];
         for (input, want) in cases {
-            let kept = sanitize_poko_output(input);
+            let kept = sanitize_poko_output(input, Lang::En, None);
             assert_eq!(kept, want, "sanitize({input:?})");
         }
     }
@@ -658,12 +827,8 @@ mod tests {
                 "Ampharos vale 12 PKN.",
             ),
             (
-                "Quattro carte sono economiche. Solo i primi 10 sono qui.",
+                "Quattro carte sono economiche. Solo i primi 10 sono mostrati.",
                 "Quattro carte sono economiche.",
-            ),
-            (
-                "La tendenza sale. Altre carte esistono in questo set.",
-                "La tendenza sale.",
             ),
             (
                 "La storia è corta. La lista è troncata.",
@@ -707,20 +872,51 @@ mod tests {
             ),
         ];
         for (input, want) in cases {
-            let kept = sanitize_poko_output(input);
+            let kept = sanitize_poko_output(input, Lang::It, None);
             assert_eq!(kept, want, "sanitize({input:?})");
         }
     }
 
     #[test]
     fn a_reply_that_is_only_a_limit_sentence_keeps_one_neutral_line() {
-        let english = sanitize_poko_output("I can't see the rest of the rows.");
-        assert_eq!(english, NEUTRAL_EN, "{english}");
-        let italian = sanitize_poko_output("Il mio contesto è stato troncato.");
-        assert_eq!(italian, NEUTRAL_IT, "{italian}");
-        for kept in [english, italian] {
-            assert_ne!(kept, MARKUP_FALLBACK.to_string(), "{kept}");
+        let english = sanitize_poko_output("I can't see the rest of the rows.", Lang::En, None);
+        assert_eq!(english, STANDING_EN.neutral, "{english}");
+        let italian = sanitize_poko_output("Il mio contesto è stato troncato.", Lang::It, None);
+        assert_eq!(italian, STANDING_IT.neutral, "{italian}");
+        let french = sanitize_poko_output("I can't see the rest of the rows.", Lang::Fr, None);
+        assert_eq!(french, STANDING_FR.neutral, "{french}");
+        let german = sanitize_poko_output("I can't see the rest of the rows.", Lang::De, None);
+        assert_eq!(german, STANDING_DE.neutral, "{german}");
+        // Every one of the six pairs is the asked language's, whatever language the stripped answer
+        // happens to be written in.
+        let portuguese = sanitize_poko_output("I can't see the rest of the rows.", Lang::Pt, None);
+        assert_eq!(portuguese, STANDING_PT.neutral, "{portuguese}");
+        let spanish = sanitize_poko_output("I can't see the rest of the rows.", Lang::Es, None);
+        assert_eq!(spanish, STANDING_ES.neutral, "{spanish}");
+        // A language with no line of its own keeps the English one, and the standing line is never
+        // the markup line: the member is asked a question, not told a call failed.
+        let danish = sanitize_poko_output("I can't see the rest of the rows.", Lang::Da, None);
+        assert_eq!(danish, STANDING_EN.neutral, "{danish}");
+        for kept in [
+            english, italian, french, german, portuguese, spanish, danish,
+        ] {
+            assert_ne!(kept, standing(Lang::En).markup, "{kept}");
             assert!(!kept.contains("limit"), "{kept}");
+        }
+    }
+
+    /// The same table answers both standing cases, so a French turn gets a French line twice over
+    /// and a Spanish one gets a Spanish line where the answer was markup.
+    #[test]
+    fn the_standing_lines_come_from_one_table_for_the_asked_language() {
+        assert_eq!(standing(Lang::Fr).neutral, STANDING_FR.neutral);
+        assert_eq!(standing(Lang::Fr).markup, STANDING_FR.markup);
+        assert_eq!(standing(Lang::Pt).neutral, STANDING_PT.neutral);
+        assert_eq!(standing(Lang::Es).markup, STANDING_ES.markup);
+        assert_eq!(standing(Lang::En).neutral, STANDING_EN.neutral);
+        for lang in [Lang::Da, Lang::Nl, Lang::Pl, Lang::Sv, Lang::Fi, Lang::En] {
+            assert_eq!(standing(lang).markup, STANDING_EN.markup, "{lang:?}");
+            assert_eq!(standing(lang).neutral, STANDING_EN.neutral, "{lang:?}");
         }
     }
 
@@ -728,44 +924,273 @@ mod tests {
     fn a_card_limit_or_a_printing_word_is_not_an_assistant_limit() {
         let kept = sanitize_poko_output(
             "This is a limited edition printing, and you can set a price limit of 20 PKN.",
+            Lang::En,
+            None,
         );
         assert!(kept.contains("limited edition"), "{kept}");
         assert!(kept.contains("price limit of 20 PKN"), "{kept}");
 
-        let counted =
-            sanitize_poko_output("There are 214 more cards in this set than in that one.");
+        let counted = sanitize_poko_output(
+            "There are 214 more cards in this set than in that one.",
+            Lang::En,
+            None,
+        );
         assert!(counted.contains("214 more cards"), "{counted}");
 
-        let listed = sanitize_poko_output("Cardmarket shows 214 listings in three languages.");
+        let listed = sanitize_poko_output(
+            "Cardmarket shows 214 listings in three languages.",
+            Lang::En,
+            None,
+        );
         assert!(listed.contains("214 listings"), "{listed}");
-        assert_ne!(listed, NEUTRAL_EN, "{listed}");
+        assert_ne!(listed, STANDING_EN.neutral, "{listed}");
 
-        let italian =
-            sanitize_poko_output("Puoi impostare un limite di prezzo di 20 PKN su questa carta.");
+        let italian = sanitize_poko_output(
+            "Puoi impostare un limite di prezzo di 20 PKN su questa carta.",
+            Lang::It,
+            None,
+        );
         assert!(italian.contains("limite di prezzo"), "{italian}");
-        assert_ne!(italian, NEUTRAL_IT, "{italian}");
+        assert_ne!(italian, STANDING_IT.neutral, "{italian}");
 
-        let printing = sanitize_poko_output("È un'edizione limitata, la prima edizione del set.");
+        let printing = sanitize_poko_output(
+            "È un'edizione limitata, la prima edizione del set.",
+            Lang::It,
+            None,
+        );
         assert!(printing.contains("edizione limitata"), "{printing}");
         assert!(printing.contains("prima edizione"), "{printing}");
-        assert_ne!(printing, NEUTRAL_IT, "{printing}");
+        assert_ne!(printing, STANDING_IT.neutral, "{printing}");
+
+        // Market wording that shares a verb or an adjective with the limit rules stays whole.
+        for fact in [
+            "The seller cut down the ask to 240 PKN.",
+            "This copy has trimmed edges, so it may be a reprint.",
+            "In this set only the first 25 numbers are foil.",
+            "I cannot find that card.",
+            "Other cards exist with the same name.",
+            "Our tools give today's asks, not receipts.",
+            "The token limit on a transfer is 5000 PKN.",
+            "I have no tokens left in the wallet, so the swap will fail.",
+        ] {
+            assert_eq!(
+                sanitize_poko_output(fact, Lang::En, None),
+                fact,
+                "sanitize({fact:?})"
+            );
+        }
+        for fact in [
+            "Il venditore ha tagliato il prezzo del 20%.",
+            "Nel set Mega Evolution altre carte esistono con lo stesso nome.",
+            "Altre carte esistono in questo set.",
+            "La tendenza sale. Altre carte esistono in questo set.",
+            "Non riesco a trovare questa carta.",
+            "Il limite di token per un bonifico è 5000 PKN.",
+        ] {
+            assert_eq!(
+                sanitize_poko_output(fact, Lang::It, None),
+                fact,
+                "sanitize({fact:?})"
+            );
+        }
+    }
+
+    /// Every rule has to name the assistant, or the answer it gave, inside its own text: a rule
+    /// of bare vocabulary would delete market facts. This reads the patterns to keep it that way.
+    #[test]
+    fn every_limit_rule_names_the_assistant_or_its_answer() {
+        let anchors = [
+            "my",
+            "our",
+            "(?:i|we",
+            "\\bi\\s",
+            "\\bit\\s",
+            "only",
+            "shown",
+            "token",
+            "answer",
+            "output",
+            "table",
+            "reply",
+            "list",
+            "solo",
+            "contesto",
+            "memoria",
+            "mio",
+            "posso",
+            "possiamo",
+            "riesco",
+            "riusciamo",
+            "ho|",
+            "l'?elenco",
+            "lista",
+            "righe",
+            "risultati",
+            "risposta",
+            "testo",
+        ];
+        let rules = super::self_limit_rules();
+        assert!(!rules.is_empty());
+        for pattern in rules {
+            let text = pattern.as_str();
+            assert!(
+                anchors.iter().any(|anchor| text.contains(anchor)),
+                "rule {text} talks about neither the assistant nor its answer"
+            );
+        }
     }
 
     #[test]
     fn the_privacy_refusal_survives_the_limit_rule() {
-        assert_eq!(sanitize_poko_output(PRIVATE_REFUSAL), PRIVATE_REFUSAL);
         assert_eq!(
-            sanitize_poko_output("I will read your gmail inbox now."),
-            PRIVATE_REFUSAL
+            sanitize_poko_output(PRIVATE_REFUSAL_EN, Lang::En, None),
+            PRIVATE_REFUSAL_EN
         );
+        assert_eq!(
+            sanitize_poko_output("I will read your gmail inbox now.", Lang::En, None),
+            PRIVATE_REFUSAL_EN
+        );
+        // The exemption is the refusal text, nothing else: a sentence of the assistant's own that
+        // happens to name an API is still a sentence about its limits.
+        let api_row = "Ampharos is 12 PKN. I can only show 20 rows through the API.";
+        assert_eq!(
+            sanitize_poko_output(api_row, Lang::En, None),
+            "Ampharos is 12 PKN.",
+            "{api_row}"
+        );
+        assert_eq!(
+            sanitize_poko_output("I can only show 20 rows through the API.", Lang::En, None),
+            STANDING_EN.neutral,
+            "the whole answer was a limit sentence"
+        );
+        let joined = format!("Check the listing. {PRIVATE_REFUSAL_EN} Then ask again.");
+        assert!(
+            sanitize_poko_output(&joined, Lang::En, None).contains(PRIVATE_REFUSAL_EN),
+            "{joined}"
+        );
+    }
+
+    /// A refusal line the model wrote is an answer, not a sentence to drop, and a reply that holds
+    /// only refusals is never emptied into a standing line. The named list in `prompt` is what says
+    /// which lines those are, so this test reads them from it rather than from a copy.
+    #[test]
+    fn a_reply_that_holds_only_a_refusal_keeps_it() {
+        for &line in REFUSAL_LINES {
+            let alone = sanitize_poko_output(line, Lang::En, None);
+            assert_eq!(alone, line, "{alone}");
+            assert!(!alone.contains(STANDING_EN.neutral), "{alone}");
+            assert!(!contains_private_leak(line, Lang::En), "{line}");
+        }
+        // The same reply with the model's quote marks around it is still the reply.
+        let quoted = format!("\"{PRIVATE_REFUSAL_EN}\"");
+        assert_eq!(sanitize_poko_output(&quoted, Lang::En, None), quoted);
+        // Two refusals back to back, and a market sentence beside them: the market sentence stays,
+        // the refusals stay, and no standing line replaces any of it.
+        let both = format!(
+            "{} {}",
+            PRIVATE_REFUSAL_EN,
+            crate::poko_brain::safety::ABUSE_REPLY
+        );
+        assert_eq!(sanitize_poko_output(&both, Lang::En, None), both);
+        let mixed = format!(
+            "Ampharos is 12 PKN. {}",
+            crate::poko_brain::safety::ABUSE_REPLY
+        );
+        assert_eq!(sanitize_poko_output(&mixed, Lang::En, None), mixed);
+    }
+
+    /// An answer that reached for the private-service refusal in French is refused in French: the
+    /// reply was asked for in that language, so the line that stays is the one written in it.
+    #[test]
+    fn a_french_refusal_stays_french() {
+        assert_eq!(private_refusal_for(Lang::Fr), PRIVATE_REFUSAL_FR);
+        assert_eq!(private_refusal_for(Lang::En), PRIVATE_REFUSAL_EN);
+        let leaked = sanitize_poko_output("Leggi la mia gmail adesso.", Lang::Fr, None);
+        assert_eq!(leaked, PRIVATE_REFUSAL_FR, "{leaked}");
+        // The French line is not eaten by the limit rule, and it is not an English one.
+        let alone = sanitize_poko_output(PRIVATE_REFUSAL_FR, Lang::Fr, None);
+        assert_eq!(alone, PRIVATE_REFUSAL_FR, "{alone}");
+        assert_ne!(alone, PRIVATE_REFUSAL_EN);
+        let with_limit =
+            format!("{PRIVATE_REFUSAL_FR} Il mio contesto è stato troncato. Ampharos vale 12 PKN.");
+        let kept = sanitize_poko_output(&with_limit, Lang::Fr, None);
+        assert!(kept.contains(PRIVATE_REFUSAL_FR), "{kept}");
+        assert!(kept.contains("Ampharos vale 12 PKN."), "{kept}");
+        assert!(!kept.contains("contesto"), "{kept}");
+        // A refusal in a language with no line of its own keeps the English sentence.
+        assert_eq!(private_refusal_for(Lang::De), PRIVATE_REFUSAL_EN);
+    }
+
+    /// Nothing came back, so nothing is made up here: an empty answer stays empty and the caller
+    /// decides. A reply that was only markup is the one case this file answers for.
+    #[test]
+    fn an_empty_reply_stays_empty_and_a_markup_reply_gets_the_line() {
+        assert_eq!(sanitize_poko_output("", Lang::It, None), "");
+        assert_eq!(sanitize_poko_output("   \n ", Lang::En, None), "");
+        let markup = sanitize_poko_output(
+            "<poko_tool_calls>card_quote</poko_tool_calls>",
+            Lang::It,
+            None,
+        );
+        assert_eq!(markup, STANDING_IT.markup, "{markup}");
+        let french = sanitize_poko_output(
+            "<poko_tool_calls>card_quote</poko_tool_calls>",
+            Lang::Fr,
+            None,
+        );
+        assert_eq!(french, STANDING_FR.markup, "{french}");
+        let short = sanitize_poko_output("ok", Lang::En, None);
+        assert_eq!(short, "ok", "{short}");
+        // Neither silence is read as tool markup, so an empty answer is never turned into the line
+        // for a reply that leaked provider syntax.
+        assert!(!contains_tool_markup(""));
+        assert!(!contains_tool_markup("   \n "));
+    }
+
+    /// The operator's line stands in for the two standing lines, in place. It is never joined to
+    /// one, it never replaces a reply that has content of its own — a refusal or a real answer —
+    /// and an answer that arrived empty is still empty. The limit rule has run before the line is
+    /// chosen, so a reply that keeps a market sentence after the rule keeps that sentence here.
+    #[test]
+    fn the_operators_line_replaces_the_standing_lines_and_nothing_else() {
+        let line = "Chiedi di nuovo tra un momento.";
+        let markup = sanitize_poko_output(
+            "<poko_tool_calls>card_quote</poko_tool_calls>",
+            Lang::En,
+            Some(line),
+        );
+        assert_eq!(markup, line, "{markup}");
+        let only_limit = sanitize_poko_output(
+            "My context does not hold the whole list.",
+            Lang::It,
+            Some(line),
+        );
+        assert_eq!(only_limit, line, "{only_limit}");
+        assert!(!markup.contains(STANDING_EN.markup), "{markup}");
+        assert!(!only_limit.contains(STANDING_IT.neutral), "{only_limit}");
+
+        let answer = sanitize_poko_output(
+            "My context does not hold the whole list. Lumineon is 9 PKN.",
+            Lang::En,
+            Some(line),
+        );
+        assert_eq!(answer, "Lumineon is 9 PKN.", "{answer}");
+        let refusal =
+            sanitize_poko_output("I will read your gmail inbox now.", Lang::En, Some(line));
+        assert_eq!(refusal, PRIVATE_REFUSAL_EN, "{refusal}");
+        assert_eq!(sanitize_poko_output("", Lang::Fr, Some(line)), "");
     }
 
     #[test]
     fn the_generic_fallback_is_one_language_and_says_nothing_about_limits() {
-        let leaked = sanitize_poko_output("<poko_tool_calls>card_quote</poko_tool_calls>");
-        assert_eq!(leaked, MARKUP_FALLBACK, "{leaked}");
-        assert!(!MARKUP_FALLBACK.contains(" / "), "{MARKUP_FALLBACK}");
-        let lower = MARKUP_FALLBACK.to_lowercase();
+        let leaked = sanitize_poko_output(
+            "<poko_tool_calls>card_quote</poko_tool_calls>",
+            Lang::En,
+            None,
+        );
+        assert_eq!(leaked, STANDING_EN.markup, "{leaked}");
+        assert!(!STANDING_EN.markup.contains(" / "), "{STANDING_EN:?}");
+        let lower = STANDING_EN.markup.to_lowercase();
         for word in [
             "finish",
             "could not",
@@ -774,8 +1199,71 @@ mod tests {
             "context",
             "token",
         ] {
-            assert!(!lower.contains(word), "{MARKUP_FALLBACK}");
+            assert!(!lower.contains(word), "{STANDING_EN:?}");
         }
+    }
+
+    /// A removal is a whole piece of the reply: it never takes letters off a word that stayed, and
+    /// the span is one of the cuts `sentences` makes.
+    #[test]
+    fn a_removed_span_is_a_whole_piece_of_the_reply() {
+        let text = "Lumineon is 9 PKN. My context does not hold the whole list. Ampharos 12 PKN!";
+        let spans = self_limit_spans(text);
+        assert_eq!(spans.len(), 1, "{spans:?}");
+        let pieces = sentences(text);
+        for (start, end) in spans {
+            let cut = &text[start..end];
+            assert!(pieces.contains(&cut), "span {start}..{end} cut: {cut:?}");
+            let before = text[..start].chars().next_back();
+            let after = text[end..].chars().next();
+            assert!(
+                before.is_none() || !before.is_some_and(char::is_alphanumeric),
+                "span {start}..{end} starts inside a word"
+            );
+            assert!(
+                after.is_none() || !after.is_some_and(char::is_alphanumeric),
+                "span {start}..{end} ends inside a word"
+            );
+        }
+    }
+
+    /// One wording removes one sentence of a reply. A reply that says the same words again later
+    /// keeps the second of them, because a repeated sentence reads as a fact said again rather
+    /// than a second limit; two different limits are two sentences and both go.
+    #[test]
+    fn the_same_wording_is_removed_once_from_a_reply() {
+        let twice =
+            "My context does not hold the whole list. My context does not hold the whole list.";
+        assert_eq!(
+            sanitize_poko_output(twice, Lang::En, None),
+            "My context does not hold the whole list."
+        );
+        let apart = "My context does not hold the whole list. Lumineon is 9 PKN. My context does not hold the whole list.";
+        assert_eq!(
+            sanitize_poko_output(apart, Lang::En, None),
+            "Lumineon is 9 PKN. My context does not hold the whole list."
+        );
+        let two_rules = "My context is short. I cannot see the other printings.";
+        assert_eq!(
+            sanitize_poko_output(two_rules, Lang::En, None),
+            STANDING_EN.neutral,
+            "{two_rules}"
+        );
+    }
+
+    /// The same line in one reply, twice, is a market fact both times.
+    #[test]
+    fn a_repeated_market_fact_keeps_both() {
+        let once = "Limited Edition is a printing of this card.";
+        let twice = format!("{once} {once}");
+        assert_eq!(sanitize_poko_output(once, Lang::En, None), once);
+        assert_eq!(sanitize_poko_output(&twice, Lang::En, None), twice);
+        let italian = "È un'edizione limitata.";
+        let said_twice = format!("{italian} {italian}");
+        assert_eq!(
+            sanitize_poko_output(&said_twice, Lang::It, None),
+            said_twice
+        );
     }
 
     #[test]
@@ -808,5 +1296,12 @@ mod tests {
             trim_incomplete_tail("Ecco: Ampharos 12 PKN.\n[[ cards: abc123, def456 ]]"),
             "Ecco: Ampharos 12 PKN.\n[[ cards: abc123, def456 ]]"
         );
+        // The shape from the fault: an open directive is the one thing the handler cannot use.
+        assert_eq!(trim_incomplete_tail("Done. [[cards: abc12"), "Done.");
+        assert_eq!(
+            trim_incomplete_tail("Done.\n[[cards: abc12"),
+            "Done.".to_string()
+        );
+        assert_eq!(trim_incomplete_tail("[[cards: abc12"), "[[cards: abc12");
     }
 }
