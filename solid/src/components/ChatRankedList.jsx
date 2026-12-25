@@ -127,35 +127,29 @@ function RowThumb(props) {
 function RowValues(props) {
   const currency = () => buyerCurrency() || '';
   const preferPkn = () => priceUnit() === 'pkn';
-  const gain = () => pokoListGainLine(props.row.gain, { currency: currency(), preferPkn: preferPkn() });
-  const spread = () => pokoListSpreadLine(props.row.buy, props.row.sell);
+  const lines = () => (props.variant === 'price-gain'
+    ? pokoListGainLine(props.row.gain, { currency: currency(), preferPkn: preferPkn() })
+    : pokoListSpreadLine(props.row.buy, props.row.sell));
+  const before = () => (props.variant === 'price-gain' ? lines().from : lines().buy);
+  const after = () => (props.variant === 'price-gain' ? lines().to : lines().sell);
 
   return (
-    <Show
-      when={props.variant === 'price-gain'}
-      fallback={(
-        <Show when={spread().buy || spread().sell}>
-          <span class="poko-list-value">
-            <Show when={spread().buy}>{spread().buy}</Show>
-            <Show when={spread().buy && spread().sell}>
+    <Show when={before() || after()}>
+      <span class="poko-list-value">
+        <Show when={before()}>
+          <span class="poko-list-side">{before()}</span>
+        </Show>
+        <Show when={after()}>
+          {/* The arrow travels with the side it points at, so a wrapped line never
+              starts with an orphan arrow. */}
+          <span class="poko-list-side is-target">
+            <Show when={before()}>
               <span class="poko-list-arrow" aria-hidden="true">→</span>
-              <span class="is-target">{spread().sell}</span>
             </Show>
+            {after()}
           </span>
         </Show>
-      )}
-    >
-      <Show when={gain().from || gain().to}>
-        <span class="poko-list-value">
-          <Show when={gain().from}>{gain().from}</Show>
-          <Show when={gain().from && gain().to}>
-            <span class="poko-list-arrow" aria-hidden="true">→</span>
-          </Show>
-          <Show when={gain().to}>
-            <span class="is-target">{gain().to}</span>
-          </Show>
-        </span>
-      </Show>
+      </span>
     </Show>
   );
 }
