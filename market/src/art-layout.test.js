@@ -9,6 +9,7 @@ import {
   parseWithdrawnList,
   renderManifestSource,
   subtractWithdrawnVersions,
+  WITHDRAWN_FILE,
 } from '../../scripts/generate-figure-cutouts-manifest.mjs';
 import { catalogArtLayout, isDoubleCrisisExBleed, isFeatureAlbumArt, resolveArtLayout } from './art-layout.js';
 import { groupArtworkRows } from './search-filters.js';
@@ -372,9 +373,7 @@ test('withdrawn versions are subtracted from the collected ones', () => {
 });
 
 test('no withdrawn cut-out survives into the shipped manifest', () => {
-  const withdrawn = parseWithdrawnList(
-    readFileSync(new URL('../scripts/data/figure-cutouts-withdrawn.txt', import.meta.url), 'utf8'),
-  );
+  const withdrawn = parseWithdrawnList(readFileSync(WITHDRAWN_FILE, 'utf8'));
   assert.ok(withdrawn.length > 0, 'the withdrawn list should not be empty');
   const shipped = decodeFigureCutoutVersions();
   for (const version of withdrawn) {
