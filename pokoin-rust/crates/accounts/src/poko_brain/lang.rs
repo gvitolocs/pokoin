@@ -10,8 +10,10 @@
 //! a language is claimed only on the evidence below, never on an assumption.
 //!
 //! Scope, named where it is bounded: the word lists below cover the languages a member is known
-//! to write in. Norwegian is not one of them: its words tie the Danish and the Swedish score, so a
-//! Norwegian question claims no language here and the turn keeps the one the member last typed.
+//! to write in. Relatives are read as relatives — see [`GROUPS`]. A language of a group has to lead
+//! every other language of that group by more than an unrelated rival needs, because its shared
+//! words are the sister language's words too; a message built from shared words alone claims
+//! nothing and the turn keeps the language the member last typed.
 
 use std::collections::HashSet;
 
@@ -31,6 +33,7 @@ pub(crate) enum Lang {
     Pl,
     Sv,
     Fi,
+    No,
 }
 
 impl Lang {
@@ -48,6 +51,7 @@ impl Lang {
             Lang::Pl => "Polish",
             Lang::Sv => "Swedish",
             Lang::Fi => "Finnish",
+            Lang::No => "Norwegian",
         }
     }
 
@@ -65,6 +69,7 @@ impl Lang {
             Lang::Pl => "pl",
             Lang::Sv => "sv",
             Lang::Fi => "fi",
+            Lang::No => "no",
         }
     }
 
@@ -166,10 +171,11 @@ const CUES: &[Cue] = &[
     Cue {
         lang: Lang::It,
         hello: "ciao grazie prego salve",
-        strong: "quanto quanti quante prezzo prezzi carta carte realistiche vorrei potresti \
+        strong: "quanto quanti quante prezzo prezzi carta carte realistiche vorrei potresti posso \
                  perche perché anche allora molto molta pochi poche poco poca miei mie mio mia \
                  sono come più meno questa questo questi queste quello quella vale costa costano \
-                 vendita vendite venduto comprare vendere elenco mazzo spedizione controllare",
+                 vendita vendite venduto comprare vendere elenco mazzo spedizione controllare oggi \
+                 basso bassa",
         light: "il lo gli le che non per su sui con una di del della dello nella nell dalla sul \
                 sulla nel tua tuo tuoi puoi posso sta stato stata",
         letters: "ìò",
@@ -204,9 +210,10 @@ const CUES: &[Cue] = &[
     Cue {
         lang: Lang::Da,
         hello: "hej tak",
-        strong: "hvad hvordan hvorfor ikke med min mine pris priser kort købe sælge sælger solgt \
-                 meget kan jeg hvilken hvilke koster koste billigste dette denne",
-        light: "den det de er at og på en et du til",
+        strong: "hvad hvordan hvorfor ikke med min mine mitt mit pris priser kort købe sælge \
+                 sælger solgt meget mye lige kan jeg hvilken hvilke koster koste billigst \
+                 billigste dette denne hvor salg",
+        light: "den det de er at og på en et du til for nu her markedet",
         letters: "æøå",
     },
     Cue {
@@ -220,9 +227,9 @@ const CUES: &[Cue] = &[
     Cue {
         lang: Lang::Pt,
         hello: "obrigado obrigada valeu",
-        strong: "quanto quanta quais porque como posso pode preço cartas cartões muito muita \
-                 pouco meu minha esta está vender comprado vendido você não barato caro frete \
-                 custa custam vejo onde histórico historico vendas venda",
+        strong: "quanto quanta quais porque como posso pode preço carta cartas cartões vale quero \
+                 muito muita pouco meu minha esta está vender comprado comprar vendido você não \
+                 barato caro frete custa custam vejo onde histórico historico vendas venda",
         light: "os as de do da um uma para com em que aos nas a o",
         letters: "õã",
     },
@@ -239,8 +246,9 @@ const CUES: &[Cue] = &[
         lang: Lang::Sv,
         hello: "hej tack",
         strong: "vad hur varför nar när inte min mitt mina priser kort korta sälja köp köpte \
-                 mycket kan jag vilken vilka kostar kosta billigaste detta denna bästa",
-        light: "och det den de ar är på en ett för du",
+                 mycket kan jag vilken vilka kostar kosta billigaste detta denna bästa salg här \
+                 egentligen",
+        light: "och det den de ar är på en ett för du nu",
         letters: "å",
     },
     Cue {
@@ -251,6 +259,15 @@ const CUES: &[Cue] = &[
                  nyt yhteensä",
         light: "ja se han hän tai",
         letters: "äö",
+    },
+    Cue {
+        lang: Lang::No,
+        hello: "hei hallo",
+        strong: "hva hvordan hvorfor ikke med min mitt mine pris priser kort kjøpe kjøper selger \
+                 selge solgt salg mye meget kan jeg dere hvilken hvilke koster koste billigst \
+                 billigste dette denne hvor er",
+        light: "og det de er å på en ett for nu her du markedet nå",
+        letters: "æøå",
     },
 ];
 
@@ -263,20 +280,52 @@ const STRONG_SCORE: usize = 2;
 /// language the message also writes a word of, and the cap sits below the score a message needs.
 const LETTER_CAP: usize = 2;
 
-/// The lead the top score must have over the runner-up for the message to claim a language. One is
-/// the smallest lead that is not a tie: Italian, Spanish and Portuguese share their most common
-/// market words (`quanto`, `cuanto`, `carta`, `esta`, `vender`), so a message those lists score
+/// The lead the top score must have over the runner-up for the message to claim a language. One is the
+/// smallest lead that is not a tie, and rejecting the tie is the whole job: a message the lists score
 /// level is the coin flip the reports name, and a level score has to claim nothing.
 ///
-/// Two was measured and is too much: it drops readings that are not coin flips. "Quanto custa a
-/// carta?" scores Pt 5 on `custa` and `a` against It 4 on `quanto` and `carta` — disjoint evidence,
-/// the right answer, and one point apart. A lead of two would leave that Portuguese question
-/// unclaimed, and the answer's language would rest on the prompt rule alone.
+/// For the relatives of a [`GROUPS`] the tie rule is not enough, because a shared word there is the
+/// common case rather than an accident, and they answer to `GROUP_LEAD` on top of this. Raising this
+/// lead to two changes nothing the group rule has not already settled: every message the tests commit
+/// to that claims a language leads the rest of the field by at least two, and the one that reads a
+/// point apart — `¿Mejor vender o guardar?`, Portuguese 3 against Spanish 2 — is refused by the group
+/// rule on its own. One stays because it is the smallest lead that is not a tie, and between two
+/// languages that share no list a single point is a word the member wrote rather than a borrowed one.
 const MIN_LEAD: usize = 1;
 
-/// A message of this many words, not counting the neutral ones, is too short to reach `MIN_SCORE`
-/// on real evidence: `Prezzo?` is one word and it is Italian. The bar those messages answer to is
-/// `MIN_SCORE_SHORT`, and only theirs — the lead rule above still applies, so a two-word message
+/// Languages a member writes whose word lists cover largely the same vocabulary: Italian, Spanish
+/// and Portuguese share their market nouns, Danish, Swedish and Norwegian their articles,
+/// prepositions and possessives. German and Dutch are not grouped: their lists disagree on nearly
+/// every word, so a shared point there is rare enough for `MIN_LEAD`.
+///
+/// Inside a group, sharing a word is not evidence of which language was meant. The lists are kept
+/// level on purpose — a market word a group's languages spell alike is carried by each of them at
+/// the same weight, so it cannot move one score apart from another — and what is left to decide is
+/// the evidence a language has on its own.
+const GROUPS: &[&[Lang]] = &[
+    &[Lang::It, Lang::Es, Lang::Pt],
+    &[Lang::Da, Lang::Sv, Lang::No],
+];
+
+/// The lead a language needs over every language of its own group, on top of the ordinary `MIN_LEAD`
+/// over the rest of the field. Two is the number the tables answer to once the shared market words are
+/// level: a message made of those words alone lands on a tie (`Pris?`, `Salg?`, `Vender esta carta?`
+/// all claim nothing), and one word a language has on its own breaks it (`Quanto custa?` on `custa`,
+/// `Hva koster kortet?` on `hva`). Three was tried and is too much: it leaves all four of those reads
+/// unclaimed, plus `Quero vender esta carta?` and `Kan du kjøpe kortet mitt?`, and in every one of them
+/// the evidence is a word the sister languages do not write.
+const GROUP_LEAD: usize = 2;
+
+/// The group a language belongs to, if it belongs to one.
+fn group_of(lang: Lang) -> Option<&'static [Lang]> {
+    GROUPS.iter().find(|group| group.contains(&lang)).copied()
+}
+
+/// A message whose evidence is only this many words is too short to reach `MIN_SCORE`: `Prezzo?` is
+/// one word and it is Italian. Counted here are the words that were evidence for some language — a
+/// card name, a marketplace name and a word no list knows do not make a message long — so the bar
+/// follows what the member actually wrote rather than how much space it took. The bar those messages
+/// answer to is `MIN_SCORE_SHORT`, and only theirs: the lead rules still apply, so a two-word message
 /// whose words belong to two languages equally is still unclaimed.
 const SHORT_MESSAGE_WORDS: usize = 3;
 const MIN_SCORE_SHORT: usize = 2;
@@ -309,9 +358,12 @@ fn scores(text: &str, ignore: &HashSet<String>) -> Vec<(Lang, usize)> {
             continue;
         }
         // Diacritics corroborate a language the message also writes a word of. On their own they
-        // belong to a card name or an artist name, which the member did not choose to write in.
-        score += text
-            .chars()
+        // belong to a card name or an artist name, which the member did not choose to write in. The
+        // words set aside with `ignore` are quoted material, so the accents inside them go too.
+        score += words
+            .iter()
+            .filter(|word| !ignore.contains(word.as_str()) && !knows(NEUTRAL, word))
+            .flat_map(|word| word.chars())
             .filter(|c| cue.letters.contains(*c))
             .count()
             .min(LETTER_CAP);
@@ -341,19 +393,35 @@ pub(crate) fn detect_ignoring(text: &str, ignore: &HashSet<String>) -> Option<La
         n if n <= SHORT_MESSAGE_WORDS => MIN_SCORE_SHORT,
         _ => MIN_SCORE,
     };
-    if top >= bar && top >= runner_up + MIN_LEAD {
-        Some(lang)
-    } else {
-        None
+    if top < bar || top < runner_up + MIN_LEAD {
+        return None;
     }
+    // The group rule is the one that reads a shared vocabulary as no evidence: the top language has
+    // to lead every language of its own group, not merely lead the field.
+    if let Some(group) = group_of(lang) {
+        if scored
+            .iter()
+            .filter(|(other, _)| *other != lang && group.contains(other))
+            .any(|(_, other_score)| top < other_score + GROUP_LEAD)
+        {
+            return None;
+        }
+    }
+    Some(lang)
 }
 
-/// How many words of the message were evidence for something, which is what decides whether the
-/// message is short. A card name and a marketplace name are not the member writing at length.
+/// How many words of the message were evidence for some language, which is what decides whether the
+/// message is short. A card name, a marketplace name and a word no list knows are not the member
+/// writing at length, so they do not raise the bar: `Prezzo?` is one word of evidence.
 fn scored_words(text: &str, ignore: &HashSet<String>) -> usize {
     words(text)
         .into_iter()
-        .filter(|word| !ignore.contains(word) && !knows(NEUTRAL, word))
+        .filter(|word| !ignore.contains(word.as_str()) && !knows(NEUTRAL, word))
+        .filter(|word| {
+            CUES.iter().any(|cue| {
+                knows(cue.hello, word) || knows(cue.strong, word) || knows(cue.light, word)
+            })
+        })
         .count()
 }
 
@@ -434,6 +502,7 @@ mod tests {
                 "Vad kostar det här kortet egentligen just nu hos er?",
                 Lang::Sv,
             ),
+            ("Hva koster kortet mitt på markedet nå, egentlig?", Lang::No),
             (
                 "Mikä tämän kortin hinta on juuri nyt yhteensä kaikkiaan?",
                 Lang::Fi,
@@ -593,20 +662,42 @@ mod tests {
         assert_eq!(reply_lang("20", &history), Some(Lang::Pt));
     }
 
-    /// Italian, Spanish and Portuguese share their most common market words, so a message built from
-    /// them alone is scored level and claims nothing. This reads the lead rule on its own: with the
-    /// rule removed the level score is decided by whichever list the score sort left first, that
-    /// language is pinned, and a rewrite is spent defending the pin.
+    /// Italian, Spanish and Portuguese share their most common market words, and Danish, Swedish and
+    /// Norwegian share theirs, so a message built from those words alone is scored level and claims
+    /// nothing. A tie is refused by `MIN_LEAD`, which is not the interesting half: this reads the group
+    /// rule on its own. `¿Mejor vender o guardar?` is Portuguese by the one point of `o`, which Spanish
+    /// writes exactly the same way and does not carry — `vender` is strong in both lists and `mejor`
+    /// and `guardar` are in neither — so the ordinary lead lets it through and only the group rule takes
+    /// it back. That is the whole mechanism: a one-point lead between relatives is not evidence.
     #[test]
     fn a_message_scored_level_across_two_languages_claims_neither() {
         for text in [
-            "Posso vender esta carta?",
+            "Vender esta carta?",
             "¿Mejor vender o guardar?",
-            "Hva koster kortet mitt på markedet nå?",
+            "Pris?",
+            "Salg?",
         ] {
             assert_eq!(detect(text), None, "detect({text}) should stay unknown");
             assert_eq!(reply_lang(text, &[]), None, "reply_lang({text})");
         }
+    }
+
+    /// A relative's vocabulary is not evidence of which language was meant, so a language of a group
+    /// is pinned only on words its sisters do not carry: `quero` is Portuguese where Spanish writes
+    /// `quiero`, `hva` is Norwegian where Danish writes `hvad`, `här` is Swedish where Danish and
+    /// Norwegian write `her`. Without these reads the turn keeps an older language and the member is
+    /// answered in it.
+    #[test]
+    fn a_relative_is_pinned_only_on_its_own_words() {
+        assert_eq!(detect("Quero vender esta carta?"), Some(Lang::Pt));
+        assert_eq!(detect("Vale a pena comprar esta carta?"), Some(Lang::Pt));
+        assert_eq!(detect("¿Cuánto cuesta esta carta?"), Some(Lang::Es));
+        assert_eq!(detect("Kan dere kjøpe kortet mitt?"), Some(Lang::No));
+        assert_eq!(detect("Kan du kjøpe kortet mitt?"), Some(Lang::No));
+        assert_eq!(
+            detect("Hva koster kortet mitt på markedet nå, egentlig?"),
+            Some(Lang::No)
+        );
     }
 
     /// One word of its own is enough to claim a language: the lead breaks a tie, it does not raise
@@ -619,13 +710,22 @@ mod tests {
 
     /// A message too short to reach the score bar is still read when its few words belong to one
     /// language: a one-word follow-up is the shape these turns take, and a first turn has no history
-    /// to fall back on.
+    /// to fall back on. The language is named, not just claimed — a case like `Pris?`, which Danish and
+    /// Norwegian both carry as their own word, satisfies "some language" while answering wrongly.
     #[test]
     fn a_short_message_says_its_language_on_one_word() {
-        for text in ["Prezzo?", "Che prezzo?", "Frete?", "Quanto custa?"] {
-            assert!(
-                detect(text).is_some(),
-                "detect({text}) should read a language"
+        let cases = [
+            ("Prezzo?", Lang::It),
+            ("Che prezzo?", Lang::It),
+            ("Frete?", Lang::Pt),
+            ("Quanto custa?", Lang::Pt),
+            ("Hva koster kortet?", Lang::No),
+        ];
+        for (text, lang) in cases {
+            assert_eq!(
+                detect(text),
+                Some(lang),
+                "detect({text}) should read as {lang:?}"
             );
         }
     }
@@ -658,14 +758,50 @@ mod tests {
         assert_eq!(detect_ignoring("Ampharos ex 12 PKN, öq ß", &ignore), None);
     }
 
-    /// Norwegian has no cue list of its own. Its words tie the Danish and the Swedish score, so
-    /// the message claims no language and the turn keeps the one the member last typed.
+    /// The words a caller set aside are set aside entirely, accents included: the answer check discounts
+    /// the card names an answer quotes, and a name's `ä` is the name's, not evidence that the answer is
+    /// written in German. Letters the member wrote in a word of their own still count — the same text
+    /// with nothing set aside reads German, which is the half that must not be cut.
     #[test]
-    fn norwegian_claims_no_language_of_its_own() {
+    fn a_quoted_names_letters_are_not_the_answers_letters() {
+        let quoted = "Käfer Möwe";
+        let ignore = message_words(quoted);
+        assert_eq!(
+            detect_ignoring("die Käfer Möwe", &ignore),
+            None,
+            "one German article beside two names the member did not write"
+        );
+        assert_eq!(
+            detect("die Käfer Möwe"),
+            Some(Lang::De),
+            "the member wrote those words themselves"
+        );
+    }
+
+    /// The shorter bar answers to evidence, not to length in characters: four words no list knows and
+    /// one the member wrote in their own language is a one-word message for this purpose. Counting the
+    /// unknown words as evidence would raise the bar on a turn that said nothing in any language.
+    #[test]
+    fn unknown_words_do_not_raise_the_bar() {
+        assert_eq!(
+            detect("Zyzzarq Quuxbim Flarpex Vroomle Frete"),
+            Some(Lang::Pt),
+            "the message is short in the way the bar is about"
+        );
+        assert_eq!(detect("Zyzzarq Quuxbim Flarpex Vroomle"), None);
+    }
+
+    /// Norwegian is read as Norwegian, which is what this case used to deny: the words of the message
+    /// below are Danish and Swedish for none of them. What a Norwegian message still cannot do is
+    /// move the conversation on a word its sisters carry — the Danish and the Norwegian list both score
+    /// `Pris?` on `pris`, so it claims nothing and the turn keeps the language the member last typed.
+    #[test]
+    fn norwegian_is_read_as_norwegian() {
         let question = "Hva koster kortet mitt på markedet nå?";
-        assert_eq!(detect(question), None);
+        assert_eq!(detect(question), Some(Lang::No));
         let history = vec![turn("user", "How much is the cheapest copy right now?")];
-        assert_eq!(reply_lang(question, &history), Some(Lang::En));
+        assert_eq!(reply_lang(question, &history), Some(Lang::No));
+        assert_eq!(reply_lang("Pris?", &history), Some(Lang::En));
         assert_eq!(reply_lang("takk", &history), Some(Lang::En));
     }
 }

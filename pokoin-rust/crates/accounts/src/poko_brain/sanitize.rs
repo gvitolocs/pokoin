@@ -379,30 +379,36 @@ fn scrub_price_source_brands(value: &str) -> String {
     out
 }
 
-/// The reply cut into the pieces the tail rule works on: a piece ends at the last character of a
-/// sentence, at a line break, or at a dash. The final piece has no terminator of its own — that is
-/// how an answer cut at the length looks.
-fn sentences(text: &str) -> Vec<&str> {
+/// The reply cut into the pieces the tail rule works on. Each piece says whether a terminator ended
+/// it here: a piece that merely runs to the end of the text is the one that never finished, and the
+/// last character of it is no evidence — a decimal point is a character too.
+fn sentences(text: &str) -> Vec<(&str, bool)> {
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     let mut pieces = Vec::new();
     let mut start = 0usize;
     for (index, (byte, ch)) in chars.iter().enumerate() {
         let ends_here = match ch {
-            '.' | '!' | '?' => chars
-                .get(index + 1)
-                .map(|(_, next)| next.is_whitespace())
-                .unwrap_or(true),
+            '.' | '!' | '?' => match chars.get(index + 1) {
+                // A stop that landed one character past a decimal point left the amount open:
+                // `240.` is the head of `240.7 PKN`, so a dot with a digit in front of it and
+                // nothing behind it ends nothing — it is the truncated number itself.
+                None => !index
+                    .checked_sub(1)
+                    .and_then(|previous| chars.get(previous))
+                    .is_some_and(|(_, before)| before.is_ascii_digit()),
+                Some((_, next)) => next.is_whitespace(),
+            },
             '\n' | '\u{2014}' | '\u{2013}' => true,
             _ => false,
         };
         if ends_here {
             let end = byte + ch.len_utf8();
-            pieces.push(&text[start..end]);
+            pieces.push((&text[start..end], true));
             start = end;
         }
     }
     if start < text.len() {
-        pieces.push(&text[start..]);
+        pieces.push((&text[start..], false));
     }
     pieces
 }
@@ -421,19 +427,32 @@ fn closed_card_marker(piece: &str) -> bool {
 /// cards, so an open one is worse than no line at all.
 pub(crate) fn trim_incomplete_tail(text: &str) -> String {
     let body = text.trim_end();
-    let mut kept = String::with_capacity(body.len());
-    for sentence in sentences(body) {
-        let whole = sentence.ends_with(['.', '!', '?', '\n']) || closed_card_marker(sentence);
-        if !whole {
+    let mut kept: Vec<&str> = Vec::new();
+    for (sentence, ended) in sentences(body) {
+        if !(ended || closed_card_marker(sentence)) {
             break;
         }
-        kept.push_str(sentence);
+        kept.push(sentence);
     }
-    let kept = kept.trim().to_string();
+    // A line that ends on a colon or a dash only announces what follows, and the cut took that away:
+    // `Ecco le carte:` is a promise with no list after it. It goes back with the unfinished line, and
+    // where nothing is left the text is sent as it came rather than as an empty reply.
+    if kept.last().is_some_and(|last| ends_on_a_lead_in(last)) {
+        kept.pop();
+    }
+    let kept = kept.concat().trim().to_string();
     if kept.is_empty() {
         return body.to_string();
     }
     kept
+}
+
+/// The last character is one that points forward: a lead-in line, cut before its contents.
+fn ends_on_a_lead_in(piece: &str) -> bool {
+    matches!(
+        piece.trim_end().chars().next_back(),
+        Some(':') | Some('\u{2014}') | Some('\u{2013}')
+    )
 }
 
 #[cfg(test)]
@@ -508,5 +527,25 @@ mod tests {
         assert_eq!(trim_incomplete_tail("Done. [[cards: abc12"), "Done.");
         assert_eq!(trim_incomplete_tail("Done.\n[[cards: abc12"), "Done.");
         assert_eq!(trim_incomplete_tail("[[cards: abc12"), "[[cards: abc12");
+        // A stop that landed past the decimal point of an amount would otherwise send the number
+        // truncated: `240.` is not a finished sentence when the answer was `240.7 PKN`.
+        assert_eq!(
+            trim_incomplete_tail("Ho tre carte. Il prezzo più basso è 240."),
+            "Ho tre carte."
+        );
+        assert_eq!(
+            trim_incomplete_tail("Le fila partono da 12."),
+            "Le fila partono da 12."
+        );
+        // A line that only announces the list the cut removed goes back with it, and where that leaves
+        // nothing the member gets the whole text rather than an empty reply.
+        assert_eq!(
+            trim_incomplete_tail("Costa 12 PKN. Ecco le carte:\n- Umbreon"),
+            "Costa 12 PKN."
+        );
+        assert_eq!(
+            trim_incomplete_tail("Ecco le carte:\n- Umbreon ex, il più eco"),
+            "Ecco le carte:\n- Umbreon ex, il più eco"
+        );
     }
 }
