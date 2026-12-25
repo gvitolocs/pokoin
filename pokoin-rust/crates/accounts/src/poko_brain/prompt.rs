@@ -56,15 +56,9 @@ pub(crate) const PRIVATE_REFUSAL_FR: &str = "Je ne peux pas accéder aux outils 
     l'opérateur ni aux services personnels. Je peux aider avec le support Pokoin et le contexte \
     public de Pokoin.";
 
-/// Every line Poko is told to refuse with: the two private-service refusals and the two refusals
-/// the abuse screen answers with. A reply that holds only these is the answer, so the rule that
-/// drops a sentence about the assistant's own limits leaves it where it is.
-pub(crate) const REFUSAL_LINES: &[&str] = &[
-    PRIVATE_REFUSAL_EN,
-    PRIVATE_REFUSAL_FR,
-    super::safety::ABUSE_REPLY,
-    super::safety::ABUSE_REPLY_FR,
-];
+/// Every line Poko is told to refuse with. A reply that holds only these is the answer, so the rule
+/// that drops a sentence about the assistant's own limits leaves it where it is.
+pub(crate) const REFUSAL_LINES: &[&str] = &[PRIVATE_REFUSAL_EN, PRIVATE_REFUSAL_FR];
 
 /// Rough token count: 4 characters per English token.
 #[cfg(test)]
@@ -139,7 +133,6 @@ mod tests {
     use std::collections::HashSet;
 
     use super::{system_prompt, PRIVATE_REFUSAL_EN, PRIVATE_REFUSAL_FR, REFUSAL_LINES};
-    use crate::poko_brain::safety;
 
     #[test]
     fn prompt_teaches_simultaneous_cardmarket_and_tcgplayer_access() {
@@ -190,23 +183,17 @@ mod tests {
         );
     }
 
-    /// The list the sanitizer exempts is the set of lines a turn can answer with by design: the
-    /// private refusal the prompt quotes word for word, its French twin, and the two the abuse
-    /// screen sends. The count is read from the list itself, so a line added to it is a line this
-    /// test has to name before anything skips it.
+    /// The list the sanitizer exempts is the refusal the prompt quotes word for word and its French
+    /// twin. The count is read from the list itself, so a line added to it is a line this test has
+    /// to name before anything skips it.
     #[test]
-    fn the_refusal_list_is_the_lines_a_turn_answers_with() {
+    fn the_refusal_list_is_the_prompt_refusals_in_both_languages() {
         let prompt = system_prompt("pokemon");
         assert!(
             prompt.contains(&format!("reply exactly: \"{PRIVATE_REFUSAL_EN}\"")),
             "the prompt does not quote its refusal word for word: {prompt}"
         );
-        for line in [
-            PRIVATE_REFUSAL_EN,
-            PRIVATE_REFUSAL_FR,
-            safety::ABUSE_REPLY,
-            safety::ABUSE_REPLY_FR,
-        ] {
+        for line in [PRIVATE_REFUSAL_EN, PRIVATE_REFUSAL_FR] {
             assert!(REFUSAL_LINES.contains(&line), "{line:?} is not in the list");
         }
         let unique: HashSet<&str> = REFUSAL_LINES.iter().copied().collect();

@@ -88,14 +88,8 @@ pub struct BrainConfig {
     pub max_tool_rounds: u32,
     pub guard_url: Option<String>,
     pub guard_model: Option<String>,
-    /// What to answer when the turn has nothing to say. Replaces the two standing lines, in place.
-    pub empty_reply: Option<String>,
     pub memory: HonchoConfig,
 }
-
-/// Longer than this and the value is treated as a misconfiguration rather than a line: the answer
-/// that reaches a member is one sentence.
-const EMPTY_REPLY_MAX_CHARS: usize = 300;
 
 impl BrainConfig {
     pub fn from_env() -> Self {
@@ -124,21 +118,9 @@ impl BrainConfig {
                 .unwrap_or(DEFAULT_MAX_ROUNDS),
             guard_url,
             guard_model,
-            empty_reply: empty_reply_line(lookup("POKO_BRAIN_EMPTY_REPLY_MESSAGE")),
             memory: HonchoConfig::from_lookup(lookup),
         }
     }
-}
-
-/// The operator's line for a turn that has nothing to say. A blank is no line, and a value longer
-/// than a sentence is treated as a misconfiguration: the standing lines of `sanitize` answer those
-/// turns instead. The setting is never logged, and never joined to a line.
-fn empty_reply_line(raw: Option<String>) -> Option<String> {
-    let value = raw?.trim().to_string();
-    if value.is_empty() || value.chars().count() > EMPTY_REPLY_MAX_CHARS {
-        return None;
-    }
-    Some(value)
 }
 
 fn non_empty(value: Option<String>) -> Option<String> {
@@ -740,50 +722,6 @@ mod tests {
         providers.iter().map(|p| p.name.as_str()).collect()
     }
 
-    /// The line for a turn with nothing to say is one sentence or it is no line: blank, absent, and
-    /// over-long all leave the standing rules in place.
-    #[test]
-    fn the_operator_line_has_to_be_a_line() {
-        assert_eq!(empty_reply_line(None), None);
-        assert_eq!(empty_reply_line(Some("   \n ".to_string())), None);
-        assert_eq!(
-            empty_reply_line(Some("  Come back in a moment.  ".to_string())),
-            Some("Come back in a moment.".to_string())
-        );
-        let one_over = "a".repeat(EMPTY_REPLY_MAX_CHARS + 1);
-        assert_eq!(
-            empty_reply_line(Some(one_over)),
-            None,
-            "a paragraph is not a line"
-        );
-        let exact = "a".repeat(EMPTY_REPLY_MAX_CHARS);
-        assert_eq!(
-            empty_reply_line(Some(exact.clone())),
-            Some(exact),
-            "the bound itself is allowed"
-        );
-    }
-
-    #[test]
-    fn the_empty_reply_message_is_read_by_its_own_name() {
-        let configured = BrainConfig::from_lookup(&lookup(&[
-            ("DEEPSEEK_API_KEY", "sk-deepseek"),
-            ("POKO_BRAIN_EMPTY_REPLY_MESSAGE", " Ask again in a moment. "),
-        ]));
-        assert_eq!(
-            configured.empty_reply.as_deref(),
-            Some("Ask again in a moment.")
-        );
-        let unset = BrainConfig::from_lookup(&lookup(&[("DEEPSEEK_API_KEY", "sk-deepseek")]));
-        assert_eq!(unset.empty_reply, None);
-        let too_long = format!("x{}", "y".repeat(EMPTY_REPLY_MAX_CHARS));
-        let over = BrainConfig::from_lookup(&lookup(&[
-            ("DEEPSEEK_API_KEY", "sk-deepseek"),
-            ("POKO_BRAIN_EMPTY_REPLY_MESSAGE", &too_long),
-        ]));
-        assert_eq!(over.empty_reply, None);
-    }
-
     /// DeepSeek answers `deepseek_status`; Qoder always answers with [`QODER_REPLY`].
     struct FailoverTransport {
         deepseek_status: u16,
@@ -852,7 +790,6 @@ mod tests {
                 max_tool_rounds: 1,
                 guard_url: None,
                 guard_model: None,
-                empty_reply: None,
                 memory: HonchoConfig::disabled(),
             },
             health,

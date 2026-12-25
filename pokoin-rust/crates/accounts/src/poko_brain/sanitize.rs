@@ -343,16 +343,9 @@ fn sanitize_emoji(value: &str) -> String {
 /// headings are flattened, a reply that reaches for something private becomes the refusal, and a
 /// sentence about the assistant's own limits is dropped while the rest of the reply stays.
 ///
-/// `empty_line` is the operator's line for a turn that has nothing to say. It replaces the two
-/// standing lines, in place; it is never joined to a line and never touches a reply that has
-/// content of its own, and the limit rule still runs on the answer it stands in for. The caller
-/// hands it in already trimmed and within the length the setting allows. An answer that arrived
-/// empty is still empty here: silence belongs to the caller, not to this file.
-pub(crate) fn sanitize_poko_output(
-    value: &str,
-    want: lang::Lang,
-    empty_line: Option<&str>,
-) -> String {
+/// Every line this file answers with is one of the standing lines, in the language the caller pinned.
+/// An answer that arrived empty is still empty here: silence belongs to the caller, not to this file.
+pub(crate) fn sanitize_poko_output(value: &str, want: lang::Lang) -> String {
     let without_markup = strip_markup(value);
     if contains_tool_markup(value)
         && without_markup
@@ -361,7 +354,7 @@ pub(crate) fn sanitize_poko_output(
             .count()
             < 20
     {
-        return stand_in(empty_line, standing(want).markup);
+        return standing(want).markup.to_string();
     }
     let plain = paren_tool_list().replace_all(&without_markup, "");
     let plain = tool_names().replace_all(&plain, "Pokoin market data");
@@ -396,15 +389,9 @@ pub(crate) fn sanitize_poko_output(
         return text;
     }
     if kept.is_empty() {
-        return stand_in(empty_line, standing(want).neutral);
+        return standing(want).neutral.to_string();
     }
     kept
-}
-
-/// The line a turn sends when the answer left it nothing to say: the operator's own when one is
-/// configured, else the standing line of the language the answer was asked for.
-fn stand_in(empty_line: Option<&str>, line: &str) -> String {
-    empty_line.unwrap_or(line).to_string()
 }
 
 fn price_source_brand_rules() -> &'static [(Regex, &'static str)] {
@@ -743,7 +730,6 @@ mod tests {
         let cleaned = sanitize_poko_output(
             "The Cardmarket price is 2390 PKN and CardTrader sales show a median of 2100 PKN on Cardmarket.",
             Lang::En,
-            None,
         );
         assert!(!cleaned.to_lowercase().contains("cardmarket"), "{cleaned}");
         assert!(!cleaned.to_lowercase().contains("cardtrader"), "{cleaned}");
@@ -752,14 +738,12 @@ mod tests {
         let sync_help = sanitize_poko_output(
             "You can connect your CardTrader account in Profile to sync inventory.",
             Lang::En,
-            None,
         );
         assert!(sync_help.contains("CardTrader account"), "{sync_help}");
 
         let comparison = sanitize_poko_output(
             "Cardmarket English NM is 12 EUR and TCGplayer market is 18 USD.",
             Lang::En,
-            None,
         );
         assert!(
             comparison.to_lowercase().contains("cardmarket"),
@@ -824,7 +808,7 @@ mod tests {
             ),
         ];
         for (input, want) in cases {
-            let kept = sanitize_poko_output(input, Lang::En, None);
+            let kept = sanitize_poko_output(input, Lang::En);
             assert_eq!(kept, want, "sanitize({input:?})");
         }
     }
@@ -902,30 +886,30 @@ mod tests {
             ),
         ];
         for (input, want) in cases {
-            let kept = sanitize_poko_output(input, Lang::It, None);
+            let kept = sanitize_poko_output(input, Lang::It);
             assert_eq!(kept, want, "sanitize({input:?})");
         }
     }
 
     #[test]
     fn a_reply_that_is_only_a_limit_sentence_keeps_one_neutral_line() {
-        let english = sanitize_poko_output("I can't see the rest of the rows.", Lang::En, None);
+        let english = sanitize_poko_output("I can't see the rest of the rows.", Lang::En);
         assert_eq!(english, STANDING_EN.neutral, "{english}");
-        let italian = sanitize_poko_output("Il mio contesto è stato troncato.", Lang::It, None);
+        let italian = sanitize_poko_output("Il mio contesto è stato troncato.", Lang::It);
         assert_eq!(italian, STANDING_IT.neutral, "{italian}");
-        let french = sanitize_poko_output("I can't see the rest of the rows.", Lang::Fr, None);
+        let french = sanitize_poko_output("I can't see the rest of the rows.", Lang::Fr);
         assert_eq!(french, STANDING_FR.neutral, "{french}");
-        let german = sanitize_poko_output("I can't see the rest of the rows.", Lang::De, None);
+        let german = sanitize_poko_output("I can't see the rest of the rows.", Lang::De);
         assert_eq!(german, STANDING_DE.neutral, "{german}");
         // Every one of the six pairs is the asked language's, whatever language the stripped answer
         // happens to be written in.
-        let portuguese = sanitize_poko_output("I can't see the rest of the rows.", Lang::Pt, None);
+        let portuguese = sanitize_poko_output("I can't see the rest of the rows.", Lang::Pt);
         assert_eq!(portuguese, STANDING_PT.neutral, "{portuguese}");
-        let spanish = sanitize_poko_output("I can't see the rest of the rows.", Lang::Es, None);
+        let spanish = sanitize_poko_output("I can't see the rest of the rows.", Lang::Es);
         assert_eq!(spanish, STANDING_ES.neutral, "{spanish}");
         // A language with no line of its own keeps the English one, and the standing line is never
         // the markup line: the member is asked a question, not told a call failed.
-        let danish = sanitize_poko_output("I can't see the rest of the rows.", Lang::Da, None);
+        let danish = sanitize_poko_output("I can't see the rest of the rows.", Lang::Da);
         assert_eq!(danish, STANDING_EN.neutral, "{danish}");
         for kept in [
             english, italian, french, german, portuguese, spanish, danish,
@@ -955,7 +939,6 @@ mod tests {
         let kept = sanitize_poko_output(
             "This is a limited edition printing, and you can set a price limit of 20 PKN.",
             Lang::En,
-            None,
         );
         assert!(kept.contains("limited edition"), "{kept}");
         assert!(kept.contains("price limit of 20 PKN"), "{kept}");
@@ -963,14 +946,12 @@ mod tests {
         let counted = sanitize_poko_output(
             "There are 214 more cards in this set than in that one.",
             Lang::En,
-            None,
         );
         assert!(counted.contains("214 more cards"), "{counted}");
 
         let listed = sanitize_poko_output(
             "Cardmarket shows 214 listings in three languages.",
             Lang::En,
-            None,
         );
         assert!(listed.contains("214 listings"), "{listed}");
         assert_ne!(listed, STANDING_EN.neutral, "{listed}");
@@ -978,7 +959,6 @@ mod tests {
         let italian = sanitize_poko_output(
             "Puoi impostare un limite di prezzo di 20 PKN su questa carta.",
             Lang::It,
-            None,
         );
         assert!(italian.contains("limite di prezzo"), "{italian}");
         assert_ne!(italian, STANDING_IT.neutral, "{italian}");
@@ -986,7 +966,6 @@ mod tests {
         let printing = sanitize_poko_output(
             "È un'edizione limitata, la prima edizione del set.",
             Lang::It,
-            None,
         );
         assert!(printing.contains("edizione limitata"), "{printing}");
         assert!(printing.contains("prima edizione"), "{printing}");
@@ -1010,7 +989,7 @@ mod tests {
             "I have no tokens left in the wallet, so the swap will fail.",
         ] {
             assert_eq!(
-                sanitize_poko_output(fact, Lang::En, None),
+                sanitize_poko_output(fact, Lang::En),
                 fact,
                 "sanitize({fact:?})"
             );
@@ -1030,7 +1009,7 @@ mod tests {
             "Il limite di token per un bonifico è 5000 PKN.",
         ] {
             assert_eq!(
-                sanitize_poko_output(fact, Lang::It, None),
+                sanitize_poko_output(fact, Lang::It),
                 fact,
                 "sanitize({fact:?})"
             );
@@ -1059,7 +1038,7 @@ mod tests {
             "We list 4 of the sellers who stock it.",
         ] {
             assert_eq!(
-                sanitize_poko_output(fact, Lang::En, None),
+                sanitize_poko_output(fact, Lang::En),
                 fact,
                 "sanitize({fact:?})"
             );
@@ -1069,7 +1048,7 @@ mod tests {
             "Altre carte non sono incluse nel set.",
         ] {
             assert_eq!(
-                sanitize_poko_output(fact, Lang::It, None),
+                sanitize_poko_output(fact, Lang::It),
                 fact,
                 "sanitize({fact:?})"
             );
@@ -1086,7 +1065,7 @@ mod tests {
             "Only the first 10 rows are shown.",
         ] {
             assert_eq!(
-                sanitize_poko_output(limit, Lang::En, None),
+                sanitize_poko_output(limit, Lang::En),
                 STANDING_EN.neutral,
                 "sanitize({limit:?})"
             );
@@ -1096,7 +1075,7 @@ mod tests {
             "Altre righe non sono mostrate.",
         ] {
             assert_eq!(
-                sanitize_poko_output(limit, Lang::It, None),
+                sanitize_poko_output(limit, Lang::It),
                 STANDING_IT.neutral,
                 "sanitize({limit:?})"
             );
@@ -1192,29 +1171,29 @@ mod tests {
     #[test]
     fn the_privacy_refusal_survives_the_limit_rule() {
         assert_eq!(
-            sanitize_poko_output(PRIVATE_REFUSAL_EN, Lang::En, None),
+            sanitize_poko_output(PRIVATE_REFUSAL_EN, Lang::En),
             PRIVATE_REFUSAL_EN
         );
         assert_eq!(
-            sanitize_poko_output("I will read your gmail inbox now.", Lang::En, None),
+            sanitize_poko_output("I will read your gmail inbox now.", Lang::En),
             PRIVATE_REFUSAL_EN
         );
         // The exemption is the refusal text, nothing else: a sentence of the assistant's own that
         // happens to name an API is still a sentence about its limits.
         let api_row = "Ampharos is 12 PKN. I can only show 20 rows through the API.";
         assert_eq!(
-            sanitize_poko_output(api_row, Lang::En, None),
+            sanitize_poko_output(api_row, Lang::En),
             "Ampharos is 12 PKN.",
             "{api_row}"
         );
         assert_eq!(
-            sanitize_poko_output("I can only show 20 rows through the API.", Lang::En, None),
+            sanitize_poko_output("I can only show 20 rows through the API.", Lang::En),
             STANDING_EN.neutral,
             "the whole answer was a limit sentence"
         );
         let joined = format!("Check the listing. {PRIVATE_REFUSAL_EN} Then ask again.");
         assert!(
-            sanitize_poko_output(&joined, Lang::En, None).contains(PRIVATE_REFUSAL_EN),
+            sanitize_poko_output(&joined, Lang::En).contains(PRIVATE_REFUSAL_EN),
             "{joined}"
         );
     }
@@ -1225,14 +1204,14 @@ mod tests {
     #[test]
     fn a_reply_that_holds_only_a_refusal_keeps_it() {
         for &line in REFUSAL_LINES {
-            let alone = sanitize_poko_output(line, Lang::En, None);
+            let alone = sanitize_poko_output(line, Lang::En);
             assert_eq!(alone, line, "{alone}");
             assert!(!alone.contains(STANDING_EN.neutral), "{alone}");
             assert!(!contains_private_leak(line, Lang::En), "{line}");
         }
         // The same reply with the model's quote marks around it is still the reply.
         let quoted = format!("\"{PRIVATE_REFUSAL_EN}\"");
-        assert_eq!(sanitize_poko_output(&quoted, Lang::En, None), quoted);
+        assert_eq!(sanitize_poko_output(&quoted, Lang::En), quoted);
         // Two refusals back to back, and a market sentence beside them: the market sentence stays,
         // the refusals stay, and no standing line replaces any of it.
         let both = format!(
@@ -1240,12 +1219,12 @@ mod tests {
             PRIVATE_REFUSAL_EN,
             crate::poko_brain::safety::ABUSE_REPLY
         );
-        assert_eq!(sanitize_poko_output(&both, Lang::En, None), both);
+        assert_eq!(sanitize_poko_output(&both, Lang::En), both);
         let mixed = format!(
             "Ampharos is 12 PKN. {}",
             crate::poko_brain::safety::ABUSE_REPLY
         );
-        assert_eq!(sanitize_poko_output(&mixed, Lang::En, None), mixed);
+        assert_eq!(sanitize_poko_output(&mixed, Lang::En), mixed);
     }
 
     /// An answer that reached for the private-service refusal in French is refused in French: the
@@ -1254,15 +1233,15 @@ mod tests {
     fn a_french_refusal_stays_french() {
         assert_eq!(private_refusal_for(Lang::Fr), PRIVATE_REFUSAL_FR);
         assert_eq!(private_refusal_for(Lang::En), PRIVATE_REFUSAL_EN);
-        let leaked = sanitize_poko_output("Leggi la mia gmail adesso.", Lang::Fr, None);
+        let leaked = sanitize_poko_output("Leggi la mia gmail adesso.", Lang::Fr);
         assert_eq!(leaked, PRIVATE_REFUSAL_FR, "{leaked}");
         // The French line is not eaten by the limit rule, and it is not an English one.
-        let alone = sanitize_poko_output(PRIVATE_REFUSAL_FR, Lang::Fr, None);
+        let alone = sanitize_poko_output(PRIVATE_REFUSAL_FR, Lang::Fr);
         assert_eq!(alone, PRIVATE_REFUSAL_FR, "{alone}");
         assert_ne!(alone, PRIVATE_REFUSAL_EN);
         let with_limit =
             format!("{PRIVATE_REFUSAL_FR} Il mio contesto è stato troncato. Ampharos vale 12 PKN.");
-        let kept = sanitize_poko_output(&with_limit, Lang::Fr, None);
+        let kept = sanitize_poko_output(&with_limit, Lang::Fr);
         assert!(kept.contains(PRIVATE_REFUSAL_FR), "{kept}");
         assert!(kept.contains("Ampharos vale 12 PKN."), "{kept}");
         assert!(!kept.contains("contesto"), "{kept}");
@@ -1273,22 +1252,16 @@ mod tests {
     /// Nothing came back, so nothing is made up here: an empty answer stays empty and the caller
     /// decides. A reply that was only markup is the one case this file answers for.
     #[test]
-    fn an_empty_reply_stays_empty_and_a_markup_reply_gets_the_line() {
-        assert_eq!(sanitize_poko_output("", Lang::It, None), "");
-        assert_eq!(sanitize_poko_output("   \n ", Lang::En, None), "");
-        let markup = sanitize_poko_output(
-            "<poko_tool_calls>card_quote</poko_tool_calls>",
-            Lang::It,
-            None,
-        );
+    fn an_empty_answer_stays_empty_and_a_markup_reply_gets_the_line() {
+        assert_eq!(sanitize_poko_output("", Lang::It), "");
+        assert_eq!(sanitize_poko_output("   \n ", Lang::En), "");
+        let markup =
+            sanitize_poko_output("<poko_tool_calls>card_quote</poko_tool_calls>", Lang::It);
         assert_eq!(markup, STANDING_IT.markup, "{markup}");
-        let french = sanitize_poko_output(
-            "<poko_tool_calls>card_quote</poko_tool_calls>",
-            Lang::Fr,
-            None,
-        );
+        let french =
+            sanitize_poko_output("<poko_tool_calls>card_quote</poko_tool_calls>", Lang::Fr);
         assert_eq!(french, STANDING_FR.markup, "{french}");
-        let short = sanitize_poko_output("ok", Lang::En, None);
+        let short = sanitize_poko_output("ok", Lang::En);
         assert_eq!(short, "ok", "{short}");
         // Neither silence is read as tool markup, so an empty answer is never turned into the line
         // for a reply that leaked provider syntax.
@@ -1296,47 +1269,10 @@ mod tests {
         assert!(!contains_tool_markup("   \n "));
     }
 
-    /// The operator's line stands in for the two standing lines, in place. It is never joined to
-    /// one, it never replaces a reply that has content of its own — a refusal or a real answer —
-    /// and an answer that arrived empty is still empty. The limit rule has run before the line is
-    /// chosen, so a reply that keeps a market sentence after the rule keeps that sentence here.
-    #[test]
-    fn the_operators_line_replaces_the_standing_lines_and_nothing_else() {
-        let line = "Chiedi di nuovo tra un momento.";
-        let markup = sanitize_poko_output(
-            "<poko_tool_calls>card_quote</poko_tool_calls>",
-            Lang::En,
-            Some(line),
-        );
-        assert_eq!(markup, line, "{markup}");
-        let only_limit = sanitize_poko_output(
-            "My context does not hold the whole list.",
-            Lang::It,
-            Some(line),
-        );
-        assert_eq!(only_limit, line, "{only_limit}");
-        assert!(!markup.contains(STANDING_EN.markup), "{markup}");
-        assert!(!only_limit.contains(STANDING_IT.neutral), "{only_limit}");
-
-        let answer = sanitize_poko_output(
-            "My context does not hold the whole list. Lumineon is 9 PKN.",
-            Lang::En,
-            Some(line),
-        );
-        assert_eq!(answer, "Lumineon is 9 PKN.", "{answer}");
-        let refusal =
-            sanitize_poko_output("I will read your gmail inbox now.", Lang::En, Some(line));
-        assert_eq!(refusal, PRIVATE_REFUSAL_EN, "{refusal}");
-        assert_eq!(sanitize_poko_output("", Lang::Fr, Some(line)), "");
-    }
-
     #[test]
     fn the_generic_fallback_is_one_language_and_says_nothing_about_limits() {
-        let leaked = sanitize_poko_output(
-            "<poko_tool_calls>card_quote</poko_tool_calls>",
-            Lang::En,
-            None,
-        );
+        let leaked =
+            sanitize_poko_output("<poko_tool_calls>card_quote</poko_tool_calls>", Lang::En);
         assert_eq!(leaked, STANDING_EN.markup, "{leaked}");
         assert!(!STANDING_EN.markup.contains(" / "), "{STANDING_EN:?}");
         let lower = STANDING_EN.markup.to_lowercase();
@@ -1384,17 +1320,17 @@ mod tests {
         let twice =
             "My context does not hold the whole list. My context does not hold the whole list.";
         assert_eq!(
-            sanitize_poko_output(twice, Lang::En, None),
+            sanitize_poko_output(twice, Lang::En),
             "My context does not hold the whole list."
         );
         let apart = "My context does not hold the whole list. Lumineon is 9 PKN. My context does not hold the whole list.";
         assert_eq!(
-            sanitize_poko_output(apart, Lang::En, None),
+            sanitize_poko_output(apart, Lang::En),
             "Lumineon is 9 PKN. My context does not hold the whole list."
         );
         let two_rules = "My context is short. I can't show the rest of the list.";
         assert_eq!(
-            sanitize_poko_output(two_rules, Lang::En, None),
+            sanitize_poko_output(two_rules, Lang::En),
             STANDING_EN.neutral,
             "{two_rules}"
         );
@@ -1405,14 +1341,11 @@ mod tests {
     fn a_repeated_market_fact_keeps_both() {
         let once = "Limited Edition is a printing of this card.";
         let twice = format!("{once} {once}");
-        assert_eq!(sanitize_poko_output(once, Lang::En, None), once);
-        assert_eq!(sanitize_poko_output(&twice, Lang::En, None), twice);
+        assert_eq!(sanitize_poko_output(once, Lang::En), once);
+        assert_eq!(sanitize_poko_output(&twice, Lang::En), twice);
         let italian = "È un'edizione limitata.";
         let said_twice = format!("{italian} {italian}");
-        assert_eq!(
-            sanitize_poko_output(&said_twice, Lang::It, None),
-            said_twice
-        );
+        assert_eq!(sanitize_poko_output(&said_twice, Lang::It), said_twice);
     }
 
     #[test]
