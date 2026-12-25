@@ -3719,7 +3719,9 @@ async fn poko_chat_post_without_silver_is_refused_and_writes_nothing() {
 #[tokio::test]
 async fn poko_chat_post_without_a_user_document_is_refused() {
     let transport = ScriptedTransport::new();
-    transport.on("users/ghost-user", |_| HttpResponse::json(404, serde_json::json!({})));
+    transport.on("users/ghost-user", |_| {
+        HttpResponse::json(404, serde_json::json!({}))
+    });
     let app = router(test_state(&transport));
     let now = chrono::Utc::now().timestamp();
     let token = sign_id_token(id_token_claims("ghost-user", "a@b.co", now));

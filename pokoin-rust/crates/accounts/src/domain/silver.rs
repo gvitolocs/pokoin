@@ -31,7 +31,11 @@ pub fn is_admin_profile(doc: &Document) -> bool {
         .and_then(|roles| roles.as_array().cloned())
         .unwrap_or_default()
         .iter()
-        .any(|entry| entry.as_str().is_some_and(|role| role.eq_ignore_ascii_case("admin")))
+        .any(|entry| {
+            entry
+                .as_str()
+                .is_some_and(|role| role.eq_ignore_ascii_case("admin"))
+        })
 }
 
 /// The Silver rule over plain values: an admin, or a `silverUntil` strictly
