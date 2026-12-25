@@ -15,10 +15,16 @@ without them every mask is cleaned on size alone, which is what runs today.
 ``--rects FILE.jsonl`` additionally cuts every full-art silhouette to the rectangle its
 card's painting is visible through, so the printed text the figure is painted under lifts
 with it (docs/FIGURE_MASKS.md, "Printed text under the silhouette").  A version's rectangle is
-the one measured on the scan its grounding row names, and only when that scan is unknown does
-it fall back to the median of the version's cards.  The cut lands ``--clip-margin`` thousandths
+the measurement of the card its grounding row is -- that row's ``ct_id``, its ``image_key``, or the
+``image`` column of ``--cards``, in that order -- and only when none of the three answers does it
+fall back to the median of the version's cards.  The cut lands ``--clip-margin`` thousandths
 of the card above the rectangle's bottom, because a card's last text line starts above the line
-the frame draws.  ``--rects`` is off by default, and a run without it writes the same bytes it
+the frame draws, and it fades over exactly those rows; ``--clip-margin 0`` cuts the frame's own edge
+and leaves it hard, and so does a rectangle whose bottom is the card's own bottom, because there is
+no printed line under that one to clear.  A rectangle that is the whole card is refused before
+anything is written: it
+measured no frame at all, and a cut to it takes the figure off the mask while reporting a clip that
+ran.  ``--rects`` is off by default, and a run without it writes the same bytes it
 wrote before the option existed; a run with it has to name its ``--out``, so a first clip can
 never land on the directory the site reads.
 
@@ -42,14 +48,14 @@ BUILDER = Path(__file__).with_name("build-artwork-figure-masks.py")
 
 _BUILDER_MOD = None
 
-# The bottom of the picture is a printed text line, not the edge of a drawing, so a silhouette
-# cut there must not read as a line drawn across the figure: the last rows of the kept body
-# fade over 1% of the card instead of stopping.
-BOTTOM_RAMP_CARD_FRACTION = 0.01
 # A card's first attack row is printed *inside* the illustration, so a cut on the frame's own
 # bottom edge leaves that row's top on the silhouette. 12 thousandths is above a printed line and
 # below the belly of a creature that reaches the bottom of its painting.
 CLIP_MARGIN_THOUSANDTHS = 12
+# The bottom of the picture is a line of print, not the edge of a drawing, so the rows a cut lifts
+# away from the figure fade rather than stop: the ramp is the lift, which is why it has no constant
+# of its own.  A lift of none is a cut sitting on the frame's edge, and that one stays hard -- its
+# last row is the creature's own bottom, and a fade there takes its feet off.
 # A clip-only run re-joins nothing, so it has to undo what the cut itself did: a piece the cut
 # separated from the body and that is under 2% of it is a strip of the text band, not a part.
 LOOSE_PIECE_SHARE = 0.02
@@ -111,38 +117,49 @@ def hard_clip(alpha: np.ndarray, rect: list[int]) -> np.ndarray:
     return kept
 
 
-def fade_bottom(alpha: np.ndarray, rect: list[int]) -> np.ndarray:
-    """Ease the kept rows out over the last ``BOTTOM_RAMP_CARD_FRACTION`` of the card.
+def lift_rows(margin: float, height: int) -> int:
+    """How many rows ``--clip-margin`` takes off the bottom of a window.
 
-    A row one ramp-height above the cut is untouched, so the fade sits on the cut alone and
-    the figure's own body keeps the alpha the mask gave it.
+    The same number is how far the cut's soft end reaches, and a margin of none lifts no rows, so
+    the cut it asks for is a hard one.
+    """
+    return max(0, round(margin * height / 1000))
+
+
+def fade_bottom(alpha: np.ndarray, rect: list[int], ramp: int) -> np.ndarray:
+    """Ease the last ``ramp`` rows inside ``rect`` out, the bottom one of them emptily.
+
+    A cut that reads as a line drawn across the figure is what this hides, so the ramp is the lift
+    it stands in for, and it never eats a window: the row above the fade keeps the alpha the mask
+    gave it, which on a card is the creature's own body.
     """
     left, top, right, bottom = rect
+    ramp = min(ramp, bottom - top - 1)
+    if ramp < 1 or right <= left:
+        return alpha
     faded = alpha.copy()
-    ramp = max(1, round(BOTTOM_RAMP_CARD_FRACTION * alpha.shape[0]))
-    first = max(top, bottom - ramp)
-    if bottom > first and right > left:
-        block = faded[first:bottom, left:right].astype(np.float64)
-        weights = (bottom - np.arange(first, bottom)) / (ramp + 1)
-        faded[first:bottom, left:right] = (block * weights[:, None]).astype(np.uint8)
+    first = bottom - ramp
+    block = faded[first:bottom, left:right].astype(np.float64)
+    weights = (bottom - 1 - np.arange(first, bottom)) / ramp
+    faded[first:bottom, left:right] = (block * weights[:, None]).astype(np.uint8)
     return faded
 
 
-def clip_to_rect(alpha: np.ndarray, rect: list[int]) -> np.ndarray:
-    """Cut the picture rectangle out of an 8-bit alpha and soften the bottom of the cut."""
-    return fade_bottom(hard_clip(alpha, rect), rect)
+def clip_to_rect(alpha: np.ndarray, rect: list[int], ramp: int) -> np.ndarray:
+    """Cut the picture rectangle out of an 8-bit alpha, fading its bottom over ``ramp`` rows."""
+    return fade_bottom(hard_clip(alpha, rect), rect, ramp)
 
 
 def clip_margin(rect: list[int], margin: float, height: int) -> list[int]:
     """Move a window's bottom up by ``margin`` thousandths of the card's height.
 
-    The raised line is the window the cut and the ramp both run on, so the fade sits above the
-    print it is meant to hide rather than at the frame's edge.  A window is never emptied: one row
-    of the creature survives, because an empty one is a silhouette erased.
+    The raised line is the window the cut runs on, and the rows it lifts are the rows the cut fades
+    through, so the soft end sits above the print it is meant to hide rather than on the creature.
+    A window is never emptied: one row of the creature survives, because an empty one is a
+    silhouette erased.
     """
     left, top, right, bottom = rect
-    rows = round(margin * height / 1000)
-    return [left, top, right, min(height, max(top + 1, bottom - rows))]
+    return [left, top, right, min(height, max(top + 1, bottom - lift_rows(margin, height)))]
 
 
 def drop_cut_pieces(cut: np.ndarray, source: np.ndarray, floor: float) -> np.ndarray:
@@ -179,9 +196,9 @@ def drop_cut_pieces(cut: np.ndarray, source: np.ndarray, floor: float) -> np.nda
     return softened
 
 
-def clip_only_alpha(alpha: np.ndarray, rect: list[int]) -> np.ndarray:
-    """The window with a softened bottom, minus the strips the cut tore off the body."""
-    return drop_cut_pieces(clip_to_rect(alpha, rect), alpha, LOOSE_PIECE_SHARE)
+def clip_only_alpha(alpha: np.ndarray, rect: list[int], ramp: int) -> np.ndarray:
+    """The window with its lifted rows faded, minus the strips the cut tore off the body."""
+    return drop_cut_pieces(clip_to_rect(alpha, rect, ramp), alpha, LOOSE_PIECE_SHARE)
 
 
 def copy_whole(src: Path, out: Path, name: str) -> None:
@@ -209,6 +226,11 @@ def clean_one(job: tuple) -> tuple[str, bool]:
     once kept for being near them is litter the moment they are gone.  ``clip_only`` skips that
     second clean -- the served mask is the answer to a different question, and re-asking it is
     what moved a framed Squirtle's flowers -- and reaches only the pieces this cut separated.
+
+    The rows the cut fades are the rows its margin lifted, so ``margin`` is read once here and
+    travels to both: a run asked to cut on the frame's own edge gets a hard edge.  A window that ends
+    on the card's own bottom has no printed line under it to lift away, so the margin is read as none
+    there too, and the figure keeps the alpha of its last row.
     """
     src, out, name, figures, pad, gap, rect, margin, clip_only = job
     try:
@@ -219,12 +241,12 @@ def clean_one(job: tuple) -> tuple[str, bool]:
         with Image.open(src / name) as image:
             alpha = np.asarray(image.getchannel("A"))
         height, width = alpha.shape
-        pixels = (
-            clip_margin(builder.rect_pixels(rect, width, height), margin, height)
-            if rect is not None else None
-        )
+        measured = builder.rect_pixels(rect, width, height) if rect is not None else None
+        margin = 0.0 if measured is None or measured[3] >= height else margin
+        rows = lift_rows(margin, height)
+        pixels = clip_margin(measured, margin, height) if measured is not None else None
         if clip_only:
-            builder.write_alpha(clip_only_alpha(alpha, pixels), out / name)
+            builder.write_alpha(clip_only_alpha(alpha, pixels, rows), out / name)
             return name, True
         boxes = keep_boxes(builder, figures, width, height, pad, gap)
         cleaned = builder.clean_mask(alpha > 0, keep_boxes=boxes)
@@ -233,7 +255,7 @@ def clean_one(job: tuple) -> tuple[str, bool]:
             return name, True
         cut = hard_clip(builder.mask_alpha(cleaned), pixels)
         rest = builder.clean_mask(cut > 0, keep_boxes=boxes)
-        builder.write_alpha(fade_bottom(hard_clip(builder.mask_alpha(rest), pixels), pixels), out / name)
+        builder.write_alpha(clip_to_rect(builder.mask_alpha(rest), pixels, rows), out / name)
         return name, True
     except Exception:  # noqa: BLE001 - leave the source untouched on any failure
         return name, False
@@ -249,22 +271,23 @@ def main(argv: list[str] | None = None) -> int:
         "--rects",
         type=Path,
         default=None,
-        help="picture rectangles JSONL (ct_id, version, layout, usable, rect, image_key): cuts a "
+        help="picture rectangles JSONL (ct_id, version, layout, usable, rect, scan_file): cuts a "
              "full-art silhouette to its painting, so printed text does not lift with the figure",
     )
     parser.add_argument(
         "--cards",
         type=Path,
         default=None,
-        help="leftover card list CSV (ct_id, version, layout): the version of a rect record "
-             "that carries none (read with --rects)",
+        help="leftover card list CSV (ct_id, version, layout, image): the version of a rect record "
+             "that carries none, and which card of a version a scan file belongs to (read with --rects)",
     )
     parser.add_argument(
         "--clip-margin",
         type=float,
         default=CLIP_MARGIN_THOUSANDTHS,
         help=f"thousandths of the card to cut above the rectangle's bottom, so the last printed "
-             f"line does not stay on the silhouette (default: {CLIP_MARGIN_THOUSANDTHS})",
+             f"line does not stay on the silhouette, and how far the cut fades (default: "
+             f"{CLIP_MARGIN_THOUSANDTHS}; 0 cuts the frame's own edge and leaves it hard)",
     )
     parser.add_argument(
         "--clip-only",
@@ -290,6 +313,16 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(f"--rects is not a file: {args.rects}")
         if args.cards is not None and not args.cards.is_file():
             parser.error(f"--cards is not a file: {args.cards}")
+        # Checked before the destination is created, because a file of windows that answers the
+        # whole card for some of them is a measurement nobody read, and cutting to it takes the
+        # figure off the mask while reporting a clip that ran.
+        at_fault = builder.whole_card_rects(args.rects)
+        if at_fault:
+            parser.error(
+                "--rects was measured without a frame on "
+                f"{len(at_fault)} card(s), and a rectangle that is the whole card cuts away the "
+                f"whole figure: ct_id={' ct_id='.join(at_fault[:5])}"
+            )
     builder.resolve_prompt_options(parser, args)
 
     src = args.src or (builder.REPLICA / "figure-masks")
@@ -297,8 +330,8 @@ def main(argv: list[str] | None = None) -> int:
     builder.resolve_dirs(src, out, "--src")
     # The box is part of the same change as the geometry, so it travels with the flag.
     grounded = load_figures(builder, args.jsonl) if builder.prompt_geometry_wanted(args) else {}
-    # A silhouette is drawn on one scan, and that scan's own window is the only rectangle that
-    # fits it, so the grounding rows are what picks the record out of the version's cards.
+    # A silhouette is drawn on one card's scan, and that card's window is the only rectangle that
+    # fits it, so the grounding row is what picks the record out of the version's cards.
     rects, summary = (
         builder.picture_rects(
             args.rects,
@@ -323,15 +356,19 @@ def main(argv: list[str] | None = None) -> int:
         clipped = sum(1 for job in jobs if job[6] is not None)
         print(
             f"rects records={summary['records']} usable={summary['usable']} "
-            f"by_scan={summary['by_scan']} by_agreement={summary['by_agreement']} "
+            f"windowed={summary['windowed']} by_scan={summary['by_scan']} "
+            f"by_agreement={summary['by_agreement']} "
             f"not_clipped={summary['not_clipped']} without_version={summary['no_version']}",
             flush=True,
         )
         print(f"clipped to the picture: {clipped}; written whole: {len(jobs) - clipped}", flush=True)
         if args.clip_only:
+            edge = (
+                f"the bottom raised {args.clip_margin} thousandths and faded over those rows"
+                if args.clip_margin else "a hard cut on the frame's own edge"
+            )
             print(
-                f"clip only: no clean-up, the bottom raised {args.clip_margin} thousandths, and a "
-                f"mask with no window copied as it is",
+                f"clip only: no clean-up, {edge}, and a mask with no window copied as it is",
                 flush=True,
             )
 

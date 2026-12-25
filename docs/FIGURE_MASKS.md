@@ -363,7 +363,9 @@ of the catalog is still measured. One unreadable WebP in 10,276 is a row, not an
 
 The report line gains every measurement plus `"suspect"`, and the run ends with one line per
 check: count and share of the rows. A check whose enabling option was not given prints
-`not measured` rather than a zero, which would read like a clean catalog.
+`not measured for N rows` rather than a zero, which would read like a clean catalog. A check that
+was asked for and still found most rows unread — `text-under-mask` and `straight-side` only see a
+version the rectangle file named a window for — divides by the rows it read and says so on the line.
 
 | Option | Effect |
 | --- | --- |
@@ -371,8 +373,8 @@ check: count and share of the rows. A check whose enabling option was not given 
 | `--enforce` | a suspect version fails: the pass list holds only versions failing no check, suspect or legacy. **Off by default** — nothing about today's uploads changes until the counts on the live set are read. |
 | `--cards DIR` | read the leftover scans; enables `colour-cluster`. |
 | `--previous-masks DIR` | enables `lost-part`. |
-| `--rects FILE.jsonl` | the picture windows; enables `text-under-mask` and `straight-side`. The same file `clean-figure-masks.py --rects` cuts with, and picked the same way — by the `image_key` of the `--jsonl` row — so a report and a clip agree by construction. Refused if it is not a file. |
-| `--rect-cards FILE.csv` | the `ct_id → version, layout` list for a rect record that carries no version of its own. `--cards` is the scans directory, so the version list needs its own name here. |
+| `--rects FILE.jsonl` | the picture windows; enables `text-under-mask` and `straight-side`. The same file `clean-figure-masks.py --rects` cuts with, and picked the same way — by the card the `--jsonl` row says its mask was drawn on — so a report and a clip agree by construction. Refused if it is not a file. |
+| `--rect-cards FILE.csv` | the `ct_id → version, layout, image` list for a rect record that carries no version of its own, and the card a scan file belongs to. `--cards` is the scans directory, so the version list needs its own name here. |
 
 Calibrate before enforcing: measure the live set without touching any pass list, then
 rebuild a slice into a new directory and compare it against what is served.
@@ -388,34 +390,40 @@ print a mask is still carrying.
 
 The rectangle comes from the cards, not from the mask, because several cards share one artwork and
 one card's measurement is one card's margin. A record is `{ct_id, version, layout, usable,
-rect: {x, y, w, h}, image_key}` in thousandths of the scan, where `image_key` names the scan file the
-rectangle was measured on and `version`/`layout` may be left to `--cards FILE.csv` (whose header
-carries `ct_id,version,layout`). A silhouette is drawn in the frame of one scan, so the version's
-rectangle is the record whose `image_key` is the scan the grounding row names (so `--rects` reads
-`--jsonl` too) — matched on the file
-name alone, without its directory, extension or case — whatever the version's other printings
-measured. Only when that scan is unknown does it fall back to the median of the usable records, and
-only while every edge of theirs agrees within `RECT_EDGE_SLACK` — 40 thousandths of the scan, about
-one printed text line on a 1180-px scan, which is far more than two readings of one scan differ by and
-less than two printings of one painting do. A version with no usable rectangle, or whose cards
-disagree with no scan to settle them, is written whole and counted in the run's `not_clipped=` line:
-a cut placed between two answers that far apart is wrong on both. The run prints which rule placed
-each version — `by_scan=` its own frame, `by_agreement=` the middle of its cards, `not_clipped=`
+rect: {x, y, w, h}, scan_file}` in thousandths of the scan, where `scan_file` is the path of the scan
+the rectangle was measured on — and may be missing entirely — while `version` and `layout` may be left
+to `--cards FILE.csv`, whose header carries `ct_id,version,layout,image`. A silhouette is drawn in the
+frame of one scan, so a version's rectangle is the record that answers for *that* scan, looked for in
+this order and stopping at the first hit: the record whose `ct_id` is the grounding row's, compared as
+text, since a row quotes it and a record writes it a number; the record whose `scan_file` has the base
+name of the row's `image_key` (with or without its extension, either case, a directory or none); and
+the record of the card in `--cards` whose `image` is that same file, which is how a measurement that
+lost its own path is still known to belong to this card. Only when none of the three answers does it
+fall back to the median of the version's usable records, and only while every edge of theirs agrees
+within `RECT_EDGE_SLACK` — 40 thousandths of the scan, about one printed text line on a 1180-px scan,
+which is far more than two readings of one scan differ by and less than two printings of one painting
+do. A version with no usable rectangle, or whose cards disagree with no scan to settle them, is written
+whole and counted in the run's `not_clipped=` line: a cut placed between two answers that far apart is
+wrong on both. The run prints how many versions got a window at all (`windowed=`) and which rule placed
+each of them — `by_scan=` its own frame, `by_agreement=` the middle of its cards, `not_clipped=`
 neither.
 
 What the clip does, in order: clean the mask as the builder would, hard-cut everything outside the
 window, clean **again** (the cut detaches flakes that the print below the picture was holding to the
 creature by four pixels of paint, and an island the size rule kept for being near them is litter the
 moment they are gone), cut once more so the second clean cannot lean a pixel back over the edge, and
-fade the last rows of the window out over `BOTTOM_RAMP_CARD_FRACTION` — 1% of the card height —
-because the card's edge there is a line of print, not a line anyone drew.
+fade the rows it lifted away from the figure out to nothing — the bottom row of the window emptily and
+the first row above it not touched at all.
 
 The cut and the fade both run on the window raised by `--clip-margin`, default
-`CLIP_MARGIN_THOUSANDTHS` = 12 thousandths of the card. A card's first attack or ability row is
+`CLIP_MARGIN_THOUSANDTHS` = 12 thousandths of the card. A card's last attack or ability row is
 printed *inside* its illustration, so a cut on the frame's own bottom edge leaves the top of that row
-on the silhouette — the Japanese printing of one trial card kept exactly that sliver — and 12 is above
-a printed line while still below the belly of a creature that reaches the bottom of its painting.
-`--clip-margin 0` puts both back on the frame's edge.
+on the silhouette, and 12 is above a printed line while still below the belly of a creature that
+reaches the bottom of its painting. The fade has no depth of its own: it is the lift, because the rows
+a cut takes away from a figure were a line of print and not the edge of a drawing. So
+`--clip-margin 0` is a hard cut on the frame's edge and nothing else — its last kept row is the
+creature's own bottom, and easing that would shave its feet — and a window whose bottom is already the
+card's bottom is not raised either, since no text is printed under it.
 
 Only a full-art version is cut. On a window card the print never sat on the painting, so the clip
 would only shave a mask that is already right; those versions still get their rectangle in the
@@ -480,7 +488,7 @@ python3 scripts/clean-figure-masks.py --whole-creature \
 
 The clip of a whole catalog is the same job with `--rects`, and it writes a directory that is new.
 So the order of work on the live set is: measure the rectangles into `picture-rects.jsonl` — one
-record per card, each carrying its own `version`, `layout` and the `image_key` of the scan it was
+record per card, each carrying its own `version`, `layout` and the `scan_file` it was
 measured on, `usable` false wherever the text line could not be placed. A record that leaves the first
 two out reads them from `--cards FILE.csv`, the card list the measurement was run over; nothing in this
 repository writes either file.
@@ -504,8 +512,8 @@ python3 scripts/clean-figure-masks.py --whole-creature \
   --rects scripts/out/picture-rects.jsonl
 
 # 3. measure both directories with the same rectangles: before is what the print costs,
-#    after is what the clip took off, and `by_scan=`/`by_agreement=`/`not_clipped=` say which
-#    window was used and which version was left whole
+#    after is what the clip took off, and `windowed=`/`by_scan=`/`by_agreement=`/`not_clipped=`
+#    say how many versions got a window, which rule placed it, and which were left whole
 python3 scripts/qa-figure-masks.py --report-only \
   --jsonl scripts/out/qwen-artwork-figures.jsonl \
   --masks /home/nez/data/pokoin-leftovers/figure-masks-clean \
@@ -539,12 +547,15 @@ bottom edge is straight there by construction, so read that check from the befor
 `scripts/build-artwork-figure-masks.test.py` carries every test of this section: the prompt
 geometry, the candidate choice, the cleanup's two box rescues and its far-fragment reach, the
 retro-cleaner's rows and jobs, the gate's part checks, and the clip — the picture windows
-(reading a record, the record of the scan a grounding row names, the middle of several cards of one
-version, the slack that says they disagree, the card list naming a version a record omits, thousandths
-becoming pixels), the cut itself (outside the window transparent, inside kept as grey as it was, the
-bottom ramp reaching only the columns inside, the margin lifting both the cut and the ramp without
-emptying a window), the re-clean that drops the flake the print was holding, a disagreement leaving the
-mask whole and counted, a clip-only run that copies what it cannot place and changes a placed mask only
+(reading a record, the record of the card a grounding row is — its number written as text on one side
+and a number on the other, its scan named as a bare file against a path — the middle of several cards
+of one version, the slack that says they disagree, the card list naming a version a record omits,
+thousandths becoming pixels), the cut itself (outside the window transparent, inside kept as grey as it
+was, the bottom ramp reaching only the columns inside, the margin lifting both the cut and the ramp
+without emptying a window, and lifting neither where the window reaches the card's own bottom), the
+re-clean that drops the flake the print was holding, a disagreement leaving the mask whole and counted,
+a measurement that answers with the whole card refused before a byte is written, a clip-only run that
+copies what it cannot place and changes a placed mask only
 outside its window and in its ramp, a run without `--rects` writing the same bytes the old writer
 wrote, and `text-under-mask` / `covers-card` / `straight-side` on masks built to name each threshold.
 It loads each script once by path — a hyphenated file name
