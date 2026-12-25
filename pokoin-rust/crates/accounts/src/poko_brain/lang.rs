@@ -6,13 +6,12 @@
 //! read and corrected in this file.
 //!
 //! A message that does not say (`ok`, a number, a bare card name) returns `None` rather than a
-//! guess, so it cannot move the conversation's language on its own.
+//! guess, so it cannot move the conversation's language on its own. Nothing is done on a `None`:
+//! a language is claimed only on the evidence below, never on an assumption.
 //!
 //! Scope, named where it is bounded: the word lists below cover the languages a member is known
 //! to write in. Norwegian is not one of them: its words tie the Danish and the Swedish score, so a
-//! Norwegian question claims no language here and the turn keeps the one the member last typed,
-//! English when none did. The rewrite that removes a sentence about the assistant's own limits
-//! works in English and Italian only; see `sanitize`.
+//! Norwegian question claims no language here and the turn keeps the one the member last typed.
 
 use std::collections::HashSet;
 
@@ -94,12 +93,13 @@ impl Lang {
 /// question for a turn that carries only a chosen card or a photo, and the headers of the context
 /// blocks the same turn sends. None of it is the member's choice of language.
 ///
-/// `handlers/poko_chat.rs:880-907` and `handlers/poko_bot_chat.rs:325-335` build the stand-in
-/// questions, `domain/poko_chat.rs:238,252,433,448` the card, photo and directive blocks,
-/// `domain/scan_chat_context.rs:409` the Scan Desk block, `domain/personal_context.rs:607` the
-/// account block, and `market/src/poko-chat.js:279-281` the two placeholder labels a client can
-/// put in the text field for a turn that carried only attachments. Each of those callers has to
-/// keep the opening it wrote stable: a new opening here is a message this file reads as typed.
+/// The web handlers build the stand-in questions (`handlers/poko_chat.rs`,
+/// `handlers/poko_bot_chat.rs`), `domain/poko_chat.rs` the card, photo and directive blocks,
+/// `domain/scan_chat_context.rs` the Scan Desk block, `domain/personal_context.rs` the account
+/// block, and `market/src/poko-chat.js` the placeholder labels a client can put in the text field
+/// for a turn that carried only attachments. Each of those writers has to keep the opening it wrote
+/// stable: a new opening here is a message this file reads as typed, and a changed one there makes
+/// this file read the server's English as the member's.
 const SERVER_INSTRUCTIONS: &[&str] = &[
     "The attached photo was identified with multi-card search",
     "What can you tell me about the attached photo?",
@@ -259,8 +259,27 @@ const CUES: &[Cue] = &[
 const MIN_SCORE: usize = 3;
 const HELLO_SCORE: usize = 3;
 const STRONG_SCORE: usize = 2;
-/// A couple of accented letters in a product name is not a language either.
+/// A couple of accented letters in a product name is not a language either. They count toward a
+/// language the message also writes a word of, and the cap sits below the score a message needs.
 const LETTER_CAP: usize = 2;
+
+/// The lead the top score must have over the runner-up for the message to claim a language. One is
+/// the smallest lead that is not a tie: Italian, Spanish and Portuguese share their most common
+/// market words (`quanto`, `cuanto`, `carta`, `esta`, `vender`), so a message those lists score
+/// level is the coin flip the reports name, and a level score has to claim nothing.
+///
+/// Two was measured and is too much: it drops readings that are not coin flips. "Quanto custa a
+/// carta?" scores Pt 5 on `custa` and `a` against It 4 on `quanto` and `carta` — disjoint evidence,
+/// the right answer, and one point apart. A lead of two would leave that Portuguese question
+/// unclaimed, and the answer's language would rest on the prompt rule alone.
+const MIN_LEAD: usize = 1;
+
+/// A message of this many words, not counting the neutral ones, is too short to reach `MIN_SCORE`
+/// on real evidence: `Prezzo?` is one word and it is Italian. The bar those messages answer to is
+/// `MIN_SCORE_SHORT`, and only theirs — the lead rule above still applies, so a two-word message
+/// whose words belong to two languages equally is still unclaimed.
+const SHORT_MESSAGE_WORDS: usize = 3;
+const MIN_SCORE_SHORT: usize = 2;
 
 fn words(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_alphabetic())
@@ -286,14 +305,17 @@ fn scores(text: &str, ignore: &HashSet<String>) -> Vec<(Lang, usize)> {
                 score += 1;
             }
         }
+        if score == 0 {
+            continue;
+        }
+        // Diacritics corroborate a language the message also writes a word of. On their own they
+        // belong to a card name or an artist name, which the member did not choose to write in.
         score += text
             .chars()
             .filter(|c| cue.letters.contains(*c))
             .count()
             .min(LETTER_CAP);
-        if score > 0 {
-            scored.push((cue.lang, score));
-        }
+        scored.push((cue.lang, score));
     }
     scored.sort_by_key(|(_, score)| std::cmp::Reverse(*score));
     scored
@@ -314,11 +336,25 @@ pub(crate) fn detect_ignoring(text: &str, ignore: &HashSet<String>) -> Option<La
     let scored = scores(text, ignore);
     let (lang, top) = *scored.first()?;
     let runner_up = scored.get(1).map(|(_, score)| *score).unwrap_or(0);
-    if top >= MIN_SCORE && top > runner_up {
+    // The score bar is the one that fits a message short enough to have no room for evidence.
+    let bar = match scored_words(text, ignore) {
+        n if n <= SHORT_MESSAGE_WORDS => MIN_SCORE_SHORT,
+        _ => MIN_SCORE,
+    };
+    if top >= bar && top >= runner_up + MIN_LEAD {
         Some(lang)
     } else {
         None
     }
+}
+
+/// How many words of the message were evidence for something, which is what decides whether the
+/// message is short. A card name and a marketplace name are not the member writing at length.
+fn scored_words(text: &str, ignore: &HashSet<String>) -> usize {
+    words(text)
+        .into_iter()
+        .filter(|word| !ignore.contains(word) && !knows(NEUTRAL, word))
+        .count()
 }
 
 /// The words of a message, to hand to `detect_ignoring`.
@@ -326,13 +362,17 @@ pub(crate) fn message_words(text: &str) -> HashSet<String> {
     words(text).into_iter().collect()
 }
 
-/// The language this turn must answer in: the member's latest message when it says, otherwise
-/// the latest turn in the conversation that did, otherwise English. Only the member's own turns
-/// count: an answer the assistant gave in another language is not a request to keep going in it.
-pub(crate) fn reply_lang(current: &str, history: &[Turn]) -> Lang {
+/// The language this turn must answer in, or `None` when nothing in the conversation says.
+///
+/// `None` is an answer of its own and the caller has to treat it as one: nothing is pinned, nothing
+/// is checked and no call is spent on a rewrite. The alternative — answering in English because
+/// English was never ruled out — replaces a correct answer with a wrong one whenever the member
+/// wrote something the lists above do not cover. Only the member's own turns count: an answer the
+/// assistant gave in another language is not a request to keep going in it.
+pub(crate) fn reply_lang(current: &str, history: &[Turn]) -> Option<Lang> {
     if !server_filled(current) {
         if let Some(lang) = detect(current) {
-            return lang;
+            return Some(lang);
         }
     }
     for turn in history.iter().rev() {
@@ -340,23 +380,11 @@ pub(crate) fn reply_lang(current: &str, history: &[Turn]) -> Lang {
             continue;
         }
         if let Some(lang) = detect(&turn.text) {
-            return lang;
+            return Some(lang);
         }
     }
-    Lang::En
+    None
 }
-
-/// The line a blocked turn is refused with, in the language the turn was pinned to. The English
-/// sentence is the abuse screen's own; only its French twin is written here, so a member who wrote
-/// in French is refused in French and every other language is refused with the English line.
-pub(crate) fn abuse_answer(want: Lang) -> &'static str {
-    match want {
-        Lang::Fr => ABUSE_REPLY_FR,
-        _ => super::safety::ABUSE_REPLY,
-    }
-}
-
-pub(crate) const ABUSE_REPLY_FR: &str = "Je ne peux pas aider pour ça.";
 
 #[cfg(test)]
 mod tests {
@@ -453,9 +481,9 @@ mod tests {
                 "Il prezzo più basso è 240 PKN su tre inserzioni.",
             ),
         ];
-        assert_eq!(reply_lang("ok", &history), Lang::It);
-        assert_eq!(reply_lang("And the sold price?", &history), Lang::En);
-        assert_eq!(reply_lang("ok", &[]), Lang::En);
+        assert_eq!(reply_lang("ok", &history), Some(Lang::It));
+        assert_eq!(reply_lang("And the sold price?", &history), Some(Lang::En));
+        assert_eq!(reply_lang("ok", &[]), None);
     }
 
     #[test]
@@ -494,10 +522,10 @@ mod tests {
         ] {
             assert_eq!(
                 reply_lang(instruction, &history),
-                Lang::It,
+                Some(Lang::It),
                 "instruction: {instruction}"
             );
-            assert_eq!(reply_lang(instruction, &[]), Lang::En, "{instruction}");
+            assert_eq!(reply_lang(instruction, &[]), None, "{instruction}");
         }
     }
 
@@ -519,12 +547,12 @@ mod tests {
             assert!(server_filled(placeholder), "{placeholder}");
             assert_eq!(
                 reply_lang(placeholder, &history),
-                Lang::It,
+                Some(Lang::It),
                 "placeholder: {placeholder}"
             );
             assert_eq!(
                 reply_lang(placeholder, &[]),
-                Lang::En,
+                None,
                 "placeholder: {placeholder}"
             );
         }
@@ -536,7 +564,7 @@ mod tests {
         let mixed = "Tell me about the attached card with Pokoin sold/ask/liquidity analytics \
                      first.\n\nQuanto costa in tutto, per favore? Vorrei il prezzo più basso di \
                      questa carta.";
-        assert_eq!(reply_lang(mixed, &[]), Lang::It);
+        assert_eq!(reply_lang(mixed, &[]), Some(Lang::It));
     }
 
     #[test]
@@ -550,7 +578,7 @@ mod tests {
         ];
         assert_eq!(
             reply_lang("ok", &history),
-            Lang::En,
+            Some(Lang::En),
             "an answer in another language is not a request to stay in it"
         );
     }
@@ -562,15 +590,72 @@ mod tests {
         assert_eq!(detect("Quanto costa la carta oggi?"), Some(Lang::It));
         assert_eq!(detect("¿Cuánto cuesta esta carta?"), Some(Lang::Es));
         let history = vec![turn("user", "Onde vejo o histórico de vendas?")];
-        assert_eq!(reply_lang("20", &history), Lang::Pt);
+        assert_eq!(reply_lang("20", &history), Some(Lang::Pt));
     }
 
-    /// Accented letters alone cannot carry a message to a language: the cap is below the minimum
-    /// score, so a card name or an artist name with diacritics stays unknown.
+    /// Italian, Spanish and Portuguese share their most common market words, so a message built from
+    /// them alone is scored level and claims nothing. This reads the lead rule on its own: with the
+    /// rule removed the level score is decided by whichever list the score sort left first, that
+    /// language is pinned, and a rewrite is spent defending the pin.
+    #[test]
+    fn a_message_scored_level_across_two_languages_claims_neither() {
+        for text in [
+            "Posso vender esta carta?",
+            "¿Mejor vender o guardar?",
+            "Hva koster kortet mitt på markedet nå?",
+        ] {
+            assert_eq!(detect(text), None, "detect({text}) should stay unknown");
+            assert_eq!(reply_lang(text, &[]), None, "reply_lang({text})");
+        }
+    }
+
+    /// One word of its own is enough to claim a language: the lead breaks a tie, it does not raise
+    /// the score bar. "Quanto custa a carta?" is Portuguese on `custa`, and Italian reads it only
+    /// through the words Portuguese claims as well.
+    #[test]
+    fn a_shared_word_cannot_outvote_an_own_one() {
+        assert_eq!(detect("Quanto custa a carta?"), Some(Lang::Pt));
+    }
+
+    /// A message too short to reach the score bar is still read when its few words belong to one
+    /// language: a one-word follow-up is the shape these turns take, and a first turn has no history
+    /// to fall back on.
+    #[test]
+    fn a_short_message_says_its_language_on_one_word() {
+        for text in ["Prezzo?", "Che prezzo?", "Frete?", "Quanto custa?"] {
+            assert!(
+                detect(text).is_some(),
+                "detect({text}) should read a language"
+            );
+        }
+    }
+
+    /// The shorter bar lowers the score it needs, never the lead it needs, and a card name carries no
+    /// score at all: a turn that is mostly tapped cards stays unknown whatever its length.
+    #[test]
+    fn a_message_of_card_names_claims_no_language() {
+        for text in [
+            "Ampharos ex",
+            "Lumineon VMAX alt art?",
+            "Umbreon ex, Giratina V alt art, Mew ex",
+            "Alto?",
+        ] {
+            assert_eq!(detect(text), None, "detect({text}) should stay unknown");
+        }
+    }
+
+    /// Accented letters alone cannot carry a message to a language: they count only for a language
+    /// the message also writes a word of, and the cap sits below the score a message needs. So a card
+    /// name or an artist name with diacritics stays unknown, including on the discounted read the
+    /// answer check uses — with the card names set aside, what is left of `"Ampharos ex öq ß"` is one
+    /// umlaut and one sharp s, which is the whole case against letters standing on their own.
     #[test]
     fn letters_without_a_word_are_not_a_language() {
         assert_eq!(detect("Lumineon ßä öq"), None);
         assert_eq!(detect("Ampharos ex 12 PKN, äö"), None);
+        let ignore = message_words("Ampharos ex su Cardmarket");
+        assert_eq!(detect_ignoring("Ampharos ex öq ß", &ignore), None);
+        assert_eq!(detect_ignoring("Ampharos ex 12 PKN, öq ß", &ignore), None);
     }
 
     /// Norwegian has no cue list of its own. Its words tie the Danish and the Swedish score, so
@@ -580,7 +665,7 @@ mod tests {
         let question = "Hva koster kortet mitt på markedet nå?";
         assert_eq!(detect(question), None);
         let history = vec![turn("user", "How much is the cheapest copy right now?")];
-        assert_eq!(reply_lang(question, &history), Lang::En);
-        assert_eq!(reply_lang("takk", &history), Lang::En);
+        assert_eq!(reply_lang(question, &history), Some(Lang::En));
+        assert_eq!(reply_lang("takk", &history), Some(Lang::En));
     }
 }
