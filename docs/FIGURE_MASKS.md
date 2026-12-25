@@ -245,6 +245,180 @@ board has a "Clean-art silhouettes" section; in dev,
   3.8%, 46 of 1,297 over 5%, measured by registering the clean art on each
   printing). Per-printing masks would fix it.
 
+## Keeping the whole creature (2026-12-25)
+
+A hover cut-out that lifts a balloon without the cloud it rides on is worse than
+no hover at all. Two things made that possible, and both are in the pipeline
+rather than in SAM:
+
+- **The prompt was as tight as the answer.** Qwen is asked for a *tight* box, and
+  the builder prompted with that box unpadded, one box at a time. When Qwen
+  grounds a creature as body + part, or clips the box a few pixels short of a wisp,
+  SAM is told exactly that geometry.
+- **The gate graded agreement with its own prompt.** `qa-figure-masks.py` measured
+  the mask against the union box it was built from: a body-only silhouette in a
+  body+cloud box scores well (small, tight, no bleed), and the cleanup then dropped
+  whatever SAM had found of the part as an "island".
+
+### Prompt geometry
+
+Three decisions in `scripts/build-artwork-figure-masks.py`, and **all three are off until
+asked for**: `--whole-creature` turns them on together, and each keeps its own option so a
+calibration run can move one of them.
+
+| Option | Without the flag | With `--whole-creature` | Rule |
+| --- | --- | --- | --- |
+| `--box-pad` | `0` (unpadded) | `0.02` | Grow each box outward by 2% of its own span, and never by less than 1.2% of the image, clamped to the picture. That floor is capped at 15% of the box's own span, or a 30-px cameo on a 920-px scan would be padded to a 52-px box and prompted as a different subject. A tight box plus a part-preferring selector is how an attached cloud, flame or leaf leaves the silhouette; the padded box still stays far short of the name bar. |
+| `--merge-gap` | `0` (no merging) | `0.008` | Boxes that overlap or sit within 0.8% of the image apart are one creature grounded twice, so they prompt once as their union. Merging is transitive (body / cloud / ball → one rectangle) and runs *before* the pad, so padding can never be what makes two animals share a prompt. The merged rectangle is **added** to the grounded boxes, never a replacement: in a Tag Team painting each animal keeps its own prompt beside the one that holds both. A cameo further away keeps its own prompt. |
+| `--select` | `best` | `largest` | Per box, take the **widest** candidate whose IoU score is within `--slack` (0.15) of the best, not the best-scored one. SAM's three outputs are roughly sub-part / part / whole, and on a clean painting the best-scored candidate is often a wing or half a body. A candidate covering ≥ 90% of its own prompt is skipped: over plain sky that rectangle is the background, and the hover would lift nothing but it. |
+
+`choose_confident_candidate` holds that last rule, and it is the *same* rule
+`scripts/build-clean-art-figure-masks.py` uses — it imports it from the artwork builder
+instead of carrying a second copy. So `build-artwork-figure-masks.py --jsonl … --out …`
+with no other option produces the prompts, the candidate and the cleanup of every run
+before this change; `--box-pad`, `--merge-gap` and `--select` are only for moving one of
+the three on its own, and any one of them counts as asking for the creature box in the
+cleanup (a padded prompt whose cleanup still dropped the part would be the old bug with
+new flags). Both fractions are validated to `0..0.25`: a `--box-pad` of 0.9 asks to prompt
+the whole painting, and the part checks would then grade a mask against a box no creature
+ever filled.
+
+### Cleanup that keeps attached parts
+
+`clean_mask` still fills interior background components up to 5% of the mask area,
+still closes one 3×3 pass, and still drops components under
+`max(32 px, 0.2% of the largest)` — that is what keeps Lampent glass solid and
+Noivern foil specks gone. Both extra rescues below apply **only to a run that was given
+creature boxes** (`--whole-creature`, plus a `--jsonl` to read them from). A run without
+them judges every island on size alone, which is what every mask on the CDN was cut with.
+An island *under* the area floor is dropped only when it is neither
+
+- within `max(4 px, 0.8% of the scan height)` of the kept body **and** at least
+  `max(16 px, 0.1% of the body)` (a part clipped along a thin neck; both floors matter
+  because foil speckle hugs the silhouette edge, so nearness alone is not evidence of a
+  part, and 16 px on a 2000-px scan is negligible litter), nor
+- between 1% and 25% of the main body **and** wholly inside one creature box (a leaf,
+  ear or flame the prompt itself asked for). The box that holds the island is the one
+  that counts, not the union of the row's boxes, so foil between two grounded animals
+  stays litter; the upper share stops a patch of painted water the size of a second
+  creature being adopted as a part of the first.
+
+To read that second condition the cleanup needs the boxes, so
+`scripts/clean-figure-masks.py` takes `--jsonl` and the same `--box-pad` / `--merge-gap` /
+`--whole-creature` options and calls the builder's own `prompt_boxes` — retro-cleaning a
+directory must compute what the build computed, not an approximation of it. Without the
+flag the cleaner never loads the boxes and behaves exactly as before.
+`--workers 1` cleans in the calling process instead of a pool; more workers use the pool,
+which is what the 45-second run over 10,276 masks used, and every job carries its own
+row's figures, so a worker needs nothing the parent process happened to set.
+
+### Output directories
+
+The builder and the cleaner take `--objects`/`--out` and `--src`/`--out`, refuse to run when
+the destination resolves to the directory they read (and name the flag that was actually
+given), and resume from their own output — both skip a
+destination that already holds bytes, so rebuilding into the source used to report a
+finished run while changing nothing. The grounding job and the builder default to the same
+`scripts/out/qwen-artwork-figures.jsonl`, never `/tmp`: a resume file in a tmpfs can be
+evicted between two runs, and the pair is documented as two commands with no paths.
+`qa-figure-masks.py` refuses a `--report` or `--pass-list` equal to its own `--jsonl`,
+because it reads every row before it opens an output and would otherwise turn the catalog
+into the report while reporting success.
+
+### Suspect checks
+
+`qa-figure-masks.py` reports these per version. They measure the mask against the box,
+the picture and its own outline, so a silhouette that lost a part cannot score well by
+agreeing with its prompt. Thresholds are named constants at the top of that file.
+
+They are measurements first and gates second: without `--enforce` a suspect version passes
+or fails exactly as it did before this section existed, and a mask that will not decode — or
+a measurement that cannot run, because its scan is missing or truncated — is written to its
+own report row (`decode:…` in `reasons`, the exception name in `parts_error`) while the rest
+of the catalog is still measured. One unreadable WebP in 10,276 is a row, not an aborted pass.
+
+| Check | Measurement | Fires when | Why that number |
+| --- | --- | --- | --- |
+| `box-undershoot` | mask bbox vs box | a side stops ≥ 8% of the card short of the box, or ≥ 20% of the box's own span | a quantization hair is under 1%; a head, tail or cloud is a stretch of the box |
+| `tight-edge` | reach along each box side | the box sits within 1% of the picture edge (so it cuts the creature) and the mask covers under half of that side | a creature cut by the frame must be painted to the frame |
+| `underfill` / `box-rectangle` | mask area / box area | < 25% (single box) or < 15% (union of several), > 95% | a creature fills a quarter of the box it was grounded in; a 95% fill is a rectangle, which is how 859 BiRefNet masks had to be suppressed by hand |
+| `colour-cluster` | 4 k-means clusters in Lab over the box, sampled to no more than 256 a side and read whole under 512 px | a cluster of ≥ 6% of the box is < 15% covered **and** ≥ 50% of it lies past an edge the mask stops short of **by over 1% of the card**, while the dominant cluster is > 60% covered | the answer that only followed one colour. The "past an edge" clause is what keeps the painted sky in a box's corners from reporting as a lost part, and the 1% keeps a one-pixel overshoot of a complete mask from reporting either. A stride that could skip a 3-px flame tip would defeat the only check that looks for a lost part by its colour, so a box up to 512 px a side is read whole |
+| `ragged-edge` | perimeter² / area | > 60 | scale-free: a disc is 12.6, a square 16, a creature with limbs in the 30s–40s, a jagged foil edge starts at 60 |
+| `many-components` | connected components | > 6 | one creature is a handful of islands after cleanup |
+| `fragmented-area` | area living in components < 5% of the mask | > 20% | the Majestic Dawn 3/100 blob is mostly shards; two figures are not |
+| `outside-frame` | margin to the picture edge | < 1.5% of the card, **on a side the box is not itself at** | leftovers are full card scans, so a silhouette in that strip ran off the painting onto the card border and spills over the neighbouring tile on hover. A side where the grounding box touches the picture is the card cutting the creature, which is `tight-edge`'s business — blaming the mask for a margin the prompt never had would fire on every full-bleed art. The illustration window is not in the JSONL, so the card edge stands in for it: a mask that stops inside the frame but over the *window* is not named. |
+| `lost-part` | `lost_vs_previous` against `--previous-masks` | > 10% of the served silhouette is gone | a rebuild that drops a tenth of what is live changed the creature rather than tidied its edge |
+
+The report line gains every measurement plus `"suspect"`, and the run ends with one line per
+check: count and share of the rows. A check whose enabling option was not given prints
+`not measured` rather than a zero, which would read like a clean catalog.
+
+| Option | Effect |
+| --- | --- |
+| `--report-only` | measure and write the report; the `--pass-list` file is left untouched. With it, `--pass-list` becomes optional (without it the gate refuses to start rather than deciding silently), and `--enforce` with it is refused: asking to gate a run that cannot write a decision means nothing. |
+| `--enforce` | a suspect version fails: the pass list holds only versions failing no check, suspect or legacy. **Off by default** — nothing about today's uploads changes until the counts on the live set are read. |
+| `--cards DIR` | read the leftover scans; enables `colour-cluster`. |
+| `--previous-masks DIR` | enables `lost-part`. |
+
+Calibrate before enforcing: measure the live set without touching any pass list, then
+rebuild a slice into a new directory and compare it against what is served.
+
+```sh
+# one JSONL line per version with every measurement, plus the suspect counts
+python3 scripts/qa-figure-masks.py --report-only \
+  --jsonl scripts/out/qwen-artwork-figures.jsonl \
+  --masks /home/nez/data/pokoin-leftovers/figure-masks-clean \
+  --cards /home/nez/data/pokoin-leftovers/objects \
+  --report scripts/out/figure-masks-suspects.jsonl
+
+# the prompt geometry, into a directory that is not the one it reads; the two jobs that
+# ship masks pass no flags at all, so they keep building what they built before
+python3 scripts/build-artwork-figure-masks.py \
+  --whole-creature \
+  --jsonl scripts/out/qwen-artwork-figures.jsonl \
+  --objects /home/nez/data/pokoin-leftovers/objects \
+  --out /home/nez/data/pokoin-leftovers/figure-masks-whole --limit 400
+
+python3 scripts/qa-figure-masks.py \
+  --jsonl scripts/out/qwen-artwork-figures.jsonl \
+  --masks /home/nez/data/pokoin-leftovers/figure-masks-whole \
+  --cards /home/nez/data/pokoin-leftovers/objects \
+  --previous-masks /home/nez/data/pokoin-leftovers/figure-masks-clean \
+  --report scripts/out/figure-masks-whole-qa.jsonl \
+  --pass-list scripts/out/figure-masks-whole-pass.txt
+```
+
+A directory of already-built masks can be retro-cleaned with the same rule, so the two can
+be compared without a second inference run — `--workers 1` cleans in the calling process,
+which is what a handful of dozen masks wants, and a whole directory wants the pool:
+
+```sh
+python3 scripts/clean-figure-masks.py --whole-creature \
+  --jsonl scripts/out/qwen-artwork-figures.jsonl \
+  --src /home/nez/data/pokoin-leftovers/figure-masks \
+  --out /home/nez/data/pokoin-leftovers/figure-masks-whole-clean
+```
+
+### Tests
+
+`scripts/build-artwork-figure-masks.test.py` carries every test of this section: the prompt
+geometry, the candidate choice, the cleanup's two box rescues, the retro-cleaner's rows and
+jobs, and the gate's part checks. It loads each script once by path — a hyphenated file name
+is not importable, which is also why the cleaner's pool is tested through the job tuple and
+`--workers 1` rather than through a worker — and it runs on synthetic masks and temporary
+directories: no model, no SAM, no database, no leftovers replica.
+
+```sh
+python3 scripts/build-artwork-figure-masks.test.py           # from the repository root
+cd scripts && python -m unittest build-artwork-figure-masks.test.py
+```
+
+### Review board
+
+`solid/src/pages/ArtworkHover.jsx` is unchanged: it renders static case arrays and has no
+way to load generated data, so it cannot show suspect rows as they stand. Wiring a report
+into that page is a separate change.
+
 ## BiRefNet full-catalog pass (`biref-4`) & 3D hover pop-out (2026-12-17)
 
 The SAM 2.1 small (`clean-2`) pass left systematic failures across ~63% of masks

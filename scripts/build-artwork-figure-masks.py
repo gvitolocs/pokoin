@@ -6,6 +6,13 @@ outside the Pokemon silhouettes, so the SPA can scale a masked duplicate of
 the card art while leaving the original painting still.  Qwen boxes are only
 prompts and never appear in the UI.  ``clean_mask`` fills the interior holes
 and drops the speck islands SAM leaves in translucent or holofoil art.
+
+The prompt decisions that keep an attached part of the creature in the
+silhouette (``docs/FIGURE_MASKS.md``, "Keeping the whole creature") are off
+until asked for: ``--whole-creature`` pads each box, prompts one creature once,
+takes the widest candidate SAM is still confident about, and hands that box to
+the cleanup.  Without it the prompts, the candidate choice and the cleanup are
+what every earlier run used.
 """
 from __future__ import annotations
 
@@ -16,14 +23,57 @@ import re
 from pathlib import Path
 
 import numpy as np
-import torch
 from PIL import Image
-from transformers import Sam2Model, Sam2Processor
 
 REPLICA = Path(os.environ.get("POKOIN_NVME_LEFTOVERS", "/home/nez/data/pokoin-leftovers"))
 OBJECTS = REPLICA / "objects"
 OUT = REPLICA / "figure-masks"
+# The grounding JSONL lives on NVMe or in repo scratch, never in /tmp: a run that
+# resumes from a tmpfs file can resume from an evicted one.
+JSONL = Path(__file__).with_name("out") / "qwen-artwork-figures.jsonl"
 MODEL = os.environ.get("POKOIN_SAM2_MODEL", "facebook/sam2.1-hiera-small")
+
+# --- prompt geometry (docs/FIGURE_MASKS.md, "Prompt geometry") ---
+# With --whole-creature: pad each box outward by 2% of its own span.  Qwen is asked
+# for a *tight* box (qwen-artwork-figures.py PROMPT), and a tight box plus a
+# part-preferring selector is how an attached cloud, flame or leaf leaves the silhouette.
+BOX_PAD_FRACTION = 0.02
+# A small box's 2% is one or two pixels, so the pad never falls below 1.2% of the
+# image: ~11 px on a 920-px scan, enough for a wisp tip, far short of the name bar.
+BOX_PAD_IMAGE_FRACTION = 0.012
+# ...and never passes 15% of the box's own span.  Without that cap the image floor turns
+# a 30-px cameo into a 52-px prompt, which is a different subject rather than a margin.
+BOX_PAD_SPAN_CAP = 0.15
+# Boxes that overlap or sit within 0.8% of the image apart are one creature
+# grounded twice (a body and its part); a cameo sits further away and keeps its
+# own prompt.
+BOX_MERGE_GAP_IMAGE_FRACTION = 0.008
+# A wider candidate may not cost much confidence: 0.15 is the slack the clean-art
+# builder has always used for the same rule.
+CANDIDATE_SLACK = 0.15
+# Nine tenths of the prompt is the background inside the box, not the creature: a box over
+# a plain sky or an isometric floor gives SAM a confident whole-box candidate.
+MAX_BOX_CANDIDATE_SHARE = 0.9
+# The two fractions are margins, so a value past a quarter of the card is a typo rather
+# than a prompt, and a negative one would silently mean the image floor.
+MAX_PROMPT_FRACTION = 0.25
+# --- cleanup that keeps attached parts, and only for a run that was given a box ---
+# A component this close to the kept body is a part clipped along a thin neck, not
+# litter: 0.8% of the scan height, and never under 4 px.
+ATTACHED_NEAR_FRACTION = 0.008
+ATTACHED_NEAR_MIN_PX = 4
+# Foil speckle hugs the silhouette edge, so nearness alone is not a part: an island has to
+# be at least this big before closeness keeps it.  The share is what keeps that floor
+# meaningful on a 2000-px scan, where 16 px is negligible litter.
+ATTACHED_NEAR_MIN_AREA = 16
+ATTACHED_NEAR_MIN_SHARE = 0.001
+# Inside the creature's own padded prompt box, 1% of the main body is big enough to be
+# a leaf, an ear or a flame.  Against the 32 px absolute floor this rescues exactly the
+# parts of a small creature, which is where that floor is too blunt; a speck of the same
+# size outside the box still dies.  Past a quarter of the body the island is a second
+# creature or a patch of background, which is not this rule's business.
+ATTACHED_INSIDE_SHARE = 0.01
+ATTACHED_INSIDE_MAX_SHARE = 0.25
 
 
 def safe_version(value: str) -> str:
@@ -34,14 +84,105 @@ def safe_version(value: str) -> str:
 
 
 def pixel_boxes(figures: list[dict], width: int, height: int) -> list[list[float]]:
+    """Map 0..1000 card boxes onto the image's pixels, unpadded.
+
+    A row can carry corners the wrong way round or a box past the card edge, and SAM
+    takes an in-picture rectangle or nothing, so every box is ordered and clamped.
+    """
     boxes = []
     for figure in figures or []:
         x1, y1, x2, y2 = figure["box"]
+        left, right = sorted((x1 * width / 1000, x2 * width / 1000))
+        top, bottom = sorted((y1 * height / 1000, y2 * height / 1000))
+        edge_x, edge_y = float(width), float(height)
         boxes.append([
-            x1 * width / 1000, y1 * height / 1000,
-            x2 * width / 1000, y2 * height / 1000,
+            min(max(left, 0.0), edge_x), min(max(top, 0.0), edge_y),
+            min(max(right, 0.0), edge_x), min(max(bottom, 0.0), edge_y),
         ])
     return boxes
+
+
+def pad_boxes(boxes: list[list[float]], width: int, height: int, pad: float) -> list[list[float]]:
+    """Grow every box outward by ``pad`` of its own span, clamped to the image.
+
+    ``pad`` of 0 returns the boxes unchanged, which is what a run without
+    ``--whole-creature`` (and every caller before it) asks for.  The image fraction is
+    the floor that makes the pad mean something on a small box; the span fraction is the
+    cap that stops that floor becoming a new box.
+    """
+    if pad <= 0:
+        return [list(box) for box in boxes]
+    padded = []
+    for x1, y1, x2, y2 in boxes:
+        span_x, span_y = x2 - x1, y2 - y1
+        grow_x = min(max(pad * span_x, BOX_PAD_IMAGE_FRACTION * width), BOX_PAD_SPAN_CAP * span_x)
+        grow_y = min(max(pad * span_y, BOX_PAD_IMAGE_FRACTION * height), BOX_PAD_SPAN_CAP * span_y)
+        x1, x2 = x1 - grow_x, x2 + grow_x
+        y1, y2 = y1 - grow_y, y2 + grow_y
+        # SAM rejects an empty prompt rectangle, so a clamped box stays a box.
+        x1, x2 = min(max(x1, 0.0), float(width)), min(max(x2, 0.0), float(width))
+        y1, y2 = min(max(y1, 0.0), float(height)), min(max(y2, 0.0), float(height))
+        padded.append([x1, y1, max(x2, x1 + 1.0), max(y2, y1 + 1.0)])
+    return padded
+
+
+def prompt_boxes(
+    figures: list[dict], width: int, height: int, pad: float, gap: float
+) -> list[list[float]]:
+    """Every prompt rectangle one row gives SAM, in pixels.
+
+    Each grounded box *plus* each merged creature, so a second animal that shares a box
+    with the first still gets a prompt of its own.  ``pad`` and ``gap`` of 0 return the
+    grounded boxes exactly as they were, which is every run before ``--whole-creature``.
+    """
+    boxes = pixel_boxes(figures, width, height)
+    together = [box for box in merge_boxes(boxes, width, height, gap) if box not in boxes]
+    return pad_boxes(boxes + together, width, height, pad)
+
+
+def boxes_close(left: list[float], right: list[float], gap: float) -> bool:
+    """True when two pixel boxes overlap or sit within ``gap`` of each other."""
+    return not (
+        left[0] - gap > right[2]
+        or right[0] - gap > left[2]
+        or left[1] - gap > right[3]
+        or right[1] - gap > left[3]
+    )
+
+
+def merge_boxes(boxes: list[list[float]], width: int, height: int, gap_fraction: float) -> list[list[float]]:
+    """Union the boxes of one creature into a single prompt rectangle.
+
+    Joining is transitive, so body / cloud / ball grounded as three boxes becomes
+    one prompt that holds the whole animal.  ``gap_fraction`` 0 turns merging off
+    and returns the boxes exactly as they were grounded.  The gap is a share of the
+    longer image side (``pad_boxes`` grows each dimension by its own span).
+    """
+    if not gap_fraction or not boxes:
+        return [list(box) for box in boxes]
+    gap = gap_fraction * max(width, height)
+    merged = [list(box) for box in boxes]
+    while True:
+        out: list[list[float]] = []
+        changed = False
+        for box in merged:
+            target = None
+            for index, prior in enumerate(out):
+                if boxes_close(box, prior, gap):
+                    target = index
+                    break
+            if target is None:
+                out.append(list(box))
+                continue
+            prior = out[target]
+            out[target] = [
+                min(box[0], prior[0]), min(box[1], prior[1]),
+                max(box[2], prior[2]), max(box[3], prior[3]),
+            ]
+            changed = True
+        merged = out
+        if not changed:
+            return merged
 
 
 def box_iou(left: list[int], right: list[int]) -> float:
@@ -92,11 +233,81 @@ def load_rows(path: Path) -> list[dict]:
     return list(rows.values())
 
 
+def choose_confident_candidate(
+    scores: list[float], areas: list[int], slack: float, box_area: float | None = None
+) -> int:
+    """The widest candidate within ``slack`` of the best score that is not the box.
+
+    SAM's three candidates are roughly sub-part / part / whole. On the clean painting the
+    best-scored one is often a part (Honchkrow's wing, half of Electrode), so prefer the
+    widest candidate SAM is still confident about -- unless it covers the prompt itself,
+    which is the background inside the box and lifts nothing but sky.  An equal area
+    falls to the earlier candidate, as ``max`` over an ordered range has always done, and
+    so does a box none of the candidates left, where width is all the signal there is.
+    """
+    limit = max(scores) - slack
+    ranked = sorted(
+        (k for k, score in enumerate(scores) if score >= limit),
+        key=lambda k: areas[k],
+        reverse=True,
+    )
+    if box_area:
+        roomy = [k for k in ranked if areas[k] < MAX_BOX_CANDIDATE_SHARE * box_area]
+        if roomy:
+            return roomy[0]
+    return ranked[0]
+
+
+def candidate_slices(masks, scores):
+    """Bring a SAM response to ``(boxes, candidates, h, w)`` tensors on the CPU."""
+    masks = masks.detach().cpu()
+    scores = scores.detach().cpu()
+    while masks.ndim > 4:
+        masks = masks[0]
+    while scores.ndim > 2:
+        scores = scores[0]
+    if masks.ndim == 3:
+        masks = masks.unsqueeze(0)
+    if scores.ndim == 1:
+        scores = scores.unsqueeze(0)
+    return masks, scores
+
+
+def union_best_masks(masks, scores) -> np.ndarray:
+    """Pick SAM's best candidate for each Qwen box and union the silhouettes."""
+    import torch
+
+    masks, scores = candidate_slices(masks, scores)
+    union = torch.zeros(masks.shape[-2:], dtype=torch.bool)
+    for index in range(masks.shape[0]):
+        candidate = int(torch.argmax(scores[min(index, scores.shape[0] - 1)]))
+        union |= masks[index, candidate] > 0
+    return union.numpy()
+
+
+def union_largest_masks(
+    masks, scores, slack: float, box_areas: list[float] | None = None
+) -> np.ndarray:
+    """Per box, the largest SAM candidate scoring within ``slack`` of the best."""
+    import torch
+
+    masks, scores = candidate_slices(masks, scores)
+    union = torch.zeros(masks.shape[-2:], dtype=torch.bool)
+    for index in range(masks.shape[0]):
+        row = scores[min(index, scores.shape[0] - 1)]
+        areas = [int((masks[index, k] > 0).sum()) for k in range(masks.shape[1])]
+        box_area = box_areas[min(index, len(box_areas) - 1)] if box_areas else None
+        pick = choose_confident_candidate([float(v) for v in row], areas, slack, box_area)
+        union |= masks[index, pick] > 0
+    return union.numpy()
+
+
 def clean_mask(
     mask: np.ndarray,
     max_hole_frac: float = 0.05,
     min_island_px: int = 32,
     min_island_frac: float = 0.002,
+    keep_boxes: list[list[float]] | None = None,
 ) -> np.ndarray:
     """Fill interior lakes and drop speck islands from a SAM silhouette.
 
@@ -108,6 +319,12 @@ def clean_mask(
     that could be a real second figure, and settle the edge with one binary
     closing.  Legitimately open silhouettes keep gaps larger than
     ``max_hole_frac`` of the mask area.
+
+    With ``keep_boxes`` -- the prompt rectangles the silhouette was cut from -- an
+    island under the area floor is dropped only when it is neither near the kept body
+    nor a part-sized piece inside the box that holds it, so a clipped cloud, flame or
+    leaf survives while foil speckle still dies.  Without them the islands are judged on
+    size alone, exactly as before that option existed.
     """
     from scipy import ndimage
 
@@ -125,8 +342,28 @@ def clean_mask(
     if count > 1:
         sizes = np.bincount(labels.ravel())
         largest = int(sizes[1:].max())
+        near = max(ATTACHED_NEAR_MIN_PX, round(ATTACHED_NEAR_FRACTION * on.shape[0]))
+        boxes = [[int(round(v)) for v in box] for box in keep_boxes or []]
         keep = sizes >= max(min_island_px, min_island_frac * largest)
         keep[0] = False
+        dropped = [label for label in range(1, count + 1) if not keep[label]]
+        if dropped and boxes:
+            # One distance map from everything the area rule already kept (the
+            # main body among it), read once per candidate island.
+            free = ndimage.distance_transform_edt(~keep[labels])
+            regions = ndimage.find_objects(labels)
+            floor = max(ATTACHED_NEAR_MIN_AREA, ATTACHED_NEAR_MIN_SHARE * largest)
+            for label in dropped:
+                region = regions[label - 1]
+                if region is None:
+                    continue
+                inside = labels[region] == label
+                top, left = region[0].start, region[1].start
+                size = int(sizes[label])
+                attached = size >= floor and bool((free[region][inside] <= near).any())
+                held = _held_by_box(boxes, inside, (top, left), near, size, largest)
+                if attached or held:
+                    keep[label] = True
         on = keep[labels]
 
     on_area = int(on.sum())
@@ -142,23 +379,39 @@ def clean_mask(
     return on
 
 
-def union_best_masks(masks: torch.Tensor, scores: torch.Tensor) -> np.ndarray:
-    """Pick SAM's best candidate for each Qwen box and union the silhouettes."""
-    masks = masks.detach().cpu()
-    scores = scores.detach().cpu()
-    while masks.ndim > 4:
-        masks = masks[0]
-    while scores.ndim > 2:
-        scores = scores[0]
-    if masks.ndim == 3:
-        masks = masks.unsqueeze(0)
-    if scores.ndim == 1:
-        scores = scores.unsqueeze(0)
-    union = torch.zeros(masks.shape[-2:], dtype=torch.bool)
-    for index in range(masks.shape[0]):
-        candidate = int(torch.argmax(scores[min(index, scores.shape[0] - 1)]))
-        union |= masks[index, candidate] > 0
-    return union.numpy()
+def _inside_box(component: np.ndarray, origin: tuple[int, int], box: list[int], slack: int) -> bool:
+    """True when the component sits inside ``box`` grown by ``slack`` pixels."""
+    rows = np.flatnonzero(component.any(axis=1))
+    cols = np.flatnonzero(component.any(axis=0))
+    if not rows.size or not cols.size:
+        return False
+    x1, y1, x2, y2 = box
+    top, left = origin
+    return (
+        rows[0] + top >= y1 - slack
+        and cols[0] + left >= x1 - slack
+        and rows[-1] + top <= y2 + slack
+        and cols[-1] + left <= x2 + slack
+    )
+
+
+def _held_by_box(
+    boxes: list[list[int]],
+    component: np.ndarray,
+    origin: tuple[int, int],
+    slack: int,
+    size: int,
+    largest: int,
+) -> bool:
+    """True when one prompt box holds an island the size of a part of that body.
+
+    The box that contains the island, never the union of every box on the card: a union
+    over a creature and a corner cameo spans the illustration, and a 1%-of-body island
+    anywhere in it is not the first creature's part.
+    """
+    if not ATTACHED_INSIDE_SHARE * largest <= size <= ATTACHED_INSIDE_MAX_SHARE * largest:
+        return False
+    return any(_inside_box(component, origin, box, slack) for box in boxes)
 
 
 def write_mask(mask: np.ndarray, path: Path) -> None:
@@ -170,9 +423,88 @@ def write_mask(mask: np.ndarray, path: Path) -> None:
     tmp.replace(path)
 
 
-def main() -> int:
+def resolve_dirs(source: Path, out: Path, source_flag: str = "--objects") -> tuple[Path, Path]:
+    """Refuse a run whose output directory is the directory it reads.
+
+    Every builder here skips a non-empty destination, so rebuilding into the
+    source directory is a silent no-op that reports itself as finished.
+    """
+    if source.resolve() == out.resolve():
+        raise SystemExit(f"--out must differ from {source_flag}: refusing to rebuild into {out}")
+    return source, out
+
+
+# (option, value with --whole-creature, value without it)
+PROMPT_DEFAULTS = (
+    ("box_pad", BOX_PAD_FRACTION, 0.0),
+    ("merge_gap", BOX_MERGE_GAP_IMAGE_FRACTION, 0.0),
+    ("select", "largest", "best"),
+)
+
+
+def add_prompt_options(parser: argparse.ArgumentParser, select: bool = False) -> None:
+    """The prompt options every mask job here shares, defaulted to what runs today."""
+    parser.add_argument(
+        "--box-pad",
+        type=float,
+        default=None,
+        help=f"grow each prompt box by this fraction of its own span "
+             f"(default 0, or {BOX_PAD_FRACTION} with --whole-creature)",
+    )
+    parser.add_argument(
+        "--merge-gap",
+        type=float,
+        default=None,
+        help=f"prompt one creature once: merge boxes within this fraction of the image apart "
+             f"(default 0, or {BOX_MERGE_GAP_IMAGE_FRACTION} with --whole-creature)",
+    )
+    parser.add_argument(
+        "--whole-creature",
+        action="store_true",
+        help="pad every prompt box, merge the boxes of one creature, and let the cleanup keep "
+             "the parts inside them: the geometry that holds a cloud, flame or leaf on",
+    )
+    if select:
+        parser.add_argument(
+            "--select",
+            choices=["best", "largest"],
+            default=None,
+            help="best: SAM's top-scored candidate per box (what runs today); "
+                 "largest: the widest candidate within --slack",
+        )
+
+
+def resolve_prompt_options(
+    parser: argparse.ArgumentParser, args: argparse.Namespace
+) -> argparse.Namespace:
+    """Default the prompt options, reject the values that mean something else, hand them back."""
+    for name, on, off in PROMPT_DEFAULTS:
+        if getattr(args, name, None) is None:
+            setattr(args, name, on if args.whole_creature else off)
+    for name in ("box_pad", "merge_gap"):
+        value = getattr(args, name, None)
+        if value is not None and not 0.0 <= value <= MAX_PROMPT_FRACTION:
+            parser.error(f"--{name.replace('_', '-')} must be within 0..{MAX_PROMPT_FRACTION}")
+    return args
+
+
+def prompt_geometry_wanted(args: argparse.Namespace) -> bool:
+    """Whether the run asked for the whole-creature geometry, by flag or by any part.
+
+    A single explicit ``--box-pad`` counts: the cleanup reads the same boxes, and a padded
+    prompt with the boxless cleanup would keep the part SAM found and then drop it.
+    """
+    return bool(
+        args.whole_creature
+        or getattr(args, "box_pad", 0.0)
+        or getattr(args, "merge_gap", 0.0)
+        or getattr(args, "select", None) == "largest"
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--jsonl", type=Path, default=Path("/tmp/qwen-artwork-figures.jsonl"))
+    parser.add_argument("--jsonl", type=Path, default=JSONL)
     parser.add_argument("--objects", type=Path, default=OBJECTS)
     parser.add_argument("--out", type=Path, default=OUT)
     parser.add_argument("--limit", type=int, default=0)
@@ -181,12 +513,20 @@ def main() -> int:
         action="store_true",
         help="write the raw SAM union without hole/island cleanup",
     )
-    args = parser.parse_args()
+    add_prompt_options(parser, select=True)
+    parser.add_argument("--slack", type=float, default=CANDIDATE_SLACK)
+    args = parser.parse_args(argv)
+    resolve_prompt_options(parser, args)
+    args.objects, args.out = resolve_dirs(args.objects, args.out)
 
     rows = load_rows(args.jsonl)
     if args.limit:
         rows = rows[: max(0, args.limit)]
     args.out.mkdir(parents=True, exist_ok=True)
+
+    import torch
+    from transformers import Sam2Model, Sam2Processor
+
     device = "cuda" if torch.cuda.is_available() else "cpu"
     processor = Sam2Processor.from_pretrained(MODEL)
     model = Sam2Model.from_pretrained(MODEL).to(device).eval()
@@ -201,7 +541,17 @@ def main() -> int:
             source = args.objects / row["image_key"]
             with Image.open(source) as image:
                 rgb = image.convert("RGB")
-            boxes = pixel_boxes(row.get("figures") or [], *rgb.size)
+            figures = row.get("figures") or []
+            if prompt_geometry_wanted(args):
+                # Merge on the grounded geometry, then pad: the pad must not be what
+                # makes two separate creatures share one prompt.
+                boxes = prompt_boxes(
+                    figures, rgb.width, rgb.height, args.box_pad, args.merge_gap
+                )
+                keep_boxes = boxes
+            else:
+                boxes = pixel_boxes(figures, rgb.width, rgb.height)
+                keep_boxes = None
             if not boxes:
                 write_mask(np.zeros((rgb.height, rgb.width), dtype=bool), dest)
                 continue
@@ -211,9 +561,13 @@ def main() -> int:
             masks = processor.post_process_masks(
                 outputs.pred_masks.cpu(), inputs["original_sizes"].cpu()
             )[0]
-            union = union_best_masks(masks, outputs.iou_scores)
-            write_mask(union if args.no_clean else clean_mask(union), dest)
-            print(f"{index}/{len(rows)} {version} figures={len(boxes)}", flush=True)
+            if args.select == "largest":
+                areas = [(box[2] - box[0]) * (box[3] - box[1]) for box in boxes]
+                union = union_largest_masks(masks, outputs.iou_scores, args.slack, areas)
+            else:
+                union = union_best_masks(masks, outputs.iou_scores)
+            write_mask(union if args.no_clean else clean_mask(union, keep_boxes=keep_boxes), dest)
+            print(f"{index}/{len(rows)} {version} figures={len(figures)} prompts={len(boxes)}", flush=True)
     return 0
 
 
