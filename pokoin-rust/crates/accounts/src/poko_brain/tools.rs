@@ -17,6 +17,12 @@ use crate::state::DomainState;
 use super::BrainDeps;
 
 const TOOL_RESULT_CHARS: usize = 6_000;
+/// The bound on the tool-result part of a turn: the message `cap_round` writes, brackets and commas
+/// included. It is that part and not the prompt — the system text, the member's message and the
+/// earlier turns sit in front of it — and it holds however many calls the model made, because a result
+/// with no room left in it is written as a note of its own instead. A round at this bound costs a
+/// quarter of it in tokens on the four-characters-to-a-token count the tests keep, and a turn runs
+/// three of them by default (`POKO_BRAIN_MAX_TOOL_ROUNDS`).
 const ROUND_RESULT_CHARS: usize = 16_000;
 /// Per-tool limit. `top_sellers` takes 8-9 s on the Pi replica, so the default is 15 s.
 const DEFAULT_TOOL_TIMEOUT_MS: u64 = 15_000;
@@ -190,38 +196,176 @@ pub(crate) async fn run_round(
         .collect()
 }
 
+/// What a result is turned into once the round has no room left for it. The shape says the call
+/// did not answer, so it cannot be read as data, and it names no count. It is written as something to
+/// ask for, never as how much of a result the assistant can read: what the model may not say about
+/// its own limits, a result handed back to it may not say either.
+const ROUND_FULL_NOTE: &str = r#"{"ok":false,"ask":"ask to narrow the question"}"#;
+
 fn cap_round(bodies: Vec<&Json>) -> Vec<String> {
-    let mut used = 0usize;
-    let mut out = Vec::new();
-    let mut omitted = false;
-    for body in bodies {
-        if omitted {
-            out.push(r#"{"ok":false,"error":"omitted: round size cap"}"#.to_string());
+    // The results are written as one JSON array: two brackets around the entries and a comma between
+    // each pair of them. A note is an entry too, and one is written for every call the round cannot
+    // take, so the room is counted over the message as it is written. Counting the texts of the results
+    // alone would let that message cross `ROUND_RESULT_CHARS` by a comma per entry and the brackets.
+    let entry_shape = ROUND_FULL_NOTE.chars().count() + 1;
+    let mut used = 2usize;
+    let mut out = Vec::with_capacity(bodies.len());
+    let mut full = false;
+    for (index, body) in bodies.iter().enumerate() {
+        if full {
+            out.push(ROUND_FULL_NOTE.to_string());
             continue;
         }
-        let text = bound_chars(
-            &serde_json::to_string(body).unwrap_or_else(|_| r#"{"ok":false}"#.to_string()),
-            TOOL_RESULT_CHARS,
-        );
-        let len = text.chars().count();
-        if used + len > ROUND_RESULT_CHARS {
-            omitted = true;
-            out.push(r#"{"ok":false,"error":"omitted: round size cap"}"#.to_string());
+        let room = ROUND_RESULT_CHARS.saturating_sub((bodies.len() - index) * entry_shape);
+        let text = model_text(body, TOOL_RESULT_CHARS);
+        if used + text.chars().count() + 1 > room {
+            full = true;
+            out.push(ROUND_FULL_NOTE.to_string());
             continue;
         }
-        used += len;
+        used += text.chars().count() + 1;
         out.push(text);
     }
     out
 }
 
-fn bound_chars(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
-        return text.to_string();
+/// Keys that record how much of a result the tool could carry. They belong in the operator's
+/// log, never in what the model reads.
+const SHAPE_KEYS: &[&str] = &["truncated", "thinned"];
+
+/// The result as the model may read it: without the shape keys, and short enough for the round.
+/// It shrinks by losing whole rows, because JSON cut in the middle reads as a broken answer
+/// rather than a shorter one, and rows go in the number needed to fit rather than one at a time.
+/// When no row is left to drop the bound still holds: what is written is a JSON object made of the
+/// fields that fit.
+fn model_text(body: &Json, max_chars: usize) -> String {
+    let mut value = without_shape_keys(body);
+    let mut text = json_text(&value);
+    while text.chars().count() > max_chars {
+        let rows = longest_list(&value);
+        if rows == 0 {
+            return fit_by_fields(&value, max_chars);
+        }
+        let over = text.chars().count() - max_chars;
+        let per_row = (text.chars().count() / rows).max(1);
+        let gone = chunk_of_rows(&mut value, over.max(per_row), per_row);
+        if gone == 0 {
+            return fit_by_fields(&value, max_chars);
+        }
+        if longest_list(&value) == 0 {
+            // Every row went. An empty list reads as a market with nothing in it, which is a wrong
+            // fact rather than a short one, so the body is not sent in that shape at all.
+            return only_note();
+        }
+        text = json_text(&value);
     }
-    let mut out: String = text.chars().take(max_chars.saturating_sub(1)).collect();
-    out.push('…');
-    out
+    text
+}
+
+/// Drop up to `want` rows, as many as the overflow needs, and report how many went.
+fn chunk_of_rows(value: &mut Json, want: usize, per_row: usize) -> usize {
+    let target = (want + per_row - 1) / per_row.max(1);
+    let mut gone = 0usize;
+    while gone < target {
+        let rows = longest_list(value);
+        if rows == 0 || !trim_last_row(value, rows) {
+            break;
+        }
+        gone += 1;
+    }
+    gone
+}
+
+/// The field `model_text` writes when nothing else fits: it says fields were left out, without naming a
+/// count or describing how much of a result the assistant can read, and it says what to ask for instead.
+/// The key is one no tool of this crate writes — a payload that already had it would otherwise carry the
+/// field twice, and a reader keeps the last one, which is the note.
+const FIT_NOTE: &str = r#""cut":"fields left out, ask for one card or a narrower question""#;
+
+/// The shape on its own, for a body that has nothing left that can be carried.
+fn only_note() -> String {
+    format!("{{{FIT_NOTE}}}")
+}
+
+/// The JSON-boundary cut: the fields that fit are kept in order, the rest is not carried, and the
+/// text is built up to the bound instead of sliced at it, so it stays valid JSON and never crosses
+/// the limit.
+fn fit_by_fields(value: &Json, max_chars: usize) -> String {
+    let only = only_note();
+    let Some(fields) = value.as_object() else {
+        return only;
+    };
+    let mut used = 2 + FIT_NOTE.chars().count() + 1;
+    let mut parts: Vec<String> = Vec::new();
+    for (key, item) in fields {
+        // A result cut down to the fields that fit no longer carries the data the tool's own success
+        // flag spoke about. Keeping `ok:true` here would send the one fact the cut cannot vouch for:
+        // the model reads a call that answered, with nothing in it.
+        if key == "ok" || key == "status" {
+            continue;
+        }
+        let mut one = Map::new();
+        one.insert(key.clone(), item.clone());
+        let entry = json_text(&Json::Object(one));
+        let body = &entry[1..entry.len() - 1];
+        let extra = body.chars().count() + if parts.is_empty() { 0 } else { 1 };
+        if used + extra > max_chars {
+            break;
+        }
+        used += extra;
+        parts.push(body.to_string());
+    }
+    if parts.is_empty() {
+        return only;
+    }
+    format!("{{{},{FIT_NOTE}}}", parts.join(","))
+}
+
+fn json_text(value: &Json) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| r#"{"ok":true}"#.to_string())
+}
+
+fn without_shape_keys(value: &Json) -> Json {
+    match value {
+        Json::Array(items) => Json::Array(items.iter().map(without_shape_keys).collect()),
+        Json::Object(fields) => {
+            let mut kept = Map::new();
+            for (key, item) in fields {
+                if SHAPE_KEYS.contains(&key.as_str()) {
+                    continue;
+                }
+                kept.insert(key.clone(), without_shape_keys(item));
+            }
+            Json::Object(kept)
+        }
+        other => other.clone(),
+    }
+}
+
+/// How many rows the largest list at or below this value has.
+fn longest_list(value: &Json) -> usize {
+    match value {
+        Json::Array(items) => items
+            .len()
+            .max(items.iter().map(longest_list).max().unwrap_or(0)),
+        Json::Object(fields) => fields.values().map(longest_list).max().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// Drop the last row of a list this long, anywhere in `value`. True when a row went.
+fn trim_last_row(value: &mut Json, longest: usize) -> bool {
+    match value {
+        Json::Array(items) => {
+            if items.len() == longest {
+                items.pop();
+                return true;
+            }
+            items.iter_mut().any(|item| trim_last_row(item, longest))
+        }
+        Json::Object(fields) => fields.values_mut().any(|item| trim_last_row(item, longest)),
+        _ => false,
+    }
 }
 
 pub(crate) fn openai_tools() -> Json {
@@ -451,4 +595,216 @@ fn tool(name: &str, description: &str, fields: &[(&str, &str, &str)]) -> Json {
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{cap_round, model_text, without_shape_keys, ROUND_FULL_NOTE, ROUND_RESULT_CHARS};
+    use serde_json::{json, Value as Json};
+
+    fn rows(count: usize) -> Json {
+        let items = (0..count)
+            .map(|index| {
+                json!({
+                    "id": format!("card-{index:04}"),
+                    "name": format!("Ampharos ex {index}"),
+                    "lowPkn": 100 + index as i64,
+                })
+            })
+            .collect::<Vec<Json>>();
+        json!({ "ok": true, "cards": items })
+    }
+
+    fn talks_about_shape(text: &str) -> Vec<&'static str> {
+        let lower = text.to_lowercase();
+        [
+            "truncat",
+            "thinned",
+            "omitted",
+            "cut short",
+            "round size cap",
+            "rows",
+            "fewer",
+            // The two shapes the cutter writes are allowed to say which fields are missing and what to
+            // ask for. They are not allowed to describe the assistant reading the result, or to use the
+            // word the operator has for the person asking.
+            "too long",
+            "read here",
+            "the member",
+        ]
+        .into_iter()
+        .filter(|word| lower.contains(word))
+        .collect()
+    }
+
+    #[test]
+    fn a_capped_round_never_describes_itself() {
+        let bodies = (0..8).map(|_| rows(300)).collect::<Vec<Json>>();
+        let refs = bodies.iter().collect::<Vec<&Json>>();
+        let texts = cap_round(refs);
+
+        assert_eq!(texts.len(), bodies.len(), "one entry per call");
+        let placeholders = texts.iter().filter(|text| *text == ROUND_FULL_NOTE).count();
+        let mut total = 0usize;
+        for text in &texts {
+            assert!(talks_about_shape(text).is_empty(), "text says {text}");
+            let parsed: Json = serde_json::from_str(text).expect("a result stays readable");
+            if *text == ROUND_FULL_NOTE {
+                // The cap is not a result: nothing was read, and the model is pointed at the member.
+                assert_eq!(parsed["ok"], json!(false), "{parsed}");
+                assert!(parsed.get("data").is_none(), "{parsed}");
+                assert_eq!(parsed["ask"], json!("ask to narrow the question"));
+                assert!(parsed.get("retry").is_none(), "{parsed}");
+                continue;
+            }
+            assert_eq!(parsed["ok"], json!(true), "{parsed}");
+            total += text.chars().count();
+        }
+        // The count the rule is about: notes included, because they are sent with the results. The
+        // floor is the shape a round of nothing but notes has, where every call still needs one.
+        total += placeholders * ROUND_FULL_NOTE.chars().count();
+        assert!(
+            total <= ROUND_RESULT_CHARS.max(texts.len() * ROUND_FULL_NOTE.chars().count()),
+            "{total} chars in a round capped at {ROUND_RESULT_CHARS}"
+        );
+        assert!(
+            placeholders < texts.len(),
+            "the round still carries results"
+        );
+        assert!(placeholders > 0, "eight such results cannot fit one round");
+    }
+
+    /// The bound is on the whole message the round writes, and a note is part of it. Forty results of a
+    /// few hundred characters each: a round that counted only the text of the ones it accepted would
+    /// fill to the bound and then add a note for every call it dropped, a comma between every pair of
+    /// entries, and the brackets around the lot — which is the overrun this reservation prevents.
+    #[test]
+    fn the_round_pays_for_the_notes_it_writes() {
+        let bodies = (0..40).map(|_| rows(9)).collect::<Vec<Json>>();
+        let refs = bodies.iter().collect::<Vec<&Json>>();
+        let texts = cap_round(refs);
+
+        let placeholders = texts.iter().filter(|text| *text == ROUND_FULL_NOTE).count();
+        let total = texts.iter().map(|text| text.chars().count()).sum::<usize>();
+        assert!(placeholders > 0, "forty such results cannot fit one round");
+        assert!(
+            placeholders < texts.len(),
+            "the round still carries results"
+        );
+        // The message as the round writes it: the entries, a comma between each pair of them, and the
+        // two brackets round the lot.
+        let written = total + texts.len() + 1;
+        assert!(
+            written <= ROUND_RESULT_CHARS,
+            "{written} chars in a round message capped at {ROUND_RESULT_CHARS}"
+        );
+    }
+
+    /// A body with one oversized row in its only list is not sent as an empty market: an empty list is
+    /// a fact the tool never said. The note shape goes out instead.
+    #[test]
+    fn a_cut_that_would_empty_the_list_sends_no_list() {
+        let body = json!({
+            "ok": true,
+            "cards": [{ "id": "card-1", "blob": "x".repeat(5_000) }],
+        });
+        let text = model_text(&body, 900);
+
+        assert_eq!(
+            text,
+            r#"{"cut":"fields left out, ask for one card or a narrower question"}"#
+        );
+        assert!(!text.contains("\"cards\""), "{text}");
+        assert!(serde_json::from_str::<Json>(&text).is_ok(), "{text}");
+    }
+
+    /// A body with no rows to drop — one long field — still ends inside the bound and records the cut
+    /// under a key no tool uses: a payload with its own `note` field keeps that field, because the note
+    /// the cut adds is not named `note`. What it does not keep is the tool's own success flag: the cut
+    /// dropped the data that flag was about, and `ok:true` beside no data is the one wrong fact this
+    /// shape could send.
+    #[test]
+    fn a_result_without_rows_is_cut_at_a_json_boundary() {
+        let body = json!({
+            "ok": true,
+            "note": "Sold median rose",
+            "detail": "x".repeat(4_000),
+        });
+        let text = model_text(&body, 900);
+
+        assert!(
+            text.chars().count() <= 900,
+            "{} chars over the bound",
+            text.chars().count()
+        );
+        let parsed: Json = serde_json::from_str(&text).expect("the cut payload reads");
+        assert!(parsed.is_object(), "{parsed}");
+        assert_eq!(parsed["note"], json!("Sold median rose"), "{parsed}");
+        assert!(
+            parsed.get("ok").is_none(),
+            "a cut that dropped the data does not claim the call answered: {parsed}"
+        );
+        assert!(parsed.get("cut").is_some(), "the cut is recorded: {parsed}");
+        assert!(!text.contains("xxxx"), "the oversized field went: {text}");
+
+        let object_only = json!({ "text": "y".repeat(4_000) });
+        let text = model_text(&object_only, 900);
+        let parsed: Json = serde_json::from_str(&text).expect("the fieldless cut still reads");
+        assert!(parsed.is_object(), "{parsed}");
+        assert!(text.chars().count() <= 900, "{text}");
+
+        // The same rule on the other field that reports a call rather than its content.
+        let body = json!({
+            "ok": true,
+            "status": "ok",
+            "text": "z".repeat(6_000),
+        });
+        let text = model_text(&body, 6_000);
+        let parsed: Json = serde_json::from_str(&text).expect("the cut reads");
+        assert!(parsed.get("status").is_none(), "{parsed}");
+        assert!(parsed.get("ok").is_none(), "{parsed}");
+        assert!(parsed.get("cut").is_some(), "{parsed}");
+        assert!(text.chars().count() <= 6_000, "{text}");
+    }
+
+    #[test]
+    fn a_cut_result_ends_on_a_whole_row() {
+        let original = rows(200);
+        let text = model_text(&original, 900);
+
+        assert!(
+            text.chars().count() <= 900,
+            "{} chars",
+            text.chars().count()
+        );
+        assert!(!text.contains('…'), "{text}");
+        let given: Json = serde_json::from_str(&text).expect("the cut payload reads");
+        let given_rows = given["cards"].as_array().expect("a cards list");
+        let full_rows = original["cards"].as_array().expect("the original cards");
+        assert!(
+            !given_rows.is_empty() && given_rows.len() < full_rows.len(),
+            "{} rows kept",
+            given_rows.len()
+        );
+        for (index, row) in given_rows.iter().enumerate() {
+            assert_eq!(row, &full_rows[index], "row {index} changed");
+        }
+    }
+
+    #[test]
+    fn shape_keys_stay_out_of_what_the_model_reads() {
+        let body = json!({
+            "ok": true,
+            "truncated": true,
+            "data": { "thinned": true, "rows": [{ "name": "Lumineon", "truncated": "low" }] },
+        });
+        let text = model_text(&body, 900);
+
+        assert!(!text.contains("truncated"), "{text}");
+        assert!(!text.contains("thinned"), "{text}");
+        assert_eq!(body["truncated"], json!(true), "the payload keeps its key");
+        assert_eq!(body["data"]["thinned"], json!(true));
+        let stripped = without_shape_keys(&body);
+        assert_eq!(stripped["data"]["rows"][0]["name"], json!("Lumineon"));
+    }
 }

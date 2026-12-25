@@ -344,6 +344,8 @@ pub(crate) struct Completion {
     pub provider: String,
     pub model: String,
     pub attempts: u32,
+    /// The provider ran out of the requested output length before the answer ended.
+    pub stopped_at_limit: bool,
 }
 
 #[derive(Debug)]
@@ -362,7 +364,7 @@ impl TurnBudget {
         Self { started, budget }
     }
 
-    fn remaining(&self) -> Option<Duration> {
+    pub(crate) fn remaining(&self) -> Option<Duration> {
         self.budget
             .checked_sub(self.started.elapsed())
             .filter(|left| !left.is_zero())
@@ -623,6 +625,10 @@ fn parse_completion(body: &Json, provider: &Provider) -> Option<Completion> {
         }
     }
     let assistant_message = assistant_message(&content, &tool_calls);
+    let stopped_at_limit = body
+        .pointer("/choices/0/finish_reason")
+        .and_then(Json::as_str)
+        .is_some_and(|reason| reason.eq_ignore_ascii_case("length"));
     Some(Completion {
         content,
         tool_calls,
@@ -630,6 +636,7 @@ fn parse_completion(body: &Json, provider: &Provider) -> Option<Completion> {
         provider: provider.name.clone(),
         model: provider.model.clone(),
         attempts: 0,
+        stopped_at_limit,
     })
 }
 
@@ -855,5 +862,33 @@ mod tests {
         assert_eq!(second.attempts, 1);
         assert_eq!(stub.deepseek_calls(), 0);
         assert_eq!(stub.qoder_calls(), 1);
+    }
+
+    fn scripted() -> Provider {
+        Provider {
+            name: "scripted".to_string(),
+            base_url: "http://scripted.test/v1".to_string(),
+            api_key: None,
+            model: "scripted-model".to_string(),
+            extra: None,
+        }
+    }
+
+    #[test]
+    fn a_reply_cut_by_the_provider_length_limit_is_recorded() {
+        let provider = scripted();
+        let cut = json!({
+            "choices": [{ "message": { "content": "The list goes on and" }, "finish_reason": "length" }]
+        });
+        let whole = json!({
+            "choices": [{ "message": { "content": "The list is here." }, "finish_reason": "stop" }]
+        });
+        let cut = parse_completion(&cut, &provider).expect("an answer");
+        let whole = parse_completion(&whole, &provider).expect("an answer");
+        assert!(
+            cut.stopped_at_limit,
+            "the provider said it ran out of length"
+        );
+        assert!(!whole.stopped_at_limit);
     }
 }
