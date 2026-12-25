@@ -502,30 +502,40 @@ function PokoConversation() {
               )}
             >
               {(event) => (
-                <div class={['chat-bubble', { mine: Boolean(event().mine), 'is-unavailable': event().source === 'unavailable' }]}>
-                  <Show when={event().text}><ChatText text={event().text} /></Show>
-                  <Show when={event().source === 'unavailable'}>
-                    <p class="chat-muted">Could not reply — try again.</p>
-                  </Show>
-                  <ChatPhotos urls={event().images || []} />
+                <>
+                  <div class={['chat-bubble', { mine: Boolean(event().mine), 'is-unavailable': event().source === 'unavailable' }]}>
+                    <Show when={event().text}><ChatText text={event().text} /></Show>
+                    <Show when={event().source === 'unavailable'}>
+                      <p class="chat-muted">Could not reply — try again.</p>
+                    </Show>
+                    <ChatPhotos urls={event().images || []} />
+                    <Show when={isCardTraderSyncPrompt(event())}>
+                      <PokoSyncDecisionCard event={event()} getBearer={getBearer} signedIn={signedIn} />
+                    </Show>
+                    <Show when={isPriceDropAlertPrompt(event())}>
+                      <PokoPriceDropAlertCard event={event()} getBearer={getBearer} signedIn={signedIn} />
+                    </Show>
+                    <Show when={tagsOf(event()).length}>
+                      <span class="chat-tags">
+                        <For each={tagsOf(event())}>
+                          {(row) => <ChatListingTag row={row} peer={{ username: POKO_PEER }} me={me()} defaultGame="pokemon" />}
+                        </For>
+                      </span>
+                    </Show>
+                    {/* An answer that carries a list is a bubble and a card: the card owns the
+                        frame, so its timestamp is the one under the card. */}
+                    <Show when={!pokoListBlock(event())}>
+                      <time>{chatTime(event().createdAt)}</time>
+                    </Show>
+                  </div>
                   <Show when={pokoListBlock(event())}>
-                    <ChatRankedList event={event()} />
+                    <ChatRankedList
+                      event={event()}
+                      getBearer={getBearer}
+                      previewList={preview ? (days) => fixture()?.periods?.(days) : null}
+                    />
                   </Show>
-                  <Show when={isCardTraderSyncPrompt(event())}>
-                    <PokoSyncDecisionCard event={event()} getBearer={getBearer} signedIn={signedIn} />
-                  </Show>
-                  <Show when={isPriceDropAlertPrompt(event())}>
-                    <PokoPriceDropAlertCard event={event()} getBearer={getBearer} signedIn={signedIn} />
-                  </Show>
-                  <Show when={tagsOf(event()).length}>
-                    <span class="chat-tags">
-                      <For each={tagsOf(event())}>
-                        {(row) => <ChatListingTag row={row} peer={{ username: POKO_PEER }} me={me()} defaultGame="pokemon" />}
-                      </For>
-                    </span>
-                  </Show>
-                  <time>{chatTime(event().createdAt)}</time>
-                </div>
+                </>
               )}
             </For>
             <Show when={pokoThread.busy()}>

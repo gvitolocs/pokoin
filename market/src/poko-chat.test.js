@@ -11,7 +11,11 @@ import {
   pokoEventsSignature,
   pokoListBlock,
   pokoListGainLine,
+  pokoListPeriods,
+  pokoListQueryParams,
   pokoListSpreadLine,
+  pokoListStoreUrl,
+  pokoListWindows,
 } from './poko-chat.js';
 
 test('pokoAccess is signed-out before a session', () => {
@@ -170,6 +174,9 @@ test('pokoListBlock reads a well-formed price-gain block', () => {
   assert.equal(block.window, 'last 30 days');
   assert.equal(block.footnote, 'Lowest asks, not confirmed sales');
   assert.equal(block.rows.length, 2);
+  // A block that offers no windows is read once, and keeps its static window pill.
+  assert.deepEqual(block.windows, []);
+  assert.equal(block.query, null);
 });
 
 test('pokoListBlock reads a well-formed spread block and falls back to the basis for the pill', () => {
@@ -218,11 +225,11 @@ test('pokoAnswerMetadata carries the block onto the row a send builds', () => {
 
 test('pokoListGainLine shows PKN amounts in the viewer currency, or in PKN', () => {
   assert.deepEqual(pokoListGainLine({ from: 386, to: 1368 }, { currency: 'EUR' }), { from: '€1.93', to: '€6.84' });
-  // The site peg: 1 PKN = 0.005 EUR, DKK = EUR × 7.5 (market/src/pkn.js:5-6), and the site's
-  // own formatter prints 51.3, not 51.30.
+  // The site peg: 1 PKN = 0.005 EUR, DKK = EUR × 7.5 (market/src/pkn.js:5-6). A list row keeps
+  // two decimals, so the DKK amount reads 51.30 where the site's own formatter prints 51.3.
   assert.deepEqual(pokoListGainLine({ from: 386, to: 1368 }, { currency: 'DKK' }), {
     from: '14.48 DKK',
-    to: '51.3 DKK',
+    to: '51.30 DKK',
   });
   assert.deepEqual(pokoListGainLine({ from: 386, to: 1368 }, { currency: 'EUR', preferPkn: true }), {
     from: '386 PKN',
@@ -240,12 +247,13 @@ test('pokoListGainLine shows PKN amounts in the viewer currency, or in PKN', () 
 });
 
 test('pokoListSpreadLine keeps each side in its own market currency', () => {
+  // Two decimals, as the design writes them: €12.40 and $21.90, never €12.4.
   assert.deepEqual(
     pokoListSpreadLine(
       { market: 'cardmarket', currency: 'EUR', amount: 12.40 },
       { market: 'tcgplayer', currency: 'USD', amount: 21.90 },
     ),
-    { buy: 'CM €12.4', sell: 'TCG $21.9' },
+    { buy: 'CM €12.40', sell: 'TCG $21.90' },
   );
   // No sell side in the block: the row prints the buy price alone.
   assert.deepEqual(
@@ -254,7 +262,120 @@ test('pokoListSpreadLine keeps each side in its own market currency', () => {
   );
   assert.deepEqual(
     pokoListSpreadLine({ market: 'pokoin', currency: 'DKK', amount: 14.48 }, { market: 'cardtrader', currency: 'EUR', amount: 1.9 }),
-    { buy: 'PK 14.48 DKK', sell: 'CT €1.9' },
+    { buy: 'PK 14.48 DKK', sell: 'CT €1.90' },
   );
   assert.deepEqual(pokoListSpreadLine(null, null), { buy: '', sell: '' });
+});
+
+/** What the server says an answer was measured over, and what it took to make it. */
+const PERIOD_QUERY = { tool: 'price_gainers', days: 30, direction: 'desc', limit: 10, subject: 'Ampharos' };
+
+function reloadableList(over = {}) {
+  return listEvent({ ...GAIN_LIST, windows: [1, 7, 30], query: PERIOD_QUERY, ...over });
+}
+
+test('pokoListWindows names only the periods the web can label, in its own order', () => {
+  assert.deepEqual(pokoListWindows([30, 1, 7]), [1, 7, 30]);
+  // 90 is a period the header has no label for: it is not offered.
+  assert.deepEqual(pokoListWindows([7, 30, 90]), [7, 30]);
+  assert.deepEqual(pokoListWindows([]), []);
+  assert.deepEqual(pokoListWindows('1,7,30'), []);
+  assert.deepEqual(pokoListWindows(undefined), []);
+});
+
+test('pokoListBlock keeps the windows and the query of a reloadable answer', () => {
+  const block = pokoListBlock(reloadableList());
+  assert.deepEqual(block.windows, [1, 7, 30]);
+  assert.deepEqual(block.query, PERIOD_QUERY);
+});
+
+test('pokoListPeriods offers every window and selects the period the answer states', () => {
+  const options = pokoListPeriods(pokoListBlock(reloadableList()));
+  assert.deepEqual(options.map((row) => row.label), ['1D', '7D', '1M']);
+  assert.deepEqual(options.map((row) => row.days), [1, 7, 30]);
+  assert.equal(options.filter((row) => row.selected).length, 1);
+  assert.equal(options.find((row) => row.selected).days, 30);
+});
+
+test('pokoListPeriods skips a window the web cannot name', () => {
+  const options = pokoListPeriods(pokoListBlock(reloadableList({
+    windows: [7, 30, 90],
+    query: { ...PERIOD_QUERY, days: 7 },
+  })));
+  assert.deepEqual(options.map((row) => row.days), [7, 30]);
+  assert.deepEqual(options.map((row) => row.label), ['7D', '1M']);
+  assert.equal(options.find((row) => row.selected).days, 7);
+});
+
+test('pokoListPeriods has no options for a block that cannot be reloaded', () => {
+  assert.deepEqual(pokoListPeriods(pokoListBlock(listEvent(GAIN_LIST))), []);
+  assert.deepEqual(pokoListPeriods(pokoListBlock(listEvent({ ...GAIN_LIST, windows: [90] }))), []);
+  assert.deepEqual(pokoListPeriods(null), []);
+});
+
+test('pokoListPeriods selects nothing when the answer is not one of its own windows', () => {
+  const options = pokoListPeriods(pokoListBlock(reloadableList({ query: { ...PERIOD_QUERY, days: 90 } })));
+  assert.equal(options.length, 3);
+  assert.equal(options.some((row) => row.selected), false);
+});
+
+test('pokoListQueryParams sends the fields the server names and none other', () => {
+  const block = pokoListBlock(reloadableList({
+    query: { ...PERIOD_QUERY, days: 1, price_source: 'cardmarket', rows: 10, note: 'ignore me' },
+  }));
+  assert.deepEqual(pokoListQueryParams(block, 7), {
+    tool: 'price_gainers',
+    direction: 'desc',
+    subject: 'Ampharos',
+    limit: '10',
+    days: '7',
+  });
+});
+
+test('pokoListQueryParams keeps days inside what the block offers', () => {
+  const block = pokoListBlock(reloadableList({ windows: [7, 30, 90] }));
+  assert.equal(pokoListQueryParams(block, 7).days, '7');
+  // A period outside the offer loads the nearest one the block named.
+  assert.equal(pokoListQueryParams(block, 90).days, '30');
+  assert.equal(pokoListQueryParams(block, 45).days, '30');
+  // No period asked for: the answer's own.
+  assert.equal(pokoListQueryParams(block).days, '30');
+});
+
+test('pokoListQueryParams clamps what it passes through and drops a snapshot', () => {
+  const block = pokoListBlock(reloadableList({
+    query: { tool: 'price_gainers', days: 7, limit: 5000, subject: 'x'.repeat(300) },
+  }));
+  const params = pokoListQueryParams(block, 1);
+  assert.equal(params.limit, '100');
+  assert.equal(params.subject.length, 200);
+  assert.equal(params.days, '1');
+  // A block with no windows is read once: there is nothing to ask for.
+  assert.deepEqual(pokoListQueryParams(pokoListBlock(listEvent(GAIN_LIST)), 7), {});
+});
+
+test('pokoListStoreUrl links a store on its own host', () => {
+  const market = 'https://www.cardmarket.com/en/Pokemon/Products/Search?searchString=Ampharos+ex';
+  assert.equal(pokoListStoreUrl(market), market);
+  assert.equal(pokoListStoreUrl('https://cardmarket.com/en/Pokemon'), 'https://cardmarket.com/en/Pokemon');
+  assert.equal(pokoListStoreUrl('https://www.tcgplayer.com/product/261069'), 'https://www.tcgplayer.com/product/261069');
+  assert.equal(pokoListStoreUrl('  https://cardtrader.com/en/cards/237491  '), 'https://cardtrader.com/en/cards/237491');
+});
+
+test('pokoListStoreUrl refuses every address that is not a store page', () => {
+  assert.equal(pokoListStoreUrl('http://www.cardmarket.com/en/Pokemon'), '');
+  assert.equal(pokoListStoreUrl('javascript:alert(1)'), '');
+  assert.equal(pokoListStoreUrl('data:text/html,hello'), '');
+  assert.equal(pokoListStoreUrl('//www.cardmarket.com/en/Pokemon'), '');
+  assert.equal(pokoListStoreUrl('www.cardmarket.com/en/Pokemon'), '');
+  // A host that only starts like a store.
+  assert.equal(pokoListStoreUrl('https://cardmarket.com.example.org/en'), '');
+  assert.equal(pokoListStoreUrl('https://eviltcgplayer.com/product/1'), '');
+  // A port or credentials ride along with the address, so they are not the store's page.
+  assert.equal(pokoListStoreUrl('https://www.cardmarket.com:8443/en'), '');
+  assert.equal(pokoListStoreUrl('https://seller@www.cardmarket.com/en'), '');
+  assert.equal(pokoListStoreUrl('https://www.cardtrader.com:443@evil.com/en'), '');
+  assert.equal(pokoListStoreUrl(''), '');
+  assert.equal(pokoListStoreUrl(null), '');
+  assert.equal(pokoListStoreUrl(undefined), '');
 });

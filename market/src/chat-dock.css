@@ -1713,13 +1713,47 @@
 
 /* Poko ranked-list block (PA-C029): the sizes and colours of the chosen design,
    drawn with the site's own text, muted and border tokens. */
+
+/* The card of an answer, its own item of the thread: the opening sentence is the bubble,
+   the list is this. It takes the whole width the thread offers up to the design's own,
+   and the timestamp that belongs to the answer sits under it. */
+.poko-list-frame {
+  align-self: flex-start;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  width: 100%;
+  max-width: 26rem;
+}
+
+.chat-dock .poko-list-frame {
+  max-width: 88%;
+}
+
+.poko-list-frame time {
+  display: block;
+  opacity: 0.58;
+  font-size: 0.64rem;
+  text-align: right;
+}
+
+/* An answer whose whole content is its list has no sentence left over: no empty bubble. */
+.chat-bubble:empty {
+  display: none;
+}
+
 .poko-list {
-  margin-top: 0.5rem;
   border: 1px solid rgb(255 255 255 / 0.08);
   border-radius: 16px 16px 16px 5px;
   background: rgb(255 255 255 / 0.05);
   overflow: hidden;
   text-align: left;
+}
+
+/* A period is on its way: the rows it will replace stay drawn and dimmed, so the card
+   does not change height, and the answer lands into the space that was already there. */
+.poko-list.is-loading .poko-list-row {
+  opacity: 0.45;
 }
 
 .poko-list-head {
@@ -1769,6 +1803,45 @@
   white-space: nowrap;
 }
 
+/* The period of a list the assistant can answer again: the segmented control of the
+   seller dashboard's collection history, values and all, because that is the site's one
+   answer to "how do I choose a window" and the chat has no reason to ask it differently. */
+.poko-list-periods {
+  flex: none;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-left: auto;
+  padding: 3px;
+  border-radius: 999px;
+  border: 1px solid var(--g5);
+  background: rgb(0 0 0 / 0.35);
+}
+
+.poko-list-periods button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 750;
+  letter-spacing: 0.02em;
+  padding: 0.28rem 0.62rem;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.poko-list-periods button[aria-pressed='true'] {
+  background: var(--g2);
+  color: var(--yellow);
+  box-shadow: inset 0 0 0 1px rgb(255 211 61 / 0.5);
+}
+
+.poko-list-periods button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 /* The compact row is the base, because the dock's list is about 270px wide at every
    viewport and a phone-width thread gives it about the same — too little for the design's
    four columns. The rank column hugs its digits and the chip leaves the right column for
@@ -1780,13 +1853,11 @@
   column-gap: 10px;
   row-gap: 2px;
   align-items: center;
-  align-content: center;
   box-sizing: border-box;
   min-height: 44px;
   padding: 9px 12px;
   border-top: 1px solid rgb(255 255 255 / 0.06);
-  color: inherit;
-  text-decoration: none;
+  transition: opacity 0.16s ease;
 }
 
 .poko-list-row:hover {
@@ -1802,11 +1873,25 @@
   text-align: right;
 }
 
+/* The picture and the card name are the row's one link. That link is its own two-track
+   grid — the thumbnail's 34px and the copy's column, at the row's 10px gap — so the name
+   starts exactly where the set and value lines below it do. A box cannot cover the
+   thumbnail's cell and the name's cell without also covering the lines under them, which
+   would put a focus ring around text that is not part of the link: so the lines follow the
+   link instead of riding beside the thumbnail, and a row is taller than the mock's. */
+.poko-list-card {
+  grid-column: 2 / -1;
+  grid-row: 1;
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  column-gap: 10px;
+  align-items: center;
+  min-width: 0;
+  border-radius: 10px;
+}
+
 .poko-list-thumb {
-  grid-column: 2;
-  grid-row: 1 / span 3;
   position: relative;
-  flex: none;
   width: 34px;
   height: 47px;
   border-radius: 4px;
@@ -1821,31 +1906,48 @@
   object-fit: cover;
 }
 
-/* No box of its own: its three lines are rows of the row's grid, which is how the chip
-   gets the value line's row. Its flex column, gap and min-width come back with
-   `display: flex` in the wide branch at the end of this section. */
-.poko-list-copy {
-  display: contents;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
+/* No picture yet: the design's own card shape — a surface, its window, its one line —
+   drawn inside a box that is already the thumbnail's, so nothing moves when a scan lands. */
+.poko-list-thumb.is-empty {
+  background: var(--g4);
 }
 
-.poko-list-name,
-.poko-list-set {
-  grid-column: 3 / -1;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+.poko-list-thumb.is-empty::before {
+  content: '';
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  top: 8px;
+  height: 17px;
+  border-radius: 2px;
+  background: rgb(0 0 0 / 0.32);
+}
+
+.poko-list-thumb.is-empty::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  right: 10px;
+  bottom: 9px;
+  height: 2px;
+  background: rgb(0 0 0 / 0.28);
 }
 
 .poko-list-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   color: var(--text);
   font-size: 13.5px;
   font-weight: 600;
 }
 
 .poko-list-set {
+  grid-column: 3 / -1;
+  grid-row: 2;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   color: var(--muted);
   font-family: var(--font-mono);
   font-size: 10.5px;
@@ -1853,6 +1955,7 @@
 
 .poko-list-value {
   grid-column: 3;
+  grid-row: 3;
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -1881,6 +1984,8 @@
 
 .poko-list-chip {
   grid-column: 4;
+  grid-row: 3;
+  justify-self: end;
   align-self: center;
   padding: 4px 8px;
   border-radius: 999px;
@@ -1896,6 +2001,36 @@
   border-color: rgb(255 157 154 / 0.36);
   background: rgb(255 157 154 / 0.14);
   color: #ff9d9a;
+}
+
+/* Out of the row's own money and into another tab, so the digits need a ring of their own. */
+.poko-list-card:focus-visible,
+.poko-list-amount:focus-visible,
+.poko-list-more:focus-visible,
+.poko-list-retry:focus-visible,
+.poko-list-periods button:focus-visible {
+  outline: 2px solid var(--yellow);
+  outline-offset: 2px;
+}
+
+/* A period that did not come back. The rows the member was reading stay; this says
+   which one is missing and offers the same ask again. */
+.poko-list-error {
+  margin: 0;
+  padding: 0.4rem 12px;
+  border-top: 1px solid rgb(255 255 255 / 0.06);
+  color: #ff9d9a;
+  font-size: 0.72rem;
+}
+
+.poko-list-retry {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
 }
 
 .poko-list-foot {
@@ -1938,21 +2073,27 @@
 }
 
 /* The design's own row: rank, thumbnail, copy, and the chip in a fourth column of its
-   own. It fits once the list has more than 420px, which the thread reaches at about this
-   viewport: below 640px its bubble is 84% of the timeline, above it 76% capped at 520px.
-   The dock keeps the compact row: its list is 270px whatever the window. */
+   own, with the name back inside the thumbnail's two columns. It is the row of a list that
+   has the width for four — and the card's own 26rem cap is what gives it: from this
+   viewport up the thread's list is about 416px wide, the width design A is drawn at and the
+   "about 420px of list width" fix 2 hands back to the four columns. Below it, and in the
+   dock — whose list is about 270px whatever the window — the compact row above stands. */
 @media (min-width: 561px) {
   .chat-timeline .poko-list-row {
     grid-template-columns: 14px 34px minmax(0, 1fr) auto;
   }
 
-  .chat-timeline .poko-list-copy {
-    display: flex;
+  .chat-timeline .poko-list-card {
+    grid-column: 2 / 4;
   }
 
-  .chat-timeline .poko-list-rank,
-  .chat-timeline .poko-list-thumb {
-    grid-row: auto;
+  .chat-timeline .poko-list-set {
+    grid-column: 3;
+  }
+
+  .chat-timeline .poko-list-chip {
+    grid-row: 1 / span 3;
+    justify-self: end;
   }
 }
 
