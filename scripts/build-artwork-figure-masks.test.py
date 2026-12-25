@@ -360,6 +360,23 @@ class CleanupTest(unittest.TestCase):
         self.assertTrue(MOD.clean_mask(mask)[21, 21])
         self.assertFalse(MOD.clean_mask(mask)[3, 28])
 
+    def test_a_fragment_far_from_the_creature_is_dropped_whatever_its_size(self):
+        # A body, a part four rows clear of it, and a piece of the print below the painting
+        # big enough to clear the area floor on its own: the attached-part rescue reaches a
+        # limb, not a text line, so the run that knows its boxes says how far a part may be.
+        mask = np.zeros((200, 200), dtype=bool)
+        mask[80:160, 60:140] = True     # 6400 px body
+        mask[70:76, 100:110] = True     # 60 px, four rows clear: an ear the closing leaves apart
+        mask[10:30, 30:70] = True       # 800 px, fifty rows clear: the rules text
+        box = [[48.0, 48.0, 152.0, 152.0]]
+        kept = MOD.clean_mask(mask, keep_boxes=box)
+        self.assertTrue(kept[73, 102])
+        self.assertFalse(kept[20, 50])
+        # With no box in the run the size rule is all there is, which is the rule every mask
+        # now on the CDN was cleaned by: the same piece survives, and so does a second animal.
+        self.assertTrue(MOD.clean_mask(mask)[20, 50])
+        self.assertTrue(MOD.clean_mask(mask)[73, 102])
+
 
 class GroundingDefaultsTest(unittest.TestCase):
     def test_the_grounding_job_writes_where_the_builder_looks(self):
@@ -377,6 +394,93 @@ class OutputDirectoryTest(unittest.TestCase):
                 MOD.resolve_dirs(root, root / ".")
             # A run into a fresh directory is what the job always allowed.
             self.assertEqual(MOD.resolve_dirs(root, root / "next"), (root, root / "next"))
+
+
+class PictureRectsTest(unittest.TestCase):
+    """What the measured picture windows say, for a version several cards share."""
+
+    WINDOW = {"x": 100.0, "y": 200.0, "w": 800.0, "h": 500.0}
+
+    def record(self, left=100.0, bottom=700.0, **over):
+        record = {
+            "ct_id": "1", "version": "v1", "layout": "bleed", "usable": True,
+            "rect": {"x": left, "y": 200.0, "w": 900.0 - left, "h": bottom - 200.0},
+        }
+        record.update(over)
+        return record
+
+    def read(self, records, cards=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "rects.jsonl"
+            path.write_text("".join(json.dumps(record) + "\n" for record in records))
+            known = None
+            if cards is not None:
+                known = Path(tmp) / "cards.csv"
+                known.write_text(
+                    "ct_id,version,layout\n" + "".join(f"{c},{v},{l}\n" for c, v, l in cards)
+                )
+            return MOD.picture_rects(path, MOD.load_cards(known))
+
+    def test_cards_that_agree_answer_with_the_middle_of_their_windows(self):
+        rects, summary = self.read([self.record(), self.record(left=105.0)])
+        self.assertEqual(rects["v1"]["rect"], [102.5, 200.0, 900.0, 700.0])
+        self.assertTrue(rects["v1"]["full_art"])
+        self.assertEqual((summary["usable"], summary["agreed"], summary["disagreed"]), (2, 1, 0))
+        # One loosely measured card is outvoted rather than pulled into the cut by the middle.
+        rects, _ = self.read([self.record(), self.record(left=119.0), self.record(left=119.0)])
+        self.assertEqual(rects["v1"]["rect"], [119.0, 200.0, 900.0, 700.0])
+
+    def test_edges_spread_wider_than_the_slack_answer_with_nothing(self):
+        # Twenty thousandths of a scan is under one printed text line; past that the two cards
+        # cannot share one cut, and guessing either is a wrong edge on the other.
+        self.assertIn("v1", self.read([self.record(), self.record(left=120.0)])[0])
+        rects, summary = self.read([self.record(), self.record(left=125.0)])
+        self.assertNotIn("v1", rects)
+        self.assertEqual((summary["agreed"], summary["disagreed"]), (0, 1))
+
+    def test_the_card_list_names_the_version_and_the_layout_a_record_omits(self):
+        rects, summary = self.read(
+            [{"ct_id": "77", "usable": True, "rect": dict(self.WINDOW)}],
+            cards=[("77", "v-fullart", "Bleed")],
+        )
+        self.assertEqual(summary["no_version"], 0)
+        self.assertEqual(rects["v-fullart"]["rect"], [100.0, 200.0, 900.0, 700.0])
+        self.assertTrue(rects["v-fullart"]["full_art"])
+        # A number the list has no row for is a window nobody asked to have cut.
+        self.assertEqual(self.read([{"ct_id": "78", "usable": True, "rect": dict(self.WINDOW)}])[1]["no_version"], 1)
+
+    def test_a_window_card_is_measured_but_not_cut(self):
+        # An Amazing Rare prints its text outside the painting already: the silhouette that
+        # square-cuts its background is still worth naming, but a cut would only shave it.
+        rects, _ = self.read([self.record(layout="halfart")])
+        self.assertFalse(rects["v1"]["full_art"])
+        self.assertIsNone(CLEAN.clip_rect(rects, "v1"))
+
+    def test_a_record_that_was_not_measured_or_is_not_a_box_says_nothing(self):
+        silent = (
+            {"usable": False},
+            {"rect": {"x": 100.0, "y": 200.0, "w": 0.0, "h": 500.0}},        # no window at all
+            {"rect": {"x": 100.0, "y": 200.0, "h": 500.0}},                  # a width nobody read
+            {"rect": {"x": -40.0, "y": 200.0, "w": 940.0, "h": 500.0}},       # off the card
+            {"rect": {"x": 100.0, "y": 200.0, "w": 940.0, "h": 500.0}},       # past the other edge
+        )
+        for over in silent:
+            with self.subTest(**over):
+                rects, summary = self.read([self.record(**over)])
+                self.assertEqual((rects, summary["records"], summary["usable"]), ({}, 1, 0))
+
+    def test_no_file_of_them_answers_that_nothing_is_cut(self):
+        self.assertEqual(
+            MOD.picture_rects(None),
+            ({}, {"records": 0, "usable": 0, "agreed": 0, "disagreed": 0, "no_version": 0}),
+        )
+
+    def test_thousandths_become_the_window_the_cut_runs_on(self):
+        # The 200x200 fixture, and a measurement whose box is upside down or off the card:
+        # a window clamped to nothing would erase a silhouette, so it keeps one row and column.
+        self.assertEqual(MOD.rect_pixels([0.0, 100.0, 1000.0, 500.0], SIDE, SIDE), [0, 20, 200, 100])
+        self.assertEqual(MOD.rect_pixels([900.0, 700.0, 100.0, 200.0], SIDE, SIDE), [20, 40, 180, 140])
+        self.assertEqual(MOD.rect_pixels([1000.0, 1000.0, 1000.0, 1000.0], SIDE, SIDE), [199, 199, 200, 200])
 
 
 # --- the retro-cleaner, which reads a directory of already-built masks ---
@@ -418,6 +522,19 @@ def silhouette():
     mask[60:65, 100:106] = True     # 30 px part, 26 px away, inside the padded box
     mask[180:185, 30:36] = True     # 30 px of litter, outside the box
     return mask
+
+
+def printed_full_art():
+    """A full-art silhouette that lifted the attack line printed under the creature."""
+    mask = np.zeros((SIDE, SIDE), dtype=bool)
+    mask[40:105, 60:140] = True     # 5200 px body, running past the bottom of the picture
+    mask[93:98, 24:30] = True       # 30 px flake: kept by the print 4 px below it, not by the body
+    mask[101:131, 24:54] = True     # 900 px of printed text, below the picture, inside a prompt box
+    return mask
+
+
+# The body and the painted object under it that the grounding still asked for.
+PRINT_ROW = card_row("v-print", [CARD_BOX, [120, 505, 270, 655]])
 
 
 class KeepBoxesTest(unittest.TestCase):
@@ -467,16 +584,17 @@ class CleanRunTest(unittest.TestCase):
     # imports ``clean_one`` by module name, and a module read from a hyphenated file has no
     # importable name. What the pool carries is the job tuple, so that is what gets tested.
 
-    def prepare(self, root, whole_creature=True, workers="1"):
+    def prepare(self, root, whole_creature=True, workers="1", rects=None):
         source = root / "in"
         source.mkdir(exist_ok=True)
         MOD.write_mask(silhouette(), source / "v1.webp")
         # Grounding rows are always supplied: the flag, not the data, opens the box rules.
         (root / "rows.jsonl").write_text(json.dumps(CARD_ROW) + "\n")
-        return [
+        argv = [
             "--src", str(source), "--out", str(root / "out"), "--workers", workers,
             "--jsonl", str(root / "rows.jsonl"),
         ] + (["--whole-creature"] if whole_creature else [])
+        return argv + (["--rects", str(rects)] if rects is not None else [])
 
     def read(self, root):
         with Image.open(root / "out" / "v1.webp") as image:
@@ -505,7 +623,7 @@ class CleanRunTest(unittest.TestCase):
             source.mkdir()
             (root / "out").mkdir()
             MOD.write_mask(silhouette(), source / "v1.webp")
-            name, ok = CLEAN.clean_one((source, root / "out", "v1.webp", CARD_ROW["figures"], *GEOMETRY))
+            name, ok = CLEAN.clean_one((source, root / "out", "v1.webp", CARD_ROW["figures"], *GEOMETRY, None))
             self.assertEqual((name, ok), ("v1.webp", True))
             with Image.open(root / "out" / "v1.webp") as image:
                 cleaned = np.asarray(image.getchannel("A")) > 0
@@ -514,7 +632,9 @@ class CleanRunTest(unittest.TestCase):
             # The same job with no figures in it drops the part: what a worker cleans is
             # what its job carried, not what the run that started it happened to load.
             MOD.write_mask(silhouette(), source / "v2.webp")
-            self.assertEqual(CLEAN.clean_one((source, root / "out", "v2.webp", [], *GEOMETRY)), ("v2.webp", True))
+            self.assertEqual(
+                CLEAN.clean_one((source, root / "out", "v2.webp", [], *GEOMETRY, None)), ("v2.webp", True)
+            )
             with Image.open(root / "out" / "v2.webp") as image:
                 self.assertFalse((np.asarray(image.getchannel("A")) > 0)[62, 102])
 
@@ -526,7 +646,7 @@ class CleanRunTest(unittest.TestCase):
             (root / "out").mkdir()
             (source / "broken.webp").write_bytes(NOT_A_WEBP)
             self.assertEqual(
-                CLEAN.clean_one((source, root / "out", "broken.webp", CARD_ROW["figures"], *GEOMETRY)),
+                CLEAN.clean_one((source, root / "out", "broken.webp", CARD_ROW["figures"], *GEOMETRY, None)),
                 ("broken.webp", False),
             )
             self.assertFalse((root / "out" / "broken.webp").exists())
@@ -552,6 +672,172 @@ class CleanRunTest(unittest.TestCase):
             with self.assertRaises(SystemExit) as caught:
                 CLEAN.main(["--src", str(root), "--out", str(root)])
             self.assertIn("--src", str(caught.exception))
+
+    def window(self, **over):
+        record = {"ct_id": "1", "version": "v1", "layout": "bleed", "usable": True,
+                  "rect": {"x": 0, "y": 100, "w": 1000, "h": 400}}
+        record.update(over)
+        return record
+
+    def test_a_version_the_rectangles_say_nothing_about_is_written_the_plain_way(self):
+        # A record that was not measured, a card whose painting is not full-art, and a file that
+        # never names this version all end in the builder's own write, byte for byte what the
+        # plain run wrote: the set a reader compares a clipped one against is the set the site
+        # serves, not a re-encoded copy of it.
+        for over in ({"usable": False}, {"layout": "halfart"}, {"version": "v-other"}):
+            with self.subTest(**over), tempfile.TemporaryDirectory() as plain, \
+                    tempfile.TemporaryDirectory() as cut:
+                first, second = Path(plain), Path(cut)
+                rects = second / "rects.jsonl"
+                rects.write_text(json.dumps(self.window(**over)) + "\n")
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(CLEAN.main(self.prepare(first)), 0)
+                    out = io.StringIO()
+                    with contextlib.redirect_stdout(out):
+                        self.assertEqual(CLEAN.main(self.prepare(second, rects=rects)), 0)
+                self.assertEqual(
+                    (second / "out" / "v1.webp").read_bytes(), (first / "out" / "v1.webp").read_bytes()
+                )
+                self.assertIn("clipped to the picture: 0; written whole: 1", out.getvalue())
+
+    def test_cards_of_one_version_that_disagree_leave_the_mask_whole_and_are_counted(self):
+        # Two prints of the same artwork start their text line a centimetre apart on the card.
+        # A cut placed by the middle of two answers that far apart is wrong on both, and a mask
+        # with print under the figure is the old behaviour rather than a new break, so the run
+        # writes the mask unchanged and says which version it could not place.
+        with tempfile.TemporaryDirectory() as plain, tempfile.TemporaryDirectory() as cut:
+            first, second = Path(plain), Path(cut)
+            rects = second / "rects.jsonl"
+            apart = {"ct_id": "2", "version": "v1", "layout": "bleed", "usable": True,
+                     "rect": {"x": 0, "y": 140, "w": 1000, "h": 400}}
+            rects.write_text(json.dumps(self.window()) + "\n" + json.dumps(apart) + "\n")
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(CLEAN.main(self.prepare(first)), 0)
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(CLEAN.main(self.prepare(second, rects=rects)), 0)
+            self.assertIn("disagreed=1", out.getvalue())
+            self.assertIn("clipped to the picture: 0; written whole: 1", out.getvalue())
+            self.assertEqual(
+                (second / "out" / "v1.webp").read_bytes(), (first / "out" / "v1.webp").read_bytes()
+            )
+
+    def test_the_cut_takes_the_print_and_the_piece_that_print_held(self):
+        # A full-art silhouette that carried an attack line: the line is below the picture, and
+        # a 30-px flake above it survived the clean only because the line was near it.
+        rect = json.dumps({
+            "ct_id": "9", "version": "v-print", "layout": "bleed", "usable": True,
+            "rect": {"x": 0, "y": 100, "w": 1000, "h": 400},
+        })
+        with tempfile.TemporaryDirectory() as plain, tempfile.TemporaryDirectory() as cut:
+            for root in (Path(plain), Path(cut)):
+                (root / "in").mkdir()
+                MOD.write_mask(printed_full_art(), root / "in" / "v-print.webp")
+                (root / "rows.jsonl").write_text(json.dumps(PRINT_ROW) + "\n")
+            (Path(cut) / "rects.jsonl").write_text(rect + "\n")
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(CLEAN.main(self.printed(plain)), 0)
+                self.assertEqual(CLEAN.main(self.printed(cut, rects=Path(cut) / "rects.jsonl")), 0)
+            whole = self.alpha(Path(plain) / "out", "v-print.webp")
+            clipped = self.alpha(Path(cut) / "out", "v-print.webp")
+            self.assertTrue(whole[95, 26])             # the flake, held up by the print below it
+            self.assertGreater(int(whole[110, 40]), 0)  # and the print itself
+            self.assertFalse(clipped[95, 26])          # both gone: the second clean sees one body
+            self.assertEqual(int(clipped[110, 40]), 0)
+            self.assertEqual(int(clipped[60, 100]), 255)   # the creature keeps its alpha
+            self.assertEqual(int(clipped[97, 100]), 255)
+            self.assertTrue(0 < int(clipped[99, 100]) < 255)   # and the cut fades, not ends
+
+    def printed(self, plain, rects=None):
+        root = Path(plain)
+        argv = [
+            "--src", str(root / "in"), "--out", str(root / "out"),
+            "--jsonl", str(root / "rows.jsonl"), "--workers", "1", "--whole-creature",
+        ]
+        return argv + (["--rects", str(rects)] if rects is not None else [])
+
+    def alpha(self, directory, name="v1.webp"):
+        with Image.open(directory / name) as image:
+            return np.asarray(image.getchannel("A"))
+
+    def test_a_cut_needs_a_file_of_rectangles_and_a_directory_of_its_own(self):
+        # A clipped set is compared against the served one before it replaces anything, so the
+        # destination is never the one the site reads. And a --cards list without --rects is a
+        # version list nobody asked to cut, which is a mistyped command, not a run.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            argv = self.prepare(root)
+            rects, cards = root / "rects.jsonl", root / "cards.csv"
+            rects.write_text("")
+            cards.write_text("ct_id,version,layout\n")
+            for extra, needle in (
+                (["--src", str(root / "in"), "--rects", str(rects)], "--rects needs --out"),
+                ([*argv, "--cards", str(cards)], "--cards is the version list of --rects"),
+                ([*argv, "--rects", str(root / "nowhere.jsonl")], "--rects is not a file"),
+                ([*argv, "--rects", str(rects), "--cards", str(root / "nowhere.csv")],
+                 "--cards is not a file"),
+            ):
+                err = io.StringIO()
+                with self.subTest(needle=needle), self.assertRaises(SystemExit), \
+                        contextlib.redirect_stderr(err):
+                    CLEAN.main(extra)
+                self.assertIn(needle, err.getvalue())
+
+
+class CutTest(unittest.TestCase):
+    """The geometry of the cut on an 8-bit alpha, apart from any file it would be written to."""
+
+    def opaque(self):
+        return np.full((200, 200), 255, dtype=np.uint8)
+
+    def test_pixels_outside_the_window_go_transparent_and_inside_ones_are_kept(self):
+        cut = CLEAN.hard_clip(self.opaque(), [20, 10, 180, 100])
+        self.assertEqual(int(cut[50, 100]), 255)     # the painting
+        self.assertEqual(int(cut[10, 100]), 255)     # its first row
+        self.assertEqual(int(cut[9, 100]), 0)        # the name line above it
+        self.assertEqual(int(cut[100, 100]), 0)      # the text line below: the edge is excluded
+        self.assertEqual(int(cut[50, 19]), 0)        # and the same on the sides
+        self.assertEqual(int(cut[50, 179]), 255)
+        self.assertEqual(int(cut[50, 180]), 0)
+
+    def test_the_cut_keeps_a_grey_part_as_grey_as_it_was(self):
+        # The masks the builder wrote are binary, but the option reads an alpha channel, and a
+        # soft edge a previous run chose is not the cut's business to harden.
+        alpha = np.zeros((200, 200), dtype=np.uint8)
+        alpha[50:80, 50:80] = 137
+        cut = CLEAN.hard_clip(alpha, [40, 40, 60, 70])
+        self.assertEqual(int(cut[55, 55]), 137)
+        self.assertEqual(int(cut[69, 55]), 137)    # the last row the window keeps
+        self.assertEqual(int(cut[75, 55]), 0)      # the same grey, below the picture
+        self.assertEqual(int(cut[55, 75]), 0)      # and beside it
+
+    def test_the_bottom_of_the_cut_fades_rather_than_stops(self):
+        cut = CLEAN.clip_to_rect(self.opaque(), [0, 0, 200, 120])
+        ramp = max(1, round(CLEAN.BOTTOM_RAMP_CARD_FRACTION * 200))      # two rows on this scan
+        values = [int(cut[row, 5]) for row in range(120 - ramp, 120)]
+        self.assertTrue(all(0 < value < 255 for value in values), values)
+        self.assertEqual(values, sorted(values, reverse=True))
+        self.assertEqual(int(cut[120 - ramp - 1, 5]), 255)   # a row clear of the cut keeps its alpha
+        self.assertEqual(int(cut[120, 5]), 0)
+        self.assertEqual(int(cut[150, 5]), 0)
+
+    def test_the_ramp_reaches_only_the_columns_inside_the_window(self):
+        cut = CLEAN.clip_to_rect(self.opaque(), [40, 0, 120, 120])
+        self.assertEqual(int(cut[119, 20]), 0)         # left of the painting, above the cut too
+        self.assertEqual(int(cut[119, 140]), 0)        # and right of it
+        self.assertLess(int(cut[119, 60]), 255)
+
+    def test_the_writer_a_cut_reaches_is_the_writer_the_plain_run_used(self):
+        # The path that does not cut hands its boolean mask to the same two calls the write it
+        # has always made is built from, so a clipped set's neighbour cannot differ by encoding.
+        mask = silhouette()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            MOD.write_mask(mask, root / "as-before.webp")
+            MOD.write_alpha(MOD.mask_alpha(mask), root / "now.webp")
+            self.assertEqual((root / "as-before.webp").read_bytes(), (root / "now.webp").read_bytes())
+            with Image.open(root / "now.webp") as image:
+                self.assertEqual(int((np.asarray(image.getchannel("A")) > 0).sum()), int(mask.sum()))
 
 
 # --- the QA gate, which measures a built mask against its box and its picture ---
@@ -697,6 +983,73 @@ class PartChecksTest(unittest.TestCase):
         self.assertEqual(QA.missed_clusters([cluster], [0.0, 0.0, 0.0, 1 / HEIGHT]), [])
         self.assertEqual(QA.missed_clusters([cluster], [0.0, 0.0, 0.0, 4 / HEIGHT]), [cluster])
 
+    def test_print_the_silhouette_carries_outside_the_picture_is_measured(self):
+        window = [0, 0, WIDTH, 120]        # the painting, down to row 120 of the fixture scan
+        row = row_with([0, 0, 1000, 1000])
+        mask = np.zeros((HEIGHT, WIDTH), dtype=bool)
+        mask[40:100, 40:120] = True        # 4800 px of creature, inside the picture
+        mask[150:170, 40:100] = True       # 1200 px of the attack line under it
+        metrics, suspect = QA.part_metrics(mask, row, rect=window, full_art=True)
+        self.assertEqual(metrics["text_under_mask"], 0.2)     # 1200 of the mask's 6000 px
+        self.assertIn("text-under-mask", suspect)
+        # A full-art silhouette the cut already took the line off has nothing to report.
+        clean = np.zeros((HEIGHT, WIDTH), dtype=bool)
+        clean[40:100, 40:120] = True
+        quiet, named = QA.part_metrics(clean, row, rect=window, full_art=True)
+        self.assertEqual(quiet["text_under_mask"], 0.0)
+        self.assertNotIn("text-under-mask", named)
+        # On a window card the print never sat on the painting, so where its silhouette ends is
+        # not a measurement of text: the number is not written and nothing is named.
+        halves, named = QA.part_metrics(mask, row, rect=window)
+        self.assertNotIn("text_under_mask", halves)
+        self.assertNotIn("text-under-mask", named)
+
+    def test_a_silhouette_over_most_of_the_scan_is_measured(self):
+        # A hover that lifts the frame's background with the figure is the failure no other
+        # check sees: the mask is whole, and whole because it grabbed the card.
+        mask = np.zeros((HEIGHT, WIDTH), dtype=bool)
+        mask[0:180, :] = True              # 36000 of the scan's 60000 px
+        metrics, suspect = QA.part_metrics(mask, row_with([0, 0, 1000, 600]))
+        self.assertEqual(metrics["covers_card"], 0.6)
+        self.assertIn("covers-card", suspect)
+        small = np.zeros((HEIGHT, WIDTH), dtype=bool)
+        small[0:60, :] = True              # a quarter of the card, which is what a hover does
+        quiet, named = QA.part_metrics(small, row_with([0, 0, 1000, 200]))
+        self.assertEqual(quiet["covers_card"], 0.2)
+        self.assertNotIn("covers-card", named)
+
+    def test_a_slab_square_to_the_picture_edge_is_flagged(self):
+        mask = np.zeros((HEIGHT, WIDTH), dtype=bool)
+        mask[100:200, 40:120] = True       # the creature
+        mask[60:260, 190:200] = True       # background, straight along the window's side
+        metrics, suspect = QA.part_metrics(
+            mask, row_with([0, 0, 1000, 1000]), rect=[0, 0, WIDTH, HEIGHT]
+        )
+        self.assertEqual(metrics["straight_side"][0], "right")
+        self.assertGreater(metrics["straight_side"][1], QA.MAX_STRAIGHT_RUN)
+        self.assertIn("straight-side", suspect)
+
+    def test_a_round_figure_that_grazes_the_window_is_not_flagged(self):
+        rows, cols = np.mgrid[0:HEIGHT, 0:WIDTH]
+        mask = ((rows - 150) / 90.0) ** 2 + ((cols - 109) / 90.0) ** 2 <= 1.0   # touches col 199
+        metrics, suspect = QA.part_metrics(
+            mask, row_with([0, 0, 1000, 1000]), rect=[0, 0, WIDTH, HEIGHT]
+        )
+        self.assertEqual(metrics["straight_side"][0], "right")
+        self.assertLess(metrics["straight_side"][1], QA.MAX_STRAIGHT_RUN)
+        self.assertNotIn("straight-side", suspect)
+
+    def test_a_body_that_runs_past_the_window_is_not_read_as_a_straight_side(self):
+        # A creature wider than the painting cut it: along the window's bottom it has no side of
+        # its own, and the print it carries is text-under-mask's business, not this one's.
+        mask = np.zeros((HEIGHT, WIDTH), dtype=bool)
+        mask[100:250, 40:160] = True
+        metrics, suspect = QA.part_metrics(
+            mask, row_with([0, 0, 1000, 1000]), rect=[0, 0, WIDTH, 200]
+        )
+        self.assertEqual(metrics.get("straight_side", ["", 0.0])[1], 0.0)
+        self.assertNotIn("straight-side", suspect)
+
 
 class ClusterStrideTest(unittest.TestCase):
     def test_a_box_under_512_px_is_read_whole(self):
@@ -803,6 +1156,85 @@ class GateRunTest(unittest.TestCase):
             self.assertEqual(row["parts_error"], "UnidentifiedImageError")
             self.assertTrue(row["pass"])
             self.assertEqual((root / "pass.txt").read_text(), "v-drifloon.webp\n")
+
+    def rects_file(self, root, **over):
+        record = {"ct_id": "1", "version": "v-drifloon", "layout": "bleed", "usable": True,
+                  "rect": {"x": 100, "y": 100, "w": 800, "h": 400}}
+        record.update(over)
+        path = root / "rects.jsonl"
+        path.write_text(json.dumps(record) + "\n")
+        return path
+
+    def test_rects_put_the_picture_on_the_report_and_decide_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.build(root, body_and_cloud()[0])
+            (root / "pass.txt").write_text("v-drifloon.webp\n")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(self.gate(root, "--report-only", "--rects", str(self.rects_file(root))), 0)
+            row = self.report_row(root)
+            self.assertGreater(row["text_under_mask"], QA.MAX_TEXT_UNDER_MASK)
+            self.assertIn("text-under-mask", row["suspect"])
+            self.assertAlmostEqual(row["covers_card"], 0.236, places=2)
+            self.assertNotIn("covers-card", row["suspect"])
+            # The body runs past the window, so it has no side there to call straight.
+            self.assertNotIn("straight_side", row)
+            self.assertTrue(row["pass"])
+            self.assertEqual((root / "pass.txt").read_text(), "v-drifloon.webp\n")
+            self.assertIn("agreed=1", out.getvalue())
+
+    def test_enforce_fails_the_silhouette_that_holds_the_print(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.build(root, body_and_cloud()[0])
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(self.gate(
+                    root, "--enforce", "--pass-list", str(root / "pass.txt"),
+                    "--rects", str(self.rects_file(root)),
+                ), 0)
+            self.assertEqual((root / "pass.txt").read_text(), "")
+            self.assertIn("text-under-mask", self.report_row(root)["reasons"])
+
+    def test_a_window_card_reports_no_print_under_its_silhouette(self):
+        # The rectangle is still where the painting ends, so the half-art row keeps its side
+        # check and loses the one that only means something where text sits over the art.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.build(root, body_and_cloud()[0])
+            path = self.rects_file(root, layout="halfart")
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(self.gate(root, "--report-only", "--rects", str(path)), 0)
+            self.assertNotIn("text_under_mask", self.report_row(root))
+
+    def test_a_run_without_rects_says_the_picture_checks_were_not_measured(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.build(root, body_and_cloud()[0])
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(self.gate(root, "--report-only"), 0)
+            lines = {line.split()[0]: line for line in out.getvalue().splitlines() if line.startswith("  ")}
+            self.assertIn("not measured", lines["text-under-mask"])
+            self.assertIn("not measured", lines["straight-side"])
+            self.assertIn("%", lines["covers-card"])     # this one asked for no new option
+            self.assertNotIn("text_under_mask", self.report_row(root))
+
+    def test_a_rect_card_list_without_rectangles_is_refused(self):
+        # --cards of the cleaner's kind is a version list; the gate already spends --cards on the
+        # scans it reads its colours from, so the two options cannot be one.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.build(root, body_and_cloud()[0])
+            (root / "cards.csv").write_text("ct_id,version,layout\n")
+            err = io.StringIO()
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(err):
+                self.gate(root, "--report-only", "--rect-cards", str(root / "cards.csv"))
+            self.assertIn("--rect-cards is the version list of --rects", err.getvalue())
+            err = io.StringIO()
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(err):
+                self.gate(root, "--report-only", "--rects", str(root / "nowhere.jsonl"))
+            self.assertIn("--rects is not a file", err.getvalue())
 
     def test_a_pass_list_is_still_required_when_the_gate_decides(self):
         with tempfile.TemporaryDirectory() as tmp:

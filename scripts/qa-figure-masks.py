@@ -21,9 +21,11 @@ Those five grade agreement with the prompt, so a silhouette that drops an
 attached part of the creature scores *better* than the whole one. The missing-
 part checks below measure the mask against the box, the picture and its own
 outline instead: they name the versions whose silhouette is short of its box,
-one-colour-only, ragged, or off the picture. They only ever report; the pass
-list changes when ``--enforce`` is asked for. A mask that will not decode, or a
-measurement that will not run, is written to its report row and the run goes on.
+one-colour-only, ragged, or off the picture, and with ``--rects`` the versions
+whose silhouette still holds the text printed over a full-art painting. They only
+ever report; the pass list changes when ``--enforce`` is asked for. A mask that
+will not decode, or a measurement that will not run, is written to its report row
+and the run goes on.
 
 The gate never edits masks; it classifies them and writes a JSONL report. The
 pass list for `rsync --files-from` is written only when `--pass-list` is given
@@ -101,6 +103,28 @@ FRAME_EDGE_MARGIN = 0.015
 # creature rather than tidied its edge.
 MAX_LOST_SHARE = 0.10
 
+# --- printed text under the silhouette (docs/FIGURE_MASKS.md) ---
+# A full-art card paints its attack and rules text over the drawing, so a silhouette cut from
+# the scan carries the text inside its own opaque area: the share of the mask that lies outside
+# the picture rectangle is the text the hover lifts with the figure. A printed line is a few
+# per cent of the card, so 3% is already a name bar, and a clean silhouette is under it.
+MAX_TEXT_UNDER_MASK = 0.03
+# A silhouette over more than this share of the whole scan is the card, not a Pokémon: the
+# Tag Team paintings that answer for the frame, the sky and both rule bars at once. The legacy
+# ``--max-coverage`` bound has always been 0.55; this is the same number, reported per version
+# instead of failing the row, so a directory can be measured before anything is pruned.
+MAX_COVERS_CARD = 0.55
+# A silhouette edge that runs straight along the picture's own edge for a quarter of that side
+# is background cut square to the window (Raikou's right-hand slab), not a creature that
+# happens to lean on the frame: a round figure touches it over a pixel or two.
+MAX_STRAIGHT_RUN = 0.25
+# "Straight within 1 px" of the window edge: a band two pixels wide is the edge itself plus the
+# one row inside it, which is the tolerance a quantized mask can be off by.
+STRAIGHT_EDGE_BAND = 2
+# A silhouette that is the whole window has no slab to name: its straight sides are the window,
+# and ``box-rectangle`` already calls a filled rectangle what it is.
+WHOLE_WINDOW_SHARE = 0.9
+
 SUSPECT_CHECKS = (
     "box-undershoot",
     "tight-edge",
@@ -112,6 +136,9 @@ SUSPECT_CHECKS = (
     "fragmented-area",
     "outside-frame",
     "lost-part",
+    "text-under-mask",
+    "covers-card",
+    "straight-side",
 )
 
 
@@ -333,15 +360,67 @@ def missed_clusters(clusters: list[tuple], gaps: list[float]) -> list[tuple]:
     ]
 
 
+def longest_run(hits: np.ndarray) -> int:
+    """The longest unbroken stretch of True in a side's contact flags.
+
+    A run, not a count: a creature whose flank leans on the window in ten separated places
+    has an edge, and a slab of background cut square to it has a straight side.
+    """
+    steps = np.diff(np.concatenate(([0], hits.astype(np.int8), [0])))
+    starts = np.flatnonzero(steps == 1)
+    ends = np.flatnonzero(steps == -1)
+    return int((ends - starts).max()) if starts.size else 0
+
+
+def straight_run(on: np.ndarray, rect: list[int]) -> tuple[str, float]:
+    """The window side the silhouette runs straight along, and the share of it.
+
+    For each of the window's four sides: the longest unbroken line of pixels the silhouette
+    paints within ``STRAIGHT_EDGE_BAND`` of that side, over the side's own length, counting only
+    the rows and columns where the silhouette *stops* there -- a body that carries on past the
+    edge has no side at the window, and ``text-under-mask`` already names it.
+    """
+    x1, y1, x2, y2 = rect
+    band = STRAIGHT_EDGE_BAND
+    sides = {
+        "left": (
+            on[y1:y2, x1:min(x1 + band, x2)].any(axis=1) & ~on[y1:y2, :x1].any(axis=1), y2 - y1
+        ),
+        "right": (
+            on[y1:y2, max(x2 - band, x1):x2].any(axis=1) & ~on[y1:y2, x2:].any(axis=1), y2 - y1
+        ),
+        "top": (
+            on[y1:min(y1 + band, y2), x1:x2].any(axis=0) & ~on[:y1, x1:x2].any(axis=0), x2 - x1
+        ),
+        "bottom": (
+            on[max(y2 - band, y1):y2, x1:x2].any(axis=0) & ~on[y2:, x1:x2].any(axis=0), x2 - x1
+        ),
+    }
+    best = ("", 0.0)
+    for side, (contacts, length) in sides.items():
+        if length <= 0:
+            continue
+        share = longest_run(contacts) / length
+        if share > best[1]:
+            best = (side, share)
+    return best
+
+
 def part_metrics(
     alpha: np.ndarray,
     row: dict,
     rgb: np.ndarray | None = None,
     previous: np.ndarray | None = None,
+    rect: list[int] | None = None,
+    full_art: bool = False,
 ) -> tuple[dict, list[str]]:
-    """Measure what the five prompt-metrics cannot see: a missing part.
+    """Measure what the five prompt-metrics cannot see: a missing part, or extra paint.
 
     Returns the measurements and the list of checks the mask fails (``suspect``).
+
+    ``rect`` is the version's picture rectangle in mask pixels, ``full_art`` whether that
+    version's card prints its text over the painting: ``text-under-mask`` is only a full-art
+    question, while ``straight-side`` reads the window of every layout it was measured on.
     """
     metrics: dict = {}
     suspect: list[str] = []
@@ -402,6 +481,24 @@ def part_metrics(
 
     area = float(on.sum())
     if area:
+        metrics["covers_card"] = round(area / float(on.size), 4)
+        if area / float(on.size) > MAX_COVERS_CARD:
+            suspect.append("covers-card")
+        if rect is not None:
+            x1, y1, x2, y2 = rect
+            inside = np.zeros_like(on)
+            inside[y1:y2, x1:x2] = True
+            outside = float((on & ~inside).sum()) / area
+            if full_art:
+                metrics["text_under_mask"] = round(outside, 4)
+                if outside > MAX_TEXT_UNDER_MASK:
+                    suspect.append("text-under-mask")
+            if float((on & inside).sum()) < WHOLE_WINDOW_SHARE * float((y2 - y1) * (x2 - x1)):
+                side, share = straight_run(on, rect)
+                if side:
+                    metrics["straight_side"] = [side, round(share, 3)]
+                    if share > MAX_STRAIGHT_RUN:
+                        suspect.append("straight-side")
         structure = np.ones((3, 3), dtype=int)
         perimeter = float((on[1:, :] != on[:-1, :]).sum()) + float((on[:, 1:] != on[:, :-1]).sum())
         roughness = perimeter * perimeter / area
@@ -512,6 +609,20 @@ def main(argv: list[str] | None = None) -> int:
         help="leftover scans (the objects dir): enables the colour-cluster check",
     )
     parser.add_argument(
+        "--rects",
+        type=Path,
+        default=None,
+        help="picture rectangles JSONL (same file clean-figure-masks.py --rects takes): enables "
+             "the text-under-mask and straight-side checks",
+    )
+    parser.add_argument(
+        "--rect-cards",
+        type=Path,
+        default=None,
+        help="leftover card list CSV (ct_id, version, layout): the version of a rect record "
+             "that carries none",
+    )
+    parser.add_argument(
         "--previous-masks",
         type=Path,
         default=None,
@@ -522,6 +633,13 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--pass-list is required unless --report-only")
     if args.enforce and args.report_only:
         parser.error("--enforce needs --pass-list without --report-only")
+    if args.rects is not None and not args.rects.is_file():
+        parser.error(f"--rects is not a file: {args.rects}")
+    if args.rect_cards is not None:
+        if args.rects is None:
+            parser.error("--rect-cards is the version list of --rects: pass --rects with it")
+        if not args.rect_cards.is_file():
+            parser.error(f"--rect-cards is not a file: {args.rect_cards}")
     # The gate reads its rows in full before it writes anything, so pointing an output at
     # the grounding file turns the catalog into the report.
     for flag, target in (("--report", args.report), ("--pass-list", args.pass_list)):
@@ -542,6 +660,16 @@ def main(argv: list[str] | None = None) -> int:
     builder = load_builder()
     rows = builder.load_rows(args.jsonl)
     print(f"rows {len(rows)} masks-dir {args.masks}", flush=True)
+    rects, rect_summary = (
+        builder.picture_rects(args.rects, builder.load_cards(args.rect_cards))
+        if args.rects is not None else ({}, None)
+    )
+    if rect_summary:
+        print(
+            f"rects records={rect_summary['records']} usable={rect_summary['usable']} "
+            f"agreed={rect_summary['agreed']} disagreed={rect_summary['disagreed']} "
+            f"without_version={rect_summary['no_version']}", flush=True,
+        )
 
     args.report.parent.mkdir(parents=True, exist_ok=True)
     passed: list[str] = []
@@ -593,7 +721,17 @@ def main(argv: list[str] | None = None) -> int:
                         read_alpha(args.previous_masks / f"{version}.webp")
                         if args.previous_masks else None
                     )
-                    parts, suspect = part_metrics(alpha, row, rgb=rgb, previous=previous)
+                    # A version with no agreed rectangle is not measured against one: the gate
+                    # says nothing rather than guessing where its card's text starts.
+                    entry = rects.get(version)
+                    window = (
+                        builder.rect_pixels(entry["rect"], alpha.shape[1], alpha.shape[0])
+                        if entry else None
+                    )
+                    parts, suspect = part_metrics(
+                        alpha, row, rgb=rgb, previous=previous, rect=window,
+                        full_art=bool(entry and entry["full_art"]),
+                    )
                 except Exception as exc:  # noqa: BLE001 - recorded on the row, the mask still scores
                     verdict["parts_error"] = type(exc).__name__
                 if args.enforce:
@@ -623,6 +761,8 @@ def main(argv: list[str] | None = None) -> int:
         for check, enabled in (
             ("colour-cluster", args.cards is not None),
             ("lost-part", args.previous_masks is not None),
+            ("text-under-mask", args.rects is not None),
+            ("straight-side", args.rects is not None),
         )
         if not enabled
     )

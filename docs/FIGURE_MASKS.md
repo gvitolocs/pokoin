@@ -303,7 +303,16 @@ An island *under* the area floor is dropped only when it is neither
   stays litter; the upper share stops a patch of painted water the size of a second
   creature being adopted as a part of the first.
 
-To read that second condition the cleanup needs the boxes, so
+The same boxes buy the opposite ruling, on an island *over* the area floor: a piece whose nearest
+pixel is more than 6% of the scan height (`FAR_FRAGMENT_CARD_FRACTION`) from the largest body is
+dropped whatever its size, unless a padded box claims it. A chunk of the rules bar or of the
+ability box is large enough to survive on size alone and too far from the creature to be a limb,
+which is why Walking Wake carries a loose island in the lower right and Zacian a band under the
+body. Without boxes the reach rule never runs, so a Tag Team's second animal — which the size rule
+kept, and which the prompt asked for by name — still lifts with the first: the rule needs the
+prompt to tell a far part from a far fragment.
+
+To read either rule the cleanup needs the boxes, so
 `scripts/clean-figure-masks.py` takes `--jsonl` and the same `--box-pad` / `--merge-gap` /
 `--whole-creature` options and calls the builder's own `prompt_boxes` — retro-cleaning a
 directory must compute what the build computed, not an approximation of it. Without the
@@ -348,6 +357,9 @@ of the catalog is still measured. One unreadable WebP in 10,276 is a row, not an
 | `fragmented-area` | area living in components < 5% of the mask | > 20% | the Majestic Dawn 3/100 blob is mostly shards; two figures are not |
 | `outside-frame` | margin to the picture edge | < 1.5% of the card, **on a side the box is not itself at** | leftovers are full card scans, so a silhouette in that strip ran off the painting onto the card border and spills over the neighbouring tile on hover. A side where the grounding box touches the picture is the card cutting the creature, which is `tight-edge`'s business — blaming the mask for a margin the prompt never had would fire on every full-bleed art. The illustration window is not in the JSONL, so the card edge stands in for it: a mask that stops inside the frame but over the *window* is not named. |
 | `lost-part` | `lost_vs_previous` against `--previous-masks` | > 10% of the served silhouette is gone | a rebuild that drops a tenth of what is live changed the creature rather than tidied its edge |
+| `text-under-mask` | with `--rects`: opaque area outside the version's picture window, over its total opaque area | > 3% (`MAX_TEXT_UNDER_MASK`), and only for a full-art version | the card prints its name, attacks and rules *over* a full-art painting, so a silhouette that reaches into that band lifts print with the creature. A window edge placed by eye is good to about one percent of a silhouette; a line of attack text is several. On a window card the print sits outside the art already, so its mask has nothing here to report |
+| `covers-card` | opaque area / scan area | > 55% (`MAX_COVERS_CARD`) | the whole-card twin of the per-box `underfill`: a hover that lifts most of the frame lifts the frame. Walking Wake's Ancient-badge piece is this — a chunk of background with no box of its own to blame |
+| `straight-side` | with `--rects`: the longest unbroken line of silhouette within 2 px of a window side that does not continue past it, over that side's length | > 25% (`MAX_STRAIGHT_RUN`), unless the silhouette is the window (`WHOLE_WINDOW_SHARE`) | a creature squared to the frame's edge is background that came with it, which is Raikou's right side. A round body may graze the same edge at one point, and a mask that runs *past* the edge has no side there at all — that is `text-under-mask`'s business |
 
 The report line gains every measurement plus `"suspect"`, and the run ends with one line per
 check: count and share of the rows. A check whose enabling option was not given prints
@@ -359,9 +371,50 @@ check: count and share of the rows. A check whose enabling option was not given 
 | `--enforce` | a suspect version fails: the pass list holds only versions failing no check, suspect or legacy. **Off by default** — nothing about today's uploads changes until the counts on the live set are read. |
 | `--cards DIR` | read the leftover scans; enables `colour-cluster`. |
 | `--previous-masks DIR` | enables `lost-part`. |
+| `--rects FILE.jsonl` | the picture windows; enables `text-under-mask` and `straight-side`. The same file `clean-figure-masks.py --rects` cuts with, so a report and a clip agree by construction. Refused if it is not a file. |
+| `--rect-cards FILE.csv` | the `ct_id → version, layout` list for a rect record that carries no version of its own. `--cards` is the scans directory, so the version list needs its own name here. |
 
 Calibrate before enforcing: measure the live set without touching any pass list, then
 rebuild a slice into a new directory and compare it against what is served.
+
+### Printed text under the silhouette
+
+A full-art card paints its creature under its own name line and its attack text; a window card
+(Amazing Rare, and every regular half-art frame) prints its text outside the art. So on a full-art
+version the silhouette SAM was handed contains print, and the hover lifts the text with the
+creature — a grey slab of rules box floating over the tile. `clean-figure-masks.py --rects` cuts
+each full-art mask to the rectangle its painting is visible through, and the gate measures how much
+print a mask is still carrying.
+
+The rectangle comes from the cards, not from the mask, because several cards share one artwork and
+one card's measurement is one card's margin. A record is `{ct_id, version, layout, usable,
+rect: {x, y, w, h}}` in thousandths of the scan, and `version`/`layout` may be left to
+`--cards FILE.csv` (whose header carries `ct_id,version,layout`). A version's rectangle is used only
+when every usable record of it agrees within `RECT_EDGE_SLACK` — 20 thousandths of the scan, under
+one printed text line on a 1180-px scan — on each of the four edges, and the cut runs on their median. A
+version with no usable rectangle, or whose cards disagree, is written unchanged and counted in the
+run's `disagreed=` line: a cut placed between two answers that far apart is wrong on both.
+
+What the clip does, in order: clean the mask as the builder would, hard-cut everything outside the
+window, clean **again** (the cut detaches flakes that the print below the picture was holding to the
+creature by four pixels of paint, and an island the size rule kept for being near them is litter the
+moment they are gone), cut once more so the second clean cannot lean a pixel back over the edge, and
+fade the last rows of the window out over `BOTTOM_RAMP_CARD_FRACTION` — 1% of the card height —
+because the card's edge there is a line of print, not a line anyone drew.
+
+Only a full-art version is cut. On a window card the print never sat on the painting, so the clip
+would only shave a mask that is already right; those versions still get their rectangle in the
+report, which is what `straight-side` reads.
+
+`--rects` refuses to run without an explicit `--out`, so a first clip cannot land on
+`figure-masks-clean/` by default, and a run that passes no `--rects` writes byte-for-byte what it
+wrote before the option existed. Nothing here measures a card: the rectangle file is read by all
+three jobs and written by whatever placed the text bands, and a record whose `usable` is false is a
+card left alone. As a sanity check on such a measurement, `market/src/art-cut.js` keeps the band the
+site shows a bleed painting in on a single-row tile — `ART_CUT_BLEED_THUMB`, top 0.157 and height
+0.456, i.e. 157..613 of a thousand — which is the same stretch of card the painting is visible
+through once the name bar above it and the attack text below it are left out. The commands, in the
+order they run, are at the end of the retro-clean examples.
 
 ```sh
 # one JSONL line per version with every measurement, plus the suspect counts
@@ -399,11 +452,60 @@ python3 scripts/clean-figure-masks.py --whole-creature \
   --out /home/nez/data/pokoin-leftovers/figure-masks-whole-clean
 ```
 
+The clip of a whole catalog is the same job with `--rects`, and it writes a directory that is new.
+So the order of work on the live set is: measure the rectangles into `picture-rects.jsonl` — one
+record per card, each carrying its own `version` and `layout`, `usable` false wherever the text line
+could not be placed. A record that leaves those two out reads them from `--cards FILE.csv`, the card
+list the measurement was run over; nothing in this repository writes either file.
+Then
+
+```sh
+# 1. clean with the clip into a NEW directory; the served set is never written by this step
+python3 scripts/clean-figure-masks.py --whole-creature \
+  --jsonl scripts/out/qwen-artwork-figures.jsonl \
+  --src /home/nez/data/pokoin-leftovers/figure-masks-clean \
+  --out /home/nez/data/pokoin-leftovers/figure-masks-clipped \
+  --rects scripts/out/picture-rects.jsonl
+
+# 2. measure both directories with the same rectangles: before is what the print costs,
+#    after is what the clip took off, and `agreed=`/`disagreed=` say what was cut at all
+python3 scripts/qa-figure-masks.py --report-only \
+  --jsonl scripts/out/qwen-artwork-figures.jsonl \
+  --masks /home/nez/data/pokoin-leftovers/figure-masks-clean \
+  --cards /home/nez/data/pokoin-leftovers/objects \
+  --rects scripts/out/picture-rects.jsonl \
+  --report scripts/out/figure-masks-before.jsonl
+python3 scripts/qa-figure-masks.py --report-only \
+  --jsonl scripts/out/qwen-artwork-figures.jsonl \
+  --masks /home/nez/data/pokoin-leftovers/figure-masks-clipped \
+  --cards /home/nez/data/pokoin-leftovers/objects \
+  --rects scripts/out/picture-rects.jsonl \
+  --report scripts/out/figure-masks-after.jsonl
+
+# 3. look at both: the /artwork board of solid/ (see "Where to see before / after"), on the
+#    versions the after report still names, each card wearing the before mask and the clipped one
+```
+
+Only then, on the versions whose pair looks right on the board, is the clipped directory copied over
+`figure-masks-clean/` — the folder the CDN serves and `scripts/upload-figure-masks-loop.sh`
+rsyncs from. The clip writes no live path and `--report-only` writes no pass list, so nothing above
+this line can reach a card.
+`straight-side` reads the window of an *unclipped* mask: a silhouette the clip cut square to its
+bottom edge is straight there by construction, so read that check from the before report and
+`text-under-mask` from the after one.
+
 ### Tests
 
 `scripts/build-artwork-figure-masks.test.py` carries every test of this section: the prompt
-geometry, the candidate choice, the cleanup's two box rescues, the retro-cleaner's rows and
-jobs, and the gate's part checks. It loads each script once by path — a hyphenated file name
+geometry, the candidate choice, the cleanup's two box rescues and its far-fragment reach, the
+retro-cleaner's rows and jobs, the gate's part checks, and the clip — the picture windows
+(reading a record, the middle of several cards of one version, the slack that says they disagree,
+the card list naming a version a record omits, thousandths becoming pixels), the cut itself
+(outside the window transparent, inside kept as grey as it was, the bottom ramp reaching only the
+columns inside), the re-clean that drops the flake the print was holding, a disagreement leaving
+the mask whole and counted, a run without `--rects` writing the same bytes the old writer wrote,
+and `text-under-mask` / `covers-card` / `straight-side` on masks built to name each threshold.
+It loads each script once by path — a hyphenated file name
 is not importable, which is also why the cleaner's pool is tested through the job tuple and
 `--workers 1` rather than through a worker — and it runs on synthetic masks and temporary
 directories: no model, no SAM, no database, no leftovers replica.
