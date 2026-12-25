@@ -342,7 +342,7 @@ def whole_card_rects(path) -> list[str]:
     """The ``ct_id``s whose measured window is the card itself.
 
     A scanner that found no frame at all returns the whole card, and a silhouette cut to that is
-    not cut: it keeps the name bar, the attack rows and the fade of its own feet.  A record whose
+    not cut: it keeps the name bar, the attack rows and the fades of its own head and feet.  A record whose
     numbers do not make a box says nothing, so it is not here -- only a measurement that answers
     with the whole of the card.
     """

@@ -412,18 +412,22 @@ What the clip does, in order: clean the mask as the builder would, hard-cut ever
 window, clean **again** (the cut detaches flakes that the print below the picture was holding to the
 creature by four pixels of paint, and an island the size rule kept for being near them is litter the
 moment they are gone), cut once more so the second clean cannot lean a pixel back over the edge, and
-fade the rows it lifted away from the figure out to nothing — the bottom row of the window emptily and
-the first row above it not touched at all.
+fade the rows it moved away from the figure out to nothing — at each of the two ends the row the window
+starts on emptily, the next one eased, and the first row beyond the fade not touched at all.
 
-The cut and the fade both run on the window raised by `--clip-margin`, default
+The cut and the fades both run on the window moved by `--clip-margin`, default
 `CLIP_MARGIN_THOUSANDTHS` = 12 thousandths of the card. A card's last attack or ability row is
 printed *inside* its illustration, so a cut on the frame's own bottom edge leaves the top of that row
-on the silhouette, and 12 is above a printed line while still below the belly of a creature that
-reaches the bottom of its painting. The fade has no depth of its own: it is the lift, because the rows
-a cut takes away from a figure were a line of print and not the edge of a drawing. So
-`--clip-margin 0` is a hard cut on the frame's edge and nothing else — its last kept row is the
-creature's own bottom, and easing that would shave its feet — and a window whose bottom is already the
-card's bottom is not raised either, since no text is printed under it.
+on the silhouette, and its name and HP are printed over the top of a bleed painting, so a cut on the
+frame's own top edge leaves the bar's letters on every ear and horn that reach into it. 12 is above a
+printed line, below the belly of a creature that reaches the bottom of its painting and below the ears
+of one that reaches the top. Neither fade has a depth of its own: each is the lift of its own edge,
+because the rows a cut takes away from a figure were a line of print and not the edge of a drawing. So
+`--clip-margin 0` is a hard cut on the frame's edges and nothing else — its last kept row at each end
+is the creature's own bottom, or the top of its head, and easing either would shave it — and an end of
+the frame that is already an end of the card moves and fades nothing either, since no text is printed
+beyond it. The left and right of the window are hard always: on a bleed card they are the card's own
+edges, where the figure genuinely continues off the scan rather than a line of print it was drawn under.
 
 Only a full-art version is cut. On a window card the print never sat on the painting, so the clip
 would only shave a mask that is already right; those versions still get their rectangle in the
@@ -433,7 +437,7 @@ report, which is what `straight-side` reads.
 clean-up over the live set changes cards that need nothing — a framed Squirtle lost the flowers it
 stands on and a Pikachu gained body, both because the mask on the site answers the question an earlier
 procedure was asked, not this one. A clip-only run reads each mask exactly as it is, cuts it to its
-window with the same raised bottom and the same fade, drops the pieces *this cut* separated from the
+window with the same two moved ends and the same fades, drops the pieces *this cut* separated from the
 body that are under `LOOSE_PIECE_SHARE` (2%) of it, and copies every mask it has no window for byte
 for byte — so a version on a window card, an unmeasured card, or a file that never names it comes back
 the same file it went in as. A piece that was already detached in the served mask is left alone: it is
@@ -536,10 +540,10 @@ Only then, on the versions whose pair looks right on the board, is the clipped d
 rsyncs from. The clip writes no live path and `--report-only` writes no pass list, so nothing above
 this line can reach a card.
 `--clip-margin` stays in the cleaner: the gate measures `text-under-mask` against the rectangle's own
-bottom, and cutting above it can only take print off, never argue that a line the mask still carries
-inside the painting is outside it.
-`straight-side` reads the window of an *unclipped* mask: a silhouette the clip cut square to its
-bottom edge is straight there by construction, so read that check from the before report and
+edges, and moving either of them inward can only take print off, never argue that a line the mask still
+carries inside the painting is outside it.
+`straight-side` reads the window of an *unclipped* mask: a silhouette the clip cut square to its top or
+its bottom edge is straight there by construction, so read that check from the before report and
 `text-under-mask` from the after one.
 
 ### Tests
@@ -551,8 +555,8 @@ retro-cleaner's rows and jobs, the gate's part checks, and the clip — the pict
 and a number on the other, its scan named as a bare file against a path — the middle of several cards
 of one version, the slack that says they disagree, the card list naming a version a record omits,
 thousandths becoming pixels), the cut itself (outside the window transparent, inside kept as grey as it
-was, the bottom ramp reaching only the columns inside, the margin lifting both the cut and the ramp
-without emptying a window, and lifting neither where the window reaches the card's own bottom), the
+was, each ramp reaching only the columns inside, the margin moving both ends and both ramps without
+emptying a window, and moving neither end where the frame is already an edge of the card), the
 re-clean that drops the flake the print was holding, a disagreement leaving the mask whole and counted,
 a measurement that answers with the whole card refused before a byte is written, a clip-only run that
 copies what it cannot place and changes a placed mask only

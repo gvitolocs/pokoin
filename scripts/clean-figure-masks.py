@@ -13,24 +13,26 @@ rules read the prompt box, so pass the grounding ``--jsonl`` together with
 without them every mask is cleaned on size alone, which is what runs today.
 
 ``--rects FILE.jsonl`` additionally cuts every full-art silhouette to the rectangle its
-card's painting is visible through, so the printed text the figure is painted under lifts
-with it (docs/FIGURE_MASKS.md, "Printed text under the silhouette").  A version's rectangle is
+card's painting is visible through, so the printed text the figure carries -- the attack rows
+under it and the name bar above it -- lifts with it (docs/FIGURE_MASKS.md,
+"Printed text under the silhouette").  A version's rectangle is
 the measurement of the card its grounding row is -- that row's ``ct_id``, its ``image_key``, or the
 ``image`` column of ``--cards``, in that order -- and only when none of the three answers does it
 fall back to the median of the version's cards.  The cut lands ``--clip-margin`` thousandths
-of the card above the rectangle's bottom, because a card's last text line starts above the line
-the frame draws, and it fades over exactly those rows; ``--clip-margin 0`` cuts the frame's own edge
-and leaves it hard, and so does a rectangle whose bottom is the card's own bottom, because there is
-no printed line under that one to clear.  A rectangle that is the whole card is refused before
-anything is written: it
-measured no frame at all, and a cut to it takes the figure off the mask while reporting a clip that
-ran.  ``--rects`` is off by default, and a run without it writes the same bytes it
+of the card inside the rectangle's top and bottom, because a card's last text line starts above the
+line the frame draws and its name and HP are printed over the top of the painting, and each of those
+two ends fades over exactly the rows it moved; the sides stay hard, a card's edge being where the figure
+genuinely continues rather than a line of print it was drawn under.  ``--clip-margin 0`` cuts the frame's
+own edges and leaves them hard, and an end that is already an edge of the card moves and fades nothing
+either, because no printed line lies beyond it.  A rectangle that is the whole card is refused before
+anything is written: it measured no frame at all, and a cut to it takes the figure off the mask while
+reporting a clip that ran.  ``--rects`` is off by default, and a run without it writes the same bytes it
 wrote before the option existed; a run with it has to name its ``--out``, so a first clip can
 never land on the directory the site reads.
 
 ``--clip-only`` clips without cleaning.  The served silhouettes were cut by an earlier procedure,
 so running the whole clean-up over them changes cards that need nothing; ``--clip-only`` reads
-each mask as it is, cuts it to its window with the same soft bottom, drops the small pieces the
+each mask as it is, cuts it to its window with the same two soft ends, drops the small pieces the
 cut tore off the body, and copies every mask it has no rectangle for byte for byte.  It needs
 ``--rects``, since without a rectangle it would be a copy.
 """
@@ -48,14 +50,16 @@ BUILDER = Path(__file__).with_name("build-artwork-figure-masks.py")
 
 _BUILDER_MOD = None
 
-# A card's first attack row is printed *inside* the illustration, so a cut on the frame's own
-# bottom edge leaves that row's top on the silhouette. 12 thousandths is above a printed line and
-# below the belly of a creature that reaches the bottom of its painting.
+# Both of a full-art card's text rows are printed *inside* the illustration: its last attack row
+# leaves its top on a cut made on the frame's own bottom edge, and the name bar leaves its letters on
+# a cut made on the top.  12 thousandths is above a printed line and below the belly of a creature
+# that reaches the bottom of its painting, and below the ears of one that reaches the top.
 CLIP_MARGIN_THOUSANDTHS = 12
-# The bottom of the picture is a line of print, not the edge of a drawing, so the rows a cut lifts
-# away from the figure fade rather than stop: the ramp is the lift, which is why it has no constant
-# of its own.  A lift of none is a cut sitting on the frame's edge, and that one stays hard -- its
-# last row is the creature's own bottom, and a fade there takes its feet off.
+# Both ends of the picture are a line of print, not the edge of a drawing, so the rows a cut moves
+# away from the figure fade rather than stop: each ramp is its lift, which is why neither has a
+# constant of its own.  A lift of none is a cut sitting on the frame's edge, and that one stays hard
+# -- its last row is the creature's own bottom, and a fade there takes its feet off.  So does an edge
+# of the frame that is an edge of the card, where there is no print beyond it to clear.
 # A clip-only run re-joins nothing, so it has to undo what the cut itself did: a piece the cut
 # separated from the body and that is under 2% of it is a strip of the text band, not a part.
 LOOSE_PIECE_SHARE = 0.02
@@ -118,10 +122,10 @@ def hard_clip(alpha: np.ndarray, rect: list[int]) -> np.ndarray:
 
 
 def lift_rows(margin: float, height: int) -> int:
-    """How many rows ``--clip-margin`` takes off the bottom of a window.
+    """How many rows ``--clip-margin`` takes off each end of a window.
 
-    The same number is how far the cut's soft end reaches, and a margin of none lifts no rows, so
-    the cut it asks for is a hard one.
+    The same number is how far each end's fade reaches, the fade being the lift it stands in for, and
+    a margin of none lifts no rows at all, so the cut it asks for is a hard one.
     """
     return max(0, round(margin * height / 1000))
 
@@ -145,21 +149,53 @@ def fade_bottom(alpha: np.ndarray, rect: list[int], ramp: int) -> np.ndarray:
     return faded
 
 
-def clip_to_rect(alpha: np.ndarray, rect: list[int], ramp: int) -> np.ndarray:
-    """Cut the picture rectangle out of an 8-bit alpha, fading its bottom over ``ramp`` rows."""
-    return fade_bottom(hard_clip(alpha, rect), rect, ramp)
+def fade_top(alpha: np.ndarray, rect: list[int], ramp: int) -> np.ndarray:
+    """Ease the first ``ramp`` rows inside ``rect`` in, the top one of them emptily.
+
+    ``fade_bottom`` read upwards: a creature that reaches into the name bar carries the bar's print
+    on its silhouette, and the line the cut would leave across its ears is the same fault.  The row
+    below the fade keeps the alpha the mask gave it, and the sides are left hard, being the card's
+    own edges rather than a line the figure was drawn past.
+    """
+    left, top, right, bottom = rect
+    ramp = min(ramp, bottom - top - 1)
+    if ramp < 1 or right <= left:
+        return alpha
+    faded = alpha.copy()
+    last = top + ramp
+    block = faded[top:last, left:right].astype(np.float64)
+    weights = (np.arange(top, last) - top) / ramp
+    faded[top:last, left:right] = (block * weights[:, None]).astype(np.uint8)
+    return faded
+
+
+def clip_to_rect(
+    alpha: np.ndarray, rect: list[int], ramp_top: int, ramp_bottom: int
+) -> np.ndarray:
+    """Cut the picture rectangle out of an 8-bit alpha, fading its top over ``ramp_top`` rows and its
+    bottom over ``ramp_bottom``; the sides and whatever a ramp leaves untouched stay hard."""
+    return fade_bottom(fade_top(hard_clip(alpha, rect), rect, ramp_top), rect, ramp_bottom)
 
 
 def clip_margin(rect: list[int], margin: float, height: int) -> list[int]:
-    """Move a window's bottom up by ``margin`` thousandths of the card's height.
+    """Move a window's top down and its bottom up by ``margin`` thousandths of the card's height.
 
-    The raised line is the window the cut runs on, and the rows it lifts are the rows the cut fades
-    through, so the soft end sits above the print it is meant to hide rather than on the creature.
-    A window is never emptied: one row of the creature survives, because an empty one is a
-    silhouette erased.
+    The moved lines are the window the cut runs on, and how far an edge moved is how far its fade
+    reaches, so a soft end sits off the print it is meant to clear rather than on the creature.  An
+    edge of the frame that is already an edge of the card moves nothing: no line of print lies beyond
+    it, and a fade there takes the top of a head, or the feet, off a mask for nothing.  The sides move
+    never and soften never, a card's edge being where the figure ends rather than a line of print it
+    was drawn under.  A window is never emptied: one row of the creature survives, because an empty one
+    is a silhouette erased.
     """
     left, top, right, bottom = rect
-    return [left, top, right, min(height, max(top + 1, bottom - lift_rows(margin, height)))]
+    rows = lift_rows(margin, height)
+    if rows:
+        if top:
+            top = min(top + rows, bottom - 1)
+        if bottom < height:
+            bottom = max(top + 1, bottom - rows)
+    return [left, top, right, bottom]
 
 
 def drop_cut_pieces(cut: np.ndarray, source: np.ndarray, floor: float) -> np.ndarray:
@@ -196,9 +232,11 @@ def drop_cut_pieces(cut: np.ndarray, source: np.ndarray, floor: float) -> np.nda
     return softened
 
 
-def clip_only_alpha(alpha: np.ndarray, rect: list[int], ramp: int) -> np.ndarray:
-    """The window with its lifted rows faded, minus the strips the cut tore off the body."""
-    return drop_cut_pieces(clip_to_rect(alpha, rect, ramp), alpha, LOOSE_PIECE_SHARE)
+def clip_only_alpha(alpha: np.ndarray, rect: list[int], ramp_top: int, ramp_bottom: int) -> np.ndarray:
+    """The window with its moved rows faded, minus the strips the cut tore off the body."""
+    return drop_cut_pieces(
+        clip_to_rect(alpha, rect, ramp_top, ramp_bottom), alpha, LOOSE_PIECE_SHARE
+    )
 
 
 def copy_whole(src: Path, out: Path, name: str) -> None:
@@ -218,19 +256,19 @@ def clean_one(job: tuple) -> tuple[str, bool]:
 
     Everything a worker needs travels in the job, so the pool carries no assumption
     about what the parent process happened to set: it cleans with the same box, or with
-    none, as the run that started it, and it cuts to the same rectangle, raised by the same
-    margin, or to none.
+    none, as the run that started it, and it cuts to the same rectangle, moved at both ends
+    by the same margin, or to none.
 
     A mask that is cut is cleaned again afterwards: the cut can leave a strip of body
-    that was held to the creature by pixels below the picture, and an island the size rule
+    that was held to the creature by pixels beyond the picture, and an island the size rule
     once kept for being near them is litter the moment they are gone.  ``clip_only`` skips that
     second clean -- the served mask is the answer to a different question, and re-asking it is
     what moved a framed Squirtle's flowers -- and reaches only the pieces this cut separated.
 
-    The rows the cut fades are the rows its margin lifted, so ``margin`` is read once here and
-    travels to both: a run asked to cut on the frame's own edge gets a hard edge.  A window that ends
-    on the card's own bottom has no printed line under it to lift away, so the margin is read as none
-    there too, and the figure keeps the alpha of its last row.
+    Each end of a cut fades the rows ``clip_margin`` moved that end, read back off the window rather
+    than recomputed from the margin: a run asked to cut on the frame's own edges gets hard edges, and a
+    frame whose top is the card's top fades nothing there either, because nothing is printed above it
+    and a ramp would take the top of a head off the mask.
     """
     src, out, name, figures, pad, gap, rect, margin, clip_only = job
     try:
@@ -242,11 +280,15 @@ def clean_one(job: tuple) -> tuple[str, bool]:
             alpha = np.asarray(image.getchannel("A"))
         height, width = alpha.shape
         measured = builder.rect_pixels(rect, width, height) if rect is not None else None
-        margin = 0.0 if measured is None or measured[3] >= height else margin
-        rows = lift_rows(margin, height)
         pixels = clip_margin(measured, margin, height) if measured is not None else None
+        # Read off the window, not recomputed from the margin: an edge ``clip_margin`` refused to move
+        # cannot fade while it stands still.
+        ramp_top, ramp_bottom = (
+            (pixels[1] - measured[1], measured[3] - pixels[3]) if pixels is not None else (0, 0)
+        )
         if clip_only:
-            builder.write_alpha(clip_only_alpha(alpha, pixels, rows), out / name)
+            clipped = clip_only_alpha(alpha, pixels, ramp_top, ramp_bottom)
+            builder.write_alpha(clipped, out / name)
             return name, True
         boxes = keep_boxes(builder, figures, width, height, pad, gap)
         cleaned = builder.clean_mask(alpha > 0, keep_boxes=boxes)
@@ -255,7 +297,8 @@ def clean_one(job: tuple) -> tuple[str, bool]:
             return name, True
         cut = hard_clip(builder.mask_alpha(cleaned), pixels)
         rest = builder.clean_mask(cut > 0, keep_boxes=boxes)
-        builder.write_alpha(clip_to_rect(builder.mask_alpha(rest), pixels, rows), out / name)
+        faded = clip_to_rect(builder.mask_alpha(rest), pixels, ramp_top, ramp_bottom)
+        builder.write_alpha(faded, out / name)
         return name, True
     except Exception:  # noqa: BLE001 - leave the source untouched on any failure
         return name, False
@@ -285,9 +328,9 @@ def main(argv: list[str] | None = None) -> int:
         "--clip-margin",
         type=float,
         default=CLIP_MARGIN_THOUSANDTHS,
-        help=f"thousandths of the card to cut above the rectangle's bottom, so the last printed "
-             f"line does not stay on the silhouette, and how far the cut fades (default: "
-             f"{CLIP_MARGIN_THOUSANDTHS}; 0 cuts the frame's own edge and leaves it hard)",
+        help=f"thousandths of the card to cut inside the rectangle's top and bottom, so a printed "
+             f"line does not stay on the silhouette, and how far each of those two ends fades "
+             f"(default: {CLIP_MARGIN_THOUSANDTHS}; 0 cuts the frame's own edges and leaves them hard)",
     )
     parser.add_argument(
         "--clip-only",
@@ -364,8 +407,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"clipped to the picture: {clipped}; written whole: {len(jobs) - clipped}", flush=True)
         if args.clip_only:
             edge = (
-                f"the bottom raised {args.clip_margin} thousandths and faded over those rows"
-                if args.clip_margin else "a hard cut on the frame's own edge"
+                f"both ends raised {args.clip_margin} thousandths and faded over those rows"
+                if args.clip_margin else "a hard cut on the frame's own edges"
             )
             print(
                 f"clip only: no clean-up, {edge}, and a mask with no window copied as it is",

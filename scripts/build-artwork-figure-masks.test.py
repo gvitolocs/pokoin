@@ -948,6 +948,34 @@ class CleanRunTest(unittest.TestCase):
             self.assertTrue(int(clipped[97, 100]) < int(clipped[96, 100]))
             self.assertEqual(int(clipped[98, 100]), 0)     # twelve thousandths above the frame's edge
 
+    def test_a_figure_that_reaches_the_name_bar_fades_at_its_top(self):
+        # The bar and the HP are printed over the top of a bleed painting just as the attack rows are
+        # printed under its bottom, and the trial sheet showed a hard straight line across every ear
+        # that reached into it. The same margin moves that end too, and the rows it moved are the rows
+        # the cut eases through, so the bar comes off the silhouette without a line drawn over it.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rects = root / "rects.jsonl"
+            rects.write_text(json.dumps(self.window(version="v-print")) + "\n")
+            head = np.zeros((SIDE, SIDE), dtype=np.uint8)
+            head[10:120, 60:140] = 255      # from the name bar down past the frame's own bottom
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(
+                    CLEAN.main(self.prepare(
+                        root, rects=rects, rows=[PRINT_ROW], alpha=head, name="v-print.webp",
+                    )),
+                    0,
+                )
+            alpha = self.alpha(root / "out", "v-print.webp")
+            self.assertEqual(int(alpha[15, 100]), 0)       # the bar's print, above the frame
+            self.assertEqual(int(alpha[21, 100]), 0)       # the two rows the margin moved away
+            self.assertEqual(int(alpha[22, 100]), 0)       # the first row inside the window is empty
+            self.assertTrue(0 < int(alpha[23, 100]) < 255)  # and it eases in over them
+            self.assertEqual(int(alpha[24, 100]), 255)     # the head keeps its alpha below the fade
+            self.assertEqual(int(alpha[95, 100]), 255)     # the bottom is the fade it already was
+            self.assertTrue(0 < int(alpha[96, 100]) < 255)
+            self.assertEqual(int(alpha[97, 100]), 0)
+
     def torn(self, root, margin=None):
         """One clip-only run over a served mask that has a window, and what it wrote to stdout."""
         root = Path(root)
@@ -1066,6 +1094,36 @@ class CleanRunTest(unittest.TestCase):
             self.assertEqual(int(alpha[139, 100]), 255)  # and emptied this one, the body's own bottom
             self.assertEqual(int(alpha[140, 100]), 0)    # nothing of the mask reaches past the body
 
+    def test_a_window_that_starts_at_the_cards_top_lifts_nothing_there(self):
+        # The same rule read upwards, and a window that shows both: where a frame's top is the card's
+        # top nothing is printed above it, so that end keeps its alpha whole while the bottom still
+        # moves by the margin and fades over the two rows it moved.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "in"
+            source.mkdir()
+            (root / "out").mkdir()
+            head = np.zeros((SIDE, SIDE), dtype=np.uint8)
+            head[0:130, 60:140] = 255      # a creature whose head is at the card's own top edge
+            MOD.write_alpha(head, source / "v1.webp")
+            self.assertEqual(
+                CLEAN.clean_one(
+                    clean_job(
+                        source, root / "out", "v1.webp", CARD_ROW["figures"],
+                        rect=[0.0, 0.0, 1000.0, 600.0], margin=CLEAN.CLIP_MARGIN_THOUSANDTHS,
+                        clip_only=True,
+                    )
+                ),
+                ("v1.webp", True),
+            )
+            alpha = self.alpha(root / "out")
+            self.assertEqual(int(alpha[0, 100]), 255)   # a moved top would have emptied this row
+            self.assertEqual(int(alpha[1, 100]), 255)   # and this one, being above the frame's top
+            self.assertEqual(int(alpha[115, 100]), 255)  # the body down to the row above the fade
+            self.assertTrue(0 < int(alpha[116, 100]) < 255)   # the two rows the bottom moved, easing
+            self.assertEqual(int(alpha[117, 100]), 0)         # the last row inside the window
+            self.assertEqual(int(alpha[118, 100]), 0)         # twelve thousandths above the frame's edge
+
     def test_a_rectangle_that_is_the_whole_card_is_refused_before_anything_is_written(self):
         # A scanner that found no frame answers with the card itself. Cutting to that takes nothing
         # off the print and fades the creature's feet, and a run that reports it clipped a set nobody
@@ -1164,7 +1222,7 @@ class CutTest(unittest.TestCase):
     def test_the_bottom_of_the_cut_fades_rather_than_stops(self):
         ramp = CLEAN.lift_rows(CLEAN.CLIP_MARGIN_THOUSANDTHS, 200)     # two rows on this scan
         self.assertEqual(ramp, 2)
-        cut = CLEAN.clip_to_rect(self.opaque(), [0, 0, 200, 120], ramp)
+        cut = CLEAN.clip_to_rect(self.opaque(), [0, 0, 200, 120], 0, ramp)
         values = [int(cut[row, 5]) for row in range(120 - ramp, 120)]
         self.assertTrue(all(value < 255 for value in values), values)
         self.assertEqual(values, sorted(values, reverse=True))
@@ -1174,37 +1232,68 @@ class CutTest(unittest.TestCase):
         self.assertEqual(int(cut[120, 5]), 0)
         self.assertEqual(int(cut[150, 5]), 0)
 
+    def test_the_top_of_the_cut_fades_the_same_way_upwards(self):
+        # The name bar is printed over the top of a bleed painting, so a figure that reaches into it
+        # carries the bar's letters and a cut there is the same fault as the one below, read upwards.
+        ramp = CLEAN.lift_rows(CLEAN.CLIP_MARGIN_THOUSANDTHS, 200)
+        cut = CLEAN.clip_to_rect(self.opaque(), [0, 20, 200, 120], ramp, 0)
+        values = [int(cut[row, 5]) for row in range(20, 20 + ramp)]
+        self.assertEqual(values, sorted(values))       # it rises away from the edge it was cut on
+        self.assertEqual(values[0], 0)                 # the first row inside the window is empty
+        self.assertGreater(values[-1], 0)              # and the row under it is only eased
+        self.assertLess(values[-1], 255)
+        self.assertEqual(int(cut[20 + ramp, 5]), 255)  # a row clear of the fade keeps its alpha
+        self.assertEqual(int(cut[19, 5]), 0)           # above the window there is nothing to fade
+        self.assertEqual(int(cut[119, 5]), 255)        # a bottom of none is a bottom that stays hard
+
     def test_the_ramp_reaches_only_the_columns_inside_the_window(self):
-        cut = CLEAN.clip_to_rect(self.opaque(), [40, 0, 120, 120], 3)
+        cut = CLEAN.clip_to_rect(self.opaque(), [40, 10, 120, 120], 3, 3)
         self.assertEqual(int(cut[119, 20]), 0)         # left of the painting, above the cut too
         self.assertEqual(int(cut[119, 140]), 0)        # and right of it
         self.assertEqual(int(cut[116, 60]), 255)       # three rows is all the fade is
         self.assertTrue(0 < int(cut[117, 60]) < 255)
+        self.assertEqual(int(cut[10, 60]), 0)          # the same three rows easing in at the top
+        self.assertTrue(int(cut[11, 60]) < int(cut[12, 60]) < 255)
+        self.assertEqual(int(cut[10, 20]), 0)          # and the sides of it, hard, being the card
+        self.assertEqual(int(cut[10, 140]), 0)
 
-    def test_the_margin_raises_the_line_the_cut_and_the_fade_both_run_on(self):
+    def test_the_margin_moves_the_lines_the_cut_and_the_fades_both_run_on(self):
         window = MOD.rect_pixels([0.0, 100.0, 1000.0, 500.0], SIDE, SIDE)
         self.assertEqual(window, [0, 20, 200, 100])
         self.assertEqual(CLEAN.clip_margin(window, 0.0, SIDE), window)
-        self.assertEqual(CLEAN.clip_margin(window, CLEAN.CLIP_MARGIN_THOUSANDTHS, SIDE), [0, 20, 200, 98])
-        # A window is never emptied by it: twelve thousandths of a 200-px card is two rows, and a
-        # margin that reaches the top leaves one row of the creature rather than a blank card.
-        self.assertEqual(CLEAN.clip_margin([0, 20, 200, 22], 1000.0, SIDE), [0, 20, 200, 21])
-        self.assertEqual(CLEAN.clip_margin([0, 0, 200, 200], 1000.0, SIDE), [0, 0, 200, 1])
-        cut = CLEAN.clip_to_rect(
-            self.opaque(), [0, 20, 200, 98], CLEAN.lift_rows(CLEAN.CLIP_MARGIN_THOUSANDTHS, SIDE)
-        )
+        self.assertEqual(CLEAN.clip_margin(window, CLEAN.CLIP_MARGIN_THOUSANDTHS, SIDE), [0, 22, 200, 98])
+        moved = CLEAN.lift_rows(CLEAN.CLIP_MARGIN_THOUSANDTHS, SIDE)
+        cut = CLEAN.clip_to_rect(self.opaque(), [0, 22, 200, 98], moved, moved)
+        self.assertEqual(int(cut[22, 5]), 0)           # the moved top fades the two rows it lifted
+        self.assertTrue(0 < int(cut[23, 5]) < 255)
+        self.assertEqual(int(cut[24, 5]), 255)         # and the creature's head keeps its alpha
         self.assertEqual(int(cut[95, 5]), 255)         # the creature's own bottom row, whole
         self.assertTrue(0 < int(cut[96, 5]) < 255)    # and the fade is the two rows it lifted
         self.assertEqual(int(cut[97, 5]), 0)
         self.assertEqual(int(cut[98, 5]), 0)
+        # A window is never emptied by it: twelve thousandths of a 200-px card is two rows, and a
+        # margin that reaches the other end leaves one row of the creature rather than a blank card.
+        self.assertEqual(CLEAN.clip_margin([0, 20, 200, 22], 1000.0, SIDE), [0, 21, 200, 22])
+        self.assertEqual(CLEAN.clip_margin([0, 60, 200, 70], 1000.0, SIDE), [0, 69, 200, 70])
+        # An end that is already an end of the card moves nothing, so it fades nothing either: no
+        # printed line lies beyond it, and a ramp there takes the top of a head, or the feet, off.
+        self.assertEqual(CLEAN.clip_margin([0, 0, 200, 200], 1000.0, SIDE), [0, 0, 200, 200])
+        self.assertEqual(
+            CLEAN.clip_margin([0, 0, 200, 100], CLEAN.CLIP_MARGIN_THOUSANDTHS, SIDE), [0, 0, 200, 98]
+        )
+        self.assertEqual(
+            CLEAN.clip_margin([0, 20, 200, 200], CLEAN.CLIP_MARGIN_THOUSANDTHS, SIDE), [0, 22, 200, 200]
+        )
 
     def test_a_margin_of_none_cuts_on_the_frame_and_leaves_the_figure_opaque(self):
-        # The fade exists because a raised cut ends in the middle of a printed line. Ask for no
-        # raise and the cut lands on the frame's own edge, where the last row is the creature: a
-        # ramp there would take its feet off, so a margin of none is a hard cut and nothing else.
+        # The fades exist because a raised cut ends in the middle of a printed line. Ask for no raise
+        # and the cut lands on the frame's own edges, where the last row is the creature: a ramp there
+        # would take its feet off, and its ears, so a margin of none is a hard cut and nothing else.
         rows = CLEAN.lift_rows(0.0, SIDE)
         self.assertEqual(rows, 0)
-        cut = CLEAN.clip_to_rect(self.opaque(), [0, 20, 200, 100], rows)
+        cut = CLEAN.clip_to_rect(self.opaque(), [0, 20, 200, 100], rows, rows)
+        self.assertEqual(int(cut[20, 5]), 255)
+        self.assertEqual(int(cut[19, 5]), 0)
         self.assertEqual(int(cut[99, 5]), 255)
         self.assertEqual(int(cut[100, 5]), 0)
         self.assertEqual(int(cut[105, 5]), 0)
@@ -1215,13 +1304,15 @@ class CutTest(unittest.TestCase):
         # chose and this run has no licence to reconsider.
         source = served_with_torn_band()
         window = [0, 20, 200, 98]
-        cut = CLEAN.clip_only_alpha(source, window, CLEAN.lift_rows(CLEAN.CLIP_MARGIN_THOUSANDTHS, SIDE))
+        cut = CLEAN.clip_only_alpha(
+            source, window, 0, CLEAN.lift_rows(CLEAN.CLIP_MARGIN_THOUSANDTHS, SIDE)
+        )
         self.assertEqual(int(cut[96, 30]), 0)          # the torn strip: 36 px of a 4560-px body
         self.assertEqual(int(cut[62, 152]), 255)       # 36 px that were loose before the cut
         self.assertEqual(int(cut[62, 100]), 255)       # and the body, untouched above the fade
         heavy = np.array(source)
         heavy[94:105, 20:56] = 255                     # the same band, two rows above the lifted bottom
-        kept = CLEAN.clip_only_alpha(heavy, window, 2)
+        kept = CLEAN.clip_only_alpha(heavy, window, 0, 2)
         self.assertEqual(int(kept[94, 30]), 255)       # 108 px is a part, not a sliver
         self.assertEqual(int(kept[62, 152]), 255)
 
