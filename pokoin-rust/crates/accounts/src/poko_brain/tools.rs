@@ -17,6 +17,12 @@ use crate::state::DomainState;
 use super::BrainDeps;
 
 const TOOL_RESULT_CHARS: usize = 6_000;
+/// The bound on the tool-result part of a turn: the message `cap_round` writes, brackets and commas
+/// included. It is that part and not the prompt — the system text, the member's message and the
+/// earlier turns sit in front of it — and it holds however many calls the model made, because a result
+/// with no room left in it is written as a note of its own instead. A round at this bound costs a
+/// quarter of it in tokens on the four-characters-to-a-token count the tests keep, and a turn runs
+/// three of them by default (`POKO_BRAIN_MAX_TOOL_ROUNDS`).
 const ROUND_RESULT_CHARS: usize = 16_000;
 /// Per-tool limit. `top_sellers` takes 8-9 s on the Pi replica, so the default is 15 s.
 const DEFAULT_TOOL_TIMEOUT_MS: u64 = 15_000;
@@ -191,13 +197,18 @@ pub(crate) async fn run_round(
 }
 
 /// What a result is turned into once the round has no room left for it. The shape says the call
-/// did not answer, so it cannot be read as data, and it names no count: what the model may do is ask
-/// the member to narrow the question, which works whether or not another round is left.
-const ROUND_FULL_NOTE: &str = r#"{"ok":false,"ask":"narrow it with the member"}"#;
+/// did not answer, so it cannot be read as data, and it names no count. It is written as something to
+/// ask for, never as how much of a result the assistant can read: what the model may not say about
+/// its own limits, a result handed back to it may not say either.
+const ROUND_FULL_NOTE: &str = r#"{"ok":false,"ask":"ask to narrow the question"}"#;
 
 fn cap_round(bodies: Vec<&Json>) -> Vec<String> {
-    let note_chars = ROUND_FULL_NOTE.chars().count();
-    let mut used = 0usize;
+    // The results are written as one JSON array: two brackets around the entries and a comma between
+    // each pair of them. A note is an entry too, and one is written for every call the round cannot
+    // take, so the room is counted over the message as it is written. Counting the texts of the results
+    // alone would let that message cross `ROUND_RESULT_CHARS` by a comma per entry and the brackets.
+    let entry_shape = ROUND_FULL_NOTE.chars().count() + 1;
+    let mut used = 2usize;
     let mut out = Vec::with_capacity(bodies.len());
     let mut full = false;
     for (index, body) in bodies.iter().enumerate() {
@@ -205,17 +216,14 @@ fn cap_round(bodies: Vec<&Json>) -> Vec<String> {
             out.push(ROUND_FULL_NOTE.to_string());
             continue;
         }
-        // A result the round drops is not dropped in silence: it is replaced by a note of its own, so
-        // the notes are part of what the round sends and are held back from the bound here. Counting
-        // only the results would let a round end `ROUND_RESULT_CHARS` plus one note per call.
-        let room = ROUND_RESULT_CHARS.saturating_sub((bodies.len() - index) * note_chars);
+        let room = ROUND_RESULT_CHARS.saturating_sub((bodies.len() - index) * entry_shape);
         let text = model_text(body, TOOL_RESULT_CHARS);
-        if used + text.chars().count() > room {
+        if used + text.chars().count() + 1 > room {
             full = true;
             out.push(ROUND_FULL_NOTE.to_string());
             continue;
         }
-        used += text.chars().count();
+        used += text.chars().count() + 1;
         out.push(text);
     }
     out
@@ -268,10 +276,11 @@ fn chunk_of_rows(value: &mut Json, want: usize, per_row: usize) -> usize {
     gone
 }
 
-/// A field of the shape `model_text` writes when nothing else fits: it names what happened without
-/// naming a count. The key is one no tool of this crate writes — a payload that already had it would
-/// otherwise carry the field twice, and a reader keeps the last one, which is the note.
-const FIT_NOTE: &str = r#""cut":"fields left out, too long to read here""#;
+/// The field `model_text` writes when nothing else fits: it says fields were left out, without naming a
+/// count or describing how much of a result the assistant can read, and it says what to ask for instead.
+/// The key is one no tool of this crate writes — a payload that already had it would otherwise carry the
+/// field twice, and a reader keeps the last one, which is the note.
+const FIT_NOTE: &str = r#""cut":"fields left out, ask for one card or a narrower question""#;
 
 /// The shape on its own, for a body that has nothing left that can be carried.
 fn only_note() -> String {
@@ -289,6 +298,12 @@ fn fit_by_fields(value: &Json, max_chars: usize) -> String {
     let mut used = 2 + FIT_NOTE.chars().count() + 1;
     let mut parts: Vec<String> = Vec::new();
     for (key, item) in fields {
+        // A result cut down to the fields that fit no longer carries the data the tool's own success
+        // flag spoke about. Keeping `ok:true` here would send the one fact the cut cannot vouch for:
+        // the model reads a call that answered, with nothing in it.
+        if key == "ok" || key == "status" {
+            continue;
+        }
         let mut one = Map::new();
         one.insert(key.clone(), item.clone());
         let entry = json_text(&Json::Object(one));
@@ -610,6 +625,12 @@ mod tests {
             "round size cap",
             "rows",
             "fewer",
+            // The two shapes the cutter writes are allowed to say which fields are missing and what to
+            // ask for. They are not allowed to describe the assistant reading the result, or to use the
+            // word the operator has for the person asking.
+            "too long",
+            "read here",
+            "the member",
         ]
         .into_iter()
         .filter(|word| lower.contains(word))
@@ -632,7 +653,7 @@ mod tests {
                 // The cap is not a result: nothing was read, and the model is pointed at the member.
                 assert_eq!(parsed["ok"], json!(false), "{parsed}");
                 assert!(parsed.get("data").is_none(), "{parsed}");
-                assert_eq!(parsed["ask"], json!("narrow it with the member"));
+                assert_eq!(parsed["ask"], json!("ask to narrow the question"));
                 assert!(parsed.get("retry").is_none(), "{parsed}");
                 continue;
             }
@@ -653,9 +674,10 @@ mod tests {
         assert!(placeholders > 0, "eight such results cannot fit one round");
     }
 
-    /// The bound is on everything the round sends, and a note is sent. Results of 516 characters,
-    /// forty of them: a round that counted only its results fills to 15,996 and adds nine notes on
-    /// top of the cap, which is the overrun this reservation exists to prevent.
+    /// The bound is on the whole message the round writes, and a note is part of it. Forty results of a
+    /// few hundred characters each: a round that counted only the text of the ones it accepted would
+    /// fill to the bound and then add a note for every call it dropped, a comma between every pair of
+    /// entries, and the brackets around the lot — which is the overrun this reservation prevents.
     #[test]
     fn the_round_pays_for_the_notes_it_writes() {
         let bodies = (0..40).map(|_| rows(9)).collect::<Vec<Json>>();
@@ -669,9 +691,12 @@ mod tests {
             placeholders < texts.len(),
             "the round still carries results"
         );
+        // The message as the round writes it: the entries, a comma between each pair of them, and the
+        // two brackets round the lot.
+        let written = total + texts.len() + 1;
         assert!(
-            total <= ROUND_RESULT_CHARS,
-            "{total} chars in a round capped at {ROUND_RESULT_CHARS}"
+            written <= ROUND_RESULT_CHARS,
+            "{written} chars in a round message capped at {ROUND_RESULT_CHARS}"
         );
     }
 
@@ -685,14 +710,19 @@ mod tests {
         });
         let text = model_text(&body, 900);
 
-        assert_eq!(text, r#"{"cut":"fields left out, too long to read here"}"#);
+        assert_eq!(
+            text,
+            r#"{"cut":"fields left out, ask for one card or a narrower question"}"#
+        );
         assert!(!text.contains("\"cards\""), "{text}");
         assert!(serde_json::from_str::<Json>(&text).is_ok(), "{text}");
     }
 
-    /// A body with no rows to drop — one long field — still ends inside the bound, keeps the fields
-    /// the tool wrote, and records the cut under a key no tool uses: a payload with its own `note`
-    /// field keeps that field, because the note the cut adds is not named `note`.
+    /// A body with no rows to drop — one long field — still ends inside the bound and records the cut
+    /// under a key no tool uses: a payload with its own `note` field keeps that field, because the note
+    /// the cut adds is not named `note`. What it does not keep is the tool's own success flag: the cut
+    /// dropped the data that flag was about, and `ok:true` beside no data is the one wrong fact this
+    /// shape could send.
     #[test]
     fn a_result_without_rows_is_cut_at_a_json_boundary() {
         let body = json!({
@@ -709,8 +739,11 @@ mod tests {
         );
         let parsed: Json = serde_json::from_str(&text).expect("the cut payload reads");
         assert!(parsed.is_object(), "{parsed}");
-        assert_eq!(parsed["ok"], json!(true), "the tool's own field survived");
         assert_eq!(parsed["note"], json!("Sold median rose"), "{parsed}");
+        assert!(
+            parsed.get("ok").is_none(),
+            "a cut that dropped the data does not claim the call answered: {parsed}"
+        );
         assert!(parsed.get("cut").is_some(), "the cut is recorded: {parsed}");
         assert!(!text.contains("xxxx"), "the oversized field went: {text}");
 
@@ -719,6 +752,19 @@ mod tests {
         let parsed: Json = serde_json::from_str(&text).expect("the fieldless cut still reads");
         assert!(parsed.is_object(), "{parsed}");
         assert!(text.chars().count() <= 900, "{text}");
+
+        // The same rule on the other field that reports a call rather than its content.
+        let body = json!({
+            "ok": true,
+            "status": "ok",
+            "text": "z".repeat(6_000),
+        });
+        let text = model_text(&body, 6_000);
+        let parsed: Json = serde_json::from_str(&text).expect("the cut reads");
+        assert!(parsed.get("status").is_none(), "{parsed}");
+        assert!(parsed.get("ok").is_none(), "{parsed}");
+        assert!(parsed.get("cut").is_some(), "{parsed}");
+        assert!(text.chars().count() <= 6_000, "{text}");
     }
 
     #[test]

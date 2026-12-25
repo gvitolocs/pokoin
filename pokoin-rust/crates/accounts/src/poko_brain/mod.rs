@@ -201,14 +201,11 @@ pub async fn reply(deps: &BrainDeps, input: BrainInput) -> Result<BrainReply, Br
         rounds += 1;
     };
 
+    // The answer reaching here is usable: `ensure_usable_answer` refuses anything that is provider
+    // syntax or leaves nothing readable after cleanup, and that is the one place a reply is judged
+    // sendable. Checking the same text again could only restate it.
     let mut sent = SentAnswer::from_answer(&answer, 0, "pinned");
     let mut text = sanitize::sanitize_poko_output(&sent.text);
-    if answer_unusable(&sent.text) {
-        // An answer that came back as provider syntax, or as nothing readable, is not an answer.
-        // The turn ends as a failed provider call, and the handler answers that with the fallback
-        // it already has.
-        return Err(BrainError::ProvidersFailed);
-    }
     if safety::output_unsafe(deps, &text).await {
         text = safety::GUARD_OUTPUT_REPLY.to_string();
         payloads.clear();
@@ -486,8 +483,9 @@ impl SentAnswer {
 /// The one retry taken when the answer came back in another language than the member wrote in.
 ///
 /// A retry may only improve the turn, never replace it with something worse, so it is accepted on
-/// four terms: it reads as the language asked for, it is text that can be sent at all, it carries the
-/// card line the answer it rewrote had, and it passes the same output guard that answer passed.
+/// five terms: it reads as the language asked for, it is text that can be sent at all, it carries the
+/// card line the answer it rewrote had, it carries that answer's figures, and it passes the same
+/// output guard.
 /// Anything else sends the first answer, which is the text the turn would have sent anyway, and is
 /// logged `retry-miss`. An answer in the wrong language is still an answer, and is sent rather than
 /// an error. A retry that was asked for and did not answer still counts as the call it was.
@@ -556,7 +554,42 @@ async fn sends_the_asked(
     answer_lang(&shown, ignore) == Some(want)
         && !answer_unusable(&retry.content)
         && keeps_the_card_line(first, &shown)
+        && keeps_the_figures(first, &shown)
         && !safety::output_unsafe(deps, &shown).await
+}
+
+/// Every figure of the answer the rewrite replaced is still in the rewrite. A rewrite is asked to
+/// change words, and a price it changed on the way is a number the member may buy on: `240` becoming
+/// `2400` is not a translation. The rewrite may add a figure of its own — a sentence it explains
+/// better can carry one — but it may not lose or move one, which is what comparing the digit runs does.
+/// Card ids are not figures, and the line that carries them is what `keeps_the_card_line` reads.
+fn keeps_the_figures(first: &str, retried: &str) -> bool {
+    let kept = figures(retried);
+    figures(first).iter().all(|run| kept.contains(run))
+}
+
+/// The numbers a reply is read for: runs of digits with no letter glued to either side. `240.75` is
+/// two of them and so is `#12/144`, while the `123` of `abc123` is part of an id, not an amount.
+fn figures(text: &str) -> HashSet<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut found = HashSet::new();
+    let mut at = 0usize;
+    while at < chars.len() {
+        if !chars[at].is_ascii_digit() {
+            at += 1;
+            continue;
+        }
+        let head = at;
+        while at < chars.len() && chars[at].is_ascii_digit() {
+            at += 1;
+        }
+        let glued = (head > 0 && chars[head - 1].is_alphabetic())
+            || (at < chars.len() && chars[at].is_alphabetic());
+        if !glued {
+            found.insert(chars[head..at].iter().collect::<String>());
+        }
+    }
+    found
 }
 
 /// The card line, read loosely enough to survive the sanitizer's spacing: the handler looks for the
@@ -1164,6 +1197,43 @@ mod tests {
             answered.reply
         );
         assert_eq!(transport.call_count(), 2, "the retry was taken first");
+    }
+
+    /// A rewrite changes the words, not the amounts. A retry that moved the price is not sent: the
+    /// member reads the number the turn had, and `240` becoming `2400` is a number to buy on rather
+    /// than a translation. Every other term is met, so this is the one the case reads.
+    #[tokio::test]
+    async fn a_retried_answer_that_moved_a_number_is_not_sent() {
+        let transport = Arc::new(RecordingTransport::new(&[
+            ENGLISH_ANSWER,
+            "Il prezzo più basso è 2400 PKN su tre inserzioni, costa poco.",
+        ]));
+        let deps = deps_with(transport.clone());
+        let answered = reply(&deps, input_in(QUESTION))
+            .await
+            .expect("the answer that came before is still an answer");
+
+        assert_eq!(answered.reply, ENGLISH_ANSWER, "{}", answered.reply);
+        assert_eq!(transport.call_count(), 2, "the retry was taken first");
+    }
+
+    /// The same rule read directly, because a turn shows only one side of it: an id is not a figure
+    /// (`keeps_the_card_line` is what reads those), both halves of a decimal are, and a rewrite may add
+    /// an amount of its own even while it may not lose or move one.
+    #[test]
+    fn figures_are_the_amounts_and_not_the_ids() {
+        assert!(
+            keeps_the_figures("Costa 240 PKN. [[cards: abc123]]", "Il prezzo è 240 PKN"),
+            "the digits inside a card id are not an amount"
+        );
+        assert!(
+            !keeps_the_figures("Costa 240.75 PKN", "Costa 240 PKN"),
+            "a dropped part of a price is a moved price"
+        );
+        assert!(
+            keeps_the_figures("La fila è #12/144 a 240 PKN", "Riga 12 di 144, 240 PKN"),
+            "the same figures in another order are the same figures"
+        );
     }
 
     /// The same rule read from the other side: a retry that keeps the card line is sent, and it is the
