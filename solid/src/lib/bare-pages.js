@@ -10,6 +10,7 @@ const BARE = new Set([
   '/ocr',
   '/ocr/artists',
   '/artwork',
+  '/artwork/cuts',
   '/jumbos',
   '/poko',
   '/poko/archive',

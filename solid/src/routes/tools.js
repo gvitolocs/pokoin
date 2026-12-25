@@ -12,6 +12,7 @@ const Espurr = lazy(() => import('../pages/Espurr.jsx'));
 const Ocr = lazy(() => import('../pages/Ocr.jsx'));
 const OcrArtists = lazy(() => import('../pages/OcrArtists.jsx'));
 const ArtworkHover = lazy(() => import('../pages/ArtworkHover.jsx'));
+const ArtCutSheet = lazy(() => import('../pages/ArtCutSheet.jsx'));
 const JumbosBoard = lazy(() => import('../pages/JumbosBoard.jsx'));
 const PokoVideoBoard = lazy(() => import('../pages/PokoVideoBoard.jsx'));
 const PokoArchive = lazy(() => import('../pages/PokoArchive.jsx'));
@@ -31,6 +32,7 @@ export default [
   { path: '/ocr', component: Ocr },
   { path: '/ocr/artists', component: OcrArtists },
   { path: '/artwork', component: ArtworkHover },
+  { path: '/artwork/cuts', component: ArtCutSheet },
   { path: '/jumbos', component: JumbosBoard },
   { path: '/poko', component: PokoVideoBoard },
   { path: '/poko/archive', component: PokoArchive },

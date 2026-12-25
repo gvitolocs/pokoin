@@ -10,12 +10,24 @@ CLIP `pokoin_version_sets` is the **same painting**, not the same frame.
 Secret Rare is not a layout. OCR Ability / weakness / Illus appears on
 both framed commons and full-art; do not use it as the split.
 
-Two-row album tiles (`.tile-tall` + `ART_CUT_BLEED`) are a **taller
-artwork cut** of a bleed leftover — more of the painting, not a leftover
-mini-card. A framed Fearow stamped bleed shows the white Repeating Drill
-box in that crop; that card is a window.
+Two-row album tiles (`.tile-tall`) are a **taller artwork cut** of a bleed
+leftover — the card's full-art family rectangle, measured in
+`market/src/data/art-frame-families.js` and cut by `market/src/art-cut.js` to the
+shape of the two-row box (`ART_TALL_RECT_ASPECT`), so the cell shows the rectangle
+whole instead of trimming a wide one down to it. The tile is placed from the box the
+grid actually hands it (`art-cut.css`, container units): the box is two rows *plus the
+row gap*, so it is a little narrower than the named 88∶126, and one axis loses at most
+~1.5% to a band at any column width. Those rows are **provisional** — an estimate, not a
+pixel measurement, and a provisional row never moves a tile that already fitted: it
+draws the measured frame it was carried from until
+`/artwork/cuts?set=<slug>` (a local board, not a published page) measures it. More of
+the painting, not a leftover mini-card. A framed Fearow stamped bleed shows the white
+Repeating Drill box in that crop; that card is a window.
 
-Map: [CARD_ART.md](CARD_ART.md). Script: `scripts/artwork-layout.py`. A new
+Map: [CARD_ART.md](CARD_ART.md). Script: `scripts/artwork-layout.py`. The
+rectangles a layout draws are in `market/src/data/art-frame-families.js`, read by
+`market/src/art-cut.js`, placed by `market/src/art-cut.css`, and reviewed on
+`/artwork/cuts`. A new
 set's leftovers and artists: [NEW_SET_IMPORT.md](NEW_SET_IMPORT.md), section 8.
 
 Figure-aware hover data is a separate grounding + segmentation pass. A card's
@@ -62,8 +74,10 @@ Artist API coalesce, leftover first:
    **Amazing Rare** is `halfart` even when CardTrader named it Illustration Rare.
    Do not Dex-zero every trainer into a window. Bare Secret Rare outside SWSH/SV is window.
 
-`.tile-tall` + `ART_CUT_BLEED` is only `bleed` / `landscape` / `item`.
-Amazing Rare is one-row `halfart` (`ART_CUT_HALFART`), not a two-row leftover.
+The two-row cell (`.tile-tall`) is only `bleed` / `item` — never `landscape`,
+which rotates instead (D00002Z), and never before Black & White (D00004W).
+Amazing Rare is one-row `halfart` (the `amazing-rare` window family, whose numbers are
+carried from the early-EX frame until the plate is measured), not a two-row leftover.
 
 ## Classify this leftover
 
@@ -218,12 +232,12 @@ is bleed. McDonald's `019/M-P` Quaxly (`345784`) stays a framed window.
 ## Incident — 5ban GX / Plasma Freeze Vaporeon
 
 5ban Graphics album showed GX leftovers as two-row **mini-cards** (HP and
-attacks). Regular GX is full artwork — attacks sit on the painting — so
-the album tile is bleed with `ART_CUT_BLEED`, not a one-row window and
+attacks). Regular GX is full artwork — attacks sit on the painting — so the
+album tile is bleed in its full-art family (`gx-ex`), not a one-row window and
 not the leftover mini-card. Plasma Freeze Vaporeon Uncommon `20/116`
 (Refreshing Rain on the blue Team Plasma sheet) stays a window
 (`rules_panel`). VMAX leftovers are only full artwork — prize-pack
-Vaporeon VMAX `030/203` is album bleed with `ART_CUT_BLEED`, same as
+Vaporeon VMAX `030/203` is album bleed in the `v-vmax` family, same as
 Secret Rare Cinderace VMAX. Holo Rare Mega EX (`M Venusaur ex` 002/083)
 still has a framed box. Mega Froslass ex Ultra Rare stays bleed.
 `rules_panel` flatness is 0.24 so the Plasma Freeze blue sheet counts.
@@ -256,8 +270,8 @@ pixels miss `rules_panel` and the collector is prefixed
 (`Stellar Crown Stamp | 030/142`). A `Stamp` + EX n≤m line stays window.
 Regular Dragonite GX `152/236` is full artwork (bleed); `catalog_gx` had
 forced a one-row window. Onix GX / Aerodactyl GX are the same GX
-painting-to-edges. Two-row tiles crop `ART_CUT_BLEED`, not leftover
-HP/attacks.
+painting-to-edges. A two-row tile crops its full-art family rectangle, never the
+leftover's HP and attacks.
 
 ## Incident — XY Ancient Trait → full-art bleed
 

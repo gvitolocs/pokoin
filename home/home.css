@@ -158,11 +158,6 @@
   --muted: #9d9aa4;
   --tcg-corner: 5% / 3.571%;
   --topbar-flag: 32px;
-  --art-left: 0.086;
-  --art-top: 0.126;
-  --art-width: 0.828;
-  --art-height: 0.338;
-  --card-ratio: 0.715909;
   position: relative;
   z-index: 10;
   width: 100%;
@@ -405,26 +400,9 @@
   border: 0;
 }
 
-:where(.search-hero) .art-cut {
-  display: block;
-  position: relative;
-  overflow: hidden;
-  width: 100%;
-  aspect-ratio: calc(var(--art-width) * var(--card-ratio) / var(--art-height));
-  border-radius: 8px;
-}
-
-:where(.search-hero) .art-cut img,
-:where(.search-hero) .suggest-art .art-cut img {
-  position: absolute;
-  width: calc(100% / var(--art-width));
-  max-width: none;
-  height: auto;
-  aspect-ratio: auto;
-  left: calc(-100% * var(--art-left) / var(--art-width));
-  top: calc(-100% * var(--art-top) / var(--art-height));
-  object-fit: fill;
-}
+/* The suggestion tiles crop through market/src/art-cut.css, which the landing island
+ * imports: one copy of the arithmetic for both bundles, and every tile carries its
+ * numbers from market/src/art-cut.js. Nothing here repeats a rectangle. */
 
 :where(.search-hero) .set-shortcut {
   display: inline-flex;

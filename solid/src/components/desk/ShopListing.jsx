@@ -48,7 +48,7 @@ function ShopScan(props) {
   const thumb = () => workingImage(listedThumb());
   return (
     <ThumbZoom src={full()} full alt={props.name || ''}>
-      <span class="art-cut shop-art" style={artCutVars({ set: props.setName || '', name: props.name })}>
+      <span class="art-cut shop-art" style={artCutVars({ set: props.setName || '', name: props.name }, 'shop')}>
         <img
           src={thumb()}
           alt=""

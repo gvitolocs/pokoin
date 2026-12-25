@@ -1,5 +1,6 @@
 import { onCleanup } from 'solid-js';
 import { createRouter, useLocation } from '@solidjs/router';
+import '@market/art-cut.css';
 import '@market/search-box.css';
 import { game, isPokemonGame, setGamePathSource } from '@market/game.js';
 import { tcgSearchPlaceholder } from '@market/tcg-search-enhance.js';

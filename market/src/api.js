@@ -1674,6 +1674,7 @@ export function cardFromCatalogRow(row = {}) {
     emoji: row.emoji || row.cardIdentityEmoji || '',
     artShade: row.artShade || row.art_shade || '',
     artLayout: row.artLayout || row.art_layout || '',
+    artRect: row.artRect || row.art_rect || '',
     version: row.version || row.version_set || '',
     pokedexNum: Number(row.pokedex_num || row.pokedexNum) || 0,
     expansionSort: Number(row.expansion_sort || row.expansionSort) || 0,
