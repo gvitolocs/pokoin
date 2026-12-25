@@ -1,9 +1,16 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { ART_CUT_BLEED_THUMB, POKEMON_ART_CUT, artCutFor } from './art-cut.js';
 import { artworkCleanFullArtSrc, artworkFigureCutoutSrc, artworkFigureMaskSrc, FIGURE_BOX_CACHE_MAX, loadFigureBox } from './art-figure-mask.js';
 import { decodeFigureCutoutVersions, HEALED_FIGURE_CUTOUT_VERSIONS } from './figure-cutouts-manifest.js';
-import { encodeFigureCutoutVersions } from '../../scripts/generate-figure-cutouts-manifest.mjs';
+import {
+  encodeFigureCutoutVersions,
+  parseWithdrawnList,
+  renderManifestSource,
+  subtractWithdrawnVersions,
+  WITHDRAWN_FILE,
+} from '../../scripts/generate-figure-cutouts-manifest.mjs';
 import { catalogArtLayout, isDoubleCrisisExBleed, isFeatureAlbumArt, resolveArtLayout } from './art-layout.js';
 import { groupArtworkRows } from './search-filters.js';
 
@@ -319,6 +326,59 @@ test('delta-encoded figure cutouts manifest round-trips large version sets clean
   assert.equal(HEALED_FIGURE_CUTOUT_VERSIONS.has('v727338'), true);
   assert.equal(HEALED_FIGURE_CUTOUT_VERSIONS.has('v782994'), true);
   assert.equal(HEALED_FIGURE_CUTOUT_VERSIONS.has('v626540'), true);
+});
+
+test('the withdrawn list skips comments, blank lines and per-line notes, and names a bad line', () => {
+  const text = [
+    '# what the file is',
+    '# another header line',
+    '',
+    '   ',
+    'v220008\t# M Sceptile ex',
+    'v225660 # Scizor GX',
+    'v248460',
+    'v220008\t# listed twice',
+    '#\tcommented out',
+  ].join('\n');
+  assert.deepEqual(parseWithdrawnList(text), ['v220008', 'v225660', 'v248460']);
+  assert.deepEqual(parseWithdrawnList(''), []);
+  assert.deepEqual(parseWithdrawnList('# only comments\n\n'), []);
+
+  const badLines = [
+    ['# header', '220008\t# no leading v'],
+    ['# header', '', 'v22000a\t# not digits'],
+    ['', '# header', '   ', 'v220008 bare words'],
+  ];
+  for (const lines of badLines) {
+    const expected = lines.length;
+    assert.throws(
+      () => parseWithdrawnList(`${lines.join('\n')}\n`),
+      (err) => err.message.includes(`line ${expected}`),
+      `${JSON.stringify(lines[lines.length - 1])} should be rejected naming line ${expected}`,
+    );
+  }
+});
+
+test('withdrawn versions are subtracted from the collected ones', () => {
+  const collected = ['v220008', 'v225660', 'v248460', 'v727338'];
+  const withdrawn = ['v220008', 'v248460', 'v626540'];
+  const { kept, removed } = subtractWithdrawnVersions(collected, withdrawn);
+  assert.deepEqual(kept, ['v225660', 'v727338']);
+  assert.deepEqual(removed, ['v220008', 'v248460']);
+  assert.deepEqual(subtractWithdrawnVersions(collected, []), { kept: collected, removed: [] });
+
+  // The manifest is rendered from what survives, so its total is the count after subtraction.
+  const src = renderManifestSource('heal-1', kept);
+  assert.match(src, /Total verified versions: 2\./);
+});
+
+test('no withdrawn cut-out survives into the shipped manifest', () => {
+  const withdrawn = parseWithdrawnList(readFileSync(WITHDRAWN_FILE, 'utf8'));
+  assert.ok(withdrawn.length > 0, 'the withdrawn list should not be empty');
+  const shipped = decodeFigureCutoutVersions();
+  for (const version of withdrawn) {
+    assert.equal(shipped.has(version), false, `${version} is withdrawn but still in the manifest`);
+  }
 });
 
 test('artworkFigureMaskSrc suppresses broken rectangular legacy BiRefNet masks until healed by LoRA', () => {

@@ -419,6 +419,26 @@ cd scripts && python -m unittest build-artwork-figure-masks.test.py
 way to load generated data, so it cannot show suspect rows as they stand. Wiring a report
 into that page is a separate change.
 
+## Withdrawing a generated cut-out
+
+A generated cut-out is only in `market/src/figure-cutouts-manifest.js`, and that file is
+written from a directory of WebP files, so deleting the manifest entry alone is not durable:
+the next regeneration reads the same directory and puts it back. The withdrawn list is.
+
+1. Add the version to `scripts/data/figure-cutouts-withdrawn.txt`: `v123456`, a tab, `#` and
+   the card name. The generator refuses a line it cannot read as a version, so a typo stops
+   the run instead of quietly withdrawing nothing.
+2. Regenerate the manifest with the usual command
+   (`node scripts/generate-figure-cutouts-manifest.mjs --dir <figure-cutouts> --rev <heal-N>`).
+   The list is subtracted on every run, whatever is in the directory.
+3. `artworkFigureCutoutSrc` now returns nothing for that version, so the album hover falls
+   back to the plain silhouette of `figure-masks-clean/` (and to no hover at all for a
+   version whose legacy mask is already suppressed).
+
+`market/src/art-layout.test.js` fails while a withdrawn version is still in the shipped
+manifest, which is what makes step 2 part of the change. A version leaves the list only when
+its cut-out has been regenerated and looked at.
+
 ## BiRefNet full-catalog pass (`biref-4`) & 3D hover pop-out (2026-12-17)
 
 The SAM 2.1 small (`clean-2`) pass left systematic failures across ~63% of masks
