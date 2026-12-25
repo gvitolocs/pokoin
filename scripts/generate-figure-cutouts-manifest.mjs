@@ -24,7 +24,9 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 const OUT_FILE = path.join(REPO_ROOT, 'market/src/figure-cutouts-manifest.js');
-const WITHDRAWN_FILE = path.join(REPO_ROOT, 'scripts/data/figure-cutouts-withdrawn.txt');
+// Absolute, so a run from any working directory subtracts the same committed list; exported for
+// the test that guards that list against the manifest.
+export const WITHDRAWN_FILE = path.join(REPO_ROOT, 'scripts/data/figure-cutouts-withdrawn.txt');
 
 /**
  * Versions a human rejected after looking at them, one `v<digits>` per line, an optional
