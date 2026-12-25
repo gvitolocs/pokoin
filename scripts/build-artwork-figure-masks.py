@@ -85,11 +85,13 @@ FAR_FRAGMENT_CARD_FRACTION = 0.06
 
 # --- picture rectangles (docs/FIGURE_MASKS.md, "Printed text under the silhouette") ---
 # Full-art cards print their attack and rules text over the painting, so a silhouette cut
-# from the scan carries that text with it. The window the painting is visible through is
-# measured per card, and several cards share one CLIP version, so the measurements have to
-# agree before one rectangle is cut on all of them: 20 thousandths of the scan is under a
-# printed text line, and well over the registration difference between two scans.
-RECT_EDGE_SLACK = 20
+# from the scan carries that text with it. The window is measured per card and several cards
+# share one CLIP version, and printings are different scans of one painting: the rectangle a
+# mask is cut to is the one measured on the scan that mask was drawn on, and only when the run
+# cannot name that scan does it fall back to the medians of the version's cards. There the
+# agreement has to be loose -- 40 thousandths of the scan, about one printed text line -- since
+# two scans of one painting differ by more than two readings of one scan ever does.
+RECT_EDGE_SLACK = 40
 # The layouts whose text sits on the drawing. CLIP's ``bleed`` is the full-art one; a window
 # card paints inside a frame and its text is already outside the silhouette.
 FULL_ART_LAYOUTS = frozenset({"bleed"})
@@ -273,6 +275,28 @@ def load_cards(path) -> dict[str, tuple[str, str]]:
     return cards
 
 
+def scan_key(name) -> str:
+    """A scan file as a join key: no directory, no extension, no case.
+
+    A rect record names the scan it was measured on the way a file system does, a grounding row
+    the way the objects directory does, and the two have to meet on the name alone.
+    """
+    return Path(str(name or "")).stem.strip().lower()
+
+
+def row_scans(rows) -> dict[str, str]:
+    """``version -> the scan file its mask is drawn on``, from grounding rows.
+
+    One CLIP version is one painting on many cards, and the leftover scan the grounding job
+    prompted from is the frame every mask of that version is registered to.
+    """
+    return {
+        str(row["version"]): str(row.get("image_key") or "")
+        for row in rows or []
+        if row.get("version") and row.get("image_key")
+    }
+
+
 def rect_edges(record: dict) -> list[float] | None:
     """One record's picture rectangle as ``[left, top, right, bottom]`` in thousandths.
 
@@ -295,21 +319,29 @@ def rect_edges(record: dict) -> list[float] | None:
     return [float(value) for value in edges]
 
 
-def picture_rects(path, cards=None) -> tuple[dict[str, dict], dict[str, int]]:
-    """Each version's agreed picture rectangle, and what reading the file said.
+def picture_rects(path, cards=None, scans=None) -> tuple[dict[str, dict], dict[str, int]]:
+    """Each version's picture rectangle, and what reading the file said.
 
-    ``path`` is one JSON record per line -- ``ct_id``, ``version`` (a card list can supply
-    it), ``layout``, ``usable``, ``rect``. Several cards share a version, so the rectangle is
-    trusted only when every usable record of that version agrees on each of the four edges
-    within ``RECT_EDGE_SLACK``; what is returned is their median, so one loosely measured card
-    cannot move the cut. Answers ``(version -> {"rect", "full_art"}, summary)``: a version
-    that is absent, or present with ``usable`` false, is a mask that is written unchanged.
+    ``path`` is one JSON record per line -- ``ct_id``, ``version`` (a card list can supply it),
+    ``layout``, ``usable``, ``rect``, and ``image_key`` naming the scan the rectangle was measured
+    on. ``scans`` is ``row_scans`` of the grounding rows: a silhouette lives in the frame of one
+    scan, so the record measured on *that* scan is the rectangle it is cut to, whatever the
+    version's other printings measured. Only a version the run cannot place that way falls back to
+    the median of its cards, and only while every edge of theirs agrees within
+    ``RECT_EDGE_SLACK`` -- the median of two answers that far apart is a window neither card has.
+    Answers ``(version -> {"rect", "full_art"}, summary)``; a version that is absent, or present
+    with ``usable`` false, or whose cards disagree, is a mask that is written whole and counted in
+    ``not_clipped``.
     """
-    summary = {"records": 0, "usable": 0, "agreed": 0, "disagreed": 0, "no_version": 0}
+    summary = {
+        "records": 0, "usable": 0, "by_scan": 0, "by_agreement": 0,
+        "not_clipped": 0, "no_version": 0,
+    }
     if path is None:
         return {}, summary
     known = cards if isinstance(cards, dict) else load_cards(cards)
-    groups: dict[str, list[tuple[list[float], bool]]] = {}
+    own = {str(version): scan_key(name) for version, name in (scans or {}).items()}
+    groups: dict[str, list[tuple[list[float], bool, str]]] = {}
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
@@ -326,20 +358,28 @@ def picture_rects(path, cards=None) -> tuple[dict[str, dict], dict[str, int]]:
             summary["no_version"] += 1
             continue
         summary["usable"] += 1
-        groups.setdefault(version, []).append((edges, layout in FULL_ART_LAYOUTS))
+        groups.setdefault(version, []).append(
+            (edges, layout in FULL_ART_LAYOUTS, scan_key(record.get("image_key")))
+        )
     rects: dict[str, dict] = {}
     for version, rows in groups.items():
-        edges = [edge for edge, _ in rows]
+        wanted = own.get(version, "")
+        measured = next((row for row in rows if wanted and row[2] == wanted), None)
+        if measured is not None:
+            rects[version] = {"rect": list(measured[0]), "full_art": measured[1]}
+            summary["by_scan"] += 1
+            continue
+        edges = [edge for edge, _, _ in rows]
         if any(
             max(edge[i] for edge in edges) - min(edge[i] for edge in edges) > RECT_EDGE_SLACK
             for i in range(4)
         ):
-            summary["disagreed"] += 1
+            summary["not_clipped"] += 1
             continue
-        summary["agreed"] += 1
+        summary["by_agreement"] += 1
         rects[version] = {
             "rect": [float(median([edge[i] for edge in edges])) for i in range(4)],
-            "full_art": any(full_art for _, full_art in rows),
+            "full_art": any(full_art for _, full_art, _ in rows),
         }
     return rects, summary
 

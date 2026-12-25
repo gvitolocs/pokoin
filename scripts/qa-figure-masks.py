@@ -661,13 +661,16 @@ def main(argv: list[str] | None = None) -> int:
     rows = builder.load_rows(args.jsonl)
     print(f"rows {len(rows)} masks-dir {args.masks}", flush=True)
     rects, rect_summary = (
-        builder.picture_rects(args.rects, builder.load_cards(args.rect_cards))
+        builder.picture_rects(
+            args.rects, builder.load_cards(args.rect_cards), builder.row_scans(rows)
+        )
         if args.rects is not None else ({}, None)
     )
     if rect_summary:
         print(
             f"rects records={rect_summary['records']} usable={rect_summary['usable']} "
-            f"agreed={rect_summary['agreed']} disagreed={rect_summary['disagreed']} "
+            f"by_scan={rect_summary['by_scan']} by_agreement={rect_summary['by_agreement']} "
+            f"not_clipped={rect_summary['not_clipped']} "
             f"without_version={rect_summary['no_version']}", flush=True,
         )
 
@@ -721,8 +724,8 @@ def main(argv: list[str] | None = None) -> int:
                         read_alpha(args.previous_masks / f"{version}.webp")
                         if args.previous_masks else None
                     )
-                    # A version with no agreed rectangle is not measured against one: the gate
-                    # says nothing rather than guessing where its card's text starts.
+                    # A version the run could not place a window on is not measured against one: the
+                    # gate says nothing rather than guessing where its card's text starts.
                     entry = rects.get(version)
                     window = (
                         builder.rect_pixels(entry["rect"], alpha.shape[1], alpha.shape[0])

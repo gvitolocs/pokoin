@@ -13,7 +13,7 @@ a rectangle; Qwen boxes are only SAM prompts and never reach the UI.
 | Ground visible figures once per CLIP artwork | `scripts/qwen-artwork-figures.py` (Qwen3-VL via Ollama `:11434` on nezopt) | `scripts/out/qwen-artwork-figures.jsonl` (resumable; rows keyed by `version`) |
 | Boxes → alpha masks | `scripts/build-artwork-figure-masks.py` (transformers `Sam2Model`, `facebook/sam2.1-hiera-small`, ROCm CUDA) | `/home/nez/data/pokoin-leftovers/figure-masks/{version}.webp` |
 | Quality gate | `scripts/qa-figure-masks.py` | `scripts/out/figure-masks-qa.jsonl` + `figure-masks-pass.txt` |
-| Retro-clean pre-cleanup masks | `scripts/clean-figure-masks.py` | `/home/nez/data/pokoin-leftovers/figure-masks-clean/` |
+| Retro-clean pre-cleanup masks | `scripts/clean-figure-masks.py` (`--rects` cuts a full-art silhouette to its painting, `--clip-only` cuts without re-cleaning) | `/home/nez/data/pokoin-leftovers/figure-masks-clean/`, or the `--out` a clip names |
 | Upload loop | `scripts/upload-figure-masks-loop.sh` (rsync pass-list while the builder runs) | `pi-home:/srv/pokoin/card-images/objects/figure-masks/` |
 
 The SPA resolves the URL in `market/src/art-figure-mask.js`
@@ -371,7 +371,7 @@ check: count and share of the rows. A check whose enabling option was not given 
 | `--enforce` | a suspect version fails: the pass list holds only versions failing no check, suspect or legacy. **Off by default** — nothing about today's uploads changes until the counts on the live set are read. |
 | `--cards DIR` | read the leftover scans; enables `colour-cluster`. |
 | `--previous-masks DIR` | enables `lost-part`. |
-| `--rects FILE.jsonl` | the picture windows; enables `text-under-mask` and `straight-side`. The same file `clean-figure-masks.py --rects` cuts with, so a report and a clip agree by construction. Refused if it is not a file. |
+| `--rects FILE.jsonl` | the picture windows; enables `text-under-mask` and `straight-side`. The same file `clean-figure-masks.py --rects` cuts with, and picked the same way — by the `image_key` of the `--jsonl` row — so a report and a clip agree by construction. Refused if it is not a file. |
 | `--rect-cards FILE.csv` | the `ct_id → version, layout` list for a rect record that carries no version of its own. `--cards` is the scans directory, so the version list needs its own name here. |
 
 Calibrate before enforcing: measure the live set without touching any pass list, then
@@ -388,12 +388,20 @@ print a mask is still carrying.
 
 The rectangle comes from the cards, not from the mask, because several cards share one artwork and
 one card's measurement is one card's margin. A record is `{ct_id, version, layout, usable,
-rect: {x, y, w, h}}` in thousandths of the scan, and `version`/`layout` may be left to
-`--cards FILE.csv` (whose header carries `ct_id,version,layout`). A version's rectangle is used only
-when every usable record of it agrees within `RECT_EDGE_SLACK` — 20 thousandths of the scan, under
-one printed text line on a 1180-px scan — on each of the four edges, and the cut runs on their median. A
-version with no usable rectangle, or whose cards disagree, is written unchanged and counted in the
-run's `disagreed=` line: a cut placed between two answers that far apart is wrong on both.
+rect: {x, y, w, h}, image_key}` in thousandths of the scan, where `image_key` names the scan file the
+rectangle was measured on and `version`/`layout` may be left to `--cards FILE.csv` (whose header
+carries `ct_id,version,layout`). A silhouette is drawn in the frame of one scan, so the version's
+rectangle is the record whose `image_key` is the scan the grounding row names (so `--rects` reads
+`--jsonl` too) — matched on the file
+name alone, without its directory, extension or case — whatever the version's other printings
+measured. Only when that scan is unknown does it fall back to the median of the usable records, and
+only while every edge of theirs agrees within `RECT_EDGE_SLACK` — 40 thousandths of the scan, about
+one printed text line on a 1180-px scan, which is far more than two readings of one scan differ by and
+less than two printings of one painting do. A version with no usable rectangle, or whose cards
+disagree with no scan to settle them, is written whole and counted in the run's `not_clipped=` line:
+a cut placed between two answers that far apart is wrong on both. The run prints which rule placed
+each version — `by_scan=` its own frame, `by_agreement=` the middle of its cards, `not_clipped=`
+neither.
 
 What the clip does, in order: clean the mask as the builder would, hard-cut everything outside the
 window, clean **again** (the cut detaches flakes that the print below the picture was holding to the
@@ -402,9 +410,27 @@ moment they are gone), cut once more so the second clean cannot lean a pixel bac
 fade the last rows of the window out over `BOTTOM_RAMP_CARD_FRACTION` — 1% of the card height —
 because the card's edge there is a line of print, not a line anyone drew.
 
+The cut and the fade both run on the window raised by `--clip-margin`, default
+`CLIP_MARGIN_THOUSANDTHS` = 12 thousandths of the card. A card's first attack or ability row is
+printed *inside* its illustration, so a cut on the frame's own bottom edge leaves the top of that row
+on the silhouette — the Japanese printing of one trial card kept exactly that sliver — and 12 is above
+a printed line while still below the belly of a creature that reaches the bottom of its painting.
+`--clip-margin 0` puts both back on the frame's edge.
+
 Only a full-art version is cut. On a window card the print never sat on the painting, so the clip
 would only shave a mask that is already right; those versions still get their rectangle in the
 report, which is what `straight-side` reads.
+
+`--clip-only` cuts without cleaning, for a directory that is already served. Running the whole
+clean-up over the live set changes cards that need nothing — a framed Squirtle lost the flowers it
+stands on and a Pikachu gained body, both because the mask on the site answers the question an earlier
+procedure was asked, not this one. A clip-only run reads each mask exactly as it is, cuts it to its
+window with the same raised bottom and the same fade, drops the pieces *this cut* separated from the
+body that are under `LOOSE_PIECE_SHARE` (2%) of it, and copies every mask it has no window for byte
+for byte — so a version on a window card, an unmeasured card, or a file that never names it comes back
+the same file it went in as. A piece that was already detached in the served mask is left alone: it is
+a part an earlier build chose, and this run has no licence to reconsider it. The mode needs `--rects`,
+since with no window to cut to it would only be a copy.
 
 `--rects` refuses to run without an explicit `--out`, so a first clip cannot land on
 `figure-masks-clean/` by default, and a run that passes no `--rects` writes byte-for-byte what it
@@ -454,21 +480,32 @@ python3 scripts/clean-figure-masks.py --whole-creature \
 
 The clip of a whole catalog is the same job with `--rects`, and it writes a directory that is new.
 So the order of work on the live set is: measure the rectangles into `picture-rects.jsonl` — one
-record per card, each carrying its own `version` and `layout`, `usable` false wherever the text line
-could not be placed. A record that leaves those two out reads them from `--cards FILE.csv`, the card
-list the measurement was run over; nothing in this repository writes either file.
+record per card, each carrying its own `version`, `layout` and the `image_key` of the scan it was
+measured on, `usable` false wherever the text line could not be placed. A record that leaves the first
+two out reads them from `--cards FILE.csv`, the card list the measurement was run over; nothing in this
+repository writes either file.
 Then
 
 ```sh
-# 1. clean with the clip into a NEW directory; the served set is never written by this step
-python3 scripts/clean-figure-masks.py --whole-creature \
+# 1. clip the served set *without* re-cleaning it, into a NEW directory: a mask with no window
+#    of its own is copied, so only the cards that need the cut are the cards that change
+python3 scripts/clean-figure-masks.py --clip-only \
   --jsonl scripts/out/qwen-artwork-figures.jsonl \
   --src /home/nez/data/pokoin-leftovers/figure-masks-clean \
   --out /home/nez/data/pokoin-leftovers/figure-masks-clipped \
   --rects scripts/out/picture-rects.jsonl
 
-# 2. measure both directories with the same rectangles: before is what the print costs,
-#    after is what the clip took off, and `agreed=`/`disagreed=` say what was cut at all
+# 2. clean with the clip into a NEW directory, for a slice that wants today's whole rule rather
+#    than a copy of the served mask; the served set is never written by this step either
+python3 scripts/clean-figure-masks.py --whole-creature \
+  --jsonl scripts/out/qwen-artwork-figures.jsonl \
+  --src /home/nez/data/pokoin-leftovers/figure-masks \
+  --out /home/nez/data/pokoin-leftovers/figure-masks-clipped-clean \
+  --rects scripts/out/picture-rects.jsonl
+
+# 3. measure both directories with the same rectangles: before is what the print costs,
+#    after is what the clip took off, and `by_scan=`/`by_agreement=`/`not_clipped=` say which
+#    window was used and which version was left whole
 python3 scripts/qa-figure-masks.py --report-only \
   --jsonl scripts/out/qwen-artwork-figures.jsonl \
   --masks /home/nez/data/pokoin-leftovers/figure-masks-clean \
@@ -482,7 +519,7 @@ python3 scripts/qa-figure-masks.py --report-only \
   --rects scripts/out/picture-rects.jsonl \
   --report scripts/out/figure-masks-after.jsonl
 
-# 3. look at both: the /artwork board of solid/ (see "Where to see before / after"), on the
+# 4. look at both: the /artwork board of solid/ (see "Where to see before / after"), on the
 #    versions the after report still names, each card wearing the before mask and the clipped one
 ```
 
@@ -490,6 +527,9 @@ Only then, on the versions whose pair looks right on the board, is the clipped d
 `figure-masks-clean/` — the folder the CDN serves and `scripts/upload-figure-masks-loop.sh`
 rsyncs from. The clip writes no live path and `--report-only` writes no pass list, so nothing above
 this line can reach a card.
+`--clip-margin` stays in the cleaner: the gate measures `text-under-mask` against the rectangle's own
+bottom, and cutting above it can only take print off, never argue that a line the mask still carries
+inside the painting is outside it.
 `straight-side` reads the window of an *unclipped* mask: a silhouette the clip cut square to its
 bottom edge is straight there by construction, so read that check from the before report and
 `text-under-mask` from the after one.
@@ -499,12 +539,14 @@ bottom edge is straight there by construction, so read that check from the befor
 `scripts/build-artwork-figure-masks.test.py` carries every test of this section: the prompt
 geometry, the candidate choice, the cleanup's two box rescues and its far-fragment reach, the
 retro-cleaner's rows and jobs, the gate's part checks, and the clip — the picture windows
-(reading a record, the middle of several cards of one version, the slack that says they disagree,
-the card list naming a version a record omits, thousandths becoming pixels), the cut itself
-(outside the window transparent, inside kept as grey as it was, the bottom ramp reaching only the
-columns inside), the re-clean that drops the flake the print was holding, a disagreement leaving
-the mask whole and counted, a run without `--rects` writing the same bytes the old writer wrote,
-and `text-under-mask` / `covers-card` / `straight-side` on masks built to name each threshold.
+(reading a record, the record of the scan a grounding row names, the middle of several cards of one
+version, the slack that says they disagree, the card list naming a version a record omits, thousandths
+becoming pixels), the cut itself (outside the window transparent, inside kept as grey as it was, the
+bottom ramp reaching only the columns inside, the margin lifting both the cut and the ramp without
+emptying a window), the re-clean that drops the flake the print was holding, a disagreement leaving the
+mask whole and counted, a clip-only run that copies what it cannot place and changes a placed mask only
+outside its window and in its ramp, a run without `--rects` writing the same bytes the old writer
+wrote, and `text-under-mask` / `covers-card` / `straight-side` on masks built to name each threshold.
 It loads each script once by path — a hyphenated file name
 is not importable, which is also why the cleaner's pool is tested through the job tuple and
 `--workers 1` rather than through a worker — and it runs on synthetic masks and temporary
