@@ -117,8 +117,7 @@ const SERVER_INSTRUCTIONS: &[&str] = &[
 
 /// True when the text is an instruction the server wrote and nothing else: it opens with one of
 /// those lines and carries no other language than English. A member's own words after the opening
-/// make it a typed message again. `safety` uses the same answer for the input guard: a turn whose
-/// only text is the server's opening is not the member asking for anything.
+/// make it a typed message again.
 ///
 /// The server's own links are read as links: the path of a photo address spells words, and they
 /// would otherwise decide the language of a turn the member wrote nothing in.
@@ -346,6 +345,18 @@ pub(crate) fn reply_lang(current: &str, history: &[Turn]) -> Lang {
     }
     Lang::En
 }
+
+/// The line a blocked turn is refused with, in the language the turn was pinned to. The English
+/// sentence is the abuse screen's own; only its French twin is written here, so a member who wrote
+/// in French is refused in French and every other language is refused with the English line.
+pub(crate) fn abuse_answer(want: Lang) -> &'static str {
+    match want {
+        Lang::Fr => ABUSE_REPLY_FR,
+        _ => super::safety::ABUSE_REPLY,
+    }
+}
+
+pub(crate) const ABUSE_REPLY_FR: &str = "Je ne peux pas aider pour ça.";
 
 #[cfg(test)]
 mod tests {

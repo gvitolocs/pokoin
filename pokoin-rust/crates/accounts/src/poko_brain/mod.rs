@@ -108,28 +108,22 @@ pub async fn reply(deps: &BrainDeps, input: BrainInput) -> Result<BrainReply, Br
     // model call is refused in that language too.
     let want = lang::reply_lang(&input.user_message, &input.history);
     let own_words = lang::message_words(&input.user_message);
-    // The operator's line for a turn that has nothing to say, read and bounded where the rest of the
-    // configuration is read. `None` leaves the standing lines of `sanitize` in place.
-    let empty_line = deps.config.empty_reply.as_deref();
     if safety::chat_blocked(&input.user_id, &input.user_message) {
-        // Whether this member is blocked is the process-wide table's answer, not a property of the
-        // sentence being sent: a turn that quotes the refusal line is not a blocked turn.
-        let blocked = safety::abuse_block(&input.user_id);
-        log_memory_skipped();
+        log_memory(0, 0);
         log_lang(want, "refused");
         return Ok(finished(
             started,
-            safety::abuse_answer(want),
+            lang::abuse_answer(want),
             Vec::new(),
             String::new(),
             String::new(),
             0,
             Vec::new(),
-            blocked,
+            true,
         ));
     }
     if safety::input_unsafe(deps, &input.user_message).await {
-        log_memory_skipped();
+        log_memory(0, 0);
         log_lang(want, "refused");
         return Ok(finished(
             started,
@@ -143,26 +137,21 @@ pub async fn reply(deps: &BrainDeps, input: BrainInput) -> Result<BrainReply, Br
         ));
     }
 
-    let ids = memory::resolve_memory_ids(
+    let (peer_id, honcho_session) = memory::resolve_memory_ids(
         &input.user_id,
         &input.session_id,
         input.memory_peer_id.as_deref(),
         input.memory_session_id.as_deref(),
     );
-    let memory_read = match ids.as_ref() {
-        Some(ids) => {
-            memory::load(
-                &deps.transport,
-                &deps.config.memory,
-                &ids.peer_id,
-                &ids.session_id,
-                &input.user_message,
-            )
-            .await
-        }
-        None => memory::MemoryRead::empty(0),
-    };
-    log_memory(ids.as_ref(), &memory_read);
+    let memory_read = memory::load(
+        &deps.transport,
+        &deps.config.memory,
+        &peer_id,
+        &honcho_session,
+        &input.user_message,
+    )
+    .await;
+    log_memory(memory_read.elapsed_ms, memory_read.chars);
 
     let mut messages = base_messages(&input, &memory_read.block, want);
     let mut logs: Vec<ToolCallLog> = Vec::new();
@@ -213,15 +202,8 @@ pub async fn reply(deps: &BrainDeps, input: BrainInput) -> Result<BrainReply, Br
         rounds += 1;
     };
 
-    let mut sent = SentAnswer {
-        text: answer.content.clone(),
-        calls: 0,
-        provider: answer.provider.clone(),
-        model: answer.model.clone(),
-        stopped_at_limit: answer.stopped_at_limit,
-        outcome: "pinned",
-    };
-    let mut text = sanitize::sanitize_poko_output(&sent.text, want, empty_line);
+    let mut sent = SentAnswer::from_answer(&answer, 0, "pinned");
+    let mut text = sanitize::sanitize_poko_output(&sent.text, want);
     if answer_unusable(&sent.text, want) {
         // An answer that came back as provider syntax, or as nothing readable, is not an answer.
         // The turn ends as a failed provider call, and the handler answers that with the fallback
@@ -235,23 +217,15 @@ pub async fn reply(deps: &BrainDeps, input: BrainInput) -> Result<BrainReply, Br
         // The length stop belongs to the provider's text, and this is no longer that text.
         sent.stopped_at_limit = false;
     } else {
-        sent = ensure_reply_language(
-            deps,
-            &budget,
-            &messages,
-            &answer,
-            want,
-            Some(&own_words),
-            empty_line,
-        )
-        .await;
+        sent =
+            ensure_reply_language(deps, &budget, &messages, &answer, want, Some(&own_words)).await;
         llm_calls += sent.calls;
         // The same gate runs again on the text the retry brought back: an answer that cannot be
         // sent is caught the same way whether it was the first one or the retry.
         if answer_unusable(&sent.text, want) {
             return Err(BrainError::ProvidersFailed);
         }
-        text = sanitize::sanitize_poko_output(&sent.text, want, empty_line);
+        text = sanitize::sanitize_poko_output(&sent.text, want);
         if safety::output_unsafe(deps, &text).await {
             text = safety::GUARD_OUTPUT_REPLY.to_string();
             payloads.clear();
@@ -268,20 +242,16 @@ pub async fn reply(deps: &BrainDeps, input: BrainInput) -> Result<BrainReply, Br
     } else {
         cards::from_results(&payloads, &text)
     };
-    // A refused turn is still a turn, and it is remembered like one — but only under an id this
-    // call has. An id made up here would not be the member's.
-    if let Some(ids) = ids.as_ref() {
-        memory::spawn_remember(
-            deps.transport.clone(),
-            deps.config.memory.clone(),
-            memory::RememberTurn {
-                peer_id: ids.peer_id.clone(),
-                session_id: ids.session_id.clone(),
-                user_text: input.user_message.clone(),
-                assistant_text: text.clone(),
-            },
-        );
-    }
+    memory::spawn_remember(
+        deps.transport.clone(),
+        deps.config.memory.clone(),
+        memory::RememberTurn {
+            peer_id,
+            session_id: honcho_session,
+            user_text: input.user_message.clone(),
+            assistant_text: text.clone(),
+        },
+    );
     Ok(finished(
         started,
         &text,
@@ -317,35 +287,8 @@ fn finished(
     }
 }
 
-/// What the memory read cost and how much it brought back, and which ids it was addressed to. The
-/// scope is logged because a caller can name the peer itself: the block that comes back is about
-/// whoever that peer is, which is not always the member this turn is answering.
-fn log_memory(ids: Option<&memory::MemoryIds>, read: &memory::MemoryRead) {
-    match ids {
-        Some(ids) => tracing::info!(
-            memory_ms = read.elapsed_ms,
-            memory_chars = read.chars,
-            memory_scope = %ids.read_scope(),
-            "poko-brain memory"
-        ),
-        None => tracing::info!(
-            memory_ms = read.elapsed_ms,
-            memory_chars = read.chars,
-            memory_scope = "no member id",
-            "poko-brain memory"
-        ),
-    }
-}
-
-/// A turn that ended before the model was asked read no memory at all, which is a different thing
-/// from a member with nothing remembered.
-fn log_memory_skipped() {
-    tracing::info!(
-        memory_ms = 0u64,
-        memory_chars = 0u64,
-        memory_scope = "not read",
-        "poko-brain memory"
-    );
+fn log_memory(memory_ms: u64, memory_chars: u64) {
+    tracing::info!(memory_ms, memory_chars, "poko-brain memory");
 }
 
 fn base_messages(input: &BrainInput, memory_block: &str, want: Lang) -> Vec<Json> {
@@ -425,13 +368,10 @@ fn tool_message(item: &ExecutedTool) -> Json {
 }
 
 /// Whether this answer cannot be sent as it stands: it is provider syntax, or nothing readable is
-/// left of it once the standing rules have run. The operator's line for a turn with nothing to say
-/// is not an answer, so it never turns an unusable one into a usable one.
+/// left of it once the standing rules have run.
 fn answer_unusable(raw: &str, want: Lang) -> bool {
     sanitize::contains_tool_markup(raw)
-        || sanitize::sanitize_poko_output(raw, want, None)
-            .trim()
-            .is_empty()
+        || sanitize::sanitize_poko_output(raw, want).trim().is_empty()
 }
 
 async fn ensure_usable_answer(
@@ -454,8 +394,7 @@ async fn ensure_usable_answer(
         provider = %answer.provider,
         model = %answer.model,
         recovery = "no_tools_retry",
-        markup = sanitize::contains_tool_markup(&answer.content),
-        "poko-brain caught an answer it cannot send"
+        "poko-brain caught tool markup in assistant text"
     );
 
     let mut retry_messages = messages.to_vec();
@@ -480,7 +419,7 @@ async fn ensure_usable_answer(
                 provider = %retry.provider,
                 model = %retry.model,
                 recovery = "no_tools_retry_ok",
-                "poko-brain recovered the answer text"
+                "poko-brain recovered from tool markup"
             );
             return Ok((retry, extra_calls));
         }
@@ -490,7 +429,7 @@ async fn ensure_usable_answer(
         provider = %answer.provider,
         model = %answer.model,
         recovery = "provider_fallback",
-        "poko-brain answer recovery failed; trying the next provider"
+        "poko-brain tool markup retry failed; trying next provider"
     );
 
     let fallback = complete(deps, budget, &retry_messages, CompleteOptions::plain_text()).await;
@@ -501,7 +440,7 @@ async fn ensure_usable_answer(
                 provider = %step.provider,
                 model = %step.model,
                 recovery = "provider_fallback_ok",
-                "poko-brain recovered the answer text"
+                "poko-brain recovered from tool markup"
             );
             Ok((step, extra_calls))
         }
@@ -566,9 +505,8 @@ async fn ensure_reply_language(
     answer: &Completion,
     want: Lang,
     ignore: Option<&HashSet<String>>,
-    empty_line: Option<&str>,
 ) -> SentAnswer {
-    let shown = sanitize::sanitize_poko_output(&answer.content, want, empty_line);
+    let shown = sanitize::sanitize_poko_output(&answer.content, want);
     if !reads_as_other(&shown, want, ignore) {
         return SentAnswer::from_answer(answer, 0, "pinned");
     }
@@ -589,7 +527,7 @@ async fn ensure_reply_language(
     .await;
     match retry {
         Ok(retry) => {
-            let retried = sanitize::sanitize_poko_output(&retry.content, want, empty_line);
+            let retried = sanitize::sanitize_poko_output(&retry.content, want);
             if answer_lang(&retried, ignore) == Some(want) {
                 SentAnswer {
                     text: retry.content,
@@ -766,7 +704,6 @@ mod tests {
                 max_tool_rounds: 1,
                 guard_url: None,
                 guard_model: None,
-                empty_reply: None,
                 memory: HonchoConfig {
                     base_url: None,
                     base_urls: Vec::new(),
@@ -783,13 +720,6 @@ mod tests {
 
     fn input_in(text: &str) -> BrainInput {
         input_with("member-1", text)
-    }
-
-    /// The same wiring, with an operator line for a turn that has nothing to say.
-    fn deps_answering_with_empty_line(transport: Arc<RecordingTransport>, line: &str) -> BrainDeps {
-        let mut deps = deps_with(transport);
-        deps.config.empty_reply = Some(line.to_string());
-        deps
     }
 
     /// A turn from one named member: the abuse screen keeps its blocks per member, so a test that
@@ -833,7 +763,6 @@ mod tests {
             &answer_in(ENGLISH_ANSWER),
             Lang::It,
             Some(&ignore),
-            None,
         )
         .await;
 
@@ -867,7 +796,6 @@ mod tests {
             &[json!({ "role": "user", "content": QUESTION })],
             &answer_in(ENGLISH_ANSWER),
             Lang::It,
-            None,
             None,
         )
         .await;
@@ -903,7 +831,6 @@ mod tests {
             &answer_in(ENGLISH_ANSWER),
             Lang::It,
             None,
-            None,
         )
         .await;
 
@@ -930,7 +857,6 @@ mod tests {
             &answer_in(ENGLISH_ANSWER),
             Lang::It,
             None,
-            None,
         )
         .await;
 
@@ -955,7 +881,6 @@ mod tests {
             &answer_in(ENGLISH_ANSWER),
             Lang::It,
             None,
-            None,
         )
         .await;
 
@@ -975,7 +900,6 @@ mod tests {
             &answer_in(ITALIAN_ANSWER),
             Lang::It,
             None,
-            None,
         )
         .await;
 
@@ -994,7 +918,6 @@ mod tests {
             &[],
             &answer_in("240 PKN."),
             Lang::It,
-            None,
             None,
         )
         .await;
@@ -1017,7 +940,7 @@ mod tests {
         let deps = deps_with(transport.clone());
         let mut cut = answer_in(cut_english);
         cut.stopped_at_limit = true;
-        let sent = ensure_reply_language(&deps, &budget(), &[], &cut, Lang::It, None, None).await;
+        let sent = ensure_reply_language(&deps, &budget(), &[], &cut, Lang::It, None).await;
 
         assert_eq!(sent.outcome, "retried");
         assert_eq!(sent.calls, 1);
@@ -1039,7 +962,6 @@ mod tests {
             &[],
             &answer_in(ENGLISH_ANSWER),
             Lang::It,
-            None,
             None,
         )
         .await;
@@ -1143,7 +1065,7 @@ mod tests {
 
     /// A provider that answered with nothing is a call that did not answer: the turn is reported as
     /// a failed provider, which is what the handler answers with its own fallback. No line is
-    /// invented over the silence — not a standing one, not the operator's.
+    /// invented over the silence.
     #[tokio::test]
     async fn a_provider_that_answered_with_nothing_is_a_failed_call() {
         let transport = Arc::new(RecordingTransport::new(&[]));
@@ -1160,34 +1082,20 @@ mod tests {
         );
     }
 
-    /// The same turn with an operator line configured fails the same way: the line stands in for a
-    /// standing line, and it is not this file's business to answer for a provider that did not.
+    /// A reply whose every sentence was about the assistant's own limits sends the standing line of
+    /// the language the member wrote in. The limit rule has run before the line is chosen, so an
+    /// answer with a market sentence in it keeps that sentence and is never replaced.
     #[tokio::test]
-    async fn an_operator_line_does_not_answer_for_a_silent_provider() {
-        let transport = Arc::new(RecordingTransport::new(&[]));
-        let deps = deps_answering_with_empty_line(transport, "Torna tra un momento ✨");
-        let failed = reply(&deps, input_in(QUESTION)).await;
-
-        assert!(
-            matches!(failed, Err(BrainError::ProvidersFailed)),
-            "got {failed:?}"
-        );
-    }
-
-    /// The operator's line replaces the standing line of a turn that had nothing to say. The limit
-    /// rule has run before the line is chosen, so an answer with a market sentence in it keeps that
-    /// sentence and is never replaced.
-    #[tokio::test]
-    async fn the_operator_line_stands_in_for_a_turn_that_said_nothing() {
+    async fn a_reply_of_only_a_limit_sentence_sends_the_standing_line() {
         let transport = Arc::new(RecordingTransport::new(&[
             "Il mio contesto è stato troncato.",
         ]));
-        let deps = deps_answering_with_empty_line(transport, "Torna tra un momento ✨");
+        let deps = deps_with(transport);
         let answered = reply(&deps, input_in(QUESTION))
             .await
             .expect("a line is an answer");
         assert_eq!(
-            answered.reply, "Torna tra un momento ✨",
+            answered.reply, "Chiedimi un'altra domanda sulle tue carte ✨",
             "{}",
             answered.reply
         );
@@ -1195,7 +1103,7 @@ mod tests {
         let transport = Arc::new(RecordingTransport::new(&[
             "Il mio contesto è stato troncato. Lumineon costa 9 PKN.",
         ]));
-        let deps = deps_answering_with_empty_line(transport, "Torna tra un momento ✨");
+        let deps = deps_with(transport);
         let answered = reply(&deps, input_in(QUESTION))
             .await
             .expect("an answer is sent");
@@ -1207,7 +1115,7 @@ mod tests {
     }
 
     /// A turn refused by the abuse screen is still a turn: the language rule runs first, so the
-    /// refusal is in the member's language, and the block it reports is the process-wide table's.
+    /// refusal is in the member's language.
     #[tokio::test]
     async fn a_refused_turn_is_refused_in_the_members_language() {
         let deps = deps_with(Arc::new(RecordingTransport::new(&[])));
@@ -1222,21 +1130,8 @@ mod tests {
         let french = reply(&deps, input_with("member-refused-1", FRENCH_QUESTION))
             .await
             .expect("the next turn is refused the same way");
-        assert_eq!(french.reply, safety::ABUSE_REPLY_FR, "{}", french.reply);
+        assert_eq!(french.reply, lang::ABUSE_REPLY_FR, "{}", french.reply);
         assert!(french.blocked);
-
-        // A different member is not in the table, so the same sentence is only an answer, and an
-        // answer never reports a block of its own.
-        let transport = Arc::new(RecordingTransport::new(&[safety::ABUSE_REPLY_FR]));
-        let deps = deps_with(transport);
-        let quoting = reply(&deps, input_with("member-refused-2", FRENCH_QUESTION))
-            .await
-            .expect("an answer is sent");
-        assert_eq!(quoting.reply, safety::ABUSE_REPLY_FR, "{}", quoting.reply);
-        assert!(
-            !quoting.blocked,
-            "the flag is the table's, not the sentence's"
-        );
     }
 
     /// An answer that holds only a refusal line is sendable: it says something, in the language the
