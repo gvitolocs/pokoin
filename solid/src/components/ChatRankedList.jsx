@@ -331,11 +331,13 @@ export default function ChatRankedList(props) {
             </p>
           </Show>
           <For each={visible()} keyed={(row) => row.key}>
+            {/* A keyed `For` hands its callback an accessor, as the thread loops do: the item is
+                read through it, so a row that is rekeyed by a new period updates in place. */}
             {(row) => (
               <ListRow
-                row={row}
+                row={row()}
                 variant={list().variant}
-                sources={() => sourcesFor(row)}
+                sources={() => sourcesFor(row())}
               />
             )}
           </For>
