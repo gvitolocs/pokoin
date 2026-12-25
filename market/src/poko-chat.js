@@ -37,8 +37,23 @@ function peekBrowserWatchlist(limit = 24) {
 
 /** Reserved peer for the Poko assistant in Messages / chat dock. */
 export const POKO_PEER = 'poko';
-export const POKO_DISPLAY = 'Poko';
+/** The name shown beside the `AI` pill, so a row reads "Poko Pro" + "AI". */
+export const POKO_DISPLAY = 'Poko Pro';
+/** The name on its own, where no pill follows it. */
+export const POKO_FULL_NAME = 'Poko Pro AI';
 export const POKO_LEDE = 'Pokoin market assistant';
+
+/**
+ * Who may ask the assistant: 'signed-out' before any session, 'unknown' while
+ * the profile is still loading (the composer paints as usual and the server is
+ * the gate), 'locked' for a member without Silver, 'open' for one with it.
+ * `silver` comes from the account store, never recomputed here.
+ */
+export function pokoAccess({ signedIn = false, profileKnown = false, silver = false } = {}) {
+  if (!signedIn) return 'signed-out';
+  if (!profileKnown) return 'unknown';
+  return silver ? 'open' : 'locked';
+}
 
 export function isPokoPeer(value) {
   return String(value || '').trim().toLowerCase() === POKO_PEER;
