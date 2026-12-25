@@ -190,9 +190,10 @@ pub(crate) async fn run_round(
         .collect()
 }
 
-/// What a result is turned into once the round has no entry left for it. The rows already
-/// read are the answer, so the note says nothing more.
-const ROUND_FULL_NOTE: &str = r#"{"ok":true,"note":"fewer rows this round"}"#;
+/// What a result is turned into once the round has no room left for it. The shape says the call
+/// did not answer, so it cannot be read as data, and it names no count: what the model may do is
+/// ask for that one thing again.
+const ROUND_FULL_NOTE: &str = r#"{"ok":false,"retry":"ask again for this one"}"#;
 
 fn cap_round(bodies: Vec<&Json>) -> Vec<String> {
     let mut used = 0usize;
@@ -220,21 +221,74 @@ fn cap_round(bodies: Vec<&Json>) -> Vec<String> {
 /// log, never in what the model reads.
 const SHAPE_KEYS: &[&str] = &["truncated", "thinned"];
 
-/// The result as the model may read it: without the shape keys, and short enough for the
-/// round. When it has to shrink it loses whole rows, because JSON cut in the middle reads as
-/// a broken answer rather than a shorter one.
+/// The result as the model may read it: without the shape keys, and short enough for the round.
+/// It shrinks by losing whole rows, because JSON cut in the middle reads as a broken answer
+/// rather than a shorter one, and rows go in the number needed to fit rather than one at a time.
+/// When no row is left to drop the bound still holds: what is written is a JSON object made of the
+/// fields that fit.
 fn model_text(body: &Json, max_chars: usize) -> String {
     let mut value = without_shape_keys(body);
-    loop {
-        let text = json_text(&value);
-        if text.chars().count() <= max_chars {
-            return text;
+    let mut text = json_text(&value);
+    while text.chars().count() > max_chars {
+        let rows = longest_list(&value);
+        if rows == 0 {
+            return fit_by_fields(&value, max_chars);
         }
-        let longest = longest_list(&value);
-        if longest == 0 || !trim_last_row(&mut value, longest) {
-            return text;
+        let over = text.chars().count() - max_chars;
+        let per_row = (text.chars().count() / rows).max(1);
+        let gone = chunk_of_rows(&mut value, over.max(per_row), per_row);
+        if gone == 0 {
+            return fit_by_fields(&value, max_chars);
         }
+        text = json_text(&value);
     }
+    text
+}
+
+/// Drop up to `want` rows, as many as the overflow needs, and report how many went.
+fn chunk_of_rows(value: &mut Json, want: usize, per_row: usize) -> usize {
+    let target = (want + per_row - 1) / per_row.max(1);
+    let mut gone = 0usize;
+    while gone < target {
+        let rows = longest_list(value);
+        if rows == 0 || !trim_last_row(value, rows) {
+            break;
+        }
+        gone += 1;
+    }
+    gone
+}
+
+/// A field of the shape `model_text` writes when nothing else fits: it names what happened without
+/// naming a count.
+const FIT_NOTE: &str = r#""note":"fields left out, too long to read here""#;
+
+/// The JSON-boundary cut: the fields that fit are kept in order, the rest is not carried, and the
+/// text is built up to the bound instead of sliced at it, so it stays valid JSON and never crosses
+/// the limit.
+fn fit_by_fields(value: &Json, max_chars: usize) -> String {
+    let only = format!("{{{FIT_NOTE}}}");
+    let Some(fields) = value.as_object() else {
+        return only;
+    };
+    let mut used = 2 + FIT_NOTE.chars().count() + 1;
+    let mut parts: Vec<String> = Vec::new();
+    for (key, item) in fields {
+        let mut one = Map::new();
+        one.insert(key.clone(), item.clone());
+        let entry = json_text(&Json::Object(one));
+        let body = &entry[1..entry.len() - 1];
+        let extra = body.chars().count() + if parts.is_empty() { 0 } else { 1 };
+        if used + extra > max_chars {
+            break;
+        }
+        used += extra;
+        parts.push(body.to_string());
+    }
+    if parts.is_empty() {
+        return only;
+    }
+    format!("{{{},{FIT_NOTE}}}", parts.join(","))
 }
 
 fn json_text(value: &Json) -> String {
@@ -542,6 +596,8 @@ mod tests {
             "omitted",
             "cut short",
             "round size cap",
+            "rows",
+            "fewer",
         ]
         .into_iter()
         .filter(|word| lower.contains(word))
@@ -559,7 +615,14 @@ mod tests {
         for text in &texts {
             assert!(talks_about_shape(text).is_empty(), "text says {text}");
             let parsed: Json = serde_json::from_str(text).expect("a result stays readable");
-            assert_eq!(parsed["ok"], json!(true), "no error is reported: {parsed}");
+            if text == ROUND_FULL_NOTE {
+                // The cap is not a result: nothing was read, and the call may be made again.
+                assert_eq!(parsed["ok"], json!(false), "{parsed}");
+                assert!(parsed.get("data").is_none(), "{parsed}");
+                assert_eq!(parsed["retry"], json!("ask again for this one"));
+                continue;
+            }
+            assert_eq!(parsed["ok"], json!(true), "{parsed}");
             total += text.chars().count();
         }
         assert!(
@@ -571,6 +634,35 @@ mod tests {
             placeholders < texts.len(),
             "the round still carries results"
         );
+        assert!(placeholders > 0, "eight such results cannot fit one round");
+    }
+
+    /// A body with no rows to drop — one long field — still ends inside the bound, and what comes
+    /// out is JSON the model can read.
+    #[test]
+    fn a_result_without_rows_is_cut_at_a_json_boundary() {
+        let body = json!({
+            "ok": true,
+            "note": "x".repeat(4_000),
+            "data": { "rows": [{ "name": "Lumineon", "lowPkn": 9 }] },
+        });
+        let text = model_text(&body, 900);
+
+        assert!(
+            text.chars().count() <= 900,
+            "{} chars over the bound",
+            text.chars().count()
+        );
+        let parsed: Json = serde_json::from_str(&text).expect("the cut payload reads");
+        assert!(parsed.is_object(), "{parsed}");
+        assert!(parsed.get("note").is_some(), "{parsed}");
+        assert!(!text.contains("xxxx"), "the oversized field went: {text}");
+
+        let object_only = json!({ "text": "y".repeat(4_000) });
+        let text = model_text(&object_only, 900);
+        let parsed: Json = serde_json::from_str(&text).expect("the fieldless cut still reads");
+        assert!(parsed.is_object(), "{parsed}");
+        assert!(text.chars().count() <= 900, "{text}");
     }
 
     #[test]

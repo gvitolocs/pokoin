@@ -7,6 +7,12 @@
 //!
 //! A message that does not say (`ok`, a number, a bare card name) returns `None` rather than a
 //! guess, so it cannot move the conversation's language on its own.
+//!
+//! Scope, named where it is bounded: the word lists below cover the languages a member is known
+//! to write in. Norwegian is not one of them: its words tie the Danish and the Swedish score, so a
+//! Norwegian question claims no language here and the turn keeps the one the member last typed,
+//! English when none did. The rewrite that removes a sentence about the assistant's own limits
+//! works in English and Italian only; see `sanitize`.
 
 use std::collections::HashSet;
 
@@ -72,13 +78,64 @@ impl Lang {
     }
 
     /// The line pinned on the single retry taken when an answer came back in another language.
+    /// The card directive is named because the handler reads that line to attach cards: a rewrite
+    /// that drops it loses the pictures even though the text is now right.
     pub(crate) fn retry_pin(self) -> String {
         format!(
             "Rewrite the answer above entirely in {}. Keep every card name, set name, price and \
-             number unchanged, and translate none of them. Do not answer in any other language.",
+             number unchanged, and translate none of them. Copy the [[cards: …]] line exactly as \
+             it stands, with the same ids. Do not answer in any other language.",
             self.name()
         )
     }
+}
+
+/// The openings of the text the server writes where the member's words would be: the stand-in
+/// question for a turn that carries only a chosen card or a photo, and the headers of the context
+/// blocks the same turn sends. None of it is the member's choice of language.
+///
+/// `handlers/poko_chat.rs:880-907` and `handlers/poko_bot_chat.rs:325-335` build the stand-in
+/// questions, `domain/poko_chat.rs:238,252,433,448` the card, photo and directive blocks,
+/// `domain/scan_chat_context.rs:409` the Scan Desk block, `domain/personal_context.rs:607` the
+/// account block, and `market/src/poko-chat.js:279-281` the two placeholder labels a client can
+/// put in the text field for a turn that carried only attachments. Each of those callers has to
+/// keep the opening it wrote stable: a new opening here is a message this file reads as typed.
+const SERVER_INSTRUCTIONS: &[&str] = &[
+    "The attached photo was identified with multi-card search",
+    "What can you tell me about the attached photo?",
+    "Tell me about the attached card",
+    "Quote Pokoin sold median, current asks, and liquidity for",
+    "Multi-card search of the attached photo",
+    "Operator directive for this turn:",
+    "Attached cards:",
+    "Attached photos (",
+    "Photo attached",
+    "Card attached",
+    "Seller's active Scan Desk batch",
+    "Personal marketplace context",
+];
+
+/// True when the text is an instruction the server wrote and nothing else: it opens with one of
+/// those lines and carries no other language than English. A member's own words after the opening
+/// make it a typed message again. `safety` uses the same answer for the input guard: a turn whose
+/// only text is the server's opening is not the member asking for anything.
+///
+/// The server's own links are read as links: the path of a photo address spells words, and they
+/// would otherwise decide the language of a turn the member wrote nothing in.
+pub(crate) fn server_filled(text: &str) -> bool {
+    let trimmed = text.trim_start();
+    let opens_like_server = SERVER_INSTRUCTIONS
+        .iter()
+        .any(|opening| trimmed.starts_with(opening));
+    opens_like_server && !matches!(detect(&without_links(trimmed)), Some(lang) if lang != Lang::En)
+}
+
+/// The text with every link in it taken out, word by word.
+fn without_links(text: &str) -> String {
+    text.split_whitespace()
+        .filter(|token| !token.contains("://") && !token.starts_with("www."))
+        .collect::<Vec<&str>>()
+        .join(" ")
 }
 
 /// Words that name a marketplace, a currency or the product itself: they say nothing about the
@@ -141,7 +198,7 @@ const CUES: &[Cue] = &[
         hello: "hola gracias",
         strong: "cuanto cuánto cuantos cuales porque como puedo puedes podrias precio precios \
                  carta cartas tarjeta tarjetas tambien mucho mucha poco mío mia son esta está \
-                 vender comprar vendido cual barato caro envío",
+                 vender comprar vendido cual barato caro envío cuesta cuestan donde",
         light: "el los las por para con una un de se mi es al",
         letters: "ñ¿",
     },
@@ -165,8 +222,9 @@ const CUES: &[Cue] = &[
         lang: Lang::Pt,
         hello: "obrigado obrigada valeu",
         strong: "quanto quanta quais porque como posso pode preço cartas cartões muito muita \
-                 pouco meu minha esta está vender comprado vendido você não barato caro frete",
-        light: "os as de do da um uma para com em que aos nas",
+                 pouco meu minha esta está vender comprado vendido você não barato caro frete \
+                 custa custam vejo onde histórico historico vendas venda",
+        light: "os as de do da um uma para com em que aos nas a o",
         letters: "õã",
     },
     Cue {
@@ -270,12 +328,18 @@ pub(crate) fn message_words(text: &str) -> HashSet<String> {
 }
 
 /// The language this turn must answer in: the member's latest message when it says, otherwise
-/// the latest turn in the conversation that did, otherwise English.
+/// the latest turn in the conversation that did, otherwise English. Only the member's own turns
+/// count: an answer the assistant gave in another language is not a request to keep going in it.
 pub(crate) fn reply_lang(current: &str, history: &[Turn]) -> Lang {
-    if let Some(lang) = detect(current) {
-        return lang;
+    if !server_filled(current) {
+        if let Some(lang) = detect(current) {
+            return lang;
+        }
     }
     for turn in history.iter().rev() {
+        if !turn.role.trim().eq_ignore_ascii_case("user") || server_filled(&turn.text) {
+            continue;
+        }
         if let Some(lang) = detect(&turn.text) {
             return lang;
         }
@@ -395,5 +459,117 @@ mod tests {
     fn the_pinned_line_names_the_language() {
         assert!(Lang::It.pin().contains("Italian"));
         assert!(Lang::It.retry_pin().contains("Italian"));
+    }
+
+    #[test]
+    fn the_retry_asks_for_a_rewrite_that_keeps_the_card_line() {
+        let pin = Lang::It.retry_pin();
+        assert!(pin.contains("[[cards:"), "{pin}");
+        assert!(pin.contains("exactly"), "{pin}");
+    }
+
+    /// A turn with only a card or a photo in it carries the server's own English question. The
+    /// language has to come from what the member typed before.
+    #[test]
+    fn a_turn_that_holds_only_the_servers_question_keeps_the_members_language() {
+        let history = vec![turn(
+            "user",
+            "Ciao! Puoi controllare il prezzo di questa carta?",
+        )];
+        for instruction in [
+            "Tell me about the attached card with Pokoin sold/ask/liquidity analytics first.",
+            "What can you tell me about the attached photo? Multi-card search found no printings; do not invent cards.",
+            "The attached photo was identified with multi-card search (9 printings). Quote Pokoin sold median, current asks, and liquidity for each one. Do not collapse the photo to a single card.",
+        ] {
+            assert_eq!(
+                reply_lang(instruction, &history),
+                Lang::It,
+                "instruction: {instruction}"
+            );
+            assert_eq!(reply_lang(instruction, &[]), Lang::En, "{instruction}");
+        }
+    }
+
+    /// A turn whose only text is the attachment placeholder — the label a client puts in the field,
+    /// or the block the server builds from the attached cards and photos — carries no language of
+    /// its own, so the member's earlier words decide it.
+    #[test]
+    fn an_attachment_only_turn_takes_its_language_from_history() {
+        let history = vec![turn(
+            "user",
+            "Ciao! Puoi controllare il prezzo di questa carta?",
+        )];
+        for placeholder in [
+            "Photo attached",
+            "Card attached",
+            "Attached cards:\n- Ampharos ex (SV01 112)\n",
+            "Attached photos (2):\n- https://pokoin.com/a.png\n- https://pokoin.com/b.png\n",
+        ] {
+            assert!(server_filled(placeholder), "{placeholder}");
+            assert_eq!(
+                reply_lang(placeholder, &history),
+                Lang::It,
+                "placeholder: {placeholder}"
+            );
+            assert_eq!(
+                reply_lang(placeholder, &[]),
+                Lang::En,
+                "placeholder: {placeholder}"
+            );
+        }
+    }
+
+    /// The member's words after the opening are the member's, and they decide.
+    #[test]
+    fn a_server_opening_with_a_question_after_it_is_a_typed_message() {
+        let mixed = "Tell me about the attached card with Pokoin sold/ask/liquidity analytics \
+                     first.\n\nQuanto costa in tutto, per favore? Vorrei il prezzo più basso di \
+                     questa carta.";
+        assert_eq!(reply_lang(mixed, &[]), Lang::It);
+    }
+
+    #[test]
+    fn the_history_language_is_the_members_own() {
+        let history = vec![
+            turn("user", "How much is the cheapest copy right now?"),
+            turn(
+                "assistant",
+                "Ciao! Il prezzo più basso è 240 PKN su tre inserzioni.",
+            ),
+        ];
+        assert_eq!(
+            reply_lang("ok", &history),
+            Lang::En,
+            "an answer in another language is not a request to stay in it"
+        );
+    }
+
+    #[test]
+    fn portuguese_and_italian_are_told_apart() {
+        assert_eq!(detect("Quanto custa a carta?"), Some(Lang::Pt));
+        assert_eq!(detect("Onde vejo o histórico de vendas?"), Some(Lang::Pt));
+        assert_eq!(detect("Quanto costa la carta oggi?"), Some(Lang::It));
+        assert_eq!(detect("¿Cuánto cuesta esta carta?"), Some(Lang::Es));
+        let history = vec![turn("user", "Onde vejo o histórico de vendas?")];
+        assert_eq!(reply_lang("20", &history), Lang::Pt);
+    }
+
+    /// Accented letters alone cannot carry a message to a language: the cap is below the minimum
+    /// score, so a card name or an artist name with diacritics stays unknown.
+    #[test]
+    fn letters_without_a_word_are_not_a_language() {
+        assert_eq!(detect("Lumineon ßä öq"), None);
+        assert_eq!(detect("Ampharos ex 12 PKN, äö"), None);
+    }
+
+    /// Norwegian has no cue list of its own. Its words tie the Danish and the Swedish score, so
+    /// the message claims no language and the turn keeps the one the member last typed.
+    #[test]
+    fn norwegian_claims_no_language_of_its_own() {
+        let question = "Hva koster kortet mitt på markedet nå?";
+        assert_eq!(detect(question), None);
+        let history = vec![turn("user", "How much is the cheapest copy right now?")];
+        assert_eq!(reply_lang(question, &history), Lang::En);
+        assert_eq!(reply_lang("takk", &history), Lang::En);
     }
 }

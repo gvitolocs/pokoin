@@ -37,24 +37,77 @@ pub(crate) fn honcho_session_id(session_id: &str) -> String {
     safe_id("poko_session", session_id)
 }
 
-/// One pair of Honcho ids for the turn. An override is used as-is after a
-/// defensive sanitize (no prefix). An empty override is ignored.
+/// The pair of Honcho ids one turn reads and writes, and where each came from. `None` means the
+/// turn carries no member at all.
+///
+/// The block a read renders is headed "What Poko remembers about this user". That is Poko's own
+/// claim only when this file derived the peer from the member id; a caller that hands in an override
+/// has decided who the peer is. So the ids go to the log with their source, and the header is not
+/// repeated anywhere as if it had been checked here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MemoryIds {
+    pub peer_id: String,
+    pub session_id: String,
+    /// A caller named this peer, instead of it coming from the member id.
+    pub peer_from_caller: bool,
+    /// A caller named this session, instead of it coming from the turn.
+    pub session_from_caller: bool,
+}
+
+impl MemoryIds {
+    /// What the read addressed, in the words the turn log uses for it.
+    pub(crate) fn read_scope(&self) -> String {
+        let peer = if self.peer_from_caller {
+            "caller"
+        } else {
+            "member id"
+        };
+        let session = if self.session_from_caller {
+            "caller"
+        } else {
+            "turn"
+        };
+        format!(
+            "peer {} from {peer}, session {} from {session}",
+            self.peer_id, self.session_id
+        )
+    }
+}
+
+/// One pair of Honcho ids for the turn, or `None` when the turn carries no member at all. An
+/// override is used as-is after a defensive sanitize (no prefix). An empty override is ignored.
+///
+/// `safe_id` on an empty input gives `poko_user_anonymous`, which is a peer rather than a member:
+/// several strangers' turns would gather in one place. A caller with no member id and no override
+/// gets nothing, and so neither reads nor writes memory.
 pub(crate) fn resolve_memory_ids(
     user_id: &str,
     session_id: &str,
     peer_override: Option<&str>,
     session_override: Option<&str>,
-) -> (String, String) {
-    let peer = honcho_override(peer_override).unwrap_or_else(|| user_peer_id(user_id));
-    let session = honcho_override(session_override).unwrap_or_else(|| {
-        let raw = if session_id.is_empty() {
-            user_id
-        } else {
-            session_id
-        };
-        honcho_session_id(raw)
-    });
-    (peer, session)
+) -> Option<MemoryIds> {
+    let (peer_id, peer_from_caller) = match honcho_override(peer_override) {
+        Some(peer) => (peer, true),
+        None if user_id.trim().is_empty() => return None,
+        None => (user_peer_id(user_id), false),
+    };
+    let (session_id, session_from_caller) = match honcho_override(session_override) {
+        Some(session) => (session, true),
+        None => (
+            honcho_session_id(if session_id.is_empty() {
+                user_id
+            } else {
+                session_id
+            }),
+            false,
+        ),
+    };
+    Some(MemoryIds {
+        peer_id,
+        session_id,
+        peer_from_caller,
+        session_from_caller,
+    })
 }
 
 fn honcho_override(value: Option<&str>) -> Option<String> {
@@ -206,7 +259,7 @@ pub(crate) struct MemoryRead {
 }
 
 impl MemoryRead {
-    fn empty(elapsed_ms: u64) -> Self {
+    pub(crate) fn empty(elapsed_ms: u64) -> Self {
         Self {
             block: String::new(),
             elapsed_ms,
@@ -557,5 +610,175 @@ impl std::fmt::Display for MemoryError {
             Self::Status(status) => write!(formatter, "status {status}"),
             Self::Body => formatter.write_str("response was not json"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use async_trait::async_trait;
+
+    use super::*;
+    use crate::http::{HttpRequest, HttpResponse, HttpTransport, TransportError};
+
+    /// Every request the memory path made, in the order it made them.
+    struct Recorder {
+        urls: Mutex<Vec<String>>,
+    }
+
+    impl Recorder {
+        fn shared() -> Arc<Self> {
+            Arc::new(Self {
+                urls: Mutex::new(Vec::new()),
+            })
+        }
+
+        fn urls(&self) -> Vec<String> {
+            self.urls
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone()
+        }
+    }
+
+    #[async_trait]
+    impl HttpTransport for Recorder {
+        async fn execute(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
+            self.urls
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(format!("{} {}", request.method, request.url));
+            Ok(HttpResponse::json(
+                200,
+                json!({ "workspace": {}, "session": {} }),
+            ))
+        }
+    }
+
+    fn honcho() -> HonchoConfig {
+        HonchoConfig {
+            base_url: Some("http://honcho.invalid".to_string()),
+            base_urls: vec!["http://honcho.invalid".to_string()],
+            api_key: None,
+            workspace: DEFAULT_WORKSPACE.to_string(),
+            agent_peer: DEFAULT_AGENT_PEER.to_string(),
+            timeout: Duration::from_millis(200),
+            search: false,
+        }
+    }
+
+    fn envelope(ids: &MemoryIds) -> RememberTurn {
+        RememberTurn {
+            peer_id: ids.peer_id.clone(),
+            session_id: ids.session_id.clone(),
+            user_text: "Quanto costa Ampharos ex?".to_string(),
+            assistant_text: "Il più basso è 240 PKN.".to_string(),
+        }
+    }
+
+    /// The write goes to a peer this file named — the member's own id, or one a caller handed over.
+    /// A turn with neither has no peer, and an id made up here would gather strangers in one place.
+    #[tokio::test]
+    async fn writes_an_envelope_only_for_an_id_it_built() {
+        let recorder = Recorder::shared();
+        let transport: SharedTransport = recorder.clone();
+        let config = honcho();
+
+        let nameless = resolve_memory_ids("", "", None, None);
+        assert!(nameless.is_none(), "a turn with no member has no peer");
+        if let Some(ids) = nameless {
+            remember(&transport, &config, &envelope(&ids)).await.ok();
+        }
+        assert!(
+            recorder.urls().is_empty(),
+            "a turn with no ids wrote {:?}",
+            recorder.urls()
+        );
+
+        let member = resolve_memory_ids("uid-7", "chat-7", None, None).expect("a member has ids");
+        assert_eq!(member.peer_id, "poko_user_uid-7");
+        assert_eq!(member.session_id, "poko_session_chat-7");
+        remember(&transport, &config, &envelope(&member))
+            .await
+            .expect("the write goes through");
+        let urls = recorder.urls();
+        assert!(
+            urls.iter()
+                .any(|url| url.ends_with("/sessions/poko_session_chat-7/messages")),
+            "{urls:?}"
+        );
+        assert!(
+            urls.iter()
+                .all(|url| url.contains("/workspaces/poko-peer1/")),
+            "{urls:?}"
+        );
+
+        let overridden = resolve_memory_ids("", "", Some("agent-9"), Some("run-3"))
+            .expect("a caller's id is enough on its own");
+        assert_eq!(overridden.peer_id, "agent-9");
+        assert_eq!(overridden.session_id, "run-3");
+        let before = urls.len();
+        remember(&transport, &config, &envelope(&overridden))
+            .await
+            .expect("the override is written to");
+        assert!(
+            recorder.urls()[before..]
+                .iter()
+                .any(|url| url.ends_with("/sessions/run-3/messages")),
+            "{:?}",
+            &recorder.urls()[before..]
+        );
+    }
+
+    /// The block header says "about this user", which is Poko's own claim only when Poko picked the
+    /// peer. The log line says what was addressed and who named it, so a caller-supplied peer is not
+    /// read back as the member's.
+    #[test]
+    fn the_read_scope_and_the_override_are_logged() {
+        let built = resolve_memory_ids("uid-7", "chat-7", None, None).expect("a member has ids");
+        assert_eq!(
+            built.read_scope(),
+            "peer poko_user_uid-7 from member id, session poko_session_chat-7 from turn"
+        );
+        assert!(!built.peer_from_caller);
+        assert!(!built.session_from_caller);
+
+        let overridden =
+            resolve_memory_ids("uid-7", "chat-7", Some("agent-9"), None).expect("a peer override");
+        assert_eq!(overridden.peer_id, "agent-9");
+        assert_eq!(overridden.session_id, "poko_session_chat-7");
+        assert!(overridden.peer_from_caller);
+        assert!(!overridden.session_from_caller);
+        assert_eq!(
+            overridden.read_scope(),
+            "peer agent-9 from caller, session poko_session_chat-7 from turn"
+        );
+
+        // An override is sanitized before it is logged, so the line cannot carry a path separator.
+        let messy = resolve_memory_ids("uid-7", "", Some("../secrets"), None).expect("a peer");
+        assert_eq!(messy.peer_id, "___secrets", "{}", messy.peer_id);
+        assert_eq!(messy.session_id, "poko_session_uid-7");
+        assert!(
+            messy.read_scope().contains("from caller"),
+            "{}",
+            messy.read_scope()
+        );
+    }
+
+    /// A turn answered with memory switched off asks for nothing: the spawn returns before it has a
+    /// task to hand to the runtime, so a disabled server costs no request and no wait.
+    #[tokio::test]
+    async fn a_disabled_memory_spawn_asks_for_nothing() {
+        let recorder = Recorder::shared();
+        let transport: SharedTransport = recorder.clone();
+        let ids = resolve_memory_ids("uid-7", "chat-7", None, None).expect("a member has ids");
+        spawn_remember(transport, HonchoConfig::disabled(), envelope(&ids));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(
+            recorder.urls().is_empty(),
+            "a turn with no memory server wrote {:?}",
+            recorder.urls()
+        );
     }
 }
