@@ -34,6 +34,7 @@ import {
   isPriceDropAlertPrompt,
   isPokoPeer,
   POKO_DISPLAY,
+  POKO_FULL_NAME,
   POKO_PEER,
   subscribeActiveDeskCard,
 } from '@market/poko-chat.js';
@@ -56,6 +57,7 @@ import ChatListingTag from './ChatListingTag.jsx';
 import ChatPhotos from './ChatPhotos.jsx';
 import ChatText from './ChatText.jsx';
 import PokoPriceDropAlertCard from './PokoPriceDropAlertCard.jsx';
+import PokoSilverLock, { pokoLocked } from './PokoSilverLock.jsx';
 import PokoSyncDecisionCard from './PokoSyncDecisionCard.jsx';
 import PokoThinking from './PokoThinking.jsx';
 
@@ -113,6 +115,8 @@ function ConversationList(props) {
     if (!carriesListing(event)) return;
     event.preventDefault();
     event.stopPropagation();
+    // A blocked ask shows no highlight: the row still opens, and attaches nothing.
+    if (isPokoPeer(uid) && pokoLocked()) return;
     setOverUid(uid);
   }
 
@@ -122,6 +126,11 @@ function ConversationList(props) {
     setOverUid('');
     const reference = readListingDrag(event);
     if (!reference) return;
+    // A member without Silver opens the assistant, and the card stays where it was.
+    if (isPokoPeer(uid) && pokoLocked()) {
+      props.onPoko?.();
+      return;
+    }
     acceptTrayDrop(messagesTrayId(uid));
     dropOnConversation(uid, label, reference);
   }
@@ -134,8 +143,8 @@ function ConversationList(props) {
           <span class="chat-dock-empty-orb" aria-hidden="true">
             <img src={mascotUrl} alt="" />
           </span>
-          <strong>Collector messages &amp; Poko AI</strong>
-          <p>Chat with sellers, drag cards into threads, or ask Poko for instant card help.</p>
+          <strong>Collector messages &amp; {POKO_FULL_NAME}</strong>
+          <p>Chat with sellers, drag cards into threads, or ask {POKO_FULL_NAME} for instant card help.</p>
           <AppLink class="chat-dock-cta" to={signInHref()}>Sign in to chat</AppLink>
         </div>
       )}
@@ -156,6 +165,9 @@ function ConversationList(props) {
               <span class="chat-dock-row-copy">
                 <strong class="chat-dock-row-title">
                   {POKO_DISPLAY} <span class="chat-dock-ai-pill">AI</span>
+                  <Show when={pokoLocked()}>
+                    <span class="pkm-silver-pill is-xs">Silver</span>
+                  </Show>
                   <Show when={syncPending() > 0}>
                     <span class="poko-row-badge">{syncPending() > 9 ? '9+' : syncPending()} sync</span>
                   </Show>
@@ -171,7 +183,7 @@ function ConversationList(props) {
         <Show when={error()}><p class="chat-dock-error" role="alert">{error()}</p></Show>
         <Show
           when={rows().length}
-          fallback={<Show when={seen()}><p class="chat-dock-hint">No people yet — talk to Poko above, or message a seller.</p></Show>}
+          fallback={<Show when={seen()}><p class="chat-dock-hint">No people yet — talk to {POKO_FULL_NAME} above, or message a seller.</p></Show>}
         >
           <For each={rows()} keyed={(row) => row.pairKey || row.peerUid}>
             {(row) => (
@@ -307,6 +319,7 @@ export default function ChatDock() {
     enabled: () => threadOpen() && poko(),
     pathname: () => location.pathname,
   });
+  const blocked = () => poko() && pokoLocked();
 
   function updateText(value) {
     textNow = value;
@@ -502,12 +515,18 @@ export default function ChatDock() {
       if (poko()) {
         const tags = state.tags.slice();
         const attachedImages = photos().slice();
+        const typed = text();
         const sentChips = tags.filter((row) => row.pageCard).map((row) => String(row.cardId));
         if (sentChips.length) setChipUsed((used) => [...used, ...sentChips]);
         updateText('');
         setPhotos([]);
         clearChatTags();
         await pokoThread.send({ message, tags, photos: attachedImages });
+        // A refused ask puts the draft back where it was typed, so unlocking finds it waiting.
+        if (blocked()) {
+          updateText(typed);
+          setPhotos(attachedImages);
+        }
       } else {
         const token = await getBearer();
         if (!token) throw new Error('Sign in to send a message.');
@@ -578,7 +597,7 @@ export default function ChatDock() {
           event.preventDefault();
           event.stopPropagation();
           pinChatDock();
-          if (dock().view === 'thread') setOver(true);
+          if (dock().view === 'thread' && !blocked()) setOver(true);
         }}
         onDragLeave={(event) => {
           if (event.currentTarget.contains(event.relatedTarget)) return;
@@ -589,9 +608,9 @@ export default function ChatDock() {
           event.preventDefault();
           event.stopPropagation();
           setOver(false);
-          markChatDrop();
           pinChatDock();
-          if (dock().view !== 'thread') return;
+          if (dock().view !== 'thread' || blocked()) return;
+          markChatDrop();
           const reference = readListingDrag(event);
           if (reference) {
             acceptTrayDrop(messagesTrayId(dock().peer || POKO_PEER));
@@ -700,7 +719,7 @@ export default function ChatDock() {
                           const next = Number(count);
                           if (Number.isFinite(next)) setPokoPendingDropAlerts(next);
                         }}
-                        onAskPoko={(row) => {
+                        onAskPoko={blocked() ? undefined : (row) => {
                           if (row?.cardId) {
                             addChatTag({
                               kind: 'card',
@@ -739,12 +758,19 @@ export default function ChatDock() {
             </div>
             <Show when={threadError()}><p class="chat-dock-error" role="alert">{threadError()}</p></Show>
             <Show
-              when={signedIn() && dock().peer}
+              when={signedIn() && dock().peer && !blocked()}
               fallback={(
-                <div class="chat-dock-signin-bar">
-                  <span>Sign in to message {poko() ? 'Poko' : 'this seller'}.</span>
-                  <AppLink class="chat-dock-cta-sm" to={signInHref()}>Sign in</AppLink>
-                </div>
+                <Show
+                  when={blocked()}
+                  fallback={(
+                    <div class="chat-dock-signin-bar">
+                      <span>Sign in to message {poko() ? POKO_FULL_NAME : 'this seller'}.</span>
+                      <AppLink class="chat-dock-cta-sm" to={signInHref()}>Sign in</AppLink>
+                    </div>
+                  )}
+                >
+                  <PokoSilverLock />
+                </Show>
               )}
             >
               <form class="chat-dock-compose" onSubmit={send}>
@@ -813,7 +839,7 @@ export default function ChatDock() {
                     rows="1"
                     maxlength={1000}
                     value={text()}
-                    placeholder={poko() ? 'Ask Poko anything…' : (handle() ? `Message @${handle()}…` : 'Write a message…')}
+                    placeholder={poko() ? `Ask ${POKO_FULL_NAME} anything…` : (handle() ? `Message @${handle()}…` : 'Write a message…')}
                     onInput={(event) => {
                       pinChatDock();
                       updateText(event.target.value);

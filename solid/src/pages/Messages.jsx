@@ -14,7 +14,7 @@ import { chatPreviewsLookSame, mergeChatPreviewRows, paintableChatPreviews, read
 import { LISTING_DRAG_TYPE, readListingDrag, tagKey } from '@market/chat-listing.js';
 import { game } from '@market/game.js';
 import { createMoneyRequest, payMoneyRequest, requestStatusLabel, respondMoneyRequest } from '@market/money-requests.js';
-import { isCardTraderSyncPrompt, isPriceDropAlertPrompt, isPokoPeer, POKO_DISPLAY, POKO_PEER, pokoPreview, readPokoHistory } from '@market/poko-chat.js';
+import { isCardTraderSyncPrompt, isPriceDropAlertPrompt, isPokoPeer, POKO_DISPLAY, POKO_FULL_NAME, POKO_PEER, pokoPreview, readPokoHistory } from '@market/poko-chat.js';
 import { warmSellerFromChat } from '@market/seller-seed.js';
 import { acceptTrayDrop, messagesTrayId } from '@market/tray-drag.js';
 import { MAX_CHAT_PHOTOS, imageFilesFromClipboard, photoFileToJpeg } from '@market/user-photos.js';
@@ -25,6 +25,7 @@ import ChatListingTag from '../components/ChatListingTag.jsx';
 import ChatPhotos from '../components/ChatPhotos.jsx';
 import ChatText from '../components/ChatText.jsx';
 import PokoPriceDropAlertCard from '../components/PokoPriceDropAlertCard.jsx';
+import PokoSilverLock, { pokoLocked } from '../components/PokoSilverLock.jsx';
 import PokoSyncDecisionCard from '../components/PokoSyncDecisionCard.jsx';
 import PokoThinking from '../components/PokoThinking.jsx';
 import { createChatThread } from '../lib/chat-thread.js';
@@ -163,7 +164,10 @@ export default function Messages() {
             <a class="messages-row is-poko" href={`/messages/${POKO_PEER}`}>
               <PokoAvatar />
               <span class="messages-row-copy">
-                <strong>{POKO_DISPLAY}</strong>
+                <strong>
+                  {POKO_DISPLAY} <span class="chat-dock-ai-pill">AI</span>
+                  <Show when={pokoLocked()}><span class="pkm-silver-pill is-xs">Silver</span></Show>
+                </strong>
                 <span>{pokoPreview(pokoEvents())}</span>
               </span>
               <span class="messages-row-meta"><time>Assistant</time></span>
@@ -184,7 +188,7 @@ export default function Messages() {
             </Show>
           </div>
           <Show when={!loading() && !rows().length}>
-            <p class="messages-hint">Chat with Poko about cards above, or start a conversation with another Pokoin username.</p>
+            <p class="messages-hint">Chat with {POKO_FULL_NAME} about cards above, or start a conversation with another Pokoin username.</p>
           </Show>
           <Show when={creating()}><NewConversation onClose={() => setCreating(false)} /></Show>
         </main>
@@ -395,6 +399,7 @@ function PokoConversation() {
     if (busy() || (!message && !cards().length && !photos().length)) return;
     const tags = cards().slice();
     const attachedImages = photos().slice();
+    const typed = text();
     setText('');
     setCards([]);
     setPhotos([]);
@@ -403,6 +408,12 @@ function PokoConversation() {
       await pokoThread.send({ message, tags, photos: attachedImages });
     } catch (_) {
       /* error surfaced via pokoThread.error */
+    }
+    // A refused ask puts the draft back where it was typed, so unlocking finds it waiting.
+    if (pokoLocked()) {
+      setText(typed);
+      setCards(tags);
+      setPhotos(attachedImages);
     }
   }
 
@@ -418,12 +429,14 @@ function PokoConversation() {
           onDragOver={(event) => {
             if (![...(event.dataTransfer?.types || [])].includes(LISTING_DRAG_TYPE)) return;
             event.preventDefault();
-            setOver(true);
+            // A blocked ask shows no highlight: the thread still opens, and attaches nothing.
+            if (!pokoLocked()) setOver(true);
           }}
           onDragLeave={() => setOver(false)}
           onDrop={(event) => {
             event.preventDefault();
             setOver(false);
+            if (pokoLocked()) return;
             const reference = readListingDrag(event);
             if (reference) {
               acceptTrayDrop(messagesTrayId(POKO_PEER));
@@ -436,7 +449,7 @@ function PokoConversation() {
             <span class="conversation-person">
               <PokoAvatar class="messages-avatar is-poko" />
               <span>
-                <strong>{POKO_DISPLAY}</strong>
+                <strong>{POKO_FULL_NAME}</strong>
                 <span>Pokoin conversation</span>
               </span>
             </span>
@@ -448,8 +461,17 @@ function PokoConversation() {
               keyed={(event) => event.id}
               fallback={(
                 <div class="chat-first">
-                  <h2>Say hello to {POKO_DISPLAY}</h2>
-                  <p>Messages appear here in chronological order. Drop a card or add a photo anytime.</p>
+                  <Show
+                    when={pokoLocked()}
+                    fallback={(
+                      <>
+                        <h2>Say hello to {POKO_FULL_NAME}</h2>
+                        <p>Messages appear here in chronological order. Drop a card or add a photo anytime.</p>
+                      </>
+                    )}
+                  >
+                    <p>{POKO_FULL_NAME} answers price and card questions for Silver members.</p>
+                  </Show>
                 </div>
               )}
             >
@@ -508,32 +530,39 @@ function PokoConversation() {
               <button type="button" onClick={() => setPhotos([])}>Clear photos</button>
             </div>
           </Show>
-          <Show when={!cards().length && !photos().length}>
+          <Show when={!cards().length && !photos().length && !pokoLocked()}>
             <p class="poko-drop-hint">Drag a listing or card onto this chat, paste a photo, or tap +.</p>
           </Show>
-          <form class="chat-composer" onSubmit={send}>
-            <label class="chat-photo-add" aria-label="Add photos">
-              +
-              <input type="file" accept="image/*" multiple hidden onChange={addPhotos} disabled={busy() || photos().length >= MAX_CHAT_PHOTOS} />
-            </label>
-            <label class="sr-only" for="poko-message">Message Poko</label>
-            <textarea
-              id="poko-message"
-              rows="1"
-              maxLength={1000}
-              value={text()}
-              onInput={(event) => setText(event.target.value)}
-              placeholder="Message Poko"
-              onPaste={pastePhotos}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.shiftKey) {
-                  event.preventDefault();
-                  send(event);
-                }
-              }}
-            />
-            <button type="submit" disabled={busy() || (!text().trim() && !cards().length && !photos().length)} aria-label="Send to Poko">↑</button>
-          </form>
+          <Show
+            when={pokoLocked()}
+            fallback={(
+              <form class="chat-composer" onSubmit={send}>
+                <label class="chat-photo-add" aria-label="Add photos">
+                  +
+                  <input type="file" accept="image/*" multiple hidden onChange={addPhotos} disabled={busy() || photos().length >= MAX_CHAT_PHOTOS} />
+                </label>
+                <label class="sr-only" for="poko-message">Message {POKO_FULL_NAME}</label>
+                <textarea
+                  id="poko-message"
+                  rows="1"
+                  maxLength={1000}
+                  value={text()}
+                  onInput={(event) => setText(event.target.value)}
+                  placeholder={`Message ${POKO_FULL_NAME}`}
+                  onPaste={pastePhotos}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && !event.shiftKey) {
+                      event.preventDefault();
+                      send(event);
+                    }
+                  }}
+                />
+                <button type="submit" disabled={busy() || (!text().trim() && !cards().length && !photos().length)} aria-label={`Send to ${POKO_FULL_NAME}`}>↑</button>
+              </form>
+            )}
+          >
+            <PokoSilverLock compact />
+          </Show>
         </main>
       </Match>
     </Switch>

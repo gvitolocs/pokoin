@@ -4,6 +4,7 @@ import { fetchAllSellerListings, fetchCollectionSummary } from '@market/api.js';
 import { accountHeading, accountLede } from '@market/auth-session.js';
 import { liveInventoryListings, summarizeLiveInventory } from '@market/inventory-listings.js';
 import { formatPknNumber } from '@market/pkn.js';
+import { POKO_FULL_NAME } from '@market/poko-chat.js';
 import { setPriceUnit } from '@market/price-unit.js';
 import { portfolioTilesFromSummary, readPortfolioTilesCache, writePortfolioTilesCache } from '@market/portfolio-tiles-cache.js';
 import { orderActivity, sellerSetupSteps, timeAgo } from '@market/profile-overview.js';
@@ -352,7 +353,7 @@ function ProfileDesk() {
           <QuickTile to="/wallet" icon="wallet" title="Wallet" meta="Send, swap, WPKN" />
           <QuickTile to="/buy" icon="buy" title="Buy PKN" meta="Top up site balance" />
           <QuickTile to="/mypokoin/collection" icon="collection" title="Collection" meta="MyPokoin · physical + NFT" />
-          <QuickTile to="/messages" icon="messages" title="Messages" meta="Chats & Poko" />
+          <QuickTile to="/messages" icon="messages" title="Messages" meta={`Chats & ${POKO_FULL_NAME}`} />
           <QuickTile to="/forum" icon="forum" title="Forum" meta="Community" />
           <QuickTile to="/invite" icon="invite" title="Invite & Earn" meta="20 PKN for you and a friend" />
           <QuickTile to="/ambassadorprogram" icon="ambassador" title="Ambassador" meta="Missions, tiers, perks" />

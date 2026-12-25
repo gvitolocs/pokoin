@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js';
 import { fetchPriceDropAlerts, submitPriceDropAlerts } from '@market/api.js';
 import { formatFiatFromPkn, formatPkn } from '@market/pkn.js';
+import { POKO_FULL_NAME } from '@market/poko-chat.js';
 import { fetchCardPriceHistory, priceHistoryRange } from '@market/price-history.js';
 import {
   buildDropChartStats,
@@ -408,7 +409,7 @@ function DropAlertRow(props) {
             </span>
             <div class="poko-drop-take-body">
               <div class="poko-drop-take-head">
-                <strong>Poko’s take</strong>
+                <strong>{POKO_FULL_NAME}’s take</strong>
                 <span class={['poko-drop-verdict-pill', `is-${opinion().tone}`]}>{opinion().badge}</span>
               </div>
               <p>{opinion().opinion}</p>
@@ -482,7 +483,7 @@ function DropAlertRow(props) {
                 class="poko-lit-btn is-glass is-xs"
                 onClick={() => props.onAskPoko(row(), opinion())}
               >
-                Ask Poko deeper
+                Ask {POKO_FULL_NAME} deeper
               </button>
             </Show>
           </div>

@@ -37,8 +37,56 @@ function peekBrowserWatchlist(limit = 24) {
 
 /** Reserved peer for the Poko assistant in Messages / chat dock. */
 export const POKO_PEER = 'poko';
-export const POKO_DISPLAY = 'Poko';
+/** The name shown beside the `AI` pill, so a row reads "Poko Pro" + "AI". */
+export const POKO_DISPLAY = 'Poko Pro';
+/** The name on its own, where no pill follows it. */
+export const POKO_FULL_NAME = 'Poko Pro AI';
+/** The one sentence that says who may ask: the lock's line and a refusal share it. */
+export const POKO_SILVER_NOTE = `${POKO_FULL_NAME} is part of Pokoin Silver.`;
 export const POKO_LEDE = 'Pokoin market assistant';
+
+/** The code the server answers an ask with when the member has no Silver. */
+export const POKO_SILVER_REQUIRED_CODE = 'silver_required';
+
+/**
+ * Whether an answer to an ask was the assistant refusing it for want of Silver,
+ * rather than any other failure. `getJson` errors carry `status` and the decoded `body`.
+ */
+export function isSilverRefusal(err) {
+  return err?.status === 403 && err?.body?.code === POKO_SILVER_REQUIRED_CODE;
+}
+
+/**
+ * Who may ask the assistant: 'signed-out' before any session, 'unknown' while
+ * the profile is still loading (the composer paints as usual and the server is
+ * the gate), 'locked' for a member without Silver, 'open' for one with it.
+ * `silver` comes from the account store, never recomputed here.
+ */
+export function pokoAccess({ signedIn = false, profileKnown = false, silver = false } = {}) {
+  if (!signedIn) return 'signed-out';
+  if (!profileKnown) return 'unknown';
+  return silver ? 'open' : 'locked';
+}
+
+/**
+ * Whether the assistant may be asked, once the 403 it answered is taken in. The
+ * refusal covers what the account cannot answer yet — no Silver verdict read in this
+ * page view — and retires the moment the account answers: Silver, another member
+ * signed in, or signed out. `refusedUid` is the uid the refusal was heard for, so it
+ * cannot outlive that member.
+ */
+export function pokoAsk({
+  signedIn = false,
+  profileKnown = false,
+  silver = false,
+  refusedUid = '',
+  uid = '',
+} = {}) {
+  const access = pokoAccess({ signedIn, profileKnown, silver });
+  if (access === 'open' || access === 'signed-out') return access;
+  if (refusedUid && refusedUid === uid) return 'locked';
+  return access;
+}
 
 export function isPokoPeer(value) {
   return String(value || '').trim().toLowerCase() === POKO_PEER;

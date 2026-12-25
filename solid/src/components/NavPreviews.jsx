@@ -2,7 +2,7 @@ import { createEffect, createSignal, For, Show, untrack } from 'solid-js';
 import { fetchPortfolioHistory } from '@market/api.js';
 import { listConversations } from '@market/chat-client.js';
 import { openThread } from '@market/chat-dock-store.js';
-import { POKO_DISPLAY, POKO_PEER, pokoPreview, readPokoHistory } from '@market/poko-chat.js';
+import { POKO_DISPLAY, POKO_FULL_NAME, POKO_PEER, pokoPreview, readPokoHistory } from '@market/poko-chat.js';
 import mascotUrl from '@market/assets/pokoin-mascot@8x.png';
 import { chatPersonName, chatPersonPhoto, chatTime } from '@market/chat-format.js';
 import { paintableChatPreviews, readChatPreviews, writeChatPreviews } from '@market/chat-history.js';
@@ -188,7 +188,7 @@ export function MessagesPreview() {
       </Show>
 
       <Show when={!signedIn()}>
-        <div class="nav-msg-empty">Sign in to message traders and chat with Poko AI.</div>
+        <div class="nav-msg-empty">Sign in to message traders and chat with {POKO_FULL_NAME}.</div>
       </Show>
 
       <Show when={signedIn() && !ready() && !rows().length}>

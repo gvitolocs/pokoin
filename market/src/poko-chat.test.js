@@ -3,9 +3,61 @@ import assert from 'node:assert/strict';
 import {
   isCardTraderSyncPrompt,
   isPriceDropAlertPrompt,
+  isSilverRefusal,
   normalizePokoEvent,
+  pokoAccess,
+  pokoAsk,
   pokoEventsSignature,
 } from './poko-chat.js';
+
+test('pokoAccess is signed-out before a session', () => {
+  assert.equal(pokoAccess(), 'signed-out');
+  assert.equal(pokoAccess({ signedIn: false, profileKnown: true, silver: true }), 'signed-out');
+});
+
+test('pokoAccess waits for the profile before it locks', () => {
+  assert.equal(pokoAccess({ signedIn: true, profileKnown: false, silver: false }), 'unknown');
+});
+
+test('pokoAccess locks the assistant for a member without Silver', () => {
+  assert.equal(pokoAccess({ signedIn: true, profileKnown: true, silver: false }), 'locked');
+});
+
+test('pokoAccess opens the assistant for a member with Silver', () => {
+  assert.equal(pokoAccess({ signedIn: true, profileKnown: true, silver: true }), 'open');
+});
+
+test('pokoAsk answers like pokoAccess while no ask was refused', () => {
+  assert.equal(pokoAsk(), 'signed-out');
+  assert.equal(pokoAsk({ signedIn: true, profileKnown: false, silver: false }), 'unknown');
+  assert.equal(pokoAsk({ signedIn: true, profileKnown: true, silver: false }), 'locked');
+  assert.equal(pokoAsk({ signedIn: true, profileKnown: true, silver: true }), 'open');
+});
+
+test('a refused ask stays locked while the profile is unread', () => {
+  assert.equal(
+    pokoAsk({ signedIn: true, profileKnown: false, silver: false, refusedUid: 'u1', uid: 'u1' }),
+    'locked',
+  );
+});
+
+test('the refusal is read out of an error carrying a status and a body code', () => {
+  assert.equal(isSilverRefusal({ status: 403, body: { code: 'silver_required' } }), true);
+  assert.equal(isSilverRefusal({ status: 403, body: { code: 'signed_out' } }), false);
+  assert.equal(isSilverRefusal({ status: 503, body: { code: 'silver_required' } }), false);
+  assert.equal(isSilverRefusal({ status: 403 }), false);
+  assert.equal(isSilverRefusal(undefined), false);
+});
+
+test('a refused ask retires with the account that heard it', () => {
+  const refused = { refusedUid: 'u1' };
+  // Another member signed in.
+  assert.equal(pokoAsk({ ...refused, signedIn: true, profileKnown: false, silver: false, uid: 'u2' }), 'unknown');
+  // The member signed out.
+  assert.equal(pokoAsk({ ...refused, signedIn: false, profileKnown: false, silver: false, uid: '' }), 'signed-out');
+  // The account reads Silver: asking is open again without a reload.
+  assert.equal(pokoAsk({ ...refused, signedIn: true, profileKnown: true, silver: true, uid: 'u1' }), 'open');
+});
 
 test('normalizePokoEvent keeps the sync prompt metadata', () => {
   const metadata = {

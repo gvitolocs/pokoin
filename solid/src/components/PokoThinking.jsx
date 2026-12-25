@@ -1,4 +1,5 @@
 import { createEffect, createSignal, For, Show } from 'solid-js';
+import { POKO_FULL_NAME } from '@market/poko-chat.js';
 
 /**
  * Poko AI working indicator — SolidJS port of affectUI's ThinkingLoader
@@ -79,7 +80,7 @@ export default function PokoThinking(props) {
       data-variant={props.variant || 'pill'}
       role="status"
       aria-live="polite"
-      aria-label={`Poko is ${activeText().toLowerCase()}`}
+      aria-label={`${POKO_FULL_NAME} is ${activeText().toLowerCase()}`}
     >
       <span class="ui-tl__icon" aria-hidden="true">
         <svg class="ui-tl__spinner" viewBox="0 0 16 16">

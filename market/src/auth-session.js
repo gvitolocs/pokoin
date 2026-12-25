@@ -137,6 +137,9 @@ export function readAuthSession(overrideStore) {
       signedIn: true,
       admin,
       silver,
+      // Whether the stored payload stated a role at all. A hint written at sign-in does
+      // not, and the `silver: false` filled in for it is a default, not an answer.
+      roleRead: typeof parsed.silver === 'boolean',
       silverUntil: untilLive ? silverUntil : null,
       availablePkn: Number(parsed.availablePkn) || 0,
       photoUrl: safeAvatarUrl(parsed.photoUrl),
@@ -154,24 +157,29 @@ export function writeAuthSession(session, overrideStore) {
     return;
   }
   const silverUntil = readDate(session.silverUntil);
-  const payload = JSON.stringify({
+  const payload = {
     uid,
     signedIn: true,
-    admin: session.admin === true,
-    silver: session.silver === true,
-    silverUntil: silverUntil ? silverUntil.toISOString() : null,
     availablePkn: Number(session.availablePkn) || 0,
     photoUrl: safeAvatarUrl(session.photoUrl),
     username: sessionUsername(session.username),
-  });
+  };
+  // Only a stated role is stored: a session read back from a role-less hint carries the
+  // defaults `readAuthSession` filled in, and storing those would turn a guess into a fact.
+  // stores/account.js reads a stored `silver` as the profile having been read.
+  const statesRole = session.roleRead !== false;
+  if (statesRole && typeof session.admin === 'boolean') payload.admin = session.admin;
+  if (statesRole && typeof session.silver === 'boolean') payload.silver = session.silver;
+  if (statesRole && 'silverUntil' in session) payload.silverUntil = silverUntil ? silverUntil.toISOString() : null;
+  const json = JSON.stringify(payload);
   if (storage?.setItem) {
     try {
-      storage.setItem(AUTH_SESSION_KEY, payload);
+      storage.setItem(AUTH_SESSION_KEY, json);
     } catch (_) {
       /* quota / private mode */
     }
   }
-  writeCookie(AUTH_SESSION_COOKIE, payload, {
+  writeCookie(AUTH_SESSION_COOKIE, json, {
     maxAgeSec: 60 * 60 * 24 * 30,
     jar: cookieJar(overrideStore),
   });
