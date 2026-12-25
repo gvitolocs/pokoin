@@ -491,18 +491,33 @@ the singles with **no row at all** in `marketplace_blueprint_artists`.
 
 The name comes from the credit line, not from a catalog. `src/illus.rs` is the
 port of `parseOcrArtists` in `market/src/ocr-artists.js`: the first
-`Illus.`-shaped token, the capture up to 80 characters **of the line that carries
-it** — the text under a credit is the card's own, so only a capture that filled
-the whole window is read against the flattened text again — split on `/`, `&`, `,`
-and the word `and`, each part cleaned of set codes, collector numbers and glued
-rules text.
+`Illus.`-shaped token, the capture up to its window of 81 characters **of the line
+that carries** it — the text under a credit is the card's own, so only a capture
+that filled the whole window is read against the flattened text again — split on
+`/`, `&`, `,` and the word `and`, each part cleaned of set codes, collector numbers
+and glued rules text.
 
 That cleaned credit is cut back to its **name head**: its leading tokens, up to
-the first one that ends a name — a set stamp (`DLR`, `SVI`, `PROMO`), a card name
-this run can see, or an English word of the rules and flavour text. A head that is
-still not shaped like a name — a card name, a sentence fragment — is assigned to
-nobody, and a head that matches two different trusted names is assigned to nobody
-either: the credit is ambiguous and the card is noted.
+the first one that ends a name — a set stamp, this card's own name, or an English
+word of the rules and flavour text. A stamp is read from its position and from
+what stands beside it, never from capital letters alone: the card's own set code,
+`PROMO`, letters with a digit among them (`SV4`), a print language (`EN`, `JP`) or
+a short all-capital code with a language, a digit or a bare rarity letter after it
+(`DLR EN`, `SMD A`). An artist written in capitals therefore survives — `Illus.
+KEN NISHIDA` is the book's `Ken Nishida` — and a flavour or rules word ends the
+head only once the head already holds two words, which is what keeps the studio of
+`5ban Graphics` whole. Only this card's name and code reach the cut: another card
+of the run whose name is one of the credit's words changes nothing, so a card is
+decided the same way alone as inside a batch.
+
+The head is then read against the book. A head that is not shaped like a name — a
+card name, a sentence fragment — is refused by every rule that has to guess, and a
+head that matches two different trusted names is refused too: the credit is
+ambiguous and the card is noted. The rule that reads a trusted name in the
+credit's leading words runs before them and looks only at the credit, so a name the
+book holds is written whatever the word in front of it looks like: `Illus. May
+Nakamura` is `May Nakamura`, `May` being a word of the rules text and none of the
+rule's business.
 
 Rules are tried in this order, and an exact match wins over every relaxed one.
 A name is trusted when at least 3 rows of `marketplace_blueprint_artists` carry it
@@ -510,22 +525,36 @@ from a source that is neither `ocr_illus` (this tool's own output) nor
 `same_artwork` (CLIP copying a neighbour); an exact match on a single token needs
 10.
 
-| rule | the name head is | `match_reason` | `confidence` |
+| rule | the credit or its head is | `match_reason` | `confidence` |
 | --- | --- | --- | --- |
-| exact | a leading token run of the credit, or the whole head, that the book trusts | `ocr_illus_3plus` | 0.9 |
-| one word | a single word trusted at 3 votes, with no longer trusted name starting with it | `ocr_illus_solo3` | 0.9 |
+| exact | a leading token run of the credit, or the whole head, that the book trusts; a single token needs 10 votes | `ocr_illus_3plus` | 0.9 |
+| one word | a single word the book trusts at 3 votes but not at the 10 an exact one-word match needs, with no longer trusted name starting with it | `ocr_illus_solo3` | 0.85 |
 | family first | two words written family name first, the reversed pair trusted by the book | `ocr_illus_flip` | 0.85 |
 | given name | one word of five letters or more that is the given name of exactly one artist | `ocr_illus_uniquetoken` | 0.85 |
-| near miss | two words or more that exactly one trusted name truncates to, or sits a letter or two from | `ocr_illus_near` | 0.85 |
+| near miss | two words or more that exactly one trusted name truncates to, or is one misspelled word away from | `ocr_illus_near` | 0.85 |
+
+The near miss is the narrow one of the five. Its two ways of being nearly right —
+a truncation and a misspelling — fill one pool, and two names in it decide
+nothing. The head must fold to eight letters or more; the book's words are matched
+in position, so a name of a different number of words is not this credit's; at most
+one word of the credit may differ from the book's word in that position, and that
+word by one edit (two when either spelling reaches nine letters, none below five).
+A credit whose differing word is another trusted artist's whole word is read as
+that artist rather than as a misspelling of this one: `Ken Saito` belongs to nobody
+when the book holds both `Ken Saitou` and somebody else's `Saito`.
 
 `--apply` writes the **book's spelling**, never the OCR text: `artist` and
 `illustrator` both get it, `normalized_artist` gets the folded key,
 `source='ocr_illus'`, `match_reason` names the rule from the table, `confidence`
-is 0.9 for the two rules that read the book straight and 0.85 for the three that
-had to guess, `source_card_id` is the `ct_id`, and `raw_metadata` keeps the credit
-it read and how many tokens the match needed. The insert is `on conflict
-(blueprint_id) do nothing`, so an artist row that already exists is never
-overwritten. After a write it calls
+is 0.9 for a name read straight out of the credit and 0.85 for the four rules that
+had to guess, `source_card_id` is the `ct_id`, and `raw_metadata` is a json object
+of three fields — `ocr_credit` (the whole cleaned credit), `tokens_used` (how many
+of its tokens the match needed) and `source` (`newset-rust`). Both confidences are
+under the review bar the desk filters at `confidence < 0.92`
+(`missing_reason`'s `low_confidence_artist`), so every row this step writes can be
+listed and reverted, and `match_reason` is what tells the rules apart. The insert
+is `on conflict (blueprint_id) do nothing`, so an artist row that already exists is
+never overwritten. After a write it calls
 `refresh_marketplace_artist_card_counts()`, the same denormalization the older OCR
 fill scripts call.
 

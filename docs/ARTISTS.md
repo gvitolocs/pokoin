@@ -29,11 +29,14 @@ collision stamped fake rarities on artist desks until artist rarity joined
   **insert here**. Never write `candidates.artist` from those jobs.
 - `match_reason` says who wrote the row. The OCR credit reader writes one value per
   matching rule — `ocr_illus_3plus` (a name the credit states exactly),
-  `ocr_illus_solo3` (a trusted one-word name), `ocr_illus_flip` (a name written
-  family name first), `ocr_illus_uniquetoken` (a truncated given name with one
-  owner) and `ocr_illus_near` (a known name a letter or two away) — and the last
-  three land at `confidence=0.85`, under the review bar, so a relaxed match can be
-  listed and reverted without touching the exact ones. The rules are in
+  `ocr_illus_solo3` (a trusted one-word name below the ten votes an exact one needs),
+  `ocr_illus_flip` (a name written family name first), `ocr_illus_uniquetoken` (a
+  truncated given name with one owner) and `ocr_illus_near` (a name the credit
+  truncates to, or is one misspelled word away from) — at `confidence=0.9` for the
+  exact rule and `0.85` for the four that had to guess. Both are under the review
+  bar the desk filters at `confidence < 0.92`, so every row this step writes is
+  reviewable, and `match_reason` is what tells a relaxed match from an exact one and
+  the relaxed rules from each other. The rules are in
   [NEW_SET_IMPORT.md](NEW_SET_IMPORT.md) Artists.
 - Artist desk SQL (`pokoin-rust/crates/catalog-api/src/reads/artist_cards.rs`
   — the Node handlers are retired; see [GAMES.md](GAMES.md) API ownership)
