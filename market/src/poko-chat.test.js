@@ -4,8 +4,26 @@ import {
   isCardTraderSyncPrompt,
   isPriceDropAlertPrompt,
   normalizePokoEvent,
+  pokoAccess,
   pokoEventsSignature,
 } from './poko-chat.js';
+
+test('pokoAccess is signed-out before a session', () => {
+  assert.equal(pokoAccess(), 'signed-out');
+  assert.equal(pokoAccess({ signedIn: false, profileKnown: true, silver: true }), 'signed-out');
+});
+
+test('pokoAccess waits for the profile before it locks', () => {
+  assert.equal(pokoAccess({ signedIn: true, profileKnown: false, silver: false }), 'unknown');
+});
+
+test('pokoAccess locks the assistant for a member without Silver', () => {
+  assert.equal(pokoAccess({ signedIn: true, profileKnown: true, silver: false }), 'locked');
+});
+
+test('pokoAccess opens the assistant for a member with Silver', () => {
+  assert.equal(pokoAccess({ signedIn: true, profileKnown: true, silver: true }), 'open');
+});
 
 test('normalizePokoEvent keeps the sync prompt metadata', () => {
   const metadata = {

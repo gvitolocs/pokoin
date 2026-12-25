@@ -5,6 +5,7 @@ import {
   buildPokoPageContext,
   defaultPokoDeskPrompt,
   mergePokoEvents,
+  POKO_FULL_NAME,
   pokoEventsSignature,
   pokoHistoryHasMore,
   pokoUserTurnKey,
@@ -15,6 +16,11 @@ import {
 } from '@market/poko-chat.js';
 
 const POLL_MS = 4000;
+
+/** The assistant's Silver refusal: a member whose profile said Silver before. */
+function silverRequired(err) {
+  return err?.status === 403 && err?.body?.code === 'silver_required';
+}
 
 function cachedFor(uid) {
   return uid ? readPokoHistory(uid) : { events: [], hasMore: false };
@@ -31,6 +37,7 @@ export function createPokoThread({ uid, signedIn, getBearer, enabled, pathname }
   const [hasMore, setHasMoreSignal] = createSignal(() => cachedFor(uid()).hasMore);
   const [error, setError] = createSignal(() => (uid(), ''));
   const [busy, setBusy] = createSignal(false);
+  const [locked, setLocked] = createSignal(false);
   const active = () => Boolean(enabled() && signedIn() && uid());
   let log = null;
   let pinBottom = true;
@@ -90,7 +97,7 @@ export function createPokoThread({ uid, signedIn, getBearer, enabled, pathname }
           if (pokoEventsSignature(current) !== pokoEventsSignature(next)) setEvents(next);
           setError('');
         } catch (err) {
-          if (live && !current.length) setError(err.message || 'Could not load Poko chat.');
+          if (live && !current.length) setError(err.message || `Could not load the ${POKO_FULL_NAME} chat.`);
         }
       }
       refresh = loadLatest;
@@ -169,7 +176,7 @@ export function createPokoThread({ uid, signedIn, getBearer, enabled, pathname }
     setEvents(mergePokoEvents(current, [mine]));
     try {
       const token = await getBearer();
-      if (!token) throw new Error('Sign in to message Poko.');
+      if (!token) throw new Error(`Sign in to message ${POKO_FULL_NAME}.`);
       const pageContext = buildPokoPageContext({ pathname: path, cards: attached, images: attachedImages });
       const result = await sendPokoChat({
         message: message.trim() || (attached[0]
@@ -208,13 +215,19 @@ export function createPokoThread({ uid, signedIn, getBearer, enabled, pathname }
         ));
       }
       if (result?.source === 'unavailable' || result?.ok === false) {
-        setError(result?.error || 'Poko could not reply. Try again.');
+        setError(result?.error || `${POKO_FULL_NAME} could not reply. Try again.`);
       }
       return result;
     } catch (err) {
+      if (silverRequired(err)) {
+        // Stale profile: the lock replaces the composer, and the typed text stays out of the transcript.
+        setEvents((current || []).filter((row) => row.id !== localId));
+        setLocked(true);
+        return null;
+      }
       // Keep the user's bubble visible; only flag the failure.
       setEvents((current || []).map((row) => (row.id === localId ? { ...row, source: 'send_failed' } : row)));
-      setError(err.message || 'Poko could not reply.');
+      setError(err.message || `${POKO_FULL_NAME} could not reply.`);
       throw err;
     } finally {
       busyNow = false;
@@ -227,6 +240,7 @@ export function createPokoThread({ uid, signedIn, getBearer, enabled, pathname }
     hasMore,
     error,
     busy,
+    locked,
     setLog: (el) => {
       log = el;
       if (el && pinBottom) el.scrollTop = el.scrollHeight;
