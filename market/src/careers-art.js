@@ -13,7 +13,7 @@
  * @property {string} card  Human label for mapping / a11y title
  * @property {string} reason Why this printing for this principle
  * @property {string} [pose] CSS modifier for composition variety
- * @property {{left:number,top:number,width:number,height:number,cardRatio?:number}} [cut] Album art-cut window when mode is art-cut
+ * @property {string} [artRect] Album art-cut window when mode is art-cut: `x y w h` in thousandths of the card
  */
 
 /** Life-at-Pokoin media bleed — floating sleep bubbles (same circle treatment). */
@@ -264,8 +264,9 @@ export const LIFE_STRIP = [
       card: 'Smeargle · Breakthrough 123/162',
       reason: 'Taller careers crop of the Breakthrough illustration — more painter + Smeargle than the tight album window.',
       pose: 'sit-low',
-      // Wider/taller than album POKEMON_ART_CUT so the life tile shows more picture.
-      cut: { left: 0.05, top: 0.08, width: 0.90, height: 0.52, cardRatio: 63 / 88 },
+      // Wider/taller than the Breakthrough album window, in the row's own
+      // rectangle format: art-cut.js reads it and the careers tile draws it.
+      artRect: '50 80 900 520',
     },
   },
   {

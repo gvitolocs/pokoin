@@ -145,7 +145,7 @@ export default function ArtworkZoom(props) {
   return (
     <Show when={full()}>
       <ThumbZoom src={full()} full alt={props.alt || props.name || ''}>
-        <span class="art-cut" style={artCutVars({ name: props.name || '', set: props.set || '', expansion: props.set || '' }, 'album')}>
+        <span class="art-cut" style={artCutVars({ name: props.name || '', set: props.set || '', expansion: props.set || '' }, 'zoom')}>
           <img
             src={cdnFetchUrl(thumb())}
             alt=""

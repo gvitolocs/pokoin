@@ -458,6 +458,7 @@ export default function CardTile(props) {
                   alt={cardImageAlt(card())}
                   cut={cut() && !landscape() && !item()}
                   cutSurface="album"
+                  cutTall={tall()}
                   full={cut()}
                   card={cut() ? card() : undefined}
                   langScans={cut() ? undefined : card().langScans}
