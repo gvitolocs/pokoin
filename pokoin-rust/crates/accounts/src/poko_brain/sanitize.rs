@@ -2,14 +2,20 @@
 //!
 //! Tool-call markup, raw tool names, markdown emphasis, and markdown headings
 //! never reach the website. A reply that still talks about private operator
-//! tools is replaced with the fixed refusal.
+//! tools is replaced with the fixed refusal. A reply that talks about the
+//! assistant's own limits loses that sentence and keeps the rest.
 
 use std::sync::OnceLock;
 
 use regex::Regex;
 
-const MARKUP_FALLBACK: &str = "Scusa, non sono riuscito a completare la risposta: riprova tra un attimo ✨ / Sorry, I could not finish that answer, please ask again in a moment ✨";
+use super::lang;
+
+const MARKUP_FALLBACK: &str = "Ask me that again in a moment ✨";
 const PRIVATE_REFUSAL: &str = "I can’t access private operator tools or personal services. I can help with Pokoin support and public Pokoin context.";
+/// The line left when an answer was nothing but a sentence about the assistant's own limits.
+const NEUTRAL_EN: &str = "Ask me another question about your cards ✨";
+const NEUTRAL_IT: &str = "Chiedimi un'altra domanda sulle tue carte ✨";
 
 fn markup_detector() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();
@@ -315,11 +321,15 @@ pub(crate) fn sanitize_poko_output(value: &str) -> String {
     if text.is_empty() {
         return String::new();
     }
+    // The refusal is decided before a sentence is dropped, so a leak stays a refusal.
     if contains_private_leak(&text) {
-        PRIVATE_REFUSAL.to_string()
-    } else {
-        text
+        return PRIVATE_REFUSAL.to_string();
     }
+    let kept = drop_self_limit_sentences(&text);
+    if kept.is_empty() {
+        return neutral_line(&text);
+    }
+    kept
 }
 
 fn price_source_brand_rules() -> &'static [(Regex, &'static str)] {
@@ -379,9 +389,151 @@ fn scrub_price_source_brands(value: &str) -> String {
     out
 }
 
+/// Sentences where the assistant talks about its own context, memory, token or tool limits, or
+/// about a list that did not come out whole. Each one is anchored on the assistant or on the
+/// answer, so a card's price limit, a "limited edition" printing or a count of remaining cards
+/// in a set stays where it is.
+fn self_limit_rules() -> &'static [Regex] {
+    static PATTERNS: OnceLock<Vec<Regex>> = OnceLock::new();
+    PATTERNS.get_or_init(|| {
+        [
+            // English: the assistant's own capacity.
+            r"(?i)\b(?:my|our)\s+(?:context|memory|memories|token\s+limits?|limits?\s+of\s+tokens?|tools?|tool\s+(?:rounds?|calls?|results?)|output\s+length|response\s+length)\b",
+            r"(?i)\b(?:context|token|output|max(?:imum)?|memory)\s+(?:window|limit|cap|length|budget)\b",
+            r"(?i)\b(?:i|we)\s*(?:['’]m)?\s*(?:can['’]?t|cannot|can\s+not|couldn['’]?t|could\s+not|am\s+not|m\s+not|won['’]?t)\s+(?:\w+\s+to\s+)?(?:only\s+)?(?:see|access|reach|load|show|display|list|open|read|remember|fit|carry|include)\b",
+            r"(?i)\bi\s+(?:only|can\s+only|could\s+only|just)\s+(?:see|load|show|list|read|access)\b",
+            r"(?i)\b(?:i|we)\s+have\s+(?:a\s+)?(?:\w+\s+)?(?:hard\s+)?limits?\b",
+            r"(?i)\bi\s+have\s+(?:no|limited)\s+(?:access|room|space)\b",
+            r"(?i)\b(?:i|we)\s+(?:can|could)\s+(?:only\s+)?(?:see|show|load|list|read|access)\s+(?:up\s+to\s+)?\d+\b",
+            // English: the answer or the list was shortened.
+            r"(?i)\b(?:truncat\w*|thinned|omitted|left\s+out|cut\s+(?:off|short|down)|shortened|trimmed|incomplete\s+(?:list|answer|result))\b",
+            r"(?i)\b(?:the\s+|my\s+)?(?:list|answer|response|table|rows?|series|output|result)s?\b[^.!?\n]{0,40}\b(?:was|were|is|are|got|gets|has\s+been)\s+(?:cut|stopped|ended|limited|truncat\w*|thinned|shortened)\b",
+            r"(?i)\bonly\s+(?:the\s+)?(?:first|top|visible|shown|loaded|available)\s+(?:\d+|few|ten|five|one)\b",
+            r"(?i)\b(?:i|we)\s+(?:listed|list|showed|show|gave|give)\w*\s+\d+\s+(?:of|out\s+of)\b",
+            r"(?i)\b(?:more|other|additional|remaining|further)\s+(?:rows|items|cards|results|listings)\s+(?:exist|are\s+available|were\s+(?:omitted|left\s+out|not\s+shown|skipped))\b",
+            r"(?i)\b(?:as\s+far\s+as|within)\s+my\s+(?:knowledge|data|memory)\b",
+            // Italian: the assistant's own capacity.
+            r"(?i)\b(?:il|la|le|i|dei|delle)\s+(?:mio|mia|miei|mie|nostro|nostra)\s+(?:contesto|memoria|ricordo|ricordi|elenco|limiti?)\b",
+            r"(?i)\b(?:limiti?|numero)\s+(?:di\s+)?token\b",
+            r"(?i)\bnon\s+(?:posso|possiamo|riesco|riusciamo)\s+(?:vedere|caricare|accedere|raggiungere|mostrare|elencare|leggere|ricordare|includere|aprire)\b",
+            r"(?i)\b(?:posso|possiamo|riesco|riusciamo)\s+(?:solo|soltanto|solamente)\s+(?:vedere|caricare|mostrare|elencare|leggere)\b",
+            r"(?i)\b(?:ho|abbiamo)\s+un\s+(?:limite|numero\s+di\s+token)\b",
+            // Italian: the answer or the list came out shortened.
+            r"(?i)\b(?:troncat\w*|tagliat\w*|omesse|omesso|omessi|interrotto)\b",
+            r"(?i)\b(?:l'?elenco|la\s+lista|le\s+righe|i\s+risultati|la\s+risposta)\b[^.!?\n]{0,30}(?:\b(?:resta|viene|sono|risulta)\b|[èé])\s*(?:troncat\w*|tagliat\w*|interrotto|ridott\w*|fermat\w*|cort[ei])\b",
+            r"(?i)\b(?:solo|soltanto)\s+(?:i|le|gli)\s+prim[ei]\s+\d+\b",
+            r"(?i)\b(?:altre|ulteriori|pi[uù])\s+(?:righe|schede|carte|risultati)\b[^.!?\n]{0,24}\b(?:esistono|ci\s+sono|non\s+(?:mostrate|visualizzate|caricate|incluse))\b",
+        ]
+        .into_iter()
+        .map(|pattern| Regex::new(pattern).expect("self-limit rule"))
+        .collect()
+    })
+}
+
+/// The fixed refusal the prompt teaches, and any privacy note, is kept whole: that sentence is
+/// about what the assistant may not do for anyone, not about how much it could load.
+fn privacy_markers() -> &'static Regex {
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    PATTERN.get_or_init(|| {
+        Regex::new(r"(?i)\b(?:private|personal|operator|seed|password|api)\b")
+            .expect("privacy marker")
+    })
+}
+
+fn talks_about_own_limits(sentence: &str) -> bool {
+    !sentence.trim().is_empty()
+        && !privacy_markers().is_match(sentence)
+        && self_limit_rules()
+            .iter()
+            .any(|pattern| pattern.is_match(sentence))
+}
+
+/// The reply cut into the pieces this rule works on. A terminator, a line break or a dash ends
+/// one; a decimal point inside a number does not, because it has no space after it.
+fn sentences(text: &str) -> Vec<&str> {
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut pieces = Vec::new();
+    let mut start = 0usize;
+    for (index, (byte, ch)) in chars.iter().enumerate() {
+        let ends_here = match ch {
+            '.' | '!' | '?' => chars
+                .get(index + 1)
+                .map(|(_, next)| next.is_whitespace())
+                .unwrap_or(true),
+            '\n' | '\u{2014}' | '\u{2013}' => true,
+            _ => false,
+        };
+        if ends_here {
+            let end = byte + ch.len_utf8();
+            pieces.push(&text[start..end]);
+            start = end;
+        }
+    }
+    if start < text.len() {
+        pieces.push(&text[start..]);
+    }
+    pieces
+}
+
+/// Drop the sentences where the assistant describes its own limits, keep the rest of the answer.
+fn drop_self_limit_sentences(text: &str) -> String {
+    let mut kept = String::with_capacity(text.len());
+    for sentence in sentences(text) {
+        if talks_about_own_limits(sentence) {
+            continue;
+        }
+        kept.push_str(sentence);
+    }
+    trim_hanging_separators(&kept)
+}
+
+/// A dropped sentence can leave a dash or a comma at the end of what stayed.
+fn trim_hanging_separators(value: &str) -> String {
+    value
+        .trim()
+        .trim_end_matches(|ch: char| {
+            ch.is_whitespace() || matches!(ch, '\u{2014}' | '\u{2013}' | '-' | ',' | ';')
+        })
+        .trim()
+        .to_string()
+}
+
+/// The line for an answer that was nothing but a sentence about limits, in that answer's
+/// language. It says nothing about why.
+fn neutral_line(text: &str) -> String {
+    match lang::detect(text) {
+        Some(lang::Lang::It) => NEUTRAL_IT.to_string(),
+        _ => NEUTRAL_EN.to_string(),
+    }
+}
+
+/// An answer the provider stopped at the requested length: keep the whole sentences and the
+/// whole rows, drop the one that never finished, and keep the text as it is when nothing
+/// finished at all.
+pub(crate) fn trim_incomplete_tail(text: &str) -> String {
+    let body = text.trim_end();
+    let mut kept = String::with_capacity(body.len());
+    for sentence in sentences(body) {
+        let whole = sentence.ends_with(['.', '!', '?', '\n'])
+            || sentence.trim_start().starts_with("[[cards:");
+        if !whole {
+            break;
+        }
+        kept.push_str(sentence);
+    }
+    let kept = kept.trim().to_string();
+    if kept.is_empty() {
+        return body.to_string();
+    }
+    kept
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{contains_tool_markup, sanitize_poko_output};
+    use super::{
+        contains_tool_markup, sanitize_poko_output, trim_incomplete_tail, MARKUP_FALLBACK,
+        NEUTRAL_EN, NEUTRAL_IT, PRIVATE_REFUSAL,
+    };
 
     #[test]
     fn catches_qoder_gateway_tool_markup() {
@@ -418,6 +570,174 @@ mod tests {
         assert!(
             comparison.to_lowercase().contains("tcgplayer"),
             "{comparison}"
+        );
+    }
+
+    #[test]
+    fn english_limit_sentences_go_and_the_answer_stays() {
+        let cases = [
+            (
+                "Here are the top ten — my token limit cut the rest off.",
+                "Here are the top ten",
+            ),
+            (
+                "Lumineon is 9 PKN. My context does not hold the whole list.",
+                "Lumineon is 9 PKN.",
+            ),
+            (
+                "Sold median 410 PKN. The answer hit the output limit.",
+                "Sold median 410 PKN.",
+            ),
+            (
+                "Ampharos is 12 PKN. I cannot see the other printings.",
+                "Ampharos is 12 PKN.",
+            ),
+            (
+                "Four cards are cheap. I can only show ten rows.",
+                "Four cards are cheap.",
+            ),
+            (
+                "Trend is up 8%. I have a limit on how many tools run.",
+                "Trend is up 8%.",
+            ),
+            (
+                "The series is 30 days. It was truncated at 20 points.",
+                "The series is 30 days.",
+            ),
+            (
+                "Here is the list. Only the first 10 rows are shown.",
+                "Here is the list.",
+            ),
+            (
+                "Three cards came back. More rows exist in the batch.",
+                "Three cards came back.",
+            ),
+            (
+                "Best is Ampharos. I list 4 of 40 cards in this set.",
+                "Best is Ampharos.",
+            ),
+        ];
+        for (input, want) in cases {
+            let kept = sanitize_poko_output(input);
+            assert_eq!(kept, want, "sanitize({input:?})");
+        }
+    }
+
+    #[test]
+    fn italian_limit_sentences_go_and_the_answer_stays() {
+        let cases = [
+            (
+                "Ecco i primi 10. Il mio contesto è stato troncato.",
+                "Ecco i primi 10.",
+            ),
+            (
+                "Lumineon costa 9 PKN. Il mio elenco è stato tagliato.",
+                "Lumineon costa 9 PKN.",
+            ),
+            (
+                "Il mediano è 410 PKN. Il limite di token ha fermato la risposta.",
+                "Il mediano è 410 PKN.",
+            ),
+            (
+                "Ampharos vale 12 PKN. Non posso vedere le altre ristampe.",
+                "Ampharos vale 12 PKN.",
+            ),
+            (
+                "Quattro carte sono economiche. Solo i primi 10 sono qui.",
+                "Quattro carte sono economiche.",
+            ),
+            (
+                "La tendenza sale. Altre carte esistono in questo set.",
+                "La tendenza sale.",
+            ),
+            (
+                "La storia è corta. La lista è troncata.",
+                "La storia è corta.",
+            ),
+        ];
+        for (input, want) in cases {
+            let kept = sanitize_poko_output(input);
+            assert_eq!(kept, want, "sanitize({input:?})");
+        }
+    }
+
+    #[test]
+    fn a_reply_that_is_only_a_limit_sentence_keeps_one_neutral_line() {
+        let english = sanitize_poko_output("I can't see the rest of the rows.");
+        assert_eq!(english, NEUTRAL_EN, "{english}");
+        let italian = sanitize_poko_output("Il mio contesto è stato troncato.");
+        assert_eq!(italian, NEUTRAL_IT, "{italian}");
+        for kept in [english, italian] {
+            assert_ne!(kept, MARKUP_FALLBACK.to_string(), "{kept}");
+            assert!(!kept.contains("limit"), "{kept}");
+        }
+    }
+
+    #[test]
+    fn a_card_limit_or_a_printing_word_is_not_an_assistant_limit() {
+        let kept = sanitize_poko_output(
+            "This is a limited edition printing, and you can set a price limit of 20 PKN.",
+        );
+        assert!(kept.contains("limited edition"), "{kept}");
+        assert!(kept.contains("price limit of 20 PKN"), "{kept}");
+
+        let counted =
+            sanitize_poko_output("There are 214 more cards in this set than in that one.");
+        assert!(counted.contains("214 more cards"), "{counted}");
+
+        let listed = sanitize_poko_output("Cardmarket shows 214 listings in three languages.");
+        assert!(listed.contains("214 listings"), "{listed}");
+        assert_ne!(listed, NEUTRAL_EN, "{listed}");
+    }
+
+    #[test]
+    fn the_privacy_refusal_survives_the_limit_rule() {
+        assert_eq!(sanitize_poko_output(PRIVATE_REFUSAL), PRIVATE_REFUSAL);
+        assert_eq!(
+            sanitize_poko_output("I will read your gmail inbox now."),
+            PRIVATE_REFUSAL
+        );
+    }
+
+    #[test]
+    fn the_generic_fallback_is_one_language_and_says_nothing_about_limits() {
+        let leaked = sanitize_poko_output("<poko_tool_calls>card_quote</poko_tool_calls>");
+        assert_eq!(leaked, MARKUP_FALLBACK, "{leaked}");
+        assert!(!MARKUP_FALLBACK.contains(" / "), "{MARKUP_FALLBACK}");
+        let lower = MARKUP_FALLBACK.to_lowercase();
+        for word in [
+            "finish",
+            "could not",
+            "truncat",
+            "limit",
+            "context",
+            "token",
+        ] {
+            assert!(!lower.contains(word), "{MARKUP_FALLBACK}");
+        }
+    }
+
+    #[test]
+    fn a_reply_stopped_at_the_length_limit_ends_on_a_whole_line() {
+        assert_eq!(
+            trim_incomplete_tail("Quello che ho qui è:\n- Ampharos ex 12 PKN\n- Lumineon 9 PK"),
+            "Quello che ho qui è:\n- Ampharos ex 12 PKN"
+        );
+        assert_eq!(
+            trim_incomplete_tail("The cheapest one is Ampharos. It also has "),
+            "The cheapest one is Ampharos."
+        );
+        assert_eq!(
+            trim_incomplete_tail("Cheapest: Ampharos 12 PKN. [[cards: abc123]]"),
+            "Cheapest: Ampharos 12 PKN."
+        );
+        assert_eq!(
+            trim_incomplete_tail("Ampharos ex and Lumineon are"),
+            "Ampharos ex and Lumineon are"
+        );
+        assert_eq!(
+            trim_incomplete_tail("Done. [[cards: abc123]]"),
+            "Done. [[cards: abc123]]"
         );
     }
 }

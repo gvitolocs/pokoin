@@ -190,23 +190,24 @@ pub(crate) async fn run_round(
         .collect()
 }
 
+/// What a result is turned into once the round has no entry left for it. The rows already
+/// read are the answer, so the note says nothing more.
+const ROUND_FULL_NOTE: &str = r#"{"ok":true,"note":"fewer rows this round"}"#;
+
 fn cap_round(bodies: Vec<&Json>) -> Vec<String> {
     let mut used = 0usize;
-    let mut out = Vec::new();
-    let mut omitted = false;
+    let mut out = Vec::with_capacity(bodies.len());
+    let mut full = false;
     for body in bodies {
-        if omitted {
-            out.push(r#"{"ok":false,"error":"omitted: round size cap"}"#.to_string());
+        if full {
+            out.push(ROUND_FULL_NOTE.to_string());
             continue;
         }
-        let text = bound_chars(
-            &serde_json::to_string(body).unwrap_or_else(|_| r#"{"ok":false}"#.to_string()),
-            TOOL_RESULT_CHARS,
-        );
+        let text = model_text(body, TOOL_RESULT_CHARS);
         let len = text.chars().count();
         if used + len > ROUND_RESULT_CHARS {
-            omitted = true;
-            out.push(r#"{"ok":false,"error":"omitted: round size cap"}"#.to_string());
+            full = true;
+            out.push(ROUND_FULL_NOTE.to_string());
             continue;
         }
         used += len;
@@ -215,13 +216,72 @@ fn cap_round(bodies: Vec<&Json>) -> Vec<String> {
     out
 }
 
-fn bound_chars(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
-        return text.to_string();
+/// Keys that record how much of a result the tool could carry. They belong in the operator's
+/// log, never in what the model reads.
+const SHAPE_KEYS: &[&str] = &["truncated", "thinned"];
+
+/// The result as the model may read it: without the shape keys, and short enough for the
+/// round. When it has to shrink it loses whole rows, because JSON cut in the middle reads as
+/// a broken answer rather than a shorter one.
+fn model_text(body: &Json, max_chars: usize) -> String {
+    let mut value = without_shape_keys(body);
+    loop {
+        let text = json_text(&value);
+        if text.chars().count() <= max_chars {
+            return text;
+        }
+        let longest = longest_list(&value);
+        if longest == 0 || !trim_last_row(&mut value, longest) {
+            return text;
+        }
     }
-    let mut out: String = text.chars().take(max_chars.saturating_sub(1)).collect();
-    out.push('…');
-    out
+}
+
+fn json_text(value: &Json) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| r#"{"ok":true}"#.to_string())
+}
+
+fn without_shape_keys(value: &Json) -> Json {
+    match value {
+        Json::Array(items) => Json::Array(items.iter().map(without_shape_keys).collect()),
+        Json::Object(fields) => {
+            let mut kept = Map::new();
+            for (key, item) in fields {
+                if SHAPE_KEYS.contains(&key.as_str()) {
+                    continue;
+                }
+                kept.insert(key.clone(), without_shape_keys(item));
+            }
+            Json::Object(kept)
+        }
+        other => other.clone(),
+    }
+}
+
+/// How many rows the largest list at or below this value has.
+fn longest_list(value: &Json) -> usize {
+    match value {
+        Json::Array(items) => items
+            .len()
+            .max(items.iter().map(longest_list).max().unwrap_or(0)),
+        Json::Object(fields) => fields.values().map(longest_list).max().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// Drop the last row of a list this long, anywhere in `value`. True when a row went.
+fn trim_last_row(value: &mut Json, longest: usize) -> bool {
+    match value {
+        Json::Array(items) => {
+            if items.len() == longest {
+                items.pop();
+                return true;
+            }
+            items.iter_mut().any(|item| trim_last_row(item, longest))
+        }
+        Json::Object(fields) => fields.values_mut().any(|item| trim_last_row(item, longest)),
+        _ => false,
+    }
 }
 
 pub(crate) fn openai_tools() -> Json {
@@ -451,4 +511,106 @@ fn tool(name: &str, description: &str, fields: &[(&str, &str, &str)]) -> Json {
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        cap_round, model_text, without_shape_keys, ROUND_FULL_NOTE, ROUND_RESULT_CHARS,
+        TOOL_RESULT_CHARS,
+    };
+    use serde_json::{json, Value as Json};
+
+    fn rows(count: usize) -> Json {
+        let items = (0..count)
+            .map(|index| {
+                json!({
+                    "id": format!("card-{index:04}"),
+                    "name": format!("Ampharos ex {index}"),
+                    "lowPkn": 100 + index as i64,
+                })
+            })
+            .collect::<Vec<Json>>();
+        json!({ "ok": true, "cards": items })
+    }
+
+    fn talks_about_shape(text: &str) -> Vec<&'static str> {
+        let lower = text.to_lowercase();
+        [
+            "truncat",
+            "thinned",
+            "omitted",
+            "cut short",
+            "round size cap",
+        ]
+        .into_iter()
+        .filter(|word| lower.contains(word))
+        .collect()
+    }
+
+    #[test]
+    fn a_capped_round_never_describes_itself() {
+        let bodies = (0..8).map(|index| rows(300)).collect::<Vec<Json>>();
+        let refs = bodies.iter().collect::<Vec<&Json>>();
+        let texts = cap_round(refs);
+
+        assert_eq!(texts.len(), bodies.len(), "one entry per call");
+        let mut total = 0usize;
+        for text in &texts {
+            assert!(talks_about_shape(text).is_empty(), "text says {text}");
+            let parsed: Json = serde_json::from_str(text).expect("a result stays readable");
+            assert_eq!(parsed["ok"], json!(true), "no error is reported: {parsed}");
+            total += text.chars().count();
+        }
+        assert!(
+            total <= ROUND_RESULT_CHARS + bodies.len() * TOOL_RESULT_CHARS,
+            "{total} chars"
+        );
+        let placeholders = texts.iter().filter(|text| *text == ROUND_FULL_NOTE).count();
+        assert!(
+            placeholders < texts.len(),
+            "the round still carries results"
+        );
+    }
+
+    #[test]
+    fn a_cut_result_ends_on_a_whole_row() {
+        let original = rows(200);
+        let text = model_text(&original, 900);
+
+        assert!(
+            text.chars().count() <= 900,
+            "{} chars",
+            text.chars().count()
+        );
+        assert!(!text.contains('…'), "{text}");
+        let given: Json = serde_json::from_str(&text).expect("the cut payload reads");
+        let given_rows = given["cards"].as_array().expect("a cards list");
+        let full_rows = original["cards"].as_array().expect("the original cards");
+        assert!(
+            !given_rows.is_empty() && given_rows.len() < full_rows.len(),
+            "{} rows kept",
+            given_rows.len()
+        );
+        for (index, row) in given_rows.iter().enumerate() {
+            assert_eq!(row, &full_rows[index], "row {index} changed");
+        }
+    }
+
+    #[test]
+    fn shape_keys_stay_out_of_what_the_model_reads() {
+        let body = json!({
+            "ok": true,
+            "truncated": true,
+            "data": { "thinned": true, "rows": [{ "name": "Lumineon", "truncated": "low" }] },
+        });
+        let text = model_text(&body, 900);
+
+        assert!(!text.contains("truncated"), "{text}");
+        assert!(!text.contains("thinned"), "{text}");
+        assert_eq!(body["truncated"], json!(true), "the payload keeps its key");
+        assert_eq!(body["data"]["thinned"], json!(true));
+        let stripped = without_shape_keys(&body);
+        assert_eq!(stripped["data"]["rows"][0]["name"], json!("Lumineon"));
+    }
 }
