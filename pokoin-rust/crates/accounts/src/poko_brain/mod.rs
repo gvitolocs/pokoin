@@ -1116,11 +1116,17 @@ mod tests {
         assert_eq!(transport.call_count(), 2, "the retry was taken first");
     }
 
-    /// A retry that came back with nothing to send is not sent, and the turn does not end as a failed
-    /// call because of it: the text the member gets is the one the turn had before asking.
+    /// A retry that came back with nothing to send is not sent, and the turn does not end as a
+    /// failed call because of it: the text the member gets is the one the turn had before asking.
+    /// The scripted answer is a reply rather than an empty body, because a response with no text
+    /// in it is not a reply — `usable` (`providers.rs:575`) turns it into a call that did not
+    /// answer, which `a_retry_that_does_not_answer_counts_as_the_call_it_was` logs as
+    /// `retry-failed`. A control token left in a reply is text, and the cleanup the first answer
+    /// passed leaves nothing of it.
     #[tokio::test]
     async fn a_retried_answer_that_says_nothing_is_not_sent() {
-        let transport = Arc::new(RecordingTransport::answering(&[("", None)]));
+        let said_nothing = "<|im_end|>";
+        let transport = Arc::new(RecordingTransport::new(&[said_nothing]));
         let deps = deps_with(transport.clone());
         let sent = ensure_reply_language(
             &deps,
