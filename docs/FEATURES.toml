@@ -615,8 +615,8 @@ id = "new-set-pipeline"
 name = "Operator gives a new set its OCR text, artists and artwork layout"
 money = false
 entry = []
-proof = []
-status = "unproved"
+proof = ["pokoin-rust/apps/newset/src/illus.rs::a_credit_ends_at_the_line_that_carries_it", "pokoin-rust/apps/newset/src/artists.rs::the_credit_head_is_the_name_and_nothing_after_it", "pokoin-rust/apps/newset/src/artists.rs::a_one_word_name_the_book_trusts_is_accepted", "pokoin-rust/apps/newset/src/artists.rs::a_truncated_given_name_with_one_owner_is_accepted", "pokoin-rust/apps/newset/src/artists.rs::a_name_written_family_name_first_is_accepted", "pokoin-rust/apps/newset/src/artists.rs::a_near_miss_of_a_known_name_is_accepted", "pokoin-rust/apps/newset/src/artists.rs::every_rule_records_its_own_reason", "pokoin-rust/apps/newset/src/artists.rs::the_credits_seen_in_production_resolve_as_expected"]
+status = "partial"
 
 [[flow]]
 id = "competitive-limitless"

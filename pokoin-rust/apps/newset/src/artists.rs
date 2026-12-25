@@ -3,17 +3,17 @@
 //! replaced by the rule the brief of change SP-C003 sets — a cleaned credit is
 //! accepted when the artist book already trusts that name.
 //!
-//! Real OCR puts the set code on the line after the credit, so a candidate reads
-//! `Kouki Saitou G PARD`, not `Kouki Saitou`. A candidate is therefore matched by
-//! its longest token prefix (`match_credit`) against the names the book agrees on
-//! [`Known`], and what is written is the KNOWN spelling, not the OCR text.
+//! Real OCR puts the set code on the line after the credit and the card's own text
+//! under it, so a candidate reads `Kouki Saitou G PARD`, not `Kouki Saitou`. The
+//! credit is therefore cut back to its name head ([`illus::credit_head`]) and matched
+//! against the names the book agrees on [`Known`] by the rules of [`match_credit`],
+//! and what is written is the KNOWN spelling, not the OCR text.
 //!
 //! The insert is the JS one: `artist` and `illustrator` both get the name,
 //! `normalized_artist` gets the folded form, `source='ocr_illus'`,
-//! `source_card_id` is the ct_id (not the public card id), `confidence=0.9`,
-//! `match_reason='ocr_illus_3plus'`, and `on conflict (blueprint_id) do nothing`;
-//! `raw_metadata` carries the credit that was read and how many tokens of it the
-//! match needed.
+//! `source_card_id` is the ct_id (not the public card id), `raw_metadata` carries the
+//! credit that was read and how many tokens of it the match needed, and
+//! `confidence`/`match_reason` say which rule wrote the row.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
@@ -30,8 +30,9 @@ use crate::notes::{self, Note};
 /// (this tool's own output) nor `same_artwork` (CLIP copying a neighbour), so the
 /// vote comes from a real credit — CardTrader, OCR of a western scan, pkmncards.
 pub const ACCEPT_VOTES: i64 = 3;
-/// A one-token prefix — `PLANETA`, `Kouki` — is a whole word of nothing else, so
-/// it needs many more votes before it is trusted, and never wins on three.
+/// A one-token prefix — `PLANETA`, `Kouki` — is a whole word of nothing else, so an
+/// exact match on it needs many more votes than the rules that look the token up in
+/// a longer known name.
 pub const SOLO_VOTES: i64 = 10;
 /// How many leading tokens of a credit a match may consume at most: a name is
 /// two or three words, and the fourth is where set codes live.
@@ -40,8 +41,18 @@ pub const CREDIT_TOKENS: usize = 4;
 pub const CHUNK: usize = 400;
 /// `fill-missing-artists-from-ocr-io.js` wrote `0.9` for every OCR fill.
 pub const CONFIDENCE: &str = "0.9";
+/// The confidence of a match that needed a rule short of an exact one: low enough to
+/// land in the review queue that reads `confidence < 0.92`.
+pub const CONFIDENCE_NEAR: &str = "0.85";
 pub const SOURCE: &str = "ocr_illus";
-pub const MATCH_REASON: &str = "ocr_illus_3plus";
+/// The shortest a book key may be for a credit to be read as its truncation. A folded
+/// key is ASCII letters, so its byte length is its letter count.
+pub const NEAR_KEY_LETTERS: usize = 8;
+/// A book key this long tolerates two edited letters rather than one.
+pub const NEAR_LONG_KEY_LETTERS: usize = 12;
+/// The fewest letters a one-token credit needs before it may be read as the given
+/// name of a longer known artist.
+pub const UNIQUE_TOKEN_LETTERS: usize = 5;
 /// `scripts/fill-missing-artists-from-ocr-io.js:227-231`: the SQL function that
 /// denormalizes the artist book onto the card rows. Called once after `--apply`
 /// wrote something, never when nothing was written.
@@ -125,6 +136,59 @@ pub fn merge(map: &mut HashMap<i64, OcrText>, ct_id: i64, record: OcrText) {
     }
 }
 
+/// Which rule accepted a credit. Every written row carries the rule's
+/// `match_reason`, so a name assigned by a relaxed rule can be listed, reviewed and
+/// reverted without touching the exact matches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rule {
+    /// A leading token prefix of the credit, or its whole name head, folds to a
+    /// known key the book trusts.
+    Exact,
+    /// The head is one word the book trusts at [`ACCEPT_VOTES`] votes, and no longer
+    /// known name starts with that word.
+    Solo,
+    /// The head is two words written family name first, and the reversed pair is a
+    /// known key.
+    Flip,
+    /// The head is one word that is the given name of exactly one known artist.
+    UniqueToken,
+    /// The head is a truncation of, or one or two letters from, exactly one known
+    /// name.
+    Near,
+}
+
+impl Rule {
+    /// The `match_reason` column: the rule that fired, as the artist book has always
+    /// spelled it.
+    pub fn match_reason(self) -> &'static str {
+        match self {
+            Self::Exact => "ocr_illus_3plus",
+            Self::Solo => "ocr_illus_solo3",
+            Self::Flip => "ocr_illus_flip",
+            Self::UniqueToken => "ocr_illus_uniquetoken",
+            Self::Near => "ocr_illus_near",
+        }
+    }
+
+    /// The `confidence` column.
+    pub fn confidence(self) -> &'static str {
+        match self {
+            Self::Exact | Self::Solo => CONFIDENCE,
+            Self::Flip | Self::UniqueToken | Self::Near => CONFIDENCE_NEAR,
+        }
+    }
+}
+
+/// What a rule found in the book.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Match {
+    /// The spelling from the artist book, never the OCR spelling.
+    pub artist: String,
+    /// How many leading tokens of the credit the match read.
+    pub tokens: usize,
+    pub rule: Rule,
+}
+
 /// An accepted card: the name to write plus the credit it was read from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Accepted {
@@ -134,6 +198,8 @@ pub struct Accepted {
     pub credit: String,
     /// How many leading tokens of that credit the match consumed.
     pub tokens: usize,
+    /// The rule that wrote the row.
+    pub rule: Rule,
 }
 
 /// What the artist step decided for one card.
@@ -152,20 +218,24 @@ pub enum Outcome {
 /// One key holds the TOTAL votes of every spelling that folds to it — `Kouki
 /// Saitou` twice and `Kouki  Saitou` twice is one known name with four votes, not
 /// two unknown ones — and the display form is the most frequent spelling, the
-/// shorter one on a tie. The vote count decides whether a prefix is trusted at
-/// all, and is what keeps a one-token prefix like `Kouki` — the given name of a
-/// two-word artist — out.
+/// shorter one on a tie. The vote count decides whether a name is trusted at all.
+/// The keys are also indexed by the first token of their display spelling, which is
+/// how a credit that gives only `Kouki` can tell a one-word artist from the given
+/// name of a longer one.
 #[derive(Clone, Debug, Default)]
 pub struct Known {
     by_key: HashMap<String, KnownName>,
+    by_first: HashMap<String, BTreeSet<String>>,
 }
 
-/// Votes for one folded key: the total, and the spelling they came mostly from.
+/// Votes for one folded key: the total, the spelling they came mostly from, and
+/// whether that spelling is more than one word.
 #[derive(Clone, Debug, Default)]
 struct KnownName {
     display: String,
     votes: i64,
     top: i64,
+    multi: bool,
 }
 
 impl Known {
@@ -191,12 +261,33 @@ impl Known {
         if key.is_empty() || display.is_empty() || votes <= 0 {
             return;
         }
+        let words: Vec<&str> = display.split_whitespace().collect();
+        let first = words.first().map(|word| illus::fold_artist_key(word)).unwrap_or_default();
+        let multi = words.len() > 1;
+        if !first.is_empty() {
+            self.by_first.entry(first.clone()).or_default().insert(key.clone());
+        }
         let entry = self.by_key.entry(key).or_default();
         entry.votes += votes;
-        if votes > entry.top || (votes == entry.top && display.len() < entry.display.len()) {
+        if votes > entry.top
+            || (votes == entry.top && display.chars().count() < entry.display.chars().count())
+        {
             entry.display = display.to_string();
             entry.top = votes;
+            entry.multi = multi;
         }
+    }
+
+    /// The trusted names whose display spelling begins with this folded token. A
+    /// credit that stops at that token either belongs to one of them or to none.
+    fn trusted_from(&self, first: &str) -> Vec<&KnownName> {
+        let Some(keys) = self.by_first.get(first) else {
+            return Vec::new();
+        };
+        keys.iter()
+            .filter_map(|key| self.by_key.get(key))
+            .filter(|name| name.votes >= ACCEPT_VOTES)
+            .collect()
     }
 
     /// Total votes behind the key this name folds to.
@@ -205,51 +296,247 @@ impl Known {
             .get(&illus::fold_artist_key(display))
             .map(|name| name.votes)
     }
+
+    /// The book's name for a folded key, once its total votes reach `need`.
+    fn trusted(&self, key: &str, need: i64) -> Option<&KnownName> {
+        self.by_key.get(key).filter(|name| name.votes >= need)
+    }
 }
 
-/// The accepted rule: `credit` names a known artist when one of its leading token
-/// prefixes — the longest first, at most [`CREDIT_TOKENS`] tokens — folds to a
-/// known key whose total votes reach [`ACCEPT_VOTES`]; a single-token prefix folds
-/// to a word that has to be a name on its own, so it needs [`SOLO_VOTES`].
+/// The rules that read a credit against the book, in the order they are tried. An
+/// exact match wins over every relaxed one, and a head that is not shaped like a name
+/// is tried against none of them: [`illus::Head::is_name_shaped`] is the veto.
 ///
-/// The real sample `Kouki Saitou G PARD` is the case the whole-string comparison
-/// lost: `G PARD` is the next line of the scan — the expansion code and the
-/// collector number — that the credit regex swallowed because it runs to the
-/// following blank line. The 2-token prefix is the artist, so the trailing junk
-/// costs nothing.
-pub fn match_credit(credit: &str, known: &Known) -> Option<(String, usize)> {
-    let tokens: Vec<&str> = credit.split_whitespace().collect();
+/// 1. an exact leading token prefix of the credit — the rule the tool has always
+///    had, and the reason the real sample `Kouki Saitou G PARD` still lands: the 2-token
+///    prefix is the artist, so the trailing set code costs nothing;
+/// 2. [`Rule::Solo`], a one-word name the book trusts at three votes;
+/// 3. an exact match on the whole name head, once the text after the name is cut;
+/// 4. [`Rule::Flip`], a two-word head written family name first;
+/// 5. [`Rule::UniqueToken`], a one-word head that is the given name of exactly one
+///    known artist;
+/// 6. [`Rule::Near`], a head that is a truncation of, or a letter or two from, exactly
+///    one known name.
+///
+/// Where two different known names are candidates under a relaxed rule, nothing is
+/// assigned: the credit is ambiguous, and the note is what a person reads.
+pub fn match_credit(credit: &str, head: &illus::Head, known: &Known) -> Option<Match> {
+    if !head.is_name_shaped {
+        return None;
+    }
+    let credit_words: Vec<&str> = credit.split_whitespace().collect();
+    let head_words: Vec<&str> = head.tokens.iter().map(String::as_str).collect();
+    if let Some((artist, tokens)) = exact_prefix(&credit_words, known) {
+        return Some(Match { artist, tokens, rule: Rule::Exact });
+    }
+    if let Some(artist) = solo_name(&head_words, known) {
+        return Some(Match { artist, tokens: 1, rule: Rule::Solo });
+    }
+    if let Some((artist, tokens)) = exact_prefix(&head_words, known) {
+        return Some(Match { artist, tokens, rule: Rule::Exact });
+    }
+    if let Some(artist) = flipped(&head_words, known) {
+        return Some(Match { artist, tokens: 2, rule: Rule::Flip });
+    }
+    if let Some(artist) = unique_owner(&head_words, known) {
+        return Some(Match { artist, tokens: 1, rule: Rule::UniqueToken });
+    }
+    near_head(&head_words, known)
+}
+
+/// `credit` names a known artist when one of its leading token prefixes — the longest
+/// first, at most [`CREDIT_TOKENS`] tokens — folds to a known key whose total votes
+/// reach [`ACCEPT_VOTES`]; a single-token prefix folds to a word that has to be a name
+/// on its own, so it needs [`SOLO_VOTES`].
+fn exact_prefix(tokens: &[&str], known: &Known) -> Option<(String, usize)> {
     let take = tokens.len().min(CREDIT_TOKENS);
     for count in (1..=take).rev() {
-        let joined = tokens[..count].join(" ");
-        let key = illus::fold_artist_key(&joined);
+        let key = illus::fold_artist_key(&tokens[..count].join(" "));
         if key.is_empty() {
             continue;
         }
         let need = if count == 1 { SOLO_VOTES } else { ACCEPT_VOTES };
-        if let Some(name) = known.by_key.get(&key).filter(|name| name.votes >= need) {
+        if let Some(name) = known.trusted(&key, need) {
             return Some((name.display.clone(), count));
         }
     }
     None
 }
 
-/// The decision for one card, as a pure function of its OCR text, whether a
-/// picture is stored, and the names the artist book agrees on.
+/// A one-word head the book trusts at three votes, refused when a longer known name
+/// starts with the same word: then the credit has named nobody in particular.
+fn solo_name(head: &[&str], known: &Known) -> Option<String> {
+    let [first] = head else {
+        return None;
+    };
+    let key = illus::fold_artist_key(first);
+    let Some(name) = known.trusted(&key, ACCEPT_VOTES) else {
+        return None;
+    };
+    if known.trusted_from(&key).iter().any(|owner| owner.multi) {
+        return None;
+    }
+    Some(name.display.clone())
+}
+
+/// A two-word head written family name first, accepted when the forward order missed
+/// and the reversed pair is a known name. The book's spelling is what is written, so
+/// the artist desk does not split.
+fn flipped(head: &[&str], known: &Known) -> Option<String> {
+    let [given, family] = head else {
+        return None;
+    };
+    let key = illus::fold_artist_key(&format!("{family} {given}"));
+    let Some(name) = known.trusted(&key, ACCEPT_VOTES) else {
+        return None;
+    };
+    Some(name.display.clone())
+}
+
+/// A one-word head that is the given name of exactly one known artist, so the credit
+/// is that name with its family cut off. `market/src/ocr-artists.js:359-372`, with the
+/// length floor of `:360` and this tool's own vote bar.
+fn unique_owner(head: &[&str], known: &Known) -> Option<String> {
+    let [first] = head else {
+        return None;
+    };
+    let key = illus::fold_artist_key(first);
+    if key.chars().count() < UNIQUE_TOKEN_LETTERS {
+        return None;
+    }
+    let owners = known.trusted_from(&key);
+    let [only] = owners.as_slice() else {
+        return None;
+    };
+    Some(only.display.clone())
+}
+
+/// A head that is a truncation of, or a letter or two away from, exactly one known
+/// name. The head's prefixes of two tokens or more are tried, the longest first, and a
+/// one-token head is never fuzzied: one word a letter off is a different person as
+/// often as it is the same one.
+fn near_head(head: &[&str], known: &Known) -> Option<Match> {
+    let take = head.len().min(CREDIT_TOKENS);
+    for count in (2..=take).rev() {
+        let fold = illus::fold_artist_key(&head[..count].join(" "));
+        if fold.is_empty() {
+            continue;
+        }
+        let cut = cut_names(&fold, known);
+        if cut.len() > 1 {
+            return None;
+        }
+        if let Some(name) = cut.first() {
+            return Some(near_match(name, count));
+        }
+        let close = close_names(&fold, known);
+        if close.len() > 1 {
+            return None;
+        }
+        if let Some(name) = close.first() {
+            return Some(near_match(name, count));
+        }
+    }
+    None
+}
+
+/// The trusted names `fold` is a truncation of: longer than the head, and long enough
+/// that the head is not a word of its own.
+fn cut_names(fold: &str, known: &Known) -> Vec<&KnownName> {
+    known
+        .by_key
+        .iter()
+        .filter(|(key, name)| key.as_str() != fold && name.votes >= ACCEPT_VOTES)
+        .filter(|(key, _)| key.len() >= NEAR_KEY_LETTERS && key.starts_with(fold))
+        .map(|(_, name)| name)
+        .collect()
+}
+
+/// The trusted names a letter or two away from `fold`.
+fn close_names(fold: &str, known: &Known) -> Vec<&KnownName> {
+    known
+        .by_key
+        .iter()
+        .filter(|(key, name)| key.as_str() != fold && name.votes >= ACCEPT_VOTES)
+        .filter(|(key, _)| within_edits(key.as_str(), fold))
+        .map(|(_, name)| name)
+        .collect()
+}
+
+/// Whether a known key sits inside the edit radius of a credit: the length gap alone
+/// rules most of the book out before a distance is computed for it.
+fn within_edits(key: &str, fold: &str) -> bool {
+    let allowed = edits_allowed(key.len(), fold.len());
+    if key.len().abs_diff(fold.len()) > allowed {
+        return false;
+    }
+    key_distance(key.as_bytes(), fold.as_bytes()) <= allowed
+}
+
+fn near_match(name: &KnownName, tokens: usize) -> Match {
+    Match {
+        artist: name.display.clone(),
+        tokens,
+        rule: Rule::Near,
+    }
+}
+
+/// How many edits a credit may be from a known name: none below five letters, one up
+/// to [`NEAR_LONG_KEY_LETTERS`], two beyond it. `market/src/ocr-artists.js:277-285` is
+/// the shape of the radius; the bar is lower than that one, because a wrong name here
+/// is copied over the artwork group and becomes an artist album on the desk.
+fn edits_allowed(key_letters: usize, credit_letters: usize) -> usize {
+    let longest = key_letters.max(credit_letters);
+    if longest < 5 {
+        return 0;
+    }
+    usize::from(longest >= NEAR_LONG_KEY_LETTERS) + 1
+}
+
+/// The Levenshtein distance of two folded keys, ported from
+/// `market/src/ocr-artists.js:258-275`: insertions, deletions and substitutions.
+fn key_distance(left: &[u8], right: &[u8]) -> usize {
+    let mut previous: Vec<usize> = (0..=right.len()).collect();
+    let mut current = vec![0usize; right.len() + 1];
+    for (row, letter) in left.iter().enumerate() {
+        current[0] = row + 1;
+        for (column, other) in right.iter().enumerate() {
+            let kept = previous[column] + usize::from(letter != other);
+            current[column + 1] = kept.min(previous[column + 1] + 1).min(current[column] + 1);
+        }
+        previous.clone_from(&current);
+    }
+    previous[right.len()]
+}
+
+/// The decision for one card, as a pure function of its OCR text, whether a picture
+/// is stored, the names the artist book agrees on and the card names of this run.
 ///
 /// Text wins over the picture: a card that has usable OCR but no stored picture
 /// now still gets its artist, and `no_picture` is left for the cards that can
-/// never be read at all.
-pub fn decide(record: Option<&OcrText>, has_picture: bool, known: &Known) -> Outcome {
+/// never be read at all. An `unknown_name` note records the credit's name head, which
+/// is the part a person has to look up.
+pub fn decide(
+    record: Option<&OcrText>,
+    has_picture: bool,
+    known: &Known,
+    card_names: &BTreeSet<String>,
+) -> Outcome {
     let text = record.map(|record| record.text.trim()).unwrap_or("");
     if !text.is_empty() {
         let names = illus::parse_ocr_artists(text);
+        let mut head: Option<String> = None;
         for name in &names {
-            if let Some((artist, tokens)) = match_credit(name, known) {
+            let credit_head = illus::credit_head(name, card_names);
+            if head.is_none() {
+                head = Some(credit_head.text.clone());
+            }
+            if let Some(found) = match_credit(name, &credit_head, known) {
                 return Outcome::Accept(Accepted {
-                    artist,
+                    artist: found.artist,
                     credit: name.clone(),
-                    tokens,
+                    tokens: found.tokens,
+                    rule: found.rule,
                 });
             }
         }
@@ -263,7 +550,7 @@ pub fn decide(record: Option<&OcrText>, has_picture: bool, known: &Known) -> Out
         }
         return Outcome::Note {
             reason: notes::REASON_UNKNOWN_NAME,
-            detail: notes::detail(&names[0]),
+            detail: notes::detail(&head.unwrap_or_default()),
         };
     }
     if has_picture {
@@ -305,8 +592,11 @@ impl Plan {
         let mut lines = Vec::with_capacity(self.accepted.len() + self.notes.len() + 1);
         for (ct_id, hit) in &self.accepted {
             lines.push(format!(
-                "would insert {ct_id} artist={} tokens={} credit={}",
-                hit.artist, hit.tokens, hit.credit
+                "would insert {ct_id} artist={} tokens={} reason={} credit={}",
+                hit.artist,
+                hit.tokens,
+                hit.rule.match_reason(),
+                hit.credit
             ));
         }
         for note in &self.notes {
@@ -506,13 +796,20 @@ pub fn decide_all(
     texts: &HashMap<i64, OcrText>,
     known: &Known,
 ) -> Plan {
+    // The card names this run can see, folded: a credit line that continues with one
+    // is reading the card, not an artist.
+    let card_names: BTreeSet<String> = rows
+        .iter()
+        .map(|card| illus::fold_artist_key(&card.name))
+        .filter(|key| !key.is_empty())
+        .collect();
     let mut out = Plan {
         candidates: rows.len(),
         ..Plan::default()
     };
     for card in rows {
         let record = texts.get(&card.ct_id);
-        let outcome = decide(record, card.object_key.is_some(), known);
+        let outcome = decide(record, card.object_key.is_some(), known, &card_names);
         match outcome {
             Outcome::Accept(hit) => out.accepted.push((card.ct_id, hit)),
             Outcome::Note { reason, detail } => {
@@ -555,24 +852,32 @@ pub async fn plan(
     Ok(out)
 }
 
-/// The credit that produced a match and how much of it the match needed.
+/// The credit that produced a match, how much of it the match needed, and which
+/// program wrote the row.
 pub fn raw_metadata(credit: &str, tokens: usize) -> Value {
-    serde_json::json!({ "ocr_credit": credit, "tokens_used": tokens })
+    serde_json::json!({
+        "ocr_credit": credit,
+        "tokens_used": tokens,
+        "source": "newset-rust",
+    })
 }
 
 /// One artist row, exactly eleven columns and eleven values in the order
 /// [`insert_sql`] lists them: the ct_id in both id columns, the same name in both
 /// spelling columns, `source='ocr_illus'`, `source_card_id` the ct_id as text, no
-/// source url, `confidence` 0.9, `match_reason` naming the rule that fired and the
-/// credit as `raw_metadata`. `on conflict do nothing`, so an artist a human wrote
-/// first is never overwritten.
-pub fn insert_sql(table: &str) -> String {
+/// source url, the rule's `confidence` and `match_reason` and the credit as
+/// `raw_metadata`. `on conflict (blueprint_id) do nothing`, so an artist a human wrote
+/// first is never overwritten. The two values that describe the rule are written into
+/// the statement, so the row still carries four bind parameters.
+pub fn insert_sql(table: &str, rule: Rule) -> String {
+    let confidence = rule.confidence();
+    let match_reason = rule.match_reason();
     format!(
         "insert into {table}
    (blueprint_id, ct_id, artist, illustrator, normalized_artist, source, source_card_id,
     source_url, confidence, match_reason, raw_metadata)
- values ($1, $1, $2, $2, $3, '{SOURCE}', cast($1 as text), '', cast({CONFIDENCE} as numeric),
-         '{MATCH_REASON}', $4::jsonb)
+ values ($1, $1, $2, $2, $3, '{SOURCE}', cast($1 as text), '', cast({confidence} as numeric),
+         '{match_reason}', $4::jsonb)
 on conflict (blueprint_id) do nothing"
     )
 }
@@ -601,7 +906,6 @@ impl Echo {
 pub async fn apply(db: &mut Db, plan: &Plan, echo: &mut Echo) -> Result<usize, String> {
     let artists = db.t("marketplace_blueprint_artists");
     let notes_table = db.t(crate::db::NOTES_TABLE);
-    let sql = insert_sql(&artists);
     let mut inserted = 0usize;
     for chunk in plan.accepted.chunks(CHUNK) {
         sqlx::query("begin")
@@ -613,6 +917,7 @@ pub async fn apply(db: &mut Db, plan: &Plan, echo: &mut Echo) -> Result<usize, S
         for (ct_id, hit) in chunk {
             let normalized = illus::normalized_artist_key(&hit.artist);
             let raw = raw_metadata(&hit.credit, hit.tokens);
+            let sql = insert_sql(&artists, hit.rule);
             let result = sqlx::query(&sql)
                 .bind(ct_id)
                 .bind(&hit.artist)
@@ -621,7 +926,17 @@ pub async fn apply(db: &mut Db, plan: &Plan, echo: &mut Echo) -> Result<usize, S
                 .execute(&mut db.conn)
                 .await;
             match result {
-                Ok(written) => mine += written.rows_affected() as usize,
+                Ok(written) => {
+                    let went_in = written.rows_affected() == 1;
+                    mine += usize::from(went_in);
+                    if went_in {
+                        echo.say(format!(
+                            "newset artists: {ct_id} {} via {}",
+                            hit.artist,
+                            hit.rule.match_reason()
+                        ));
+                    }
+                }
                 Err(error) => {
                     failed = Some(db.why("the artist insert failed", error));
                     break;
@@ -675,4 +990,466 @@ pub async fn refresh_counts(db: &mut Db, inserted: usize, echo: &mut Echo) -> Re
         .map_err(|error| db.why("the artist count refresh failed", error))?;
     echo.say("artist counts: refreshed");
     Ok(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One row of a test table: a credit, the book it is read against, the card names
+    /// the run can see, and what the artist step owes for it.
+    #[derive(Debug)]
+    struct Row {
+        text: &'static str,
+        votes: &'static [(&'static str, i64)],
+        cards: &'static [&'static str],
+        expected: Expected,
+    }
+
+    #[derive(Debug)]
+    enum Expected {
+        /// The artist, how many credit tokens the rule read, and which rule fired.
+        Hit(&'static str, usize, Rule),
+        /// The note reason and the detail it carries.
+        Miss(&'static str, &'static str),
+    }
+
+    /// The book as `known_names` builds it: spellings and the votes behind them, so no
+    /// test walks past the vote rule.
+    fn book(rows: &[(&str, i64)]) -> Known {
+        let mut known = Known::new();
+        for (display, votes) in rows {
+            known.record(display, *votes);
+        }
+        known
+    }
+
+    fn cards(names: &[&str]) -> BTreeSet<String> {
+        names.iter().copied().map(illus::fold_artist_key).collect()
+    }
+
+    fn outcome(text: &str, rows: &[(&str, i64)], names: &[&str]) -> Outcome {
+        let record = OcrText {
+            text: text.to_string(),
+            ok: true,
+        };
+        decide(Some(&record), true, &book(rows), &cards(names))
+    }
+
+    fn check(rows: &[Row]) {
+        for row in rows {
+            let got = outcome(row.text, row.votes, row.cards);
+            match (&got, &row.expected) {
+                (Outcome::Accept(hit), Expected::Hit(artist, tokens, rule)) => {
+                    let want = (*artist, *tokens, *rule);
+                    let got = (hit.artist.as_str(), hit.tokens, hit.rule);
+                    assert_eq!(got, want, "credit {:?}", row.text);
+                }
+                (Outcome::Note { reason, detail }, Expected::Miss(want, want_detail)) => {
+                    let got = (*reason, detail.as_str());
+                    let want = (*want, *want_detail);
+                    assert_eq!(got, want, "credit {:?}", row.text);
+                }
+                (got, want) => panic!("credit {:?}: got {got:?}, want {want:?}", row.text),
+            }
+        }
+    }
+
+    /// A credit is read from the line that carries it, and cut back to its name head:
+    /// the text under a name is the card's own, not part of the name.
+    #[test]
+    fn the_credit_head_is_the_name_and_nothing_after_it() {
+        let empty = BTreeSet::new();
+        for (credit, text, shaped) in [
+            ("Kanami Ogata it stores in the fruit on its head", "Kanami Ogata", true),
+            ("5ban Graphics Pok", "5ban Graphics", true),
+            ("the Active Spot", "the Active Spot", false),
+            ("Minahamu H PROMO", "Minahamu", true),
+        ] {
+            let head = illus::credit_head(credit, &empty);
+            let got = (head.text.as_str(), head.is_name_shaped);
+            assert_eq!(got, (text, shaped), "credit {credit:?}");
+        }
+        let purrloin = cards(&["Purrloin"]);
+        let head = illus::credit_head(
+            "Hachinana Purrloin steals from people for fun",
+            &purrloin,
+        );
+        assert_eq!(head.text, "Hachinana");
+        assert!(head.is_name_shaped, "card name as a person: {head:?}");
+
+        check(&[
+            Row {
+                text: "Illus. Nakano Satoshi SMD A\n",
+                votes: &[],
+                cards: &[],
+                expected: Expected::Miss(notes::REASON_UNKNOWN_NAME, "Nakano Satoshi"),
+            },
+            Row {
+                text: "Illus. Minahamu H PROMO\n",
+                votes: &[],
+                cards: &[],
+                expected: Expected::Miss(notes::REASON_UNKNOWN_NAME, "Minahamu"),
+            },
+            Row {
+                text: "Illus. 5ban Graphics Pok\n",
+                votes: &[("5ban Graphics", ACCEPT_VOTES)],
+                cards: &[],
+                expected: Expected::Hit("5ban Graphics", 2, Rule::Exact),
+            },
+            Row {
+                text: "Illus. Kanami Ogata it stores in the fruit on its head. It can easily go DLR EN\n",
+                votes: &[],
+                cards: &[],
+                expected: Expected::Miss(notes::REASON_UNKNOWN_NAME, "Kanami Ogata"),
+            },
+            Row {
+                text: "Illus. Ken Sugimori\n",
+                votes: &[("Ken Sugimori", ACCEPT_VOTES)],
+                cards: &[],
+                expected: Expected::Hit("Ken Sugimori", 2, Rule::Exact),
+            },
+        ]);
+    }
+
+    /// A one-word name the book trusts at three votes is the artist, as long as no
+    /// longer known name starts with that word.
+    #[test]
+    fn a_one_word_name_the_book_trusts_is_accepted() {
+        check(&[
+            Row {
+                text: "Illus. Fuzichoco PROMO\n",
+                votes: &[("Fuzichoco", ACCEPT_VOTES)],
+                cards: &[],
+                expected: Expected::Hit("Fuzichoco", 1, Rule::Solo),
+            },
+            Row {
+                text: "Illus. Kouki PROMO\n",
+                votes: &[("Kouki", ACCEPT_VOTES), ("Kouki Saitou", ACCEPT_VOTES)],
+                cards: &[],
+                expected: Expected::Miss(notes::REASON_UNKNOWN_NAME, "Kouki"),
+            },
+            Row {
+                text: "Illus. Fuzichoco\n",
+                votes: &[("Fuzichoco", 9)],
+                cards: &[],
+                expected: Expected::Hit("Fuzichoco", 1, Rule::Solo),
+            },
+            Row {
+                text: "Illus. tayu\n",
+                votes: &[("tayu", 1)],
+                cards: &[],
+                expected: Expected::Miss(notes::REASON_UNKNOWN_NAME, "tayu"),
+            },
+            Row {
+                text: "Illus. PLANETA SVI EN\n",
+                votes: &[("PLANETA", 12)],
+                cards: &[],
+                expected: Expected::Hit("PLANETA", 1, Rule::Exact),
+            },
+            Row {
+                text: "Illus. PLANETA SVI EN\n",
+                votes: &[
+                    ("PLANETA", ACCEPT_VOTES),
+                    ("Planeta Wisteria", ACCEPT_VOTES),
+                ],
+                cards: &[],
+                expected: Expected::Miss(notes::REASON_UNKNOWN_NAME, "PLANETA"),
+            },
+            Row {
+                text: "Illus. Kouki Saitou G PARD\n",
+                votes: &[("Kouki Saitou", ACCEPT_VOTES)],
+                cards: &[],
+                expected: Expected::Hit("Kouki Saitou", 2, Rule::Exact),
+            },
+        ]);
+    }
+
+    /// A credit that gives only a given name belongs to the artist the book holds with
+    /// that name in front, when it holds exactly one.
+    #[test]
+    fn a_truncated_given_name_with_one_owner_is_accepted() {
+        check(&[
+            Row {
+                text: "Illus. Kouki\n",
+                votes: &[("Kouki Saitou", ACCEPT_VOTES)],
+                cards: &[],
+                expected: Expected::Hit("Kouki Saitou", 1, Rule::UniqueToken),
+            },
+            Row {
+                text: "Illus. Kouki\n",
+                votes: &[
+                    ("Kouki Saitou", ACCEPT_VOTES),
+                    ("Kouki Yamada", ACCEPT_VOTES),
+                ],
+                cards: &[],
+                expected: Expected::Miss(notes::REASON_UNKNOWN_NAME, "Kouki"),
+            },
+            Row {
+                text: "Illus. Yukiko\n",
+                votes: &[("Yukiko Baba", ACCEPT_VOTES)],
+                cards: &[],
+                expected: Expected::Hit("Yukiko Baba", 1, Rule::UniqueToken),
+            },
+            Row {
+                text: "Illus. Lee\n",
+                votes: &[("Lee Something", ACCEPT_VOTES)],
+                cards: &[],
+                expected: Expected::Miss(notes::REASON_UNKNOWN_NAME, "Lee"),
+            },
+            Row {
+                text: "Illus. Kouki\n",
+                votes: &[("Kouki Saitou", 2)],
+                cards: &[],
+                expected: Expected::Miss(notes::REASON_UNKNOWN_NAME, "Kouki"),
+            },
+        ]);
+    }
+
+    /// A credit a letter away from exactly one known name is that name; away from two,
+    /// it is nobody.
+    #[test]
+    fn a_near_miss_of_a_known_name_is_accepted() {
+        check(&[
+            Row {
+                text: "Illus. Ken Sugimo\n",
+                votes: &[("Ken Sugimori", ACCEPT_VOTES)],
+                cards: &[],
+                expected: Expected::Hit("Ken Sugimori", 2, Rule::Near),
+            },
+            Row {
+                text: "Illus. Ken Sugimo\n",
+                votes: &[
+                    ("Ken Sugimori", ACCEPT_VOTES),
+                    ("Ken Sugimoto", ACCEPT_VOTES),
+                ],
+                cards: &[],
+                expected: Expected::Miss(notes::REASON_UNKNOWN_NAME, "Ken Sugimo"),
+            },
+            Row {
+                text: "Illus. Akira Komayoma\n",
+                votes: &[("Akira Komayama", ACCEPT_VOTES)],
+                cards: &[],
+                expected: Expected::Hit("Akira Komayama", 2, Rule::Near),
+            },
+            Row {
+                text: "Illus. Rye Uedo\n",
+                votes: &[("Ryo Uedo", ACCEPT_VOTES)],
+                cards: &[],
+                expected: Expected::Hit("Ryo Uedo", 2, Rule::Near),
+            },
+            Row {
+                text: "Illus. Tomokozu Komiya\n",
+                votes: &[("Tomokazu Komiya", ACCEPT_VOTES)],
+                cards: &[],
+                expected: Expected::Hit("Tomokazu Komiya", 2, Rule::Near),
+            },
+            Row {
+                text: "Illus. Ken Saito\n",
+                votes: &[("Ken Sugimori", ACCEPT_VOTES)],
+                cards: &[],
+                expected: Expected::Miss(notes::REASON_UNKNOWN_NAME, "Ken Saito"),
+            },
+            Row {
+                text: "Illus. Saito\n",
+                votes: &[("Ken Saito", ACCEPT_VOTES)],
+                cards: &[],
+                expected: Expected::Miss(notes::REASON_UNKNOWN_NAME, "Saito"),
+            },
+            Row {
+                text: "Illus. Hachinana Purrloin\n",
+                votes: &[("Hitonari Furuoya", ACCEPT_VOTES)],
+                cards: &["Purrloin"],
+                expected: Expected::Miss(notes::REASON_UNKNOWN_NAME, "Hachinana"),
+            },
+        ]);
+    }
+
+    /// A credit written family name first is the book's name, in the book's order.
+    #[test]
+    fn a_name_written_family_name_first_is_accepted() {
+        check(&[
+            Row {
+                text: "Illus. Yasuda Shuhei\n",
+                votes: &[("Shuhei Yasuda", ACCEPT_VOTES)],
+                cards: &[],
+                expected: Expected::Hit("Shuhei Yasuda", 2, Rule::Flip),
+            },
+            Row {
+                text: "Illus. Nakano Satoshi\n",
+                votes: &[("Satoshi Nakano", ACCEPT_VOTES)],
+                cards: &[],
+                expected: Expected::Hit("Satoshi Nakano", 2, Rule::Flip),
+            },
+            Row {
+                text: "Illus. Yasuda Shuhei\n",
+                votes: &[("Shuhei Yasuda", 2)],
+                cards: &[],
+                expected: Expected::Miss(notes::REASON_UNKNOWN_NAME, "Yasuda Shuhei"),
+            },
+            Row {
+                text: "Illus. Yasuda Shuhei\n",
+                votes: &[("Yasuda Shuhei", ACCEPT_VOTES)],
+                cards: &[],
+                expected: Expected::Hit("Yasuda Shuhei", 2, Rule::Exact),
+            },
+            Row {
+                text: "Illus. A B C\n",
+                votes: &[("C B A", ACCEPT_VOTES)],
+                cards: &[],
+                expected: Expected::Miss(notes::REASON_UNKNOWN_NAME, "A B C"),
+            },
+        ]);
+    }
+
+    /// Every accepted row says which rule wrote it: one `match_reason` per rule, and a
+    /// confidence below the exact one wherever a rule had to guess.
+    #[test]
+    fn every_rule_records_its_own_reason() {
+        let rules = [
+            Rule::Exact,
+            Rule::Solo,
+            Rule::Flip,
+            Rule::UniqueToken,
+            Rule::Near,
+        ];
+        let reasons: BTreeSet<&str> = rules.iter().map(|rule| rule.match_reason()).collect();
+        assert_eq!(reasons.len(), rules.len(), "reasons: {reasons:?}");
+        for rule in rules {
+            let sql = insert_sql("public.marketplace_blueprint_artists", rule);
+            let reason = format!("'{}'", rule.match_reason());
+            assert!(sql.contains(&reason), "sql {sql}");
+            let cast = format!("cast({} as numeric)", rule.confidence());
+            assert!(sql.contains(&cast), "sql {sql}");
+            for param in ["$1", "$2", "$3", "$4"] {
+                assert!(sql.contains(param), "sql {sql}");
+            }
+            assert!(!sql.contains("$5"), "the row carries four binds: {sql}");
+        }
+        let raw = raw_metadata("Ken Sugimori", 2);
+        assert_eq!(raw["tokens_used"], serde_json::json!(2));
+        assert_eq!(raw["source"], serde_json::json!("newset-rust"));
+
+        check(&[
+            Row {
+                text: "Illus. Ken Sugimori\n",
+                votes: &[("Ken Sugimori", ACCEPT_VOTES)],
+                cards: &[],
+                expected: Expected::Hit("Ken Sugimori", 2, Rule::Exact),
+            },
+            Row {
+                text: "Illus. Ken Sugimo\n",
+                votes: &[("Ken Sugimori", ACCEPT_VOTES)],
+                cards: &[],
+                expected: Expected::Hit("Ken Sugimori", 2, Rule::Near),
+            },
+            Row {
+                text: "Illus. Yasuda Shuhei\n",
+                votes: &[("Shuhei Yasuda", ACCEPT_VOTES)],
+                cards: &[],
+                expected: Expected::Hit("Shuhei Yasuda", 2, Rule::Flip),
+            },
+            Row {
+                text: "Illus. Kouki\n",
+                votes: &[("Kouki Saitou", ACCEPT_VOTES)],
+                cards: &[],
+                expected: Expected::Hit("Kouki Saitou", 1, Rule::UniqueToken),
+            },
+            Row {
+                text: "Illus. Fuzichoco\n",
+                votes: &[("Fuzichoco", ACCEPT_VOTES)],
+                cards: &[],
+                expected: Expected::Hit("Fuzichoco", 1, Rule::Solo),
+            },
+            // The tie between two spellings of one key is counted in characters.
+            Row {
+                text: "Illus. Kouki Saitou\n",
+                votes: &[
+                    ("Kouki  Saitou", ACCEPT_VOTES),
+                    ("Kouki Saitou", ACCEPT_VOTES),
+                ],
+                cards: &[],
+                expected: Expected::Hit("Kouki Saitou", 2, Rule::Exact),
+            },
+        ]);
+        assert_eq!(Rule::Near.confidence(), CONFIDENCE_NEAR);
+        assert_eq!(Rule::Exact.confidence(), CONFIDENCE);
+    }
+
+    /// The credits the pipeline actually produced, and what this change owes each of
+    /// them.
+    #[test]
+    fn the_credits_seen_in_production_resolve_as_expected() {
+        check(&[
+            Row {
+                text: "Illus. Kanami Ogata\nit stores in the fruit on its head. It can easily go\nDLR EN",
+                votes: &[("Kanami Ogata", ACCEPT_VOTES)],
+                cards: &[],
+                expected: Expected::Hit("Kanami Ogata", 2, Rule::Exact),
+            },
+            Row {
+                text: "Illus. Kazuki Minami Pokémon eX is Knocked Out",
+                votes: &[("Kazuki Minami", ACCEPT_VOTES)],
+                cards: &[],
+                expected: Expected::Hit("Kazuki Minami", 2, Rule::Exact),
+            },
+            Row {
+                text: "Illus. Yuta Kawazu Always holding a pendulum that it swings at a steady J DLR EN",
+                votes: &[("Yuta Kawazu", ACCEPT_VOTES)],
+                cards: &[],
+                expected: Expected::Hit("Yuta Kawazu", 2, Rule::Exact),
+            },
+            Row {
+                text: "Illus. Fuzichoco PROMO",
+                votes: &[("Fuzichoco", ACCEPT_VOTES)],
+                cards: &[],
+                expected: Expected::Hit("Fuzichoco", 1, Rule::Solo),
+            },
+            Row {
+                text: "Illus. Ken Sugimo",
+                votes: &[("Ken Sugimori", ACCEPT_VOTES)],
+                cards: &[],
+                expected: Expected::Hit("Ken Sugimori", 2, Rule::Near),
+            },
+            Row {
+                text: "Illus. Akira Komayoma",
+                votes: &[("Akira Komayama", ACCEPT_VOTES)],
+                cards: &[],
+                expected: Expected::Hit("Akira Komayama", 2, Rule::Near),
+            },
+            Row {
+                text: "Illus. Yasuda Shuhei",
+                votes: &[("Shuhei Yasuda", ACCEPT_VOTES)],
+                cards: &[],
+                expected: Expected::Hit("Shuhei Yasuda", 2, Rule::Flip),
+            },
+            Row {
+                text: "Illus. the Active Spot",
+                votes: &[("Ken Sugimori", ACCEPT_VOTES)],
+                cards: &[],
+                expected: Expected::Miss(notes::REASON_UNKNOWN_NAME, "the Active Spot"),
+            },
+            Row {
+                text: "Illus. Hachinana Purrloin steals from people for fun",
+                votes: &[],
+                cards: &["Purrloin"],
+                expected: Expected::Miss(notes::REASON_UNKNOWN_NAME, "Hachinana"),
+            },
+            Row {
+                text: "Illus. tayu",
+                votes: &[("tayu", 1)],
+                cards: &[],
+                expected: Expected::Miss(notes::REASON_UNKNOWN_NAME, "tayu"),
+            },
+            Row {
+                text: "Illus. Ken Sugimo",
+                votes: &[
+                    ("Ken Sugimori", ACCEPT_VOTES),
+                    ("Ken Sugimoto", ACCEPT_VOTES),
+                ],
+                cards: &[],
+                expected: Expected::Miss(notes::REASON_UNKNOWN_NAME, "Ken Sugimo"),
+            },
+        ]);
+    }
 }

@@ -1,9 +1,14 @@
 //! The `Illus.` credit half of `market/src/ocr-artists.js`, ported.
 //!
-//! `parseOcrArtists` is the source of truth: one non-global regex finds the
-//! first `Illus.`-shaped token in the OCR text, the capture runs to the end of
-//! the (80-character-capped) credit, the capture is split on `/`, `&`, `,` and
-//! the word `and`, and every part goes through `normalizeArtistName`.
+//! `parseOcrArtists` is the source of truth: one non-global regex finds the first
+//! `Illus.`-shaped token in the OCR text, the capture ends at that line's end or at
+//! the window's limit, whichever comes first, the capture is split on `/`, `&`, `,`
+//! and the word `and`, and every part goes through `normalizeArtistName`.
+//!
+//! [`credit_head`] is this tool's own addition: the name part of a cleaned credit,
+//! cut back at a set stamp, a card name or the first words of the text that follows
+//! the name, using the `STOP`/`ENGLISH`/`FLAVOR_SUFFIX` lists of
+//! `market/src/ocr-artists.js:22-69,125-144`.
 //!
 //! The matching half of the JS file (`matchOcrArtist` and the pokemontcg.io
 //! name pool behind it) is deliberately NOT ported: this tool decides with the
@@ -11,6 +16,7 @@
 //! `marketplace_blueprint_artists` — so no catalog of known names is needed here.
 //! [`fold_artist_key`] is the one piece of that half this tool does need.
 
+use std::collections::{BTreeSet, HashSet};
 use std::sync::OnceLock;
 
 use regex::Regex;
@@ -193,21 +199,207 @@ pub fn normalize_artist_name(raw: &str) -> String {
     name
 }
 
+/// The longest capture [`illus_re`] can return: the character outside the repeat
+/// plus the `{0,80}` after it.
+const CAPTURE_CHARS: usize = 81;
+
+/// The credit as the first `Illus.`-shaped token in `text` offers it. Nothing in
+/// the capture's character class is a newline, so a match on stored text ends the
+/// credit at that line's end.
+fn credit_capture(text: &str) -> Option<String> {
+    illus_re()
+        .captures(text)
+        .and_then(|caps| caps.get(1))
+        .map(|found| found.as_str().to_string())
+}
+
 /// `splitArtistCredits`, then `normalizeArtistName`, then drop the empties:
 /// `parseOcrArtists`.
+///
+/// The text is read as stored, not flattened: the line under a credit is the card's
+/// own text — `it stores in the fruit on its head. It can easily go` — and a credit
+/// that ends at its line's end must not swallow it. Only a capture that filled the
+/// whole window can have cut a name off, and only then is the flattened text read
+/// again, which is what the old code did to every credit.
 pub fn parse_ocr_artists(text: &str) -> Vec<String> {
-    let blob = text.replace('\n', " ");
-    let Some(caps) = illus_re().captures(&blob) else {
+    let Some(credit) = credit_capture(text) else {
         return Vec::new();
     };
-    let Some(found) = caps.get(1) else {
-        return Vec::new();
+    let credit = if credit.chars().count() < CAPTURE_CHARS {
+        credit
+    } else {
+        credit_capture(&text.replace('\n', " ")).unwrap_or(credit)
     };
     credits_split_re()
-        .split(found.as_str())
+        .split(&credit)
         .map(normalize_artist_name)
         .filter(|name| !name.is_empty())
         .collect()
+}
+
+/// `STOP` at `market/src/ocr-artists.js:26-34`, whose first eight words are the
+/// `JUNK` set of `:22-24`: the words of a rules line or of a sentence.
+const STOP_WORDS: &[&str] = &[
+    "your", "turn", "match", "the", "and", "graphics", "rule", "illus", "a", "an", "as", "around",
+    "another", "became", "because", "can", "comes", "creatures", "defense", "discard", "doesn",
+    "during", "eat", "from", "gamefreak", "if", "into", "it", "its", "may", "need", "nintendo",
+    "of", "once", "play", "pok", "pokemon", "result", "retreat", "stadium", "study", "that",
+    "then", "this", "vrule", "weakness", "what", "when", "while", "with", "you", "evolves",
+    "restored", "apparently", "swinging", "recordings", "therefore",
+];
+
+/// `ENGLISH` at `market/src/ocr-artists.js:36-69`: the words a flavour text or an
+/// attack line is written with.
+const FLAVOUR_WORDS: &[&str] = &[
+    "attention", "away", "back", "becomes", "bigger", "blink", "body", "blown", "ceilings",
+    "chase", "chomps", "choose", "claws", "colors", "comes", "contraction", "done", "down",
+    "downpours", "eating", "eats", "elegant", "enemies", "even", "fall", "flame", "force",
+    "gathers", "given", "glow", "head", "however", "inside", "itself", "knocked", "lightning",
+    "liquid", "loathed", "makes", "many", "membrane", "metal", "more", "mountains", "moves",
+    "nearly", "night", "nostrils", "others", "out", "over", "plants", "pounds", "power", "prey",
+    "purchased", "pupa", "rank", "rhythm", "same", "sensitive", "sharp", "shoulders", "snow",
+    "sound", "stolen", "stomach", "strong", "tail", "taller", "tap", "temperature", "them",
+    "they", "tough", "turns", "uses", "using", "water", "without", "wil", "glo", "cla", "arou",
+    "basic", "one", "for", "has", "be", "to", "on", "in", "so", "at", "by", "which", "where",
+    "making", "other", "search", "these", "years", "causing", "kicks", "known", "fields",
+    "reach", "there", "like", "magma", "move", "devastating", "circulates", "through", "degrees",
+    "fahrenheit", "places", "dark", "starlike", "silhouette", "groups", "apart", "fall",
+    "thickest", "trees", "adapt", "anything", "avoid", "between", "blasts", "blends", "chain",
+    "ensure", "exhaled", "figure", "flames", "feelers", "fluttering", "pillows", "both", "six",
+    "some", "friendly", "getting", "grasslands", "horns", "living", "makeup", "minerals",
+    "mornings", "moving", "pathetic", "powerful", "remove", "rocks", "scent", "shower", "since",
+    "speed", "stretch", "tails", "touching", "turning", "until", "variety", "although", "earning",
+    "reverberates", "nests", "control", "strikes", "bones", "forces", "medium", "pectoral",
+    "predicting", "regardless", "dance", "enemy", "hairs", "nothing", "peaks", "sneaky",
+    "tormenting", "turned", "walls", "watching", "within", "about", "absorbing", "ancient",
+    "angry", "allies", "allowing", "balloons", "beautiful", "bloom", "boosting", "bottom",
+    "brain", "brass", "brightly", "cheeks", "chasing", "cloth", "competes", "have", "split",
+    "vile", "sludge", "volts", "higher", "malice", "blows", "cheek", "chops", "conquer",
+    "contains", "attacks", "disappears", "discharge", "dopey", "dreams", "aside", "actual",
+    "continuous", "draw", "people", "long", "time", "after", "ago", "thought", "feared", "reaper",
+    "identifiable", "eerie", "howls", "among", "hidden", "quills",
+];
+
+fn flavour_words() -> &'static HashSet<&'static str> {
+    static WORDS: OnceLock<HashSet<&'static str>> = OnceLock::new();
+    WORDS.get_or_init(|| STOP_WORDS.iter().chain(FLAVOUR_WORDS).copied().collect())
+}
+
+fn flavour_suffix_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(concat!(
+            r"(?:ing|ings|ed|edly|ly|tion|tions|ment|ments|ness|ful|ous|less|able|ible|ally|",
+            r"ence|ance)$",
+        ))
+        .expect("flavour suffix regex compiles")
+    })
+}
+
+/// `isEnglishFlavorToken` at `market/src/ocr-artists.js:127-136`, on a token already
+/// run through [`fold_artist_key`]: a listed word, a word built like one, or the
+/// plural of either.
+fn is_flavour_word(key: &str) -> bool {
+    if key.is_empty() {
+        return true;
+    }
+    if flavour_words().contains(key) || flavour_suffix_re().is_match(key) {
+        return true;
+    }
+    let Some(plural) = key.strip_suffix('s') else {
+        return false;
+    };
+    key.len() >= 5 && is_flavour_word(plural)
+}
+
+/// A set stamp: two or more ASCII letters, all of them uppercase — `DLR`, `SVI`,
+/// `PROMO`. A name written in lowercase is never one, and the first token of a
+/// credit is never tested, so `Illus. KEN NISHIDA` keeps both words.
+fn is_set_stamp(word: &str) -> bool {
+    let mut letters = 0usize;
+    for letter in word.chars().filter(char::is_ascii_alphabetic) {
+        if !letter.is_ascii_uppercase() {
+            return false;
+        }
+        letters += 1;
+    }
+    letters >= 2
+}
+
+/// The name part of a cleaned credit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Head {
+    /// The credit's leading name tokens, in the spelling the OCR wrote.
+    pub tokens: Vec<String>,
+    /// `tokens` joined, or the whole credit when the walk kept nothing: the
+    /// `unknown_name` note records this as its detail.
+    pub text: String,
+    /// False when the head is a card name or a sentence fragment. Such a head is
+    /// never assigned, even when the artist book holds that exact string.
+    pub is_name_shaped: bool,
+}
+
+/// The credit cut back to its name head. The walk keeps the credit's leading tokens
+/// and stops at the first one that ends the name: a set stamp, a card name of this
+/// run, or a flavour or rules word. A single-letter token — the `H` of
+/// `Minahamu H PROMO` — is skipped, not kept, and a full stop ends the head after
+/// the word it closes.
+///
+/// A flavour word is only a cut once the head holds two tokens, so the studio of
+/// `5ban Graphics` survives, and `card_names` holds the folded names of the cards
+/// this run can see: `Purrloin` is a Pokémon, and a credit line that starts with a
+/// name and continues with one is a card's own text.
+pub fn credit_head(credit: &str, card_names: &BTreeSet<String>) -> Head {
+    let mut tokens: Vec<&str> = Vec::new();
+    let mut keys: Vec<String> = Vec::new();
+    for word in credit.split_whitespace() {
+        let key = fold_artist_key(word);
+        if key.chars().count() < 2 {
+            continue;
+        }
+        if !tokens.is_empty() && word.ends_with('.') {
+            tokens.push(word.trim_end_matches('.'));
+            keys.push(key);
+            break;
+        }
+        if !tokens.is_empty() && (is_set_stamp(word) || card_names.contains(&key)) {
+            break;
+        }
+        if tokens.len() >= 2 && is_flavour_word(&key) {
+            break;
+        }
+        tokens.push(word);
+        keys.push(key);
+    }
+    let text = if tokens.is_empty() {
+        credit.trim().to_string()
+    } else {
+        tokens.join(" ")
+    };
+    Head {
+        is_name_shaped: is_name_shaped(&keys, &text, card_names),
+        tokens: tokens.into_iter().map(str::to_string).collect(),
+        text,
+    }
+}
+
+/// Whether a head reads as the name of a person: a studio is one whatever its words
+/// are, a head made only of card names is not, and neither is a head that opens with
+/// a word of the rules text or is built entirely of such words. `keys` holds the head
+/// tokens already run through [`fold_artist_key`].
+fn is_name_shaped(keys: &[String], joined: &str, card_names: &BTreeSet<String>) -> bool {
+    let Some(first) = keys.first() else {
+        return false;
+    };
+    if studio_fix(joined).is_some() {
+        return true;
+    }
+    if flavour_words().contains(first.as_str()) {
+        return false;
+    }
+    let all_cards = keys.iter().all(|key| card_names.contains(key));
+    let all_flavour = keys.iter().map(String::as_str).all(is_flavour_word);
+    !all_cards && !all_flavour
 }
 
 /// The `normalized_artist` column value: diacritics folded away, lowercase,
@@ -252,4 +444,49 @@ pub fn fold_artist_key(name: &str) -> String {
         .replace("grophics", "graphics")
         .replace("grephics", "graphics");
     repaired.chars().filter(char::is_ascii_alphabetic).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn strings(items: &[&str]) -> Vec<String> {
+        items.iter().copied().map(str::to_string).collect()
+    }
+
+    /// The credit is read from the line that carries it: the line under it is the
+    /// card's own text, and only a capture that filled the window reads further.
+    #[test]
+    fn a_credit_ends_at_the_line_that_carries_it() {
+        let tail = "z".repeat(64);
+        let short = format!("Illus. Yuko Kanehira {tail}");
+        let long = format!("Illus. Yuko Kanehira {}", "z".repeat(90));
+        let short_line = format!("{short}\nSaitou");
+        let long_line = format!("{long}\nSaitou");
+        for (text, expected) in [
+            (
+                "Illus. Kanami Ogata\nit stores in the fruit on its head. It can easily go\nDLR EN",
+                strings(&["Kanami Ogata"]),
+            ),
+            (
+                "Hit Points 30\nIllus. Atsushi Furukawa\nit spores from the ground and rests",
+                strings(&["Atsushi Furukawa"]),
+            ),
+            ("Illus. Kanami\nOgata", strings(&["Kanami"])),
+            ("Illus. Kouki Saitou\nIllus. Yuko Kanehira", strings(&["Kouki Saitou"])),
+            (
+                "Illus. Mayukou Maeda / Sachin Kanbara",
+                strings(&["Mayukou Maeda", "Sachin Kanbara"]),
+            ),
+            (short_line.as_str(), strings(&[&format!("Yuko Kanehira {tail}")])),
+        ] {
+            let got = parse_ocr_artists(text);
+            assert_eq!(got, expected, "credit read from {text:?}");
+        }
+        // A capture that used the whole window is cut at the window, not at the line.
+        let cut = parse_ocr_artists(&long_line);
+        assert_eq!(cut.len(), 1, "credit cut from {long:?}");
+        assert_eq!(cut[0].chars().count(), CAPTURE_CHARS);
+        assert!(!cut[0].contains("Saitou"), "credit {}", cut[0]);
+    }
 }
