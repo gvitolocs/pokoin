@@ -313,7 +313,7 @@ impl CommerceConfig {
 
 /// Silver membership price in site PKN (one year). `market/src/silver.js`
 /// shows the same price; keep them equal.
-pub const SILVER_PRICE_PKN: i64 = 100;
+pub const SILVER_PRICE_PKN: i64 = 1000;
 
 impl Default for CommerceConfig {
     fn default() -> Self {
@@ -370,4 +370,42 @@ pub fn log_pkn_switches(config: &CommerceConfig) {
         config.pkn_top_ups.label(),
         config.pkn_card_sales.label(),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SILVER_PRICE_PKN;
+
+    /// Every declaration of the Silver price in `market/src/silver.js` starts
+    /// with this and ends with `;`.
+    const JS_SILVER_PRICE: &str = "export const SILVER_PRICE_PKN = ";
+
+    fn js_silver_price_pkn() -> i64 {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../market/src/silver.js");
+        let source = std::fs::read_to_string(path)
+            .unwrap_or_else(|error| panic!("cannot read {path}: {error}"));
+        let line = source
+            .lines()
+            .find(|line| line.starts_with(JS_SILVER_PRICE))
+            .unwrap_or_else(|| {
+                panic!("{path} must state the price as `{JS_SILVER_PRICE}<number>;`")
+            });
+        let number = line[JS_SILVER_PRICE.len()..]
+            .strip_suffix(';')
+            .unwrap_or_else(|| panic!("{path} price line must end with `;`: {line}"))
+            .trim();
+        number.parse::<i64>().unwrap_or_else(|error| {
+            panic!("`{number}` in {path} is not a whole number of PKN: {error}")
+        })
+    }
+
+    #[test]
+    fn silver_price_matches_the_marketplace_constant() {
+        assert_eq!(js_silver_price_pkn(), SILVER_PRICE_PKN);
+    }
+
+    #[test]
+    fn silver_price_is_a_thousand_pkn() {
+        assert_eq!(SILVER_PRICE_PKN, 1000);
+    }
 }
