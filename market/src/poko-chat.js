@@ -283,10 +283,10 @@ function pokoListMarketTag(market) {
   return key.slice(0, 4).toUpperCase();
 }
 
-/** A price one market states, in that market's own currency: `€12.40`, `$21.90`, `14.48 DKK`. */
+/** A price one market states, in that market's own currency, printed as the site prints it. */
 function pokoListFiat(amount, currency) {
   const code = cleanText(currency).toUpperCase();
-  const shown = formatPknNumber(amount, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const shown = formatPknNumber(amount);
   if (code === 'EUR') return `€${shown}`;
   if (code === 'USD') return `$${shown}`;
   return code ? `${shown} ${code}` : shown;

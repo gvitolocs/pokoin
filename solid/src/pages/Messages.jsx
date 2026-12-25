@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Match, onMount, onSettled, Show, Switch, untrack } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, Match, onSettled, Show, Switch, untrack } from 'solid-js';
 import { useParams, useSearchParams } from '@solidjs/router';
 import { useGameNavigate } from '../lib/game-navigate.js';
 import { searchRecipientUsernames } from '@market/api.js';
@@ -362,7 +362,7 @@ function PokoConversation() {
     enabled: () => !preview && ready() && signedIn(),
     pathname: () => window.location.pathname,
   });
-  onMount(() => {
+  onSettled(() => {
     if (!preview) return;
     import('../lib/poko-preview-fixtures.js')
       .then((module) => setFixture(module.POKO_PREVIEW_FIXTURES[preview] || null))
