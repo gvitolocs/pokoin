@@ -19,7 +19,7 @@ const DOCS: &str = "/databases/(default)/documents";
 /// The service token lives in the process environment, so every case that
 /// depends on it runs inside one test holding a lock. Parallel tests in this
 /// binary must not race on env mutation.
-static SERVICE_TOKEN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static SERVICE_TOKEN_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 
 async fn call(
@@ -176,6 +176,44 @@ async fn mobile_account_is_private_and_contains_only_the_callers_profile_and_bal
         })
     );
     assert!(transport.requests_to("someone-else").is_empty());
+}
+
+/// A `silverUntil` stored as an RFC 3339 string renders in the same millisecond
+/// ISO format as the timestamp form the account contract already asserts.
+#[tokio::test]
+async fn account_me_renders_a_string_silver_until_as_millisecond_iso() {
+    let transport = ScriptedTransport::new();
+    transport.on_json(
+        "/documents/users/string-silver",
+        200,
+        document(
+            &format!("projects/{TEST_PROJECT}{DOCS}/users/string-silver"),
+            serde_json::json!({ "silverUntil": { "stringValue": "2027-01-02T00:00:00Z" } }),
+        ),
+    );
+    transport.on_json(
+        "/documents/balances/string-silver",
+        200,
+        document(
+            &format!("projects/{TEST_PROJECT}{DOCS}/balances/string-silver"),
+            serde_json::json!({
+                "availablePkn": { "integerValue": "0" },
+                "lockedPkn": { "integerValue": "0" },
+            }),
+        ),
+    );
+    let app = router(test_state(&transport));
+    let token = sign_id_token(id_token_claims(
+        "string-silver",
+        "a@b.co",
+        chrono::Utc::now().timestamp(),
+    ));
+    let (status, body, _) = call(&app, "GET", "/api/account-me", Some(&token), None).await;
+    assert_eq!(status, StatusCode::OK, "body={body}");
+    assert_eq!(
+        body["silverUntil"],
+        serde_json::json!("2027-01-02T00:00:00.000Z")
+    );
 }
 
 #[tokio::test]
@@ -1659,7 +1697,7 @@ async fn the_wrong_method_is_rejected_with_an_allow_header() {
 
 #[tokio::test]
 async fn poko_market_requires_a_service_token_and_valid_tool() {
-    let _guard = SERVICE_TOKEN_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let _guard = SERVICE_TOKEN_LOCK.lock().await;
     std::env::remove_var("POKO_MARKET_SERVICE_TOKEN");
     std::env::remove_var("POKONTACT_SERVICE_TOKEN");
 
@@ -1711,7 +1749,7 @@ async fn poko_market_requires_a_service_token_and_valid_tool() {
 
 #[tokio::test]
 async fn poko_market_validates_input_before_querying_the_database() {
-    let _guard = SERVICE_TOKEN_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let _guard = SERVICE_TOKEN_LOCK.lock().await;
     std::env::set_var("POKO_MARKET_SERVICE_TOKEN", "s3cret");
 
     let transport = ScriptedTransport::new();
@@ -1747,9 +1785,7 @@ async fn poko_market_validates_input_before_querying_the_database() {
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]
 async fn poko_market_accepts_the_price_and_arbitrage_tools() {
-    let _guard = SERVICE_TOKEN_LOCK
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
+    let _guard = SERVICE_TOKEN_LOCK.lock().await;
     std::env::set_var("POKO_MARKET_SERVICE_TOKEN", "s3cret");
 
     let transport = ScriptedTransport::new();
@@ -2297,7 +2333,7 @@ async fn poko_connect_firebase_actions_need_a_bearer() {
 
 #[tokio::test]
 async fn poko_connect_service_token_flow() {
-    let _guard = SERVICE_TOKEN_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let _guard = SERVICE_TOKEN_LOCK.lock().await;
     std::env::remove_var("POKO_MARKET_SERVICE_TOKEN");
     std::env::remove_var("POKONTACT_SERVICE_TOKEN");
 
@@ -2784,7 +2820,7 @@ async fn poko_personal_context_is_post_only() {
 async fn poko_personal_context_requires_a_bearer_or_the_service_token() {
     // The service token is process-global, so every test that clears it must
     // hold the same lock.
-    let _guard = SERVICE_TOKEN_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let _guard = SERVICE_TOKEN_LOCK.lock().await;
     std::env::remove_var("POKO_MARKET_SERVICE_TOKEN");
     std::env::remove_var("POKONTACT_SERVICE_TOKEN");
     let transport = ScriptedTransport::new();
@@ -2828,7 +2864,7 @@ async fn poko_personal_context_validates_the_action() {
 
 #[tokio::test]
 async fn poko_personal_context_requires_a_user_for_the_service_path() {
-    let _guard = SERVICE_TOKEN_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let _guard = SERVICE_TOKEN_LOCK.lock().await;
     std::env::set_var("POKO_MARKET_SERVICE_TOKEN", "s3cret");
     let transport = ScriptedTransport::new();
     let app = router(test_state(&transport));
@@ -2965,7 +3001,7 @@ async fn marketplace_associate_admin_claim_skips_the_profile_lookup() {
 
 #[tokio::test]
 async fn poko_bets_is_post_only_and_needs_the_service_token() {
-    let _guard = SERVICE_TOKEN_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let _guard = SERVICE_TOKEN_LOCK.lock().await;
     std::env::remove_var("POKO_MARKET_SERVICE_TOKEN");
     std::env::remove_var("POKONTACT_SERVICE_TOKEN");
     let transport = ScriptedTransport::new();
@@ -3024,7 +3060,7 @@ async fn poko_bets_is_post_only_and_needs_the_service_token() {
 
 #[tokio::test]
 async fn poko_bets_stake_rejects_bad_input_before_touching_any_store() {
-    let _guard = SERVICE_TOKEN_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let _guard = SERVICE_TOKEN_LOCK.lock().await;
     std::env::set_var("POKO_MARKET_SERVICE_TOKEN", "bets-secret");
     let transport = ScriptedTransport::new();
     let app = router(test_state_with_db(&transport));
@@ -3072,7 +3108,7 @@ async fn poko_bets_stake_rejects_bad_input_before_touching_any_store() {
 /// exactly the pot, and a replay must be a no-op.
 #[tokio::test]
 async fn poko_bets_settle_pays_the_pot_exactly_and_is_idempotent() {
-    let _guard = SERVICE_TOKEN_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let _guard = SERVICE_TOKEN_LOCK.lock().await;
     std::env::set_var("POKO_MARKET_SERVICE_TOKEN", "bets-secret");
     let transport = ScriptedTransport::new();
 
@@ -3554,6 +3590,15 @@ async fn poko_chat_history_exposes_sync_prompt_metadata_and_omits_it_otherwise()
 #[tokio::test]
 async fn poko_chat_post_needs_a_message_card_or_image() {
     let transport = ScriptedTransport::new();
+    transport.on("users/user-1", |_| {
+        HttpResponse::json(
+            200,
+            document(
+                &format!("projects/{TEST_PROJECT}{DOCS}/users/user-1"),
+                serde_json::json!({ "silverUntil": { "timestampValue": "2099-01-01T00:00:00Z" } }),
+            ),
+        )
+    });
     let app = router(test_state(&transport));
     let now = chrono::Utc::now().timestamp();
     let token = sign_id_token(id_token_claims("user-1", "a@b.co", now));
@@ -3570,12 +3615,21 @@ async fn poko_chat_post_needs_a_message_card_or_image() {
 /// turn is still persisted — never a locally scripted answer.
 #[tokio::test]
 async fn poko_chat_falls_back_truthfully_when_the_assistant_is_unreachable() {
-    let _guard = SERVICE_TOKEN_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let _guard = SERVICE_TOKEN_LOCK.lock().await;
     std::env::remove_var("POKO_CHAT_URL");
     std::env::remove_var("POKONTACT_SERVICE_URL");
     std::env::remove_var("POKO_API_TOKEN");
     std::env::remove_var("POKONTACT_SERVICE_TOKEN");
     let transport = ScriptedTransport::new();
+    transport.on("users/user-1", |_| {
+        HttpResponse::json(
+            200,
+            document(
+                &format!("projects/{TEST_PROJECT}{DOCS}/users/user-1"),
+                serde_json::json!({ "silverUntil": { "timestampValue": "2099-01-01T00:00:00Z" } }),
+            ),
+        )
+    });
     transport.on_method("POST", ":commit", |request| {
         let body: serde_json::Value =
             serde_json::from_slice(&request.body).unwrap_or(serde_json::Value::Null);
@@ -3649,13 +3703,325 @@ async fn poko_chat_falls_back_truthfully_when_the_assistant_is_unreachable() {
     );
 }
 
+/// A signed-in account with no Silver grant is refused before body parsing,
+/// photo identification, any assistant call or any transcript write.
+#[tokio::test]
+async fn poko_chat_post_without_silver_is_refused_and_writes_nothing() {
+    let transport = ScriptedTransport::new();
+    transport.on("users/plaincollector", |_| {
+        HttpResponse::json(
+            200,
+            document(
+                &format!("projects/{TEST_PROJECT}{DOCS}/users/plaincollector"),
+                serde_json::json!({ "username": { "stringValue": "plain" } }),
+            ),
+        )
+    });
+    transport.on_method("POST", ":commit", |request| {
+        let body: serde_json::Value =
+            serde_json::from_slice(&request.body).unwrap_or(serde_json::Value::Null);
+        let count = body["writes"].as_array().map(Vec::len).unwrap_or(0);
+        HttpResponse::json(
+            200,
+            serde_json::json!({ "writeResults": vec![serde_json::json!({}); count] }),
+        )
+    });
+    let app = router(test_state(&transport));
+    let now = chrono::Utc::now().timestamp();
+    let token = sign_id_token(id_token_claims("plaincollector", "a@b.co", now));
+
+    // A message plus a photo under the caller's own chat-photo path: the refusal
+    // must come before the photo scanner runs on it.
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/poko-chat",
+        Some(&token),
+        Some(serde_json::json!({
+            "message": "quanto vale Pikachu?",
+            "images": ["https://api.pokoin.com/api/user-photos/chat/plaincollector/0123456789abcdef.jpg"],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "body={body}");
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "error": "Poko Pro AI is part of Pokoin Silver.",
+            "code": "silver_required",
+        })
+    );
+    assert!(transport.requests_to(":commit").is_empty());
+    assert!(transport.requests_to("identify").is_empty());
+
+    // An empty body is refused for membership, not as a validation error, which
+    // proves the gate runs before body parsing.
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/poko-chat",
+        Some(&token),
+        Some(serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "body={body}");
+    assert_eq!(body["code"], serde_json::json!("silver_required"));
+    assert!(transport.requests_to(":commit").is_empty());
+}
+
+/// An unlisted user document (the read finds nothing) is refused the same way.
+#[tokio::test]
+async fn poko_chat_post_without_a_user_document_is_refused() {
+    let transport = ScriptedTransport::new();
+    transport.on("users/ghost-user", |_| {
+        HttpResponse::json(404, serde_json::json!({}))
+    });
+    let app = router(test_state(&transport));
+    let now = chrono::Utc::now().timestamp();
+    let token = sign_id_token(id_token_claims("ghost-user", "a@b.co", now));
+
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/poko-chat",
+        Some(&token),
+        Some(serde_json::json!({ "message": "hi" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "body={body}");
+    assert_eq!(body["code"], serde_json::json!("silver_required"));
+}
+
+/// An account whose `silverUntil` is in the future clears the gate and reaches
+/// the assistant path: with no Poko service configured it gets the documented
+/// fallback and the turn is still persisted.
+#[tokio::test]
+async fn poko_chat_post_with_a_future_silver_until_clears_the_gate() {
+    let _guard = SERVICE_TOKEN_LOCK.lock().await;
+    std::env::remove_var("POKO_CHAT_URL");
+    std::env::remove_var("POKONTACT_SERVICE_URL");
+    std::env::remove_var("POKO_API_TOKEN");
+    std::env::remove_var("POKONTACT_SERVICE_TOKEN");
+    let transport = ScriptedTransport::new();
+    transport.on("users/member-user", |_| {
+        HttpResponse::json(
+            200,
+            document(
+                &format!("projects/{TEST_PROJECT}{DOCS}/users/member-user"),
+                serde_json::json!({ "silverUntil": { "timestampValue": "2099-01-01T00:00:00Z" } }),
+            ),
+        )
+    });
+    transport.on_method("POST", ":commit", |request| {
+        let body: serde_json::Value =
+            serde_json::from_slice(&request.body).unwrap_or(serde_json::Value::Null);
+        let count = body["writes"].as_array().map(Vec::len).unwrap_or(0);
+        HttpResponse::json(
+            200,
+            serde_json::json!({ "writeResults": vec![serde_json::json!({}); count] }),
+        )
+    });
+    let app = router(test_state(&transport));
+    let now = chrono::Utc::now().timestamp();
+    let token = sign_id_token(id_token_claims("member-user", "a@b.co", now));
+
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/poko-chat",
+        Some(&token),
+        Some(serde_json::json!({ "message": "quanto vale Pikachu?" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body={body}");
+    assert_eq!(body["ok"], serde_json::json!(false));
+    assert_eq!(body["source"], serde_json::json!("unavailable"));
+    assert!(!transport.requests_to(":commit").is_empty());
+}
+
+/// An admin clears the gate without a `silverUntil` and reaches the same
+/// assistant fallback.
+#[tokio::test]
+async fn poko_chat_post_as_admin_clears_the_gate() {
+    let _guard = SERVICE_TOKEN_LOCK.lock().await;
+    std::env::remove_var("POKO_CHAT_URL");
+    std::env::remove_var("POKONTACT_SERVICE_URL");
+    std::env::remove_var("POKO_API_TOKEN");
+    std::env::remove_var("POKONTACT_SERVICE_TOKEN");
+    let transport = ScriptedTransport::new();
+    transport.on("users/admin-user", |_| {
+        HttpResponse::json(
+            200,
+            document(
+                &format!("projects/{TEST_PROJECT}{DOCS}/users/admin-user"),
+                serde_json::json!({ "admin": { "booleanValue": true } }),
+            ),
+        )
+    });
+    transport.on_method("POST", ":commit", |request| {
+        let body: serde_json::Value =
+            serde_json::from_slice(&request.body).unwrap_or(serde_json::Value::Null);
+        let count = body["writes"].as_array().map(Vec::len).unwrap_or(0);
+        HttpResponse::json(
+            200,
+            serde_json::json!({ "writeResults": vec![serde_json::json!({}); count] }),
+        )
+    });
+    let app = router(test_state(&transport));
+    let now = chrono::Utc::now().timestamp();
+    let token = sign_id_token(id_token_claims("admin-user", "a@b.co", now));
+
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/poko-chat",
+        Some(&token),
+        Some(serde_json::json!({ "message": "quanto vale Pikachu?" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body={body}");
+    assert_eq!(body["ok"], serde_json::json!(false));
+    assert_eq!(body["source"], serde_json::json!("unavailable"));
+    assert!(!transport.requests_to(":commit").is_empty());
+}
+
+/// A non-member still reads their transcript: the history branch is open to all
+/// and takes no membership read.
+#[tokio::test]
+async fn poko_chat_non_member_history_is_open() {
+    let transport = ScriptedTransport::new();
+    transport.on_method("POST", ":runQuery", |_| {
+        HttpResponse::json(200, serde_json::json!([]))
+    });
+    let app = router(test_state(&transport));
+    let now = chrono::Utc::now().timestamp();
+    let token = sign_id_token(id_token_claims("plain-user", "a@b.co", now));
+
+    let (status, body, _) = call(
+        &app,
+        "GET",
+        "/api/poko-chat?action=history",
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body={body}");
+    assert_eq!(body["ok"], serde_json::json!(true));
+    assert!(transport.requests_to("users/plain-user").is_empty());
+}
+
+/// A `silverUntil` in the past grants nothing: the POST is refused.
+#[tokio::test]
+async fn poko_chat_expired_silver_until_is_refused() {
+    let transport = ScriptedTransport::new();
+    transport.on("users/stale-user", |_| {
+        HttpResponse::json(
+            200,
+            document(
+                &format!("projects/{TEST_PROJECT}{DOCS}/users/stale-user"),
+                serde_json::json!({ "silverUntil": { "timestampValue": "2000-01-01T00:00:00Z" } }),
+            ),
+        )
+    });
+    let app = router(test_state(&transport));
+    let now = chrono::Utc::now().timestamp();
+    let token = sign_id_token(id_token_claims("stale-user", "a@b.co", now));
+
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/poko-chat",
+        Some(&token),
+        Some(serde_json::json!({ "message": "hi" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "body={body}");
+    assert_eq!(body["code"], serde_json::json!("silver_required"));
+}
+
+/// Each admin field clears the gate: `isAdmin` true, `role` trimmed and
+/// lowercased, and a `roles` entry matched case-insensitively.
+#[tokio::test]
+async fn poko_chat_admin_fields_clear_the_gate() {
+    let cases = [
+        serde_json::json!({ "isAdmin": { "booleanValue": true } }),
+        serde_json::json!({ "role": { "stringValue": " Admin " } }),
+        serde_json::json!({ "roles": { "arrayValue": { "values": [{ "stringValue": "ADMIN" }] } } }),
+    ];
+    for (index, fields) in cases.into_iter().enumerate() {
+        let uid = format!("admincase{index}");
+        let transport = ScriptedTransport::new();
+        let name = format!("projects/{TEST_PROJECT}{DOCS}/users/{uid}");
+        transport.on(&format!("users/{uid}"), move |_| {
+            HttpResponse::json(200, document(&name, fields.clone()))
+        });
+        transport.on_method("POST", ":commit", |request| {
+            let body: serde_json::Value =
+                serde_json::from_slice(&request.body).unwrap_or(serde_json::Value::Null);
+            let count = body["writes"].as_array().map(Vec::len).unwrap_or(0);
+            HttpResponse::json(
+                200,
+                serde_json::json!({ "writeResults": vec![serde_json::json!({}); count] }),
+            )
+        });
+        let app = router(test_state(&transport));
+        let token = sign_id_token(id_token_claims(
+            &uid,
+            "a@b.co",
+            chrono::Utc::now().timestamp(),
+        ));
+
+        let (status, body, _) = call(
+            &app,
+            "POST",
+            "/api/poko-chat",
+            Some(&token),
+            Some(serde_json::json!({ "message": "hi" })),
+        )
+        .await;
+        assert_ne!(status, StatusCode::FORBIDDEN, "case {index} body={body}");
+        assert_ne!(
+            body["code"],
+            serde_json::json!("silver_required"),
+            "case {index} body={body}"
+        );
+    }
+}
+
+/// When the user document cannot be read the question is never answered: no
+/// success status and no transcript write.
+#[tokio::test]
+async fn poko_chat_user_document_read_failure_is_not_answered() {
+    let transport = ScriptedTransport::new();
+    transport.on("users/flaky-user", |_| {
+        HttpResponse::json(
+            500,
+            serde_json::json!({ "error": { "message": "read failed" } }),
+        )
+    });
+    let app = router(test_state(&transport));
+    let now = chrono::Utc::now().timestamp();
+    let token = sign_id_token(id_token_claims("flaky-user", "a@b.co", now));
+
+    let (status, _body, _) = call(
+        &app,
+        "POST",
+        "/api/poko-chat",
+        Some(&token),
+        Some(serde_json::json!({ "message": "hi" })),
+    )
+    .await;
+    assert!(!status.is_success(), "status={status}");
+    assert!(transport.requests_to(":commit").is_empty());
+}
+
 // ---------------------------------------------------------------------------
 // poko-bot-chat
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn poko_bot_chat_requires_the_service_token_and_a_valid_turn() {
-    let _guard = SERVICE_TOKEN_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let _guard = SERVICE_TOKEN_LOCK.lock().await;
     std::env::remove_var("POKO_MARKET_SERVICE_TOKEN");
     std::env::remove_var("POKONTACT_SERVICE_TOKEN");
 
@@ -3802,7 +4168,7 @@ async fn portfolio_reports_an_unconfigured_catalog_truthfully() {
 /// A non-Pokemon game resolves its own catalog URL instead of the default.
 #[tokio::test]
 async fn portfolio_resolves_a_per_game_catalog_url() {
-    let _guard = SERVICE_TOKEN_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let _guard = SERVICE_TOKEN_LOCK.lock().await;
     std::env::remove_var("MARKETPLACE_DATABASE_URL");
     std::env::remove_var("DATABASE_URL");
     std::env::set_var(

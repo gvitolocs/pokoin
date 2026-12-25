@@ -19,3 +19,4 @@ pub mod portfolio_history;
 pub mod portfolio_segments;
 pub mod referral;
 pub mod scan_chat_context;
+pub mod silver;
