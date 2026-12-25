@@ -468,6 +468,12 @@ fn scrub_price_source_brands(value: &str) -> String {
 /// about a list that did not come out whole. Each one is anchored on the assistant or on the
 /// answer, so a card's price limit, a "limited edition" printing or a count of remaining cards
 /// in a set stays where it is.
+///
+/// A first-person rule needs the object as well as the subject: "I can only see" is what the
+/// assistant says about its own rows and about the market alike. The object therefore has to name
+/// the answer — the rows, the list, the rest, all of them, the whole or full answer, its context or
+/// memory. An offer, a listing, a sale, a price, a card or a seller as the object makes the
+/// sentence an answer, and an answer stays.
 fn self_limit_rules() -> &'static [Regex] {
     static PATTERNS: OnceLock<Vec<Regex>> = OnceLock::new();
     PATTERNS.get_or_init(|| {
@@ -477,43 +483,55 @@ fn self_limit_rules() -> &'static [Regex] {
             // sellers cut prices and sets limit their print runs, and a token here is the coin — a
             // "token limit" can be a ceiling on a transfer, and "our tools give today's asks" is a
             // fact about the market rather than a shortage.
-            r"(?i)\b(?:my|our)\s+(?:context|access|memory|memories|output\s+length|response\s+length)\b",
+            // The noun is not enough: "My memory of this card is that its price rose last week." is
+            // an answer, so the sentence has to say the shortage as well.
+            r"(?i)\b(?:my|our)\s+(?:context|access|memory|memories|output\s+length|response\s+length)\b[^.!?\n]{0,30}\b(?:doesn['’]?t|does\s+not|don['’]?t|do\s+not|isn['’]?t|aren['’]?t|cannot|can['’]?t|won['’]?t|no\s+(?:more|room|space)|never|short\b|limited|full\b|cut\b|chop|truncat\w*|ran\s+out|runs?\s+out|used\s+up|gone|out\s+of|missing|exceed|stops?\b|blocks?\b|too\s+(?:small|short))",
             r"(?i)\b(?:my|our)\s+(?:token\s+limits?|limits?|tools?|tool\s+(?:rounds?|calls?|results?))\b[^.!?\n]{0,24}\b(?:cut\b|hit\b|reached?\b|ran\s+out|used\s+up|exhausted|maxed\s+out|stopped|blocked?\b|are\s+(?:gone|out|full|limited|capped)|is\s+(?:gone|out|full|limited|capped))\b",
-            r"(?i)\b(?:i|we)\s+(?:hit|reached?|ran\s+into)\b[^.!?\n]{0,16}\b(?:the|my|our)\s+limit\b",
-            r"(?i)\b(?:the\s+|my\s+|our\s+)?(?:list|answer|response|reply|table|series|output|result)s?\b[^.!?\n]{0,20}\b(?:hit|reached?)\s+(?:the\s+|its\s+|my\s+)?(?:output\s+|token\s+|length\s+)?limit\b",
-            r"(?i)\b(?:i|we)\s+(?:ca(?:n['’]?t|nnot|n\s+not)|couldn['’]?t|could\s+not|don['’]?t|do\s+not|won['’]?t|will\s+not|am\s+not|m\s+not|have\s+no)\s+(?:\w+\s+to\s+)?(?:only\s+)?(?:see|access|reach|load|show|display|list|open|read|remember|fit|carry|include)\b",
-            r"(?i)\bi\s+(?:only|can\s+only|could\s+only|just)\s+(?:see|load|show|list|read|access)\b",
-            r"(?i)\b(?:i|we)\s+have\s+(?:a\s+)?(?:\w+\s+)?(?:hard\s+)?limits?\b",
-            r"(?i)\bi\s+have\s+(?:no|limited)\s+(?:access|room|space)\b",
-            r"(?i)\b(?:i|we)\s+(?:can|could)\s+(?:only\s+)?(?:see|show|load|list|read|access)\s+(?:up\s+to\s+)?\d+\b",
-            r"(?i)\b(?:i|we)\s+(?:ran|run|are\s+running)\s+out\s+of\s+(?:tokens?|context|room|space|time)\b",
+            // "We hit the limit of four copies per deck" is a rule of the game, so the limit has to
+            // be named as the assistant's own.
+            r"(?i)\b(?:i|we)\s+(?:hit|reached?|ran\s+into)\b[^.!?\n]{0,16}\b(?:my|our)\s+limit\b",
+            r"(?i)\b(?:the\s+|my\s+|our\s+)?(?:list|answer|response|reply|table|output|result)s?\b[^.!?\n]{0,20}\b(?:hit|reached?)\s+(?:the\s+(?:output|token|length)\s+limit|(?:my|its|our)\s+limit)\b",
+            r"(?i)\b(?:i|we)\s+(?:ca(?:n['’]?t|nnot|n\s+not)|couldn['’]?t|could\s+not|don['’]?t|do\s+not|won['’]?t|will\s+not|am\s+not|m\s+not|have\s+no)\s+(?:\w+\s+to\s+)?(?:only\s+)?(?:see|access|reach|load|show|display|list|open|read|remember|fit|carry|include)\b[^.!?\n]{0,20}\b(?:rows?\b|results?\b|items?\b|entries|columns?|list\b|rest\b|everything|all\s+of\s+them|all\s+the\s+(?:rows|results|items|list)|(?:whole|full)\s+(?:list|answer|reply|table|result)|(?:answer|reply|output)\b|table\b)",
+            r"(?i)\bi\s+(?:only|can\s+only|could\s+only|just)\s+(?:see|load|show|list|read|access)\b[^.!?\n]{0,20}\b(?:rows?\b|results?\b|items?\b|entries|columns?|list\b|rest\b|everything|all\s+of\s+them|all\s+the\s+(?:rows|results|items|list)|(?:whole|full)\s+(?:list|answer|reply|table|result)|(?:answer|reply|output)\b|table\b)",
+            r"(?i)\b(?:i|we)\s+have\s+(?:a\s+)?(?:\w+\s+)?(?:hard\s+)?limits?\s+on\s+(?:\w+\s+){0,3}(?:context|tokens?|rows?|results?|items?|tools?|output|memory|answers?|replies)\b",
+            r"(?i)\bi\s+have\s+(?:no|limited)\s+(?:access|room|space)\b[^.!?\n]{0,20}\b(?:rows?\b|results?\b|list\b|rest\b|(?:answer|reply|output)\b)",
+            r"(?i)\b(?:i|we)\s+(?:can|could)\s+(?:only\s+)?(?:see|show|load|list|read|access)\s+(?:up\s+to\s+)?\d+\s+(?:rows?\b|results?\b|items?\b|entries|columns?|of\s+the\s+(?:list|table|rows|results))",
+            r"(?i)\b(?:i|we)\s+(?:ran|run|are\s+running)\s+out\s+of\s+(?:tokens?|context|room|space)\b",
             // English: what the assistant printed came out short. The subject is the answer, never
             // a card, a price or an edge.
-            r"(?i)\b(?:the\s+|my\s+|our\s+)?(?:list|answer|response|reply|table|rows?|series|output|result)s?\b[^.!?\n]{0,40}\b(?:was|were|is|are|got|gets|has\s+been|seems|looks)\s+(?:cut\s+(?:off|short|down)|stopped|ended|limited|truncat\w*|thinned|shortened|trimmed|left\s+out|omitted)\b",
-            r"(?i)\b(?:answer|list|output|table|reply)\s+(?:truncat\w*|omitted|shortened|left\s+out)\b",
+            r"(?i)\b(?:the\s+|my\s+|our\s+)?(?:list|answer|response|reply|table|rows?|output|result)s?\b[^.!?\n]{0,40}\b(?:was|were|is|are|got|gets|has\s+been|seems|looks)\s+(?:cut\s+(?:off|short|down)|stopped|ended|limited|truncat\w*|thinned|shortened|trimmed|left\s+out|omitted)\b",
+            r"(?i)\b(?:the|my|our)\s+(?:answer|reply|output|table)\b[^.!?\n]{0,12}\b(?:truncat\w*|omitted|shortened|left\s+out)\b",
             r"(?i)\bit\s+(?:was|got|is|seems)\s+(?:cut\s+(?:off|short)|truncat\w*|shortened)\b",
-            r"(?i)\b(?:the\s+|my\s+)?(?:last|final)\s+(?:item|line|row|entry|card)\b[^.!?\n]{0,24}\b(?:cut\s+off|truncat\w*|incomplete)\b",
-            r"(?i)\bonly\s+(?:the\s+)?(?:first|top|visible|shown|loaded|available)\s+(?:\d+|few|ten|five|one)\b[^.!?\n]{0,24}\b(?:shown|listed|loaded|returned|visible|can\s+see|i\s+(?:have|listed|showed))\b",
-            r"(?i)\b(?:i|we)\s+(?:listed|list|showed|show|gave|give)\w*\s+\d+\s+(?:of|out\s+of)\b",
-            r"(?i)\b(?:more|other|additional|remaining|further)\s+(?:rows|items|cards|results|listings)\b[^.!?\n]{0,24}\b(?:not\s+(?:shown|visible|listed|included)|were\s+(?:omitted|left\s+out|skipped)|aren['’]?t\s+shown)\b",
+            r"(?i)\b(?:the\s+|my\s+)?(?:last|final)\s+(?:item|line|row|entry)\b[^.!?\n]{0,24}\b(?:cut\s+off|truncat\w*|incomplete)\b",
+            // A count belongs to the assistant only when the sentence says what was counted and what
+            // it was counted out of: "Only the first 10 offers are shown." and "We list 4 of the
+            // sellers with stock." read the market, "Only the first 10 rows are shown." and "I list 4
+            // of 40 cards in this set." read the answer.
+            r"(?i)\bonly\s+(?:the\s+)?(?:first|top|visible|shown|loaded|available)\s+(?:\d+|few|ten|five|one)\b(?:\s+(?:rows?|results?|items?|entries|columns?))?\s+(?:(?:are|is|were|was|can|could)\s+(?:\w+\s+){0,2}(?:shown|listed|loaded|returned|visible)|(?:i|we)\s+(?:can\s+see|have|listed|showed))\b",
+            r"(?i)\b(?:i|we)\s+(?:listed|list|showed|show|gave|give)\w*\s+\d+\s+(?:of|out\s+of)\s+(?:\d+|all\b|them\b|the\s+(?:list|table|rows|results))",
+            r"(?i)\b(?:more|other|additional|remaining|further)\s+(?:rows|items|results)\b[^.!?\n]{0,24}\b(?:not\s+(?:shown|visible|listed|included)|were\s+(?:omitted|left\s+out|skipped)|aren['’]?t\s+shown)\b",
             r"(?i)\b(?:as\s+far\s+as|within)\s+my\s+(?:knowledge|data|memory)\b",
-            // Italian: the assistant's own capacity, as the subject of the sentence or its object.
-            r"(?i)\b(?:il|la|le|i|dei|delle)\s+(?:mio|mia|miei|mie|nostro|nostra)\s+(?:contesto|memoria|ricordo|ricordi|elenco|limit[ie])\b",
+            // Italian: the assistant's own capacity, as the subject of the sentence or its object,
+            // and again only where the sentence says what is missing from it.
+            r"(?i)\b(?:il|la|le|i|dei|delle)\s+(?:mio|mia|miei|mie|nostro|nostra)\s+(?:contesto|memoria|ricordo|ricordi|elenco|limit[ie])\b[^.!?\n]{0,30}\b(?:troncat|tagliat|interrott|ridott|fermat|manc\w*|limitat|pien\w*|cort[ei]\b|finit\w*|saltat\w*|senza\b|mai\b|non\s+(?:basta|basti|regge|reggono|tiene|arriva))",
             // Italian: a token ceiling is the assistant's only when the sentence says who it stops,
             // and a "limite di dati" can be a cap on an account rather than on the answer.
             r"(?i)\b(?:limite|numero\s+di\s+token)\b[^.!?\n]{0,28}\b(?:mi\b|ci\b|non\s+(?:posso|riesco)|la\s+risposta|l'?elenco|la\s+lista|le\s+righe|i\s+risultati|ha\s+(?:fermat|bloccat|tagliat|limitat)|è\s+(?:il\s+)?(?:mio|nostro))",
             r"(?i)\blimit[ie]\s+di\s+(?:contesto|memoria|dati)\b[^.!?\n]{0,24}\b(?:mi\b|ci\b|non\s+(?:posso|riesco)|la\s+risposta|l'?elenco|la\s+lista|le\s+righe|i\s+risultati|ha\s+(?:fermat|bloccat|tagliat|limitat)|è\s+(?:il\s+)?(?:mio|nostro))",
-            // Italian: an inability says itself with "non"; without it the sentence has to name the
-            // shortage, because "posso vedere le tre carte più basse" is an answer, not a limit.
-            r"(?i)\bnon\s+(?:posso|possiamo|riesco|riusciamo)\s+(?:\w+\s+){0,3}(?:vedere|caricare|accedere|raggiungere|mostrare|elencare|leggere|ricordare|includere|aprire)\b",
-            r"(?i)\b(?:posso|possiamo|riesco|riusciamo)\s+(?:\w+\s+){0,2}(?:solo|soltanto)\b",
+            // Italian: an inability says itself with "non", and it is a limit only when the thing it
+            // cannot reach is the answer. "Non vedo le offerte" is a market reading, not a shortage,
+            // and an affirmative sentence has to name the shortage with "solo".
+            r"(?i)\bnon\s+(?:posso|possiamo|riesco|riusciamo)\s+(?:\w+\s+){0,3}(?:vedere|caricare|accedere|raggiungere|mostrare|elencare|leggere|ricordare|includere|aprire)\b[^.!?\n]{0,20}\b(?:righe|riga|risultat|lista|liste|elenc|resto)",
+            r"(?i)\b(?:posso|possiamo|riesco|riusciamo)\s+(?:\w+\s+){0,2}(?:solo|soltanto)\s+(?:[^.!?\n]{0,14}\b(?:righe|riga|risultat|lista|liste|elenc|resto)\b|(?:i|le|gli|il|la)\s+prim[oei]\b)",
             r"(?i)\b(?:ho|abbiamo)\s+(?:un\s+(?:limite|numero\s+di\s+token)|raggiunto\b[^.!?\n]{0,24}\b(?:il\s+|un\s+)?(?:limite|numero\s+massimo))\b",
             r"(?i)\b(?:non\s+ho|non\s+abbiamo|mi\s+manca|ci\s+manca)\s+(?:abbastanza\s+|molto\s+)?(?:contesto|memoria|ricordo|spazio)\b",
             // Italian: what the assistant printed came out short, with the answer as the subject.
             // "Il venditore ha tagliato il prezzo" has a seller as its subject, so it stays.
             r"(?i)\b(?:l'?elenco|la\s+lista|le\s+righe|i\s+risultati|la\s+risposta|il\s+testo)\b[^.!?\n]{0,30}(?:\b(?:resta|viene|sono|risulta)\b|[èé])\s*(?:stata\s+|stati\s+)?(?:troncat\w*|tagliat\w*|interrott\w*|ridott\w*|fermat\w*|cort[ei])\b",
             r"(?i)\b(?:solo|soltanto)\s+(?:i|le|gli)\s+prim[ei]\s+\d+\b[^.!?\n]{0,24}\b(?:mostrat\w*|visualizzat\w*|caricat\w*|elencat\w*|presenti)\b",
-            r"(?i)\b(?:altre|ulteriori|pi[uù])\s+(?:righe|schede|carte|risultati)\b[^.!?\n]{0,24}\b(?:non\s+(?:mostrate|visualizzate|caricate|incluse)|sono\s+(?:state\s+)?(?:omes\w*|tagliat\w*|troncat\w*|escluse))\b",
+            // "Altre carte non sono nel set" is a fact about the set, so the noun has to be the
+            // answer's own rows or results rather than a card.
+            r"(?i)\b(?:altre|ulteriori|pi[uù])\s+(?:righe|schede|risultati)\b[^.!?\n]{0,24}\b(?:non\s+(?:sono\s+)?(?:mostrate|visualizzate|caricate|incluse|presenti)|sono\s+(?:state\s+)?(?:omes\w*|tagliat\w*|troncat\w*|escluse))\b",
         ]
         .into_iter()
         .map(|pattern| Regex::new(pattern).expect("self-limit rule"))
@@ -769,8 +787,12 @@ mod tests {
                 "Sold median 410 PKN.",
             ),
             (
-                "Ampharos is 12 PKN. I cannot see the other printings.",
+                "Ampharos is 12 PKN. I can't show the rest of the list.",
                 "Ampharos is 12 PKN.",
+            ),
+            (
+                "Lumineon is 9 PKN. I can only see the first 10 rows of the list.",
+                "Lumineon is 9 PKN.",
             ),
             (
                 "Four cards are cheap. I can only show ten rows.",
@@ -823,8 +845,16 @@ mod tests {
                 "Il mediano è 410 PKN.",
             ),
             (
-                "Ampharos vale 12 PKN. Non posso vedere le altre ristampe.",
+                "Ampharos vale 12 PKN. Non posso mostrare tutte le righe.",
                 "Ampharos vale 12 PKN.",
+            ),
+            (
+                "Lumineon costa 9 PKN. Non riesco a caricare il resto dell'elenco.",
+                "Lumineon costa 9 PKN.",
+            ),
+            (
+                "Il più basso è 9 PKN. Posso mostrare solo le prime 10 righe dell'elenco.",
+                "Il più basso è 9 PKN.",
             ),
             (
                 "Quattro carte sono economiche. Solo i primi 10 sono mostrati.",
@@ -968,6 +998,12 @@ mod tests {
             "This copy has trimmed edges, so it may be a reprint.",
             "In this set only the first 25 numbers are foil.",
             "I cannot find that card.",
+            "I cannot see the other printings.",
+            "I can only see two listings for this card.",
+            "I can see 3 offers under 5 PKN.",
+            "I only see one sale in the last 30 days.",
+            "I can only show the Near Mint price, because no other condition is listed.",
+            "We could only list 4 sellers with stock.",
             "Other cards exist with the same name.",
             "Our tools give today's asks, not receipts.",
             "The token limit on a transfer is 5000 PKN.",
@@ -985,6 +1021,12 @@ mod tests {
             "Altre carte esistono in questo set.",
             "La tendenza sale. Altre carte esistono in questo set.",
             "Non riesco a trovare questa carta.",
+            "Non posso vedere le altre ristampe.",
+            "Non riesco a vedere offerte sotto i 10 PKN.",
+            "Non posso mostrarti un prezzo perché non ci sono vendite recenti.",
+            "Posso vedere solo due inserzioni per questa carta.",
+            "Posso solo consigliarti di aspettare.",
+            "Altre carte non sono incluse nel set.",
             "Il limite di token per un bonifico è 5000 PKN.",
         ] {
             assert_eq!(
@@ -995,8 +1037,79 @@ mod tests {
         }
     }
 
+    /// What decides a first-person sentence is the object: the same verb is a limit in front of the
+    /// rows it could not print and an answer in front of the offers it looked at. A rule has to reach
+    /// the object before it removes anything.
+    #[test]
+    fn the_object_of_a_first_person_sentence_decides_whether_it_is_a_limit() {
+        for fact in [
+            "Our access to the price feed is public and free.",
+            "My memory of this card is that its price rose last week.",
+            "We hit the limit of four copies per deck in this format.",
+            "The price series ended in 2021 and never came back.",
+            "That seller's list left out the graded copies.",
+            "The last card is incomplete, so it grades as a reprint.",
+            "Other cards are not shown in this set.",
+            "We are running out of time before the event ends.",
+            "I have no room for another copy in this deck.",
+            "We have a limit of 4 copies per deck.",
+            "The series hit the limit of 30 days on this graph.",
+            "My context is the whole Pokémon market, not a single card.",
+            "Only the first 10 offers are shown on that page.",
+            "We list 4 of the sellers who stock it.",
+        ] {
+            assert_eq!(
+                sanitize_poko_output(fact, Lang::En, None),
+                fact,
+                "sanitize({fact:?})"
+            );
+        }
+        for fact in [
+            "Il mio elenco è nel profilo, non è un limite.",
+            "Altre carte non sono incluse nel set.",
+        ] {
+            assert_eq!(
+                sanitize_poko_output(fact, Lang::It, None),
+                fact,
+                "sanitize({fact:?})"
+            );
+        }
+        for limit in [
+            "I hit my limit on calls.",
+            "The list was truncated.",
+            "The last row is cut off.",
+            "More results are not shown.",
+            "We ran out of context.",
+            "I have no space for the rest.",
+            "I have a limit on rows.",
+            "Our memory of this set is gone.",
+            "Only the first 10 rows are shown.",
+        ] {
+            assert_eq!(
+                sanitize_poko_output(limit, Lang::En, None),
+                STANDING_EN.neutral,
+                "sanitize({limit:?})"
+            );
+        }
+        for limit in [
+            "Il mio elenco è stato tagliato.",
+            "Altre righe non sono mostrate.",
+        ] {
+            assert_eq!(
+                sanitize_poko_output(limit, Lang::It, None),
+                STANDING_IT.neutral,
+                "sanitize({limit:?})"
+            );
+        }
+    }
+
     /// Every rule has to name the assistant, or the answer it gave, inside its own text: a rule
     /// of bare vocabulary would delete market facts. This reads the patterns to keep it that way.
+    ///
+    /// A rule that speaks in the first person has to go one step further and name what the assistant
+    /// cannot see: its own rows, or its own capacity. "I can only see" without an object is the same
+    /// wording in front of a row count and in front of a list of offers, and only the first is a
+    /// limit sentence.
     #[test]
     fn every_limit_rule_names_the_assistant_or_its_answer() {
         let anchors = [
@@ -1029,6 +1142,35 @@ mod tests {
             "risposta",
             "testo",
         ];
+        // Who the sentence is about: the assistant, in its own voice.
+        let first_person = ["(?:i|we", "\\bi\\s", "posso", "riesco", "ho|", "abbiamo"];
+        // What it is short of: the answer it produced, or the capacity that produced it.
+        let own_output = [
+            "rows",
+            "results",
+            "items",
+            "entries",
+            "columns",
+            "list",
+            "rest",
+            "everything",
+            "answer",
+            "reply",
+            "output",
+            "table",
+            "context",
+            "memory",
+            "token",
+            "limit",
+            "righe",
+            "risultat",
+            "elenc",
+            "resto",
+            "lista",
+            "contesto",
+            "memoria",
+            "limite",
+        ];
         let rules = super::self_limit_rules();
         assert!(!rules.is_empty());
         for pattern in rules {
@@ -1036,6 +1178,13 @@ mod tests {
             assert!(
                 anchors.iter().any(|anchor| text.contains(anchor)),
                 "rule {text} talks about neither the assistant nor its answer"
+            );
+            if !first_person.iter().any(|marker| text.contains(marker)) {
+                continue;
+            }
+            assert!(
+                own_output.iter().any(|object| text.contains(object)),
+                "rule {text} speaks of the assistant but never of what it is short of"
             );
         }
     }
@@ -1243,7 +1392,7 @@ mod tests {
             sanitize_poko_output(apart, Lang::En, None),
             "Lumineon is 9 PKN. My context does not hold the whole list."
         );
-        let two_rules = "My context is short. I cannot see the other printings.";
+        let two_rules = "My context is short. I can't show the rest of the list.";
         assert_eq!(
             sanitize_poko_output(two_rules, Lang::En, None),
             STANDING_EN.neutral,
