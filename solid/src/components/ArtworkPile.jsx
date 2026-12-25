@@ -85,7 +85,6 @@ export function ArtistPileTile(props) {
                 alt={cardImageAlt(rep())}
                 cut={!landscape() && !item()}
                 cutSurface="album"
-                cutTall={tall()}
                 full
                 card={rep()}
                 loading={props.rank != null && props.rank < 8 ? 'eager' : 'lazy'}

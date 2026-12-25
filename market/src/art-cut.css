@@ -1,0 +1,125 @@
+/**
+ * The one crop. market/src/art-cut.js writes, for every tile that draws a picture
+ * out of a leftover scan: the rectangle on the card (`--art-*`), the part of that
+ * rectangle the cell shows (`--art-view-*`), the cell's own shape
+ * (`--art-cell-aspect`) and how the picture meets it (`--art-fit`,
+ * `--art-position`). No number is repeated in this file; the `:root` block is only
+ * what markup the helper never reached draws with.
+ *
+ * Placement is the whole story, so it runs even without object-view-box: the scan
+ * is laid out at its full card size and pushed until the visible region covers the
+ * cell with its centre at the cell's centre. The hover silhouette layers use the
+ * same placement — their alpha map covers the whole card and must never be cropped,
+ * or the Pokemon would lift out of frame misaligned.
+ *
+ * Imported by both bundles that mount a tile (`market/src/styles.css`, the landing
+ * search island) so there is one copy of these rules.
+ */
+:root {
+  /* Fallback illustration window for markup the crop helper never reached (a
+     server-rendered tile with no inline style). Tiles that do get a cut carry
+     these vars from market/src/art-cut.js, which is their only source. */
+  --art-left: 0.086;
+  --art-top: 0.126;
+  --art-width: 0.828;
+  --art-height: 0.338;
+  --art-view-left: 0.086;
+  --art-view-top: 0.126;
+  --art-view-width: 0.828;
+  --art-view-height: 0.338;
+  --art-fit: contain;
+  --art-position: center;
+  --art-cell-aspect: 1.396825;
+  --card-ratio: 0.715909;
+}
+
+.art-cut {
+  display: block;
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  /* The cell's shape is the helper's number, so the box and the crop cannot be
+   * described by two different widths. */
+  aspect-ratio: var(--art-cell-aspect);
+  border-radius: 8px;
+}
+
+.art-cut img {
+  position: absolute;
+  width: calc(100% / var(--art-view-width));
+  height: auto;
+  max-width: none;
+  aspect-ratio: var(--card-ratio);
+  object-fit: fill;
+  border-radius: 0;
+  left: calc(-100% * var(--art-view-left) / var(--art-view-width));
+  top: calc(
+    50% - 100% * (var(--art-view-top) + var(--art-view-height) * 0.5)
+      * var(--art-cell-aspect) / (var(--art-view-width) * var(--card-ratio))
+  );
+}
+
+/* The album's two-row cell is the one box the grid, not the helper, sizes: two
+ * tracks plus the row gap, so its shape changes with the column width. Everything
+ * in it — the painting and both hover layers — is placed from the box it actually
+ * got, in container units, and the rectangle is fitted into that box whole
+ * (`--art-fit` is `contain` there). The three min() expressions are one number and
+ * must stay identical.
+ * `:where()` keeps this below the object-view-box rule below, which crops the base
+ * scan instead of placing it; the layers are not in that rule and keep this one. */
+:where(.tile-album.tile-tall) .art-cut {
+  container-type: size;
+}
+
+:where(.tile-album.tile-tall) .art-cut img {
+  width: min(
+    100cqw / var(--art-width),
+    100cqh * var(--card-ratio) / var(--art-height)
+  );
+  left: calc(
+    50cqw - (var(--art-left) + var(--art-width) * 0.5)
+      * min(100cqw / var(--art-width), 100cqh * var(--card-ratio) / var(--art-height))
+  );
+  top: calc(
+    50cqh - (var(--art-top) + var(--art-height) * 0.5)
+      * min(100cqw / var(--art-width), 100cqh * var(--card-ratio) / var(--art-height))
+      / var(--card-ratio)
+  );
+}
+
+/* A browser that can crop the paint area itself does that instead, so the layout
+ * box stays inside the cell: no page-wide horizontal scrollbar and no image the
+ * loader considers outside the overflow. The view is the rectangle, not the
+ * trimmed region: `object-fit` reaches the same picture from the cell's own shape,
+ * which is what keeps the album's two-row cell honest when the grid sizes it. */
+@supports (object-view-box: none) {
+  .art-cut img:not(.art-figure-layer):not(.art-clean-base):not(.missing-card) {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    aspect-ratio: auto;
+    object-fit: var(--art-fit);
+    object-position: var(--art-position);
+    object-view-box: xywh(
+      calc(var(--art-left) * 100%)
+      calc(var(--art-top) * 100%)
+      calc(var(--art-width) * 100%)
+      calc(var(--art-height) * 100%)
+    );
+  }
+}
+
+/* A dead scan is a whole card, not a picture cut out of one, so the placeholder
+ * keeps its own shape and the cell its own aspect. */
+.art-cut:has(> img.missing-card) {
+  aspect-ratio: var(--card-ratio);
+}
+
+.art-cut > img.missing-card {
+  position: static;
+  inset: auto;
+  width: 100%;
+  height: auto;
+  max-width: 100%;
+  aspect-ratio: var(--card-ratio);
+}

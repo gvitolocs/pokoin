@@ -34,12 +34,10 @@ function logCardArt(event, detail) {
  * card language first (market/src/lang-scans.js); the leftover scan is its
  * fallback. Crops (`cut`) keep the leftover: their windows are measured on it.
  *
- * `cutSurface` names the tile shape (`album`, `artist-thumb`, `shop`, `suggest`,
- * `zoom`) and `cutTall` forces the two-row album cell; both only choose the
- * rectangle and fit that `@market/art-cut.js` derives from the card (PA-C030).
+ * `cutSurface` names the tile shape (`album`, `artist-thumb`, `shop`, `suggest`) and
+ * both only choose the rectangle and fit that `@market/art-cut.js` derives from the
+ * card.
  */
-/** Masks confirmed empty/404 so hovering e.g. Energy or flat Stadiums never blurs the tile. */
-const emptyFigureMasks = new Set();
 /** Clean text-free full-art URLs confirmed present or 404 so hover crossfades stay instant. */
 const loadedCleanFullArt = new Set();
 const missingCleanFullArt = new Set();
@@ -173,8 +171,8 @@ export default function CardArt(props) {
   const cleanFullArt = createMemo(() => (props.cut && props.cutSurface === 'album' ? artworkCleanFullArtSrc(props.card) : ''));
   const figureCutout = createMemo(() => (props.cut && props.cutSurface === 'album' ? artworkFigureCutoutSrc(props.card) : ''));
   // One geometry for the tile crop and for the hover layer's origin, so the
-  // lifted painting always sits where the cut placed it (PA-C030).
-  const cutGeometry = createMemo(() => artRectFor(props.card, { surface: props.cutSurface, tall: props.cutTall }));
+  // lifted painting always sits where the cut placed it.
+  const cutGeometry = createMemo(() => artRectFor(props.card, { surface: props.cutSurface }));
   const cutStyle = createMemo(() => {
     const cut = cutGeometry();
     return artTileStyles(cut.rect, { cellAspect: cut.cellAspect, fit: cut.fit });
@@ -268,7 +266,7 @@ export default function CardArt(props) {
     };
     const enter = (event) => {
       const mask = figureMask();
-      if (!mask || emptyFigureMasks.has(mask)) return;
+      if (!mask) return;
       exitGen += 1;
       const gen = exitGen;
       const cleanRaw = cleanFullArt();
@@ -313,9 +311,9 @@ export default function CardArt(props) {
       loadFigureBox(boxUrl).then((box) => {
         if (box) return reveal(box, Boolean(cutoutRaw));
         if (!cutoutRaw) {
-          // Never permanently poison emptyFigureMasks on a null return: readFigureBox
-          // returns null on transient network/decode blips too, and loadFigureBox
-          // already drops failed promises so the next hover can recover cleanly.
+          // A null box is not a missing mask: readFigureBox returns null on transient
+          // network and decode blips too, and loadFigureBox already drops failed
+          // promises so the next hover measures the mask again from scratch.
           return hide();
         }
         // A blipped cutout request is not a missing cutout: measure the shared

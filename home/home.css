@@ -158,20 +158,6 @@
   --muted: #9d9aa4;
   --tcg-corner: 5% / 3.571%;
   --topbar-flag: 32px;
-  /* Fallback only: every tile gets these from market/src/art-cut.js, and the
-     landing page loads no styles.css to inherit the same defaults from. */
-  --art-left: 0.086;
-  --art-top: 0.126;
-  --art-width: 0.828;
-  --art-height: 0.338;
-  --art-view-left: 0.086;
-  --art-view-top: 0.126;
-  --art-view-width: 0.828;
-  --art-view-height: 0.338;
-  --art-fit: contain;
-  --art-position: center;
-  --art-cell-aspect: 1.396825;
-  --card-ratio: 0.715909;
   position: relative;
   z-index: 10;
   width: 100%;
@@ -414,50 +400,9 @@
   border: 0;
 }
 
-:where(.search-hero) .art-cut {
-  display: block;
-  position: relative;
-  overflow: hidden;
-  width: 100%;
-  aspect-ratio: calc(var(--art-width) * var(--card-ratio) / var(--art-height));
-  border-radius: 8px;
-}
-
-/* The landing page loads no market/src/styles.css, so the crop rule from there is
- * repeated here — same custom properties, written by
- * market/src/art-cut.js onto every tile. The `.search-hero` values above are only
- * the fallback for markup the script never reached. */
-:where(.search-hero) .art-cut img {
-  position: absolute;
-  width: calc(100% / var(--art-view-width));
-  height: auto;
-  max-width: none;
-  aspect-ratio: var(--card-ratio);
-  object-fit: fill;
-  border-radius: 0;
-  left: calc(-100% * var(--art-view-left) / var(--art-view-width));
-  top: calc(
-    50% - 100% * (var(--art-view-top) + var(--art-view-height) * 0.5)
-      * var(--art-cell-aspect) / (var(--art-view-width) * var(--card-ratio))
-  );
-}
-
-@supports (object-view-box: none) {
-  :where(.search-hero) .art-cut img:not(.art-figure-layer):not(.art-clean-base) {
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    aspect-ratio: auto;
-    object-fit: var(--art-fit);
-    object-position: var(--art-position);
-    object-view-box: xywh(
-      calc(var(--art-view-left) * 100%)
-      calc(var(--art-view-top) * 100%)
-      calc(var(--art-view-width) * 100%)
-      calc(var(--art-view-height) * 100%)
-    );
-  }
-}
+/* The suggestion tiles crop through market/src/art-cut.css, which the landing island
+ * imports: one copy of the arithmetic for both bundles, and every tile carries its
+ * numbers from market/src/art-cut.js. Nothing here repeats a rectangle. */
 
 :where(.search-hero) .set-shortcut {
   display: inline-flex;
