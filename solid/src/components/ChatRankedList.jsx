@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js';
 import { fetchPokoList, imageSrc } from '@market/api.js';
 import { chatTime } from '@market/chat-format.js';
 import { fetchCardTiles } from '@market/lists.js';
@@ -49,33 +49,46 @@ function tileImageSources(tile, gameId) {
   ]);
 }
 
+/** The card shape of the design, painted on the thumbnail itself: it is what a row shows
+ *  while its scan is on its way and what it keeps when the catalogue has no picture, and a
+ *  scan that has loaded paints over it. Nothing blinks back to an empty outline. */
 function RowThumb(props) {
   const [step, setStep] = createSignal(0);
   const [broken, setBroken] = createSignal(false);
-  // The rows swap when a period loads, so a stepped-down or broken scan is forgotten
-  // with the row it belonged to.
-  createEffect(() => props.sources().join('|'), () => {
+  const [shown, setShown] = createSignal('');
+  const wanted = () => (
+    broken() ? '' : props.sources()[Math.min(step(), Math.max(props.sources().length - 1, 0))] || ''
+  );
+  const src = () => shown() || wanted();
+  // A row keeps the picture it has until the list can only offer it another address: a
+  // period reload over the same cards therefore leaves the thumbnails standing.
+  createEffect(() => props.sources().join('|'), (joined) => {
+    const loaded = untrack(shown);
+    if (loaded && joined.split('|').includes(loaded)) return;
     setStep(0);
     setBroken(false);
+    setShown('');
   });
-  const src = () => (broken() ? '' : props.sources()[Math.min(step(), Math.max(props.sources().length - 1, 0))] || '');
 
-  function onError() {
+  function stepDown() {
     if (step() + 1 < props.sources().length) setStep(step() + 1);
     else setBroken(true);
   }
 
   return (
-    <span class={['poko-list-thumb', { 'is-empty': !src() }]} aria-hidden="true">
+    <span class={['poko-list-thumb', { 'is-loaded': Boolean(shown()) }]}>
       <Show when={src()}>
         <img
           src={src()}
           alt=""
           loading="lazy"
           draggable="false"
-          onError={onError}
+          onError={() => { if (src() === wanted()) stepDown(); }}
           onLoad={(event) => {
-            if (event.currentTarget.naturalWidth > 0 && event.currentTarget.naturalWidth < 24) onError();
+            const url = event.currentTarget.getAttribute('src') || '';
+            if (url !== wanted()) return;
+            if (event.currentTarget.naturalWidth < 24) stepDown();
+            else setShown(url);
           }}
         />
       </Show>
@@ -140,20 +153,24 @@ function RowValues(props) {
 function ListRow(props) {
   const row = () => props.row;
   const setLine = () => [row().setName, row().cardNumber].filter(Boolean).join(' · ');
+  const href = () => row().target || undefined;
 
   return (
     <div class="poko-list-row">
       <span class="poko-list-rank">{row().rank}</span>
-      {/* One link, over the picture and the name: the set line and the chip are text,
-          and the prices beside them are links of their own. */}
-      <a class="poko-list-card" href={row().target || undefined}>
+      {/* Picture and name are two links to one address: the name is the link a reader and a
+          tab stop meet, the picture is the same place for a pointer and stays out of the
+          accessibility tree, so the row is reachable once and not twice. */}
+      <a class="poko-list-thumb-link" href={href()} aria-hidden="true" tabindex="-1">
         <RowThumb sources={props.sources} />
-        <span class="poko-list-name">{row().name}</span>
       </a>
-      <Show when={setLine()}>
-        <span class="poko-list-set">{setLine()}</span>
-      </Show>
-      <RowValues row={row()} variant={props.variant} />
+      <span class="poko-list-copy">
+        <a class="poko-list-name" href={href()}>{row().name}</a>
+        <Show when={setLine()}>
+          <span class="poko-list-set">{setLine()}</span>
+        </Show>
+        <RowValues row={row()} variant={props.variant} />
+      </span>
       <Show when={row().chip}>
         <span class={['poko-list-chip', { 'is-down': row().chip.down }]}>{row().chip.label}</span>
       </Show>
@@ -172,10 +189,12 @@ function useRowImages(rows) {
     fetchCardTiles(joined.split(','), { game: game().id })
       .then((list) => {
         if (!live) return;
-        const byId = {};
+        // Tiles are added to what an earlier read already found, so a reload that comes
+        // back short of one card cannot take that card's picture away.
+        const byId = { ...tiles() };
         for (const tile of list || []) {
           const id = text(tile?.id || tile?.card_id);
-          if (id && !byId[id]) byId[id] = tile;
+          if (id) byId[id] = tile;
         }
         setTiles(byId);
       })
