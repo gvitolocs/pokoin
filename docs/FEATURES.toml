@@ -182,7 +182,7 @@ status = "proved"
 
 [[flow]]
 id = "unlock-silver"
-name = "User pays 100 PKN to unlock Silver"
+name = "User pays 1000 PKN to unlock Silver"
 money = true
 entry = ["solid/src/pages/Profile.jsx", "market/src/silver.js"]
 proof = ["pokoin-rust/crates/commerce/src/handlers/wallet.rs::a_timestamp_typed_future_silver_until_is_active"]
