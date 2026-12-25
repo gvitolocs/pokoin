@@ -27,6 +27,14 @@ collision stamped fake rarities on artist desks until artist rarity joined
   pages (`scripts/fill-missing-artists-from-pkmncards.js`), CLIP same-art copy
   (`marketplace_copy_same_art_artists` in `scripts/sql/068_same_art_copy_artists.sql`)
   **insert here**. Never write `candidates.artist` from those jobs.
+- `match_reason` says who wrote the row. The OCR credit reader writes one value per
+  matching rule — `ocr_illus_3plus` (a name the credit states exactly),
+  `ocr_illus_solo3` (a trusted one-word name), `ocr_illus_flip` (a name written
+  family name first), `ocr_illus_uniquetoken` (a truncated given name with one
+  owner) and `ocr_illus_near` (a known name a letter or two away) — and the last
+  three land at `confidence=0.85`, under the review bar, so a relaxed match can be
+  listed and reverted without touching the exact ones. The rules are in
+  [NEW_SET_IMPORT.md](NEW_SET_IMPORT.md) Artists.
 - Artist desk SQL (`pokoin-rust/crates/catalog-api/src/reads/artist_cards.rs`
   — the Node handlers are retired; see [GAMES.md](GAMES.md) API ownership)
   groups by `normalized_artist` and

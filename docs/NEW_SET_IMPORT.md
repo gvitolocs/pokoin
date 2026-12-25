@@ -491,28 +491,48 @@ the singles with **no row at all** in `marketplace_blueprint_artists`.
 
 The name comes from the credit line, not from a catalog. `src/illus.rs` is the
 port of `parseOcrArtists` in `market/src/ocr-artists.js`: the first
-`Illus.`-shaped token, the capture up to 80 characters, split on `/`, `&`, `,`
+`Illus.`-shaped token, the capture up to 80 characters **of the line that carries
+it** — the text under a credit is the card's own, so only a capture that filled
+the whole window is read against the flattened text again — split on `/`, `&`, `,`
 and the word `and`, each part cleaned of set codes, collector numbers and glued
-rules text. A cleaned credit is accepted by the **longest run of its leading
-tokens** (at most four) that the artist book already trusts. A name is trusted
-when at least 3 rows of `marketplace_blueprint_artists` carry it from a source
-that is neither `ocr_illus` (this tool's own output) nor `same_artwork` (CLIP
-copying a neighbour); a one-token name needs 10, which is what keeps the given
-name of a two-word artist out.
+rules text.
+
+That cleaned credit is cut back to its **name head**: its leading tokens, up to
+the first one that ends a name — a set stamp (`DLR`, `SVI`, `PROMO`), a card name
+this run can see, or an English word of the rules and flavour text. A head that is
+still not shaped like a name — a card name, a sentence fragment — is assigned to
+nobody, and a head that matches two different trusted names is assigned to nobody
+either: the credit is ambiguous and the card is noted.
+
+Rules are tried in this order, and an exact match wins over every relaxed one.
+A name is trusted when at least 3 rows of `marketplace_blueprint_artists` carry it
+from a source that is neither `ocr_illus` (this tool's own output) nor
+`same_artwork` (CLIP copying a neighbour); an exact match on a single token needs
+10.
+
+| rule | the name head is | `match_reason` | `confidence` |
+| --- | --- | --- | --- |
+| exact | a leading token run of the credit, or the whole head, that the book trusts | `ocr_illus_3plus` | 0.9 |
+| one word | a single word trusted at 3 votes, with no longer trusted name starting with it | `ocr_illus_solo3` | 0.9 |
+| family first | two words written family name first, the reversed pair trusted by the book | `ocr_illus_flip` | 0.85 |
+| given name | one word of five letters or more that is the given name of exactly one artist | `ocr_illus_uniquetoken` | 0.85 |
+| near miss | two words or more that exactly one trusted name truncates to, or sits a letter or two from | `ocr_illus_near` | 0.85 |
 
 `--apply` writes the **book's spelling**, never the OCR text: `artist` and
 `illustrator` both get it, `normalized_artist` gets the folded key,
-`source='ocr_illus'`, `match_reason='ocr_illus_3plus'`, `confidence=0.9`,
-`source_card_id` is the `ct_id`, and `raw_metadata` keeps the credit it read and
-how many tokens the match needed. The insert is `on conflict (blueprint_id) do
-nothing`, so an artist row that already exists is never overwritten. After a
-write it calls `refresh_marketplace_artist_card_counts()`, the same
-denormalization the older OCR fill scripts call.
+`source='ocr_illus'`, `match_reason` names the rule from the table, `confidence`
+is 0.9 for the two rules that read the book straight and 0.85 for the three that
+had to guess, `source_card_id` is the `ct_id`, and `raw_metadata` keeps the credit
+it read and how many tokens the match needed. The insert is `on conflict
+(blueprint_id) do nothing`, so an artist row that already exists is never
+overwritten. After a write it calls
+`refresh_marketplace_artist_card_counts()`, the same denormalization the older OCR
+fill scripts call.
 
 Every candidate it cannot name gets an `artist` note, and the reason says who
 acts next: `no_picture`, `no_ocr`, `no_illus_line` (text with no credit in it) or
-`unknown_name` — a credit no known name matches, with the cleaned credit in
-`detail` for a person to read.
+`unknown_name` — a credit no rule matched, with its name head in `detail` for a
+person to read.
 
 ### Artwork layout
 
