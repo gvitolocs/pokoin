@@ -1,4 +1,21 @@
+"""Every test of the figure-mask pipeline: the builder's prompt geometry, its candidate
+choice and cleanup, the retro-cleaner, and the QA gate's part checks.
+
+Run it the way the other ``scripts/*.test.py`` files run -- ``python3 -B
+scripts/build-artwork-figure-masks.test.py`` from the repository root -- or from
+``scripts/`` by file path, ``python -m unittest build-artwork-figure-masks.test.py``.
+
+Each script is loaded once, by path, through ``load``: these file names carry hyphens, so
+``import`` cannot reach them and the module object is what every test calls into. That is
+also why the cleaner's pool is not exercised here -- a spawn worker re-imports ``clean_one``
+by module name, which a hyphenated file has no -- so the box rules are tested through
+``--workers 1`` and through the job tuple itself.
+"""
+import argparse
+import contextlib
 import importlib.util
+import io
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,10 +25,35 @@ import torch
 from PIL import Image
 
 
-SCRIPT = Path(__file__).with_name("build-artwork-figure-masks.py")
-SPEC = importlib.util.spec_from_file_location("build_artwork_figure_masks", SCRIPT)
-MOD = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(MOD)
+def load(file_name: str, module_name: str):
+    """One script, executed once, and returned as its module."""
+    spec = importlib.util.spec_from_file_location(module_name, Path(__file__).with_name(file_name))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+MOD = load("build-artwork-figure-masks.py", "build_artwork_figure_masks")
+CLEAN = load("clean-figure-masks.py", "clean_figure_masks")
+QA = load("qa-figure-masks.py", "qa_figure_masks")
+QWEN = load("qwen-artwork-figures.py", "qwen_artwork_figures")
+
+# Bytes no image library can read: the cleaner's mask, the gate's mask and the gate's scan
+# each get one, to show a bad file is its own row's failure.
+NOT_A_WEBP = b"not a webp at all"
+
+
+def rounded(boxes):
+    return [[round(value, 3) for value in box] for box in boxes]
+
+
+def parse(*argv, select=True):
+    """Parse the shared prompt options the way ``main`` does, and return them."""
+    parser = argparse.ArgumentParser()
+    MOD.add_prompt_options(parser, select=select)
+    with contextlib.redirect_stderr(io.StringIO()):
+        args = parser.parse_args(list(argv))
+        return MOD.resolve_prompt_options(parser, args)
 
 
 class ArtworkFigureMasksTest(unittest.TestCase):
@@ -83,6 +125,718 @@ class ArtworkFigureMasksTest(unittest.TestCase):
         self.assertFalse(cleaned[190, 190])
         self.assertFalse(cleaned[5, 180])
         self.assertEqual(int(cleaned.sum()), 3400)
+
+
+class PromptGeometryTest(unittest.TestCase):
+    def test_grounding_boxes_map_to_pixels_unpadded(self):
+        figures = [{"box": [100, 200, 900, 800]}]
+        self.assertEqual(MOD.pixel_boxes(figures, 500, 700), [[50, 140, 450, 560]])
+
+    def test_boxes_are_ordered_and_clamped_to_the_picture(self):
+        # A row can carry the corners the wrong way round or a box past the card edge;
+        # SAM takes an in-picture rectangle, and an out-of-picture one reads as empty.
+        self.assertEqual(MOD.pixel_boxes([{"box": [900, 500, 100, 200]}], 200, 300), [[20, 60, 180, 150]])
+        self.assertEqual(MOD.pixel_boxes([{"box": [1050, 20, 1100, 60]}], 200, 300), [[200.0, 6.0, 200.0, 18.0]])
+
+    def test_boxes_grow_outward_by_their_own_span(self):
+        padded = MOD.pad_boxes([[40.0, 60.0, 160.0, 260.0]], 200, 300, MOD.BOX_PAD_FRACTION)
+        # 2% of a 120x200 box is 2.4x4 px, and the image floor of 1.2% is 2.4x3.6 px.
+        self.assertEqual(rounded(padded), [[37.6, 56.0, 162.4, 264.0]])
+
+    def test_the_image_floor_is_capped_for_small_boxes(self):
+        # A 30-px cameo on a 920-wide scan: the floor alone would be 11 px a side, which
+        # is a different subject rather than a margin, so the span cap holds it to 4.5 px.
+        padded = MOD.pad_boxes([[100.0, 200.0, 130.0, 230.0]], 920, 1280, MOD.BOX_PAD_FRACTION)
+        self.assertEqual(rounded(padded), [[95.5, 195.5, 134.5, 234.5]])
+
+    def test_padding_clamps_at_the_image_edge(self):
+        padded = MOD.pad_boxes(
+            [[1.0, 2.0, 21.0, 22.0], [180.0, 290.0, 200.0, 300.0]], 200, 300, MOD.BOX_PAD_FRACTION
+        )
+        self.assertEqual(rounded(padded), [[0.0, 0.0, 23.4, 25.0], [177.6, 288.5, 200.0, 300.0]])
+
+    def test_a_clamped_prompt_box_stays_a_box(self):
+        # SAM rejects an empty rectangle, so a box clamped away from the picture
+        # still has to keep one pixel of span.
+        padded = MOD.pad_boxes([[-5.0, -5.0, -4.0, -4.0]], 200, 300, MOD.BOX_PAD_FRACTION)
+        self.assertEqual(rounded(padded), [[0.0, 0.0, 1.0, 1.0]])
+
+    def test_no_padding_returns_the_grounding_box(self):
+        self.assertEqual(
+            MOD.pad_boxes([[40.0, 60.0, 160.0, 260.0]], 200, 300, 0), [[40.0, 60.0, 160.0, 260.0]]
+        )
+
+    def test_boxes_of_one_creature_prompt_once(self):
+        body = [[40.0, 120.0, 160.0, 260.0]]
+        cloud = [[55.0, 60.0, 145.0, 122.0]]
+        merged = MOD.merge_boxes(body + cloud, 200, 300, MOD.BOX_MERGE_GAP_IMAGE_FRACTION)
+        self.assertEqual(rounded(merged), [[40.0, 60.0, 160.0, 260.0]])
+
+    def test_merging_reaches_across_a_two_pixel_gap(self):
+        # 0.8% of a 300-px scan is 2.4 px, so a cloud grounded 2 px off the body is
+        # one creature, while the cameo two rows further away is not.
+        body = [[40.0, 120.0, 160.0, 260.0]]
+        cloud = [[55.0, 60.0, 145.0, 118.0]]
+        self.assertEqual(
+            rounded(MOD.merge_boxes(body + cloud, 200, 300, MOD.BOX_MERGE_GAP_IMAGE_FRACTION)),
+            [[40.0, 60.0, 160.0, 260.0]],
+        )
+
+    def test_a_far_cameo_keeps_its_own_prompt(self):
+        boxes = [[40.0, 120.0, 160.0, 260.0], [5.0, 5.0, 25.0, 25.0]]
+        self.assertEqual(MOD.merge_boxes(boxes, 200, 300, MOD.BOX_MERGE_GAP_IMAGE_FRACTION), boxes)
+
+    def test_merging_is_transitive(self):
+        boxes = [[10.0, 10.0, 40.0, 40.0], [38.0, 38.0, 70.0, 70.0], [68.0, 68.0, 90.0, 90.0]]
+        self.assertEqual(
+            rounded(MOD.merge_boxes(boxes, 200, 200, MOD.BOX_MERGE_GAP_IMAGE_FRACTION)),
+            [[10.0, 10.0, 90.0, 90.0]],
+        )
+
+    def test_no_merge_gap_keeps_the_prompts_apart(self):
+        boxes = [[40.0, 120.0, 160.0, 260.0], [55.0, 60.0, 145.0, 122.0]]
+        self.assertEqual(MOD.merge_boxes(boxes, 200, 300, 0), boxes)
+
+    def test_a_merged_creature_is_prompted_next_to_its_own_boxes(self):
+        # Tag Team: two touching animals. The union prompt is added to the two grounded
+        # ones, so neither creature is ever one candidate choice away from being lost.
+        figures = [{"box": [250, 300, 520, 640]}, {"box": [505, 300, 780, 640]}]
+        grounded = MOD.pixel_boxes(figures, 200, 300)
+        boxes = MOD.prompt_boxes(figures, 200, 300, MOD.BOX_PAD_FRACTION, MOD.BOX_MERGE_GAP_IMAGE_FRACTION)
+        self.assertEqual(len(boxes), 3)
+        self.assertEqual(boxes[:2], MOD.pad_boxes(grounded, 200, 300, MOD.BOX_PAD_FRACTION))
+        self.assertLessEqual(boxes[2][0], boxes[0][0])
+        self.assertGreaterEqual(boxes[2][2], boxes[1][2])
+
+    def test_a_solo_creature_is_prompted_once(self):
+        figures = [{"box": [250, 300, 750, 640]}]
+        self.assertEqual(
+            len(MOD.prompt_boxes(figures, 200, 300, MOD.BOX_PAD_FRACTION, MOD.BOX_MERGE_GAP_IMAGE_FRACTION)),
+            1,
+        )
+
+
+class PromptOptionsTest(unittest.TestCase):
+    def test_the_defaults_are_the_prompts_and_candidate_that_ship_today(self):
+        args = parse()
+        self.assertEqual((args.box_pad, args.merge_gap, args.select), (0.0, 0.0, "best"))
+        self.assertFalse(MOD.prompt_geometry_wanted(args))
+        figures = [{"box": [100, 200, 900, 800]}]
+        # No padding, no merging, no creature box for the cleanup.
+        self.assertEqual(
+            MOD.prompt_boxes(figures, 500, 700, args.box_pad, args.merge_gap),
+            MOD.pixel_boxes(figures, 500, 700),
+        )
+
+    def test_one_flag_turns_the_geometry_on(self):
+        args = parse("--whole-creature")
+        self.assertEqual(
+            (args.box_pad, args.merge_gap, args.select),
+            (MOD.BOX_PAD_FRACTION, MOD.BOX_MERGE_GAP_IMAGE_FRACTION, "largest"),
+        )
+        self.assertTrue(MOD.prompt_geometry_wanted(args))
+
+    def test_an_explicit_option_beats_the_default_it_replaces(self):
+        args = parse("--box-pad", "0.05")
+        self.assertEqual((args.box_pad, args.merge_gap, args.select), (0.05, 0.0, "best"))
+        self.assertTrue(MOD.prompt_geometry_wanted(args))
+        args = parse("--whole-creature", "--select", "best")
+        self.assertEqual(args.select, "best")
+        self.assertTrue(MOD.prompt_geometry_wanted(args))
+
+    def test_a_fraction_that_is_not_a_margin_is_refused(self):
+        for argv in (["--box-pad", "-5"], ["--box-pad", "0.9"], ["--merge-gap", "1"]):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit):
+                parse(*argv)
+
+
+class CandidateChoiceTest(unittest.TestCase):
+    def test_widest_confident_candidate_beats_the_best_scored_part(self):
+        # SAM's three candidates here are wing (best score, tiny), body (close second,
+        # whole animal) and a background slab (widest, not confident).
+        scores = [0.90, 0.85, 0.50]
+        areas = [100, 900, 4000]
+        self.assertEqual(MOD.choose_confident_candidate(scores, areas, MOD.CANDIDATE_SLACK), 1)
+
+    def test_an_unconfident_candidate_never_wins_on_area_alone(self):
+        self.assertEqual(MOD.choose_confident_candidate([0.90, 0.40], [100, 9000], 0.15), 0)
+
+    def test_equal_area_falls_to_the_earlier_candidate(self):
+        self.assertEqual(MOD.choose_confident_candidate([0.90, 0.90], [500, 500], 0.15), 0)
+
+    def test_slack_is_measured_from_the_best_score(self):
+        self.assertEqual(MOD.choose_confident_candidate([0.30, 0.20], [100, 900], 0.15), 1)
+        self.assertEqual(MOD.choose_confident_candidate([0.30, 0.20], [100, 900], 0.05), 0)
+
+    def test_a_candidate_that_fills_the_prompt_is_not_the_creature(self):
+        # A padded box over a plain sky: the widest confident candidate is the prompt
+        # itself, and the hover would lift nothing but background.
+        scores, areas, box = [0.90, 0.85, 0.80], [300, 1000, 10000], 10000
+        self.assertEqual(MOD.choose_confident_candidate(scores, areas, 0.15, box), 1)
+        self.assertEqual(MOD.choose_confident_candidate(scores, areas, 0.15), 2)
+
+    def test_a_box_no_candidate_left_falls_back_to_the_widest(self):
+        self.assertEqual(MOD.choose_confident_candidate([0.90, 0.85], [9500, 10000], 0.15, 10000), 1)
+
+
+class CleanupTest(unittest.TestCase):
+    def mask(self):
+        # A body with one small island 4 px above it and one far island of the same
+        # size: the builder must keep the near part and drop the far speck.
+        mask = np.zeros((200, 200), dtype=bool)
+        mask[80:160, 60:140] = True
+        mask[72:77, 100:105] = True
+        mask[20:25, 20:25] = True
+        return mask
+
+    def whole_card(self):
+        return [[0.0, 0.0, 200.0, 200.0]]
+
+    def test_a_near_part_survives_only_when_the_run_has_a_box(self):
+        self.assertTrue(MOD.clean_mask(self.mask(), keep_boxes=self.whole_card())[74, 102])
+        self.assertFalse(MOD.clean_mask(self.mask())[74, 102])
+
+    def test_far_speck_of_the_same_size_is_removed(self):
+        self.assertFalse(MOD.clean_mask(self.mask(), keep_boxes=self.whole_card())[22, 22])
+        self.assertFalse(MOD.clean_mask(self.mask())[22, 22])
+
+    def test_part_inside_the_prompt_box_survives_below_the_area_floor(self):
+        mask = np.zeros((200, 200), dtype=bool)
+        mask[90:140, 80:130] = True       # 2500 px body
+        mask[60:65, 100:106] = True       # 30 px part: under the 32 px floor, 1% of the body
+        mask[180:185, 30:36] = True       # 30 px of litter, outside the box
+        box = [[50.0, 50.0, 150.0, 150.0]]
+        kept = MOD.clean_mask(mask, keep_boxes=box)
+        self.assertTrue(kept[62, 102])
+        self.assertFalse(kept[182, 32])
+        dropped = MOD.clean_mask(mask)
+        self.assertFalse(dropped[62, 102])
+        self.assertFalse(dropped[182, 32])
+
+    def test_the_island_rule_reads_the_box_that_holds_it(self):
+        # Two creatures grounded apart, and a 28-px speck of holofoil between them: the
+        # union of their boxes holds the speck, neither creature's box does.
+        mask = np.zeros((200, 200), dtype=bool)
+        mask[90:140, 20:70] = True
+        mask[90:140, 130:180] = True
+        mask[10:14, 94:101] = True
+        creatures = [[15.0, 85.0, 75.0, 145.0], [125.0, 85.0, 185.0, 145.0]]
+        self.assertFalse(MOD.clean_mask(mask, keep_boxes=creatures)[11, 96])
+        # Grounded as a third creature, the same pixels are a part of something.
+        self.assertTrue(MOD.clean_mask(mask, keep_boxes=creatures + [[90.0, 5.0, 105.0, 20.0]])[11, 96])
+
+    def test_an_island_bigger_than_a_tiny_body_is_not_a_part_of_it(self):
+        mask = np.zeros((60, 60), dtype=bool)
+        mask[20:30, 20:30] = True        # 100 px body
+        mask[10:14, 34:41] = True        # 28 px: past a quarter of a 100-px body, so litter
+        mask[40:43, 34:37] = True        # 9 px: part-sized, inside the same box
+        kept = MOD.clean_mask(mask, keep_boxes=[[5.0, 5.0, 55.0, 55.0]])
+        self.assertFalse(kept[11, 36])
+        self.assertTrue(kept[41, 35])
+
+    def test_the_nearness_floor_grows_with_the_body(self):
+        # 0.1% of a 48000-px body is 48 px, so 40 px of foil within reach is still litter
+        # on a big scan while a 60-px piece at the same reach is a part. Both islands clear
+        # the body by three rows: the 3x3 closing bridges anything narrower, and an island
+        # the closing welds to the body is not an island and decides nothing.
+        mask = np.zeros((300, 400), dtype=bool)
+        mask[50:250, 50:290] = True      # 48000 px body
+        mask[43:47, 100:110] = True      # 40 px, lowest row 4 px above the body
+        mask[42:47, 200:212] = True      # 60 px, the same reach
+        kept = MOD.clean_mask(mask, keep_boxes=[[60.0, 60.0, 280.0, 240.0]])
+        self.assertFalse(kept[45, 105])
+        self.assertTrue(kept[45, 205])
+
+    def test_a_lake_closes_and_an_island_inside_the_box_survives(self):
+        # A hole is not a component, so it cannot show the box rule at work: this
+        # fixture carries both, and the lake has to close either way.
+        mask = np.zeros((60, 60), dtype=bool)
+        mask[10:50, 10:50] = True        # 1600 px body
+        mask[20:24, 20:24] = False       # a 16 px interior lake: under 5%, so closed
+        mask[2:6, 26:32] = True          # 24 px island, 5 px clear of the body
+        box = [[2.0, 2.0, 58.0, 58.0]]
+        self.assertTrue(MOD.clean_mask(mask, keep_boxes=box)[21, 21])
+        self.assertTrue(MOD.clean_mask(mask, keep_boxes=box)[3, 28])
+        self.assertTrue(MOD.clean_mask(mask)[21, 21])
+        self.assertFalse(MOD.clean_mask(mask)[3, 28])
+
+
+class GroundingDefaultsTest(unittest.TestCase):
+    def test_the_grounding_job_writes_where_the_builder_looks(self):
+        # S11: the habit the document teaches is "ground, then build" with no paths, and
+        # a resume file under /tmp can be evicted between the two runs.
+        self.assertEqual(QWEN.JSONL, MOD.JSONL)
+        self.assertNotIn("tmp", QWEN.JSONL.parts)
+
+
+class OutputDirectoryTest(unittest.TestCase):
+    def test_builder_refuses_to_rebuild_into_its_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with self.assertRaises(SystemExit):
+                MOD.resolve_dirs(root, root / ".")
+            # A run into a fresh directory is what the job always allowed.
+            self.assertEqual(MOD.resolve_dirs(root, root / "next"), (root, root / "next"))
+
+
+# --- the retro-cleaner, which reads a directory of already-built masks ---
+
+SIDE = 200
+# The grounding box in 0..1000 card coordinates: pixels (50, 50) to (150, 150).
+CARD_BOX = [250, 250, 750, 750]
+GEOMETRY = (MOD.BOX_PAD_FRACTION, MOD.BOX_MERGE_GAP_IMAGE_FRACTION)
+
+
+def card_row(version: str, boxes: list[list[int]]) -> dict:
+    """One grounding row, with the fields `qwen-artwork-figures.py` writes for it.
+
+    The row carries its own `union_box` next to the figures, as every real row does, and for
+    a row that grounded a card thumbnail beside a creature that union is wider than the
+    creature. The cleaner must prompt from the figures, not from it.
+    """
+    figures = [{"label": f"figure {index}", "box": list(box)} for index, box in enumerate(boxes)]
+    return {
+        "version": version,
+        "card_id": 1,
+        "ct_id": "1",
+        "name": "Drifloon",
+        "image_key": f"{version}.jpg",
+        "model": QWEN.MODEL,
+        "coordinate_space": "full_card_1000",
+        "figures": figures,
+        "union_box": QWEN.union_box(figures),
+        "s": 1.4,
+    }
+
+
+CARD_ROW = card_row("v1", [CARD_BOX])
+
+
+def silhouette():
+    mask = np.zeros((SIDE, SIDE), dtype=bool)
+    mask[90:140, 80:130] = True     # 2500 px body
+    mask[60:65, 100:106] = True     # 30 px part, 26 px away, inside the padded box
+    mask[180:185, 30:36] = True     # 30 px of litter, outside the box
+    return mask
+
+
+class KeepBoxesTest(unittest.TestCase):
+    def test_the_cleaner_computes_the_builders_prompt_boxes(self):
+        # S5: retro-cleaning has to read the same rectangles the build prompted with, so
+        # it hands the row's figures to the builder's own function rather than a copy of
+        # its arithmetic -- which means the same argument, figures, not bare boxes.
+        boxes = CLEAN.keep_boxes(MOD, CARD_ROW["figures"], SIDE, SIDE, *GEOMETRY)
+        self.assertEqual(boxes, MOD.prompt_boxes(CARD_ROW["figures"], SIDE, SIDE, *GEOMETRY))
+        # One box per prompt: ``prompt_boxes`` answers with a list of rectangles, so every
+        # coordinate is rounded on its own, and the rectangle is the grounded box grown by
+        # the pad the build resolves (2% of the span, floor 1.2% of 200 = 2.4 px, cap 15%).
+        self.assertEqual(
+            [[round(value, 3) for value in box] for box in boxes],
+            [[47.6, 47.6, 152.4, 152.4]],
+        )
+
+    def test_a_run_without_the_flag_gets_no_boxes(self):
+        self.assertIsNone(CLEAN.keep_boxes(MOD, [], SIDE, SIDE, *GEOMETRY))
+        self.assertIsNone(CLEAN.keep_boxes(MOD, None, SIDE, SIDE, 0.0, 0.0))
+
+    def test_boxes_are_taken_from_the_grounding_rows(self):
+        # Read through the builder, so a retro-clean gets what a build prompted with: the
+        # card's evolution thumbnail and the repeated box are already gone, and a row with
+        # nothing grounded on it is not a key at all. The kept box comes from the figures,
+        # not from the row's own ``union_box``, which here still spans the thumbnail.
+        thumb = [75, 88, 170, 152]
+        rows = [
+            card_row("v1", [CARD_BOX]),
+            card_row("v2", [thumb, CARD_BOX, CARD_BOX]),
+            card_row("v3", []),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "rows.jsonl"
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+            loaded = CLEAN.load_figures(MOD, path)
+            self.assertEqual(
+                {key: [figure["box"] for figure in figures] for key, figures in loaded.items()},
+                {"v1": [CARD_BOX], "v2": [CARD_BOX]},
+            )
+            self.assertNotEqual(rows[1]["union_box"], CARD_BOX)
+            self.assertEqual(CLEAN.load_figures(MOD, None), {})
+
+
+class CleanRunTest(unittest.TestCase):
+    # These runs clean in this process. The pool is not reachable from here: a pool worker
+    # imports ``clean_one`` by module name, and a module read from a hyphenated file has no
+    # importable name. What the pool carries is the job tuple, so that is what gets tested.
+
+    def prepare(self, root, whole_creature=True, workers="1"):
+        source = root / "in"
+        source.mkdir(exist_ok=True)
+        MOD.write_mask(silhouette(), source / "v1.webp")
+        # Grounding rows are always supplied: the flag, not the data, opens the box rules.
+        (root / "rows.jsonl").write_text(json.dumps(CARD_ROW) + "\n")
+        return [
+            "--src", str(source), "--out", str(root / "out"), "--workers", workers,
+            "--jsonl", str(root / "rows.jsonl"),
+        ] + (["--whole-creature"] if whole_creature else [])
+
+    def read(self, root):
+        with Image.open(root / "out" / "v1.webp") as image:
+            return np.asarray(image.getchannel("A")) > 0
+
+    def test_cleaning_keeps_the_part_the_prompt_asked_for(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(CLEAN.main(self.prepare(root)), 0)
+            cleaned = self.read(root)
+            self.assertTrue(cleaned[62, 102])
+            self.assertFalse(cleaned[182, 32])
+
+    def test_without_the_flag_both_islands_are_still_litter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(CLEAN.main(self.prepare(root, whole_creature=False)), 0)
+            cleaned = self.read(root)
+            self.assertFalse(cleaned[62, 102])
+            self.assertFalse(cleaned[182, 32])
+
+    def test_the_job_carries_its_own_boxes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "in"
+            source.mkdir()
+            (root / "out").mkdir()
+            MOD.write_mask(silhouette(), source / "v1.webp")
+            name, ok = CLEAN.clean_one((source, root / "out", "v1.webp", CARD_ROW["figures"], *GEOMETRY))
+            self.assertEqual((name, ok), ("v1.webp", True))
+            with Image.open(root / "out" / "v1.webp") as image:
+                cleaned = np.asarray(image.getchannel("A")) > 0
+            self.assertTrue(cleaned[62, 102])
+            self.assertFalse(cleaned[182, 32])
+            # The same job with no figures in it drops the part: what a worker cleans is
+            # what its job carried, not what the run that started it happened to load.
+            MOD.write_mask(silhouette(), source / "v2.webp")
+            self.assertEqual(CLEAN.clean_one((source, root / "out", "v2.webp", [], *GEOMETRY)), ("v2.webp", True))
+            with Image.open(root / "out" / "v2.webp") as image:
+                self.assertFalse((np.asarray(image.getchannel("A")) > 0)[62, 102])
+
+    def test_a_mask_that_will_not_decode_fails_its_own_row(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "in"
+            source.mkdir()
+            (root / "out").mkdir()
+            (source / "broken.webp").write_bytes(NOT_A_WEBP)
+            self.assertEqual(
+                CLEAN.clean_one((source, root / "out", "broken.webp", CARD_ROW["figures"], *GEOMETRY)),
+                ("broken.webp", False),
+            )
+            self.assertFalse((root / "out" / "broken.webp").exists())
+            # A whole directory is cleaned by the same job, so the readable masks survive
+            # the unreadable one and the exit code is where the run says it was not clean.
+            MOD.write_mask(silhouette(), source / "v1.webp")
+            self.assertEqual(CLEAN.main(self.prepare(root)), 1)
+            self.assertTrue((root / "out" / "v1.webp").is_file())
+
+    def test_resuming_leaves_a_written_mask_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(CLEAN.main(self.prepare(root)), 0)
+            # A finished destination is never rebuilt, so an interrupted run can be
+            # re-issued and a reviewed mask can be kept across one.
+            MOD.write_mask(np.zeros((SIDE, SIDE), dtype=bool), root / "out" / "v1.webp")
+            self.assertEqual(CLEAN.main(self.prepare(root)), 0)
+            self.assertFalse(self.read(root).any())
+
+    def test_cleaner_refuses_to_write_into_the_directory_it_reads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with self.assertRaises(SystemExit) as caught:
+                CLEAN.main(["--src", str(root), "--out", str(root)])
+            self.assertIn("--src", str(caught.exception))
+
+
+# --- the QA gate, which measures a built mask against its box and its picture ---
+
+HEIGHT, WIDTH = 300, 200
+# One Qwen box around a balloon-shaped body and the cloud it rides on: the pixels
+# (40, 60) to (160, 260) of the 200x300 scan.
+SCAN_BOX = [200, 200, 800, 867]
+SCAN_ROW = {
+    "version": "v-drifloon",
+    "image_key": "scan-one.png",
+    "figures": [{"label": "Drifloon", "box": SCAN_BOX}],
+}
+BROKEN_ROW = {
+    "version": "v-broken",
+    "image_key": "scan-two.png",
+    "figures": [{"label": "X", "box": SCAN_BOX}],
+}
+
+
+def body_and_cloud():
+    rows, cols = np.mgrid[0:HEIGHT, 0:WIDTH]
+    body = ((rows - 184.5) / 75.0) ** 2 + ((cols - 99.5) / 60.0) ** 2 <= 1.0
+    cloud = np.zeros((HEIGHT, WIDTH), dtype=bool)
+    cloud[60:110, 55:145] = True
+    return body, cloud
+
+
+def painted_card(body, cloud):
+    rgb = np.full((HEIGHT, WIDTH, 3), (90, 120, 170), dtype=np.uint8)
+    rgb[body] = (120, 40, 160)
+    rgb[cloud] = (240, 240, 245)
+    return rgb
+
+
+def row_with(box):
+    return {"version": "v-box", "figures": [{"label": "x", "box": box}]}
+
+
+class PartChecksTest(unittest.TestCase):
+    def setUp(self):
+        self.body, self.cloud = body_and_cloud()
+        self.rgb = painted_card(self.body, self.cloud)
+
+    def test_a_missing_part_is_suspect_on_the_box_and_the_colour(self):
+        _, suspect = QA.part_metrics(self.body, SCAN_ROW, rgb=self.rgb)
+        self.assertIn("box-undershoot", suspect)
+        self.assertIn("colour-cluster", suspect)
+        for check in (
+            "tight-edge", "underfill", "box-rectangle", "ragged-edge", "many-components",
+            "fragmented-area", "outside-frame", "lost-part",
+        ):
+            self.assertNotIn(check, suspect, f"{check} named a clean single-colour body")
+
+    def test_the_same_mask_with_the_part_kept_passes(self):
+        # N2: paired with the positive case, so an empty list here means the mask is
+        # clean, not that the checks never fire.
+        _, dropped = QA.part_metrics(self.body, SCAN_ROW, rgb=self.rgb)
+        self.assertIn("colour-cluster", dropped)
+        _, suspect = QA.part_metrics(self.body | self.cloud, SCAN_ROW, rgb=self.rgb)
+        self.assertEqual(suspect, [])
+
+    def test_ragged_multi_component_blob_is_suspect(self):
+        mask = np.zeros((HEIGHT, WIDTH), dtype=bool)
+        mask[60:80, 60:80] = True
+        for top, left in [
+            (40, 20), (40, 70), (40, 120), (50, 150), (90, 20),
+            (90, 120), (100, 70), (100, 20), (110, 30), (110, 100),
+        ]:
+            mask[top:top + 4, left:left + 4] = True
+        row = {"version": "v-blob", "figures": [{"label": "?", "box": [100, 133, 850, 400]}]}
+        metrics, suspect = QA.part_metrics(mask, row)
+        self.assertIn("ragged-edge", suspect)
+        self.assertIn("many-components", suspect)
+        self.assertIn("fragmented-area", suspect)
+        self.assertGreater(metrics["components"], QA.MAX_COMPONENTS)
+        self.assertGreater(metrics["fragment_area"], QA.MAX_FRAGMENT_AREA)
+
+    def test_mask_running_off_the_picture_is_suspect(self):
+        mask = np.zeros((HEIGHT, WIDTH), dtype=bool)
+        mask[0:60, 40:100] = True
+        metrics, suspect = QA.part_metrics(mask, SCAN_ROW)
+        self.assertIn("outside-frame", suspect)
+        self.assertLess(min(metrics["frame_margin"]), QA.FRAME_EDGE_MARGIN)
+
+    def test_a_creature_cut_by_the_picture_is_not_blamed_for_the_picture(self):
+        # S6: the box reaches the left and top edge, so the card cut the animal there.
+        # Blaming the mask for a margin the grounding never had hides the real cases.
+        row = row_with([0, 0, 800, 700])
+        mask = np.zeros((HEIGHT, WIDTH), dtype=bool)
+        mask[0:210, 0:160] = True
+        _, suspect = QA.part_metrics(mask, row)
+        self.assertNotIn("outside-frame", suspect)
+        # The same silhouette in a box that sits away from the top has run off the painting.
+        moved = row_with([0, 40, 800, 700])
+        self.assertIn("outside-frame", QA.part_metrics(mask, moved)[1])
+
+    def test_a_rebuild_that_loses_the_part_is_suspect(self):
+        _, suspect = QA.part_metrics(
+            self.body, SCAN_ROW, previous=self.body | self.cloud
+        )
+        self.assertIn("lost-part", suspect)
+
+    def test_a_figure_less_row_is_not_measured(self):
+        metrics, suspect = QA.part_metrics(
+            np.zeros((HEIGHT, WIDTH), dtype=bool), {"version": "v-trainer", "figures": []}
+        )
+        self.assertEqual((metrics, suspect), ({}, []))
+        # N2: the same call on a grounded row does measure, so the emptiness above is the
+        # trainer card and not a check that quietly stopped working.
+        measured, named = QA.part_metrics(self.body, SCAN_ROW, rgb=self.rgb)
+        self.assertTrue(measured)
+        self.assertIn("box-undershoot", named)
+
+    def test_box_pixels_come_from_the_grounding_union(self):
+        row = {
+            "version": "v", "figures": [
+                {"label": "a", "box": [200, 200, 400, 400]},
+                {"label": "b", "box": [300, 500, 800, 900]},
+            ]
+        }
+        self.assertEqual(QA.box_pixels(row, WIDTH, HEIGHT), [40, 60, 160, 270])
+
+    def test_box_pixels_are_ordered_and_clamped(self):
+        # S8: an out-of-picture box slices to nothing, and a mean over nothing is a NaN.
+        self.assertEqual(QA.box_pixels(row_with([900, 500, 100, 200]), WIDTH, HEIGHT), [20, 60, 180, 150])
+        self.assertEqual(QA.box_pixels(row_with([1050, 20, 1100, 60]), WIDTH, HEIGHT), [200, 6, 201, 18])
+
+    def test_an_edge_with_nothing_to_read_measures_zero(self):
+        # S8: a box past the bottom of the picture leaves a band with no rows, and the
+        # mean of that is a NaN, which `json.dumps` writes as bare NaN -- invalid JSON.
+        mask = np.zeros((HEIGHT, WIDTH), dtype=bool)
+        mask[60:110, 55:145] = True
+        metrics, _ = QA.part_metrics(mask, row_with([0, 1000, 800, 1000]))
+        self.assertEqual(metrics["edge_reach"], {"left": 0.0, "bottom": 0.0})
+        self.assertNotIn("NaN", json.dumps(metrics))
+
+    def test_a_colour_short_by_one_pixel_is_not_a_lost_part(self):
+        # S7: (share of the box, share the mask covers, share beyond each mask edge).
+        # One pixel of overshoot on a 300-row scan is 0.33% of the card, which is the
+        # quantization the check must not read as a missing part; four pixels is a side.
+        cluster = (0.30, 0.0, [0.0, 0.0, 0.0, 0.60])
+        self.assertEqual(QA.missed_clusters([cluster], [0.0, 0.0, 0.0, 1 / HEIGHT]), [])
+        self.assertEqual(QA.missed_clusters([cluster], [0.0, 0.0, 0.0, 4 / HEIGHT]), [cluster])
+
+
+class ClusterStrideTest(unittest.TestCase):
+    def test_a_box_under_512_px_is_read_whole(self):
+        # N4: this is the one check that looks for a part by its colour, and a flame tip
+        # is thinner than any stride, so a scan-sized crop is not sampled.
+        self.assertEqual(QA.cluster_stride((300, 200)), 1)
+        self.assertEqual(QA.cluster_stride((280, 512)), 1)
+
+    def test_a_bigger_crop_is_sampled_to_the_stride_budget(self):
+        self.assertEqual(QA.cluster_stride((1400, 2000)), 8)
+
+
+class SummaryTest(unittest.TestCase):
+    def test_a_check_that_was_not_asked_for_says_so(self):
+        # N3: a count of zero reads like a clean catalog; an option that was not given
+        # is not a measurement.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            QA.print_summary(10, {"underfill": 2}, 8, unmeasured=("colour-cluster",))
+        lines = {line.split()[0]: line for line in out.getvalue().splitlines() if line.startswith("  ")}
+        self.assertIn("not measured", lines["colour-cluster"])
+        self.assertNotIn("%", lines["colour-cluster"])
+        self.assertIn("2", lines["underfill"])
+        self.assertIn("%", lines["lost-part"])
+
+
+class GateRunTest(unittest.TestCase):
+    def build(self, root, alpha, rows=(SCAN_ROW,)):
+        (root / "masks").mkdir()
+        (root / "objects").mkdir()
+        MOD.write_mask(alpha, root / "masks" / "v-drifloon.webp")
+        body, cloud = body_and_cloud()
+        Image.fromarray(painted_card(body, cloud), "RGB").save(
+            root / "objects" / SCAN_ROW["image_key"]
+        )
+        (root / "rows.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+    def gate(self, root, *extra):
+        argv = [
+            "--jsonl", str(root / "rows.jsonl"),
+            "--masks", str(root / "masks"),
+            "--report", str(root / "report.jsonl"),
+            "--cards", str(root / "objects"),
+            "--placeholders", str(root / "no-placeholders.txt"),
+        ]
+        return QA.main([*argv, *extra])
+
+    def report_row(self, root, version="v-drifloon"):
+        rows = [json.loads(line) for line in (root / "report.jsonl").read_text().splitlines()]
+        return next(row for row in rows if row["version"] == version)
+
+    def test_report_only_measures_and_changes_no_pass_list(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.build(root, body_and_cloud()[0])
+            (root / "pass.txt").write_text("v-untouched.webp\n")
+            self.assertEqual(self.gate(root, "--report-only", "--pass-list", str(root / "pass.txt")), 0)
+            self.assertEqual((root / "pass.txt").read_text(), "v-untouched.webp\n")
+            row = self.report_row(root)
+            self.assertTrue(row["pass"])
+            self.assertIn("box-undershoot", row["suspect"])
+            self.assertIn("colour-cluster", row["suspect"])
+
+    def test_enforce_prunes_a_suspect_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.build(root, body_and_cloud()[0])
+            self.gate(root, "--enforce", "--pass-list", str(root / "pass.txt"))
+            self.assertEqual((root / "pass.txt").read_text(), "")
+            self.assertIn("box-undershoot", self.report_row(root)["reasons"])
+
+    def test_without_enforce_today_pass_list_is_unchanged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.build(root, body_and_cloud()[0])
+            self.gate(root, "--pass-list", str(root / "pass.txt"))
+            self.assertEqual((root / "pass.txt").read_text(), "v-drifloon.webp\n")
+            # B3: the new checks are reported, and without --enforce they decide nothing.
+            row = self.report_row(root)
+            self.assertIn("colour-cluster", row["suspect"])
+            self.assertTrue(row["pass"])
+
+    def test_a_mask_that_will_not_decode_fails_its_row_and_not_the_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            body, cloud = body_and_cloud()
+            self.build(root, body, rows=(BROKEN_ROW, SCAN_ROW))
+            (root / "masks" / "v-broken.webp").write_bytes(NOT_A_WEBP)
+            self.assertEqual(self.gate(root, "--pass-list", str(root / "pass.txt")), 0)
+            broken = self.report_row(root, "v-broken")
+            self.assertFalse(broken["pass"])
+            self.assertTrue(broken["reasons"][0].startswith("decode:"))
+            # The readable mask behind it is still measured and still listed.
+            self.assertIn("box_gap", self.report_row(root))
+            self.assertEqual((root / "pass.txt").read_text(), "v-drifloon.webp\n")
+
+    def test_a_scan_that_will_not_decode_is_recorded_on_the_row(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.build(root, body_and_cloud()[0])
+            (root / "objects" / SCAN_ROW["image_key"]).write_bytes(NOT_A_WEBP)
+            self.assertEqual(self.gate(root, "--pass-list", str(root / "pass.txt")), 0)
+            row = self.report_row(root)
+            self.assertEqual(row["parts_error"], "UnidentifiedImageError")
+            self.assertTrue(row["pass"])
+            self.assertEqual((root / "pass.txt").read_text(), "v-drifloon.webp\n")
+
+    def test_a_pass_list_is_still_required_when_the_gate_decides(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                self.gate(root)
+
+    def test_enforce_is_not_silently_a_no_op_with_report_only(self):
+        # N8
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.build(root, body_and_cloud()[0])
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                self.gate(root, "--report-only", "--enforce", "--pass-list", str(root / "pass.txt"))
+
+    def test_the_gate_refuses_to_write_over_its_own_rows(self):
+        # S9: rows are read in full before the first output opens, so an output aimed at
+        # the grounding file turns the catalog into the report and reports success.
+        for flag in ("--report", "--pass-list"):
+            with self.subTest(flag=flag), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                self.build(root, body_and_cloud()[0])
+                argv = [
+                    "--jsonl", str(root / "rows.jsonl"),
+                    "--masks", str(root / "masks"),
+                    "--report", str(root / "rows.jsonl" if flag == "--report" else root / "report.jsonl"),
+                    "--report-only",
+                    "--placeholders", str(root / "no-placeholders.txt"),
+                ]
+                if flag == "--pass-list":
+                    argv += ["--pass-list", str(root / "rows.jsonl")]
+                with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                    QA.main(argv)
+                self.assertIn('"version": "v-drifloon"', (root / "rows.jsonl").read_text())
 
 
 if __name__ == "__main__":

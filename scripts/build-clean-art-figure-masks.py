@@ -3,11 +3,11 @@
 
 Input is the prompts JSONL from ``tools/clean-art-match prompts``: per CLIP
 version, the clean painting, the clean→scan homography and the version's Qwen
-boxes mapped into clean-art pixels.  The SAM call, the per-box best-candidate
-union and ``clean_mask`` are the ones ``build-artwork-figure-masks.py`` uses on
-the leftover scan; only the picture changes, so card text no longer cuts into
-the silhouette.  Output is ``OUT/{version}.png`` (8-bit alpha, clean-art size);
-``clean-art-match warp`` carries it into the scan frame the SPA overlays.
+boxes mapped into clean-art pixels.  The SAM call, the per-box candidate unions and
+``clean_mask`` are the ones ``build-artwork-figure-masks.py`` uses on the leftover scan;
+only the picture changes, so card text no longer cuts into the silhouette.  Output is
+``OUT/{version}.png`` (8-bit alpha, clean-art size); ``clean-art-match warp`` carries it
+into the scan frame the SPA overlays.
 
   gpu-lease run --name clean-art-sam --mb 4096 -- \
     /home/nez/Projects/AI/ai-toolkit/venv/bin/python scripts/build-clean-art-figure-masks.py \
@@ -34,33 +34,8 @@ clean_mask = _builder.clean_mask
 sanitize_figures = _builder.sanitize_figures
 safe_version = _builder.safe_version
 union_best_masks = _builder.union_best_masks
+union_largest_masks = _builder.union_largest_masks
 MODEL = _builder.MODEL
-
-
-def union_largest_masks(masks: torch.Tensor, scores: torch.Tensor, slack: float) -> np.ndarray:
-    """Per box, the largest SAM candidate scoring within ``slack`` of the best.
-
-    SAM's three multimask outputs are roughly sub-part / part / whole. On the
-    clean painting the best-scored one is often a part (Honchkrow's wing, half
-    of Electrode), so prefer the widest candidate SAM is still confident about.
-    """
-    masks = masks.detach().cpu()
-    scores = scores.detach().cpu()
-    while masks.ndim > 4:
-        masks = masks[0]
-    while scores.ndim > 2:
-        scores = scores[0]
-    if masks.ndim == 3:
-        masks = masks.unsqueeze(0)
-    if scores.ndim == 1:
-        scores = scores.unsqueeze(0)
-    union = torch.zeros(masks.shape[-2:], dtype=torch.bool)
-    for index in range(masks.shape[0]):
-        s = scores[min(index, scores.shape[0] - 1)]
-        ok = [k for k in range(masks.shape[1]) if float(s[k]) >= float(s.max()) - slack]
-        pick = max(ok, key=lambda k: int((masks[index, k] > 0).sum()))
-        union |= masks[index, pick] > 0
-    return union.numpy()
 
 
 def union_guided_masks(masks: torch.Tensor, boxes: list, guide: np.ndarray) -> np.ndarray:
@@ -102,7 +77,7 @@ def main() -> int:
                          "candidate (scan builder); largest: widest within --slack; single: multimask off")
     ap.add_argument("--guide", type=Path, default=Path("/home/nez/data/pokoin-leftovers/objects/figure-masks-clean"),
                     help="production masks ({version}.webp, scan frame) for --select guided")
-    ap.add_argument("--slack", type=float, default=0.15)
+    ap.add_argument("--slack", type=float, default=_builder.CANDIDATE_SLACK)
     ap.add_argument("--only", type=Path, help="file of versions to build (review subsets)")
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -139,7 +114,8 @@ def main() -> int:
                     alpha = g.getchannel("A").resize(rgb.size, Image.BILINEAR)
                 union = union_guided_masks(masks, boxes, np.asarray(alpha) > 127)
             elif args.select == "largest":
-                union = union_largest_masks(masks, outputs.iou_scores, args.slack)
+                areas = [(b[2] - b[0]) * (b[3] - b[1]) for b in boxes]
+                union = union_largest_masks(masks, outputs.iou_scores, args.slack, areas)
             else:
                 union = union_best_masks(masks, outputs.iou_scores)
             on = clean_mask(union)
