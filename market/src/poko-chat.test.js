@@ -218,10 +218,11 @@ test('pokoAnswerMetadata carries the block onto the row a send builds', () => {
 
 test('pokoListGainLine shows PKN amounts in the viewer currency, or in PKN', () => {
   assert.deepEqual(pokoListGainLine({ from: 386, to: 1368 }, { currency: 'EUR' }), { from: '€1.93', to: '€6.84' });
-  // The site peg: 1 PKN = 0.005 EUR, DKK = EUR × 7.5 (market/src/pkn.js:5-6).
+  // The site peg: 1 PKN = 0.005 EUR, DKK = EUR × 7.5 (market/src/pkn.js:5-6), and the site's
+  // own formatter prints 51.3, not 51.30.
   assert.deepEqual(pokoListGainLine({ from: 386, to: 1368 }, { currency: 'DKK' }), {
     from: '14.48 DKK',
-    to: '51.30 DKK',
+    to: '51.3 DKK',
   });
   assert.deepEqual(pokoListGainLine({ from: 386, to: 1368 }, { currency: 'EUR', preferPkn: true }), {
     from: '386 PKN',
@@ -244,16 +245,16 @@ test('pokoListSpreadLine keeps each side in its own market currency', () => {
       { market: 'cardmarket', currency: 'EUR', amount: 12.40 },
       { market: 'tcgplayer', currency: 'USD', amount: 21.90 },
     ),
-    { buy: 'CM €12.40', sell: 'TCG $21.90' },
+    { buy: 'CM €12.4', sell: 'TCG $21.9' },
   );
   // No sell side in the block: the row prints the buy price alone.
   assert.deepEqual(
-    pokoListSpreadLine({ market: 'cardmarket_lowest_offer', currency: 'EUR', amount: 12.4 }, null),
-    { buy: 'CM €12.40', sell: '' },
+    pokoListSpreadLine({ market: 'cardmarket_lowest_offer', currency: 'EUR', amount: 12.52 }, null),
+    { buy: 'CM €12.52', sell: '' },
   );
   assert.deepEqual(
     pokoListSpreadLine({ market: 'pokoin', currency: 'DKK', amount: 14.48 }, { market: 'cardtrader', currency: 'EUR', amount: 1.9 }),
-    { buy: 'PK 14.48 DKK', sell: 'CT €1.90' },
+    { buy: 'PK 14.48 DKK', sell: 'CT €1.9' },
   );
   assert.deepEqual(pokoListSpreadLine(null, null), { buy: '', sell: '' });
 });
