@@ -21,6 +21,12 @@ Browser (Messages / chat dock)
        source=hermes | unavailable (timeout / planner failure)
 ```
 
+A POST only reaches Hermes when `users/{uid}` is a Silver member — an admin, or
+a `silverUntil` still in the future; anyone else gets 403
+`{"error":"Poko Pro AI is part of Pokoin Silver.","code":"silver_required"}`.
+The `GET /api/poko-chat` history is unaffected, so everyone keeps reading their
+transcript.
+
 On a card desk the SPA always includes the open printing in `cards[]` /
 `pageContext.deskCardId` (even with no drag-attach). The BFF prepends a
 market-first multipath directive so Hermes runs `card_quote` (+ `card_ocr`
