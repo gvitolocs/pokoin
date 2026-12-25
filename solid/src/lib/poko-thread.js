@@ -8,6 +8,7 @@ import {
   mergePokoEvents,
   POKO_FULL_NAME,
   POKO_SILVER_NOTE,
+  pokoAnswerMetadata,
   pokoEventsSignature,
   pokoHistoryHasMore,
   pokoUserTurnKey,
@@ -30,6 +31,15 @@ const [refused, setRefused] = createSignal('');
 /** The uid whose ask the assistant refused with a 403 this page view ('' when none). */
 export function pokoAskRefusedUid() {
   return refused();
+}
+
+/**
+ * A refusal heard outside an ask — reloading one period of a ranked list — belongs to
+ * the same member and latches the same lock, so the chat answers it in one way.
+ */
+export function markPokoAskRefused(uid) {
+  const who = String(uid || '');
+  if (who) setRefused(who);
 }
 
 function cachedFor(uid) {
@@ -230,6 +240,7 @@ export function createPokoThread({ uid, signedIn, getBearer, enabled, pathname }
           text: result?.reply || '…',
           cards: Array.isArray(result?.cards) ? result.cards : [],
           source: result?.source || '',
+          metadata: pokoAnswerMetadata(result) || null,
           createdAt: new Date().toISOString(),
         };
         setEvents(mergePokoEvents(

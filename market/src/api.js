@@ -2915,6 +2915,23 @@ export function fetchPokoChatHistory(token, { before = '' } = {}) {
   });
 }
 
+/**
+ * One period of a ranked-list answer, as the same block the answer carried.
+ * `params` comes from `pokoListQueryParams`, so the request holds only the fields
+ * the assistant named; `signal` lets a newer choice or an unmount cancel it.
+ */
+export function fetchPokoList(token, params = {}, { signal } = {}) {
+  const query = new URLSearchParams({ action: 'list' });
+  for (const [key, value] of Object.entries(params || {})) {
+    const text = String(value ?? '').trim();
+    if (text) query.set(key, text);
+  }
+  return getJson(`/api/poko-chat?${query}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal,
+  });
+}
+
 export function fetchAccountAddresses(token, { reveal = true } = {}) {
   const q = reveal ? '?reveal=1' : '';
   return getJson(`/api/account-addresses${q}`, {
