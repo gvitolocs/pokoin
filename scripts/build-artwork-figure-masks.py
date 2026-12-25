@@ -87,8 +87,9 @@ FAR_FRAGMENT_CARD_FRACTION = 0.06
 # Full-art cards print their attack and rules text over the painting, so a silhouette cut
 # from the scan carries that text with it. The window is measured per card and several cards
 # share one CLIP version, and printings are different scans of one painting: the rectangle a
-# mask is cut to is the one measured on the scan that mask was drawn on, and only when the run
-# cannot name that scan does it fall back to the medians of the version's cards. There the
+# mask is cut to is the one measured on the card its grounding row is -- that row's ct_id, or
+# its scan file, or the card of that name in the leftover list. Only when none of the three
+# answers does it fall back to the median of the version's cards, and there the
 # agreement has to be loose -- 40 thousandths of the scan, about one printed text line -- since
 # two scans of one painting differ by more than two readings of one scan ever does.
 RECT_EDGE_SLACK = 40
@@ -255,15 +256,17 @@ def load_rows(path: Path) -> list[dict]:
     return list(rows.values())
 
 
-def load_cards(path) -> dict[str, tuple[str, str]]:
-    """``ct_id -> (version, layout)`` from a leftover card list.
+def load_cards(path) -> dict[str, tuple[str, str, str]]:
+    """``ct_id -> (version, layout, image)`` from a leftover card list.
 
     A rectangle is measured on one card and used on a whole CLIP version, so the list is
-    what turns a card-numbered measurement into a mask file name.
+    what turns a card-numbered measurement into a mask file name. ``image`` is the scan that
+    card was read from, and it is the last thing that can say which of a version's measurements
+    is the one this silhouette lives in.
     """
     if path is None:
         return {}
-    cards: dict[str, tuple[str, str]] = {}
+    cards: dict[str, tuple[str, str, str]] = {}
     with Path(path).open(newline="", encoding="utf-8") as handle:
         for row in csv.DictReader(handle):
             ct_id = str(row.get("ct_id") or "").strip()
@@ -271,8 +274,20 @@ def load_cards(path) -> dict[str, tuple[str, str]]:
                 cards[ct_id] = (
                     str(row.get("version") or "").strip(),
                     str(row.get("layout") or "").strip().lower(),
+                    str(row.get("image") or "").strip(),
                 )
     return cards
+
+
+def ct_key(value) -> str:
+    """A card number as text, which is the only form the two files can be read in.
+
+    A grounding row quotes its ``ct_id`` and a rectangle record writes it a number, and a number
+    that came out of a writer as ``112862.0`` is still the one card ``"112862"`` names.
+    """
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return "" if value is None else str(value).strip()
 
 
 def scan_key(name) -> str:
@@ -284,17 +299,21 @@ def scan_key(name) -> str:
     return Path(str(name or "")).stem.strip().lower()
 
 
-def row_scans(rows) -> dict[str, str]:
-    """``version -> the scan file its mask is drawn on``, from grounding rows.
+def row_scans(rows) -> dict[str, dict]:
+    """``version -> what its grounding row says about the scan its mask is drawn on``.
 
     One CLIP version is one painting on many cards, and the leftover scan the grounding job
-    prompted from is the frame every mask of that version is registered to.
+    prompted from is the frame every mask of that version is registered to. The row names that
+    scan two ways -- the card it was read from and the file it is -- because a rectangle record
+    carries one of those and a card list the other.
     """
-    return {
-        str(row["version"]): str(row.get("image_key") or "")
-        for row in rows or []
-        if row.get("version") and row.get("image_key")
-    }
+    scans = {}
+    for row in rows or []:
+        version = str(row.get("version") or "").strip()
+        named = {"ct_id": ct_key(row.get("ct_id")), "image_key": str(row.get("image_key") or "").strip()}
+        if version and (named["ct_id"] or named["image_key"]):
+            scans[version] = named
+    return scans
 
 
 def rect_edges(record: dict) -> list[float] | None:
@@ -319,29 +338,58 @@ def rect_edges(record: dict) -> list[float] | None:
     return [float(value) for value in edges]
 
 
+def whole_card_rects(path) -> list[str]:
+    """The ``ct_id``s whose measured window is the card itself.
+
+    A scanner that found no frame at all returns the whole card, and a silhouette cut to that is
+    not cut: it keeps the name bar, the attack rows and the fade of its own feet.  A record whose
+    numbers do not make a box says nothing, so it is not here -- only a measurement that answers
+    with the whole of the card.
+    """
+    at_fault = []
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        record = json.loads(line)
+        edges = rect_edges(record)
+        if edges and edges[0] == edges[1] == 0.0 and edges[2:] == [RECT_THOUSANDTHS] * 2:
+            at_fault.append(ct_key(record.get("ct_id")) or "?")
+    return at_fault
+
+
 def picture_rects(path, cards=None, scans=None) -> tuple[dict[str, dict], dict[str, int]]:
     """Each version's picture rectangle, and what reading the file said.
 
-    ``path`` is one JSON record per line -- ``ct_id``, ``version`` (a card list can supply it),
-    ``layout``, ``usable``, ``rect``, and ``image_key`` naming the scan the rectangle was measured
-    on. ``scans`` is ``row_scans`` of the grounding rows: a silhouette lives in the frame of one
-    scan, so the record measured on *that* scan is the rectangle it is cut to, whatever the
-    version's other printings measured. Only a version the run cannot place that way falls back to
-    the median of its cards, and only while every edge of theirs agrees within
-    ``RECT_EDGE_SLACK`` -- the median of two answers that far apart is a window neither card has.
+    ``path`` is one JSON record per line -- ``ct_id`` (a number or a string, both are read),
+    ``version`` (a card list can supply it), ``layout``, ``usable``, ``rect``, and ``scan_file``,
+    the scan the rectangle was measured on, however the writer spelled it. ``scans`` is
+    ``row_scans`` of the grounding rows: a silhouette lives in the frame of one scan, so the
+    measurement of *that* card is the rectangle it is cut to, whatever the version's other
+    printings measured. A row reaches its record three ways and the first that answers wins --
+    the card number, then the scan file name, then the card list, which is what says a file of
+    this version belongs to which card. Only a version no row places falls back to the median of
+    its cards, and only while every edge of theirs agrees within ``RECT_EDGE_SLACK`` -- the median
+    of two answers that far apart is a window neither card has.
     Answers ``(version -> {"rect", "full_art"}, summary)``; a version that is absent, or present
     with ``usable`` false, or whose cards disagree, is a mask that is written whole and counted in
-    ``not_clipped``.
+    ``not_clipped``, and the versions that got a window at all are counted in ``windowed``.
     """
     summary = {
-        "records": 0, "usable": 0, "by_scan": 0, "by_agreement": 0,
+        "records": 0, "usable": 0, "windowed": 0, "by_scan": 0, "by_agreement": 0,
         "not_clipped": 0, "no_version": 0,
     }
     if path is None:
         return {}, summary
     known = cards if isinstance(cards, dict) else load_cards(cards)
-    own = {str(version): scan_key(name) for version, name in (scans or {}).items()}
-    groups: dict[str, list[tuple[list[float], bool, str]]] = {}
+    own = scans or {}
+    # Which card of a version *is* a given scan file, read off the list once: a measurement whose
+    # own path is missing is still the measurement of the card the row's file belongs to.
+    listed: dict[tuple[str, str], str] = {}
+    for ct_id, (card_version, _, image) in known.items():
+        stem = scan_key(image)
+        if card_version and stem:
+            listed.setdefault((card_version, stem), ct_id)
+    groups: dict[str, list[tuple[list[float], bool, str, str]]] = {}
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
@@ -350,8 +398,8 @@ def picture_rects(path, cards=None, scans=None) -> tuple[dict[str, dict], dict[s
         edges = rect_edges(record)
         if edges is None:
             continue
-        ct_id = str(record.get("ct_id") or "").strip()
-        listed_version, listed_layout = known.get(ct_id, ("", ""))
+        ct_id = ct_key(record.get("ct_id"))
+        listed_version, listed_layout = (known.get(ct_id) or ("", "", ""))[:2]
         version = str(record.get("version") or "").strip() or listed_version
         layout = str(record.get("layout") or "").strip().lower() or listed_layout
         if not version:
@@ -359,17 +407,25 @@ def picture_rects(path, cards=None, scans=None) -> tuple[dict[str, dict], dict[s
             continue
         summary["usable"] += 1
         groups.setdefault(version, []).append(
-            (edges, layout in FULL_ART_LAYOUTS, scan_key(record.get("image_key")))
+            (edges, layout in FULL_ART_LAYOUTS, ct_id, scan_key(record.get("scan_file")))
         )
     rects: dict[str, dict] = {}
-    for version, rows in groups.items():
-        wanted = own.get(version, "")
-        measured = next((row for row in rows if wanted and row[2] == wanted), None)
+    for version, records in groups.items():
+        row = own.get(version) or {}
+        card, image = str(row.get("ct_id") or ""), scan_key(row.get("image_key"))
+        measured = next((item for item in records if card and item[2] == card), None)
+        if measured is None and image:
+            measured = next((item for item in records if item[3] == image), None)
+        if measured is None and image:
+            # The card list is the only file that says which card of this version that scan is, and
+            # a record that lost its own path is still the record of that card.
+            of_image = listed.get((version, image), "")
+            measured = next((item for item in records if of_image and item[2] == of_image), None)
         if measured is not None:
             rects[version] = {"rect": list(measured[0]), "full_art": measured[1]}
             summary["by_scan"] += 1
             continue
-        edges = [edge for edge, _, _ in rows]
+        edges = [edge for edge, _, _, _ in records]
         if any(
             max(edge[i] for edge in edges) - min(edge[i] for edge in edges) > RECT_EDGE_SLACK
             for i in range(4)
@@ -379,8 +435,9 @@ def picture_rects(path, cards=None, scans=None) -> tuple[dict[str, dict], dict[s
         summary["by_agreement"] += 1
         rects[version] = {
             "rect": [float(median([edge[i] for edge in edges])) for i in range(4)],
-            "full_art": any(full_art for _, full_art, _ in rows),
+            "full_art": any(full_art for _, full_art, _, _ in records),
         }
+    summary["windowed"] = len(rects)
     return rects, summary
 
 

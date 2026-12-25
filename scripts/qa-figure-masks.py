@@ -557,21 +557,27 @@ def read_rgb(path: Path) -> np.ndarray | None:
 
 
 def print_summary(
-    rows: int, suspect_counts: dict[str, int], passed: int, unmeasured: tuple = ()
+    rows: int, suspect_counts: dict[str, int], passed: int, unmeasured: tuple = (),
+    spans: dict[str, int] | None = None,
 ) -> None:
-    """One line per check: how many masks it names, and their share of the set.
+    """One line per check: how many masks it names, and their share of what it read.
 
     A check whose enabling option was not given says so instead of counting zero, which
-    reads like a clean catalog.
+    reads like a clean catalog.  A check that was asked for and still found most rows unread
+    -- a version with no measured window has no picture to be measured against -- says how many
+    rows it did read, because its zero is their absence rather than their innocence.
     """
-    measured = max(rows, 1)
+    spans = spans or {}
     print(f"suspect checks over {rows} rows (pass {passed})")
     for check in SUSPECT_CHECKS:
         if check in unmeasured:
-            print(f"  {check:<16} not measured")
+            print(f"  {check:<16} not measured for {rows} rows")
             continue
         count = suspect_counts.get(check, 0)
-        print(f"  {check:<16} {count:>6}  {100.0 * count / measured:5.1f}%")
+        span = spans.get(check, rows)
+        share = 100.0 * count / span if span else 0.0
+        read = "" if span == rows else f"  of {span} read"
+        print(f"  {check:<16} {count:>6}  {share:5.1f}%{read}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -669,7 +675,8 @@ def main(argv: list[str] | None = None) -> int:
     if rect_summary:
         print(
             f"rects records={rect_summary['records']} usable={rect_summary['usable']} "
-            f"by_scan={rect_summary['by_scan']} by_agreement={rect_summary['by_agreement']} "
+            f"windowed={rect_summary['windowed']} by_scan={rect_summary['by_scan']} "
+            f"by_agreement={rect_summary['by_agreement']} "
             f"not_clipped={rect_summary['not_clipped']} "
             f"without_version={rect_summary['no_version']}", flush=True,
         )
@@ -678,6 +685,7 @@ def main(argv: list[str] | None = None) -> int:
     passed: list[str] = []
     fails: dict[str, int] = {}
     suspect_counts: dict[str, int] = {}
+    windowed = printed_rows = 0
     with args.report.open("w", encoding="utf-8") as report:
         for row in rows:
             version = builder.safe_version(row["version"])
@@ -725,12 +733,16 @@ def main(argv: list[str] | None = None) -> int:
                         if args.previous_masks else None
                     )
                     # A version the run could not place a window on is not measured against one: the
-                    # gate says nothing rather than guessing where its card's text starts.
+                    # gate says nothing rather than guessing where its card's text starts, and a
+                    # version nobody measured cannot fail a check it was never given.
                     entry = rects.get(version)
                     window = (
                         builder.rect_pixels(entry["rect"], alpha.shape[1], alpha.shape[0])
                         if entry else None
                     )
+                    if window is not None:
+                        windowed += 1
+                        printed_rows += bool(entry["full_art"])
                     parts, suspect = part_metrics(
                         alpha, row, rgb=rgb, previous=previous, rect=window,
                         full_art=bool(entry and entry["full_art"]),
@@ -769,7 +781,14 @@ def main(argv: list[str] | None = None) -> int:
         )
         if not enabled
     )
-    print_summary(len(rows), suspect_counts, len(passed), unmeasured)
+    # The two picture checks read a version only where a window was placed on it, so their share
+    # is of those rows: a report over a set the rectangle file mostly did not name still has to
+    # say how little it actually looked at.
+    spans = (
+        {"text-under-mask": printed_rows, "straight-side": windowed}
+        if args.rects is not None else None
+    )
+    print_summary(len(rows), suspect_counts, len(passed), unmeasured, spans)
     return 0
 
 
