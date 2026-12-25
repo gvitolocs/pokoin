@@ -1,9 +1,9 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
 import { fetchPokoList, imageSrc } from '@market/api.js';
-import { chatImageSources } from '@market/chat-listing.js';
 import { chatTime } from '@market/chat-format.js';
 import { fetchCardTiles } from '@market/lists.js';
-import { game, publicGamePath } from '@market/game.js';
+import { game } from '@market/game.js';
+import { getSearchLang } from '@market/locale.js';
 import {
   isSilverRefusal,
   pokoAnswerMetadata,
@@ -11,8 +11,8 @@ import {
   pokoListGainLine,
   pokoListPeriods,
   pokoListQueryParams,
+  pokoListRowTarget,
   pokoListSpreadLine,
-  pokoListStoreUrl,
 } from '@market/poko-chat.js';
 import { buyerCurrency } from '../stores/buyer.js';
 import { priceUnit } from '../stores/price-unit.js';
@@ -46,66 +46,6 @@ function tileImageSources(tile, gameId) {
     tile.imageUrl,
     tile.image_url,
     imageSrc(tile, 'grid', gameId),
-  ]);
-}
-
-function numberOr(value, fallback) {
-  const amount = Number(value);
-  return Number.isFinite(amount) ? amount : fallback;
-}
-
-/** `+165.8%`, `0.0%`, `-4.2%`. The chip's own sign is the direction. */
-function chipLabel(chip) {
-  const pct = Number(chip?.pct);
-  if (!Number.isFinite(pct)) return '';
-  return `${pct > 0 ? '+' : ''}${pct.toFixed(1)}%`;
-}
-
-function rowView(row, index) {
-  const cardId = text(row.cardId);
-  const href = text(row.link || row.path);
-  const setLine = [text(row.setName), text(row.cardNumber)].filter(Boolean).join(' · ');
-  return {
-    cardId,
-    rank: numberOr(row.rank, index + 1),
-    name: text(row.name),
-    setLine,
-    // The Pokoin card page: what the row's own link and its prices both point at.
-    target: href ? publicGamePath(href, game().id) : (cardId ? `/marketplace/en/cards/${cardId}` : ''),
-    image: text(row.image),
-    pct: chipLabel(row.chip),
-    down: Number(row.chip?.pct) < 0,
-    gain: row.gain && typeof row.gain === 'object' ? row.gain : null,
-    buy: row.buy && typeof row.buy === 'object' ? row.buy : null,
-    sell: row.sell && typeof row.sell === 'object' ? row.sell : null,
-  };
-}
-
-/** Card scans arrive by id: the block sends none, so one batched tiles call fills the column. */
-function useRowImages(rows) {
-  const [tiles, setTiles] = createSignal({});
-  const ids = createMemo(() => unique(rows().map((row) => row.cardId).filter(Boolean)).join(','));
-  createEffect(ids, (joined) => {
-    if (!joined) return;
-    let live = true;
-    fetchCardTiles(joined.split(','), { game: game().id })
-      .then((list) => {
-        if (!live) return;
-        const byId = {};
-        for (const tile of list || []) {
-          const id = text(tile?.id || tile?.card_id);
-          if (id && !byId[id]) byId[id] = tile;
-        }
-        setTiles(byId);
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  });
-  return (row) => unique([
-    ...chatImageSources({ imageUrl: row.image }),
-    ...tileImageSources(tiles()[row.cardId], game().id),
   ]);
 }
 
@@ -168,10 +108,11 @@ function RowValues(props) {
     : pokoListGainLine(props.row.gain, { currency: currency(), preferPkn: preferPkn() }));
   const before = () => (spread() ? lines().buy : lines().from);
   const after = () => (spread() ? lines().sell : lines().to);
-  // A spread price belongs to the store that states it; a gain is one Pokoin price
-  // measured twice, so both of its sides go where the card's name goes.
-  const buyHref = () => (spread() ? pokoListStoreUrl(props.row.buy?.url) : props.row.target);
-  const sellHref = () => (spread() ? pokoListStoreUrl(props.row.sell?.url) : props.row.target);
+  // A spread price belongs to the store that states it, and only a store on the list of
+  // stores can be its link; a gain is one Pokoin price measured twice, so both of its
+  // sides go where the card's name goes.
+  const buyHref = () => (spread() ? props.row.buy?.url || '' : props.row.target);
+  const sellHref = () => (spread() ? props.row.sell?.url || '' : props.row.target);
 
   return (
     <Show when={before() || after()}>
@@ -198,32 +139,62 @@ function RowValues(props) {
 
 function ListRow(props) {
   const row = () => props.row;
-  const label = () => [row().name, row().setLine].filter(Boolean).join(', ');
+  const setLine = () => [row().setName, row().cardNumber].filter(Boolean).join(' · ');
 
   return (
     <div class="poko-list-row">
-      <span class="poko-list-rank" aria-hidden="true">{row().rank}</span>
+      <span class="poko-list-rank">{row().rank}</span>
       {/* One link, over the picture and the name: the set line and the chip are text,
           and the prices beside them are links of their own. */}
-      <a class="poko-list-card" href={row().target || undefined} aria-label={label()}>
+      <a class="poko-list-card" href={row().target || undefined}>
         <RowThumb sources={props.sources} />
         <span class="poko-list-name">{row().name}</span>
       </a>
-      <Show when={row().setLine}>
-        <span class="poko-list-set">{row().setLine}</span>
+      <Show when={setLine()}>
+        <span class="poko-list-set">{setLine()}</span>
       </Show>
       <RowValues row={row()} variant={props.variant} />
-      <Show when={row().pct}>
-        <span class={['poko-list-chip', { 'is-down': row().down }]} aria-hidden="true">{row().pct}</span>
+      <Show when={row().chip}>
+        <span class={['poko-list-chip', { 'is-down': row().chip.down }]}>{row().chip.label}</span>
       </Show>
     </div>
   );
+}
+
+/** Card scans arrive by id and by nothing else: the tiles lookup is the list's one
+ *  picture source, so an address in the answer is never loaded as an image. */
+function useRowImages(rows) {
+  const [tiles, setTiles] = createSignal({});
+  const ids = createMemo(() => unique(rows().map((row) => row.cardId).filter(Boolean)).join(','));
+  createEffect(ids, (joined) => {
+    if (!joined) return;
+    let live = true;
+    fetchCardTiles(joined.split(','), { game: game().id })
+      .then((list) => {
+        if (!live) return;
+        const byId = {};
+        for (const tile of list || []) {
+          const id = text(tile?.id || tile?.card_id);
+          if (id && !byId[id]) byId[id] = tile;
+        }
+        setTiles(byId);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  });
+  return (row) => tileImageSources(tiles()[row.cardId], game().id);
 }
 
 /**
  * The ranked-list answer of Poko Pro AI: a card of the thread, beside the answer's own
  * bubble rather than inside it, so the design's frame is the only frame there is. Mounted
  * by both the chat dock and /messages, so the markup lives once.
+ *
+ * Everything the card draws was read out of the answer by `pokoListBlock` first: the rows
+ * here are copies with bounds on their text, prices whose currency the list can name and
+ * links that go where this site and its two stores live.
  *
  * A block that carries `windows` offers its periods: choosing one reloads the rows in
  * place and keeps the card's height while the answer is on its way. An answer without a
@@ -238,12 +209,19 @@ export default function ChatRankedList(props) {
   const [busy, setBusy] = createSignal(false);
   const [failed, setFailed] = createSignal(0);
   const list = createMemo(() => (picked() && loaded()[picked()]) || base());
-  const rows = createMemo(() => (list()?.rows || []).map(rowView));
+  // A row keeps its place in the DOM across a reload by the card it names, so a new
+  // answer for the same card does not rebuild the rows, reload their scans or drop focus.
+  const rows = createMemo(() => (list()?.rows || []).map((row) => ({
+    ...row,
+    key: row.cardId || `${row.rank}|${row.name}`,
+    target: pokoListRowTarget(row, { language: getSearchLang(), gameId: game().id }),
+  })));
   const sourcesFor = useRowImages(rows);
   const periods = createMemo(() => pokoListPeriods(list()));
   const shownDays = () => picked() || (periods().find((row) => row.selected) || {}).days || 0;
   const visible = () => (expanded() ? rows() : rows().slice(0, VISIBLE_ROWS));
-  const hidden = () => Math.max(0, rows().length - VISIBLE_ROWS);
+  const moreRows = () => rows().length > VISIBLE_ROWS;
+  const moreLabel = () => `Show all ${list().total || rows().length}`;
 
   let running = null;
   function stopRunning() {
@@ -333,7 +311,7 @@ export default function ChatRankedList(props) {
               <button type="button" class="poko-list-retry" onClick={() => choose(failed())}>Try again.</button>
             </p>
           </Show>
-          <For each={visible()}>
+          <For each={visible()} keyed={(row) => row.key}>
             {(row) => (
               <ListRow
                 row={row}
@@ -342,7 +320,7 @@ export default function ChatRankedList(props) {
               />
             )}
           </For>
-          <Show when={list().footnote || hidden() > 0}>
+          <Show when={list().footnote || moreRows()}>
             <div class="poko-list-foot">
               <Show when={list().footnote}>
                 <span class="poko-list-note">
@@ -350,9 +328,14 @@ export default function ChatRankedList(props) {
                   {list().footnote}
                 </span>
               </Show>
-              <Show when={hidden() > 0}>
-                <button type="button" class="poko-list-more" onClick={() => setExpanded((value) => !value)}>
-                  {expanded() ? 'Show less' : `Show all ${rows().length}`}
+              <Show when={moreRows()}>
+                <button
+                  type="button"
+                  class="poko-list-more"
+                  aria-expanded={String(expanded())}
+                  onClick={() => setExpanded((value) => !value)}
+                >
+                  {expanded() ? 'Show less' : moreLabel()}
                 </button>
               </Show>
             </div>

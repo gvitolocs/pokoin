@@ -334,6 +334,16 @@ proof = ["pokoin-rust/crates/accounts/tests/router_contract.rs::marketplace_coll
 status = "proved"
 
 [[flow]]
+id = "poko-assistant"
+name = "User chats with the Poko assistant and plays poko bets"
+money = true
+entry = ["solid/src/pages/Messages.jsx", "solid/src/components/ChatDock.jsx", "solid/src/components/ChatRankedList.jsx", "market/src/poko-chat.js", "solid/src/lib/poko-thread.js", "solid/src/components/profile/TelegramConnectPanel.jsx", "pokoin-rust/crates/accounts/src/domain/silver.rs"]
+proof = ["pokoin-rust/crates/accounts/tests/router_contract.rs", "pokoin-rust/crates/accounts/tests/router_contract.rs::poko_chat_post_without_silver_is_refused_and_writes_nothing", "market/src/poko-chat.test.js::pokoListBlock hands back its own rows and never the objects of the block", "market/src/poko-chat.test.js::pokoListBlock cuts the text of the block to what the card has room for", "market/src/poko-chat.test.js::pokoListBlock draws twenty rows at most, whatever the block carries", "market/src/poko-chat.test.js::pokoListBlock rejects a gain block whose prices are not PKN", "market/src/poko-chat.test.js::pokoListRowTarget links a row to the desk of its own card id", "market/src/poko-chat.test.js::pokoListSitePath follows a block path only where this site answers", "market/src/poko-chat.test.js::the list money is the site money, printed by the shared formatter", "market/src/poko-chat.test.js::the list moves an event signature with every field the card draws"]
+# the bets move the PKN balance and the ranked-list answer prints card prices in PKN, so this flow shows money.
+# Only text the block itself carries is drawn, and every link it names is rebuilt from the row's card id or refused.
+status = "partial"
+
+[[flow]]
 id = "inventory-origin"
 name = "Seller sees which channel brought each row and which ones look duplicated"
 money = false
@@ -559,14 +569,6 @@ name = "User views associate status and ambassador tiers"
 money = false
 entry = ["solid/src/pages/Associate.jsx", "market/src/ambassador-program.js"]
 proof = ["pokoin-rust/crates/accounts/tests/router_contract.rs"]
-status = "partial"
-
-[[flow]]
-id = "poko-assistant"
-name = "User chats with the Poko assistant and plays poko bets"
-money = false
-entry = ["solid/src/lib/poko-thread.js", "solid/src/components/profile/TelegramConnectPanel.jsx", "pokoin-rust/crates/accounts/src/domain/silver.rs"]
-proof = ["pokoin-rust/crates/accounts/tests/router_contract.rs", "pokoin-rust/crates/accounts/tests/router_contract.rs::poko_chat_post_without_silver_is_refused_and_writes_nothing"]
 status = "partial"
 
 [[flow]]

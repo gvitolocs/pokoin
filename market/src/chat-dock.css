@@ -1786,11 +1786,16 @@
 
 .poko-list-title-icon {
   flex: none;
-  color: #6fe39a;
+  /* The chat's own up colour — the price-drop card's `is-ok` pill and its legend use it
+     too, so the list does not bring a second green into the thread. */
+  color: #7ee8c4;
 }
 
 .poko-list-window {
-  flex: none;
+  /* Both halves of the head shrink: a long title takes the pill's room and a long basis
+     takes the title's, and neither one pushes the other onto a line of its own. */
+  flex: 0 1 auto;
+  min-width: 0;
   /* When the head wraps, the pill stays on the right edge, under the title. */
   margin-left: auto;
   padding: 3px 8px;
@@ -1801,6 +1806,8 @@
   font-family: var(--font-mono);
   font-size: 10.5px;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* The period of a list the assistant can answer again: the segmented control of the
@@ -1982,6 +1989,8 @@
   padding: 0 2px;
 }
 
+/* The chip wears the thread's own two tones: the price-drop card's `is-ok` pill for a rise
+   and `.poko-drop-pct` for a fall, at the size the design's chip is drawn. */
 .poko-list-chip {
   grid-column: 4;
   grid-row: 3;
@@ -1989,17 +1998,17 @@
   align-self: center;
   padding: 4px 8px;
   border-radius: 999px;
-  border: 1px solid rgb(61 207 116 / 0.36);
-  background: rgb(61 207 116 / 0.14);
-  color: #6fe39a;
+  border: 1px solid rgb(79 220 176 / 0.42);
+  background: rgb(79 220 176 / 0.14);
+  color: #7ee8c4;
   font-size: 11.5px;
   font-weight: 800;
   white-space: nowrap;
 }
 
 .poko-list-chip.is-down {
-  border-color: rgb(255 157 154 / 0.36);
-  background: rgb(255 157 154 / 0.14);
+  border-color: rgb(255 91 87 / 0.4);
+  background: rgb(255 91 87 / 0.16);
   color: #ff9d9a;
 }
 
@@ -2057,6 +2066,8 @@
 
 .poko-list-more {
   flex: none;
+  /* The smallest thing this card asks a finger to hit. */
+  min-height: 32px;
   padding: 6px 12px;
   border-radius: 999px;
   border: 1px solid var(--g5);

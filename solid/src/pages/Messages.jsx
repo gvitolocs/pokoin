@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Match, onSettled, Show, Switch, untrack } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, Match, Show, Switch, untrack } from 'solid-js';
 import { useParams, useSearchParams } from '@solidjs/router';
 import { useGameNavigate } from '../lib/game-navigate.js';
 import { searchRecipientUsernames } from '@market/api.js';
@@ -290,17 +290,19 @@ function EventCard(props) {
 }
 
 /**
- * `?pokoPreview=<name>` on dev or localhost only: the assistant thread drawn from
- * fixtures, with no sign-in and no request to the assistant. Anywhere else the
- * parameter is ignored and the thread is the live one.
+ * `?pokoPreview=<name>` on localhost only: the assistant thread drawn from fixtures,
+ * with no sign-in and no request to the assistant. The host is the whole gate, and it is
+ * read the same way in a dev server as in a built one — a dev run bound to a LAN address
+ * is not this machine, and fixtures must not be reachable from the network. Anywhere else
+ * the parameter is ignored and the thread is the live one.
  */
 function allowThreadPreview(params) {
-  if (params.pokoPreview === undefined) return '';
-  if (import.meta.env.DEV) return String(params.pokoPreview || '');
+  const wanted = String(params?.pokoPreview ?? '').trim();
+  if (!wanted) return '';
   if (typeof window === 'undefined') return '';
   const host = window.location.hostname;
   if (host !== 'localhost' && host !== '127.0.0.1') return '';
-  return String(params.pokoPreview || '');
+  return wanted;
 }
 
 /** /messages/:username — Poko or a person-to-person thread. */
@@ -347,7 +349,9 @@ function readPendingCard() {
 function PokoConversation() {
   const navigate = useGameNavigate();
   const [params] = useSearchParams();
-  const preview = untrack(() => allowThreadPreview(params));
+  // Reactive so a preview turned on or off in the address bar is the thread that changes,
+  // not the page that has to reload.
+  const preview = createMemo(() => allowThreadPreview(params));
   const [fixture, setFixture] = createSignal(null);
   const [text, setText] = createSignal('');
   const [cards, setCards] = createSignal(readPendingCard());
@@ -359,17 +363,22 @@ function PokoConversation() {
     uid: authUid,
     signedIn,
     getBearer,
-    enabled: () => !preview && ready() && signedIn(),
+    enabled: () => !preview() && ready() && signedIn(),
     pathname: () => window.location.pathname,
   });
-  onSettled(() => {
-    if (!preview) return;
+  // The fixtures are a chunk of their own, and it is loaded for a preview and no other
+  // thread: turned off, nothing of them is asked for.
+  createEffect(preview, (name) => {
+    if (!name) {
+      setFixture(null);
+      return;
+    }
     import('../lib/poko-preview-fixtures.js')
-      .then((module) => setFixture(module.POKO_PREVIEW_FIXTURES[preview] || null))
+      .then((module) => setFixture(module.POKO_PREVIEW_FIXTURES[name] || null))
       .catch(() => {});
   });
-  const events = () => (preview ? (fixture()?.events || []) : pokoThread.events());
-  const locked = () => (preview ? Boolean(fixture()?.locked) : pokoLocked());
+  const events = () => (preview() ? (fixture()?.events || []) : pokoThread.events());
+  const locked = () => (preview() ? Boolean(fixture()?.locked) : pokoLocked());
   const busy = () => photoBusy() || pokoThread.busy();
   const error = () => photoError() || pokoThread.error();
   const me = () => ({ uid: authUid(), username: accountProfile()?.username });
@@ -420,7 +429,7 @@ function PokoConversation() {
 
   async function send(event) {
     event?.preventDefault();
-    if (preview) return;
+    if (preview()) return;
     const message = text().trim();
     if (busy() || (!message && !cards().length && !photos().length)) return;
     const tags = cards().slice();
@@ -447,8 +456,8 @@ function PokoConversation() {
 
   return (
     <Switch>
-      <Match when={!preview && !ready()}><Busy /></Match>
-      <Match when={!preview && !signedIn()}><SignInGate /></Match>
+      <Match when={!preview() && !ready()}><Busy /></Match>
+      <Match when={!preview() && !signedIn()}><SignInGate /></Match>
       <Match when={true}>
         <main
           class={['conversation-page', { 'is-poko-over': over() }]}
@@ -532,7 +541,7 @@ function PokoConversation() {
                     <ChatRankedList
                       event={event()}
                       getBearer={getBearer}
-                      previewList={preview ? (days) => fixture()?.periods?.(days) : null}
+                      previewList={preview() ? (days) => fixture()?.periods?.(days) : null}
                     />
                   </Show>
                 </>
