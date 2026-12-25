@@ -421,9 +421,7 @@ fn solo_name(head: &[&str], known: &Known) -> Option<String> {
         return None;
     };
     let key = illus::fold_artist_key(first);
-    let Some(name) = known.trusted(&key, ACCEPT_VOTES) else {
-        return None;
-    };
+    let name = known.trusted(&key, ACCEPT_VOTES)?;
     if known.trusted_from(&key).iter().any(|owner| owner.multi) {
         return None;
     }
@@ -438,9 +436,7 @@ fn flipped(head: &[&str], known: &Known) -> Option<String> {
         return None;
     };
     let key = illus::fold_artist_key(&format!("{family} {given}"));
-    let Some(name) = known.trusted(&key, ACCEPT_VOTES) else {
-        return None;
-    };
+    let name = known.trusted(&key, ACCEPT_VOTES)?;
     Some(name.display.clone())
 }
 
