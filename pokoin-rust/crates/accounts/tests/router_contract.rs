@@ -3554,6 +3554,15 @@ async fn poko_chat_history_exposes_sync_prompt_metadata_and_omits_it_otherwise()
 #[tokio::test]
 async fn poko_chat_post_needs_a_message_card_or_image() {
     let transport = ScriptedTransport::new();
+    transport.on("users/user-1", |_| {
+        HttpResponse::json(
+            200,
+            document(
+                &format!("projects/{TEST_PROJECT}{DOCS}/users/user-1"),
+                serde_json::json!({ "silverUntil": { "timestampValue": "2099-01-01T00:00:00Z" } }),
+            ),
+        )
+    });
     let app = router(test_state(&transport));
     let now = chrono::Utc::now().timestamp();
     let token = sign_id_token(id_token_claims("user-1", "a@b.co", now));
@@ -3576,6 +3585,15 @@ async fn poko_chat_falls_back_truthfully_when_the_assistant_is_unreachable() {
     std::env::remove_var("POKO_API_TOKEN");
     std::env::remove_var("POKONTACT_SERVICE_TOKEN");
     let transport = ScriptedTransport::new();
+    transport.on("users/user-1", |_| {
+        HttpResponse::json(
+            200,
+            document(
+                &format!("projects/{TEST_PROJECT}{DOCS}/users/user-1"),
+                serde_json::json!({ "silverUntil": { "timestampValue": "2099-01-01T00:00:00Z" } }),
+            ),
+        )
+    });
     transport.on_method("POST", ":commit", |request| {
         let body: serde_json::Value =
             serde_json::from_slice(&request.body).unwrap_or(serde_json::Value::Null);
@@ -3647,6 +3665,177 @@ async fn poko_chat_falls_back_truthfully_when_the_assistant_is_unreachable() {
         assistant_row["update"]["fields"]["source"]["stringValue"],
         serde_json::json!("unavailable")
     );
+}
+
+/// A signed-in account with no Silver grant is refused before the rate limiter,
+/// body parsing, photo identification, any assistant call or any transcript write.
+#[tokio::test]
+async fn poko_chat_post_without_silver_is_refused_and_writes_nothing() {
+    let transport = ScriptedTransport::new();
+    transport.on("users/plain-user", |_| {
+        HttpResponse::json(
+            200,
+            document(
+                &format!("projects/{TEST_PROJECT}{DOCS}/users/plain-user"),
+                serde_json::json!({ "username": { "stringValue": "plain" } }),
+            ),
+        )
+    });
+    transport.on_method("POST", ":commit", |request| {
+        let body: serde_json::Value =
+            serde_json::from_slice(&request.body).unwrap_or(serde_json::Value::Null);
+        let count = body["writes"].as_array().map(Vec::len).unwrap_or(0);
+        HttpResponse::json(
+            200,
+            serde_json::json!({ "writeResults": vec![serde_json::json!({}); count] }),
+        )
+    });
+    let app = router(test_state(&transport));
+    let now = chrono::Utc::now().timestamp();
+    let token = sign_id_token(id_token_claims("plain-user", "a@b.co", now));
+
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/poko-chat",
+        Some(&token),
+        Some(serde_json::json!({ "message": "quanto vale Pikachu?" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "body={body}");
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "error": "Poko Pro AI is part of Pokoin Silver.",
+            "code": "silver_required",
+        })
+    );
+    assert!(transport.requests_to(":commit").is_empty());
+    assert!(transport.requests_to("chat").is_empty());
+    assert!(transport.requests_to("identify").is_empty());
+}
+
+/// An unlisted user document (the read finds nothing) is refused the same way.
+#[tokio::test]
+async fn poko_chat_post_without_a_user_document_is_refused() {
+    let transport = ScriptedTransport::new();
+    transport.on("users/ghost-user", |_| HttpResponse::json(404, serde_json::json!({})));
+    let app = router(test_state(&transport));
+    let now = chrono::Utc::now().timestamp();
+    let token = sign_id_token(id_token_claims("ghost-user", "a@b.co", now));
+
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/poko-chat",
+        Some(&token),
+        Some(serde_json::json!({ "message": "hi" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "body={body}");
+    assert_eq!(body["code"], serde_json::json!("silver_required"));
+}
+
+/// An account whose `silverUntil` is in the future clears the gate: the reply is
+/// never the membership refusal.
+#[tokio::test]
+async fn poko_chat_post_with_a_future_silver_until_clears_the_gate() {
+    let transport = ScriptedTransport::new();
+    transport.on("users/member-user", |_| {
+        HttpResponse::json(
+            200,
+            document(
+                &format!("projects/{TEST_PROJECT}{DOCS}/users/member-user"),
+                serde_json::json!({ "silverUntil": { "timestampValue": "2099-01-01T00:00:00Z" } }),
+            ),
+        )
+    });
+    transport.on_method("POST", ":commit", |request| {
+        let body: serde_json::Value =
+            serde_json::from_slice(&request.body).unwrap_or(serde_json::Value::Null);
+        let count = body["writes"].as_array().map(Vec::len).unwrap_or(0);
+        HttpResponse::json(
+            200,
+            serde_json::json!({ "writeResults": vec![serde_json::json!({}); count] }),
+        )
+    });
+    let app = router(test_state(&transport));
+    let now = chrono::Utc::now().timestamp();
+    let token = sign_id_token(id_token_claims("member-user", "a@b.co", now));
+
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/poko-chat",
+        Some(&token),
+        Some(serde_json::json!({ "message": "quanto vale Pikachu?" })),
+    )
+    .await;
+    assert_ne!(status, StatusCode::FORBIDDEN, "body={body}");
+    assert_ne!(body["code"], serde_json::json!("silver_required"));
+}
+
+/// An admin clears the gate without a `silverUntil`.
+#[tokio::test]
+async fn poko_chat_post_as_admin_clears_the_gate() {
+    let transport = ScriptedTransport::new();
+    transport.on("users/admin-user", |_| {
+        HttpResponse::json(
+            200,
+            document(
+                &format!("projects/{TEST_PROJECT}{DOCS}/users/admin-user"),
+                serde_json::json!({ "admin": { "booleanValue": true } }),
+            ),
+        )
+    });
+    transport.on_method("POST", ":commit", |request| {
+        let body: serde_json::Value =
+            serde_json::from_slice(&request.body).unwrap_or(serde_json::Value::Null);
+        let count = body["writes"].as_array().map(Vec::len).unwrap_or(0);
+        HttpResponse::json(
+            200,
+            serde_json::json!({ "writeResults": vec![serde_json::json!({}); count] }),
+        )
+    });
+    let app = router(test_state(&transport));
+    let now = chrono::Utc::now().timestamp();
+    let token = sign_id_token(id_token_claims("admin-user", "a@b.co", now));
+
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/poko-chat",
+        Some(&token),
+        Some(serde_json::json!({ "message": "quanto vale Pikachu?" })),
+    )
+    .await;
+    assert_ne!(status, StatusCode::FORBIDDEN, "body={body}");
+    assert_ne!(body["code"], serde_json::json!("silver_required"));
+}
+
+/// A non-member still reads their transcript: the history branch is open to all
+/// and takes no membership read.
+#[tokio::test]
+async fn poko_chat_non_member_history_is_open() {
+    let transport = ScriptedTransport::new();
+    transport.on_method("POST", ":runQuery", |_| {
+        HttpResponse::json(200, serde_json::json!([]))
+    });
+    let app = router(test_state(&transport));
+    let now = chrono::Utc::now().timestamp();
+    let token = sign_id_token(id_token_claims("plain-user", "a@b.co", now));
+
+    let (status, body, _) = call(
+        &app,
+        "GET",
+        "/api/poko-chat?action=history",
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body={body}");
+    assert_eq!(body["ok"], serde_json::json!(true));
+    assert!(transport.requests_to("users/plain-user").is_empty());
 }
 
 // ---------------------------------------------------------------------------
