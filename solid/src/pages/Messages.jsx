@@ -166,7 +166,7 @@ export default function Messages() {
               <span class="messages-row-copy">
                 <strong>
                   {POKO_DISPLAY} <span class="chat-dock-ai-pill">AI</span>
-                  <Show when={pokoLocked()}><span class="poko-silver-tag">Silver</span></Show>
+                  <Show when={pokoLocked()}><span class="pkm-silver-pill is-xs">Silver</span></Show>
                 </strong>
                 <span>{pokoPreview(pokoEvents())}</span>
               </span>
@@ -347,7 +347,6 @@ function PokoConversation() {
   const events = () => pokoThread.events();
   const busy = () => photoBusy() || pokoThread.busy();
   const error = () => photoError() || pokoThread.error();
-  const locked = () => pokoLocked() || pokoThread.locked();
   const me = () => ({ uid: authUid(), username: accountProfile()?.username });
 
   function addCard(reference) {
@@ -400,6 +399,7 @@ function PokoConversation() {
     if (busy() || (!message && !cards().length && !photos().length)) return;
     const tags = cards().slice();
     const attachedImages = photos().slice();
+    const typed = text();
     setText('');
     setCards([]);
     setPhotos([]);
@@ -408,6 +408,12 @@ function PokoConversation() {
       await pokoThread.send({ message, tags, photos: attachedImages });
     } catch (_) {
       /* error surfaced via pokoThread.error */
+    }
+    // A refused ask puts the draft back where it was typed, so unlocking finds it waiting.
+    if (pokoLocked()) {
+      setText(typed);
+      setCards(tags);
+      setPhotos(attachedImages);
     }
   }
 
@@ -423,13 +429,14 @@ function PokoConversation() {
           onDragOver={(event) => {
             if (![...(event.dataTransfer?.types || [])].includes(LISTING_DRAG_TYPE)) return;
             event.preventDefault();
-            setOver(true);
+            // A blocked ask shows no highlight: the thread still opens, and attaches nothing.
+            if (!pokoLocked()) setOver(true);
           }}
           onDragLeave={() => setOver(false)}
           onDrop={(event) => {
             event.preventDefault();
             setOver(false);
-            if (locked()) return;
+            if (pokoLocked()) return;
             const reference = readListingDrag(event);
             if (reference) {
               acceptTrayDrop(messagesTrayId(POKO_PEER));
@@ -455,7 +462,7 @@ function PokoConversation() {
               fallback={(
                 <div class="chat-first">
                   <Show
-                    when={locked()}
+                    when={pokoLocked()}
                     fallback={(
                       <>
                         <h2>Say hello to {POKO_FULL_NAME}</h2>
@@ -498,7 +505,7 @@ function PokoConversation() {
               </div>
             </Show>
           </section>
-          <Show when={cards().length && !locked()}>
+          <Show when={cards().length}>
             <div class="chat-photo-draft poko-card-draft">
               <span class="chat-tags">
                 <For each={cards()}>
@@ -517,17 +524,17 @@ function PokoConversation() {
               <button type="button" onClick={() => setCards([])}>Clear cards</button>
             </div>
           </Show>
-          <Show when={photos().length && !locked()}>
+          <Show when={photos().length}>
             <div class="chat-photo-draft">
               <ChatPhotos urls={photos()} />
               <button type="button" onClick={() => setPhotos([])}>Clear photos</button>
             </div>
           </Show>
-          <Show when={!cards().length && !photos().length && !locked()}>
+          <Show when={!cards().length && !photos().length && !pokoLocked()}>
             <p class="poko-drop-hint">Drag a listing or card onto this chat, paste a photo, or tap +.</p>
           </Show>
           <Show
-            when={locked()}
+            when={pokoLocked()}
             fallback={(
               <form class="chat-composer" onSubmit={send}>
                 <label class="chat-photo-add" aria-label="Add photos">
