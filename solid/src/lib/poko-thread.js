@@ -8,6 +8,7 @@ import {
   mergePokoEvents,
   POKO_FULL_NAME,
   POKO_SILVER_NOTE,
+  pokoAnswerMetadata,
   pokoEventsSignature,
   pokoHistoryHasMore,
   pokoUserTurnKey,
@@ -230,6 +231,7 @@ export function createPokoThread({ uid, signedIn, getBearer, enabled, pathname }
           text: result?.reply || '…',
           cards: Array.isArray(result?.cards) ? result.cards : [],
           source: result?.source || '',
+          metadata: pokoAnswerMetadata(result) || null,
           createdAt: new Date().toISOString(),
         };
         setEvents(mergePokoEvents(

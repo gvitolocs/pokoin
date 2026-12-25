@@ -1,5 +1,5 @@
-import { createEffect, createMemo, createSignal, For, Match, onSettled, Show, Switch, untrack } from 'solid-js';
-import { useParams } from '@solidjs/router';
+import { createEffect, createMemo, createSignal, For, Match, onMount, onSettled, Show, Switch, untrack } from 'solid-js';
+import { useParams, useSearchParams } from '@solidjs/router';
 import { useGameNavigate } from '../lib/game-navigate.js';
 import { searchRecipientUsernames } from '@market/api.js';
 import {
@@ -14,7 +14,7 @@ import { chatPreviewsLookSame, mergeChatPreviewRows, paintableChatPreviews, read
 import { LISTING_DRAG_TYPE, readListingDrag, tagKey } from '@market/chat-listing.js';
 import { game } from '@market/game.js';
 import { createMoneyRequest, payMoneyRequest, requestStatusLabel, respondMoneyRequest } from '@market/money-requests.js';
-import { isCardTraderSyncPrompt, isPriceDropAlertPrompt, isPokoPeer, POKO_DISPLAY, POKO_FULL_NAME, POKO_PEER, pokoPreview, readPokoHistory } from '@market/poko-chat.js';
+import { isCardTraderSyncPrompt, isPriceDropAlertPrompt, isPokoPeer, POKO_DISPLAY, POKO_FULL_NAME, POKO_PEER, pokoListBlock, pokoPreview, readPokoHistory } from '@market/poko-chat.js';
 import { warmSellerFromChat } from '@market/seller-seed.js';
 import { acceptTrayDrop, messagesTrayId } from '@market/tray-drag.js';
 import { MAX_CHAT_PHOTOS, imageFilesFromClipboard, photoFileToJpeg } from '@market/user-photos.js';
@@ -23,6 +23,7 @@ import AuthLink from '../components/AuthLink.jsx';
 import Avatar from '../components/Avatar.jsx';
 import ChatListingTag from '../components/ChatListingTag.jsx';
 import ChatPhotos from '../components/ChatPhotos.jsx';
+import ChatRankedList from '../components/ChatRankedList.jsx';
 import ChatText from '../components/ChatText.jsx';
 import PokoPriceDropAlertCard from '../components/PokoPriceDropAlertCard.jsx';
 import PokoSilverLock, { pokoLocked } from '../components/PokoSilverLock.jsx';
@@ -288,6 +289,20 @@ function EventCard(props) {
   );
 }
 
+/**
+ * `?pokoPreview=<name>` on dev or localhost only: the assistant thread drawn from
+ * fixtures, with no sign-in and no request to the assistant. Anywhere else the
+ * parameter is ignored and the thread is the live one.
+ */
+function allowThreadPreview(params) {
+  if (params.pokoPreview === undefined) return '';
+  if (import.meta.env.DEV) return String(params.pokoPreview || '');
+  if (typeof window === 'undefined') return '';
+  const host = window.location.hostname;
+  if (host !== 'localhost' && host !== '127.0.0.1') return '';
+  return String(params.pokoPreview || '');
+}
+
 /** /messages/:username — Poko or a person-to-person thread. */
 export function Conversation() {
   loadAuth().catch(() => {});
@@ -331,6 +346,9 @@ function readPendingCard() {
 
 function PokoConversation() {
   const navigate = useGameNavigate();
+  const [params] = useSearchParams();
+  const preview = untrack(() => allowThreadPreview(params));
+  const [fixture, setFixture] = createSignal(null);
   const [text, setText] = createSignal('');
   const [cards, setCards] = createSignal(readPendingCard());
   const [photos, setPhotos] = createSignal([]);
@@ -341,10 +359,17 @@ function PokoConversation() {
     uid: authUid,
     signedIn,
     getBearer,
-    enabled: () => ready() && signedIn(),
+    enabled: () => !preview && ready() && signedIn(),
     pathname: () => window.location.pathname,
   });
-  const events = () => pokoThread.events();
+  onMount(() => {
+    if (!preview) return;
+    import('../lib/poko-preview-fixtures.js')
+      .then((module) => setFixture(module.POKO_PREVIEW_FIXTURES[preview] || null))
+      .catch(() => {});
+  });
+  const events = () => (preview ? (fixture()?.events || []) : pokoThread.events());
+  const locked = () => (preview ? Boolean(fixture()?.locked) : pokoLocked());
   const busy = () => photoBusy() || pokoThread.busy();
   const error = () => photoError() || pokoThread.error();
   const me = () => ({ uid: authUid(), username: accountProfile()?.username });
@@ -395,6 +420,7 @@ function PokoConversation() {
 
   async function send(event) {
     event?.preventDefault();
+    if (preview) return;
     const message = text().trim();
     if (busy() || (!message && !cards().length && !photos().length)) return;
     const tags = cards().slice();
@@ -410,7 +436,7 @@ function PokoConversation() {
       /* error surfaced via pokoThread.error */
     }
     // A refused ask puts the draft back where it was typed, so unlocking finds it waiting.
-    if (pokoLocked()) {
+    if (locked()) {
       setText(typed);
       setCards(tags);
       setPhotos(attachedImages);
@@ -421,8 +447,8 @@ function PokoConversation() {
 
   return (
     <Switch>
-      <Match when={!ready()}><Busy /></Match>
-      <Match when={!signedIn()}><SignInGate /></Match>
+      <Match when={!preview && !ready()}><Busy /></Match>
+      <Match when={!preview && !signedIn()}><SignInGate /></Match>
       <Match when={true}>
         <main
           class={['conversation-page', { 'is-poko-over': over() }]}
@@ -430,13 +456,13 @@ function PokoConversation() {
             if (![...(event.dataTransfer?.types || [])].includes(LISTING_DRAG_TYPE)) return;
             event.preventDefault();
             // A blocked ask shows no highlight: the thread still opens, and attaches nothing.
-            if (!pokoLocked()) setOver(true);
+            if (!locked()) setOver(true);
           }}
           onDragLeave={() => setOver(false)}
           onDrop={(event) => {
             event.preventDefault();
             setOver(false);
-            if (pokoLocked()) return;
+            if (locked()) return;
             const reference = readListingDrag(event);
             if (reference) {
               acceptTrayDrop(messagesTrayId(POKO_PEER));
@@ -462,7 +488,7 @@ function PokoConversation() {
               fallback={(
                 <div class="chat-first">
                   <Show
-                    when={pokoLocked()}
+                    when={locked()}
                     fallback={(
                       <>
                         <h2>Say hello to {POKO_FULL_NAME}</h2>
@@ -482,6 +508,9 @@ function PokoConversation() {
                     <p class="chat-muted">Could not reply — try again.</p>
                   </Show>
                   <ChatPhotos urls={event().images || []} />
+                  <Show when={pokoListBlock(event())}>
+                    <ChatRankedList event={event()} />
+                  </Show>
                   <Show when={isCardTraderSyncPrompt(event())}>
                     <PokoSyncDecisionCard event={event()} getBearer={getBearer} signedIn={signedIn} />
                   </Show>
@@ -530,11 +559,11 @@ function PokoConversation() {
               <button type="button" onClick={() => setPhotos([])}>Clear photos</button>
             </div>
           </Show>
-          <Show when={!cards().length && !photos().length && !pokoLocked()}>
+          <Show when={!cards().length && !photos().length && !locked()}>
             <p class="poko-drop-hint">Drag a listing or card onto this chat, paste a photo, or tap +.</p>
           </Show>
           <Show
-            when={pokoLocked()}
+            when={locked()}
             fallback={(
               <form class="chat-composer" onSubmit={send}>
                 <label class="chat-photo-add" aria-label="Add photos">
