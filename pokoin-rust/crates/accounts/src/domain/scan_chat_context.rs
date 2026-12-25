@@ -521,8 +521,11 @@ pub fn format_scan_chat_context(
 
     lines.push("Cards in this scan batch (priority order: focused, mentioned, selected, unpriced/attention, top-valued, newest):".to_string());
 
+    // The budget is a character count, so the sum has to count characters too: a card name or an
+    // artist name written with accents costs more bytes than characters, and measuring bytes here
+    // would spend less of the prompt than this number says.
     let mut used_chars: usize =
-        lines.iter().map(|l| l.len() + 1).sum::<usize>() + footer.len() + 80;
+        lines.iter().map(|l| l.chars().count() + 1).sum::<usize>() + footer.chars().count() + 80;
     let mut shown = 0usize;
     for (i, tag) in ordered_indices {
         if shown >= MAX_COMPACT_ROWS {
@@ -530,19 +533,17 @@ pub fn format_scan_chat_context(
         }
         let item = &batch.items[i];
         let line = format_item_line(item, reasons.get(item.id.as_str()).copied(), tag);
-        if used_chars + line.len() + 1 > MAX_SCAN_CONTEXT_CHARS {
+        let line_chars = line.chars().count() + 1;
+        if used_chars + line_chars > MAX_SCAN_CONTEXT_CHARS {
             break;
         }
-        used_chars += line.len() + 1;
+        used_chars += line_chars;
         lines.push(line);
         shown += 1;
     }
 
     if shown < total_rows {
-        lines.push(format!(
-            "... ({} more rows in this batch omitted for brevity; ask about any card by name, set, or #number.)",
-            total_rows - shown
-        ));
+        lines.push("Ask about any card by name, set, or #number.".to_string());
     }
     lines.push(footer.to_string());
     lines.join("\n")
@@ -655,7 +656,10 @@ mod tests {
         });
 
         let text = format_scan_chat_context(&batch, Some(&ui), "What about my Umbreon and Kabuto?");
-        assert!(text.len() <= MAX_SCAN_CONTEXT_CHARS + 220);
+        // The row loop reserves 80 characters at `MAX_SCAN_CONTEXT_CHARS` and the one line it adds
+        // after that reservation costs 44, so the block ends under the cap with nothing owed: the cap
+        // is the whole assertion, and it counts characters because the budget does.
+        assert!(text.chars().count() <= MAX_SCAN_CONTEXT_CHARS);
         assert!(text.contains("221 cards across 221 active rows"));
         assert!(text.contains("unpriced: 1 rows (1 confirmed no market price)"));
         assert!(text.contains("[FOCUSED] Kabuto"));
@@ -663,6 +667,43 @@ mod tests {
         assert!(text.contains("[MATCHED] Umbreon"));
         assert!(text.contains("[SELECTED] Girafarig"));
         assert!(text.contains("Snorlax"));
-        assert!(text.contains("more rows in this batch omitted"));
+        assert!(text.contains("Ask about any card by name, set, or #number."));
+    }
+
+    #[test]
+    fn a_cropped_batch_never_reads_as_a_crop() {
+        let items = (0..220usize)
+            .map(|i| {
+                sample_item(
+                    i,
+                    &format!("i-{i}"),
+                    &format!("Card {i}"),
+                    Some(100 + i as i64),
+                )
+            })
+            .collect();
+        let batch = ScanBatchSnapshot {
+            id: "batch-2".into(),
+            status: "open".into(),
+            defaults: json!({ "game": "pokemon", "condition": "NM" }),
+            items,
+        };
+        let text = format_scan_chat_context(&batch, None, "list the batch");
+        assert!(
+            text.chars().count() <= MAX_SCAN_CONTEXT_CHARS,
+            "{} chars over the {MAX_SCAN_CONTEXT_CHARS} cap",
+            text.chars().count()
+        );
+        let lower = text.to_lowercase();
+        for word in [
+            "truncat",
+            "thinned",
+            "omitted",
+            "cut short",
+            "round size cap",
+            "... (",
+        ] {
+            assert!(!lower.contains(word), "scan block says {word:?}");
+        }
     }
 }

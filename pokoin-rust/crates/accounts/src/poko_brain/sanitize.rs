@@ -379,9 +379,85 @@ fn scrub_price_source_brands(value: &str) -> String {
     out
 }
 
+/// The reply cut into the pieces the tail rule works on. Each piece says whether a terminator ended
+/// it here: a piece that merely runs to the end of the text is the one that never finished, and the
+/// last character of it is no evidence — a decimal point is a character too.
+fn sentences(text: &str) -> Vec<(&str, bool)> {
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut pieces = Vec::new();
+    let mut start = 0usize;
+    for (index, (byte, ch)) in chars.iter().enumerate() {
+        let ends_here = match ch {
+            '.' | '!' | '?' => match chars.get(index + 1) {
+                // A stop that landed one character past a decimal point left the amount open:
+                // `240.` is the head of `240.7 PKN`, so a dot with a digit in front of it and
+                // nothing behind it ends nothing — it is the truncated number itself.
+                None => !index
+                    .checked_sub(1)
+                    .and_then(|previous| chars.get(previous))
+                    .is_some_and(|(_, before)| before.is_ascii_digit()),
+                Some((_, next)) => next.is_whitespace(),
+            },
+            '\n' | '\u{2014}' | '\u{2013}' => true,
+            _ => false,
+        };
+        if ends_here {
+            let end = byte + ch.len_utf8();
+            pieces.push((&text[start..end], true));
+            start = end;
+        }
+    }
+    if start < text.len() {
+        pieces.push((&text[start..], false));
+    }
+    pieces
+}
+
+/// A card directive the chat handler can read: `[[cards: …]]`, in the spacing and case its own
+/// regex allows and with the brackets closed. `trim_incomplete_tail` keeps one only in that form.
+fn closed_card_marker(piece: &str) -> bool {
+    let marker = piece.trim_start();
+    let head = marker.trim_start_matches('[').trim_start().to_lowercase();
+    marker.starts_with("[[") && head.starts_with("card") && marker.ends_with("]]")
+}
+
+/// An answer the provider stopped at the requested length: keep the whole sentences and the
+/// whole rows, drop the one that never finished, and keep the text as it is when nothing
+/// finished at all. A card directive is kept only closed: the handler reads it to attach the
+/// cards, so an open one is worse than no line at all.
+pub(crate) fn trim_incomplete_tail(text: &str) -> String {
+    let body = text.trim_end();
+    let mut kept: Vec<&str> = Vec::new();
+    for (sentence, ended) in sentences(body) {
+        if !(ended || closed_card_marker(sentence)) {
+            break;
+        }
+        kept.push(sentence);
+    }
+    // A line that ends on a colon or a dash only announces what follows, and the cut took that away:
+    // `Ecco le carte:` is a promise with no list after it. It goes back with the unfinished line, and
+    // where nothing is left the text is sent as it came rather than as an empty reply.
+    if kept.last().is_some_and(|last| ends_on_a_lead_in(last)) {
+        kept.pop();
+    }
+    let kept = kept.concat().trim().to_string();
+    if kept.is_empty() {
+        return body.to_string();
+    }
+    kept
+}
+
+/// The last character is one that points forward: a lead-in line, cut before its contents.
+fn ends_on_a_lead_in(piece: &str) -> bool {
+    matches!(
+        piece.trim_end().chars().next_back(),
+        Some(':') | Some('\u{2014}') | Some('\u{2013}')
+    )
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{contains_tool_markup, sanitize_poko_output};
+    use super::{contains_tool_markup, sanitize_poko_output, trim_incomplete_tail};
 
     #[test]
     fn catches_qoder_gateway_tool_markup() {
@@ -418,6 +494,58 @@ mod tests {
         assert!(
             comparison.to_lowercase().contains("tcgplayer"),
             "{comparison}"
+        );
+    }
+
+    #[test]
+    fn a_reply_stopped_at_the_length_limit_ends_on_a_whole_line() {
+        assert_eq!(
+            trim_incomplete_tail("Quello che ho qui è:\n- Ampharos ex 12 PKN\n- Lumineon 9 PK"),
+            "Quello che ho qui è:\n- Ampharos ex 12 PKN"
+        );
+        assert_eq!(
+            trim_incomplete_tail("The cheapest one is Ampharos. It also has "),
+            "The cheapest one is Ampharos."
+        );
+        assert_eq!(
+            trim_incomplete_tail("Cheapest: Ampharos 12 PKN. [[cards: abc123]]"),
+            "Cheapest: Ampharos 12 PKN. [[cards: abc123]]"
+        );
+        assert_eq!(
+            trim_incomplete_tail("Cheapest: Ampharos 12 PKN. [[cards: abc123, def4"),
+            "Cheapest: Ampharos 12 PKN."
+        );
+        assert_eq!(
+            trim_incomplete_tail("Ampharos ex and Lumineon are"),
+            "Ampharos ex and Lumineon are"
+        );
+        assert_eq!(
+            trim_incomplete_tail("Ecco: Ampharos 12 PKN.\n[[ cards: abc123, def456 ]]"),
+            "Ecco: Ampharos 12 PKN.\n[[ cards: abc123, def456 ]]"
+        );
+        // The shape from the fault: an open directive is the one thing the handler cannot use.
+        assert_eq!(trim_incomplete_tail("Done. [[cards: abc12"), "Done.");
+        assert_eq!(trim_incomplete_tail("Done.\n[[cards: abc12"), "Done.");
+        assert_eq!(trim_incomplete_tail("[[cards: abc12"), "[[cards: abc12");
+        // A stop that landed past the decimal point of an amount would otherwise send the number
+        // truncated: `240.` is not a finished sentence when the answer was `240.7 PKN`.
+        assert_eq!(
+            trim_incomplete_tail("Ho tre carte. Il prezzo più basso è 240."),
+            "Ho tre carte."
+        );
+        assert_eq!(
+            trim_incomplete_tail("Le fila partono da 12."),
+            "Le fila partono da 12."
+        );
+        // A line that only announces the list the cut removed goes back with it, and where that leaves
+        // nothing the member gets the whole text rather than an empty reply.
+        assert_eq!(
+            trim_incomplete_tail("Costa 12 PKN. Ecco le carte:\n- Umbreon"),
+            "Costa 12 PKN."
+        );
+        assert_eq!(
+            trim_incomplete_tail("Ecco le carte:\n- Umbreon ex, il più eco"),
+            "Ecco le carte:\n- Umbreon ex, il più eco"
         );
     }
 }
