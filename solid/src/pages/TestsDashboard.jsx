@@ -11,7 +11,6 @@ const ABOUT = {
   '/ocr': 'Read expansion and print language straight off the card with Qwen3-VL on the leftover print.',
   '/ocr/artists': 'Match the OCR-read illustrator credit to the pokemontcg.io artist table.',
   '/artwork': 'Pokémon-only album hover masks: Qwen3-VL boxes → SAM 2.1 silhouettes, with the whole-silhouette before / after.',
-  '/artwork/cuts': 'Album cut contact sheet (?artist= / ?set=): every card with its picture rectangle drawn on the scan, beside the tile the album draws, with the family and whether its numbers are measured or provisional.',
   '/jumbos': 'Every Jumbo Oversized leftover in one grid — homepage tiles with full-resolution links, so wrong pixels under a right name get caught.',
   '/poko': 'Poko Part 5 (30th Celebration) re-voiced with Azure Dragon HD Omni, excited style — English, Italian, and the previous voice for A/B.',
   '/poko/archive': 'newPoko Gemini Fenrir archive: EN/IT dataset phrases plus remade English episode lines (ep1–ep7), with scripts.',
@@ -19,7 +18,7 @@ const ABOUT = {
 
 const BOARDS = tests.tests.filter((board) => board.path !== '/tests');
 
-/** test.pokoin.com Test boards index (D00006L). */
+/** Test boards index: every board listed in public/review/tests.json. */
 export default function TestsDashboard() {
   usePageTitle('Test boards · test.pokoin.com');
 

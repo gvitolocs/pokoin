@@ -137,7 +137,8 @@ export function ThumbZoom(props) {
 
 /**
  * Illustration window in a row. Hover
- * floats the full scan at the shared shop/cart size.
+ * floats the full scan at the shared shop/cart size. Only the row's thumb is cut to
+ * the picture; the floated scan is the whole card and carries no crop of its own.
  */
 export default function ArtworkZoom(props) {
   const full = () => preferFullImage(props.src) || props.src;
@@ -145,7 +146,7 @@ export default function ArtworkZoom(props) {
   return (
     <Show when={full()}>
       <ThumbZoom src={full()} full alt={props.alt || props.name || ''}>
-        <span class="art-cut" style={artCutVars({ name: props.name || '', set: props.set || '', expansion: props.set || '' }, 'zoom')}>
+        <span class="art-cut" style={artCutVars({ name: props.name || '', set: props.set || '' }, 'shop')}>
           <img
             src={cdnFetchUrl(thumb())}
             alt=""

@@ -4,6 +4,7 @@ import {
   artFamilyTables,
   artRectFor,
   isFeatureAlbumArt,
+  isItemAlbumCard,
   isLandscapePrintName,
 } from '@market/art-cut.js';
 import { fetchArtist, fetchExpansion, imageSrc } from '@market/api.js';
@@ -35,6 +36,7 @@ const FULL_ART_FAMILIES = Object.entries(TABLES.fullArt).map(([id, row]) => ({ i
 
 function statusTone(status) {
   if (status === 'provisional') return 'is-provisional';
+  if (status === 'fallback') return 'is-fallback';
   if (status === 'card') return 'is-card';
   return 'is-measured';
 }
@@ -114,7 +116,13 @@ function FamilyList(props) {
               <span class="cuts-family-rect">
                 {row.rect.left} / {row.rect.top} / {row.rect.width} / {row.rect.height}
               </span>
+              <Show when={row.firstAttack}>
+                <span class="cuts-family-rect">attack line {row.firstAttack}</span>
+              </Show>
               <span class={statusTone(row.status)}>{row.status}</span>
+              <Show when={row.inherits}>
+                <span class="cuts-family-rect">draws the {row.inherits} numbers</span>
+              </Show>
               <em class="cuts-family-note">{row.note}</em>
             </li>
           )}
@@ -124,9 +132,12 @@ function FamilyList(props) {
   );
 }
 
-/** Album-cut contact sheet (PA-C030): `?artist=<slug>` or `?set=<slug>`. */
+/**
+ * Album-cut contact sheet: `?artist=<slug>` or `?set=<slug>`. A local review board —
+ * a dev build or localhost only, never linked from anywhere a visitor would arrive.
+ */
 export default function ArtCutSheet() {
-  usePageTitle('Album cuts · test.pokoin.com');
+  usePageTitle('Album cuts · Pokoin');
   const [params, setParams] = useSearchParams();
   const open = cutsBoardOpen();
   const artist = () => String(params.artist || '').trim();
@@ -185,16 +196,17 @@ export default function ArtCutSheet() {
 
   const counts = createMemo(() => {
     const all = rows();
+    // An item card is never cut to a painting: its tile shows the whole scan.
     return {
       total: all.length,
-      painting: all.filter((card) => !isLandscapePrintName(card.name) && isFeatureAlbumArt(card)).length,
+      painting: all.filter((card) => !isLandscapePrintName(card.name) && !isItemAlbumCard(card) && isFeatureAlbumArt(card)).length,
       landscape: all.filter((card) => isLandscapePrintName(card.name)).length,
     };
   });
 
   return (
     <div class="sanitize cuts-sheet">
-      <BoardBar host="test.pokoin.com · album cuts" />
+      <BoardBar host={`local board · album cuts · ${REVISION}`} />
 
       <main class="sanitize-main">
         <p class="sanitize-kicker">Internal review board · {REVISION}</p>

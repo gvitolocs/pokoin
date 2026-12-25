@@ -17,14 +17,18 @@ Scan in the visitor's card language (IT/FR/DE/ES/PT, full-card surfaces only): [
 ## Hard rules
 
 1. `CardArt cut` / `.art-cut` is the Pokemon illustration rectangle from
-   `art-cut.js`: `artRectFor(card, {surface})` chooses it, `artCutVars` turns it
-   into the `--art-*` / `--art-view-*` styles, and nothing else holds the
-   numbers — a component or stylesheet that copies one is the bug. Surfaces: the
-   **right column** of `#market-suggest` (`Chrome.jsx`), and **artist /
-   illustrator album tiles** (`Artist.jsx` `.tile-cut.tile-album`). Landscape,
-   **not** a 1:1 square. Album cells are **88∶63** (rotated card), the two-row
-   painting cell **88∶126**; suggest keeps the tighter illustration window.
-   Not home/search/set tiles.
+   `art-cut.js`: `artRectFor(card, {surface})` chooses the rectangle and how the cell
+   meets it (`{rect, visible, cellAspect, fit}`), `artCutVars` turns that into the
+   `--art-*` / `--art-view-*` styles, and nothing else holds the numbers — a component
+   or stylesheet that copies one is the bug. Surfaces: the album cells
+   (`CardTile` / `ArtworkPile` / `ArtworkHover`, `cutSurface="album"`), the artist
+   desk thumbs (`Artist.jsx`, `artist-thumb`), the **right column** of
+   `#market-suggest` (`Chrome.jsx`, `suggest`), and the desk/zoom row thumb
+   (`shop`). Landscape, **not** a 1:1 square. Every one of those boxes is the same
+   fixed shape — **88∶63** (a Pokémon card rotated) — except the album's two-row
+   painting cell, **88∶126**; a `cover` cell (`suggest`, `shop`, `artist-thumb`… the
+   non-album shapes) trims the rectangle to fill that box, a `contain` cell (`album`)
+   shows it whole. Not home/search/set tiles.
 2. Default `CardTile` (class `.tile` without `.tile-cut`) is **always** the
    full leftover scan in a **63:88** box. Never wrap those `.tile-art` in
    `.art-cut`.
@@ -142,20 +146,32 @@ raster or an art-cut.
 | Title / number | `.suggest-copy` / `.suggest-copy-text` | Desktop: collector number **left** of the **gold name** + set stack (first baseline, straight left column). Expansion clipped at 20 characters in JS. Phone: `Name - 006/021` |
 | Collector number | `.suggest-number` | Desktop, left of the name. Hidden `≤720px`. |
 | Print flag | `.suggest-print-flag` | Desktop: **left of the art rectangle.** Phone `≤720px`: overlay **on** the crop (top-left). JP/KO split, CN, EUUS from nationality. Product: omit. Same helper on the set desk title. |
-| **Illustration rectangle** | `.suggest-art` + `CardArt cut` | **Only this cell is the art-cut** — except HGSS **LEGEND** halves and XY **BREAK** cards. Those leftovers are landscape prints stored as 63:88; `.suggest-art.is-landscape` shows the **full card rotated +90°** (`isLandscapePrintName`) so the name bar is on top. Not Call of Legends / BREAKthrough set titles. Far right. Desktop: flag immediately to its left. Phone: flag overlays the crop. Pokemon only. Same `thumb` URL as the mini scan. If leftover is missing, omit this cell; print flag stays in the last grid column. |
+| **Illustration rectangle** | `.suggest-art` + `CardArt cut` | **Only this cell is the art-cut** — except HGSS **LEGEND** halves and XY **BREAK** cards. Those leftovers are landscape prints stored as 63:88; `.suggest-art.is-landscape` shows the **full card rotated +90°** (`isLandscapePrintName`) so the name bar is on top. Not Call of Legends / BREAKthrough set titles. Far right. Desktop: flag immediately to its left. Phone: flag overlays the crop. Pokemon only. Same `thumb` URL as the mini scan. If leftover is missing, omit this cell; print flag stays in the last grid column, and a
+placeholder tile is never cropped. The cell is the album's one-row shape
+(`surface: 'suggest'`): a fixed **88∶63** box that the rectangle fills, so every row in
+the popup is the same height whatever card it is. |
 
-Crop (`art-cut.js`, numbers in `market/src/data/art-frame-families.js`) is
-**per frame family**, measured on leftover scans (inner painting, not the
-gold/silver frame). Qwen3-VL (`qwen3-vl:32b-instruct` via Ollama) gave an
-*outer* box that includes the name plate — use those as bounds, then inset to
-the painting.
+Crop (`art-cut.js`, numbers in `market/src/data/art-frame-families.js`, placement
+in `market/src/art-cut.css`) is **per frame family**, measured on leftover scans
+(inner painting, not the gold/silver frame). Qwen3-VL (`qwen3-vl:32b-instruct` via
+Ollama) gave an *outer* box that includes the name plate — use those as bounds, then
+inset to the painting.
 
-Every row is **`measured`** (a pixel measurement recorded in the repo; do not
-change it without a new one) or **`provisional`** (an estimate still to be
-measured on the `/artwork/cuts` contact sheet before it is treated as final).
-A card row may also carry its own `artRect` — four whole numbers in thousandths
-of the card, `x y w h` — which wins over the family when it lies inside the card
-and is at least 20% wide and 10% high.
+Every row is **`measured`** (a pixel measurement recorded in the repo; do not change
+it without a new one) or **`provisional`** (an estimate still to be measured on the
+`/artwork/cuts` contact sheet before it is treated as final). A row may say where its
+estimate came from with `inherits`: **a provisional row never moves a tile**. Until it
+is measured it draws the numbers of the row it was carried from, and a set rule that
+names an unmeasured row keeps drawing the era's measured frame. The fractions below
+are what each row *proposes*; the `Numbers` column names the row whose pixels a tile
+actually wears today. `status` also reports `card` (the row's own `artRect`) and
+`fallback` (a print whose era was never recognized, drawn with the reference window).
+
+A card row may also carry its own `artRect` — four whole numbers in thousandths of the
+card, `x y w h` — which wins over the family when it lies inside the card, covers less
+than 98% of it, and is wide and tall enough to be a picture rather than the whole
+card. A `contain` cell that is narrower than the rectangle leaves it to the family,
+because such a rectangle cannot be shown whole.
 
 | Family | Frames | Fractions L,T,W,H | Numbers |
 | --- | --- | --- | --- |
@@ -163,19 +179,21 @@ and is at least 20% wide and 10% high.
 | `neo` | Neo, Southern Islands | 0.082, 0.152, 0.836, 0.358 | measured: SI Wartortle `127870` + Neo Ampharos `123587` (D000031) |
 | `ecard` | e-Card | 0.132, 0.152, 0.748, 0.302 | measured: Expedition Alakazam `118548` |
 | `ex-early` | EX 2003–2005 (Ruby/Sapphire, Sandstorm, FireRed/Emerald) | 0.072, 0.112, 0.856, 0.318 | measured: EX Emerald Blaziken `115739` |
-| `ex-late` | EX 2006–2007 (Deoxys, Legend Maker, Delta Species, Crystal Guardians, EX Dragon, EX Channel, Power Keepers) | 0.075, 0.150, 0.850, 0.270 | provisional: deeper name plate |
-| `pop-1-5` | Japanese POP Series 1–5 | 0.078, 0.152, 0.844, 0.300 | provisional: DP band under this plate |
+| `ex-late` | EX 2006–2007 (Deoxys, Legend Maker, Delta Species, Crystal Guardians, EX Dragon, EX Channel, Power Keepers) | 0.075, 0.150, 0.850, 0.270 | provisional: carried by `ex-early`, which is what those tiles draw |
+| `pop-1-5` | Japanese POP Series 1–5 | 0.078, 0.152, 0.844, 0.300 | provisional: carried by `ex-early` |
 | `dp` | Diamond & Pearl, Platinum, POP Series 6–9 | 0.078, 0.128, 0.844, 0.338 | measured: DP Dialga `113939` |
-| `hgss` | HeartGold & SoulSilver, Call of Legends | 0.078, 0.128, 0.844, 0.330 | provisional |
-| `bw` | Black & White | 0.082, 0.132, 0.836, 0.330 | provisional |
-| `xy` | XY | 0.086, 0.130, 0.828, 0.330 | provisional: the yellow border sits lower |
+| `hgss` | HeartGold & SoulSilver, Call of Legends | 0.078, 0.128, 0.844, 0.330 | provisional: carried by `dp` |
+| `bw` | Black & White | 0.082, 0.132, 0.836, 0.330 | provisional: carried by `modern` |
+| `xy` | XY | 0.086, 0.130, 0.828, 0.330 | provisional: carried by `modern` |
 | `sm`, `swsh`, `sv`, `modern` | Sun & Moon → Mega Evolution, and the fallback | 0.086, 0.126, 0.828, 0.338 | measured: Sprigatito `237709` 749×1050 → 64,132 620×355 |
-| `jp-promo` | a Japanese print no era matched (M-P, SM-P, BP, deck kits) | 0.080, 0.140, 0.840, 0.320 | provisional |
-| `amazing-rare` | SWSH Amazing Rare (`halfart`) | 0.070, 0.102, 0.860, 0.358 | provisional |
+| `jp-promo` | a Japanese print whose era has no window row (M-P, SM-P, BP, deck kits) | 0.080, 0.140, 0.840, 0.320 | provisional: carried by `modern` |
+| `amazing-rare` | SWSH Amazing Rare (`halfart`) | 0.070, 0.102, 0.860, 0.358 | provisional: never measured on the frame |
+| `painting` | a card with no illustration window, on any one-row cell | 0.055, 0.157, 0.890, 0.456 | provisional: the band the painting is drawn from |
 
 Default is `modern`. LEGEND/BREAK skip this crop. A set rule beats the era row
 where the era alone cannot tell the frame apart — POP Series and the 2006–2007
-EX batch — and EX stops above STAGE / Illus.
+EX batch, and the subsets named in `ART_SET_WINDOW_RULES` — and EX stops above
+STAGE / Illus.
 
 Official commissioned illustration is **2.13 × 1.34 in** on a **2.5 × 3.5 in**
 card ([PTCG Illustration Contest](https://www.ptcgic-cr.com/2024/en/column/article-1/))
@@ -208,7 +226,9 @@ lede may still name a chase card.
 width as the version select). The frame hugs the scan — it does not flex to
 fill the art panel. `object-fit: contain` only if the JPEG is not 63:88.
 Click scan → lightbox. Never `--tcg-corner` clip-path on the desk scan.
-Never art-cut.
+Never art-cut. In the dialog, only a version row's thumb is cut (`surface: 'shop'`,
+the same fixed 88∶63 box as suggest); the floated scan and the missing-scan placeholder
+are the whole card and carry no crop of their own.
 
 Ingest die-cut (leftover JPEG, not CSS): physical trim **63.5 × 88.9 mm**,
 circular corner **3.175 mm** (`5%` of width = `3.571%` of height — the same
@@ -253,7 +273,9 @@ Oracle files via `SPRITE` / `FLAG` / `FORMAT` / `scanUrl` in
 illustrators index (`.artist-tile.tile-cut.tile-album`).  
 **Image:** leftover **JPEG** (`imageSrc(..., 'hero')` / `CardArt full`),
 cropped to the frame family's rectangle that `art-cut.js` writes as
-`--art-*` / `--art-view-*` on the cell. Not
+`--art-*` / `--art-view-*` on the cell. The rules that read those numbers are one
+block, `market/src/art-cut.css`, imported by `market/src/styles.css` and by the landing
+island — no page stylesheet repeats a rectangle or a placement. Not
 `_homepage.webp`. Not the nezopt `artcut/` pipeline files.  
 **Shape:** album cell is **88∶63** (a Pokémon card rotated), the same box
 as HGSS **LEGEND** / XY **BREAK**. Window tiles **width-fit** the era
@@ -290,8 +312,7 @@ are framed windows. Hidden Fates Shiny Vault **trainers** (Lady SV86) stay full 
 Sword & Shield **Amazing Rare**
 (Vivid Voltage 009/050/082/102/119/138, Shining Fates 017/021/046, JP
 Legendary Heartbeat / Shiny Star V reprints) is album **halfart**: one-row
-88∶63 crop of the illustration box (the `amazing-rare` family, the same numbers
-as `ART_CUT_HALFART`), not Illustration
+88∶63 crop of the illustration box (the `amazing-rare` family), not Illustration
 Rare bleed. CLIP holos of that painting stay window. XY Gold Secret
 Mega EX (Flashfire 108/106) still has attacks — leftover geometry is
 window, not bleed from the Gold Secret token. XY Secret Rare EX with
@@ -312,31 +333,36 @@ McDonald's `019/M-P` stays a framed window. Autumn gold or cream in that
 painting is not a gold/cream rules box. Catalog IR/FA does not become a
 window because the leftover has cream paint or a dark HP overlay
 (Beautifly IR, Accelgor IR).
-The box is two regular album tiles tall: **88∶126** (`ART_TILE_ASPECT_TALL`).
-The painting inside is that card's full-art family rectangle cropped to the
-cell's shape from the centre (`fit: cover`), so the cell fills the span instead
-of sitting short in it. The cell is narrow, so it trims the rectangle's long
-side — about a third of its width, and more where a family is measured wide —
-which is the blue outline on the `/artwork/cuts` sheet: when the important art
-falls outside it, the family gets a shorter row. HP/name on full-art is overlay
-on that painting. Suggest, the shop cell and the zoom are one box of the painting
-band, not a two-row cell (`cutSurface` is album-only).
+The box is two regular album tiles tall: **88∶126** (`ART_TILE_ASPECT_TALL`), and in
+the real grid it is `column × (2·column·63/88 + gap)` — a little narrower than the
+named aspect, because the two rows have a gap between them. The painting inside is
+that card's full-art family rectangle, **shown whole** (`fit: contain`): every
+rectangle below is cut to the aspect of the grid's box (`ART_TALL_RECT_ASPECT`
+= 0.674), so the cell fills the span and no family is trimmed by the box. The
+placement is computed from the box the element actually has, in container units
+(`art-cut.css`), which is why a two-row tile shows the same picture at a 234 px column
+and at a 338 px one: one axis loses at most ~1.5% of the cell to a band, and the
+hover silhouette layers land on the same rectangle as the base scan. On the
+`/artwork/cuts` sheet the blue outline is the rectangle, and it sits inside the tile by
+the same margin. HP/name on full-art is overlay on that painting. Suggest, the shop
+cell and the zoom are one box of the painting band, not a two-row cell
+(`cutSurface` is album-only).
 
-| Full-art family | Prints | Fractions L,T,W,H | Numbers |
-| --- | --- | --- | --- |
-| `tag-team` | SM Tag Team GX (two subjects side by side) | 0.06, 0.15, 0.88, 0.55 | provisional |
-| `gx-ex` | regular GX, XY/SM era ex full art | 0.05, 0.13, 0.90, 0.57 | provisional |
-| `v-vmax` | V / VMAX / VSTAR / V-UNION | 0.05, 0.11, 0.90, 0.59 | provisional |
-| `ex-modern` | Scarlet & Violet / Mega ex full art | 0.05, 0.14, 0.90, 0.56 | provisional |
-| `illustration` | Illustration Rare | 0.04, 0.10, 0.92, 0.60 | provisional |
-| `special-illustration` | Special Illustration Rare / Alt Art | 0.04, 0.10, 0.92, 0.60 | provisional |
-| `trainer` | Supporter / item / stadium full art | 0.06, 0.16, 0.88, 0.54 | provisional |
-| `default` | a bleed card no full-art family claimed | 0.05, 0.12, 0.90, 0.58 | provisional |
+| Full-art family | Prints | Fractions L,T,W,H | Stops at | Numbers |
+| --- | --- | --- | --- | --- |
+| `tag-team` | SM Tag Team GX (two subjects side by side) | 0.296, 0.114, 0.409, 0.434 | 0.55 | provisional |
+| `gx-ex` | regular GX, XY/SM era ex full art | 0.281, 0.130, 0.438, 0.465 | 0.60 | provisional |
+| `v-vmax` | V / VMAX / VSTAR / V-UNION | 0.255, 0.115, 0.490, 0.520 | 0.66 | provisional |
+| `ex-modern` | Scarlet & Violet / Mega ex full art | 0.281, 0.130, 0.438, 0.465 | 0.61 | provisional |
+| `illustration` | Illustration Rare | 0.227, 0.100, 0.546, 0.580 | 0.70 | provisional |
+| `special-illustration` | Special Illustration Rare / Alt Art | 0.227, 0.100, 0.546, 0.580 | 0.70 | provisional |
+| `trainer` | Supporter / item / stadium full art | 0.246, 0.140, 0.508, 0.540 | 0.68 | provisional |
+| `default` | a bleed card no full-art family claimed | 0.237, 0.110, 0.527, 0.560 | 0.70 | provisional |
 
-Every one of these is **provisional** — an estimate carried from the PA-C030
-analysis, not a pixel measurement — and every one starts below the name and HP
-line and ends above the attack, rule and footer text (`top >= 0.10`,
-`top + height <= 0.70`, asserted in `market/src/art-cut.test.js`).
+Every one of these is **provisional** — an estimate, not a pixel measurement — and
+every one is a tall rectangle whose whole area is shown, starts below the name and HP
+line, and ends above the first attack line (`firstAttack`, never below 0.70; asserted
+in `market/src/art-cut.test.js`).
 **Energy and Spirit Link** stay `.tile-item` full leftover
 (`object-fit: contain`). Potion, Super Potion, and Clefairy Doll use the
 era illustration window — Original / Base Set has no full-art leftover

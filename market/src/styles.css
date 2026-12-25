@@ -1,3 +1,4 @@
+@import "./art-cut.css";
 @import "./search-box.css";
 
 @font-face {
@@ -50,21 +51,6 @@
   --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --max: 80rem;
   --tcg-corner: 5% / 3.571%;
-  /* Fallback illustration window for markup the crop helper never reached (a
-     server-rendered tile with no inline style). Tiles that do get a cut carry
-     these vars from market/src/art-cut.js, which is their only source. */
-  --art-left: 0.086;
-  --art-top: 0.126;
-  --art-width: 0.828;
-  --art-height: 0.338;
-  --art-view-left: 0.086;
-  --art-view-top: 0.126;
-  --art-view-width: 0.828;
-  --art-view-height: 0.338;
-  --art-fit: contain;
-  --art-position: center;
-  --art-cell-aspect: 1.396825;
-  --card-ratio: 0.715909;
   /* LinkedIn global-nav is 52px; icons 24px. Poko mark is the large circle;
      title-language flag is the old logo size. */
   --topbar-h: 52px;
@@ -3427,60 +3413,9 @@ html.is-card-banding * {
   transition: transform 0.12s ease-out, filter 0.12s ease-out;
 }
 
-/* PA-C030 — the one crop. market/src/art-cut.js writes, for every tile that draws
- * a picture: the rectangle on the card (--art-*), the part of that rectangle the
- * cell shows (--art-view-*), the cell's own shape (--art-cell-aspect) and how the
- * picture meets it (--art-fit, --art-position). No number is repeated here.
- *
- * Placement is the whole story, so it runs even without object-view-box: the scan
- * is laid out at its full card size and pushed until the visible region covers
- * the cell with its centre at the cell's centre. The hover silhouette layers use
- * the same placement — their alpha map covers the whole card and must never be
- * cropped, or the Pokemon would lift out of frame misaligned. */
-.art-cut {
-  display: block;
-  position: relative;
-  overflow: hidden;
-  width: 100%;
-  aspect-ratio: calc(var(--art-width) * var(--card-ratio) / var(--art-height));
-  border-radius: 8px;
-}
-
-.art-cut img {
-  position: absolute;
-  width: calc(100% / var(--art-view-width));
-  height: auto;
-  max-width: none;
-  aspect-ratio: var(--card-ratio);
-  object-fit: fill;
-  border-radius: 0;
-  left: calc(-100% * var(--art-view-left) / var(--art-view-width));
-  top: calc(
-    50% - 100% * (var(--art-view-top) + var(--art-view-height) * 0.5)
-      * var(--art-cell-aspect) / (var(--art-view-width) * var(--card-ratio))
-  );
-}
-
-/* A browser that can crop the paint area itself does that instead, so the layout
- * box stays inside the cell: no page-wide horizontal scrollbar and no image the
- * loader considers outside the overflow (D00004T). */
-@supports (object-view-box: none) {
-  .art-cut img:not(.art-figure-layer):not(.art-clean-base) {
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    aspect-ratio: auto;
-    object-fit: var(--art-fit);
-    object-position: var(--art-position);
-    object-view-box: xywh(
-      calc(var(--art-view-left) * 100%)
-      calc(var(--art-view-top) * 100%)
-      calc(var(--art-view-width) * 100%)
-      calc(var(--art-view-height) * 100%)
-    );
-  }
-}
-
+/* The crop is one block in art-cut.css, imported above: every tile that draws a
+ * picture out of a leftover scan gets its rectangle, the region the cell shows and
+ * the cell's shape from market/src/art-cut.js, and no rule here repeats a number. */
 .tile-cut .tile-art .art-cut {
   width: 100%;
 }
@@ -3506,8 +3441,8 @@ html.is-card-banding * {
   background: var(--album-shade, var(--g4));
 }
 
-/* Two 88∶63 album cells: the picture, cropped to fill them, comes from
- * market/src/art-cut.js (PA-C030). */
+/* The two-row album cell. Its picture, and the rectangle it is cut to, come from
+ * market/src/art-cut.js. */
 .tile-album.tile-tall {
   grid-row: span 2;
   width: 100%;
@@ -3517,6 +3452,9 @@ html.is-card-banding * {
   align-self: stretch;
 }
 
+/* The tile's own ask for two rows of height. The one-row tiles decide the tracks, so
+ * the cell the grid actually gives a two-row tile is this box plus the row gap, which
+ * is why art-cut.css places the picture inside it from container units. */
 .tile-album.tile-tall::before {
   content: "";
   display: block;
@@ -3563,16 +3501,18 @@ html.is-card-banding * {
 .tile-album .tile-art .tile-ph {
   width: 100%;
   border-radius: 0;
-  aspect-ratio: calc(var(--art-width) * var(--card-ratio) / var(--art-height));
 }
 
-/* Regular album cell = a leftover rotated 90° (88×63), same box as
- * .is-landscape BREAK/LEGEND. The picture inside it is width-fit and vertically
- * centered — not height-zoomed (that clips wings and cave sides) — which is what
- * art-cut.js marks `contain` for, and the crop block above draws it. */
-.tile-album:not(.tile-tall):not(.is-landscape):not(.tile-item) .art-cut,
-.tile-album:not(.tile-tall):not(.is-landscape):not(.tile-item) .tile-art .tile-ph {
-  aspect-ratio: 88 / 63;
+/* A one-row album cell is a leftover rotated 90° (88×63), which is the shape
+ * market/src/art-cut.js was given for it, so the cell wears that number instead of a
+ * copy. The picture inside is width-fit and vertically centered — not height-zoomed
+ * (that clips wings and cave sides), which is what art-cut.js marks `contain` for, and
+ * the crop block in art-cut.css draws it.
+ * The two-row cell has no aspect of its own: the grid spans it over two tracks and the
+ * gap between them, so art-cut.css places its picture from the box that results. */
+.tile-album:not(.tile-tall) .art-cut,
+.tile-album:not(.tile-tall) .tile-art .tile-ph {
+  aspect-ratio: var(--art-cell-aspect);
 }
 
 /* Dissolve the top crop into the tile so the cut is not a hard line.
@@ -3856,17 +3796,12 @@ html.is-card-banding * {
   transition: filter 0.22s cubic-bezier(0.4, 0, 1, 1) !important;
 }
 
-/* Chrome object-view-box crops the base scan into the element itself. Keep
- * the masked duplicate as a full-card-sized layer so its full-card alpha map
- * stays pixel-aligned with the painting. Hover may let that layer leave
- * the frame; the resting crop does not. */
-/* The silhouette layers are placed by the crop block near `.art-cut` above: the
- * same visible region, the same centre, so the Pokemon lifts out of exactly the
- * artwork the tile is showing. Hover origin is the shared --figure-cx / --figure-cy
- * on .art-figure-layer, which CardArt derives from the same rectangle. */
-.tile-album.tile-tall .art-cut {
-  container-type: size;
-}
+/* object-view-box crops the base scan into the element itself; the masked duplicate
+ * stays a full-card-sized layer so its full-card alpha map remains pixel-aligned with
+ * the painting. Both are placed by the crop block in art-cut.css — the album's
+ * two-row cell from the box the grid gave it, in container units — and the hover
+ * origin is the shared --figure-cx / --figure-cy on .art-figure-layer, which CardArt
+ * derives from the same rectangle. */
 
 /* LEGEND / BREAK: leftover is 63:88 with the name bar on the left. Same +90deg
  * as .suggest-art.is-landscape so the print sits landscape in the album cell.
@@ -7691,7 +7626,9 @@ span.shop-flag {
   border-radius: 3px;
 }
 
-.shop-card img,
+/* A cut tile sizes its own image from the crop block in art-cut.css, so the row's
+ * fixed 40×56 is for the pictures that are not cuts (a product mark, a stub). */
+.shop-card img:not(.art-cut img),
 .shop-card-ph {
   width: 40px;
   height: 56px;
@@ -14319,7 +14256,7 @@ dialog.zoom:not([open]) {
   color: #ddd;
 }
 
-/* Album-cut contact sheet: solid/src/pages/ArtCutSheet.jsx (PA-C030). A review
+/* Album-cut contact sheet: solid/src/pages/ArtCutSheet.jsx. A review
  * board, so it borrows the `.sanitize` shell and only adds the row itself. */
 .cuts-sheet .sanitize-main {
   max-width: 88rem;
@@ -14425,14 +14362,17 @@ dialog.zoom:not([open]) {
   border-style: dashed;
 }
 
-/* The tile at the width one album-grid column gets, outside the grid: the
- * column span and the stretched height are what the grid gives it. */
+/* The tile at the width one album-grid column gets, outside the grid. The sheet has
+ * to hand it the box the grid hands it — two one-row tracks and the row gap — or the
+ * page built to review the crop reviews a cell that never occurs. */
 .cuts-tile {
-  width: 13.5rem;
+  --cuts-col: 13.5rem;
+  --cuts-gap: 1rem;
+  width: var(--cuts-col);
 }
 
 .cuts-tile .tile-album.tile-tall {
-  height: auto;
+  height: calc(var(--cuts-col) * 126 / 88 + var(--cuts-gap));
   align-self: flex-start;
 }
 
@@ -14492,6 +14432,8 @@ dialog.zoom:not([open]) {
  * is also a sitemap hook. */
 .cuts-sheet .is-measured { color: #6fd08c; }
 .cuts-sheet .is-provisional { color: var(--yellow); }
+/* A tile drawn with the reference window because no era matched its set title. */
+.cuts-sheet .is-fallback { color: #ff9e6d; }
 .cuts-sheet .is-card { color: #7fd1ff; }
 
 .cuts-families {

@@ -12,15 +12,22 @@ both framed commons and full-art; do not use it as the split.
 
 Two-row album tiles (`.tile-tall`) are a **taller artwork cut** of a bleed
 leftover — the card's full-art family rectangle, measured in
-`market/src/data/art-frame-families.js` and cropped by `market/src/art-cut.js`
-to the 88∶126 cell. Those rows are provisional until
-`/artwork/cuts?set=<slug>` measures them. More of the painting, not a leftover
-mini-card. A framed Fearow stamped bleed shows the white Repeating Drill
-box in that crop; that card is a window.
+`market/src/data/art-frame-families.js` and cut by `market/src/art-cut.js` to the
+shape of the two-row box (`ART_TALL_RECT_ASPECT`), so the cell shows the rectangle
+whole instead of trimming a wide one down to it. The tile is placed from the box the
+grid actually hands it (`art-cut.css`, container units): the box is two rows *plus the
+row gap*, so it is a little narrower than the named 88∶126, and one axis loses at most
+~1.5% to a band at any column width. Those rows are **provisional** — an estimate, not a
+pixel measurement, and a provisional row never moves a tile that already fitted: it
+draws the measured frame it was carried from until
+`/artwork/cuts?set=<slug>` (a local board, not a published page) measures it. More of
+the painting, not a leftover mini-card. A framed Fearow stamped bleed shows the white
+Repeating Drill box in that crop; that card is a window.
 
 Map: [CARD_ART.md](CARD_ART.md). Script: `scripts/artwork-layout.py`. The
 rectangles a layout draws are in `market/src/data/art-frame-families.js`, read by
-`market/src/art-cut.js`, and reviewed on `/artwork/cuts`. A new
+`market/src/art-cut.js`, placed by `market/src/art-cut.css`, and reviewed on
+`/artwork/cuts`. A new
 set's leftovers and artists: [NEW_SET_IMPORT.md](NEW_SET_IMPORT.md), section 8.
 
 Figure-aware hover data is a separate grounding + segmentation pass. A card's
@@ -69,8 +76,8 @@ Artist API coalesce, leftover first:
 
 The two-row cell (`.tile-tall`) is only `bleed` / `item` — never `landscape`,
 which rotates instead (D00002Z), and never before Black & White (D00004W).
-Amazing Rare is one-row `halfart` (the `amazing-rare` window family, the numbers
-`ART_CUT_HALFART` carries), not a two-row leftover.
+Amazing Rare is one-row `halfart` (the `amazing-rare` window family, whose numbers are
+carried from the early-EX frame until the plate is measured), not a two-row leftover.
 
 ## Classify this leftover
 
