@@ -25,6 +25,9 @@ from pathlib import Path
 
 REPLICA = Path(os.environ.get("POKOIN_NVME_LEFTOVERS", "/home/nez/data/pokoin-leftovers"))
 OBJECTS = REPLICA / "objects"
+# The builder's default input, and never /tmp: a run that resumes from a tmpfs file
+# can resume from an evicted one (docs/FIGURE_MASKS.md, "Output directories").
+JSONL = Path(__file__).with_name("out") / "qwen-artwork-figures.jsonl"
 SERVER = os.environ.get("QWEN_VL_SERVER", "http://127.0.0.1:11434").rstrip("/")
 MODEL = os.environ.get("QWEN_VL_MODEL", "qwen3-vl:32b-instruct")
 PSQL = [
@@ -226,7 +229,7 @@ def is_infrastructure_error(message: str) -> bool:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--jsonl", type=Path, default=Path("/tmp/qwen-artwork-figures.jsonl"))
+    parser.add_argument("--jsonl", type=Path, default=JSONL)
     parser.add_argument("--objects", type=Path, default=OBJECTS)
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument(
@@ -250,6 +253,7 @@ def main() -> int:
     failure_counts = load_failure_counts(args.jsonl)
     print(f"paintings {len(reps)} resume {len(done)} model={MODEL}", flush=True)
     consecutive_errors = 0
+    args.jsonl.parent.mkdir(parents=True, exist_ok=True)
     with args.jsonl.open("a", encoding="utf-8") as progress:
         for index, (row, path) in enumerate(reps, start=1):
             version = str(row["version"])
