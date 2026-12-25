@@ -17,10 +17,12 @@ what every earlier run used.
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import os
 import re
 from pathlib import Path
+from statistics import median
 
 import numpy as np
 from PIL import Image
@@ -74,6 +76,24 @@ ATTACHED_NEAR_MIN_SHARE = 0.001
 # creature or a patch of background, which is not this rule's business.
 ATTACHED_INSIDE_SHARE = 0.01
 ATTACHED_INSIDE_MAX_SHARE = 0.25
+# A piece of the mask that is neither the body nor reachable from it is not part of the
+# creature: it is a loose fragment of the painting, of a rule bar, of background, and the
+# hover lifts it into the air beside the Pokémon. 6% of the scan is far enough that a clipped
+# tail, ear or flame stays (those sit within the 0.8% above) and far close enough that a
+# fragment under the figure, or in a corner of the card, goes.
+FAR_FRAGMENT_CARD_FRACTION = 0.06
+
+# --- picture rectangles (docs/FIGURE_MASKS.md, "Printed text under the silhouette") ---
+# Full-art cards print their attack and rules text over the painting, so a silhouette cut
+# from the scan carries that text with it. The window the painting is visible through is
+# measured per card, and several cards share one CLIP version, so the measurements have to
+# agree before one rectangle is cut on all of them: 20 thousandths of the scan is under a
+# printed text line, and well over the registration difference between two scans.
+RECT_EDGE_SLACK = 20
+# The layouts whose text sits on the drawing. CLIP's ``bleed`` is the full-art one; a window
+# card paints inside a frame and its text is already outside the silhouette.
+FULL_ART_LAYOUTS = frozenset({"bleed"})
+RECT_THOUSANDTHS = 1000.0
 
 
 def safe_version(value: str) -> str:
@@ -233,6 +253,116 @@ def load_rows(path: Path) -> list[dict]:
     return list(rows.values())
 
 
+def load_cards(path) -> dict[str, tuple[str, str]]:
+    """``ct_id -> (version, layout)`` from a leftover card list.
+
+    A rectangle is measured on one card and used on a whole CLIP version, so the list is
+    what turns a card-numbered measurement into a mask file name.
+    """
+    if path is None:
+        return {}
+    cards: dict[str, tuple[str, str]] = {}
+    with Path(path).open(newline="", encoding="utf-8") as handle:
+        for row in csv.DictReader(handle):
+            ct_id = str(row.get("ct_id") or "").strip()
+            if ct_id:
+                cards[ct_id] = (
+                    str(row.get("version") or "").strip(),
+                    str(row.get("layout") or "").strip().lower(),
+                )
+    return cards
+
+
+def rect_edges(record: dict) -> list[float] | None:
+    """One record's picture rectangle as ``[left, top, right, bottom]`` in thousandths.
+
+    ``None`` for a record that was not measured, or whose numbers do not make a box inside
+    the card: an unusable measurement is a card that says nothing, not a rectangle of zero.
+    """
+    rect = record.get("rect")
+    if not record.get("usable") or not isinstance(rect, dict):
+        return None
+    try:
+        left, top = float(rect["x"]), float(rect["y"])
+        right, bottom = left + float(rect["w"]), top + float(rect["h"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    edges = (left, top, right, bottom)
+    if any(not 0.0 <= value <= RECT_THOUSANDTHS for value in edges):
+        return None
+    if right <= left or bottom <= top:
+        return None
+    return [float(value) for value in edges]
+
+
+def picture_rects(path, cards=None) -> tuple[dict[str, dict], dict[str, int]]:
+    """Each version's agreed picture rectangle, and what reading the file said.
+
+    ``path`` is one JSON record per line -- ``ct_id``, ``version`` (a card list can supply
+    it), ``layout``, ``usable``, ``rect``. Several cards share a version, so the rectangle is
+    trusted only when every usable record of that version agrees on each of the four edges
+    within ``RECT_EDGE_SLACK``; what is returned is their median, so one loosely measured card
+    cannot move the cut. Answers ``(version -> {"rect", "full_art"}, summary)``: a version
+    that is absent, or present with ``usable`` false, is a mask that is written unchanged.
+    """
+    summary = {"records": 0, "usable": 0, "agreed": 0, "disagreed": 0, "no_version": 0}
+    if path is None:
+        return {}, summary
+    known = cards if isinstance(cards, dict) else load_cards(cards)
+    groups: dict[str, list[tuple[list[float], bool]]] = {}
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        record = json.loads(line)
+        summary["records"] += 1
+        edges = rect_edges(record)
+        if edges is None:
+            continue
+        ct_id = str(record.get("ct_id") or "").strip()
+        listed_version, listed_layout = known.get(ct_id, ("", ""))
+        version = str(record.get("version") or "").strip() or listed_version
+        layout = str(record.get("layout") or "").strip().lower() or listed_layout
+        if not version:
+            summary["no_version"] += 1
+            continue
+        summary["usable"] += 1
+        groups.setdefault(version, []).append((edges, layout in FULL_ART_LAYOUTS))
+    rects: dict[str, dict] = {}
+    for version, rows in groups.items():
+        edges = [edge for edge, _ in rows]
+        if any(
+            max(edge[i] for edge in edges) - min(edge[i] for edge in edges) > RECT_EDGE_SLACK
+            for i in range(4)
+        ):
+            summary["disagreed"] += 1
+            continue
+        summary["agreed"] += 1
+        rects[version] = {
+            "rect": [float(median([edge[i] for edge in edges])) for i in range(4)],
+            "full_art": any(full_art for _, full_art in rows),
+        }
+    return rects, summary
+
+
+def rect_pixels(rect: list[float], width: int, height: int) -> list[int]:
+    """A picture rectangle of thousandths, in the mask's pixels, ordered and clamped.
+
+    The cut runs on the half-open range ``[left, right)``, so a rectangle squeezed by the
+    clamp still keeps one row and one column: an empty one is a silhouette erased.
+    """
+    x1, x2 = sorted((rect[0], rect[2]))
+    y1, y2 = sorted((rect[1], rect[3]))
+
+    def edge(value: float, span: int) -> int:
+        return int(round(min(max(value, 0.0), RECT_THOUSANDTHS) * span / RECT_THOUSANDTHS))
+
+    lo_x = min(edge(x1, width), width - 1)
+    lo_y = min(edge(y1, height), height - 1)
+    hi_x = min(max(edge(x2, width), lo_x + 1), width)
+    hi_y = min(max(edge(y2, height), lo_y + 1), height)
+    return [lo_x, lo_y, hi_x, hi_y]
+
+
 def choose_confident_candidate(
     scores: list[float], areas: list[int], slack: float, box_area: float | None = None
 ) -> int:
@@ -325,6 +455,12 @@ def clean_mask(
     nor a part-sized piece inside the box that holds it, so a clipped cloud, flame or
     leaf survives while foil speckle still dies.  Without them the islands are judged on
     size alone, exactly as before that option existed.
+
+    With those boxes an island *over* the floor is judged by the same reach: a piece that
+    starts ``FAR_FRAGMENT_CARD_FRACTION`` of the scan away from the largest body and sits
+    outside every prompt box is a loose fragment, whatever its size, and it goes.  A run
+    without boxes keeps judging big islands on size alone, so a second grounded animal of a
+    Tag Team painting still lifts with the first.
     """
     from scipy import ndimage
 
@@ -342,17 +478,21 @@ def clean_mask(
     if count > 1:
         sizes = np.bincount(labels.ravel())
         largest = int(sizes[1:].max())
+        largest_label = int(np.argmax(sizes[1:])) + 1
         near = max(ATTACHED_NEAR_MIN_PX, round(ATTACHED_NEAR_FRACTION * on.shape[0]))
         boxes = [[int(round(v)) for v in box] for box in keep_boxes or []]
         keep = sizes >= max(min_island_px, min_island_frac * largest)
         keep[0] = False
         dropped = [label for label in range(1, count + 1) if not keep[label]]
-        if dropped and boxes:
-            # One distance map from everything the area rule already kept (the
-            # main body among it), read once per candidate island.
+        if boxes:
+            # One distance map from everything the area rule already kept (the main body
+            # among it), read once per candidate island, and one from the largest body alone,
+            # which is what decides whether a kept island is a part or a loose fragment.
             free = ndimage.distance_transform_edt(~keep[labels])
+            to_body = ndimage.distance_transform_edt(labels != largest_label)
             regions = ndimage.find_objects(labels)
             floor = max(ATTACHED_NEAR_MIN_AREA, ATTACHED_NEAR_MIN_SHARE * largest)
+            far = FAR_FRAGMENT_CARD_FRACTION * on.shape[0]
             for label in dropped:
                 region = regions[label - 1]
                 if region is None:
@@ -364,6 +504,21 @@ def clean_mask(
                 held = _held_by_box(boxes, inside, (top, left), near, size, largest)
                 if attached or held:
                     keep[label] = True
+            for label in range(1, count + 1):
+                if label == largest_label or not keep[label]:
+                    continue
+                region = regions[label - 1]
+                if region is None:
+                    continue
+                inside = labels[region] == label
+                if to_body[region][inside].min() <= far:
+                    continue
+                # Big enough to have survived on its own and too far to be a limb of the
+                # creature: it stays only when a prompt box asked for it, which is how a
+                # second animal of a Tag Team painting, or the cloud riding the balloon, is
+                # kept while a fragment of the rules bar is not.
+                if not _inside_any_box(boxes, inside, (region[0].start, region[1].start), near):
+                    keep[label] = False
         on = keep[labels]
 
     on_area = int(on.sum())
@@ -395,6 +550,18 @@ def _inside_box(component: np.ndarray, origin: tuple[int, int], box: list[int], 
     )
 
 
+def _inside_any_box(
+    boxes: list[list[int]], component: np.ndarray, origin: tuple[int, int], slack: int
+) -> bool:
+    """True when one prompt box, grown by ``slack``, holds the whole component.
+
+    The box that contains the island, never the union of every box on the card: a union
+    over a creature and a corner cameo spans the illustration, and a fragment anywhere in it
+    is not the first creature's part.
+    """
+    return any(_inside_box(component, origin, box, slack) for box in boxes)
+
+
 def _held_by_box(
     boxes: list[list[int]],
     component: np.ndarray,
@@ -403,24 +570,29 @@ def _held_by_box(
     size: int,
     largest: int,
 ) -> bool:
-    """True when one prompt box holds an island the size of a part of that body.
-
-    The box that contains the island, never the union of every box on the card: a union
-    over a creature and a corner cameo spans the illustration, and a 1%-of-body island
-    anywhere in it is not the first creature's part.
-    """
+    """True when one prompt box holds an island the size of a part of that body."""
     if not ATTACHED_INSIDE_SHARE * largest <= size <= ATTACHED_INSIDE_MAX_SHARE * largest:
         return False
-    return any(_inside_box(component, origin, box, slack) for box in boxes)
+    return _inside_any_box(boxes, component, origin, slack)
 
 
-def write_mask(mask: np.ndarray, path: Path) -> None:
-    alpha = Image.fromarray(mask.astype(np.uint8) * 255, mode="L")
-    rgba = Image.new("RGBA", alpha.size, (255, 255, 255, 0))
-    rgba.putalpha(alpha)
+def mask_alpha(mask: np.ndarray) -> np.ndarray:
+    """A boolean silhouette as the 0..255 alpha a WebP carries."""
+    return mask.astype(bool).astype(np.uint8) * 255
+
+
+def write_alpha(alpha: np.ndarray, path: Path) -> None:
+    """Write 8-bit alpha, so a softened cut keeps its ramp instead of a hard line."""
+    image = Image.fromarray(np.asarray(alpha, dtype=np.uint8), mode="L")
+    rgba = Image.new("RGBA", image.size, (255, 255, 255, 0))
+    rgba.putalpha(image)
     tmp = path.with_suffix(path.suffix + ".tmp")
     rgba.save(tmp, format="WEBP", lossless=True, method=6)
     tmp.replace(path)
+
+
+def write_mask(mask: np.ndarray, path: Path) -> None:
+    write_alpha(mask_alpha(mask), path)
 
 
 def resolve_dirs(source: Path, out: Path, source_flag: str = "--objects") -> tuple[Path, Path]:
