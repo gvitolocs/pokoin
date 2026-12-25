@@ -191,27 +191,31 @@ pub(crate) async fn run_round(
 }
 
 /// What a result is turned into once the round has no room left for it. The shape says the call
-/// did not answer, so it cannot be read as data, and it names no count: what the model may do is
-/// ask for that one thing again.
-const ROUND_FULL_NOTE: &str = r#"{"ok":false,"retry":"ask again for this one"}"#;
+/// did not answer, so it cannot be read as data, and it names no count: what the model may do is ask
+/// the member to narrow the question, which works whether or not another round is left.
+const ROUND_FULL_NOTE: &str = r#"{"ok":false,"ask":"narrow it with the member"}"#;
 
 fn cap_round(bodies: Vec<&Json>) -> Vec<String> {
+    let note_chars = ROUND_FULL_NOTE.chars().count();
     let mut used = 0usize;
     let mut out = Vec::with_capacity(bodies.len());
     let mut full = false;
-    for body in bodies {
+    for (index, body) in bodies.iter().enumerate() {
         if full {
             out.push(ROUND_FULL_NOTE.to_string());
             continue;
         }
+        // A result the round drops is not dropped in silence: it is replaced by a note of its own, so
+        // the notes are part of what the round sends and are held back from the bound here. Counting
+        // only the results would let a round end `ROUND_RESULT_CHARS` plus one note per call.
+        let room = ROUND_RESULT_CHARS.saturating_sub((bodies.len() - index) * note_chars);
         let text = model_text(body, TOOL_RESULT_CHARS);
-        let len = text.chars().count();
-        if used + len > ROUND_RESULT_CHARS {
+        if used + text.chars().count() > room {
             full = true;
             out.push(ROUND_FULL_NOTE.to_string());
             continue;
         }
-        used += len;
+        used += text.chars().count();
         out.push(text);
     }
     out
@@ -240,6 +244,11 @@ fn model_text(body: &Json, max_chars: usize) -> String {
         if gone == 0 {
             return fit_by_fields(&value, max_chars);
         }
+        if longest_list(&value) == 0 {
+            // Every row went. An empty list reads as a market with nothing in it, which is a wrong
+            // fact rather than a short one, so the body is not sent in that shape at all.
+            return only_note();
+        }
         text = json_text(&value);
     }
     text
@@ -260,14 +269,20 @@ fn chunk_of_rows(value: &mut Json, want: usize, per_row: usize) -> usize {
 }
 
 /// A field of the shape `model_text` writes when nothing else fits: it names what happened without
-/// naming a count.
-const FIT_NOTE: &str = r#""note":"fields left out, too long to read here""#;
+/// naming a count. The key is one no tool of this crate writes — a payload that already had it would
+/// otherwise carry the field twice, and a reader keeps the last one, which is the note.
+const FIT_NOTE: &str = r#""cut":"fields left out, too long to read here""#;
+
+/// The shape on its own, for a body that has nothing left that can be carried.
+fn only_note() -> String {
+    format!("{{{FIT_NOTE}}}")
+}
 
 /// The JSON-boundary cut: the fields that fit are kept in order, the rest is not carried, and the
 /// text is built up to the bound instead of sliced at it, so it stays valid JSON and never crosses
 /// the limit.
 fn fit_by_fields(value: &Json, max_chars: usize) -> String {
-    let only = format!("{{{FIT_NOTE}}}");
+    let only = only_note();
     let Some(fields) = value.as_object() else {
         return only;
     };
@@ -569,10 +584,7 @@ fn tool(name: &str, description: &str, fields: &[(&str, &str, &str)]) -> Json {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        cap_round, model_text, without_shape_keys, ROUND_FULL_NOTE, ROUND_RESULT_CHARS,
-        TOOL_RESULT_CHARS,
-    };
+    use super::{cap_round, model_text, without_shape_keys, ROUND_FULL_NOTE, ROUND_RESULT_CHARS};
     use serde_json::{json, Value as Json};
 
     fn rows(count: usize) -> Json {
@@ -611,25 +623,29 @@ mod tests {
         let texts = cap_round(refs);
 
         assert_eq!(texts.len(), bodies.len(), "one entry per call");
+        let placeholders = texts.iter().filter(|text| *text == ROUND_FULL_NOTE).count();
         let mut total = 0usize;
         for text in &texts {
             assert!(talks_about_shape(text).is_empty(), "text says {text}");
             let parsed: Json = serde_json::from_str(text).expect("a result stays readable");
-            if text == ROUND_FULL_NOTE {
-                // The cap is not a result: nothing was read, and the call may be made again.
+            if *text == ROUND_FULL_NOTE {
+                // The cap is not a result: nothing was read, and the model is pointed at the member.
                 assert_eq!(parsed["ok"], json!(false), "{parsed}");
                 assert!(parsed.get("data").is_none(), "{parsed}");
-                assert_eq!(parsed["retry"], json!("ask again for this one"));
+                assert_eq!(parsed["ask"], json!("narrow it with the member"));
+                assert!(parsed.get("retry").is_none(), "{parsed}");
                 continue;
             }
             assert_eq!(parsed["ok"], json!(true), "{parsed}");
             total += text.chars().count();
         }
+        // The count the rule is about: notes included, because they are sent with the results. The
+        // floor is the shape a round of nothing but notes has, where every call still needs one.
+        total += placeholders * ROUND_FULL_NOTE.chars().count();
         assert!(
-            total <= ROUND_RESULT_CHARS + bodies.len() * TOOL_RESULT_CHARS,
-            "{total} chars"
+            total <= ROUND_RESULT_CHARS.max(texts.len() * ROUND_FULL_NOTE.chars().count()),
+            "{total} chars in a round capped at {ROUND_RESULT_CHARS}"
         );
-        let placeholders = texts.iter().filter(|text| *text == ROUND_FULL_NOTE).count();
         assert!(
             placeholders < texts.len(),
             "the round still carries results"
@@ -637,14 +653,52 @@ mod tests {
         assert!(placeholders > 0, "eight such results cannot fit one round");
     }
 
-    /// A body with no rows to drop — one long field — still ends inside the bound, and what comes
-    /// out is JSON the model can read.
+    /// The bound is on everything the round sends, and a note is sent. Results of 516 characters,
+    /// forty of them: a round that counted only its results fills to 15,996 and adds nine notes on
+    /// top of the cap, which is the overrun this reservation exists to prevent.
+    #[test]
+    fn the_round_pays_for_the_notes_it_writes() {
+        let bodies = (0..40).map(|_| rows(9)).collect::<Vec<Json>>();
+        let refs = bodies.iter().collect::<Vec<&Json>>();
+        let texts = cap_round(refs);
+
+        let placeholders = texts.iter().filter(|text| *text == ROUND_FULL_NOTE).count();
+        let total = texts.iter().map(|text| text.chars().count()).sum::<usize>();
+        assert!(placeholders > 0, "forty such results cannot fit one round");
+        assert!(
+            placeholders < texts.len(),
+            "the round still carries results"
+        );
+        assert!(
+            total <= ROUND_RESULT_CHARS,
+            "{total} chars in a round capped at {ROUND_RESULT_CHARS}"
+        );
+    }
+
+    /// A body with one oversized row in its only list is not sent as an empty market: an empty list is
+    /// a fact the tool never said. The note shape goes out instead.
+    #[test]
+    fn a_cut_that_would_empty_the_list_sends_no_list() {
+        let body = json!({
+            "ok": true,
+            "cards": [{ "id": "card-1", "blob": "x".repeat(5_000) }],
+        });
+        let text = model_text(&body, 900);
+
+        assert_eq!(text, r#"{"cut":"fields left out, too long to read here"}"#);
+        assert!(!text.contains("\"cards\""), "{text}");
+        assert!(serde_json::from_str::<Json>(&text).is_ok(), "{text}");
+    }
+
+    /// A body with no rows to drop — one long field — still ends inside the bound, keeps the fields
+    /// the tool wrote, and records the cut under a key no tool uses: a payload with its own `note`
+    /// field keeps that field, because the note the cut adds is not named `note`.
     #[test]
     fn a_result_without_rows_is_cut_at_a_json_boundary() {
         let body = json!({
             "ok": true,
-            "note": "x".repeat(4_000),
-            "data": { "rows": [{ "name": "Lumineon", "lowPkn": 9 }] },
+            "note": "Sold median rose",
+            "detail": "x".repeat(4_000),
         });
         let text = model_text(&body, 900);
 
@@ -655,7 +709,9 @@ mod tests {
         );
         let parsed: Json = serde_json::from_str(&text).expect("the cut payload reads");
         assert!(parsed.is_object(), "{parsed}");
-        assert!(parsed.get("note").is_some(), "{parsed}");
+        assert_eq!(parsed["ok"], json!(true), "the tool's own field survived");
+        assert_eq!(parsed["note"], json!("Sold median rose"), "{parsed}");
+        assert!(parsed.get("cut").is_some(), "the cut is recorded: {parsed}");
         assert!(!text.contains("xxxx"), "the oversized field went: {text}");
 
         let object_only = json!({ "text": "y".repeat(4_000) });
