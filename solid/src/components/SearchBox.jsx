@@ -1278,7 +1278,6 @@ function SuggestRow(props) {
   const englishName = createMemo(() => suggestCardName(card(), props.groupName));
   const artLayout = createMemo(() => (props.pokemon ? resolveArtLayout({ ...card(), name: englishName() }) : 'window'));
   const landscapePrint = () => artLayout() === 'landscape';
-  const bleedPrint = () => artLayout() === 'bleed' || artLayout() === 'item';
   const number = createMemo(() => clipSuggestCollector(identity().number));
   const oversized = createMemo(() => isOversizedCard(card()));
   const translation = createMemo(() => suggestTranslatedLine(card(), englishName(), number()));
@@ -1384,7 +1383,7 @@ function SuggestRow(props) {
               <Show when={thumb()}>
                 <button
                   type="button"
-                  class={['suggest-art', { 'is-landscape': landscapePrint(), 'is-bleed': bleedPrint() && !landscapePrint() }]}
+                  class={['suggest-art', { 'is-landscape': landscapePrint() }]}
                   tabindex="-1"
                   aria-hidden="true"
                   onClick={choose}
@@ -1393,7 +1392,8 @@ function SuggestRow(props) {
                     src={thumb()}
                     card={card()}
                     dragCard={live() ? undefined : card()}
-                    cut={artLayout() === 'window' || artLayout() === 'halfart'}
+                    cut={!landscapePrint()}
+                    cutSurface="suggest"
                     loading={thumbLoading()}
                     fetchPriority={thumbPriority()}
                   />

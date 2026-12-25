@@ -1,5 +1,6 @@
-import { createEffect, createSignal, createUniqueId, For, onSettled, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, createUniqueId, For, onSettled, Show } from 'solid-js';
 import { useLocation } from '@solidjs/router';
+import { artRectFor, artTileImageStyles, artTileStyles } from '@market/art-cut.js';
 import { LIFE_BUBBLES, LIFE_STRIP, PRINCIPLES, REASONS } from '@market/careers-art.js';
 import { startBubbleDrift } from '@market/careers-bubbles.js';
 import {
@@ -25,37 +26,31 @@ function TitleMark(props) {
   );
 }
 
-const DEFAULT_CUT = { left: 0.086, top: 0.126, width: 0.828, height: 0.338, cardRatio: 63 / 88 };
-
 /** Art-dependent shot: full-art bleed, physical card, or album art-cut window. */
 function CareersCardArt(props) {
   const art = () => props.art;
   const pose = () => (art().pose ? `pose-${art().pose}` : '');
-  // Same window math as album .art-cut, but inline so careers-card-shot CSS cannot blank it.
-  const windowStyle = () => {
-    const cut = art().cut || DEFAULT_CUT;
-    const cardRatio = cut.cardRatio ?? 63 / 88;
+  // The cut is drawn by the same helper the album uses (market/src/art-cut.js),
+  // read off the shot's own card line, but inline so careers-card-shot CSS cannot
+  // blank it.
+  const cutCard = () => {
+    const [name = '', rest = ''] = String(art().card || '').split(' · ');
     return {
-      position: 'relative',
-      width: '100%',
-      'aspect-ratio': String((cut.width * cardRatio) / cut.height),
-      overflow: 'hidden',
-      'border-radius': '0.45rem',
+      name,
+      set: rest.replace(/\s+\d+\/\d+.*$/, '').trim(),
+      artRect: art().artRect,
+      artLayout: art().artLayout || '',
     };
   };
-  const imgStyle = () => {
-    const cut = art().cut || DEFAULT_CUT;
-    return {
-      position: 'absolute',
-      display: 'block',
-      width: `${100 / cut.width}%`,
-      height: 'auto',
-      'max-width': 'none',
-      left: `${(-100 * cut.left) / cut.width}%`,
-      top: `${(-100 * cut.top) / cut.height}%`,
-      'object-fit': 'fill',
-    };
-  };
+  const cutGeometry = createMemo(() => artRectFor(cutCard(), { shape: 'auto' }));
+  const windowStyle = createMemo(() => ({
+    position: 'relative',
+    width: '100%',
+    overflow: 'hidden',
+    'border-radius': '0.45rem',
+    ...artTileStyles(cutGeometry().rect, { cellAspect: 0 }),
+  }));
+  const imgStyle = createMemo(() => artTileImageStyles(cutGeometry().rect, { cellAspect: 0 }));
   return (
     <Show when={art()?.src}>
       <Show
