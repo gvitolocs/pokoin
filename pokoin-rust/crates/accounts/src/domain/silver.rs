@@ -5,17 +5,47 @@
 //! `role` of `silver` grants nothing on its own, and a missing user document is
 //! not Silver.
 
-use crate::firestore::Document;
+use crate::firestore::{Document, Value};
 
-/// `users/{uid}.silverUntil` as epoch milliseconds. The field is stored as a
-/// Firestore timestamp or an RFC 3339 string; `None` when it is absent or is
-/// neither of those forms.
+/// `users/{uid}.silverUntil` as epoch milliseconds, mirroring the website's
+/// `readDate`: a Firestore timestamp; a string (RFC 3339, a bare
+/// `YYYY-MM-DDTHH:MM:SS`, or a bare `YYYY-MM-DD`, all read as UTC); a map with a
+/// numeric `seconds`; or a finite number in range. `None` for anything the
+/// website would not read as a date.
 pub fn silver_until_ms(doc: &Document) -> Option<i64> {
-    doc.get_timestamp_millis("silverUntil").or_else(|| {
-        chrono::DateTime::parse_from_rfc3339(&doc.get_str("silverUntil"))
-            .ok()
-            .map(|time| time.timestamp_millis())
-    })
+    match doc.get("silverUntil") {
+        Some(Value::Timestamp(time)) => Some(time.timestamp_millis()),
+        Some(Value::String(text)) => read_silver_string(&text),
+        Some(Value::Map(fields)) => fields
+            .get("seconds")
+            .and_then(Value::as_i64)
+            .and_then(|seconds| seconds.checked_mul(1000))
+            .and_then(in_chrono_range),
+        Some(Value::Integer(millis)) => in_chrono_range(millis),
+        Some(Value::Double(value)) if value.is_finite() => in_chrono_range(value as i64),
+        _ => None,
+    }
+}
+
+/// Reads a date string as `new Date(value)` would: an RFC 3339 offset, a bare
+/// `YYYY-MM-DDTHH:MM:SS`, or a bare date, each taken as UTC.
+fn read_silver_string(text: &str) -> Option<i64> {
+    if let Ok(time) = chrono::DateTime::parse_from_rfc3339(text) {
+        return Some(time.timestamp_millis());
+    }
+    if let Ok(naive) = chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M:%S%.f") {
+        return Some(naive.and_utc().timestamp_millis());
+    }
+    chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d")
+        .ok()
+        .and_then(|date| date.and_hms_opt(0, 0, 0))
+        .map(|naive| naive.and_utc().timestamp_millis())
+}
+
+/// The milliseconds only when chrono can render them as a date, so an absurd
+/// number never registers as a future expiry.
+fn in_chrono_range(millis: i64) -> Option<i64> {
+    chrono::DateTime::from_timestamp_millis(millis).map(|_| millis)
 }
 
 /// The admin fields: `admin`/`isAdmin` true, `role` equal to `admin` after trim
@@ -140,6 +170,60 @@ mod tests {
         let profile = doc(json!({ "silverUntil": { "stringValue": rfc3339(until) } }));
         assert_eq!(silver_until_ms(&profile), Some(until));
         assert!(is_silver_member(Some(&profile), now_ms()));
+    }
+
+    #[test]
+    fn date_only_string_reads_as_midnight_utc() {
+        let profile = doc(json!({ "silverUntil": { "stringValue": "2027-01-01" } }));
+        let expected = chrono::NaiveDate::from_ymd_opt(2027, 1, 1)
+            .expect("valid")
+            .and_hms_opt(0, 0, 0)
+            .expect("midnight")
+            .and_utc()
+            .timestamp_millis();
+        assert_eq!(silver_until_ms(&profile), Some(expected));
+    }
+
+    #[test]
+    fn offsetless_date_time_reads_as_utc() {
+        let profile = doc(json!({ "silverUntil": { "stringValue": "2027-01-01T00:00:00" } }));
+        let expected = chrono::NaiveDate::from_ymd_opt(2027, 1, 1)
+            .expect("valid")
+            .and_hms_opt(0, 0, 0)
+            .expect("midnight")
+            .and_utc()
+            .timestamp_millis();
+        assert_eq!(silver_until_ms(&profile), Some(expected));
+    }
+
+    #[test]
+    fn seconds_map_reads_as_milliseconds() {
+        let profile = doc(json!({ "silverUntil": { "mapValue": { "fields": {
+            "seconds": { "integerValue": "1767225600" },
+            "nanoseconds": { "integerValue": "500000000" },
+        } } } }));
+        assert_eq!(silver_until_ms(&profile), Some(1_767_225_600_000));
+    }
+
+    #[test]
+    fn in_range_number_reads_as_milliseconds() {
+        let until = now_ms() + DAY_MS;
+        let profile = doc(json!({ "silverUntil": { "integerValue": until.to_string() } }));
+        assert_eq!(silver_until_ms(&profile), Some(until));
+    }
+
+    #[test]
+    fn huge_double_is_not_a_date() {
+        let profile = doc(json!({ "silverUntil": { "doubleValue": 1e16 } }));
+        assert_eq!(silver_until_ms(&profile), None);
+        assert!(!is_silver_member(Some(&profile), now_ms()));
+    }
+
+    #[test]
+    fn non_finite_double_is_not_a_date() {
+        let profile = doc(json!({ "silverUntil": { "doubleValue": "NaN" } }));
+        assert_eq!(silver_until_ms(&profile), None);
+        assert!(!is_silver_member(Some(&profile), now_ms()));
     }
 
     #[test]
