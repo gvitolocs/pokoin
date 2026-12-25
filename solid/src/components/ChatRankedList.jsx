@@ -1,11 +1,23 @@
-import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
-import { imageSrc } from '@market/api.js';
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js';
+import { fetchPokoList, imageSrc } from '@market/api.js';
 import { chatImageSources } from '@market/chat-listing.js';
+import { chatTime } from '@market/chat-format.js';
 import { fetchCardTiles } from '@market/lists.js';
 import { game, publicGamePath } from '@market/game.js';
-import { pokoListBlock, pokoListGainLine, pokoListSpreadLine } from '@market/poko-chat.js';
+import {
+  isSilverRefusal,
+  pokoAnswerMetadata,
+  pokoListBlock,
+  pokoListGainLine,
+  pokoListPeriods,
+  pokoListQueryParams,
+  pokoListSpreadLine,
+  pokoListStoreUrl,
+} from '@market/poko-chat.js';
 import { buyerCurrency } from '../stores/buyer.js';
 import { priceUnit } from '../stores/price-unit.js';
+import { authUid } from '../stores/auth.js';
+import { markPokoAskRefused } from '../lib/poko-thread.js';
 import { InfoCircleIcon, TrendIcon } from './pricer/icons.jsx';
 
 /** Rows before "Show all N". The design shows five and offers the rest in place. */
@@ -58,7 +70,8 @@ function rowView(row, index) {
     rank: numberOr(row.rank, index + 1),
     name: text(row.name),
     setLine,
-    href: href ? publicGamePath(href, game().id) : (cardId ? `/marketplace/en/cards/${cardId}` : ''),
+    // The Pokoin card page: what the row's own link and its prices both point at.
+    target: href ? publicGamePath(href, game().id) : (cardId ? `/marketplace/en/cards/${cardId}` : ''),
     image: text(row.image),
     pct: chipLabel(row.chip),
     down: Number(row.chip?.pct) < 0,
@@ -99,6 +112,12 @@ function useRowImages(rows) {
 function RowThumb(props) {
   const [step, setStep] = createSignal(0);
   const [broken, setBroken] = createSignal(false);
+  // The rows swap when a period loads, so a stepped-down or broken scan is forgotten
+  // with the row it belonged to.
+  createEffect(() => props.sources().join('|'), () => {
+    setStep(0);
+    setBroken(false);
+  });
   const src = () => (broken() ? '' : props.sources()[Math.min(step(), Math.max(props.sources().length - 1, 0))] || '');
 
   function onError() {
@@ -107,8 +126,8 @@ function RowThumb(props) {
   }
 
   return (
-    <span class="poko-list-thumb" aria-hidden="true">
-      <Show when={src()} fallback={<span class="chat-tag-ph" />}>
+    <span class={['poko-list-thumb', { 'is-empty': !src() }]} aria-hidden="true">
+      <Show when={src()}>
         <img
           src={src()}
           alt=""
@@ -124,20 +143,43 @@ function RowThumb(props) {
   );
 }
 
+/** One price of a row: a link when it has a place to go, the digits alone when it does not. */
+function RowAmount(props) {
+  return (
+    <Show when={props.href} fallback={<span class="poko-list-amount">{props.text}</span>}>
+      <a
+        class="poko-list-amount"
+        href={props.href}
+        target={props.external ? '_blank' : undefined}
+        rel={props.external ? 'noopener noreferrer' : undefined}
+      >
+        {props.text}
+      </a>
+    </Show>
+  );
+}
+
 function RowValues(props) {
   const currency = () => buyerCurrency() || '';
   const preferPkn = () => priceUnit() === 'pkn';
-  const lines = () => (props.variant === 'price-gain'
-    ? pokoListGainLine(props.row.gain, { currency: currency(), preferPkn: preferPkn() })
-    : pokoListSpreadLine(props.row.buy, props.row.sell));
-  const before = () => (props.variant === 'price-gain' ? lines().from : lines().buy);
-  const after = () => (props.variant === 'price-gain' ? lines().to : lines().sell);
+  const spread = () => props.variant === 'spread';
+  const lines = () => (spread()
+    ? pokoListSpreadLine(props.row.buy, props.row.sell)
+    : pokoListGainLine(props.row.gain, { currency: currency(), preferPkn: preferPkn() }));
+  const before = () => (spread() ? lines().buy : lines().from);
+  const after = () => (spread() ? lines().sell : lines().to);
+  // A spread price belongs to the store that states it; a gain is one Pokoin price
+  // measured twice, so both of its sides go where the card's name goes.
+  const buyHref = () => (spread() ? pokoListStoreUrl(props.row.buy?.url) : props.row.target);
+  const sellHref = () => (spread() ? pokoListStoreUrl(props.row.sell?.url) : props.row.target);
 
   return (
     <Show when={before() || after()}>
       <span class="poko-list-value">
         <Show when={before()}>
-          <span class="poko-list-side">{before()}</span>
+          <span class="poko-list-side">
+            <RowAmount text={before()} href={buyHref()} external={spread()} />
+          </span>
         </Show>
         <Show when={after()}>
           {/* The arrow travels with the side it points at, so a wrapped line never
@@ -146,7 +188,7 @@ function RowValues(props) {
             <Show when={before()}>
               <span class="poko-list-arrow" aria-hidden="true">→</span>
             </Show>
-            {after()}
+            <RowAmount text={after()} href={sellHref()} external={spread()} />
           </span>
         </Show>
       </span>
@@ -156,53 +198,141 @@ function RowValues(props) {
 
 function ListRow(props) {
   const row = () => props.row;
-  const label = () => [row().name, row().setLine, row().pct].filter(Boolean).join(', ');
+  const label = () => [row().name, row().setLine].filter(Boolean).join(', ');
 
   return (
-    <a class="poko-list-row" href={row().href || undefined} aria-label={label()}>
+    <div class="poko-list-row">
       <span class="poko-list-rank" aria-hidden="true">{row().rank}</span>
-      <RowThumb sources={props.sources} />
-      <span class="poko-list-copy">
+      {/* One link, over the picture and the name: the set line and the chip are text,
+          and the prices beside them are links of their own. */}
+      <a class="poko-list-card" href={row().target || undefined} aria-label={label()}>
+        <RowThumb sources={props.sources} />
         <span class="poko-list-name">{row().name}</span>
-        <Show when={row().setLine}>
-          <span class="poko-list-set">{row().setLine}</span>
-        </Show>
-        <RowValues row={row()} variant={props.variant} />
-      </span>
+      </a>
+      <Show when={row().setLine}>
+        <span class="poko-list-set">{row().setLine}</span>
+      </Show>
+      <RowValues row={row()} variant={props.variant} />
       <Show when={row().pct}>
         <span class={['poko-list-chip', { 'is-down': row().down }]} aria-hidden="true">{row().pct}</span>
       </Show>
-    </a>
+    </div>
   );
 }
 
 /**
- * The ranked-list block of a Poko answer: header, up to five card rows, footnote.
- * Mounted by both the chat dock and /messages, so the bubble markup lives once.
- * An answer without a well-formed block renders nothing here — its text bubble is
- * the whole answer, exactly as before the block existed.
+ * The ranked-list answer of Poko Pro AI: a card of the thread, beside the answer's own
+ * bubble rather than inside it, so the design's frame is the only frame there is. Mounted
+ * by both the chat dock and /messages, so the markup lives once.
+ *
+ * A block that carries `windows` offers its periods: choosing one reloads the rows in
+ * place and keeps the card's height while the answer is on its way. An answer without a
+ * well-formed block renders nothing here — its text bubble is the whole answer.
  */
 export default function ChatRankedList(props) {
-  const block = createMemo(() => pokoListBlock(props.event));
+  const base = createMemo(() => pokoListBlock(props.event));
   const [expanded, setExpanded] = createSignal(false);
-  const rows = createMemo(() => (block()?.rows || []).map(rowView));
+  const [picked, setPicked] = createSignal(0);
+  // Periods reload once per card: what came back stays until this card leaves the thread.
+  const [loaded, setLoaded] = createSignal({});
+  const [busy, setBusy] = createSignal(false);
+  const [failed, setFailed] = createSignal(0);
+  const list = createMemo(() => (picked() && loaded()[picked()]) || base());
+  const rows = createMemo(() => (list()?.rows || []).map(rowView));
   const sourcesFor = useRowImages(rows);
+  const periods = createMemo(() => pokoListPeriods(list()));
+  const shownDays = () => picked() || (periods().find((row) => row.selected) || {}).days || 0;
   const visible = () => (expanded() ? rows() : rows().slice(0, VISIBLE_ROWS));
   const hidden = () => Math.max(0, rows().length - VISIBLE_ROWS);
 
+  let running = null;
+  function stopRunning() {
+    if (!running) return;
+    running.abort();
+    running = null;
+  }
+  onCleanup(stopRunning);
+
+  async function ask(days, signal) {
+    // The preview answers from its own blocks; nothing reaches the network for it.
+    if (props.previewList) return props.previewList(days);
+    const token = await props.getBearer?.();
+    if (!token) throw new Error('Sign in to reload this list.');
+    return fetchPokoList(token, pokoListQueryParams(base(), days), { signal });
+  }
+
+  async function choose(days) {
+    if (!days || busy()) return;
+    if (loaded()[days]) {
+      setFailed(0);
+      setPicked(days);
+      return;
+    }
+    if (days === shownDays()) return;
+    stopRunning();
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    running = controller;
+    setFailed(0);
+    setBusy(true);
+    try {
+      const result = await ask(days, controller?.signal);
+      const next = pokoListBlock({ metadata: pokoAnswerMetadata(result) });
+      if (!next) throw new Error('The answer was not a list.');
+      setLoaded({ ...loaded(), [days]: next });
+      setPicked(days);
+    } catch (err) {
+      // Superseded or gone: no line, since nothing of this card is on screen to read it.
+      if (controller?.signal.aborted) return;
+      if (isSilverRefusal(err)) {
+        markPokoAskRefused(authUid());
+        return;
+      }
+      setFailed(days);
+    } finally {
+      if (running === controller) running = null;
+      setBusy(false);
+    }
+  }
+
   return (
-    <Show when={block()}>
-      {(list) => (
-        <div class="poko-list">
+    <Show when={base()}>
+      <div class="poko-list-frame">
+        <div class={['poko-list', { 'is-loading': busy() }]} aria-busy={String(busy())}>
           <div class="poko-list-head">
             <span class="poko-list-title">
               <TrendIcon size={18} class="poko-list-title-icon" />
               <strong>{list().title}</strong>
             </span>
-            <Show when={list().window}>
-              <span class="poko-list-window">{list().window}</span>
+            <Show
+              when={periods().length}
+              fallback={(
+                <Show when={list().window}>
+                  <span class="poko-list-window">{list().window}</span>
+                </Show>
+              )}
+            >
+              <div class="poko-list-periods" role="group" aria-label="List period">
+                <For each={periods()}>
+                  {(row) => (
+                    <button
+                      type="button"
+                      aria-pressed={String(row.days === shownDays())}
+                      disabled={busy()}
+                      onClick={() => choose(row.days)}
+                    >
+                      {row.label}
+                    </button>
+                  )}
+                </For>
+              </div>
             </Show>
           </div>
+          <Show when={failed()}>
+            <p class="poko-list-error" role="alert">
+              Could not load that period.{' '}
+              <button type="button" class="poko-list-retry" onClick={() => choose(failed())}>Try again.</button>
+            </p>
+          </Show>
           <For each={visible()}>
             {(row) => (
               <ListRow
@@ -228,7 +358,10 @@ export default function ChatRankedList(props) {
             </div>
           </Show>
         </div>
-      )}
+        <Show when={chatTime(props.event?.createdAt)}>
+          <time>{chatTime(props.event?.createdAt)}</time>
+        </Show>
+      </div>
     </Show>
   );
 }

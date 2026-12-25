@@ -33,6 +33,15 @@ export function pokoAskRefusedUid() {
   return refused();
 }
 
+/**
+ * A refusal heard outside an ask — reloading one period of a ranked list — belongs to
+ * the same member and latches the same lock, so the chat answers it in one way.
+ */
+export function markPokoAskRefused(uid) {
+  const who = String(uid || '');
+  if (who) setRefused(who);
+}
+
 function cachedFor(uid) {
   return uid ? readPokoHistory(uid) : { events: [], hasMore: false };
 }
