@@ -550,7 +550,7 @@ mod tests {
 
     #[test]
     fn a_capped_round_never_describes_itself() {
-        let bodies = (0..8).map(|index| rows(300)).collect::<Vec<Json>>();
+        let bodies = (0..8).map(|_| rows(300)).collect::<Vec<Json>>();
         let refs = bodies.iter().collect::<Vec<&Json>>();
         let texts = cap_round(refs);
 

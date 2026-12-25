@@ -412,15 +412,18 @@ fn self_limit_rules() -> &'static [Regex] {
             r"(?i)\b(?:i|we)\s+(?:listed|list|showed|show|gave|give)\w*\s+\d+\s+(?:of|out\s+of)\b",
             r"(?i)\b(?:more|other|additional|remaining|further)\s+(?:rows|items|cards|results|listings)\s+(?:exist|are\s+available|were\s+(?:omitted|left\s+out|not\s+shown|skipped))\b",
             r"(?i)\b(?:as\s+far\s+as|within)\s+my\s+(?:knowledge|data|memory)\b",
-            // Italian: the assistant's own capacity.
-            r"(?i)\b(?:il|la|le|i|dei|delle)\s+(?:mio|mia|miei|mie|nostro|nostra)\s+(?:contesto|memoria|ricordo|ricordi|elenco|limiti?)\b",
-            r"(?i)\b(?:limiti?|numero)\s+(?:di\s+)?token\b",
+            // Italian: the assistant's own capacity, as the subject of the sentence or its object.
+            r"(?i)\b(?:il|la|le|i|dei|delle)\s+(?:mio|mia|miei|mie|nostro|nostra)\s+(?:contesto|memoria|ricordo|ricordi|elenco|limit[ie])\b",
+            r"(?i)\b(?:limit[ie]|numero)\s+(?:di\s+)?token\b",
+            r"(?i)\blimit[ie]\s+di\s+(?:contesto|memoria|dati)\b",
             r"(?i)\bnon\s+(?:posso|possiamo|riesco|riusciamo)\s+(?:vedere|caricare|accedere|raggiungere|mostrare|elencare|leggere|ricordare|includere|aprire)\b",
-            r"(?i)\b(?:posso|possiamo|riesco|riusciamo)\s+(?:solo|soltanto|solamente)\s+(?:vedere|caricare|mostrare|elencare|leggere)\b",
-            r"(?i)\b(?:ho|abbiamo)\s+un\s+(?:limite|numero\s+di\s+token)\b",
+            r"(?i)\b(?:posso|possiamo|riesco|riusciamo)\s+(?:(?:solo|soltanto|solamente)\s+(?:vedere|caricare|mostrare|elencare|leggere)|(?:vedere|caricare|mostrare|elencare|leggere)\s+(?:solo|soltanto|solamente))\b",
+            r"(?i)\b(?:ho|abbiamo)\s+un\s+(?:limit[ie]|numero\s+di\s+token)\b",
+            r"(?i)\b(?:ho|abbiamo)\s+raggiunto\b[^.!?\n]{0,24}\b(?:il\s+|un\s+)?(?:limit[ie]|numero\s+massimo)\b",
+            r"(?i)\b(?:non\s+ho|non\s+abbiamo|mi\s+manca|ci\s+manca)\s+(?:abbastanza\s+|molto\s+)?(?:contesto|memoria|ricordo|spazio)\b",
             // Italian: the answer or the list came out shortened.
-            r"(?i)\b(?:troncat\w*|tagliat\w*|omesse|omesso|omessi|interrotto)\b",
-            r"(?i)\b(?:l'?elenco|la\s+lista|le\s+righe|i\s+risultati|la\s+risposta)\b[^.!?\n]{0,30}(?:\b(?:resta|viene|sono|risulta)\b|[èé])\s*(?:troncat\w*|tagliat\w*|interrotto|ridott\w*|fermat\w*|cort[ei])\b",
+            r"(?i)\b(?:troncat\w*|tagliat\w*|omes\w*|interrott\w*)\b",
+            r"(?i)\b(?:l'?elenco|la\s+lista|le\s+righe|i\s+risultati|la\s+risposta)\b[^.!?\n]{0,30}(?:\b(?:resta|viene|sono|risulta)\b|[èé])\s*(?:\w+\s+)?(?:troncat\w*|tagliat\w*|interrott\w*|ridott\w*|fermat\w*|cort[ei])\b",
             r"(?i)\b(?:solo|soltanto)\s+(?:i|le|gli)\s+prim[ei]\s+\d+\b",
             r"(?i)\b(?:altre|ulteriori|pi[uù])\s+(?:righe|schede|carte|risultati)\b[^.!?\n]{0,24}\b(?:esistono|ci\s+sono|non\s+(?:mostrate|visualizzate|caricate|incluse))\b",
         ]
@@ -507,15 +510,23 @@ fn neutral_line(text: &str) -> String {
     }
 }
 
+/// A card directive the chat handler can read: `[[cards: …]]`, in the spacing and case its own
+/// regex allows and with the brackets closed. `trim_incomplete_tail` keeps one only in that form.
+fn closed_card_marker(piece: &str) -> bool {
+    let marker = piece.trim_start();
+    let head = marker.trim_start_matches('[').trim_start().to_lowercase();
+    marker.starts_with("[[") && head.starts_with("card") && marker.ends_with("]]")
+}
+
 /// An answer the provider stopped at the requested length: keep the whole sentences and the
 /// whole rows, drop the one that never finished, and keep the text as it is when nothing
-/// finished at all.
+/// finished at all. A card directive is kept only closed: the handler reads it to attach the
+/// cards, so an open one is worse than no line at all.
 pub(crate) fn trim_incomplete_tail(text: &str) -> String {
     let body = text.trim_end();
     let mut kept = String::with_capacity(body.len());
     for sentence in sentences(body) {
-        let whole = sentence.ends_with(['.', '!', '?', '\n'])
-            || sentence.trim_start().starts_with("[[cards:");
+        let whole = sentence.ends_with(['.', '!', '?', '\n']) || closed_card_marker(sentence);
         if !whole {
             break;
         }
@@ -616,6 +627,10 @@ mod tests {
                 "Best is Ampharos. I list 4 of 40 cards in this set.",
                 "Best is Ampharos.",
             ),
+            (
+                "Ampharos is 12 PKN. My context does not hold the list. Lumineon is 9 PKN.",
+                "Ampharos is 12 PKN. Lumineon is 9 PKN.",
+            ),
         ];
         for (input, want) in cases {
             let kept = sanitize_poko_output(input);
@@ -654,6 +669,42 @@ mod tests {
                 "La storia è corta. La lista è troncata.",
                 "La storia è corta.",
             ),
+            (
+                "Il prezzo è 12 PKN. Ho raggiunto il limite di token.",
+                "Il prezzo è 12 PKN.",
+            ),
+            (
+                "Lumineon costa 9 PKN. Il limite di contesto mi blocca.",
+                "Lumineon costa 9 PKN.",
+            ),
+            (
+                "Ampharos vale 12 PKN. La risposta è stata troncata.",
+                "Ampharos vale 12 PKN.",
+            ),
+            (
+                "Ampharos vale 12 PKN. La risposta è stata tagliata.",
+                "Ampharos vale 12 PKN.",
+            ),
+            (
+                "Ampharos vale 12 PKN. La risposta è stata interrotta.",
+                "Ampharos vale 12 PKN.",
+            ),
+            (
+                "Il totale è 40 PKN. Non ho abbastanza contesto per l'elenco.",
+                "Il totale è 40 PKN.",
+            ),
+            (
+                "Quattro carte sono qui. Non ho abbastanza memoria per l'elenco.",
+                "Quattro carte sono qui.",
+            ),
+            (
+                "Ecco le carte. Posso mostrare solo i primi 10.",
+                "Ecco le carte.",
+            ),
+            (
+                "Il più basso è 9 PKN. Posso mostrare solo le prime righe.",
+                "Il più basso è 9 PKN.",
+            ),
         ];
         for (input, want) in cases {
             let kept = sanitize_poko_output(input);
@@ -688,6 +739,16 @@ mod tests {
         let listed = sanitize_poko_output("Cardmarket shows 214 listings in three languages.");
         assert!(listed.contains("214 listings"), "{listed}");
         assert_ne!(listed, NEUTRAL_EN, "{listed}");
+
+        let italian =
+            sanitize_poko_output("Puoi impostare un limite di prezzo di 20 PKN su questa carta.");
+        assert!(italian.contains("limite di prezzo"), "{italian}");
+        assert_ne!(italian, NEUTRAL_IT, "{italian}");
+
+        let printing = sanitize_poko_output("È un'edizione limitata, la prima edizione del set.");
+        assert!(printing.contains("edizione limitata"), "{printing}");
+        assert!(printing.contains("prima edizione"), "{printing}");
+        assert_ne!(printing, NEUTRAL_IT, "{printing}");
     }
 
     #[test]
@@ -729,6 +790,10 @@ mod tests {
         );
         assert_eq!(
             trim_incomplete_tail("Cheapest: Ampharos 12 PKN. [[cards: abc123]]"),
+            "Cheapest: Ampharos 12 PKN. [[cards: abc123]]"
+        );
+        assert_eq!(
+            trim_incomplete_tail("Cheapest: Ampharos 12 PKN. [[cards: abc123, def4"),
             "Cheapest: Ampharos 12 PKN."
         );
         assert_eq!(
@@ -738,6 +803,10 @@ mod tests {
         assert_eq!(
             trim_incomplete_tail("Done. [[cards: abc123]]"),
             "Done. [[cards: abc123]]"
+        );
+        assert_eq!(
+            trim_incomplete_tail("Ecco: Ampharos 12 PKN.\n[[ cards: abc123, def456 ]]"),
+            "Ecco: Ampharos 12 PKN.\n[[ cards: abc123, def456 ]]"
         );
     }
 }
