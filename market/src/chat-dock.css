@@ -964,74 +964,16 @@
 .poko-input-row { display: flex; gap: 0.5rem; padding: 0.5rem; border-top: 1px solid rgb(255 255 255 / 0.08); }
 .poko-input-row input { flex: 1; min-width: 0; }
 
-/* Poko Pro AI is a Silver feature: its rows carry a Silver tag and a member
-   without Silver gets this in place of the composer. Colours are the Silver
-   gate's (desk.css .pkm-silver-pill). */
-.chat-dock-row.poko-row .poko-silver-tag,
-.messages-row .poko-silver-tag {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  padding: 0.08rem 0.38rem;
-  border: 1px solid rgb(212 160 23 / 0.4);
-  border-radius: 999px;
-  background: rgb(212 160 23 / 0.16);
-  color: #f0d078;
-  font-size: 0.6rem;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  line-height: 1.25;
-  white-space: nowrap;
-}
-
-/* .messages-row-copy sizes every span it holds, so the pills state their own size. */
-.messages-row .chat-dock-ai-pill {
-  color: #ffe270;
-  font-size: 0.62rem;
-}
-
-.poko-silver-lock {
-  display: grid;
-  gap: 0.26rem;
-  align-content: center;
-  justify-items: start;
-  max-height: 120px;
-  overflow: hidden;
-  padding: 0.55rem 0.75rem 0.65rem;
-  border-top: 1px solid rgb(255 255 255 / 0.08);
-  background: rgb(255 255 255 / 0.02);
-  color: var(--muted);
-  font-size: 0.76rem;
-}
-
-.poko-silver-lock p {
-  margin: 0;
-}
-
-.poko-silver-lock .poko-silver-lock-line {
-  color: var(--text);
-  font-size: 0.8rem;
-  font-weight: 700;
-}
-
-.poko-silver-lock .btn {
-  padding: 0.4rem 0.85rem;
-  font-size: 0.78rem;
-}
-
-.poko-silver-lock.is-compact {
-  max-height: none;
-  gap: 0.32rem;
-  padding: 0.75rem 0.85rem;
-  border: 1px solid var(--g4);
-  border-radius: 18px;
-  background: var(--g2);
-  font-size: 0.8rem;
-}
-
-.poko-silver-lock.is-compact .poko-silver-lock-line {
-  font-size: 0.86rem;
-}
+/* Poko Pro AI is a Silver feature. Its rows carry the Silver chip (desk.css
+   .pkm-silver-pill), and a member without Silver gets this in place of the
+   composer: chip and first line share a row when they fit, the note under them,
+   the unlock button last. Nothing here clips at a phone width. */
+.poko-silver-lock { display: grid; gap: 0.3rem; align-content: center; justify-items: start; padding: 0.6rem 0.75rem 0.7rem; border-top: 1px solid rgb(255 255 255 / 0.08); background: rgb(255 255 255 / 0.02); color: var(--muted); font-size: 0.76rem; }
+.poko-silver-lock p { margin: 0; }
+.poko-silver-lock .poko-silver-lock-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.1rem 0.4rem; color: var(--text); font-size: 0.8rem; font-weight: 700; }
+.poko-silver-lock .btn { padding: 0.4rem 0.85rem; font-size: 0.78rem; }
+.poko-silver-lock.is-compact { gap: 0.36rem; padding: 0.8rem 0.85rem; border: 1px solid var(--g4); border-radius: 18px; background: var(--g2); font-size: 0.8rem; }
+.poko-silver-lock.is-compact .poko-silver-lock-line { font-size: 0.86rem; }
 
 /* CardTrader sync review inside a Poko bubble */
 .poko-row-badge {

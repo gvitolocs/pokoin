@@ -1,5 +1,5 @@
 import { createEffect, createSignal } from 'solid-js';
-import { profileFromSession, writeAuthSession } from '@market/auth-session.js';
+import { AUTH_SESSION_KEY, profileFromSession, writeAuthSession } from '@market/auth-session.js';
 import { whenIdle } from '../lib/idle.js';
 import { authUid, authUser, getBearer, signedIn } from './auth.js';
 import { authSession, refreshSession } from './session.js';
@@ -46,6 +46,32 @@ export function availablePkn() {
 
 export const accountAdmin = () => Boolean(accountProfile()?.admin);
 export const accountSilver = () => Boolean(accountProfile()?.silver);
+
+/** The stored payload, before readAuthSession fills in the role defaults it never learned. */
+function sessionStatesSilver(uid) {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(AUTH_SESSION_KEY) || 'null');
+    return String(parsed?.uid || '').trim() === uid && typeof parsed?.silver === 'boolean';
+  } catch (_) {
+    /* private mode, or no session */
+    return false;
+  }
+}
+
+/**
+ * Whether this member's Silver flag is a read answer and not a default: the live
+ * users/{uid} doc landed for this uid, or the cached session was written by such a
+ * read. The hint written at sign-in states no role, and `profileFromSession` fills
+ * `silver: false` for it, so `accountProfile()` alone cannot tell the two apart.
+ */
+export function accountProfileKnown() {
+  if (!signedIn()) return false;
+  const uid = currentUid();
+  if (!uid) return false;
+  const doc = live();
+  if (doc && doc.uid === uid) return Boolean(doc.profile);
+  return sessionStatesSilver(uid);
+}
 
 /** Chrome's chip: the member's spendable Site PKN; signed out, a connected wallet's balance. */
 export function pknAmount() {

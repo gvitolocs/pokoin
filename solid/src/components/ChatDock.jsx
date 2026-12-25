@@ -115,6 +115,8 @@ function ConversationList(props) {
     if (!carriesListing(event)) return;
     event.preventDefault();
     event.stopPropagation();
+    // A blocked ask shows no highlight: the row still opens, and attaches nothing.
+    if (isPokoPeer(uid) && pokoLocked()) return;
     setOverUid(uid);
   }
 
@@ -164,7 +166,7 @@ function ConversationList(props) {
                 <strong class="chat-dock-row-title">
                   {POKO_DISPLAY} <span class="chat-dock-ai-pill">AI</span>
                   <Show when={pokoLocked()}>
-                    <span class="poko-silver-tag">Silver</span>
+                    <span class="pkm-silver-pill is-xs">Silver</span>
                   </Show>
                   <Show when={syncPending() > 0}>
                     <span class="poko-row-badge">{syncPending() > 9 ? '9+' : syncPending()} sync</span>
@@ -317,7 +319,7 @@ export default function ChatDock() {
     enabled: () => threadOpen() && poko(),
     pathname: () => location.pathname,
   });
-  const askBlocked = () => poko() && (pokoLocked() || pokoThread.locked());
+  const blocked = () => poko() && pokoLocked();
 
   function updateText(value) {
     textNow = value;
@@ -513,12 +515,18 @@ export default function ChatDock() {
       if (poko()) {
         const tags = state.tags.slice();
         const attachedImages = photos().slice();
+        const typed = text();
         const sentChips = tags.filter((row) => row.pageCard).map((row) => String(row.cardId));
         if (sentChips.length) setChipUsed((used) => [...used, ...sentChips]);
         updateText('');
         setPhotos([]);
         clearChatTags();
         await pokoThread.send({ message, tags, photos: attachedImages });
+        // A refused ask puts the draft back where it was typed, so unlocking finds it waiting.
+        if (blocked()) {
+          updateText(typed);
+          setPhotos(attachedImages);
+        }
       } else {
         const token = await getBearer();
         if (!token) throw new Error('Sign in to send a message.');
@@ -589,7 +597,7 @@ export default function ChatDock() {
           event.preventDefault();
           event.stopPropagation();
           pinChatDock();
-          if (dock().view === 'thread') setOver(true);
+          if (dock().view === 'thread' && !blocked()) setOver(true);
         }}
         onDragLeave={(event) => {
           if (event.currentTarget.contains(event.relatedTarget)) return;
@@ -600,9 +608,9 @@ export default function ChatDock() {
           event.preventDefault();
           event.stopPropagation();
           setOver(false);
-          markChatDrop();
           pinChatDock();
-          if (dock().view !== 'thread' || askBlocked()) return;
+          if (dock().view !== 'thread' || blocked()) return;
+          markChatDrop();
           const reference = readListingDrag(event);
           if (reference) {
             acceptTrayDrop(messagesTrayId(dock().peer || POKO_PEER));
@@ -711,8 +719,7 @@ export default function ChatDock() {
                           const next = Number(count);
                           if (Number.isFinite(next)) setPokoPendingDropAlerts(next);
                         }}
-                        onAskPoko={(row) => {
-                          if (askBlocked()) return;
+                        onAskPoko={blocked() ? undefined : (row) => {
                           if (row?.cardId) {
                             addChatTag({
                               kind: 'card',
@@ -751,10 +758,10 @@ export default function ChatDock() {
             </div>
             <Show when={threadError()}><p class="chat-dock-error" role="alert">{threadError()}</p></Show>
             <Show
-              when={signedIn() && dock().peer && !askBlocked()}
+              when={signedIn() && dock().peer && !blocked()}
               fallback={(
                 <Show
-                  when={askBlocked()}
+                  when={blocked()}
                   fallback={(
                     <div class="chat-dock-signin-bar">
                       <span>Sign in to message {poko() ? POKO_FULL_NAME : 'this seller'}.</span>

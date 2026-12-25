@@ -4,8 +4,10 @@ import { nearChatTop } from '@market/chat-history.js';
 import {
   buildPokoPageContext,
   defaultPokoDeskPrompt,
+  isSilverRefusal,
   mergePokoEvents,
   POKO_FULL_NAME,
+  POKO_SILVER_NOTE,
   pokoEventsSignature,
   pokoHistoryHasMore,
   pokoUserTurnKey,
@@ -14,12 +16,20 @@ import {
   tagsToPokoCards,
   writePokoHistory,
 } from '@market/poko-chat.js';
+import { accountSilver } from '../stores/account.js';
+import { authUid } from '../stores/auth.js';
 
 const POLL_MS = 4000;
 
-/** The assistant's Silver refusal: a member whose profile said Silver before. */
-function silverRequired(err) {
-  return err?.status === 403 && err?.body?.code === 'silver_required';
+/**
+ * Kept at module level on purpose: the dock's thread object is created once and survives
+ * route changes, so a latch on the thread instance would outlive the member who heard it.
+ */
+const [refused, setRefused] = createSignal('');
+
+/** The uid whose ask the assistant refused with a 403 this page view ('' when none). */
+export function pokoAskRefusedUid() {
+  return refused();
 }
 
 function cachedFor(uid) {
@@ -37,7 +47,6 @@ export function createPokoThread({ uid, signedIn, getBearer, enabled, pathname }
   const [hasMore, setHasMoreSignal] = createSignal(() => cachedFor(uid()).hasMore);
   const [error, setError] = createSignal(() => (uid(), ''));
   const [busy, setBusy] = createSignal(false);
-  const [locked, setLocked] = createSignal(false);
   const active = () => Boolean(enabled() && signedIn() && uid());
   let log = null;
   let pinBottom = true;
@@ -57,12 +66,25 @@ export function createPokoThread({ uid, signedIn, getBearer, enabled, pathname }
     setHasMoreSignal(next);
   }
 
-  createEffect(uid, (owner) => {
-    const cached = cachedFor(owner);
-    current = cached.events;
-    more = cached.hasMore;
-    pinBottom = true;
-  });
+  createEffect(
+    () => [authUid(), signedIn(), accountSilver()],
+    ([who, on, silver]) => {
+      // A refusal belongs to the member who heard it and to the account that was
+      // unread when it was heard: another member, signing out, or a profile that now
+      // says Silver retires it without a reload.
+      if (refused() && (!on || refused() !== who || silver)) setRefused('');
+    },
+  );
+
+  createEffect(
+    () => [uid(), authUid()],
+    ([owner]) => {
+      const cached = cachedFor(owner);
+      current = cached.events;
+      more = cached.hasMore;
+      pinBottom = true;
+    },
+  );
 
   createEffect(
     () => [uid(), events(), hasMore()],
@@ -95,7 +117,8 @@ export function createPokoThread({ uid, signedIn, getBearer, enabled, pathname }
           const next = reconcilePokoEvents(current, page);
           // Idle polls must not rebuild state (that yanked scroll every 4 s).
           if (pokoEventsSignature(current) !== pokoEventsSignature(next)) setEvents(next);
-          setError('');
+          // The refusal line stays while the lock does: the poll would otherwise wipe it.
+          if (!refused()) setError('');
         } catch (err) {
           if (live && !current.length) setError(err.message || `Could not load the ${POKO_FULL_NAME} chat.`);
         }
@@ -219,10 +242,12 @@ export function createPokoThread({ uid, signedIn, getBearer, enabled, pathname }
       }
       return result;
     } catch (err) {
-      if (silverRequired(err)) {
-        // Stale profile: the lock replaces the composer, and the typed text stays out of the transcript.
+      if (isSilverRefusal(err)) {
+        // The refusal is the answer: the optimistic bubble goes, the thread says why,
+        // and the caller puts the draft back where it was typed.
         setEvents((current || []).filter((row) => row.id !== localId));
-        setLocked(true);
+        setError(`${POKO_SILVER_NOTE} Your message was not sent.`);
+        setRefused(authUid() || String(uid() || ''));
         return null;
       }
       // Keep the user's bubble visible; only flag the failure.
@@ -240,7 +265,6 @@ export function createPokoThread({ uid, signedIn, getBearer, enabled, pathname }
     hasMore,
     error,
     busy,
-    locked,
     setLog: (el) => {
       log = el;
       if (el && pinBottom) el.scrollTop = el.scrollHeight;

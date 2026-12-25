@@ -16055,7 +16055,8 @@ html:has(.wallet-page) .brand span {
 }
 .messages-row-copy { min-width: 0; flex: 1; display: grid; gap: 0.22rem; }
 .messages-row-copy strong { font-size: 0.95rem; }
-.messages-row-copy span { overflow: hidden; color: var(--muted); font-size: 0.84rem; white-space: nowrap; text-overflow: ellipsis; }
+/* The row's own preview line — a pill nested in the title states its own size. */
+.messages-row-copy > span { overflow: hidden; color: var(--muted); font-size: 0.84rem; white-space: nowrap; text-overflow: ellipsis; }
 .messages-row-meta { align-self: stretch; display: grid; justify-items: end; align-content: space-between; color: var(--muted); font-size: 0.72rem; }
 .messages-row-meta b { display: grid; place-items: center; min-width: 1.3rem; height: 1.3rem; padding: 0 0.3rem; border-radius: 999px; background: #ffd33d; color: #17130a; font-size: 0.7rem; }
 .messages-empty { display: grid; place-items: center; }

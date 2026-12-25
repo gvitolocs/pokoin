@@ -8936,6 +8936,15 @@ button.sell-quote.is-src-pokoin {
   color: #f0d078;
   border: 1px solid rgba(212, 160, 23, 0.4);
 }
+/* The same chip where a row title, or the assistant's lock, has little room. */
+.pkm-silver-pill.is-xs {
+  align-self: center;
+  flex: none;
+  font-size: 0.6rem;
+  letter-spacing: 0.04em;
+  padding: 1px 6px;
+  white-space: nowrap;
+}
 .sd-pricing-silver-lock {
   display: inline-flex;
   align-items: center;

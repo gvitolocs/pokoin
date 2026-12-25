@@ -214,28 +214,28 @@ export const FEATURES = [
   {
     path: "/features/poko-assistant",
     category: "Understand",
-    label: "Poko AI assistant",
-    title: "Poko: AI Assistant for Pokémon Cards & Collections | Pokoin",
+    label: "Poko Pro AI",
+    title: "Poko Pro AI: Assistant for Pokémon Cards & Collections | Pokoin",
     description:
-      "Ask Poko about Pokémon card printings, sold history, sets, and illustrators. Start from a card page and bring your collection context into the conversation.",
-    headline: "Meet Poko, your AI card assistant.",
+      "Ask Poko Pro AI about Pokémon card printings, sold history, sets, and illustrators. Start from a card page and bring your collection context into the conversation.",
+    headline: "Meet Poko Pro AI, your AI card assistant.",
     intro:
-      "Ask Poko about your cards with real market data behind the answer. Explore CardTrader asking prices, available TCGplayer aggregate quotes, printings and artists.",
+      "Ask Poko Pro AI about your cards with real market data behind the answer. Explore CardTrader asking prices, available TCGplayer aggregate quotes, printings and artists.",
     answer:
-      "Start a Poko conversation from Messages or a card page. When you are viewing a card, that printing can become context for your question.",
+      "Start a Poko Pro AI conversation from Messages or a card page. When you are viewing a card, that printing can become context for your question. Asking Poko Pro AI is part of Pokoin Silver.",
     visual: "poko",
-    primary: cta("Talk to Poko", "/messages/poko"),
+    primary: cta("Talk to Poko Pro AI", "/messages/poko"),
     secondary: cta("Find a card to ask about", "/marketplace"),
     sections: [
       section("Ask about the card you are actually viewing", [
-        "A name such as Charizard is not enough to identify a particular card. Set, number, rarity, and language can point to very different printings. Starting from a card page gives Poko a more useful starting point.",
+        "A name such as Charizard is not enough to identify a particular card. Set, number, rarity, and language can point to very different printings. Starting from a card page gives Poko Pro AI a more useful starting point.",
         "Try questions such as “Which printing is this?”, “What has this card sold for?”, or “Show me more cards by this illustrator.” If a question could refer to several cards, clarify the printing before relying on the answer.",
       ]),
       section(
         "Connect card research with your collection",
         [
           "Signed-in conversations can use personal context such as your collection, inventory, watchlist, and recently viewed cards. That helps when a question is about what you already own or the card you were just exploring.",
-          "Poko is available in the website’s Messages and chat dock. Account linking also supports Telegram and Discord conversations through the connection flow. Your public card research and private account context serve different purposes; your personal inventory is not a public article.",
+          "Poko Pro AI is available in the website’s Messages and chat dock. Account linking also supports Telegram and Discord conversations through the connection flow. Your public card research and private account context serve different purposes; your personal inventory is not a public article.",
         ],
         {
           links: [cta("Open your account and connection options", "/profile")],
@@ -243,16 +243,16 @@ export const FEATURES = [
       ),
       section("Keep asks, sales, and estimates distinct", [
         "A seller’s asking price tells you what a copy is listed for. A recorded sold price describes an observed market event. A collection estimate combines information into a reference value. Ask which one an answer uses, and inspect the printing, date, condition, and language.",
-        "Poko can help you explore information, but a reply should not replace checking the card or the source data. If market information is unavailable, do not treat a guessed number as a quote.",
+        "Poko Pro AI can help you explore information, but a reply should not replace checking the card or the source data. If market information is unavailable, do not treat a guessed number as a quote.",
       ]),
     ],
     faqs: [
       faq(
-        "Is Poko a separate card-scanning app?",
-        "No. Poko is the conversational assistant. The card scanner identifies cards from photos, and you can then explore the matched printing or ask Poko about it.",
+        "Is Poko Pro AI a separate card-scanning app?",
+        "No. Poko Pro AI is the conversational assistant. The card scanner identifies cards from photos, and you can then explore the matched printing or ask Poko Pro AI about it.",
       ),
       faq(
-        "Can Poko use the card page I am on?",
+        "Can Poko Pro AI use the card page I am on?",
         "Yes. The website includes the open card as conversation context, so a question about “this card” can refer to the printing you are viewing.",
       ),
     ],
