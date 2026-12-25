@@ -18,7 +18,7 @@ const ABOUT = {
 
 const BOARDS = tests.tests.filter((board) => board.path !== '/tests');
 
-/** test.pokoin.com Test boards index (D00006L). */
+/** Test boards index: every board listed in public/review/tests.json. */
 export default function TestsDashboard() {
   usePageTitle('Test boards · test.pokoin.com');
 

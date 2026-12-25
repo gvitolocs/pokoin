@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, onCleanup, onSettled, Show } from 'solid-js';
-import { artCutFor, artCutVars } from '@market/art-cut.js';
+import { artRectFor, artTileStyles } from '@market/art-cut.js';
 import { artworkCleanFullArtSrc, artworkFigureCutoutSrc, artworkFigureMaskSrc, figureOrigin, loadFigureBox } from '@market/art-figure-mask.js';
 import { cardReference, writeListingDrag } from '@market/chat-listing.js';
 import { DEAD_IMAGE, rememberImageFallback, workingImage } from '@market/image-fallback-memo.js';
@@ -33,9 +33,11 @@ function logCardArt(event, detail) {
  * `langScans` (a card row's `langScans`) puts the TCGdex scan in the picked
  * card language first (market/src/lang-scans.js); the leftover scan is its
  * fallback. Crops (`cut`) keep the leftover: their windows are measured on it.
+ *
+ * `cutSurface` names the tile shape (`album`, `artist-thumb`, `shop`, `suggest`) and
+ * both only choose the rectangle and fit that `@market/art-cut.js` derives from the
+ * card.
  */
-/** Masks confirmed empty/404 so hovering e.g. Energy or flat Stadiums never blurs the tile. */
-const emptyFigureMasks = new Set();
 /** Clean text-free full-art URLs confirmed present or 404 so hover crossfades stay instant. */
 const loadedCleanFullArt = new Set();
 const missingCleanFullArt = new Set();
@@ -168,6 +170,13 @@ export default function CardArt(props) {
     ?? (props.cut && props.cutSurface === 'album' ? artworkFigureMaskSrc(props.card) : ''));
   const cleanFullArt = createMemo(() => (props.cut && props.cutSurface === 'album' ? artworkCleanFullArtSrc(props.card) : ''));
   const figureCutout = createMemo(() => (props.cut && props.cutSurface === 'album' ? artworkFigureCutoutSrc(props.card) : ''));
+  // One geometry for the tile crop and for the hover layer's origin, so the
+  // lifted painting always sits where the cut placed it.
+  const cutGeometry = createMemo(() => artRectFor(props.card, { surface: props.cutSurface }));
+  const cutStyle = createMemo(() => {
+    const cut = cutGeometry();
+    return artTileStyles(cut.rect, { cellAspect: cut.cellAspect, fit: cut.fit });
+  });
   const [showFigure, setShowFigure] = createSignal(false);
   const [figurePhase, setFigurePhase] = createSignal('in');
   const [figureHit, setFigureHit] = createSignal(null);
@@ -191,7 +200,7 @@ export default function CardArt(props) {
     const mask = figureMask();
     const hit = figureHit();
     if (!hit || hit.mask !== mask || !hit.box) return {};
-    const origin = figureOrigin(hit.box, artCutFor(props.card, props.cutSurface));
+    const origin = figureOrigin(hit.box, cutGeometry().rect);
     return {
       '--figure-cx': String(origin.x),
       '--figure-cy': String(origin.y),
@@ -257,7 +266,7 @@ export default function CardArt(props) {
     };
     const enter = (event) => {
       const mask = figureMask();
-      if (!mask || emptyFigureMasks.has(mask)) return;
+      if (!mask) return;
       exitGen += 1;
       const gen = exitGen;
       const cleanRaw = cleanFullArt();
@@ -302,9 +311,9 @@ export default function CardArt(props) {
       loadFigureBox(boxUrl).then((box) => {
         if (box) return reveal(box, Boolean(cutoutRaw));
         if (!cutoutRaw) {
-          // Never permanently poison emptyFigureMasks on a null return: readFigureBox
-          // returns null on transient network/decode blips too, and loadFigureBox
-          // already drops failed promises so the next hover can recover cleanly.
+          // A null box is not a missing mask: readFigureBox returns null on transient
+          // network and decode blips too, and loadFigureBox already drops failed
+          // promises so the next hover measures the mask again from scratch.
           return hide();
         }
         // A blipped cutout request is not a missing cutout: measure the shared
@@ -398,13 +407,13 @@ export default function CardArt(props) {
       fallback={(
         <Show when={props.fallback !== 'hide'}>
           <Show when={props.cut} fallback={placeholder()}>
-            <span class="art-cut" style={artCutVars(props.card, props.cutSurface)}>{placeholder()}</span>
+            <span class="art-cut" style={cutStyle()}>{placeholder()}</span>
           </Show>
         </Show>
       )}
     >
       <Show when={props.cut} fallback={image()}>
-        <span class="art-cut" style={artCutVars(props.card, props.cutSurface)}>
+        <span class="art-cut" style={cutStyle()}>
           {image()}
           <Show when={activeCleanArt() && showFigure()}>
             <img
