@@ -6,8 +6,12 @@ import {
   isSilverRefusal,
   normalizePokoEvent,
   pokoAccess,
+  pokoAnswerMetadata,
   pokoAsk,
   pokoEventsSignature,
+  pokoListBlock,
+  pokoListGainLine,
+  pokoListSpreadLine,
 } from './poko-chat.js';
 
 test('pokoAccess is signed-out before a session', () => {
@@ -112,4 +116,144 @@ test('isPriceDropAlertPrompt matches the source or the metadata kind', () => {
   assert.equal(isPriceDropAlertPrompt({ source: 'cardtrader_sync_prompt' }), false);
   assert.equal(isPriceDropAlertPrompt(null), false);
   assert.equal(isPriceDropAlertPrompt(undefined), false);
+});
+
+function listEvent(list) {
+  return normalizePokoEvent({
+    id: 'evt-list',
+    role: 'assistant',
+    text: 'These ten gained the most.',
+    source: 'assistant',
+    metadata: { kind: 'ranked_list', provider: 'deepseek', list },
+  });
+}
+
+const GAIN_LIST = {
+  v: 1,
+  variant: 'price-gain',
+  basis: 'daily lowest listed ask, PKN',
+  header: { title: 'Biggest gains', lang: 'en', window: 'last 30 days' },
+  total: 10,
+  rows: [
+    { rank: 1, cardId: '240467', name: 'Ampharos ex', setName: 'ex Starter Set', cardNumber: '007/021', chip: { pct: 254.4 }, gain: { from: 386, to: 1368, unit: 'PKN' } },
+    { rank: 2, cardId: '118424', name: 'Arcanine ex', setName: 'Mirage Forest', cardNumber: '16/086', chip: { pct: 165.8 }, gain: { from: 48256, to: 128256, unit: 'PKN' } },
+  ],
+  footnote: { id: 'gain-basis', lang: 'en', text: 'Lowest asks, not confirmed sales' },
+};
+
+const SPREAD_LIST = {
+  v: 1,
+  variant: 'spread',
+  basis: 'cardmarket_lowest_offer → tcgplayer_market',
+  header: { title: 'Cardmarket EN · NM → TCGplayer', lang: 'it' },
+  total: 10,
+  rows: [
+    {
+      rank: 1,
+      cardId: '240467',
+      name: 'Ampharos ex',
+      setName: 'ex Starter Set',
+      cardNumber: '007/021',
+      chip: { pct: 42.3 },
+      buy: { market: 'cardmarket', currency: 'EUR', amount: 12.40 },
+      sell: { market: 'tcgplayer', currency: 'USD', amount: 21.90 },
+      link: '/it/card/240467-ampharos-ex',
+    },
+  ],
+  footnote: { id: 'spread-disclaimer', lang: 'it', text: 'Non è un guadagno: commissioni e spedizione possono azzerarlo.' },
+};
+
+test('pokoListBlock reads a well-formed price-gain block', () => {
+  const block = pokoListBlock(listEvent(GAIN_LIST));
+  assert.equal(block.variant, 'price-gain');
+  assert.equal(block.title, 'Biggest gains');
+  assert.equal(block.window, 'last 30 days');
+  assert.equal(block.footnote, 'Lowest asks, not confirmed sales');
+  assert.equal(block.rows.length, 2);
+});
+
+test('pokoListBlock reads a well-formed spread block and falls back to the basis for the pill', () => {
+  const block = pokoListBlock(listEvent(SPREAD_LIST));
+  assert.equal(block.variant, 'spread');
+  assert.equal(block.title, 'Cardmarket EN · NM → TCGplayer');
+  assert.equal(block.window, 'cardmarket_lowest_offer → tcgplayer_market');
+});
+
+test('pokoListBlock rejects anything it cannot draw, so the text bubble stands alone', () => {
+  assert.equal(pokoListBlock(listEvent({ ...GAIN_LIST, v: 2 })), null);
+  assert.equal(pokoListBlock(listEvent({ ...GAIN_LIST, rows: [] })), null);
+  assert.equal(pokoListBlock(listEvent({ ...GAIN_LIST, rows: [{ rank: 1, cardId: '240467' }] })), null);
+  assert.equal(pokoListBlock(listEvent({ ...GAIN_LIST, variant: 'sold-volume' })), null);
+  assert.equal(pokoListBlock(listEvent(null)), null);
+  assert.equal(pokoListBlock({ metadata: { kind: 'price_drop_alert', list: GAIN_LIST } }), null);
+  assert.equal(pokoListBlock(undefined), null);
+});
+
+test('pokoEventsSignature changes when the block rows change', () => {
+  const before = pokoEventsSignature([listEvent(GAIN_LIST)]);
+  const renamed = pokoEventsSignature([listEvent({
+    ...GAIN_LIST,
+    rows: [{ ...GAIN_LIST.rows[0], name: 'Ampharos ex (alt art)' }, GAIN_LIST.rows[1]],
+  })]);
+  const dropped = pokoEventsSignature([listEvent({ ...GAIN_LIST, rows: [GAIN_LIST.rows[0]] })]);
+  const renumbered = pokoEventsSignature([listEvent({
+    ...GAIN_LIST,
+    rows: [{ ...GAIN_LIST.rows[0], cardId: '999999' }, GAIN_LIST.rows[1]],
+  })]);
+  assert.notEqual(before, renamed);
+  assert.notEqual(before, dropped);
+  assert.notEqual(before, renumbered);
+  assert.equal(before, pokoEventsSignature([listEvent(GAIN_LIST)]));
+});
+
+test('pokoAnswerMetadata carries the block onto the row a send builds', () => {
+  assert.deepEqual(pokoAnswerMetadata({ reply: 'x', list: GAIN_LIST }), { kind: 'ranked_list', list: GAIN_LIST });
+  assert.deepEqual(pokoAnswerMetadata({ metadata: { provider: 'deepseek', list: SPREAD_LIST } }), {
+    provider: 'deepseek',
+    kind: 'ranked_list',
+    list: SPREAD_LIST,
+  });
+  assert.equal(pokoAnswerMetadata({ reply: 'x', cards: [] }), null);
+});
+
+test('pokoListGainLine shows PKN amounts in the viewer currency, or in PKN', () => {
+  assert.deepEqual(pokoListGainLine({ from: 386, to: 1368 }, { currency: 'EUR' }), { from: '€1.93', to: '€6.84' });
+  // The site peg: 1 PKN = 0.005 EUR, DKK = EUR × 7.5 (market/src/pkn.js:5-6).
+  assert.deepEqual(pokoListGainLine({ from: 386, to: 1368 }, { currency: 'DKK' }), {
+    from: '14.48 DKK',
+    to: '51.30 DKK',
+  });
+  assert.deepEqual(pokoListGainLine({ from: 386, to: 1368 }, { currency: 'EUR', preferPkn: true }), {
+    from: '386 PKN',
+    to: '1368 PKN',
+  });
+  // D000014: PKN digits never take a thousands separator.
+  assert.deepEqual(pokoListGainLine({ from: 2642, to: 12642 }, { currency: 'USD', preferPkn: true }), {
+    from: '2642 PKN',
+    to: '12642 PKN',
+  });
+  // A country that has not resolved yet reads the same PKN digits, not a guessed currency.
+  assert.deepEqual(pokoListGainLine({ from: 386, to: 1368 }, { currency: '' }), { from: '386 PKN', to: '1368 PKN' });
+  assert.deepEqual(pokoListGainLine({ from: 386 }, { currency: 'EUR' }), { from: '€1.93', to: '' });
+  assert.deepEqual(pokoListGainLine(null, { currency: 'EUR' }), { from: '', to: '' });
+});
+
+test('pokoListSpreadLine keeps each side in its own market currency', () => {
+  assert.deepEqual(
+    pokoListSpreadLine(
+      { market: 'cardmarket', currency: 'EUR', amount: 12.40 },
+      { market: 'tcgplayer', currency: 'USD', amount: 21.90 },
+    ),
+    { buy: 'CM €12.40', sell: 'TCG $21.90' },
+  );
+  // No sell side in the block: the row prints the buy price alone.
+  assert.deepEqual(
+    pokoListSpreadLine({ market: 'cardmarket_lowest_offer', currency: 'EUR', amount: 12.4 }, null),
+    { buy: 'CM €12.40', sell: '' },
+  );
+  assert.deepEqual(
+    pokoListSpreadLine({ market: 'pokoin', currency: 'DKK', amount: 14.48 }, { market: 'cardtrader', currency: 'EUR', amount: 1.9 }),
+    { buy: 'PK 14.48 DKK', sell: 'CT €1.90' },
+  );
+  assert.deepEqual(pokoListSpreadLine(null, null), { buy: '', sell: '' });
 });

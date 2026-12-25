@@ -1,5 +1,6 @@
 import { cardReference, chatQty } from './chat-listing.js';
 import { game, knownGameId } from './game.js';
+import { formatFiatFromPkn, formatPkn, formatPknNumber } from './pkn.js';
 import { isScanDeskPath, peekScanPokoContext } from './scan-poko-context.js';
 
 const CART_KEY = 'pokoin.cartItems';
@@ -240,6 +241,7 @@ export function pokoEventsSignature(events = []) {
       String(row?.metadata?.batchId || ''),
       images,
       cards,
+      pokoListFingerprint(row),
     ].join('\0');
   }).join('|');
 }
@@ -259,6 +261,117 @@ export function isCardTraderSyncPrompt(event) {
  */
 export function isPriceDropAlertPrompt(event) {
   return event?.source === 'price_drop_alert' || event?.metadata?.kind === 'price_drop_alert';
+}
+
+/** The one block version the web draws. */
+const POKO_LIST_V = 1;
+/** The row shapes the ranked-list renderer knows. */
+const POKO_LIST_VARIANTS = ['price-gain', 'spread'];
+/** A market's own short name, printed before the price that market states. */
+const POKO_LIST_MARKETS = { cardtrader: 'CT', cardmarket: 'CM', pokoin: 'PK', tcgplayer: 'TCG' };
+
+function cleanText(value) {
+  return String(value ?? '').trim();
+}
+
+/** `cardmarket`, `cardmarket_lowest_offer` and `Cardmarket` all read `CM`. */
+function pokoListMarketTag(market) {
+  const key = cleanText(market).toLowerCase().replace(/[^a-z]/g, '');
+  for (const [name, tag] of Object.entries(POKO_LIST_MARKETS)) {
+    if (key.startsWith(name)) return tag;
+  }
+  return key.slice(0, 4).toUpperCase();
+}
+
+/** A price one market states, in that market's own currency: `€12.40`, `$21.90`, `14.48 DKK`. */
+function pokoListFiat(amount, currency) {
+  const code = cleanText(currency).toUpperCase();
+  const shown = formatPknNumber(amount, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (code === 'EUR') return `€${shown}`;
+  if (code === 'USD') return `$${shown}`;
+  return code ? `${shown} ${code}` : shown;
+}
+
+function pokoListSide(side) {
+  const amount = Number(side?.amount);
+  if (!Number.isFinite(amount) || amount <= 0) return '';
+  const tag = pokoListMarketTag(side.market);
+  return `${tag ? `${tag} ` : ''}${pokoListFiat(amount, side.currency)}`;
+}
+
+/**
+ * The ranked list an assistant answer carries, or `null`. A block that is not
+ * well-formed — another version, a variant the web cannot draw, no row with a
+ * name — is no block at all, so the answer falls back to its plain text bubble.
+ */
+export function pokoListBlock(event) {
+  const list = event?.metadata?.kind === 'ranked_list' ? event.metadata.list : null;
+  if (!list || typeof list !== 'object') return null;
+  if (Number(list.v) !== POKO_LIST_V) return null;
+  const variant = cleanText(list.variant);
+  if (!POKO_LIST_VARIANTS.includes(variant)) return null;
+  const header = list.header && typeof list.header === 'object' ? list.header : {};
+  const rows = (Array.isArray(list.rows) ? list.rows : [])
+    .filter((row) => row && typeof row === 'object' && cleanText(row.name));
+  if (!rows.length) return null;
+  return {
+    variant,
+    title: cleanText(header.title),
+    // The pill says what the numbers were measured over: the window when the
+    // block gives one, else the basis it states.
+    window: cleanText(header.window || list.window || header.basis || list.basis),
+    footnote: cleanText(list.footnote?.text ?? list.footnote),
+    rows,
+  };
+}
+
+/** The block's share of an event fingerprint: which rows it draws, not only that it has one. */
+function pokoListFingerprint(event) {
+  const list = pokoListBlock(event);
+  if (!list) return '';
+  const rows = list.rows.map((row) => [
+    cleanText(row.cardId),
+    cleanText(row.name),
+    cleanText(row.cardNumber),
+    cleanText(row.chip?.pct),
+  ].join('|')).join(',');
+  return `${list.variant}:${list.rows.length}:${rows}`;
+}
+
+/**
+ * The two prices of a price-gain row. The block stores PKN, so the reader's own
+ * display currency and unit decide how they read: PKN digits when they prefer
+ * PKN or their currency is not known yet, fiat through the marketplace's own
+ * formatting otherwise. An empty string is a side the row does not have.
+ */
+export function pokoListGainLine(gain, { currency = '', preferPkn = false } = {}) {
+  const side = (value) => {
+    const amount = Number(value);
+    if (!Number.isFinite(amount) || amount <= 0) return '';
+    return preferPkn || !currency ? formatPkn(amount) : formatFiatFromPkn(amount, currency);
+  };
+  return { from: side(gain?.from), to: side(gain?.to) };
+}
+
+/**
+ * The two sides of a spread row, each in its own market's currency and never
+ * converted. A side the block does not give comes back empty, so the row prints
+ * the one price it has.
+ */
+export function pokoListSpreadLine(buy, sell) {
+  return { buy: pokoListSide(buy), sell: pokoListSide(sell) };
+}
+
+/**
+ * Metadata for the assistant row a send builds from its own answer. A reply that
+ * carries the list block must keep it on that row, or the ranked rows would only
+ * appear on the next poll.
+ */
+export function pokoAnswerMetadata(result) {
+  const base = result?.metadata && typeof result.metadata === 'object' ? result.metadata : null;
+  const list = result?.list && typeof result.list === 'object' ? result.list : base?.list;
+  if (!list) return base;
+  return { ...(base || {}), kind: 'ranked_list', list };
 }
 
 /** Keep optimistic local-* rows until a matching server user turn arrives. */

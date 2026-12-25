@@ -36,6 +36,7 @@ import {
   POKO_DISPLAY,
   POKO_FULL_NAME,
   POKO_PEER,
+  pokoListBlock,
   subscribeActiveDeskCard,
 } from '@market/poko-chat.js';
 import { APP } from '@market/punchouts.js';
@@ -55,6 +56,7 @@ import AppLink from './AppLink.jsx';
 import Avatar from './Avatar.jsx';
 import ChatListingTag from './ChatListingTag.jsx';
 import ChatPhotos from './ChatPhotos.jsx';
+import ChatRankedList from './ChatRankedList.jsx';
 import ChatText from './ChatText.jsx';
 import PokoPriceDropAlertCard from './PokoPriceDropAlertCard.jsx';
 import PokoSilverLock, { pokoLocked } from './PokoSilverLock.jsx';
@@ -699,6 +701,9 @@ export default function ChatDock() {
                     <Show when={event().source === 'unavailable'}><p class="chat-dock-hint">Could not reply — try again.</p></Show>
                     <Show when={event().source === 'send_failed'}><p class="chat-dock-hint">Not delivered — try again.</p></Show>
                     <ChatPhotos urls={event().images || []} />
+                    <Show when={poko() && pokoListBlock(event())}>
+                      <ChatRankedList event={event()} />
+                    </Show>
                     <Show when={poko() && isCardTraderSyncPrompt(event())}>
                       <PokoSyncDecisionCard
                         event={event()}
