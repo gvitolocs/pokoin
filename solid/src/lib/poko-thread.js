@@ -4,7 +4,10 @@ import { nearChatTop } from '@market/chat-history.js';
 import {
   buildPokoPageContext,
   defaultPokoDeskPrompt,
+  isSilverRefusal,
   mergePokoEvents,
+  POKO_FULL_NAME,
+  POKO_SILVER_NOTE,
   pokoEventsSignature,
   pokoHistoryHasMore,
   pokoUserTurnKey,
@@ -13,8 +16,21 @@ import {
   tagsToPokoCards,
   writePokoHistory,
 } from '@market/poko-chat.js';
+import { accountSilver } from '../stores/account.js';
+import { authUid } from '../stores/auth.js';
 
 const POLL_MS = 4000;
+
+/**
+ * Kept at module level on purpose: the dock's thread object is created once and survives
+ * route changes, so a latch on the thread instance would outlive the member who heard it.
+ */
+const [refused, setRefused] = createSignal('');
+
+/** The uid whose ask the assistant refused with a 403 this page view ('' when none). */
+export function pokoAskRefusedUid() {
+  return refused();
+}
 
 function cachedFor(uid) {
   return uid ? readPokoHistory(uid) : { events: [], hasMore: false };
@@ -50,12 +66,25 @@ export function createPokoThread({ uid, signedIn, getBearer, enabled, pathname }
     setHasMoreSignal(next);
   }
 
-  createEffect(uid, (owner) => {
-    const cached = cachedFor(owner);
-    current = cached.events;
-    more = cached.hasMore;
-    pinBottom = true;
-  });
+  createEffect(
+    () => [authUid(), signedIn(), accountSilver()],
+    ([who, on, silver]) => {
+      // A refusal belongs to the member who heard it and to the account that was
+      // unread when it was heard: another member, signing out, or a profile that now
+      // says Silver retires it without a reload.
+      if (refused() && (!on || refused() !== who || silver)) setRefused('');
+    },
+  );
+
+  createEffect(
+    () => [uid(), authUid()],
+    ([owner]) => {
+      const cached = cachedFor(owner);
+      current = cached.events;
+      more = cached.hasMore;
+      pinBottom = true;
+    },
+  );
 
   createEffect(
     () => [uid(), events(), hasMore()],
@@ -88,9 +117,10 @@ export function createPokoThread({ uid, signedIn, getBearer, enabled, pathname }
           const next = reconcilePokoEvents(current, page);
           // Idle polls must not rebuild state (that yanked scroll every 4 s).
           if (pokoEventsSignature(current) !== pokoEventsSignature(next)) setEvents(next);
-          setError('');
+          // The refusal line stays while the lock does: the poll would otherwise wipe it.
+          if (!refused()) setError('');
         } catch (err) {
-          if (live && !current.length) setError(err.message || 'Could not load Poko chat.');
+          if (live && !current.length) setError(err.message || `Could not load the ${POKO_FULL_NAME} chat.`);
         }
       }
       refresh = loadLatest;
@@ -169,7 +199,7 @@ export function createPokoThread({ uid, signedIn, getBearer, enabled, pathname }
     setEvents(mergePokoEvents(current, [mine]));
     try {
       const token = await getBearer();
-      if (!token) throw new Error('Sign in to message Poko.');
+      if (!token) throw new Error(`Sign in to message ${POKO_FULL_NAME}.`);
       const pageContext = buildPokoPageContext({ pathname: path, cards: attached, images: attachedImages });
       const result = await sendPokoChat({
         message: message.trim() || (attached[0]
@@ -208,13 +238,21 @@ export function createPokoThread({ uid, signedIn, getBearer, enabled, pathname }
         ));
       }
       if (result?.source === 'unavailable' || result?.ok === false) {
-        setError(result?.error || 'Poko could not reply. Try again.');
+        setError(result?.error || `${POKO_FULL_NAME} could not reply. Try again.`);
       }
       return result;
     } catch (err) {
+      if (isSilverRefusal(err)) {
+        // The refusal is the answer: the optimistic bubble goes, the thread says why,
+        // and the caller puts the draft back where it was typed.
+        setEvents((current || []).filter((row) => row.id !== localId));
+        setError(`${POKO_SILVER_NOTE} Your message was not sent.`);
+        setRefused(authUid() || String(uid() || ''));
+        return null;
+      }
       // Keep the user's bubble visible; only flag the failure.
       setEvents((current || []).map((row) => (row.id === localId ? { ...row, source: 'send_failed' } : row)));
-      setError(err.message || 'Poko could not reply.');
+      setError(err.message || `${POKO_FULL_NAME} could not reply.`);
       throw err;
     } finally {
       busyNow = false;
