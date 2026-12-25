@@ -2,14 +2,14 @@
  * Fixture threads for `?pokoPreview` on /messages (dev and localhost only). The file is
  * imported from inside the preview effect, so it is a chunk of its own that a production
  * page never asks for.
- * Shapes follow ANALYSIS-C029 P1: the block lives at `metadata.list` under
+ * A fixture answers in the shape the server uses: the block lives at `metadata.list` under
  * `metadata.kind === 'ranked_list'`, gain amounts in PKN, spread amounts in each
  * market's own currency.
  *
  * The cards are the catalogue's own — id, name, set and number from
  * market/public/review/ocr-expansions.json — so the tiles lookup finds real scans and the
  * card links are the desks this site answers at. No row carries a picture address: the
- * block never sends one that is loaded (ANALYSIS-C029 P1 leaves `image` empty), and the
+ * block never sends one that is loaded, `image` stays empty, and the
  * scan of a row comes from its `cardId` alone.
  */
 

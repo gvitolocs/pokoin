@@ -239,7 +239,7 @@ test('pokoListGainLine shows PKN amounts in the viewer currency, or in PKN', () 
     from: '386 PKN',
     to: '1368 PKN',
   });
-  // D000014: PKN digits never take a thousands separator.
+  // PKN digits never take a thousands separator.
   assert.deepEqual(pokoListGainLine({ from: 2642, to: 12642 }, { currency: 'USD', preferPkn: true }), {
     from: '2642 PKN',
     to: '12642 PKN',
