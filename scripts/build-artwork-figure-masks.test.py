@@ -409,7 +409,7 @@ class PictureRectsTest(unittest.TestCase):
         record.update(over)
         return record
 
-    def read(self, records, cards=None):
+    def read(self, records, cards=None, scans=None):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "rects.jsonl"
             path.write_text("".join(json.dumps(record) + "\n" for record in records))
@@ -419,24 +419,77 @@ class PictureRectsTest(unittest.TestCase):
                 known.write_text(
                     "ct_id,version,layout\n" + "".join(f"{c},{v},{l}\n" for c, v, l in cards)
                 )
-            return MOD.picture_rects(path, MOD.load_cards(known))
+            return MOD.picture_rects(path, MOD.load_cards(known), scans)
 
     def test_cards_that_agree_answer_with_the_middle_of_their_windows(self):
         rects, summary = self.read([self.record(), self.record(left=105.0)])
         self.assertEqual(rects["v1"]["rect"], [102.5, 200.0, 900.0, 700.0])
         self.assertTrue(rects["v1"]["full_art"])
-        self.assertEqual((summary["usable"], summary["agreed"], summary["disagreed"]), (2, 1, 0))
+        self.assertEqual(
+            (summary["usable"], summary["by_agreement"], summary["by_scan"], summary["not_clipped"]),
+            (2, 1, 0, 0),
+        )
         # One loosely measured card is outvoted rather than pulled into the cut by the middle.
         rects, _ = self.read([self.record(), self.record(left=119.0), self.record(left=119.0)])
         self.assertEqual(rects["v1"]["rect"], [119.0, 200.0, 900.0, 700.0])
 
     def test_edges_spread_wider_than_the_slack_answer_with_nothing(self):
-        # Twenty thousandths of a scan is under one printed text line; past that the two cards
-        # cannot share one cut, and guessing either is a wrong edge on the other.
-        self.assertIn("v1", self.read([self.record(), self.record(left=120.0)])[0])
-        rects, summary = self.read([self.record(), self.record(left=125.0)])
+        # Forty thousandths of a scan is about one printed text line: two printings further apart
+        # than that were not measured on one frame, and the middle of their answers is a window
+        # neither card has.
+        self.assertIn("v1", self.read([self.record(), self.record(left=140.0)])[0])
+        rects, summary = self.read([self.record(), self.record(left=141.0)])
         self.assertNotIn("v1", rects)
-        self.assertEqual((summary["agreed"], summary["disagreed"]), (0, 1))
+        self.assertEqual((summary["by_agreement"], summary["not_clipped"]), (0, 1))
+
+    def test_the_scan_the_grounding_row_names_beats_a_version_that_disagrees(self):
+        # Printings are different scans of one painting, so a version's records can be spread past
+        # the slack and still leave one measurement made on the very frame this silhouette was drawn
+        # on. That record is the answer: the mask is registered to it, not to the middle of its
+        # siblings. The name is all that has to meet -- a path, an extension or a case difference
+        # on either side is the same scan.
+        apart = [
+            self.record(ct_id="1", left=100.0, image_key="objects/SCAN-A.png"),
+            self.record(ct_id="2", left=700.0, image_key="scan-c.jpg"),
+            self.record(ct_id="3", left=800.0, image_key="scan-d.jpg"),
+        ]
+        rects, summary = self.read(apart, scans={"v1": "left/scan-a.jpeg"})
+        self.assertEqual(rects["v1"]["rect"], [100.0, 200.0, 900.0, 700.0])
+        self.assertEqual((summary["by_scan"], summary["by_agreement"], summary["not_clipped"]), (1, 0, 0))
+
+    def test_the_named_scan_decides_whether_the_cut_runs_at_all(self):
+        # Where the text sits is a property of the frame the mask lives in, so the record the scan
+        # names answers that too: a version of window cards whose own printing is full-art is cut,
+        # and the other way round is left whole whatever its siblings measured.
+        records = [
+            self.record(ct_id="1", layout="bleed", image_key="scan-a.jpg"),
+            self.record(ct_id="2", layout="halfart", image_key="scan-b.jpg"),
+        ]
+        rects = self.read(records, scans={"v1": "scan-a"})[0]
+        self.assertTrue(rects["v1"]["full_art"])
+        self.assertIsNotNone(CLEAN.clip_rect(rects, "v1"))
+        rects = self.read(records, scans={"v1": "scan-b"})[0]
+        self.assertFalse(rects["v1"]["full_art"])
+        self.assertIsNone(CLEAN.clip_rect(rects, "v1"))
+        # Without a scan to read, a version's cards answer together, full-art if any of them is.
+        rects = self.read(records)[0]
+        self.assertTrue(rects["v1"]["full_art"])
+
+    def test_a_scan_no_record_was_measured_on_falls_back_to_the_middle(self):
+        rects, summary = self.read(
+            [self.record(), self.record(ct_id="2", image_key="scan-b.jpg")],
+            scans={"v1": "scan-c.jpg"},
+        )
+        self.assertEqual(rects["v1"]["rect"], [100.0, 200.0, 900.0, 700.0])
+        self.assertEqual((summary["by_scan"], summary["by_agreement"]), (0, 1))
+
+    def test_a_scan_is_named_by_its_file_and_a_row_without_one_says_nothing(self):
+        self.assertEqual(
+            MOD.row_scans([{"version": "v1", "image_key": "1260_Base.jpg"}, {"version": "v2"}, {}]),
+            {"v1": "1260_Base.jpg"},
+        )
+        self.assertEqual(MOD.scan_key("objects/1260_Base Alakazam.JPG"), "1260_base alakazam")
+        self.assertEqual(MOD.scan_key(None), "")
 
     def test_the_card_list_names_the_version_and_the_layout_a_record_omits(self):
         rects, summary = self.read(
@@ -472,7 +525,8 @@ class PictureRectsTest(unittest.TestCase):
     def test_no_file_of_them_answers_that_nothing_is_cut(self):
         self.assertEqual(
             MOD.picture_rects(None),
-            ({}, {"records": 0, "usable": 0, "agreed": 0, "disagreed": 0, "no_version": 0}),
+            ({}, {"records": 0, "usable": 0, "by_scan": 0, "by_agreement": 0,
+                  "not_clipped": 0, "no_version": 0}),
         )
 
     def test_thousandths_become_the_window_the_cut_runs_on(self):
@@ -489,6 +543,11 @@ SIDE = 200
 # The grounding box in 0..1000 card coordinates: pixels (50, 50) to (150, 150).
 CARD_BOX = [250, 250, 750, 750]
 GEOMETRY = (MOD.BOX_PAD_FRACTION, MOD.BOX_MERGE_GAP_IMAGE_FRACTION)
+
+
+def clean_job(source, out, name, figures, rect=None, margin=0.0, clip_only=False):
+    """One worker's job tuple: what a pool carries, and so what a single mask needs."""
+    return (source, out, name, figures, *GEOMETRY, rect, margin, clip_only)
 
 
 def card_row(version: str, boxes: list[list[int]]) -> dict:
@@ -535,6 +594,22 @@ def printed_full_art():
 
 # The body and the painted object under it that the grounding still asked for.
 PRINT_ROW = card_row("v-print", [CARD_BOX, [120, 505, 270, 655]])
+
+
+def served_with_torn_band():
+    """A mask as the site serves it, where the cut is what separates the printed band.
+
+    The band touches the body only below the picture's bottom, so in the served mask they are one
+    piece and after the cut the band's two surviving rows are an island of their own. The flame
+    beside the body was already detached there, which is the flowers-under-a-Squirtle case: the
+    earlier build chose to keep it, and this run is not the one that gets to change its mind.
+    """
+    alpha = np.zeros((SIDE, SIDE), dtype=np.uint8)
+    alpha[40:105, 60:140] = 255     # the body, running past the bottom of the picture
+    alpha[96:105, 20:56] = 255      # the print: its rows 96 and 97 are inside the window
+    alpha[98:105, 56:60] = 255      # the join under the cut: all the print touched the body by
+    alpha[60:66, 150:156] = 255     # 36 px this mask already kept as its own piece
+    return alpha
 
 
 class KeepBoxesTest(unittest.TestCase):
@@ -584,7 +659,7 @@ class CleanRunTest(unittest.TestCase):
     # imports ``clean_one`` by module name, and a module read from a hyphenated file has no
     # importable name. What the pool carries is the job tuple, so that is what gets tested.
 
-    def prepare(self, root, whole_creature=True, workers="1", rects=None):
+    def prepare(self, root, whole_creature=True, workers="1", rects=None, clip_only=False, margin=None):
         source = root / "in"
         source.mkdir(exist_ok=True)
         MOD.write_mask(silhouette(), source / "v1.webp")
@@ -594,7 +669,12 @@ class CleanRunTest(unittest.TestCase):
             "--src", str(source), "--out", str(root / "out"), "--workers", workers,
             "--jsonl", str(root / "rows.jsonl"),
         ] + (["--whole-creature"] if whole_creature else [])
-        return argv + (["--rects", str(rects)] if rects is not None else [])
+        argv += ["--rects", str(rects)] if rects is not None else []
+        if clip_only:
+            argv.append("--clip-only")
+        if margin is not None:
+            argv += ["--clip-margin", str(margin)]
+        return argv
 
     def read(self, root):
         with Image.open(root / "out" / "v1.webp") as image:
@@ -623,7 +703,7 @@ class CleanRunTest(unittest.TestCase):
             source.mkdir()
             (root / "out").mkdir()
             MOD.write_mask(silhouette(), source / "v1.webp")
-            name, ok = CLEAN.clean_one((source, root / "out", "v1.webp", CARD_ROW["figures"], *GEOMETRY, None))
+            name, ok = CLEAN.clean_one(clean_job(source, root / "out", "v1.webp", CARD_ROW["figures"]))
             self.assertEqual((name, ok), ("v1.webp", True))
             with Image.open(root / "out" / "v1.webp") as image:
                 cleaned = np.asarray(image.getchannel("A")) > 0
@@ -633,7 +713,7 @@ class CleanRunTest(unittest.TestCase):
             # what its job carried, not what the run that started it happened to load.
             MOD.write_mask(silhouette(), source / "v2.webp")
             self.assertEqual(
-                CLEAN.clean_one((source, root / "out", "v2.webp", [], *GEOMETRY, None)), ("v2.webp", True)
+                CLEAN.clean_one(clean_job(source, root / "out", "v2.webp", [])), ("v2.webp", True)
             )
             with Image.open(root / "out" / "v2.webp") as image:
                 self.assertFalse((np.asarray(image.getchannel("A")) > 0)[62, 102])
@@ -646,7 +726,7 @@ class CleanRunTest(unittest.TestCase):
             (root / "out").mkdir()
             (source / "broken.webp").write_bytes(NOT_A_WEBP)
             self.assertEqual(
-                CLEAN.clean_one((source, root / "out", "broken.webp", CARD_ROW["figures"], *GEOMETRY, None)),
+                CLEAN.clean_one(clean_job(source, root / "out", "broken.webp", CARD_ROW["figures"])),
                 ("broken.webp", False),
             )
             self.assertFalse((root / "out" / "broken.webp").exists())
@@ -700,27 +780,51 @@ class CleanRunTest(unittest.TestCase):
                 )
                 self.assertIn("clipped to the picture: 0; written whole: 1", out.getvalue())
 
-    def test_cards_of_one_version_that_disagree_leave_the_mask_whole_and_are_counted(self):
-        # Two prints of the same artwork start their text line a centimetre apart on the card.
-        # A cut placed by the middle of two answers that far apart is wrong on both, and a mask
-        # with print under the figure is the old behaviour rather than a new break, so the run
-        # writes the mask unchanged and says which version it could not place.
+    def test_printings_that_disagree_and_name_no_scan_leave_the_mask_whole(self):
+        # Two prints of the same artwork start their text line more than a printed line apart, and
+        # a mask drawn on neither measurement is what the trial found: five versions written whole.
+        # A cut placed by the middle of two answers that far apart is wrong on both, and a mask with
+        # print under the figure is the old behaviour rather than a new break, so the run writes the
+        # mask unchanged and counts the version under ``not_clipped=``.
         with tempfile.TemporaryDirectory() as plain, tempfile.TemporaryDirectory() as cut:
             first, second = Path(plain), Path(cut)
             rects = second / "rects.jsonl"
             apart = {"ct_id": "2", "version": "v1", "layout": "bleed", "usable": True,
-                     "rect": {"x": 0, "y": 140, "w": 1000, "h": 400}}
+                     "rect": {"x": 0, "y": 200, "w": 1000, "h": 400}}
             rects.write_text(json.dumps(self.window()) + "\n" + json.dumps(apart) + "\n")
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(CLEAN.main(self.prepare(first)), 0)
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out):
                     self.assertEqual(CLEAN.main(self.prepare(second, rects=rects)), 0)
-            self.assertIn("disagreed=1", out.getvalue())
+            self.assertIn("by_scan=0 by_agreement=0 not_clipped=1", out.getvalue())
             self.assertIn("clipped to the picture: 0; written whole: 1", out.getvalue())
             self.assertEqual(
                 (second / "out" / "v1.webp").read_bytes(), (first / "out" / "v1.webp").read_bytes()
             )
+
+    def test_the_record_of_the_scan_the_row_names_is_cut_even_as_the_others_disagree(self):
+        # The trial's disagreeing versions are printings measured on different frames, and the
+        # grounding row says which frame this mask was drawn on: that one record is the cut, so the
+        # version is placed after all and the count says it was placed by its own scan.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rects = root / "rects.jsonl"
+            other = {"ct_id": "2", "version": "v1", "layout": "bleed", "usable": True,
+                     "rect": {"x": 0, "y": 200, "w": 1000, "h": 400}, "image_key": "another.jpg"}
+            rects.write_text(
+                json.dumps(self.window(image_key="objects/v1.JPG")) + "\n" + json.dumps(other) + "\n"
+            )
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(CLEAN.main(self.prepare(root, rects=rects)), 0)
+            self.assertIn("by_scan=1 by_agreement=0 not_clipped=0", out.getvalue())
+            self.assertIn("clipped to the picture: 1; written whole: 0", out.getvalue())
+            # That record ends at pixel row 100, and the default margin lifts the cut to 98: the
+            # body keeps its alpha above the fade and loses nothing of the print below it.
+            alpha = self.alpha(root / "out")
+            self.assertEqual(int(alpha[95, 100]), 255)
+            self.assertEqual(int(alpha[99, 100]), 0)
 
     def test_the_cut_takes_the_print_and_the_piece_that_print_held(self):
         # A full-art silhouette that carried an attack line: the line is below the picture, and
@@ -745,16 +849,90 @@ class CleanRunTest(unittest.TestCase):
             self.assertFalse(clipped[95, 26])          # both gone: the second clean sees one body
             self.assertEqual(int(clipped[110, 40]), 0)
             self.assertEqual(int(clipped[60, 100]), 255)   # the creature keeps its alpha
-            self.assertEqual(int(clipped[97, 100]), 255)
-            self.assertTrue(0 < int(clipped[99, 100]) < 255)   # and the cut fades, not ends
+            self.assertEqual(int(clipped[95, 100]), 255)   # up to the row above the raised bottom
+            self.assertTrue(0 < int(clipped[97, 100]) < int(clipped[96, 100]) < 255)  # it fades
+            self.assertEqual(int(clipped[98, 100]), 0)     # twelve thousandths above the frame's edge
 
-    def printed(self, plain, rects=None):
+    def printed(self, plain, rects=None, clip_only=False, margin=None):
         root = Path(plain)
         argv = [
             "--src", str(root / "in"), "--out", str(root / "out"),
             "--jsonl", str(root / "rows.jsonl"), "--workers", "1", "--whole-creature",
         ]
-        return argv + (["--rects", str(rects)] if rects is not None else [])
+        if rects is not None:
+            argv += ["--rects", str(rects)]
+        if clip_only:
+            argv.append("--clip-only")
+        if margin is not None:
+            argv += ["--clip-margin", str(margin)]
+        return argv
+
+    def torn(self, root, margin=None):
+        """One clip-only run over a served mask that has a window, and what it wrote to stdout."""
+        root = Path(root)
+        (root / "in").mkdir()
+        MOD.write_alpha(served_with_torn_band(), root / "in" / "v-print.webp")
+        (root / "rows.jsonl").write_text(json.dumps(PRINT_ROW) + "\n")
+        rects = root / "rects.jsonl"
+        rects.write_text(json.dumps(self.window(version="v-print")) + "\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(
+                CLEAN.main(self.printed(root, rects=rects, clip_only=True, margin=margin)), 0
+            )
+        return out
+
+    def test_a_clip_only_run_changes_a_placed_mask_only_outside_its_window(self):
+        # The served mask is the answer an earlier build gave to a different question, so inside the
+        # painting every alpha value is copied through: a part it kept detached stays detached, and
+        # what changes is the print below the raised bottom, the fade above it, and the strip that
+        # only this cut separated from the body.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            counted = self.torn(root)
+            self.assertIn("clip only: no clean-up", counted.getvalue())
+            self.assertIn("clipped to the picture: 1; written whole: 0", counted.getvalue())
+            before = self.alpha(root / "in", "v-print.webp")
+            after = self.alpha(root / "out", "v-print.webp")
+            self.assertTrue(np.array_equal(after[20:96], before[20:96]))
+            self.assertFalse(bool(after[:20].any()) or bool(after[98:].any()))
+            self.assertEqual(int(after[62, 152]), 255)    # kept by the earlier build, kept here
+            self.assertEqual(int(after[102, 30]), 0)      # the print under the picture
+            self.assertEqual(int(after[96, 30]), 0)       # the two rows of it this cut tore off
+
+    def test_the_default_margin_cuts_above_the_frame_the_last_line_is_printed_under(self):
+        # A card's first text row sits *inside* the painting's frame, so the cut and its fade run
+        # twelve thousandths higher than the rectangle; only an option puts them back on the edge.
+        with tempfile.TemporaryDirectory() as high, tempfile.TemporaryDirectory() as flat:
+            self.torn(Path(high))
+            self.torn(Path(flat), margin=0)
+            raised = self.alpha(Path(high) / "out", "v-print.webp")
+            edge = self.alpha(Path(flat) / "out", "v-print.webp")
+            self.assertEqual(int(raised[95, 100]), 255)
+            self.assertTrue(0 < int(raised[97, 100]) < int(raised[96, 100]) < 255)
+            self.assertEqual(int(raised[98, 100]), 0)
+            self.assertEqual(int(edge[97, 100]), 255)
+            self.assertTrue(0 < int(edge[99, 100]) < int(edge[98, 100]) < 255)
+            self.assertEqual(int(edge[100, 100]), 0)
+
+    def test_a_clip_only_run_copies_the_masks_it_has_no_window_for(self):
+        # Re-cleaning the served set is what moved a framed Squirtle's flowers and fattened a
+        # Pikachu, so a clip-only run touches a mask it cannot place no further than copying its
+        # bytes: the window card, the unmeasured card and the version the file never names all come
+        # back the file they went in as, litter and all.
+        for over in ({"usable": False}, {"layout": "halfart"}, {"version": "v-other"}):
+            with self.subTest(**over), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                rects = root / "rects.jsonl"
+                rects.write_text(json.dumps(self.window(**over)) + "\n")
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(CLEAN.main(self.prepare(root, rects=rects, clip_only=True)), 0)
+                self.assertIn("clipped to the picture: 0; written whole: 1", out.getvalue())
+                self.assertEqual(
+                    (root / "out" / "v1.webp").read_bytes(), (root / "in" / "v1.webp").read_bytes()
+                )
+                self.assertTrue(self.read(root)[182, 32])   # the clean rules never ran
 
     def alpha(self, directory, name="v1.webp"):
         with Image.open(directory / name) as image:
@@ -763,7 +941,8 @@ class CleanRunTest(unittest.TestCase):
     def test_a_cut_needs_a_file_of_rectangles_and_a_directory_of_its_own(self):
         # A clipped set is compared against the served one before it replaces anything, so the
         # destination is never the one the site reads. And a --cards list without --rects is a
-        # version list nobody asked to cut, which is a mistyped command, not a run.
+        # version list nobody asked to cut, which is a mistyped command, not a run -- as is
+        # --clip-only with no window to cut to, which would only be a copy of the directory.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             argv = self.prepare(root)
@@ -773,6 +952,7 @@ class CleanRunTest(unittest.TestCase):
             for extra, needle in (
                 (["--src", str(root / "in"), "--rects", str(rects)], "--rects needs --out"),
                 ([*argv, "--cards", str(cards)], "--cards is the version list of --rects"),
+                ([*argv, "--clip-only"], "--clip-only needs --rects"),
                 ([*argv, "--rects", str(root / "nowhere.jsonl")], "--rects is not a file"),
                 ([*argv, "--rects", str(rects), "--cards", str(root / "nowhere.csv")],
                  "--cards is not a file"),
@@ -826,6 +1006,49 @@ class CutTest(unittest.TestCase):
         self.assertEqual(int(cut[119, 20]), 0)         # left of the painting, above the cut too
         self.assertEqual(int(cut[119, 140]), 0)        # and right of it
         self.assertLess(int(cut[119, 60]), 255)
+
+    def test_the_margin_raises_the_line_the_cut_and_the_ramp_both_run_on(self):
+        window = MOD.rect_pixels([0.0, 100.0, 1000.0, 500.0], SIDE, SIDE)
+        self.assertEqual(window, [0, 20, 200, 100])
+        self.assertEqual(CLEAN.clip_margin(window, 0.0, SIDE), window)
+        self.assertEqual(CLEAN.clip_margin(window, CLEAN.CLIP_MARGIN_THOUSANDTHS, SIDE), [0, 20, 200, 98])
+        # A window is never emptied by it: twelve thousandths of a 200-px card is two rows, and a
+        # margin that reaches the top leaves one row of the creature rather than a blank card.
+        self.assertEqual(CLEAN.clip_margin([0, 20, 200, 22], 1000.0, SIDE), [0, 20, 200, 21])
+        self.assertEqual(CLEAN.clip_margin([0, 0, 200, 200], 1000.0, SIDE), [0, 0, 200, 1])
+        cut = CLEAN.clip_to_rect(self.opaque(), [0, 20, 200, 98])
+        self.assertEqual(int(cut[95, 5]), 255)
+        self.assertTrue(0 < int(cut[97, 5]) < int(cut[96, 5]) < 255)
+        self.assertEqual(int(cut[98, 5]), 0)
+
+    def test_the_clip_drops_only_the_strip_this_cut_tore_off_the_body(self):
+        # A clip takes away, so a piece it leaves under 2% of the body is a sliver of the band it cut
+        # through -- unless the served mask already held it apart, which is a part the earlier build
+        # chose and this run has no licence to reconsider.
+        source = served_with_torn_band()
+        window = [0, 20, 200, 98]
+        cut = CLEAN.clip_only_alpha(source, window)
+        self.assertEqual(int(cut[96, 30]), 0)          # the torn strip: 72 px of a 4640-px body
+        self.assertEqual(int(cut[62, 152]), 255)       # 36 px that were loose before the cut
+        self.assertEqual(int(cut[62, 100]), 255)       # and the body, untouched above the fade
+        heavy = np.array(source)
+        heavy[94:105, 20:56] = 255                     # the same band, four rows inside the window
+        kept = CLEAN.clip_only_alpha(heavy, window)
+        self.assertEqual(int(kept[94, 30]), 255)       # 144 px is a part, not a sliver
+        self.assertEqual(int(kept[62, 152]), 255)
+
+    def test_copying_a_mask_is_the_bytes_that_went_in(self):
+        # A clip-only run that cannot place a mask re-encodes nothing: lossless WebP round-trips
+        # through a decoder, so a rewritten file is a changed file, and a changed file is a card a
+        # reader has to compare that needed no comparing.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "in").mkdir()
+            (root / "out").mkdir()
+            MOD.write_alpha(served_with_torn_band(), root / "in" / "v1.webp")
+            CLEAN.copy_whole(root / "in", root / "out", "v1.webp")
+            self.assertEqual((root / "out" / "v1.webp").read_bytes(), (root / "in" / "v1.webp").read_bytes())
+            self.assertFalse(list((root / "out").glob("*.tmp")))
 
     def test_the_writer_a_cut_reaches_is_the_writer_the_plain_run_used(self):
         # The path that does not cut hands its boolean mask to the same two calls the write it
@@ -1182,7 +1405,30 @@ class GateRunTest(unittest.TestCase):
             self.assertNotIn("straight_side", row)
             self.assertTrue(row["pass"])
             self.assertEqual((root / "pass.txt").read_text(), "v-drifloon.webp\n")
-            self.assertIn("agreed=1", out.getvalue())
+            self.assertIn("by_agreement=1", out.getvalue())
+
+    def test_the_gate_reads_a_window_by_the_scan_of_its_own_row(self):
+        # Both jobs pick the rectangle the same way, or a report describes a cut nobody made: the
+        # record measured on the scan the row was grounded on answers even where the version's other
+        # printings spread past the slack, and it is that record's own layout that says whether the
+        # silhouette carries print. The sibling below is the full-art one, and it is not asked.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.build(root, body_and_cloud()[0])
+            path = self.rects_file(root, layout="halfart", image_key="objects/scan-one.PNG")
+            apart = {"ct_id": "2", "version": "v-drifloon", "layout": "bleed", "usable": True,
+                     "rect": {"x": 0, "y": 400, "w": 1000, "h": 400}, "image_key": "other.png"}
+            path.write_text(path.read_text() + json.dumps(apart) + "\n")
+            (root / "pass.txt").write_text("v-drifloon.webp\n")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(self.gate(root, "--report-only", "--rects", str(path)), 0)
+            self.assertIn("by_scan=1 by_agreement=0 not_clipped=0", out.getvalue())
+            row = self.report_row(root)
+            self.assertNotIn("text_under_mask", row)   # the record the scan named is a window card
+            self.assertGreater(row["covers_card"], 0)  # and the version was measured all the same
+            self.assertTrue(row["pass"])
+            self.assertEqual((root / "pass.txt").read_text(), "v-drifloon.webp\n")
 
     def test_enforce_fails_the_silhouette_that_holds_the_print(self):
         with tempfile.TemporaryDirectory() as tmp:
