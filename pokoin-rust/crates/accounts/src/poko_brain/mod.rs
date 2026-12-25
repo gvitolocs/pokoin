@@ -442,9 +442,10 @@ fn reads_as_other(text: &str, want: Lang, ignore: Option<&HashSet<String>>) -> b
 }
 
 /// The one retry taken when the answer came back in another language than the member wrote in.
-/// Its result is sent only when that result is not in a third language; an answer in the wrong
-/// language is still an answer, and is sent rather than an error. The third value says which
-/// answer was sent.
+/// The retry replaces that answer only when it reads as the pinned language: a retry in a third
+/// language, or too short to read, gives way to the first answer and is logged `retry-miss`. An
+/// answer in the wrong language is still an answer, and is sent rather than an error. The third
+/// value says which answer was sent.
 async fn ensure_reply_language(
     deps: &BrainDeps,
     budget: &TurnBudget,
@@ -476,10 +477,10 @@ async fn ensure_reply_language(
         Ok(retry) => {
             let attempts = retry.attempts;
             let retried = sanitize::sanitize_poko_output(&retry.content);
-            if reads_as_other(&retried, want, ignore) {
-                (answer.content.clone(), attempts, "retry-miss")
-            } else {
+            if answer_lang(&retried, ignore) == Some(want) {
                 (retry.content, attempts, "retried")
+            } else {
+                (answer.content.clone(), attempts, "retry-miss")
             }
         }
         Err(_) => (answer.content.clone(), 0, "retry-failed"),
