@@ -1,32 +1,35 @@
 /**
- * Fixture threads for `?pokoPreview` on /messages (dev and localhost only).
- * Imported lazily, so none of it reaches the production bundle path.
+ * Fixture threads for `?pokoPreview` on /messages (dev and localhost only). The file is
+ * imported from inside the preview effect, so it is a chunk of its own that a production
+ * page never asks for.
  * Shapes follow ANALYSIS-C029 P1: the block lives at `metadata.list` under
  * `metadata.kind === 'ranked_list'`, gain amounts in PKN, spread amounts in each
  * market's own currency.
  *
- * The cards are the catalogue's own — id, set, number and scan come from
- * market/public/review/ocr-expansions.json — so the preview draws real pictures
- * and the store addresses are the shapes `identity.js` builds.
+ * The cards are the catalogue's own — id, name, set and number from
+ * market/public/review/ocr-expansions.json — so the tiles lookup finds real scans and the
+ * card links are the desks this site answers at. No row carries a picture address: the
+ * block never sends one that is loaded (ANALYSIS-C029 P1 leaves `image` empty), and the
+ * scan of a row comes from its `cardId` alone.
  */
 
-/** id, name, set, number, scan — the catalogue's own path, served from the card CDN. */
+/** id, name, set, number — the catalogue's own path. */
 const CARDS = {
-  ampharos: ['474982', 'Ampharos ex', 'ex Starter Set: Fuecoco & Ampharos ex', '007/021', '/card-images/237491_ampharos-ex-007-021-ex-starter-set-fuecoco-ampharos-ex.jpg'],
-  arcanine: ['280856', 'Arcanine ex', 'Mirage Forest', '16/086', '/card-images/140428_arcanine-ex.jpg'],
-  armaldo: ['541602', 'Armaldo ex', 'ADV Promos', '013/ADV-P', '/card-images/270801_armaldo-ex-013-adv-promos.jpg'],
-  ninetales: ['240666', 'Alolan Ninetales GX', 'Guardians Rising', '22/145', '/card-images/120333_alolan-ninetales-gx-full-v4.jpg'],
-  azelf: ['244530', 'Azelf LV.X', 'Legends Awakened', '140/146', '/card-images/122265_azelf-lv-x-rare-holo-140-146-legends-awakened.jpg'],
-  charizardEx: ['522138', 'Charizard ex', '151', '006/165', '/card-images/261069_charizard-ex-006-165-151.jpg'],
-  blastoiseEx: ['522128', 'Blastoise ex', '151', '009/165', '/card-images/261064_blastoise-ex-009-165-151.jpg'],
-  charizardVstar: ['469888', 'Charizard VSTAR', 'Crown Zenith', '019/159', '/card-images/234944_charizard-vstar-ultra-rare-019-159-crown-zenith.jpg'],
-  charizardVmax: ['294510', 'Charizard VMAX', "Champion's Path", '074/073', '/card-images/147255_charizard-vmax-rainbow-rare-074-073-champion-s-path.jpg'],
-  rayquaza: ['470100', 'Rayquaza VMAX', 'Crown Zenith', '101/159', '/card-images/235050_rayquaza-vmax-ultra-rare-101-159-crown-zenith.jpg'],
-  blastoise: ['222298', 'Blastoise', 'Base Set', '2/102', '/card-images/111149_blastoise-rare-holo-2-102-base-set.jpg'],
-  charizardGx: ['224034', 'Charizard GX', 'Burning Shadows', '20/147', '/card-images/112017_charizard-gx-full-v4.jpg'],
-  espeon: ['224614', 'Espeon', 'Call of Legends', '4/95', '/card-images/112307_espeon-full-v4.jpg'],
-  lucario: ['227208', 'Lucario LV.X', 'DP Black Star Promos', 'DP12', '/card-images/113604_lucario-lv-x-full-v4.jpg'],
-  mew: ['517396', 'Mew ex', '151', '205/165', '/card-images/258698_mew-ex-hyper-rare-205-165-151.jpg'],
+  ampharos: ['474982', 'Ampharos ex', 'ex Starter Set: Fuecoco & Ampharos ex', '007/021'],
+  arcanine: ['280856', 'Arcanine ex', 'Mirage Forest', '16/086'],
+  armaldo: ['541602', 'Armaldo ex', 'ADV Promos', '013/ADV-P'],
+  ninetales: ['240666', 'Alolan Ninetales GX', 'Guardians Rising', '22/145'],
+  azelf: ['244530', 'Azelf LV.X', 'Legends Awakened', '140/146'],
+  charizardEx: ['522138', 'Charizard ex', '151', '006/165'],
+  blastoiseEx: ['522128', 'Blastoise ex', '151', '009/165'],
+  charizardVstar: ['469888', 'Charizard VSTAR', 'Crown Zenith', '019/159'],
+  charizardVmax: ['294510', 'Charizard VMAX', "Champion's Path", '074/073'],
+  rayquaza: ['470100', 'Rayquaza VMAX', 'Crown Zenith', '101/159'],
+  blastoise: ['222298', 'Blastoise', 'Base Set', '2/102'],
+  charizardGx: ['224034', 'Charizard GX', 'Burning Shadows', '20/147'],
+  espeon: ['224614', 'Espeon', 'Call of Legends', '4/95'],
+  lucario: ['227208', 'Lucario LV.X', 'DP Black Star Promos', 'DP12'],
+  mew: ['517396', 'Mew ex', '151', '205/165'],
 };
 
 const DAY = '2026-12-25';
@@ -37,11 +40,18 @@ function eurAsPkn(eur) {
 }
 
 function card(key) {
-  const [cardId, name, setName, cardNumber, image] = CARDS[key];
-  return { cardId, name, setName, cardNumber, image };
+  const [cardId, name, setName, cardNumber] = CARDS[key];
+  return { cardId, name, setName, cardNumber };
 }
 
-/** `?pokoPreview=list-gain`: rank, card, the two PKN asks, the gain. */
+/** What each period is called, and the day its first observation sits on. */
+const GAIN_META = {
+  1: { window: 'last 24 hours', from: '2026-12-24' },
+  7: { window: 'last 7 days', from: '2026-12-18' },
+  30: { window: 'last 30 days', from: '2026-11-25' },
+};
+
+/** PKN asks, and the gain, of the three periods the preview answers on its own. */
 const GAIN_PERIODS = {
   1: [
     [1, 'charizardEx', 4780, 5620, 17.6],
@@ -77,14 +87,7 @@ const GAIN_PERIODS = {
   ],
 };
 
-/** What each period is called, and the day its first observation sits on. */
-const GAIN_META = {
-  1: { window: 'last 24 hours', from: '2026-12-24' },
-  7: { window: 'last 7 days', from: '2026-12-18' },
-  30: { window: 'last 30 days', from: '2026-11-25' },
-};
-
-/** `?pokoPreview=list-spread`: rank, card, buy EUR, sell USD, spread, and one row without links. */
+/** rank, card, the two PKN asks, the gain, and one row of the spread list without links. */
 const SPREAD_ROWS = [
   [1, 'ampharos', 12.40, 21.90, 42.3, true],
   [2, 'armaldo', 6.18, 11.40, 58.2, true],
@@ -102,8 +105,10 @@ function slugify(name) {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 }
 
-function cardPath(one) {
-  return `/card/${one.cardId}-${slugify(one.name)}`;
+/** The desk of a card, in the form the router answers: the slug is only what the site
+ *  itself puts back on the id, and `pokoListRowTarget` rewrites it from the id anyway. */
+function cardPath(one, lang) {
+  return `/marketplace/${lang}/cards/${one.cardId}/${slugify(`${one.name} ${one.cardNumber}`)}`;
 }
 
 /** Cardmarket search, the way `cardmarketSearchUrl` writes it. */
@@ -126,15 +131,14 @@ function gainRow(rank, key, from, to, pct, days) {
     name: one.name,
     setName: one.setName,
     cardNumber: one.cardNumber,
-    path: cardPath(one),
-    image: one.image,
+    path: cardPath(one, 'en'),
     chip: { pct, direction: 'up', tone: 'gain' },
     // Prices are invented for the shape; the days the window spans are not.
     gain: { from, to, unit: 'PKN', fromDay: GAIN_META[days].from, toDay: DAY, observations: days + 1 },
   };
 }
 
-function spreadRow([rank, key, buy, sell, pct, linked]) {
+function spreadRow([rank, key, buy, sell, pct, linked], lang) {
   const one = card(key);
   return {
     rank,
@@ -142,8 +146,7 @@ function spreadRow([rank, key, buy, sell, pct, linked]) {
     name: one.name,
     setName: one.setName,
     cardNumber: one.cardNumber,
-    path: cardPath(one),
-    image: one.image,
+    path: cardPath(one, lang),
     chip: { pct, direction: 'up', tone: 'spread' },
     buy: {
       market: 'cardmarket',
@@ -164,7 +167,6 @@ function spreadRow([rank, key, buy, sell, pct, linked]) {
       url: linked ? tcgplayerUrl(one) : '',
     },
     spread: { pct, unit: 'EUR', direction: 'cardmarket→tcgplayer' },
-    link: `/it/card/${one.cardId}-${slugify(one.name)}`,
   };
 }
 
@@ -194,7 +196,7 @@ const SPREAD_BLOCK = {
   fx: { eurUsd: 1.163, asOf: '2026-12-24' },
   currencyMode: 'market-native',
   total: SPREAD_ROWS.length,
-  rows: SPREAD_ROWS.map(spreadRow),
+  rows: SPREAD_ROWS.map((row) => spreadRow(row, 'it')),
   footnote: {
     id: 'spread-disclaimer',
     lang: 'it',
@@ -248,6 +250,8 @@ export const POKO_PREVIEW_FIXTURES = {
     locked: false,
     events: [ask('Quali carte hanno lo spread maggiore?', 0), answer('Ecco le dieci con lo spread più ampio tra i due mercati.', SPREAD_BLOCK, 1)],
   },
+  // The refusal the assistant writes when the member has no Silver: an answer like any
+  // other, with no block on it, and the thread's own lock above the composer.
   locked: {
     locked: true,
     events: [
@@ -261,7 +265,7 @@ export const POKO_PREVIEW_FIXTURES = {
         listings: [],
         images: [],
         source: 'assistant',
-        metadata: { kind: 'seller_notice', provider: 'poko', model: '', elapsedMs: 0 },
+        metadata: { provider: 'poko', model: '', elapsedMs: 340 },
         turnId: 't2',
         createdAt: '2026-12-25T09:02:30.000Z',
       },
