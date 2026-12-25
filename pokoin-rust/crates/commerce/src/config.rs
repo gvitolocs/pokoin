@@ -290,7 +290,7 @@ impl CommerceConfig {
             bitcoin_settlement_address: env_first(&["BITCOIN_SETTLEMENT_ADDRESS"]),
             bitcoin_min_confirmations: env_i64("BITCOIN_MIN_CONFIRMATIONS", 1),
             packlink_api_key: env_first(&["PACKLINK_API_KEY"]),
-            silver_price_pkn: env_i64("SILVER_PRICE_PKN", SILVER_PRICE_PKN),
+            silver_price_pkn: SILVER_PRICE_PKN,
             pokoin_treasury_username: env_first(&["POKOIN_TREASURY_USERNAME"])
                 .unwrap_or_else(|| "pokoin".into()),
             earn_pkn_inbox: env_first(&["EARN_PKN_INBOX"])
@@ -311,8 +311,10 @@ impl CommerceConfig {
     }
 }
 
-/// Silver membership price in site PKN (one year). `market/src/silver.js`
-/// shows the same price; keep them equal.
+/// Silver membership price in site PKN (one year), and the only source for it:
+/// `CommerceConfig::silver_price_pkn` is this constant, so the environment is
+/// never read for this price. `market/src/silver.js` shows the same price; keep
+/// them equal.
 pub const SILVER_PRICE_PKN: i64 = 1000;
 
 impl Default for CommerceConfig {
@@ -407,5 +409,13 @@ mod tests {
     #[test]
     fn silver_price_is_a_thousand_pkn() {
         assert_eq!(SILVER_PRICE_PKN, 1000);
+    }
+
+    /// A configuration built the way `Default` builds it reports the constant as
+    /// the price, so the charge and the shown price cannot diverge.
+    #[test]
+    fn silver_price_pkn_comes_from_the_constant() {
+        let config = super::CommerceConfig::default();
+        assert_eq!(config.silver_price_pkn, SILVER_PRICE_PKN);
     }
 }
