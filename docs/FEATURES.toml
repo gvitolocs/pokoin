@@ -565,8 +565,8 @@ status = "partial"
 id = "poko-assistant"
 name = "User chats with the Poko assistant and plays poko bets"
 money = false
-entry = ["solid/src/lib/poko-thread.js", "solid/src/components/profile/TelegramConnectPanel.jsx"]
-proof = ["pokoin-rust/crates/accounts/tests/router_contract.rs"]
+entry = ["solid/src/lib/poko-thread.js", "solid/src/components/profile/TelegramConnectPanel.jsx", "pokoin-rust/crates/accounts/src/domain/silver.rs"]
+proof = ["pokoin-rust/crates/accounts/tests/router_contract.rs", "pokoin-rust/crates/accounts/tests/router_contract.rs::poko_chat_post_without_silver_is_refused_and_writes_nothing"]
 status = "partial"
 
 [[flow]]

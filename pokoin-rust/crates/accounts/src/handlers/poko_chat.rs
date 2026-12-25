@@ -855,8 +855,15 @@ async fn poko_chat_inner(
         ));
     }
 
-    // POST reaches here only after the GET branch returned. Silver members ask
-    // the assistant; everyone else keeps reading their transcript above.
+    if chat_rate_limited(state, headers).await {
+        return Ok(json_with_cors(
+            StatusCode::TOO_MANY_REQUESTS,
+            json!({ "error": "Too many messages, please slow down." }),
+        ));
+    }
+
+    // Every POST has now spent its slice of the route limit. Silver members ask
+    // the assistant; everyone else keeps reading their transcript on the GET path.
     let user = firestore.doc(format!("users/{}", claims.uid)).get().await?;
     let now_ms = state.clock().now().timestamp_millis();
     if !silver::is_silver_member(user.as_ref(), now_ms) {
@@ -866,13 +873,6 @@ async fn poko_chat_inner(
                 "error": "Poko Pro AI is part of Pokoin Silver.",
                 "code": "silver_required",
             }),
-        ));
-    }
-
-    if chat_rate_limited(state, headers).await {
-        return Ok(json_with_cors(
-            StatusCode::TOO_MANY_REQUESTS,
-            json!({ "error": "Too many messages, please slow down." }),
         ));
     }
 
