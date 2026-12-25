@@ -1884,7 +1884,10 @@
    assistive technology, so the card is reachable once and not twice. */
 .poko-list-thumb-link {
   grid-column: 2;
+  /* The link is the box and nothing more: it carries a block-level thumb and no text, and a
+     line of its own would stand the row a line-height taller than the picture. */
   display: block;
+  line-height: 0;
   border-radius: 4px;
 }
 
@@ -1901,6 +1904,11 @@
 }
 
 .poko-list-thumb {
+  /* A span is inline until it is told otherwise, and an inline box takes no width, no height
+     and no clipping: block-level is what makes the 34 × 47 stand in every state of a row — a
+     scan loaded, a scan on its way, and a card the catalogue has no picture of, when the box
+     has no content at all to give it a size. */
+  display: block;
   position: relative;
   width: 34px;
   height: 47px;
