@@ -7,6 +7,7 @@ import {
   ART_RECT_PAINTING,
   ART_TILE_ASPECT_TALL,
   ART_TILE_ASPECT_WIDE,
+  artCardBox,
   artCutFor,
   artCutVars,
   artFamiliesFor,
@@ -67,7 +68,8 @@ function gridBox(columnWidth, rows = 1, gap = 16) {
 /**
  * The placement `market/src/art-cut.css` computes for the two-row cell, in CSS
  * percentages turned back into pixels: the rectangle fitted into the box whole and
- * centred in it. The three `min()` expressions in that rule are this one number.
+ * centred in it. That rule writes this one number once, as `--art-card-wide`, and reads
+ * it for the box, the left and the top.
  * `image*` is the card as a whole; the rest is the region the cell shows.
  */
 function boxPlacement(rectangle, box) {
@@ -805,17 +807,422 @@ test('the crop lives in one stylesheet that both bundles import', () => {
   // The two-row cell is placed from its own box, in container units, and the box is
   // the only thing that decides it: the cell's named aspect is not read.
   assert.match(crop, /container-type: size/);
-  assert.ok(crop.includes('100cqw / var(--art-width)'), 'the tall placement starts from the rectangle');
-  assert.equal(
-    (crop.match(/min\(100cqw \/ var\(--art-width\), 100cqh \* var\(--card-ratio\) \/ var\(--art-height\)\)/g) || []).length,
-    2,
-    'the three min() expressions are one number written twice for left and top',
+  assert.match(
+    crop,
+    /--art-card-wide: min\(\s*100cqw \/ var\(--art-view-width\),\s*100cqh \* var\(--card-ratio\) \/ var\(--art-view-height\)\s*\)/,
+    'the tall cell writes its card box once, from the region the cell shows',
   );
-  // The whole-card placeholder and the un-cut scan are never cropped.
-  assert.match(crop, /img:not\(\.art-figure-layer\):not\(\.art-clean-base\):not\(\.missing-card\)/);
+  assert.equal(
+    (crop.match(/min\(/g) || []).length,
+    2,
+    'the card box is written once in the cell\'s units and once in container units, never a third time',
+  );
+  assert.equal(
+    (crop.match(/var\(--art-card-wide\)/g) || []).length,
+    3,
+    'its width, its left and its top read that one box',
+  );
+  // Which images the crop is laid on: the two that show the picture — the scan, and the
+  // clean base that is that scan with the figure erased, which has to sit on the same
+  // picture or the card's printed text does not dissolve under a lifting figure. Neither
+  // cut-out layer is in it: an alpha map covers the card, and cropping it would clip the
+  // figure that is about to lift out of it. Nor is the whole-card placeholder, which is a
+  // card and not a picture cut out of one. Both halves of the crop start at the cell
+  // element, so they weigh the same and a tile rule arriving after this file cannot put a
+  // box on one image of a cell and a crop on another.
+  assert.match(
+    crop,
+    /^[ \t]+span\.art-cut > img:not\(\.art-figure-layer\):not\(\.missing-card\) \{$/m,
+    'the crop draws the scan and the clean base, and no cut-out layer or placeholder',
+  );
+  assert.ok(!crop.includes(':not(.art-clean-base)'), 'the clean base is not kept out of the crop');
   // A shop row keeps its fixed thumbnail box: only a tile the helper cut is cropped.
   assert.match(market, /\.shop-card img:not\(\.art-cut img\)/);
   // The review sheet's tall box is the grid's own box: two tracks and the row gap, so
   // a test of the sheet cannot read a box the album never hands a tile.
   assert.match(market, /\.cuts-tile \.tile-album\.tile-tall\s*\{[^}]*126 \/ 88[^}]*--cuts-gap/);
+});
+
+/**
+ * Where a card actually sits under the modern crop: the rectangle is fitted into the
+ * cell's own box with `--art-fit` and centred there, and the card is that picture
+ * grown back to its full size. This is the box the scan shows, and every hover layer
+ * has to be laid out at it, or the figure lifts off its own place in the picture.
+ */
+function scanCardBox(rectangle, cell, fit = 'contain') {
+  const region = { width: rectangle.width * 63, height: rectangle.height * 88 };
+  const scale = (fit === 'cover' ? Math.max : Math.min)(
+    cell.width / region.width,
+    cell.height / region.height,
+  );
+  const drawn = { width: region.width * scale, height: region.height * scale };
+  return {
+    left: (cell.width - drawn.width) / 2 - rectangle.left * 63 * scale,
+    top: (cell.height - drawn.height) / 2 - rectangle.top * 88 * scale,
+    width: 63 * scale,
+    height: 88 * scale,
+  };
+}
+
+/** The tile pixel a card point lands on, read through the box an image is laid out at. */
+function tilePixel(box, point) {
+  return { x: box.left + point.left * box.width, y: box.top + point.top * box.height };
+}
+
+/**
+ * One box, two ways: the card box `artCardBox` returns — which is what `art-cut.css`
+ * lays every image of the cell out at — is the card box the scan draws, within half a
+ * CSS pixel, and the same card points land on the same tile pixels through both.
+ */
+function assertOneCardBox(rectangle, cell, fit, label) {
+  const lifted = artCardBox(rectangle, { cell, fit });
+  const drawn = scanCardBox(rectangle, cell, fit);
+  for (const key of RECT_KEYS) {
+    assert.ok(
+      Math.abs(lifted[key] - drawn[key]) <= 0.5,
+      `${label}: an image is laid out ${lifted[key]} ${key}, the scan draws it at ${drawn[key]}`,
+    );
+  }
+  const points = [
+    ['card centre', { left: 0.5, top: 0.5 }],
+    ['top of the picture', { left: rectangle.left, top: rectangle.top }],
+    [
+      'far corner of the picture',
+      { left: rectangle.left + rectangle.width, top: rectangle.top + rectangle.height },
+    ],
+  ];
+  for (const [name, point] of points) {
+    const here = tilePixel(drawn, point);
+    const there = tilePixel(lifted, point);
+    assertNear(there.x, here.x, `${label}: ${name} across the tile`, 0.5);
+    assertNear(there.y, here.y, `${label}: ${name} down the tile`, 0.5);
+  }
+  return lifted;
+}
+
+test('the layers of a two-row tile stand at the scan\'s own card box', () => {
+  // Illustration Rare in the tile this contract was measured on: a 308 x 441 cell cut
+  // to 0.227, 0.1, 0.546, 0.58 of its card, and the two-row box the grid hands a
+  // 308 px column. A layer sized to that cell instead of to the card sits 308 wide at
+  // the offsets of a 544-wide card, which draws the figure up-left of the tile.
+  const measured = ART_FULL_ART_FAMILIES.illustration.rect;
+  assertRectNear(measured, rect(0.227, 0.1, 0.546, 0.58), 'the crop that was measured');
+  const cell = { width: 308, height: 441 };
+  const lifted = assertOneCardBox(measured, cell, 'contain', 'a 308x441 album tile');
+  assertNear(lifted.width, 544.34, 'the card is wider than the cell', 0.1);
+  assertNear(lifted.height, 760.34, 'and taller by the card\'s own ratio', 0.1);
+  assert.ok(lifted.left < 0 && lifted.top < 0, 'so it starts outside the cell, on both axes');
+  assertOneCardBox(measured, gridBox(308, 2), 'contain', 'a two-row tile at a 308px column');
+  assertOneCardBox(measured, gridBox(234, 2), 'contain', 'a two-row tile at a 234px column');
+});
+
+test('a one-row album tile, and a cell that trims its window, keep that one box too', () => {
+  for (const [id, row] of Object.entries(ART_WINDOW_FAMILIES)) {
+    for (const column of [234, 308]) {
+      // A one-row album cell is a leftover rotated 90°: 88 wide to 63 high, the shape
+      // the helper publishes as `--art-cell-aspect`.
+      const cell = { width: column, height: column / ART_TILE_ASPECT_WIDE };
+      assertOneCardBox(row.rect, cell, 'contain', `${id} in a ${column}px window tile`);
+      // The shop and suggest cells trim the window to their box instead of fitting it.
+      assertOneCardBox(row.rect, cell, 'cover', `${id} in a ${column}px trimmed cell`);
+    }
+  }
+});
+
+test('a tile that crops nothing still lays its layers on the scan', () => {
+  const whole = rect(0, 0, 1, 1);
+  const cells = [
+    ['window', { width: 308, height: 308 / ART_TILE_ASPECT_WIDE }],
+    ['two-row', gridBox(308, 2)],
+  ];
+  for (const [name, cell] of cells) {
+    const box = assertOneCardBox(whole, cell, 'contain', `an uncropped ${name} tile`);
+    // Nothing was trimmed, so the card sits inside its cell and spills over no tile.
+    assert.ok(box.left >= -0.01 && box.top >= -0.01, `${name}: the card is inside the cell`);
+    assert.ok(
+      box.width <= cell.width + 0.01 && box.height <= cell.height + 0.01,
+      `${name}: the card is no bigger than the cell`,
+    );
+    assertNear(box.left + box.width / 2, cell.width / 2, `${name}: centred across`);
+    assertNear(box.top + box.height / 2, cell.height / 2, `${name}: centred down`);
+  }
+});
+
+/** The cell an inline placement is told in percentages: a 100-wide cell, `cellAspect`
+ * tall, where a `0` aspect means the cell wears the picture's own shape. */
+function inlineCell(rectangle, options) {
+  return artCardBox(rectangle, {
+    cellAspect: Number(options.cellAspect) || artRectAspect(rectangle),
+    fit: options.fit,
+    cellWidth: 100,
+  }).cell;
+}
+
+/**
+ * The card box `artTileImageStyles` tells a component to draw itself at, read back in
+ * pixels: its percentages are of the cell, which is a 100-wide one here.
+ */
+function imageStyleBox(rectangle, options) {
+  const styles = artTileImageStyles(rectangle, options);
+  const cell = inlineCell(rectangle, options);
+  const percent = (value) => Number.parseFloat(value) / 100;
+  return {
+    left: percent(styles.left) * cell.width,
+    top: percent(styles.top) * cell.height,
+    width: percent(styles.width) * cell.width,
+    height: (percent(styles.width) * cell.width) / ART_CUT_CARD_RATIO,
+  };
+}
+
+test('the inline placement a component draws with is the same box again', () => {
+  // The careers shot writes the crop into a style attribute instead of reading the
+  // stylesheet, so its arithmetic has to land on the cell's one card box as well.
+  for (const [id, row] of Object.entries(ART_WINDOW_FAMILIES)) {
+    for (const fit of ['contain', 'cover']) {
+      const options = { cellAspect: ART_TILE_ASPECT_WIDE, fit };
+      const drawn = artCardBox(row.rect, { ...options, cellWidth: 100 });
+      assertRectNear(imageStyleBox(row.rect, options), drawn, `${id} ${fit}`, 0.001);
+    }
+  }
+  const illustration = ART_FULL_ART_FAMILIES.illustration.rect;
+  const auto = { cellAspect: 0, fit: 'contain' };
+  assertRectNear(
+    imageStyleBox(illustration, auto),
+    artCardBox(illustration, { cellAspect: artRectAspect(illustration), cellWidth: 100 }),
+    'a cell of the picture\'s own shape',
+    0.001,
+  );
+});
+
+/** A CSS product or quotient, with `var()`s filled from the numbers a tile is given and
+ * container units read against the cell it got: enough of the grammar to work the two
+ * card-box expressions out, so the stylesheet's arithmetic is checked against the
+ * helper's instead of against a copy of itself. */
+function cssMath(expression, vars, cell) {
+  let value = null;
+  let pending = null;
+  for (const token of expression.split(/([*/])/)) {
+    const atom = token.trim();
+    if (!atom) continue;
+    if (atom === '*' || atom === '/') {
+      pending = atom;
+      continue;
+    }
+    const filled = atom
+      .replace(/var\((--[\w-]+)\)/g, (_, name) => {
+        assert.ok(vars[name] !== undefined, `the crop reads ${name}, which no helper writes`);
+        return String(vars[name]);
+      })
+      .replace(/([\d.]+)cqw/g, (_, size) => String((Number(size) * cell.width) / 100))
+      .replace(/([\d.]+)cqh/g, (_, size) => String((Number(size) * cell.height) / 100));
+    const number = Number(filled);
+    assert.ok(Number.isFinite(number), `the crop writes no number in "${atom}"`);
+    if (pending === '*') value *= number;
+    else if (pending === '/') value /= number;
+    else value = number;
+    pending = null;
+  }
+  assert.ok(pending === null, `the crop leaves "${expression}" open on an operator`);
+  return value;
+}
+
+test('the box the stylesheet writes is the box the helper returns', () => {
+  const crop = readFileSync(new URL('./art-cut.css', import.meta.url), 'utf8');
+  const cellTerms = crop.match(/--art-card-k: min\(([^;]*)\);/);
+  const containerTerms = crop.match(/--art-card-wide: min\(([\s\S]*?)\);/);
+  assert.ok(cellTerms && containerTerms, 'each branch writes its card box as one min()');
+  const boxOf = (terms, vars, cell) => Math.min(...terms.split(',').map((t) => cssMath(t, vars, cell)));
+  // Every cell a cut tile is drawn in. `cell` is built from the aspect the helper
+  // published, so the stylesheet and the helper are read the same box, not two.
+  const cases = [
+    ['a wide album window', ART_WINDOW_FAMILIES.swsh.rect, 'contain', ART_TILE_ASPECT_WIDE],
+    ['the painting band', ART_WINDOW_FAMILIES.painting.rect, 'contain', ART_TILE_ASPECT_WIDE],
+    ['a trimmed row thumb', ART_WINDOW_FAMILIES.wotc.rect, 'cover', ART_TILE_ASPECT_WIDE],
+    ['a trimmed suggestion', ART_WINDOW_FAMILIES.sm.rect, 'cover', ART_TILE_ASPECT_WIDE],
+    ['a full art in a wider cell', ART_FULL_ART_FAMILIES.illustration.rect, 'contain', ART_TILE_ASPECT_WIDE],
+    ['a box of the picture\'s own shape', ART_FULL_ART_FAMILIES.trainer.rect, 'contain', 0],
+  ];
+  for (const [label, rectangle, fit, aspect] of cases) {
+    const vars = artTileStyles(rectangle, { cellAspect: aspect, fit });
+    const cell = { width: 308, height: 308 / vars['--art-cell-aspect'] };
+    assertNear(
+      artCardBox(rectangle, { cell, fit }).width,
+      cell.width * boxOf(cellTerms[1], vars, cell),
+      `${label}: the cell's own card box`,
+      0.01,
+    );
+  }
+  // The two-row cell is the one box the grid sizes, so its card box is spelled in
+  // container units against the box a column of that width really hands it.
+  const illustration = ART_FULL_ART_FAMILIES.illustration.rect;
+  const tall = artTileStyles(illustration, { cellAspect: ART_TILE_ASPECT_TALL, fit: 'contain' });
+  for (const column of [234, 308]) {
+    const cell = gridBox(column, 2);
+    assertNear(
+      artCardBox(illustration, { cell, fit: 'contain' }).width,
+      boxOf(containerTerms[1], tall, cell),
+      `a two-row tile at a ${column}px column: the card box in container units`,
+      0.01,
+    );
+  }
+});
+
+/** Every `{selector, body}` of `css` that paints `word` — a rule whose last selector
+ * part carries it. At-rules are walked into, so a rule under `@media` or `@supports`
+ * cannot hide from this file, and a tile that merely asks whether a figure layer is
+ * in it is not a rule about that layer. */
+function rulesPainting(css, word) {
+  const source = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const rules = [];
+  let from = 0;
+  for (let i = 0; i < source.length; i += 1) {
+    if (source[i] !== '{') continue;
+    let depth = 1;
+    let end = i + 1;
+    for (; end < source.length && depth > 0; end += 1) {
+      if (source[end] === '{') depth += 1;
+      else if (source[end] === '}') depth -= 1;
+    }
+    const body = source.slice(i + 1, end - 1);
+    if (body.includes('{')) {
+      from = i + 1;
+      continue;
+    }
+    const selector = source.slice(from, i).trim();
+    // What the rule paints: the last part of each complex selector, with any `:has()`
+    // condition and any `:not()` exclusion taken off it.
+    const subjects = selector
+      .replace(/:(?:has|not|is|where|matches)\([^)]*\)/g, '')
+      .split(',')
+      .map((complex) => complex.trim().split(/[\s>+~]+/).filter(Boolean).pop() || '');
+    if (subjects.some((subject) => subject.includes(word))) rules.push({ selector, body });
+    from = end;
+    i = end - 1;
+  }
+  return rules;
+}
+
+/** The declarations of a rule body that decide a box, not a paint. */
+function boxDeclarations(body) {
+  const decided = [
+    'inset', 'position', 'left', 'right', 'top', 'bottom', 'width', 'height',
+    'min-width', 'max-width', 'min-height', 'max-height', 'margin', 'aspect-ratio',
+    'object-fit', 'object-position', 'object-view-box',
+  ];
+  return body
+    .split(';')
+    .map((line) => line.split(':')[0].trim().replace(/^-(?:webkit|moz)-/, ''))
+    .filter((name) => decided.includes(name));
+}
+
+test('one rule boxes the scan and all three hover layers, from one card box', () => {
+  const crop = readFileSync(new URL('./art-cut.css', import.meta.url), 'utf8');
+  const market = readFileSync(new URL('./styles.css', import.meta.url), 'utf8');
+  const landing = readFileSync(new URL('../../home/home.css', import.meta.url), 'utf8');
+  const placement = crop.match(/([^\n}]*)\{\s*position: absolute;\s*width: calc\(100% \* var\(--art-card-k\)\)/);
+  assert.ok(placement, 'the crop places every image of a cell at its card box');
+  assert.equal(
+    placement[1].trim(),
+    'span.art-cut > img',
+    'one rule reaches the scan and the three layers alike, on a tile as on a row',
+  );
+  // The box is written once, on the cell, from the region that cell shows and the cell's
+  // own shape — the fit `--art-fit` draws that region at. Both placements read the same
+  // numbers, so an edit to one of them cannot move the scan and leave a layer behind.
+  const cardK = crop.match(/--art-card-k: min\(([^;]*)\);/);
+  assert.ok(cardK, 'the cell defines its card box once, as the fit that shows the region');
+  for (const read of ['--art-view-width', '--art-view-height', '--card-ratio', '--art-cell-aspect']) {
+    assert.ok(cardK[1].includes(`var(${read})`), `the card box reads ${read}`);
+  }
+  const regionRead = (body) => ['left', 'top', 'width', 'height']
+    .filter((part) => body.includes(`var(--art-view-${part})`));
+  const placementBody = crop.slice(placement.index).match(/\{([^}]*)\}/)[1];
+  // The two-row branch re-describes that box in container units and nothing else, so
+  // a later change to the shape of the card cannot be made for one image only.
+  const tall = crop.match(/:where\(\.tile-album\.tile-tall\) span\.art-cut > img/);
+  assert.ok(tall, 'the two-row cell places the same images, not a subset of them');
+  const tallBody = crop.slice(tall.index).match(/\{([^}]*)\}/)[1];
+  assert.deepEqual(
+    boxDeclarations(tallBody),
+    ['width', 'left', 'top'],
+    'the two-row branch re-describes the box and no other part of the placement',
+  );
+  assert.deepEqual(
+    regionRead(tallBody),
+    regionRead(placementBody),
+    'both placements read the same region of the card',
+  );
+  const painted = rulesPainting(market, 'art-figure-layer');
+  assert.ok(painted.length, 'the layers are styled somewhere, so the check below reads something');
+  for (const layer of ['art-clean-base', 'art-figure-layer', 'art-figure-hover', 'art-figure-shadow']) {
+    for (const [name, css] of [['art-cut.css', crop], ['styles.css', market], ['home.css', landing]]) {
+      for (const rule of rulesPainting(css, layer)) {
+        // Not in the idle phase, not in either hover phase, not on a narrow screen and
+        // not with motion switched off: a box of its own moves a layer off the scan.
+        assert.deepEqual(
+          boxDeclarations(rule.body),
+          [],
+          `${name} boxes .${layer} as itself: ${rule.selector} sets ${boxDeclarations(rule.body).join(', ')}`,
+        );
+      }
+    }
+  }
+});
+
+/**
+ * CSS specificity as `classes * 10 + elements`, which settles every tie this file
+ * needs: no rule here carries an id. A functional pseudo weighs its argument, not
+ * itself, and `:where()` weighs nothing — the only reason the two-row rule may be
+ * quiet about the tile it places.
+ */
+function specificity(selector) {
+  const flat = selector
+    .replace(/:where\([^)]*\)/g, '')
+    .replace(/:(?:not|is|has|matches)\(/g, '(');
+  const classParts = flat.match(/\[[^\]]*\]|\.[A-Za-z][-\w]*|::?[A-Za-z][-\w]*/g) || [];
+  const rest = flat.replace(/\[[^\]]*\]|\.[A-Za-z][-\w]*|::?[A-Za-z][-\w]*/g, ' ');
+  const elements = rest.match(/(?:^|[\s>+~])(?:a|article|button|div|figure|img|input|p|section|span|ul)\b/g) || [];
+  return classParts.length * 10 + elements.length;
+}
+
+test('the crop outranks the tile rules that box an image', () => {
+  const crop = readFileSync(new URL('./art-cut.css', import.meta.url), 'utf8');
+  const market = readFileSync(new URL('./styles.css', import.meta.url), 'utf8');
+  const tile = readFileSync(new URL('../../solid/src/components/CardTile.jsx', import.meta.url), 'utf8');
+  // What else a live tile hands an image: these size it to the tile — 100% wide, 63:88,
+  // `object-fit: cover` — and they arrive after the crop, which styles.css imports at its
+  // top. On a tie the tile wins, and a layer comes out the width of the cell while it is
+  // still offset as if it were the card, which draws the figure up-left of it. Rules that
+  // reach an image through `>` are not here: a cut cell's images are children of the
+  // `.art-cut` span, which is the child of `.tile-art`, so a child rule cannot box one.
+  const rivals = ['.tile img', '.tile-art img', '.hero-art img'];
+  for (const selector of rivals) {
+    assert.ok(
+      market.includes(`${selector} {`) || market.includes(`${selector},`),
+      `${selector} still boxes a tile image`,
+    );
+  }
+  // Both halves of the crop: the card box every image is laid out at, and the region a
+  // browser that can crop draws the picture into. Either one losing moves a layer, and
+  // the second lost weight as soon as `.art-clean-base` joined the crop.
+  const selectors = [
+    crop.match(/^([^}\n]*)\{\s*position: absolute;/m)?.[1]?.trim(),
+    crop.match(/^([^}\n]*)\{\s*inset: 0;/m)?.[1]?.trim(),
+  ];
+  for (const owned of selectors) {
+    assert.ok(owned, 'the crop places its images somewhere');
+    for (const selector of rivals) {
+      assert.ok(
+        specificity(owned) > specificity(selector),
+        `${selector} (${specificity(selector)}) cannot outbox ${owned} (${specificity(owned)})`,
+      );
+    }
+  }
+  // The album's own shapes do box every image under `.tile-art`, heavily — and those are
+  // exactly the two tiles that draw no crop, so no layer of theirs can be boxed at all.
+  assert.match(
+    tile,
+    /cut=\{cut\(\) && !landscape\(\) && !item\(\)\}/,
+    'the item and landscape tiles, which box their images to the tile, mount no cut cell',
+  );
 });
