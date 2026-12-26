@@ -296,9 +296,9 @@ not a frosted rectangle with a hard top line. `.tile-art::before` sits
 above the scan (z-index 1) with the same leftover shade on the top cut.
 The crop mask fades the first ~14px so the cut is not a hard knife. Window
 tiles width-fit and vertically center the era illustration in 88∶63
-(Giuseppe: center, not zoom). A two-row cell crops the painting to its
-full-art family rectangle, centred, so the span is painting and never the
-card's chrome, not a shade band under the scan.  
+(Giuseppe: center, not zoom). A two-row cell shows the whole of its
+full-art family rectangle, centred, so the span is the card painting inside its
+printed border — never a zoomed detail, never a shade band under the scan.  
 Illustration / full-art / Trainer Gallery / Hidden Fates Shiny Vault
 printings use `.tile-tall` (`grid-row: span 2`, stretch to two cells plus
 the gap) **only from Black & White onward** (when Full Art exists).
@@ -335,34 +335,34 @@ window because the leftover has cream paint or a dark HP overlay
 (Beautifly IR, Accelgor IR).
 The box is two regular album tiles tall: **88∶126** (`ART_TILE_ASPECT_TALL`), and in
 the real grid it is `column × (2·column·63/88 + gap)` — a little narrower than the
-named aspect, because the two rows have a gap between them. The painting inside is
-that card's full-art family rectangle, **shown whole** (`fit: contain`): every
-rectangle below is cut to the aspect of the grid's box (`ART_TALL_RECT_ASPECT`
-= 0.674), so the cell fills the span and no family is trimmed by the box. The
-placement is computed from the box the element actually has, in container units
-(`art-cut.css`), which is why a two-row tile shows the same picture at a 234 px column
-and at a 338 px one: one axis loses at most ~1.5% of the cell to a band, and the
-hover silhouette layers land on the same rectangle as the base scan. On the
-`/artwork/cuts` sheet the blue outline is the rectangle, and it sits inside the tile by
-the same margin. HP/name on full-art is overlay on that painting. Suggest, the shop
+named aspect, because the two rows have a gap between them. A full art is the whole
+card painting and that box is nearly card-shaped, so every family below wears one
+rectangle: **0.062, 0.035, 0.876, 0.930** — the card inside its printed border, centred
+(`ART_TALL_RECT_TOP` + `ART_TALL_RECT_HEIGHT` / 2 = 0.5), cut to the aspect of the
+grid's box (`ART_TALL_RECT_ASPECT` = 0.674) and **shown whole** (`fit: contain`), so
+the cell fills the span and no painting is blown up. The placement is computed from
+the box the element actually has, in container units (`art-cut.css`), which is why a
+two-row tile shows the same picture at a 234 px column and at a 338 px one: one axis
+loses at most ~1.5% of the cell to a band, and the hover silhouette layers land on the
+same rectangle as the base scan. On the `/artwork/cuts` sheet the blue outline is
+that rectangle. HP/name on full-art is overlay on that painting. Suggest, the shop
 cell and the zoom are one box of the painting band, not a two-row cell
 (`cutSurface` is album-only).
 
-| Full-art family | Prints | Fractions L,T,W,H | Stops at | Numbers |
-| --- | --- | --- | --- | --- |
-| `tag-team` | SM Tag Team GX (two subjects side by side) | 0.296, 0.114, 0.409, 0.434 | 0.55 | provisional |
-| `gx-ex` | regular GX, XY/SM era ex full art | 0.281, 0.130, 0.438, 0.465 | 0.60 | provisional |
-| `v-vmax` | V / VMAX / VSTAR / V-UNION | 0.255, 0.115, 0.490, 0.520 | 0.66 | provisional |
-| `ex-modern` | Scarlet & Violet / Mega ex full art | 0.281, 0.130, 0.438, 0.465 | 0.61 | provisional |
-| `illustration` | Illustration Rare | 0.227, 0.100, 0.546, 0.580 | 0.70 | provisional |
-| `special-illustration` | Special Illustration Rare / Alt Art | 0.227, 0.100, 0.546, 0.580 | 0.70 | provisional |
-| `trainer` | Supporter / item / stadium full art | 0.246, 0.140, 0.508, 0.540 | 0.68 | provisional |
-| `default` | a bleed card no full-art family claimed | 0.237, 0.110, 0.527, 0.560 | 0.70 | provisional |
+| Full-art family | Prints | Numbers |
+| --- | --- | --- |
+| `tag-team` | SM Tag Team GX (two subjects side by side) | provisional |
+| `gx-ex` | regular GX, XY/SM era ex full art | provisional |
+| `v-vmax` | V / VMAX / VSTAR / V-UNION | provisional |
+| `ex-modern` | Scarlet & Violet / Mega ex full art | provisional |
+| `illustration` | Illustration Rare | provisional |
+| `special-illustration` | Special Illustration Rare / Alt Art | provisional |
+| `trainer` | Supporter / item / stadium full art | provisional |
+| `default` | a bleed card no full-art family claimed | provisional |
 
 Every one of these is **provisional** — an estimate, not a pixel measurement — and
-every one is a tall rectangle whose whole area is shown, starts below the name and HP
-line, and ends above the first attack line (`firstAttack`, never below 0.70; asserted
-in `market/src/art-cut.test.js`).
+every one is the whole painting, asserted in `market/src/art-cut.test.js`. A family
+names which cards a tile reports under, never a different rectangle.
 **Energy and Spirit Link** stay `.tile-item` full leftover
 (`object-fit: contain`). Potion, Super Potion, and Clefairy Doll use the
 era illustration window — Original / Base Set has no full-art leftover

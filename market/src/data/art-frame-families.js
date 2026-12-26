@@ -7,16 +7,15 @@
  *                    do not change it without a new measurement.
  *   `provisional`  — an estimate, to be replaced with a measurement from the
  *                    /artwork/cuts contact sheet before it ships.
- * `firstAttack` names the card-height fraction where the row below the picture
- * begins; a two-row rectangle never reaches it.
  *
  * `fallback: true` marks the row a print with no recognized era is pushed to.
  * Its numbers are measured, but the tile wearing them was not measured, so
  * `art-cut.js` reports that tile as `fallback` and never as `measured`.
  *
  * `ART_WINDOW_FAMILIES` sizes the one-row illustration box.
- * `ART_FULL_ART_FAMILIES` sizes the two-row painting cell; those rectangles are
- * portrait, at `ART_TALL_RECT_ASPECT`, so the cell shows each one whole.
+ * `ART_FULL_ART_FAMILIES` sizes the two-row painting cell: a full art is the whole
+ * painting and that cell is nearly card-shaped, so every row is the card inside its
+ * printed border — portrait at `ART_TALL_RECT_ASPECT`, shown whole.
  * Which row applies is `art-cut.js`'s resolver — this file only holds the
  * numbers, so a re-measure is a diff here.
  */
@@ -41,9 +40,9 @@ export const ART_RECT_PAINTING = { left: 0.055, top: 0.157, width: 0.89, height:
  */
 export const ART_TALL_RECT_ASPECT = 0.674;
 
-/** A two-row rectangle starts below the name plate and ends above the first attack. */
-export const ART_TALL_RECT_TOP = 0.10;
-export const ART_TALL_RECT_BOTTOM = 0.70;
+/** A full art is the whole painting: the card inside its printed border, centred. */
+export const ART_TALL_RECT_TOP = 0.035;
+export const ART_TALL_RECT_HEIGHT = 0.93;
 
 /** A rectangle this wide, in card fractions, shows a whole card: never a picture. */
 export const ART_CONTENT_MAX = 0.98;
@@ -228,77 +227,53 @@ function tallWidth(height) {
   return Math.round(ART_TALL_RECT_ASPECT * height / CARD_RATIO * 1000) / 1000;
 }
 
-/** A two-row rectangle of `height` at `top`, centred on the card. */
-function tallRect(height, top, firstAttack, note) {
+/** The whole painting, centred on the card: one rectangle for every full-art row. */
+function tallRect(note) {
+  const height = ART_TALL_RECT_HEIGHT;
   const width = tallWidth(height);
   return {
     rect: {
       left: Math.round((1 - width) / 2 * 1000) / 1000,
-      top,
+      top: ART_TALL_RECT_TOP,
       width,
       height,
     },
     status: 'provisional',
-    firstAttack,
     note,
   };
 }
 
 /**
- * Two-row painting rectangles, keyed by full-art family id. Every one starts
- * below the name and HP line (`ART_TALL_RECT_TOP`) and ends above the first
- * attack line (`firstAttack`, never below `ART_TALL_RECT_BOTTOM`), and every one
- * is cut to `ART_TALL_RECT_ASPECT` so the two-row cell shows it whole. None is
- * measured yet.
+ * Two-row painting rectangles, keyed by full-art family id. A full art is the whole
+ * card painting, so every row is that painting — the card inside its printed border,
+ * centred (`ART_TALL_RECT_TOP` + `ART_TALL_RECT_HEIGHT` / 2 = 0.5) — cut to
+ * `ART_TALL_RECT_ASPECT` so the two-row cell shows it whole. The families differ only
+ * in which cards they claim. None is measured yet.
  */
 export const ART_FULL_ART_FAMILIES = {
   'tag-team': tallRect(
-    0.434,
-    0.114,
-    0.55,
-    'SM Tag Team GX: two subjects side by side, and the energy row of the left-hand card starts about halfway down, so the picture stops there.',
+    'SM Tag Team GX: two subjects side by side. The tile draws the whole painting.',
   ),
   'gx-ex': tallRect(
-    0.465,
-    0.13,
-    0.6,
-    'Regular GX and XY/SM era ex full art: the picture ends above the attack sheet.',
+    'Regular GX and XY/SM era ex full art. The tile draws the whole painting.',
   ),
   'v-vmax': tallRect(
-    0.52,
-    0.115,
-    0.66,
-    'V / VMAX / VSTAR / V-UNION: art bleeds under the damage counter, so this keeps the most height of any full-art row.',
+    'V / VMAX / VSTAR / V-UNION: the art runs under the damage counter. The tile draws the whole painting.',
   ),
   'ex-modern': tallRect(
-    0.465,
-    0.13,
-    0.61,
-    'Scarlet & Violet / Mega ex full art: shorter plates, attack text sits high.',
+    'Scarlet & Violet / Mega ex full art. The tile draws the whole painting.',
   ),
   illustration: tallRect(
-    0.58,
-    0.1,
-    ART_TALL_RECT_BOTTOM,
-    'Illustration Rare: art runs near the edges and the chrome is a thin overlay.',
+    'Illustration Rare: art runs near the edges under a thin chrome overlay. The tile draws the whole painting.',
   ),
   'special-illustration': tallRect(
-    0.58,
-    0.1,
-    ART_TALL_RECT_BOTTOM,
-    'Special Illustration Rare / Alt Art: the chrome is printed over the art, so the picture keeps its full height (Mega Feraligatr SIR 741824).',
+    'Special Illustration Rare / Alt Art: the chrome is printed over the art (Mega Feraligatr SIR 741824). The tile draws the whole painting.',
   ),
   trainer: tallRect(
-    0.54,
-    0.14,
-    0.68,
-    'Supporter / item / stadium full art: trainer name bar above, rules box below.',
+    'Supporter / item / stadium full art. The tile draws the whole painting.',
   ),
   default: tallRect(
-    0.56,
-    0.11,
-    ART_TALL_RECT_BOTTOM,
-    'A bleed card no full-art family claimed: the middle band of the painting.',
+    'A bleed card no full-art family claimed. The tile draws the whole painting.',
   ),
 };
 
