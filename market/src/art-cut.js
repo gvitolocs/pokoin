@@ -415,6 +415,55 @@ export function visibleArtRect(rectangle, cellAspect, fit = 'cover') {
 }
 
 /**
+ * The cell's one card box: where the whole card sits inside a tile, in that tile's
+ * own pixels. `art-cut.css` draws it as `--art-card-k` (and as `--art-card-wide`,
+ * the same number in container units, in the album's two-row cell) and gives it to
+ * every image in the cell — the scan and the three hover layers alike — so a figure
+ * lifted out of a crop lands on its own place in the picture.
+ *
+ * The card is the largest one whose region still fits inside the cell whole, and
+ * taller by `ART_CUT_CARD_RATIO`, with that region's centre at the cell's centre:
+ * whichever side of the cell runs out first sets it, and a region trimmed to the
+ * cell's shape runs out on both sides at once. Pass `cell` ({width, height}) for a box
+ * the grid sized rather than the helper — the album's two-row tile — `cellWidth` for
+ * one the caller only knows sideways, and the region is trimmed to `cellAspect`, which
+ * the cell's own shape answers for.
+ *
+ * Returns `{left, top, width, height}` plus the `view` it was placed from and the
+ * `cell` it was placed in.
+ */
+export function artCardBox(rectangle, options = {}) {
+  const source = asRect(rectangle);
+  const fit = options.fit === 'contain' ? 'contain' : 'cover';
+  const widthOf = Number(options.cellWidth) || 100;
+  const cell = options.cell
+    ? { width: Number(options.cell.width), height: Number(options.cell.height) }
+    : {
+      width: widthOf,
+      height: widthOf / (options.cellAspect || ART_TILE_ASPECT_WIDE),
+    };
+  const view = visibleArtRect(
+    source,
+    options.cellAspect === undefined ? cell.width / cell.height : Number(options.cellAspect),
+    fit,
+  );
+  const cardWidth = Math.min(
+    cell.width / view.width,
+    (cell.height * ART_CUT_CARD_RATIO) / view.height,
+  );
+  const cardHeight = cardWidth / ART_CUT_CARD_RATIO;
+  return {
+    left: round(cell.width / 2 - (view.left + view.width / 2) * cardWidth),
+    top: round(cell.height / 2 - (view.top + view.height / 2) * cardHeight),
+    width: round(cardWidth),
+    height: round(cardHeight),
+    cardRatio: ART_CUT_CARD_RATIO,
+    view,
+    cell,
+  };
+}
+
+/**
  * The one drawing helper: a rectangle on the card in, the styles a tile needs out.
  *
  * `--art-*` is the rectangle; `--art-view-*` is the region the cell shows. The
@@ -456,26 +505,25 @@ export function artTileStyles(rectangle, options = {}) {
 /**
  * The image side of the same crop, for a component that paints its own box
  * instead of the shared `.art-cut` rules (the careers shots). Numbers, not custom
- * properties: the box is placed so the visible region covers it with its centre at
- * the centre, exactly as the stylesheet does.
+ * properties, and the same card box `artCardBox` returns, told as percentages of the
+ * cell: the visible region covers the box with its centre at the centre, exactly as
+ * the stylesheet does.
  */
 export function artTileImageStyles(rectangle, options = {}) {
-  const source = asRect(rectangle);
   const cellAspect = options.cellAspect === undefined
     ? ART_TILE_ASPECT_WIDE
-    : (Number(options.cellAspect) || artRectAspect(source));
-  const fit = options.fit === 'contain' ? 'contain' : 'cover';
-  const view = visibleArtRect(source, cellAspect, fit);
+    : (Number(options.cellAspect) || artRectAspect(asRect(rectangle)));
+  const box = artCardBox(rectangle, { cellAspect, fit: options.fit, cellWidth: 100 });
   return {
     position: 'absolute',
     display: 'block',
-    width: `${round(100 / view.width)}%`,
+    width: `${round((100 * box.width) / box.cell.width)}%`,
     height: 'auto',
     'max-width': 'none',
     'aspect-ratio': `${round(ART_CUT_CARD_RATIO)}`,
     'object-fit': 'fill',
-    left: `${round((-100 * view.left) / view.width)}%`,
-    top: `${round(50 - (100 * (view.top + view.height / 2) * cellAspect) / (view.width * ART_CUT_CARD_RATIO))}%`,
+    left: `${round((100 * box.left) / box.cell.width)}%`,
+    top: `${round((100 * box.top) / box.cell.height)}%`,
   };
 }
 
