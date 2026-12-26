@@ -1,6 +1,6 @@
 /** Delta-encoded base36 manifest of verified AI-healed, pixel-locked RGBA figure cutouts
  * served from `/card-images/figure-cutouts/<ver>.webp?v=<rev>` on both CDN origins.
- * Total verified versions: 3430.
+ * Total verified versions: 3428.
  * Cut-outs withdrawn after review (`scripts/data/figure-cutouts-withdrawn.txt`) are subtracted on
  * every run, so they are never listed even while their files remain in the source directory.
  * A version listed here is still refused for the printings named by
@@ -47,14 +47,14 @@ export const FIGURE_CUTOUT_V_DELTAS_B36 = [
   '2 2 4 6 2 a 4 4 2 6 4 2 c 2 2 2 8 6 2 2 4 8 4 2 2 4 k 6 a 4 g 6 4 4 2 4 m g 2 2 g a c 4 2 8 2 4 2 2',
   '2 14 2 2 16 a 4mq 3i 1u 10 38 28 16 eu 8 f6 4 6 2 m 2 2 6 6 4 4 2 4 2 6 6q 2 2 8 2 4 2 g e 4 m 2 a 2',
   '2 2 2 2 4 10 2 k 4 2 2 2 2 4 2 2 2 2 2 2 2 2 2 2 2 2 m 2 2 2 2 2 2 2 2 i 2 2 2 4 2 8 2 2 2 2 4k dc 2',
-  '2 9o 1jy a e e g 4 2 6 2 2 2 2 4 2 2 2 4 2 2 2 2 2 4 2 2 2 2 i0 8 o 4 1c 2 2 6 4 8 6 2 a 2 s 4 2 1q',
-  'a 6 6 8 6 4 2 8 2 8 4 c 8 8 6 2 2 4 2 2 2 4 2 2 2 e g 2 4 e c 6 6 2 2 2 4 2 6 2 4 c 4 2 2 6 2 2 4 8',
-  'w 2 2 2 4 m 6 a c 7ee 3q 2 3i 8 9w 1k 2 2 2 cy c c u 2 10 2 3i 2 5g 2 2 6 2 2 4 2 2 6 2 5a 9u 3a 4 2',
-  '2 8 2 2 2 2 2 2 2 2 2 2 4 2 2 2 2 6 2 2 2 2 2 2 2 2 2 4 2 2 2 2 2 2 2 2 2 2 2 y 2 2 12 2 32 1m 6 28',
-  '6q 6 6 a y 3m am 3a 98 g 8 cc 8 18 c 14 6 54 16 4 1c o w qo 2 4 4 4 2 2 2 2 2 2 4 2 2 2 2 2 2 4 2 2',
-  '4 4m 1c 2 2 2 2 2 2 4 2 2 2 2 2 2 2 2 2 2 2 2 2 2 6 2 4 g4 fo 7m 2 8 2 1e 8 1u6 2o 1c ba 2 2a y 4 2',
-  '2 74 26 2 a 9o fk 2 5g 4e xw ry 4 4e 2 e 2cm s fa 1k 10 4 2dq 74 2 2 2 2 2 4 2 2 2 2 2 8 2 2 2 2 2 2',
-  '4 2 2 24i 1q a 4 2 2 2 4 6 8 e 6 3c 2 2 2 2 2 2 4 2 36 f4 6 a e 6 2 4 1e 8 c 6 4 o 6 6 6 4 6 2 4 4ly',
+  '2 9o 1jy a e e g 4 2 6 2 4 2 4 2 2 2 4 2 2 2 2 2 4 2 2 2 2 i0 8 o 4 1c 2 2 6 4 8 6 2 a 2 s 4 2 1q a',
+  '6 6 8 6 4 2 8 2 8 4 c 8 8 6 2 2 4 2 2 2 4 2 2 2 e g 2 4 e c 6 6 2 2 2 4 2 6 2 4 c 4 2 2 6 2 2 4 8 w',
+  '2 2 2 4 m 6 a c 7ee 3q 2 3i 8 9w 1k 2 2 2 cy c c u 2 10 2 3i 2 5g 2 2 6 2 2 4 2 2 6 2 5a 9u 3a 4 2 2',
+  '8 2 2 2 2 2 2 2 2 2 2 4 2 2 2 2 6 2 2 2 2 2 2 2 2 2 4 2 2 2 2 2 2 2 2 2 2 2 y 2 2 12 2 32 1m 6 28 6q',
+  '6 6 a y 3m am 3a 98 g 8 cc 8 18 c 14 6 54 16 4 1c o w qo 2 4 4 4 2 2 2 2 2 2 4 2 2 2 2 2 2 4 2 2 4',
+  '4m 1c 2 2 2 2 2 2 4 2 2 2 2 2 2 2 2 2 2 2 2 2 2 6 2 4 g4 fo 7m 2 8 2 1e 8 1u6 2o 1c ba 2 2a y 4 2 2',
+  '74 26 2 a 9o fk 2 5g 4e xw ry 4 4e 2 e 2cm s fa 1k 10 4 2dq 74 2 2 2 2 2 4 2 2 2 2 2 8 2 2 2 2 2 2 4',
+  '2 2 24i 1q a 4 2 2 2 4 6 8 e 6 3c 2 2 2 2 2 2 4 2 36 f4 6 a e 6 2 4 1e 8 c 6 4 o 6 6 6 4 6 2 4 4ly',
   '1e fa w 2 6 2 10 3ny 7u 2 2 2 2 2 4 4 2 4 2 2 2 2 2 2 2 2 2 2 2 2 a 2 6 2 6 4 8 2 2 4 2 2 2 4 qy 5a',
   '3ww pe e0 3s 4 6 2 2 2 2 4 2 6 4 4 2 2 2 2 2 2 2 2 2 2 2 2 e4 2 7gu c 8 2 e 2 4 2 k 2 6 c 6 2 8 i 2',
   '4 2 q 8 6 4 a 4 2 2 11o c 8 4 a 6 2 42 o 2 2 2 2 2 4 2 4 4 6 4 4 4 1x0 2 2 2 2 8 20 86 2ei 16o a 2 2',
@@ -83,7 +83,7 @@ export const FIGURE_CUTOUT_V_DELTAS_B36 = [
   '2 2 2 2 2 2 4 2 2 2 2 2 2 15a 7e 25e 2 2 2 2 2 2 2 2 bz4 2q 86 e e 2fu 2 2 2 2 2 2 2 7g sw y r6 44',
   'i4 2 2 2 2 2 2 2 4 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 14e 4zi 2 k 2 e 2 2 2 e2 2 12 4',
   '2 2 c 2 2 2s8 o 8 4 44 2 2 2ci ds 6 2 2 6 4 4 2lc 2ti 32 3y 2 2 2 4 34 2 2 2 2 2 4 2 2 2 2 2 2 2 2 2',
-  '2 2 2 2 2 2 2 2 2 2 8 2 2 2 2 47k 3w e e 13c 48 2 6 2 2 4 4 2 2 2 2 2 2 2 4 2 2 2 2 2 2 2 2 10a 7pm',
+  '2 2 2 2 2 2 2 2 2 2 8 2 2 2 2 47k 3w e e 13c 48 2 6 2 2 4 4 2 2 2 2 2 2 2 4 2 2 2 2 4 2 2 10a 7pm',
   '13m 54 w4 2s 2 2 2 70e 5a 4 4 yc g 31k 6 1fo 364 1ds 2 2 2 2 2 4 2 2 4 2 2 2 2 2 2 2 2 2 2 4 2 2 8 4',
   '2 2 2',
 ].join(' ');

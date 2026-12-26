@@ -40,3 +40,5 @@ v653372	# Team Rocket's Meowth
 v720132	# Dustox
 v720188	# Mega Gengar ex
 v779840	# Chikorita
+v454634	# Hisuian Goodra
+v813628	# Sylveon ex
