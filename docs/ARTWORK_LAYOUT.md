@@ -10,19 +10,19 @@ CLIP `pokoin_version_sets` is the **same painting**, not the same frame.
 Secret Rare is not a layout. OCR Ability / weakness / Illus appears on
 both framed commons and full-art; do not use it as the split.
 
-Two-row album tiles (`.tile-tall`) are a **taller artwork cut** of a bleed
-leftover — the card's full-art family rectangle, measured in
-`market/src/data/art-frame-families.js` and cut by `market/src/art-cut.js` to the
-shape of the two-row box (`ART_TALL_RECT_ASPECT`), so the cell shows the rectangle
-whole instead of trimming a wide one down to it. The tile is placed from the box the
-grid actually hands it (`art-cut.css`, container units): the box is two rows *plus the
-row gap*, so it is a little narrower than the named 88∶126, and one axis loses at most
-~1.5% to a band at any column width. Those rows are **provisional** — an estimate, not a
-pixel measurement, and a provisional row never moves a tile that already fitted: it
-draws the measured frame it was carried from until
-`/artwork/cuts?set=<slug>` (a local board, not a published page) measures it. More of
-the painting, not a leftover mini-card. A framed Fearow stamped bleed shows the white
-Repeating Drill box in that crop; that card is a window.
+Two-row album tiles (`.tile-tall`) show the **whole painting** of a bleed leftover:
+every full-art family wears one rectangle — the card inside its printed border,
+0.062, 0.035, 0.876, 0.930 (`ART_TALL_RECT_TOP` / `ART_TALL_RECT_HEIGHT` in
+`market/src/data/art-frame-families.js`), cut by `market/src/art-cut.js` to the shape of
+the two-row box (`ART_TALL_RECT_ASPECT`), so the cell shows it whole instead of a
+blown-up detail of it. The tile is placed from the box the grid actually hands it
+(`art-cut.css`, container units): the box is two rows *plus the row gap*, so it is a
+little narrower than the named 88∶126, and one axis loses at most ~1.5% to a band at any
+column width. Those rows are **provisional** — an estimate, not a pixel measurement, and
+a provisional row never moves a tile that already fitted: it draws the measured frame it
+was carried from until `/artwork/cuts?set=<slug>` (a local board, not a published page)
+measures it. The whole painting, not a leftover mini-card. A framed Fearow stamped bleed
+shows the white Repeating Drill box in that crop; that card is a window.
 
 Map: [CARD_ART.md](CARD_ART.md). Script: `scripts/artwork-layout.py`. The
 rectangles a layout draws are in `market/src/data/art-frame-families.js`, read by
@@ -270,8 +270,8 @@ pixels miss `rules_panel` and the collector is prefixed
 (`Stellar Crown Stamp | 030/142`). A `Stamp` + EX n≤m line stays window.
 Regular Dragonite GX `152/236` is full artwork (bleed); `catalog_gx` had
 forced a one-row window. Onix GX / Aerodactyl GX are the same GX
-painting-to-edges. A two-row tile crops its full-art family rectangle, never the
-leftover's HP and attacks.
+painting-to-edges. A two-row tile shows its full-art family rectangle whole: the card
+painting, with its HP and attacks printed on it.
 
 ## Incident — XY Ancient Trait → full-art bleed
 

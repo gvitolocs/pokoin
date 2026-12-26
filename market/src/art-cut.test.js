@@ -126,15 +126,19 @@ test('a two-row rectangle is tall, so its cell shows it whole', () => {
   }
 });
 
-test('no full-art family draws the name plate or the footer band', () => {
-  // The tables sit on the rule on purpose, so the comparison carries a rounding lead.
-  const FOOTER = 0.7 + 1e-9;
+test('every full-art row is the whole painting inside the printed border', () => {
   for (const [id, row] of Object.entries(ART_FULL_ART_FAMILIES)) {
-    assert.ok(row.rect.top >= 0.1 - 1e-9, `${id} starts above the name and HP line`);
-    assert.ok(row.rect.top + row.rect.height <= FOOTER, `${id} reaches into the attack and footer text`);
-    // The row's own promise: the picture stops above the first attack line.
-    assert.ok(row.rect.top + row.rect.height <= row.firstAttack + 1e-9, `${id} reaches into the attacks`);
-    assert.ok(row.firstAttack <= FOOTER + 1e-9, `${id} places its attack line below the footer`);
+    const { left, top, width, height } = row.rect;
+    assert.ok(height >= 0.9, `${id} cuts the bottom off the painting`);
+    assert.ok(width >= 0.85, `${id} cuts the sides off the painting`);
+    assert.ok(left >= 0 && top >= 0, `${id} starts outside the card`);
+    assert.ok(left + width <= 1 && top + height <= 1, `${id} runs off the card`);
+    assertNear(left + width / 2, 0.5, `${id} across the card`, 0.002);
+    assertNear(top + height / 2, 0.5, `${id} down the card`, 0.002);
+    // A scan is of the card, so the painting starts inside its printed border.
+    assert.ok(top >= 0.02, `${id} starts above the printed border`);
+    assert.ok(left >= 0.04, `${id} starts outside the printed border`);
+    assertNear(artRectAspect(row.rect), ART_TALL_RECT_ASPECT, `${id} rectangle aspect`, 1e-3);
   }
 });
 
@@ -577,10 +581,6 @@ test('a Tag Team name takes the tag-team painting rectangle', () => {
   assertRectNear(cut.rect, ART_FULL_ART_FAMILIES['tag-team'].rect, 'tag team rectangle');
   // Both subjects stay in the frame: the cell shows the rectangle it chose.
   assertRectNear(cut.visible, cut.rect, 'the whole painting is shown');
-  assert.ok(
-    cut.rect.top + cut.rect.height <= ART_FULL_ART_FAMILIES['tag-team'].firstAttack,
-    'the picture stops above the energy row of the left-hand card',
-  );
 });
 
 test('a Base Set card reads the Original-era window', () => {
@@ -694,6 +694,38 @@ test('an energy or stadium tile is a trainer picture by its layout', () => {
   const card = { name: 'Telepathic Psychic Energy', set: 'Cosmic Eclipse', number: '183/236' };
   assert.equal(artFamiliesFor(card).layout, 'item');
   assert.equal(artFamiliesFor(card).fullArt, 'trainer');
+});
+
+test('a full art fills its two-row tile with the whole painting', () => {
+  // One card per full-art family, reusing the fixtures the family tests above use.
+  const cards = [
+    ['tag-team', { name: 'Celebi & Venusaur GX', set: 'Tag Team GX: Tag All Stars', number: 'Secret Rare | 217/173', artLayout: 'bleed' }],
+    ['gx-ex', { name: 'Silvally GX', set: 'Cosmic Eclipse', number: 'Full-Art | 227/236' }],
+    ['v-vmax', { name: 'Victini V', set: 'Battle Styles', number: 'Ultra Rare | 144/163' }],
+    ['ex-modern', { name: 'Gardevoir ex', set: 'Twilight Masquerade', number: '130/162', artLayout: 'bleed' }],
+    ['illustration', { name: 'Moltres', set: 'Silver Tempest', number: 'Illustration Rare | 182/195' }],
+    ['special-illustration', { name: 'Charizard ex', set: 'Twilight Masquerade', number: 'Special Illustration Rare | 201/167' }],
+    ['trainer', { name: 'Faba', set: 'Ultra Prism', number: 'Ultra Rare | 154/156', supertype: 'Trainer', artLayout: 'bleed' }],
+    ['default', ARITA_ROW],
+  ];
+  // Two boxes the grid really hands a two-row tile, at a narrow and a wide column.
+  for (const tile of [{ width: 230, height: 346 }, { width: 308, height: 441 }]) {
+    for (const [family, card] of cards) {
+      const cut = artRectFor(card, { surface: 'album' });
+      const where = `${family} in a ${tile.width}x${tile.height} tile`;
+      assert.equal(cut.tall, true, `${where} is not a two-row cell`);
+      assert.equal(cut.fullArt, family, `${where} family`);
+      assert.ok(cut.visible.width >= 0.85, `${where} shows less than the painting across`);
+      assert.ok(cut.visible.height >= 0.9, `${where} shows less than the painting down`);
+      const box = artCardBox(cut.rect, { cell: tile, fit: cut.fit });
+      assert.ok(box.width <= 1.2 * tile.width, `${where} is blown up to ${box.width}px wide`);
+      // The card covers the tile on every side, so no band of shade shows.
+      assert.ok(box.left <= 0.5, `${where} leaves a band on the left`);
+      assert.ok(box.top <= 0.5, `${where} leaves a band on the top`);
+      assert.ok(box.left + box.width >= tile.width - 0.5, `${where} leaves a band on the right`);
+      assert.ok(box.top + box.height >= tile.height - 0.5, `${where} leaves a band on the bottom`);
+    }
+  }
 });
 
 test('an Amazing Rare keeps the halfart window instead of a painting', () => {
@@ -901,12 +933,12 @@ function assertOneCardBox(rectangle, cell, fit, label) {
 }
 
 test('the layers of a two-row tile stand at the scan\'s own card box', () => {
-  // Illustration Rare in the tile this contract was measured on: a 308 x 441 cell cut
-  // to 0.227, 0.1, 0.546, 0.58 of its card, and the two-row box the grid hands a
-  // 308 px column. A layer sized to that cell instead of to the card sits 308 wide at
-  // the offsets of a 544-wide card, which draws the figure up-left of the tile.
-  const measured = ART_FULL_ART_FAMILIES.illustration.rect;
-  assertRectNear(measured, rect(0.227, 0.1, 0.546, 0.58), 'the crop that was measured');
+  // The crop this contract was measured on, spelled here because the geometry is the
+  // subject: a 308 x 441 cell cut to 0.227, 0.1, 0.546, 0.58 of its card, and the
+  // two-row box the grid hands a 308 px column. A layer sized to that cell instead of
+  // to the card sits 308 wide at the offsets of a 544-wide card, which draws the figure
+  // up-left of the tile.
+  const measured = rect(0.227, 0.1, 0.546, 0.58);
   const cell = { width: 308, height: 441 };
   const lifted = assertOneCardBox(measured, cell, 'contain', 'a 308x441 album tile');
   assertNear(lifted.width, 544.34, 'the card is wider than the cell', 0.1);
@@ -914,6 +946,11 @@ test('the layers of a two-row tile stand at the scan\'s own card box', () => {
   assert.ok(lifted.left < 0 && lifted.top < 0, 'so it starts outside the cell, on both axes');
   assertOneCardBox(measured, gridBox(308, 2), 'contain', 'a two-row tile at a 308px column');
   assertOneCardBox(measured, gridBox(234, 2), 'contain', 'a two-row tile at a 234px column');
+  // The same contract on the rectangle the table wears, which is the whole painting.
+  const painting = ART_FULL_ART_FAMILIES.illustration.rect;
+  assertOneCardBox(painting, cell, 'contain', 'the whole painting in a 308x441 album tile');
+  assertOneCardBox(painting, gridBox(308, 2), 'contain', 'the whole painting at a 308px column');
+  assertOneCardBox(painting, gridBox(234, 2), 'contain', 'the whole painting at a 234px column');
 });
 
 test('a one-row album tile, and a cell that trims its window, keep that one box too', () => {

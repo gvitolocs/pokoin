@@ -116,9 +116,6 @@ function FamilyList(props) {
               <span class="cuts-family-rect">
                 {row.rect.left} / {row.rect.top} / {row.rect.width} / {row.rect.height}
               </span>
-              <Show when={row.firstAttack}>
-                <span class="cuts-family-rect">attack line {row.firstAttack}</span>
-              </Show>
               <span class={statusTone(row.status)}>{row.status}</span>
               <Show when={row.inherits}>
                 <span class="cuts-family-rect">draws the {row.inherits} numbers</span>
