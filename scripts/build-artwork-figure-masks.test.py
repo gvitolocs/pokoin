@@ -1,5 +1,6 @@
 """Every test of the figure-mask pipeline: the builder's prompt geometry, its candidate
-choice and cleanup, the retro-cleaner, and the QA gate's part checks.
+choice and cleanup, the reviewed rows that replace a grounding row, the retro-cleaner, and
+the QA gate's part checks.
 
 Run it the way the other ``scripts/*.test.py`` files run -- ``python3 -B
 scripts/build-artwork-figure-masks.test.py`` from the repository root -- or from
@@ -19,6 +20,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import torch
@@ -1983,6 +1985,549 @@ class GateRunTest(unittest.TestCase):
                 with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                     QA.main(argv)
                 self.assertIn('"version": "v-drifloon"', (root / "rows.jsonl").read_text())
+
+
+# --- reviewed override rows: data a person wrote, which replaces the grounding row of its version ---
+
+LARGE = "facebook/sam2.1-hiera-large"
+
+
+def jsonl_text(rows):
+    return "".join(json.dumps(row) + "\n" for row in rows)
+
+
+def override_row(**fields):
+    """One readable reviewed row, with the fields a test is not about filled in."""
+    row = {
+        "version": "v-one",
+        "scan_file": "111_one.jpg",
+        "note": "the shell came back hollow on every printing",
+        "figures": [{"label": "body", "box": [250, 250, 750, 750]}],
+    }
+    row.update(fields)
+    return row
+
+
+def scan_file(path, width, height):
+    """A real scan of a known size, since a sharper printing is chosen from what is on disk."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (width, height), (30, 60, 90)).save(path, format="JPEG")
+
+
+def alpha_of(path):
+    with Image.open(path) as image:
+        return np.asarray(image.getchannel("A"))
+
+
+class OverrideRowTest(unittest.TestCase):
+    """The file a person edits, read the way the builder reads it: every refusal names its line."""
+
+    def read(self, rows):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "overrides.jsonl"
+            path.write_text(jsonl_text(rows), encoding="utf-8")
+            return MOD.load_overrides(path)
+
+    def refuse(self, bad, line=3):
+        filler = [override_row(version="v-filler-a"), override_row(version="v-filler-b")]
+        with self.assertRaises(SystemExit) as caught:
+            self.read(filler[: line - 1] + [bad])
+        return str(caught.exception)
+
+    def test_a_read_row_carries_the_defaults_the_builder_asks_for(self):
+        overrides = self.read([override_row()])
+        self.assertEqual(list(overrides), ["v-one"])
+        row = overrides["v-one"]
+        self.assertEqual(row["scan_file"], "111_one.jpg")
+        self.assertEqual(row["note"], "the shell came back hollow on every printing")
+        self.assertEqual(row["figures"], [{"label": "body", "box": [250.0, 250.0, 750.0, 750.0]}])
+        self.assertIsNone(row["sam_model"])
+        self.assertIsNone(row["select"])
+        self.assertIsNone(row["clean"])
+        self.assertEqual(row["shapes"], [])
+        self.assertEqual(row["exclude"], [])
+
+    def test_no_file_of_rows_is_no_reviews_at_all(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(MOD.load_overrides(None), {})
+            self.assertEqual(MOD.load_overrides(root / "absent.jsonl"), {})
+            blank = root / "blank.jsonl"
+            blank.write_text("\n   \n", encoding="utf-8")
+            self.assertEqual(MOD.load_overrides(blank), {})
+
+    def test_the_rows_shipped_with_the_builder_are_readable(self):
+        """What the builder reads by default is what a refused row would stop a run on."""
+        overrides = MOD.load_overrides(MOD.OVERRIDES)
+        self.assertTrue(overrides)
+        for version, row in overrides.items():
+            with self.subTest(version=version):
+                self.assertTrue(row["scan_file"])
+                self.assertNotIn("/", row["scan_file"])   # a bare file under --objects, not a path
+                self.assertTrue(row["figures"] or row["shapes"])
+
+    def test_an_unreadable_row_names_its_line_and_the_reason(self):
+        ellipse = {"ellipse": [500, 500, 200, 100]}
+        cases = [
+            (override_row(image_key="one.jpg"), "scan_file, not image_key"),
+            (override_row(colour="gold"), "unknown key"),
+            (override_row(version=""), "missing version"),
+            (override_row(scan_file=""), "missing scan_file"),
+            (override_row(note=""), "missing note"),
+            (override_row(sam_model="huge"), "sam_model"),
+            (override_row(select="widest"), "select"),
+            (override_row(coordinate_space="scan_pixels"), "coordinate_space"),
+            (override_row(clean="maybe"), "clean"),
+            (override_row(figures=[{"label": "body", "box": [0, 0, 1200, 10]}]), "outside 0..1000"),
+            (override_row(figures=[{"label": "body", "box": [0, 0, 10]}]), "must be 4 numbers"),
+            (override_row(figures=[{"label": "body", "box": ["wide", 0, 10, 10]}]), "must be a number"),
+            (override_row(figures=[], shapes=[{"ellipse": [500, 500, True, 100]}]), "must be a number"),
+            (override_row(exclude=[[0, 0, 1200, 10]]), "outside 0..1000"),
+            (override_row(figures=[{"box": [0, 0, 10, 10], "side": "left"}]), "a label and a box"),
+            (override_row(figures=[], shapes=[{"ellipse": [500, 500, 1200, 100]}]), "outside 0..1000"),
+            (override_row(figures=[], shapes=[{"ellipse": [-20, 500, 200, 100]}]), "outside 0..1000"),
+            (override_row(figures=[], shapes=[{"ellipse": [500, -1, 200, 100]}]), "outside 0..1000"),
+            (override_row(figures=[], shapes=[{"ellipse": [500, 500, 0, 100]}]), "rx and ry"),
+            (override_row(figures=[], shapes=[{"ellipse": [500, 500, 200, -3]}]), "rx and ry"),
+            (override_row(figures=[], shapes=[{"ellipse": [500, 500, 1200, -3]}]), "rx and ry"),
+            (override_row(figures=[], shapes=[{"fade_top": [100, 200]}]), "an ellipse"),
+            (override_row(figures=[], shapes=[{"ellipse": [500, 500, 200, 100], "feather": 4}]), "a shape is"),
+            (
+                override_row(figures=[], shapes=[dict(ellipse, fade_top=[400, 400])]),
+                "a fade needs",
+            ),
+            (
+                override_row(figures=[], shapes=[dict(ellipse, fade_top=[600, 300])]),
+                "a fade needs",
+            ),
+            (override_row(figures=[]), "neither figures nor shapes"),
+            (override_row(figures=[], exclude=[[10, 10, 20, 20]]), "neither figures nor shapes"),
+            (override_row(exclude=[[10, 10, 20, 900, 30]]), "must be 4 numbers"),
+            (override_row(exclude=[[10, 10, 20]]), "must be 4 numbers"),
+        ]
+        for bad, reason in cases:
+            with self.subTest(reason=reason):
+                message = self.refuse(bad)
+                self.assertIn("line 3", message)
+                self.assertIn(reason, message)
+
+    def test_a_version_written_twice_is_refused_on_the_line_that_repeats(self):
+        message = self.refuse(override_row(version="v-filler-b"))
+        self.assertIn("line 3", message)
+        self.assertIn("twice", message)
+
+    def test_a_line_that_is_not_json_is_refused_with_the_number_it_sits_on(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "overrides.jsonl"
+            path.write_text(jsonl_text([override_row()]) + "{version: v-one}\n", encoding="utf-8")
+            with self.assertRaises(SystemExit) as caught:
+                MOD.load_overrides(path)
+            self.assertIn("line 2", str(caught.exception))
+
+    def test_every_reviewed_version_is_built_even_without_a_grounding_row(self):
+        rows = [card_row("v-one", [CARD_BOX]), card_row("v-two", [CARD_BOX])]
+        overrides = {
+            "v-one": MOD.parse_override(override_row(version="v-one"), 1),
+            "v-three": MOD.parse_override(override_row(version="v-three"), 1),
+        }
+        jobs = MOD.build_jobs(rows, overrides)
+        self.assertEqual([job["version"] for job in jobs], ["v-one", "v-two", "v-three"])
+        self.assertIs(jobs[0]["override"], overrides["v-one"])
+        self.assertIsNone(jobs[0]["row"])              # the grounding row it replaces is not used
+        self.assertIsNone(jobs[1]["override"])
+        self.assertIs(jobs[1]["row"], rows[1])         # a version nobody reviewed is as it was
+        self.assertIs(jobs[2]["override"], overrides["v-three"])   # reviewed, and no row grounds it
+        self.assertIsNone(jobs[2]["row"])
+        only = MOD.build_jobs(rows, overrides, only_overrides=True)
+        self.assertEqual([job["version"] for job in only], ["v-one", "v-three"])
+        self.assertEqual([job["override"] for job in only], list(overrides.values()))
+        self.assertTrue(all(job["row"] is None for job in only))
+
+
+class ReviewedShapeTest(unittest.TestCase):
+    def test_an_ellipse_scales_each_axis_by_the_size_of_that_axis(self):
+        width, height = 868, 1212
+        alpha = MOD.shape_alpha({"ellipse": [500, 500, 200, 400]}, width, height)
+        self.assertEqual(alpha.shape, (height, width))
+        self.assertEqual(int(alpha[606, 434]), 255)  # the centre of the card, and of the shape
+        for row, column in [(606, 261), (606, 607), (122, 434), (1090, 434)]:
+            self.assertEqual(int(alpha[row, column]), 255, f"just inside at {row}, {column}")
+        for row, column in [(606, 260), (606, 608), (121, 434), (1091, 434)]:
+            self.assertEqual(int(alpha[row, column]), 0, f"just outside at {row}, {column}")
+
+    def test_a_shape_given_as_equal_thousandths_is_not_a_circle_on_the_scan(self):
+        width, height = 868, 1212
+        alpha = MOD.shape_alpha({"ellipse": [500, 500, 100, 100]}, width, height)
+        # 100 thousandths is 86.8 px across and 121.2 px down, so the two ends fall apart.
+        self.assertEqual(int(alpha[606, 520]), 255)
+        self.assertEqual(int(alpha[606, 521]), 0)
+        self.assertEqual(int(alpha[727, 434]), 255)
+        self.assertEqual(int(alpha[728, 434]), 0)
+
+    def test_a_shape_fades_in_rather_than_starting_on_a_hard_row(self):
+        width, height = 200, 400
+        alpha = MOD.shape_alpha(
+            {"ellipse": [500, 500, 500, 500], "fade_top": [100, 300]}, width, height
+        )
+        column = alpha[:, 100]      # the shape holds this whole column, so only the fade is left
+        self.assertEqual(int(column[0]), 0)
+        self.assertEqual(int(column[39]), 0)
+        self.assertEqual(int(column[40]), 0)        # y0
+        self.assertEqual(int(column[120]), 255)     # y1
+        self.assertEqual(int(column[121]), 255)
+        self.assertEqual(int(column[399]), 255)     # and every row below the fade
+        rising = column[40:121].astype(int)
+        self.assertTrue(bool(np.all(np.diff(rising) > 0)))
+
+    def test_a_shape_is_joined_after_the_cleanup_that_would_have_dropped_it(self):
+        width, height = 200, 300
+        body = np.zeros((height, width), dtype=bool)
+        body[40:100, 40:100] = True                 # 3600 px, so the speck floor is 32 px
+        shape = {"ellipse": [700, 800, 10, 10], "fade_top": None}   # about 19 px of shell
+        override = MOD.parse_override(override_row(shapes=[shape]), 1)
+        joined_first = body | (MOD.shape_alpha(shape, width, height) > 0)
+        self.assertFalse(bool(MOD.clean_mask(joined_first)[240, 140]))
+        kept = MOD.reviewed_alpha(body, override, width, height, clean=True)
+        self.assertEqual(int(kept[240, 140]), 255)
+        self.assertEqual(int(kept[70, 70]), 255)
+        self.assertEqual(int(kept[150, 10]), 0)
+
+    def test_an_excluded_box_empties_itself_and_leaves_every_other_row_alone(self):
+        width, height = 200, 200
+        whole = np.full((height, width), 255, dtype=np.uint8)
+        cut = MOD.apply_excludes(whole.copy(), [[250, 250, 750, 750]], width, height)
+        self.assertEqual(int(cut[100, 100]), 0)
+        self.assertEqual(int(cut[50, 150]), 0)      # the box's own far corner
+        self.assertEqual(int(cut[49, 49]), 255)
+        self.assertEqual(int(cut[151, 151]), 255)
+        self.assertEqual(int((cut > 0).sum()), width * height - 101 * 101)
+
+    def test_the_exclusion_runs_last_so_it_takes_a_hand_placed_shape_with_it(self):
+        override = MOD.parse_override(
+            override_row(
+                figures=[],
+                shapes=[{"ellipse": [500, 500, 500, 500], "fade_top": None}],
+                exclude=[[250, 250, 750, 750]],
+            ),
+            1,
+        )
+        alpha = MOD.reviewed_alpha(None, override, 200, 200, clean=True)
+        self.assertEqual(int(alpha[100, 100]), 0)     # the shape covers it, and the box still wins
+        self.assertEqual(int(alpha[30, 30]), 255)     # the shape is kept where no box touches it
+        self.assertEqual(int(alpha[170, 170]), 255)
+        self.assertEqual(int(alpha[199, 199]), 0)     # outside the shape, and outside the box
+
+
+class BuilderRunTest(unittest.TestCase):
+    """Runs of the builder with the model call replaced by a box painter, so a row's data is all
+    that decides what a mask holds: no checkpoint, no weights, no network."""
+
+    def setUp(self):
+        self.calls = []
+        self.loaded = []
+
+    def painted(self, rgb, boxes, segmenter, select, slack):
+        """SAM replaced by a box painter that also leaves a lake inside every body, so a run that
+        cleans and a run that does not cannot answer with the same file."""
+        mask = np.zeros((rgb.height, rgb.width), dtype=bool)
+        for x1, y1, x2, y2 in boxes:
+            left, top = int(x1), int(y1)
+            right, bottom = int(round(x2)), int(round(y2))
+            mask[top:bottom, left:right] = True
+            middle_y, middle_x = (top + bottom) // 2, (left + right) // 2
+            mask[middle_y:middle_y + 4, middle_x:middle_x + 4] = False
+        self.calls.append({
+            "model": segmenter,
+            "select": select,
+            "scan": (rgb.width, rgb.height),
+            "boxes": [[round(value, 2) for value in box] for box in boxes],
+        })
+        return mask
+
+    def checker(self, model):
+        self.loaded.append(model)
+        return model
+
+    def build(self, argv):
+        with contextlib.ExitStack() as opened:
+            opened.enter_context(mock.patch.object(MOD, "sam_union", self.painted))
+            opened.enter_context(mock.patch.object(MOD, "load_segmenter", self.checker))
+            opened.enter_context(mock.patch.object(MOD, "pick_device", lambda: "cpu"))
+            with contextlib.redirect_stdout(io.StringIO()) as spoken:
+                code = MOD.main(list(argv))
+        self.assertEqual(code, 0)
+        return spoken.getvalue()
+
+    def command(self, root, rows, overrides=(), out="out"):
+        """The grounding rows, the reviewed rows and the directories a run is given."""
+        (root / "rows.jsonl").write_text(jsonl_text(rows), encoding="utf-8")
+        (root / "overrides.jsonl").write_text(jsonl_text(overrides), encoding="utf-8")
+        return [
+            "--jsonl", str(root / "rows.jsonl"),
+            "--objects", str(root / "objects"),
+            "--out", str(root / out),
+            "--overrides", str(root / "overrides.jsonl"),
+        ]
+
+    def test_a_reviewed_row_replaces_the_grounding_row_of_its_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scan_file(root / "objects" / "v-one.jpg", 200, 300)
+            scan_file(root / "objects" / "v-two.jpg", 200, 300)
+            scan_file(root / "objects" / "sharp-one.jpg", 100, 140)
+            rows = [card_row("v-one", [CARD_BOX]), card_row("v-two", [CARD_BOX])]
+            overrides = [override_row(
+                scan_file="sharp-one.jpg",
+                sam_model="large",
+                figures=[{"label": "head", "box": [0, 0, 500, 500]}],
+                shapes=[{"ellipse": [900, 900, 50, 50], "fade_top": None}],
+            )]
+            spoken = self.build(self.command(root, rows, overrides))
+
+            self.assertEqual(len(self.calls), 2)
+            reviewed, plain = self.calls
+            self.assertEqual(reviewed["scan"], (100, 140))       # the row's own scan, not the row's
+            self.assertEqual(reviewed["boxes"], [[0.0, 0.0, 50.0, 70.0]])
+            self.assertEqual(reviewed["model"], LARGE)
+            self.assertEqual(plain["scan"], (200, 300))          # the other version is as it was
+            self.assertEqual(plain["boxes"], [[50.0, 75.0, 150.0, 225.0]])
+            self.assertEqual(plain["model"], MOD.MODEL)
+            self.assertEqual(len(self.loaded), len(set(self.loaded)))   # once per checkpoint
+
+            alpha = alpha_of(root / "out" / "v-one.webp")
+            self.assertEqual(int(alpha[30, 30]), 255)            # what the reviewed boxes painted
+            self.assertEqual(int(alpha[36, 26]), 255)            # the lake the model left is closed
+            self.assertEqual(int(alpha[126, 90]), 255)           # the part placed by hand
+            self.assertEqual(int(alpha[100, 10]), 0)
+            untouched = alpha_of(root / "out" / "v-two.webp")
+            self.assertEqual(int(untouched[100, 100]), 255)
+            self.assertEqual(int(untouched[151, 101]), 255)      # the grounding row is still cleaned
+            self.assertEqual(int(untouched[10, 10]), 0)
+            self.assertIn(f"override v-one model={LARGE} figures=1 shapes=1", spoken)
+            self.assertNotIn("override v-two", spoken)
+
+    def test_a_reviewed_version_no_grounding_row_carries_is_built_from_its_own_row(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scan_file(root / "objects" / "v-one.jpg", 200, 300)
+            scan_file(root / "objects" / "reviewed.jpg", 400, 560)
+            overrides = [override_row(
+                version="v-three",
+                scan_file="reviewed.jpg",
+                sam_model="large",
+                figures=[{"label": "shell", "box": [0, 250, 1000, 750]}],
+                shapes=[{"ellipse": [500, 900, 100, 100], "fade_top": None}],
+            )]
+            spoken = self.build(self.command(root, [card_row("v-one", [CARD_BOX])], overrides))
+            self.assertEqual([call["scan"] for call in self.calls], [(200, 300), (400, 560)])
+            reviewed = self.calls[1]
+            self.assertEqual(reviewed["model"], LARGE)
+            self.assertEqual(reviewed["boxes"], [[0.0, 140.0, 400.0, 420.0]])
+            alpha = alpha_of(root / "out" / "v-three.webp")
+            self.assertEqual(int(alpha[281, 201]), 255)          # its boxes, cleaned the row's way
+            self.assertEqual(int(alpha[504, 200]), 255)          # the shape it placed by hand
+            self.assertEqual(int(alpha[440, 200]), 0)            # between the two, on neither
+            self.assertIn(f"override v-three model={LARGE} figures=1 shapes=1", spoken)
+
+    def test_a_run_told_to_ignore_the_rows_builds_every_grounding_row(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scan_file(root / "objects" / "v-one.jpg", 200, 300)
+            scan_file(root / "objects" / "sharp-one.jpg", 100, 140)
+            overrides = [override_row(
+                scan_file="sharp-one.jpg",
+                shapes=[{"ellipse": [900, 900, 50, 50], "fade_top": None}],
+            )]
+            argv = self.command(root, [card_row("v-one", [CARD_BOX])], overrides) + ["--no-overrides"]
+            spoken = self.build(argv)
+            self.assertEqual(self.calls[0]["scan"], (200, 300))
+            alpha = alpha_of(root / "out" / "v-one.webp")
+            self.assertEqual(int(alpha[126, 90]), 255)           # built from the grounding row
+            self.assertEqual(int(alpha[270, 180]), 0)            # and the reviewed shape is nowhere
+            self.assertNotIn("override v-one", spoken)
+
+    def test_a_reviewed_row_can_send_the_answer_to_a_directory_of_its_own(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scan_file(root / "objects" / "sharp-one.jpg", 100, 140)
+            argv = self.command(
+                root,
+                [card_row("v-one", [CARD_BOX]), card_row("v-two", [CARD_BOX])],
+                [override_row(scan_file="sharp-one.jpg")],
+                out="trial",
+            ) + ["--only-overrides"]
+            self.build(argv)
+            self.assertEqual([call["scan"] for call in self.calls], [(100, 140)])
+            self.assertEqual(sorted(p.name for p in (root / "trial").iterdir()), ["v-one.webp"])
+            self.assertFalse((root / "out").exists())
+
+    def test_the_reviews_are_built_without_the_grounding_file_being_there(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scan_file(root / "objects" / "v-one.jpg", 200, 300)
+            scan_file(root / "objects" / "reviewed.jpg", 100, 140)
+            rows = [card_row("v-one", [CARD_BOX])]
+            overrides = [override_row(scan_file="reviewed.jpg")]
+            argv = self.command(root, rows, overrides) + ["--only-overrides"]
+            spoken = self.build(argv)
+            self.assertNotIn("no grounding file", spoken)   # the file is there, so it is read as today
+            self.calls.clear()
+            (root / "rows.jsonl").unlink()
+            spoken = self.build(argv + ["--out", str(root / "again")])
+            self.assertEqual(spoken.count("no grounding file"), 1)   # said once, and the run goes on
+            self.assertEqual([call["scan"] for call in self.calls], [(100, 140)])
+            self.assertEqual(sorted(p.name for p in (root / "again").iterdir()), ["v-one.webp"])
+
+    def test_a_run_that_needs_the_grounding_file_is_refused_with_the_step_that_writes_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            argv = self.command(root, [card_row("v-one", [CARD_BOX])], [])
+            (root / "rows.jsonl").unlink()
+            with self.assertRaises(SystemExit) as caught:
+                self.build(argv)
+            message = str(caught.exception)
+            self.assertIn(str(root / "rows.jsonl"), message)
+            self.assertIn("scripts/qwen-artwork-figures.py", message)
+            self.assertFalse((root / "out").exists())       # refused before anything is written
+
+    def test_a_trial_of_only_reviewed_rows_is_refused_without_a_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "rows.jsonl").write_text(jsonl_text([card_row("v-one", [CARD_BOX])]))
+            (root / "overrides.jsonl").write_text(jsonl_text([override_row()]))
+            argv = [
+                "--only-overrides",
+                "--jsonl", str(root / "rows.jsonl"),
+                "--objects", str(root / "objects"),
+                "--overrides", str(root / "overrides.jsonl"),
+            ]
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                MOD.main(argv)
+
+    def test_a_row_can_ask_for_the_other_checkpoint_without_reloading_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scan_file(root / "objects" / "one.jpg", 100, 140)
+            scan_file(root / "objects" / "two.jpg", 100, 140)
+            scan_file(root / "objects" / "v-three.jpg", 100, 140)
+            argv = self.command(root, [card_row("v-three", [CARD_BOX])], [
+                override_row(version="v-one", scan_file="one.jpg", sam_model="large"),
+                override_row(version="v-two", scan_file="two.jpg", sam_model="large"),
+            ])
+            spoken = self.build(argv)
+            self.assertEqual(self.loaded.count(LARGE), 1)
+            self.assertEqual([call["model"] for call in self.calls[1:]], [LARGE, LARGE])
+            self.assertIn(f"override v-one model={LARGE} figures=1 shapes=0", spoken)
+            self.assertIn(f"override v-two model={LARGE} figures=1 shapes=0", spoken)
+
+    def test_a_row_can_keep_the_largest_candidate_and_the_raw_answer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scan_file(root / "objects" / "sharp.jpg", 100, 140)
+            overrides = [override_row(
+                scan_file="sharp.jpg",
+                select="largest",
+                clean=False,
+                shapes=[{"ellipse": [500, 900, 200, 100], "fade_top": None}],
+            )]
+            self.build(self.command(root, [], overrides))
+            self.assertEqual(self.calls[0]["select"], "largest")
+            # A reviewed box is prompted as it was written, and the answer is not cleaned: the lake
+            # the model left inside the body stays a lake.
+            self.assertEqual(self.calls[0]["boxes"], [[25.0, 35.0, 75.0, 105.0]])
+            alpha = alpha_of(root / "out" / "v-one.webp")
+            self.assertEqual(int(alpha[40, 40]), 255)
+            self.assertEqual(int(alpha[71, 51]), 0)
+            self.assertEqual(int(alpha[126, 50]), 255)
+
+    def test_the_flag_moves_a_grounding_row_and_its_absence_leaves_the_row_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scan_file(root / "objects" / "v-one.jpg", 320, 447)
+            scan_file(root / "objects" / "sharp.jpg", 863, 1205)
+            (root / "cards.csv").write_text(
+                "ct_id,version,image,layout\n11,v-one,v-one.jpg,bleed\n12,v-one,sharp.jpg,bleed\n",
+                encoding="utf-8",
+            )
+            argv = self.command(root, [card_row("v-one", [CARD_BOX])], [], out="plain")
+            self.build(argv + ["--cards", str(root / "cards.csv")])
+            self.assertEqual(self.calls[0]["scan"], (320, 447))
+            self.calls.clear()
+            spoken = self.build(argv + [
+                "--out", str(root / "sharp"), "--sharpest-scan", "--cards", str(root / "cards.csv"),
+            ])
+            self.assertEqual(self.calls[0]["scan"], (863, 1205))
+            # The same thousandths of the card, on the scan that holds more of them.
+            self.assertEqual(self.calls[0]["boxes"], [[215.75, 301.25, 647.25, 903.75]])
+            self.assertIn("sharpest scan switched=1", spoken)
+
+    def test_a_reviewed_scan_is_not_replaced_by_a_sharper_printing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            scan_file(root / "objects" / "v-one.jpg", 320, 447)
+            scan_file(root / "objects" / "reviewed.jpg", 500, 700)
+            scan_file(root / "objects" / "sharp.jpg", 863, 1205)
+            (root / "cards.csv").write_text(
+                "ct_id,version,image,layout\n"
+                "11,v-one,v-one.jpg,bleed\n12,v-one,sharp.jpg,bleed\n"
+                "13,v-one,reviewed.jpg,bleed\n",
+                encoding="utf-8",
+            )
+            argv = self.command(
+                root, [card_row("v-one", [CARD_BOX])],
+                [override_row(scan_file="reviewed.jpg")], out="both",
+            ) + ["--sharpest-scan", "--cards", str(root / "cards.csv")]
+            spoken = self.build(argv)
+            self.assertEqual(self.calls[0]["scan"], (500, 700))
+            self.assertIn("sharpest scan switched=0", spoken)
+
+
+class SharpestScanTest(unittest.TestCase):
+    def test_the_printing_with_the_most_pixels_is_the_one_built_from(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            objects = Path(tmp)
+            scan_file(objects / "blurry.jpg", 320, 447)
+            scan_file(objects / "sharp.jpg", 863, 1205)
+            self.assertEqual(
+                MOD.sharpest_scan(objects, "blurry.jpg", ["blurry.jpg", "sharp.jpg"]), "sharp.jpg"
+            )
+
+    def test_an_equal_printing_does_not_move_the_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            objects = Path(tmp)
+            scan_file(objects / "blurry.jpg", 320, 447)
+            scan_file(objects / "other.jpg", 320, 447)
+            self.assertEqual(
+                MOD.sharpest_scan(objects, "blurry.jpg", ["other.jpg", "blurry.jpg"]), "blurry.jpg"
+            )
+
+    def test_a_scan_that_is_missing_or_unreadable_is_no_candidate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            objects = Path(tmp)
+            scan_file(objects / "blurry.jpg", 320, 447)
+            (objects / "gone.jpg").write_bytes(b"nothing of an image")
+            self.assertEqual(
+                MOD.sharpest_scan(objects, "blurry.jpg", ["gone.jpg", "missing.jpg"]), "blurry.jpg"
+            )
+            self.assertEqual(MOD.sharpest_scan(objects, "blurry.jpg", []), "blurry.jpg")
+
+    def test_a_card_list_names_a_versions_printings_and_a_missing_one_names_none(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            listed = root / "cards.csv"
+            listed.write_text(
+                "ct_id,version,image,layout\n"
+                "11,v-one,blurry.jpg,bleed\n"
+                "12,v-one,sharp.jpg,bleed\n"
+                "13,v-two,other.jpg,window\n"
+                "14,v-two,,window\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                MOD.version_scans(listed), {"v-one": ["blurry.jpg", "sharp.jpg"], "v-two": ["other.jpg"]}
+            )
+            self.assertEqual(MOD.version_scans(None), {})
+            self.assertEqual(MOD.version_scans(root / "absent.csv"), {})
 
 
 if __name__ == "__main__":
