@@ -7,7 +7,7 @@ import { resolveArtLayout } from './art-layout.js';
 
 /** Single source of truth for the figure-masks-clean/ cache-bust. Import this in
  * review boards instead of re-typing the literal — stale literals serve old masks. */
-export const FIGURE_MASK_REV = 'biref-21';
+export const FIGURE_MASK_REV = 'biref-22';
 export const CLEAN_FULLART_REV = 'clean-1';
 
 export { FIGURE_CUTOUT_REV, HEALED_FIGURE_CUTOUT_VERSIONS };
