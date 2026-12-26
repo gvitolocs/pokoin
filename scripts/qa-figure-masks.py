@@ -30,13 +30,31 @@ and the run goes on.
 The gate never edits masks; it classifies them and writes a JSONL report. The
 pass list for `rsync --files-from` is written only when `--pass-list` is given
 and `--report-only` is not, so a measurement run cannot change what ships.
+
+``--cutouts DIR --members FILE.csv --cards DIR --member-report OUT.jsonl`` is a
+second job on the same data: it lays one version's cut-out over the scan of every
+printing that shares the version and measures the agreement. A cut-out is drawn on
+one printing's scan, so the other printings of the version are being shown a picture
+of a card that is not theirs, and no label says which one was drawn on. The answer
+comes from the pixels: how far the scan's colour sits from the cut-out's in distance,
+in hue and in saturation, how wide a hue range the scan paints the silhouette with,
+and whether the outline follows the scan's own edges. Distance alone confuses a
+recoloured printing with a bright scan of the right one, which is why the rest is
+measured beside it. Members come from a CSV with `ct_id,version,image,name` columns,
+and the run writes one line per measurable member and nothing else. The row that
+claims to name the printing a cut-out was generated from is written as the `owner`
+column and decides nothing: it is often a recoloured printing that the picture fits
+no better than the others.
 """
 from __future__ import annotations
 
 import argparse
+import csv
 import importlib.util
 import json
-from pathlib import Path
+import multiprocessing as mp
+import re
+from pathlib import Path, PurePosixPath
 
 import numpy as np
 from PIL import Image
@@ -141,6 +159,41 @@ SUSPECT_CHECKS = (
     "straight-side",
 )
 
+# --- cut-out against another printing's scan (docs/FIGURE_MASKS.md, "Which printings a
+# cut-out fits") ---
+# The part of a full-art card above the printed text: the picture there is the painting on
+# both cards, so colour and edges can be compared without a rule bar in the way.
+TOP_SHARE = 0.45
+# Alpha above this counts as the figure's own colour; below it the pixel is background,
+# which the cut-out painted from another scan has no claim on.
+ALPHA_OPAQUE = 0.5
+# A silhouette boundary pixel is supported when the scan has a strong edge within this many
+# pixels of it. One pixel is a rounding hair on a resized scan; five is the whole figure.
+EDGE_RADIUS = 2
+# "Strong" is relative to the scan: its own 80th percentile of gradient magnitude, so a flat
+# painting and a busy one are both asked for the same share of their edges.
+EDGE_QUANTILE = 0.80
+# Lab's a and b channels run to about ±128 on the most saturated colours a card is printed in,
+# so dividing their distance by it keeps chroma_diff on the same 0..1 scale as colour_diff.
+CHROMA_SCALE = 128.0
+# A hue is a fact only about a pixel that has colour: below this saturation the angle is the
+# noise of a grey ramp, so such pixels are neither compared nor spread.
+HUE_SATURATION = 0.15
+# Fewer than this share of the figure's pixels with two readable hues, and the hue answer is
+# "not enough colour to say", written as null rather than as a reassuring zero.
+HUE_MIN_SHARE = 0.05
+MEMBER_COLUMNS = ("ct_id", "version", "image", "name")
+MEMBER_MEASURES = (
+    "colour_diff", "colour_diff_top",
+    "chroma_diff", "chroma_diff_top",
+    "hue_shift", "hue_shift_top",
+    "scan_sat", "scan_sat_top",
+    "cut_sat", "cut_sat_top",
+    "scan_hue_spread", "scan_hue_spread_top",
+    "edge_support", "coverage",
+)
+MEMBER_PERCENTILES = (10, 50, 90, 97)
+
 
 def load_builder():
     spec = importlib.util.spec_from_file_location("build_artwork_figure_masks", BUILDER)
@@ -218,14 +271,23 @@ def mask_metrics(alpha: np.ndarray, row: dict, builder) -> tuple[dict, list[str]
 
 
 def to_lab(rgb: np.ndarray) -> np.ndarray:
-    """sRGB 8-bit to CIE Lab (D65), numpy only -- no colour library needed."""
+    """sRGB 8-bit to CIE Lab (D65), numpy only -- no colour library needed, and the one Lab
+    conversion of this script.
+
+    Lightness runs 0..100 and the two colour-opponent channels ``a`` (green..red) and ``b``
+    (blue..yellow) sit about zero, reaching roughly +-128 on the most saturated colour a card is
+    printed in. The pair is what a recoloured printing moves and a brighter scan of the same
+    picture does not, so it can be read apart from lightness.
+    """
     c = rgb.astype(np.float64) / 255.0
     c = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    # A row of this matrix is one of X, Y, Z and its columns are the channels, so the contraction
+    # runs over the transpose: multiplying without it reads a channel's coefficients back to front.
     xyz = c @ np.array([
         [0.4124564, 0.3575761, 0.1804375],
         [0.2126729, 0.7151522, 0.0721750],
         [0.0193339, 0.1191920, 0.9503041],
-    ])
+    ]).T
     xyz = xyz / np.array([0.95047, 1.0, 1.08883])
     f = np.where(xyz > 216.0 / 24389.0, np.cbrt(xyz), (841.0 / 108.0) * xyz + 4.0 / 29.0)
     x, y, z = f[..., 0], f[..., 1], f[..., 2]
@@ -556,6 +618,346 @@ def read_rgb(path: Path) -> np.ndarray | None:
         return np.asarray(image.convert("RGB"))
 
 
+def scan_stem(value: object) -> str:
+    """A scan file name with its directory, its extension and its case taken off.
+
+    The grounding row and a catalog export name one leftover differently
+    (``334063_levincia.JPG`` against ``334063_levincia.jpg``), and only the stem is shared.
+    """
+    name = PurePosixPath(str(value or "").replace("\\", "/").strip()).name
+    return name.rsplit(".", 1)[0].lower()
+
+
+def owner_verdict(ct_id: str, image: str, row: dict | None) -> bool | None:
+    """Does the grounding row claim this printing as the one the cut-out was drawn on? None
+    when nothing grounds the version, which is not an answer and must not read as one.
+
+    Written to the report for reading only. Which printings a cut-out fits is measured per card,
+    and the printing named here frequently turns out to be a recoloured one that fits nothing.
+    """
+    if not row:
+        return None
+    grounding_id = str(row.get("ct_id") or "").strip()
+    if grounding_id and ct_id and grounding_id == ct_id:
+        return True
+    key = str(row.get("image_key") or "").strip()
+    if not key or not image:
+        return False
+    return key.lower() == image.lower() or scan_stem(key) == scan_stem(image)
+
+
+def disk_kernel(radius: int) -> np.ndarray:
+    offsets = np.arange(-radius, radius + 1)
+    return (offsets[:, None] ** 2 + offsets[None, :] ** 2) <= radius * radius
+
+
+def sat_hue(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Saturation (0..1) and hue (degrees, 0..360) of sRGB 0..255, the HSV pair. A grey pixel has
+    no saturation and is reported at hue 0, which nothing reads: every caller filters on the
+    saturation first."""
+    array = np.asarray(rgb, dtype=np.float32) / 255.0
+    peak = array.max(axis=2)
+    span = peak - array.min(axis=2)
+    sat = np.divide(span, peak, out=np.zeros_like(span), where=peak > 0)
+    red, green, blue = array[..., 0], array[..., 1], array[..., 2]
+    hue = np.zeros_like(peak)
+    coloured = span > 0
+    is_red = coloured & (peak == red)
+    is_green = coloured & ~is_red & (peak == green)
+    is_blue = coloured & ~is_red & ~is_green
+    hue[is_red] = 60.0 * (((green[is_red] - blue[is_red]) / span[is_red]) % 6.0)
+    hue[is_green] = 60.0 * (((blue[is_green] - red[is_green]) / span[is_green]) + 2.0)
+    hue[is_blue] = 60.0 * (((red[is_blue] - green[is_blue]) / span[is_blue]) + 4.0)
+    return sat, hue
+
+
+def hue_spread(angles: np.ndarray) -> float | None:
+    """How far a set of hues is scattered, in degrees: 0 for one hue, and toward 180 as the
+    angles fill the circle whatever their order. A rainbow printing spreads wide and stays pastel;
+    a gold printing is yellow everywhere, so its spread is small and says nothing about the
+    creature. The circular standard deviation of the angles, capped at half a turn."""
+    if angles.size == 0:
+        return None
+    radians = np.deg2rad(np.asarray(angles, dtype=np.float64))
+    resultant = float(np.hypot(np.cos(radians).mean(), np.sin(radians).mean()))
+    if resultant >= 1.0:
+        return 0.0
+    if resultant <= 0.0:
+        return 180.0
+    return round(min(180.0, float(np.degrees(np.sqrt(-2.0 * np.log(resultant))))), 2)
+
+
+def cutout_measures(rgba: np.ndarray, scan: np.ndarray) -> dict:
+    """How far this cut-out is a picture of this scan, both in the cut-out's frame.
+
+    A cut-out of the card's own figure keeps the scan's colours and lays its outline on the scan's
+    own edges. Two different things move the colours, though, and only one of them denies the
+    picture: a printing of another creature, and the same creature inside a recoloured or
+    holographic frame. The first changes which hues are where, the second changes how bright they
+    are, so lightness, hue and hue scatter are written apart instead of one colour number.
+    """
+    height, width = rgba.shape[:2]
+    cut_rgb = rgba[..., :3]
+    opaque = rgba[..., 3].astype(np.float32) / 255.0 > ALPHA_OPAQUE
+    paint = np.abs(cut_rgb.astype(np.float32) - scan.astype(np.float32)).mean(axis=2) / 255.0
+    cut_lab, scan_lab = to_lab(cut_rgb), to_lab(scan)
+    chroma = np.hypot(cut_lab[..., 1] - scan_lab[..., 1], cut_lab[..., 2] - scan_lab[..., 2])
+    cut_sat, cut_hue = sat_hue(cut_rgb)
+    scan_sat, scan_hue = sat_hue(scan)
+    apart = np.abs(cut_hue - scan_hue)
+    apart = np.minimum(apart, 360.0 - apart)
+    hue_pair = (cut_sat > HUE_SATURATION) & (scan_sat > HUE_SATURATION)
+    hue_weight = np.minimum(cut_sat, scan_sat)
+    upper = np.zeros((height, width), dtype=bool)
+    upper[: max(1, int(round(height * TOP_SHARE)))] = True
+
+    def window(where: np.ndarray) -> dict:
+        picked = opaque & where
+        total = int(picked.sum())
+        if total == 0:
+            return {
+                key: None
+                for key in ("colour_diff", "chroma_diff", "hue_shift", "scan_sat", "cut_sat",
+                            "scan_hue_spread")
+            }
+        hued = picked & hue_pair
+        qualified = int(hued.sum())
+        return {
+            "colour_diff": round(float(paint[picked].mean()), 4),
+            "chroma_diff": round(float(chroma[picked].mean()) / CHROMA_SCALE, 4),
+            "hue_shift": None if qualified < HUE_MIN_SHARE * total else round(
+                float((apart[hued] * hue_weight[hued]).sum() / hue_weight[hued].sum()), 2
+            ),
+            "scan_sat": round(float(scan_sat[picked].mean()), 4),
+            "cut_sat": round(float(cut_sat[picked].mean()), 4),
+            "scan_hue_spread": hue_spread(scan_hue[picked & (scan_sat > HUE_SATURATION)]),
+        }
+
+    whole = window(np.ones((height, width), dtype=bool))
+    top = window(upper)
+    gray = scan.astype(np.float32) @ np.array([0.299, 0.587, 0.114], dtype=np.float32)
+    gy, gx = np.gradient(gray)
+    magnitude = np.hypot(gx, gy)
+    near_edge = ndimage.binary_dilation(
+        magnitude > float(np.quantile(magnitude, EDGE_QUANTILE)),
+        structure=disk_kernel(EDGE_RADIUS),
+    )
+    # border_value=1: a silhouette that runs off the picture is not an outline there, and a
+    # scan has nothing outside its own frame for it to disagree with.
+    outline = opaque & ~ndimage.binary_erosion(
+        opaque, structure=np.ones((3, 3), dtype=bool), border_value=1
+    )
+    boundary = outline & upper
+    return {
+        **whole,
+        **{f"{key}_top": value for key, value in top.items()},
+        "edge_support": None if not boundary.any() else round(float(near_edge[boundary].mean()), 4),
+        "coverage": round(float(opaque.mean()), 4),
+    }
+
+
+def read_members(path: Path) -> list[dict]:
+    """The member rows of a version export, in the order the report writes them.
+
+    An export missing one of the four columns it is asked for is the export's bug, not a
+    card's, so it stops the run instead of measuring a blank card.
+    """
+    with path.open(encoding="utf-8", newline="") as handle:
+        reader = csv.DictReader(handle)
+        missing = [column for column in MEMBER_COLUMNS if column not in (reader.fieldnames or [])]
+        if missing:
+            raise ValueError(f"no column named {', '.join(missing)}")
+        rows = [
+            {column: str(row.get(column) or "").strip() for column in MEMBER_COLUMNS}
+            for row in reader
+        ]
+    return sorted(rows, key=lambda row: (row["version"], id_sort_key(row["ct_id"])))
+
+
+def id_sort_key(value: str) -> tuple:
+    """Digits order as numbers, anything else after them in text order."""
+    return (0, int(value), "") if value.isdigit() else (1, 0, value)
+
+
+def load_grounding(path: Path | None) -> dict[str, dict]:
+    """The resume file's rows by version: the only record of which scan a cut-out came from."""
+    if path is None or not path.is_file():
+        return {}
+    rows: dict[str, dict] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        version = str(row.get("version") or "")
+        if version:
+            rows[version] = row
+    return rows
+
+
+def member_groups(args) -> tuple[list[tuple[Path, list[dict]]], dict[str, int]]:
+    """``[(cut-out file, its measurable members)]`` plus the counts of what was dropped.
+
+    A member is measurable when its version has a cut-out and its own scan is on disk; a scan
+    that exists but will not decode still gets a line, from the worker.
+    """
+    grounding = load_grounding(args.jsonl)
+    groups: dict[str, list[dict]] = {}
+    dropped = {"no-cutout": 0, "no-scan": 0, "bad-name": 0}
+    for member in read_members(args.members):
+        version, image = member["version"], member["image"]
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", version) or not image:
+            dropped["bad-name"] += 1
+            continue
+        cutout = args.cutouts / f"{version}.webp"
+        if not cutout.is_file():
+            dropped["no-cutout"] += 1
+            continue
+        # Only the file name travels: a catalog export must not reach outside --cards.
+        scan = args.cards / PurePosixPath(image.replace("\\", "/")).name
+        if not scan.is_file():
+            dropped["no-scan"] += 1
+            continue
+        groups.setdefault(version, []).append({
+            "version": version,
+            "ct_id": member["ct_id"],
+            "name": member["name"],
+            "owner": owner_verdict(member["ct_id"], image, grounding.get(version)),
+            "scan": scan,
+        })
+    return [(args.cutouts / f"{version}.webp", groups[version]) for version in sorted(groups)], dropped
+
+
+def member_line(member: dict) -> dict:
+    """What the report says about a member, before any measurement is put on it."""
+    return {key: member[key] for key in ("version", "ct_id", "name", "owner")}
+
+
+def measure_group(job: tuple) -> list[dict]:
+    """One version's members against its cut-out, as report lines.
+
+    Everything a worker needs travels in the job, so a pool worker measures the same way the
+    run that started it does. A cut-out that will not decode is every member's error, because
+    there is nothing to lay over their scans.
+    """
+    cutout, members = job
+    try:
+        with Image.open(cutout) as image:
+            rgba = np.asarray(image.convert("RGBA"))
+    except Exception as exc:  # noqa: BLE001 - one unreadable cut-out is its members' rows, not the run
+        return [{**member_line(member), "error": f"cutout:{type(exc).__name__}"} for member in members]
+    rows: list[dict] = []
+    for member in members:
+        line = member_line(member)
+        try:
+            with Image.open(member["scan"]) as image:
+                scan = np.asarray(image.convert("RGB").resize(
+                    (rgba.shape[1], rgba.shape[0]), Image.BILINEAR
+                ))
+            line.update(cutout_measures(rgba, scan))
+        except Exception as exc:  # noqa: BLE001 - recorded on the line, the next member is measured
+            line["error"] = type(exc).__name__
+        rows.append(line)
+    return rows
+
+
+def member_percentiles(rows: list[dict]) -> dict[str, dict[int, float | None]]:
+    """Every measurement at every reported percentile, over all measured cards.
+
+    Nothing is split by the claimed grounding row: a threshold is read off the shape of the whole
+    distribution, and the printing named there is judged by its own row like any other.
+    """
+    out: dict[str, dict[int, float | None]] = {}
+    for name in MEMBER_MEASURES:
+        values = [
+            row[name] for row in rows
+            if "error" not in row and isinstance(row.get(name), (int, float))
+        ]
+        out[name] = {
+            percent: round(float(np.percentile(values, percent)), 4) if values else None
+            for percent in MEMBER_PERCENTILES
+        }
+    return out
+
+
+def print_member_summary(rows: list[dict], dropped: dict[str, int]) -> None:
+    """Where the measurements sit: one row per measurement, its percentiles over every card.
+
+    The right-hand columns are the cards a threshold would name, so a measure that separates a
+    recoloured printing from a bright scan shows itself here as a tail, while a measure that
+    cannot tell the two sits flat across them.
+    """
+    measured = [row for row in rows if "error" not in row]
+    claims = sum(1 for row in measured if row.get("owner") is True)
+    ungrounded = sum(1 for row in measured if row.get("owner") is None)
+    print(
+        f"members measured {len(measured)} (claimed as drawn on {claims}, "
+        f"another printing of the version {len(measured) - claims - ungrounded}, "
+        f"with no grounding row {ungrounded}), errors {len(rows) - len(measured)}",
+        flush=True,
+    )
+    print(
+        f"members skipped: {dropped['no-cutout']} without a cut-out file, "
+        f"{dropped['no-scan']} without a scan, {dropped['bad-name']} with an unusable name",
+        flush=True,
+    )
+    head = " ".join(f"{'p' + str(percent):>9}" for percent in MEMBER_PERCENTILES)
+    print(f"{'measurement':<20} {head}", flush=True)
+    stats = member_percentiles(rows)
+    for name in MEMBER_MEASURES:
+        cells = [
+            "-" if stats[name][percent] is None else f"{stats[name][percent]:.4f}"
+            for percent in MEMBER_PERCENTILES
+        ]
+        print(f"{name:<20} " + " ".join(f"{cell:>9}" for cell in cells))
+
+
+def run_member_report(args, parser) -> int:
+    """The cut-out-versus-scan pass: it writes its report and nothing else."""
+    if args.cutouts is None or args.members is None or args.member_report is None or args.cards is None:
+        parser.error("--cutouts needs --members, --cards and --member-report")
+    if args.pass_list is not None or args.enforce:
+        parser.error("--cutouts measures printings and decides nothing: it takes no --pass-list or --enforce")
+    for flag, folder in (("--cutouts", args.cutouts), ("--cards", args.cards)):
+        if not folder.is_dir():
+            parser.error(f"{flag} {folder} is not a directory")
+    if args.members.resolve() == args.member_report.resolve():
+        parser.error(f"--member-report must differ from --members: refusing to overwrite {args.members}")
+    if args.workers < 1:
+        parser.error("--workers must be at least 1")
+    try:
+        jobs, dropped = member_groups(args)
+    except ValueError as exc:
+        parser.error(f"--members {args.members}: {exc}")
+    members = sum(len(group) for _, group in jobs)
+    print(f"cut-outs {len(jobs)} versions members {members} -> {args.member_report}", flush=True)
+    args.member_report.parent.mkdir(parents=True, exist_ok=True)
+    rows: list[dict] = []
+    reported = 0
+    with args.member_report.open("w", encoding="utf-8") as report:
+        def write(group_rows: list[dict]) -> None:
+            nonlocal reported
+            for row in group_rows:
+                report.write(json.dumps(row) + "\n")
+            rows.extend(group_rows)
+            if len(rows) - reported >= 5000:
+                reported = len(rows)
+                print(f"{len(rows)}/{members}", flush=True)
+        if args.workers > 1:
+            # spawn, not fork, and imap, not imap_unordered: a job is self-contained, so a
+            # worker needs nothing inherited, and the report has to come out in version order.
+            with mp.get_context("spawn").Pool(args.workers) as pool:
+                for group_rows in pool.imap(measure_group, jobs, chunksize=1):
+                    write(group_rows)
+        else:
+            for job in jobs:
+                write(measure_group(job))
+    print_member_summary(rows, dropped)
+    return 0
+
+
 def print_summary(
     rows: int, suspect_counts: dict[str, int], passed: int, unmeasured: tuple = (),
     spans: dict[str, int] | None = None,
@@ -582,9 +984,14 @@ def print_summary(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--jsonl", type=Path, required=True)
-    parser.add_argument("--masks", type=Path, required=True)
-    parser.add_argument("--report", type=Path, required=True)
+    parser.add_argument(
+        "--jsonl",
+        type=Path,
+        default=None,
+        help="grounding rows keyed by version: the gate's input, and which scan a cut-out was drawn on",
+    )
+    parser.add_argument("--masks", type=Path, default=None)
+    parser.add_argument("--report", type=Path, default=None)
     parser.add_argument("--pass-list", type=Path, default=None)
     parser.add_argument("--min-coverage", type=float, default=0.005)
     parser.add_argument("--max-coverage", type=float, default=0.55)
@@ -612,7 +1019,8 @@ def main(argv: list[str] | None = None) -> int:
         "--cards",
         type=Path,
         default=None,
-        help="leftover scans (the objects dir): enables the colour-cluster check",
+        help="leftover scans (the objects dir): enables the colour-cluster check, and is what a "
+             "member run measures its cut-outs against",
     )
     parser.add_argument(
         "--rects",
@@ -634,7 +1042,37 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="served masks of the same version: report what a rebuild lost",
     )
+    parser.add_argument(
+        "--cutouts",
+        type=Path,
+        default=None,
+        help="generated cut-outs (one WebP per version): measures them against every printing "
+             "of their version instead of gating masks",
+    )
+    parser.add_argument(
+        "--members",
+        type=Path,
+        default=None,
+        help="CSV of the printings sharing a version: ct_id, version, image, name",
+    )
+    parser.add_argument(
+        "--member-report",
+        type=Path,
+        default=None,
+        help="one JSONL line per measured member; the only file a --cutouts run writes",
+    )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=8,
+        help="1 measures in this process, more use a pool",
+    )
     args = parser.parse_args(argv)
+    if args.cutouts is not None or args.members is not None or args.member_report is not None:
+        return run_member_report(args, parser)
+    for flag, value in (("--jsonl", args.jsonl), ("--masks", args.masks), ("--report", args.report)):
+        if value is None:
+            parser.error(f"{flag} is required to gate masks")
     if not args.report_only and args.pass_list is None:
         parser.error("--pass-list is required unless --report-only")
     if args.enforce and args.report_only:

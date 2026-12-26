@@ -549,6 +549,10 @@ its bottom edge is straight there by construction, so read that check from the b
 ### Tests
 
 `scripts/build-artwork-figure-masks.test.py` carries every test of this section: the prompt
+geometry, the candidate choice, the cleanup's two box rescues, the retro-cleaner's rows and
+jobs, the gate's part checks, and the cut-out pass — its Lab conversion against three reference
+colours, each colour measure on a picture made to tell a recolour from a bright scan, and the
+percentile table. It loads each script once by path — a hyphenated file name
 geometry, the candidate choice, the cleanup's two box rescues and its far-fragment reach, the
 retro-cleaner's rows and jobs, the gate's part checks, and the clip — the picture windows
 (reading a record, the record of the card a grounding row is — its number written as text on one side
@@ -597,6 +601,93 @@ the next regeneration reads the same directory and puts it back. The withdrawn l
 `market/src/art-layout.test.js` fails while a withdrawn version is still in the shipped
 manifest, which is what makes step 2 part of the change. A version leaves the list only when
 its cut-out has been regenerated and looked at.
+
+## Which printings a cut-out fits
+
+A cut-out is one card's picture. It is drawn on one scan and then served to every printing
+that CLIP gathered into the version, and those printings are not always the same painting:
+a gold, a rainbow and a shiny frame are the same creature to a similarity model while being
+different art on the table, and a reprinted card can carry a re-drawn picture. `--dir` of WebP
+files cannot tell the two apart, so withdrawal is too blunt an answer: it takes the cut-out
+from the printing it was drawn on as well.
+
+`scripts/qa-figure-masks.py` gains a second job — `--cutouts DIR`, `--members FILE.csv`,
+`--cards DIR`, `--member-report OUT.jsonl`, and optionally `--jsonl` naming the scan each cut-out
+was generated from — and it measures instead of guessing. `--members` is a CSV of the printings sharing a
+version with at least the columns `ct_id,version,image,name`, where `image` is the scan file name
+under `--cards` — the same name the grounding row's `image_key` uses. For every member whose scan
+and cut-out both exist, one JSONL line carries `version`, `ct_id`, `name`, `owner` — the grounding
+row's claim about which printing the picture came from, read by id and by file name, or `null` when
+no row is known — and the numbers below, taken with the scan resized to the cut-out. The claim is
+written so a run can be read back; it decides nothing, because the printing named there is often a
+recoloured one whose cut-out fits neither it nor anyone else.
+
+| Measurement | What it is | Reads as |
+| --- | --- | --- |
+| `colour_diff` | mean absolute RGB difference over the cut-out's opaque pixels, 0..1 | the picture behind the silhouette is not this picture — and so, just as strongly, is a brighter scan of the picture that is |
+| `chroma_diff` | mean distance between the two pictures in the Lab `a`/`b` planes, over 128 | the colours apart from the light on them: a recoloured printing moves here, a lamp hardly does |
+| `hue_shift` | mean angular hue difference, 0..180, weighted by the smaller of the two saturations, over pixels where both carry colour; `null` when fewer than 5% of the figure do | which creature is painted. A gold figure on a normal card keeps the lightness and moves the hues, so distance alone cannot see it |
+| `scan_sat`, `cut_sat` | mean HSV saturation of the scan and of the cut-out, over the same pixels | a foil washes a picture out and a recolour deepens it; the pair says whether a hue answer means anything at all |
+| `scan_hue_spread` | circular standard deviation, in degrees, of the scan's hues over its coloured pixels | a rainbow printing paints the creature in every hue and stays pastel; a gold one is yellow throughout |
+| `edge_support` | share of the silhouette's outline pixels in the upper 45% that come within 2 px of a strong scan edge (gradient above the scan's 80th percentile) | the shape was cut from this scan |
+| `coverage` | opaque share of the frame | an alignment check on the pair |
+
+Every colour number comes out twice, over the whole figure and over its upper 45% with the suffix
+`_top`: the head and shoulders live there, and the lower half of a window layout is text.
+
+A printing whose figure is a different creature scores high on `colour_diff` and on `hue_shift`, and
+its outline lands on nothing. A scan of the right creature under a lamp scores high on
+`colour_diff` alone: the hues stay where they were and the strokes still agree. That is why the
+colour numbers sit beside the distance rather than behind it, and why a measure flat across a run
+tells you about the measure and not about the cards. `--workers` splits the cut-outs across
+processes; the row order is version then id either way, and members whose scan cannot be read get a
+line with `error` while the run continues. The run writes only that report, never a pass list, and
+ends with the 10th, 50th, 90th and 97th percentile of every measurement over all cards measured —
+one row per measurement, the printing the grounding file names sitting in the same column as the rest:
+
+```sh
+python3 scripts/qa-figure-masks.py \
+  --cutouts /home/nez/data/pokoin-leftovers/figure-cutouts \
+  --members scripts/out/figure-cutout-members.csv \
+  --cards /home/nez/data/pokoin-leftovers/objects \
+  --jsonl scripts/out/qwen-artwork-figures.jsonl \
+  --member-report scripts/out/figure-cutout-members.jsonl \
+  --workers 8
+```
+
+Then the card-level list, in the order the work actually happens:
+
+1. Measure the versions in question and put the report somewhere the numbers can be read.
+2. Lay the suspect members out as a sheet — the scan, the cut-out, the cut-out over the scan —
+   and look at it. A measurement nominates a card; a person decides about it.
+3. Add that card's `ct_id` to `scripts/data/figure-cutouts-denied-cards.txt`: the id, a tab,
+   `#` and the card name. The generator refuses a line it cannot read as an id, and refuses a
+   missing file rather than reading it as an empty list.
+4. Regenerate both modules, so the list reaches the site:
+
+   ```sh
+   node scripts/generate-figure-cutouts-manifest.mjs \
+     --dir /home/nez/data/pokoin-leftovers/figure-cutouts \
+     --rev heal-10
+   ```
+
+   That writes `market/src/figure-cutouts-manifest.js`, then
+   `market/src/figure-cutouts-denied.js`. The manifest lists which versions have a cut-out and
+   nothing else: which printings wear it is the card list's job.
+5. The site stops drawing that cut-out: `artworkFigureCutoutSrc` returns nothing for a denied
+   printing, and the hover falls back to the plain silhouette of `figure-masks-clean/`. Every
+   printing the list names is refused, including the one the grounding row says the picture was
+   generated from. That row is a record of which scan was fed to the generator, not a measurement
+   of whom the result fits, and the measurement that puts a neighbour on the list usually puts that
+   row there too. Gold, rainbow and ghost foils are refused a cut-out by the rarity veto before the
+   list is read, so they never need a line.
+
+`market/src/art-figure-mask.test.js` fails while a card in the list is missing from the
+shipped set, which is what makes step 4 part of the change. A card leaves the list only after
+its scan has been measured against the cut-out again.
+
+No page reads the member report: `solid/src/pages/ArtworkHover.jsx` renders static cases and takes
+generated data nowhere, so the sheet of step 2 is put together from the rows by hand.
 
 ## BiRefNet full-catalog pass (`biref-4`) & 3D hover pop-out (2026-12-17)
 

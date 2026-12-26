@@ -1,6 +1,8 @@
 import { ARTOFPKM_FIGURE_MASK_REV, ARTOFPKM_FIGURE_MASK_VERSIONS } from './figure-masks-artofpkm.js';
 import { FIGURE_CUTOUT_REV, HEALED_FIGURE_CUTOUT_VERSIONS } from './figure-cutouts-manifest.js';
+import { FIGURE_CUTOUT_DENIED_CARDS } from './figure-cutouts-denied.js';
 import { SUPPRESSED_LEGACY_MASK_VERSIONS } from './figure-masks-suppressed.js';
+import { leftoverCdnId } from './card-id.js';
 import { resolveArtLayout } from './art-layout.js';
 
 /** Single source of truth for the figure-masks-clean/ cache-bust. Import this in
@@ -41,9 +43,34 @@ function isSpecialFoilVariant(card = {}) {
   return /\brainbow\b|hyper\s*rare|\bgold\b|ghost\s*rare/.test(blob);
 }
 
+/**
+ * The row's own catalogue id as `ct_id`, from whichever row the album was handed: the raw
+ * queries name it `ct_id`/`blueprint_id`, an API tile row carries only the public `id`, which
+ * is twice the catalogue id. '' when the row names no card.
+ */
+export function cardCtId(card = {}) {
+  const listed = String(card?.ct_id || card?.blueprint_id || '').trim();
+  if (/^\d+$/.test(listed)) return listed;
+  return leftoverCdnId(String(card?.id ?? card?.card_id ?? ''));
+}
+
+/**
+ * Whether this printing is refused its version's cut-out because that picture is another
+ * printing's. Every printing of a version is judged on its own row: the row the cut-out was
+ * generated from is not exempt, because the picture it fits is a fact about the scan, not about
+ * which printing happened to be asked to draw it. A row without a catalogue id is not refused —
+ * nothing can be said of it.
+ */
+export function figureCutoutDenied(card = {}, denied = FIGURE_CUTOUT_DENIED_CARDS) {
+  const ct = cardCtId(card);
+  return ct !== '' && denied.has(Number(ct));
+}
+
 /** Pixel-locked, AI-healed RGBA figure cutout for album hover pop-outs.
  * Returned only for explicitly verified versions in HEALED_FIGURE_CUTOUT_VERSIONS
- * so non-healed cards never issue extra requests. Skips rainbow/gold/ghost foils. */
+ * so non-healed cards never issue extra requests. Skips rainbow/gold/ghost foils,
+ * and printings whose own scan says the version's cut-out is not their figure: those
+ * keep the silhouette drawn by artworkFigureMaskSrc instead. */
 export function artworkFigureCutoutSrc(card = {}) {
   const version = String(card.version || card.version_set || '').trim();
   if (!/^[A-Za-z0-9._-]+$/.test(version)) {
@@ -53,6 +80,9 @@ export function artworkFigureCutoutSrc(card = {}) {
     return '';
   }
   if (isSpecialFoilVariant(card)) {
+    return '';
+  }
+  if (figureCutoutDenied(card)) {
     return '';
   }
   return `/card-images/figure-cutouts/${version}.webp?v=${FIGURE_CUTOUT_REV}`;
@@ -70,12 +100,7 @@ export function artworkCleanFullArtSrc(card = {}) {
   if (resolveArtLayout(card) !== 'bleed') {
     return '';
   }
-  const kind = String(card.rarityKind || card.rarity_kind || '').trim().toLowerCase();
-  if (kind === 'rainbow' || kind === 'gold' || kind === 'ghost') {
-    return '';
-  }
-  const blob = `${card.rarity || ''} ${card.number || ''}`.toLowerCase();
-  if (/\brainbow\b|hyper\s*rare|\bgold\b|ghost\s*rare/.test(blob)) {
+  if (isSpecialFoilVariant(card)) {
     return '';
   }
   return `/card-images/fullart-clean/${version}.webp?v=${CLEAN_FULLART_REV}`;
