@@ -716,3 +716,80 @@ upgrades to a dramatic 3D pop-out (`scale: 1.28`, `-20px` upward leap, live
 pointer-tracked 3D perspective tilt + parallax, counter-moving soft cast shadow,
 receding bokeh backdrop, and `z-index: 30` so popped figures clear the frame
 and neighboring tiles).
+
+## Reviewed overrides (2026-12-26)
+
+Some silhouettes cannot be fixed by a rule that holds for every card, and two of them were
+repaired by hand into files no script could produce. A repair belongs in the repository as data,
+so the mask can be rebuilt: `scripts/data/figure-mask-overrides.jsonl` holds one JSON object per
+line, one line per version, and `scripts/build-artwork-figure-masks.py` reads it on every run. A
+version with a row there is built from that row and its grounding row is not used at all.
+
+The builder takes `--overrides FILE` (default `scripts/data/figure-mask-overrides.jsonl`) and
+`--no-overrides`, which ignores the file and builds every grounding row. A row is validated when
+the file is read, before any checkpoint loads, and a row that cannot be read stops the run with
+its line number and what is wrong with it: a row written with the grounding file's name for its
+scan, an unknown key, a missing `version`, `scan_file` or `note`, a box or an ellipse reaching
+past the card, an ellipse whose `rx` or `ry` is not above zero — judged as a radius before it is
+judged as a place, so a shape written as two corners is not reported as a centre off the card — a
+fade whose two ends are the other way round, a row that prompts nothing and places nothing, or a
+version that appears twice.
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `version` | yes | the CLIP artwork version whose mask this row builds, and the file name it is written under |
+| `name` | no | the card, for whoever reads the file afterwards |
+| `note` | yes | plain words for why the row exists — which model failed and on what — because the row is a decision and not a knob |
+| `scan_file` | yes | the scan under `--objects` to build from — the name the rectangle records use for it, where a grounding row uses `image_key`. The grounding row's scan is not consulted, so a row can move the silhouette onto a sharper printing of the same painting |
+| `sam_model` | no | `"small"` (`facebook/sam2.1-hiera-small`) or `"large"` (`facebook/sam2.1-hiera-large`). Absent means the builder's default, which is still whatever `POKOIN_SAM2_MODEL` names. A checkpoint the run has not loaded is read the first time a row asks for it, once per run, and never at all if no row does |
+| `select` | no | `"best"` or `"largest"`, the two candidate rules of the command line. Absent means what `--select` says |
+| `coordinate_space` | no | `full_card_1000` is the only value, and the only one accepted |
+| `figures` | yes, unless `shapes` is there | `{label, box: [x0, y0, x1, y1]}` prompts, exactly as a grounding row writes them, thousandths of the card |
+| `shapes` | no | parts placed by hand and joined onto the SAM answer: `{"ellipse": [cx, cy, rx, ry], "fade_top": [y0, y1]}`, every number a thousandth of the card — x of its width and y of its height, since a card is not square and an ellipse has to stay round on the painting. `fade_top` is optional: the shape's alpha is 0 at and above `y0`, 1 at and below `y1`, linear between, which is how a part that reaches under the printed name line fades in instead of starting on a hard row. Shapes are joined by taking the larger alpha, so a shape never cuts what SAM found |
+| `exclude` | no | boxes whose alpha is set to 0 after everything else, for the text or the frame a silhouette keeps lifting |
+| `clean` | no | `true` or `false`, default `true`. When true the usual `clean_mask` runs on the SAM part. A row that placed a part by hand often prompted boxes too small for the cleanup to be right about, and turning it off there does not turn it off anywhere else |
+
+The order of operations is fixed: SAM on the row's boxes, then the cleanup on that answer, then
+the shapes joined on, then the exclusions emptied. Cleaning before the join is what lets a shell
+thinner than the speck floor survive — a shape handed to the cleanup as part of SAM's answer is
+dropped as an island — and excluding last means an emptied box takes a hand-placed shape with it.
+
+Two flags decide what else a run touches:
+
+```sh
+# just the reviewed versions, into a directory of its own: what to run after editing a row, since
+# --only-overrides without --out is refused rather than landing on the served set
+python3 scripts/build-artwork-figure-masks.py --only-overrides \
+  --out /home/nez/data/pokoin-leftovers/figure-masks-reviewed
+
+# every grounding row, but each built on the sharpest scan its version has, read from a card list
+# whose header carries ct_id,version,image (the same columns the rectangle code reads)
+python3 scripts/build-artwork-figure-masks.py --sharpest-scan \
+  --cards scripts/out/leftover-cards.csv \
+  --out /home/nez/data/pokoin-leftovers/figure-masks-sharp
+```
+
+`--only-overrides` needs nothing but the reviewed rows and the scans they name: a checkout whose
+grounding file `scripts/qwen-artwork-figures.py` has never produced still builds every reviewed
+version and says so in one line, while a run that was not told to build only reviews is refused with
+that path instead of a traceback over it.
+
+`--sharpest-scan` answers the case a group of printings shares one silhouette and the grounding row
+names the blurriest of them: for each row the run opens, it compares the scans the card list gives
+that version, and builds on the one with the most pixels. The boxes are thousandths of the card, so
+they land in the same place of the sharper printing; equal sizes keep the row's own scan, a scan
+that is missing or cannot be read is not a candidate, and a card list that is missing is a run that
+moves nothing. Nothing else about the build changes, and without the flag the chosen scan is the
+row's own, byte for byte as before. An override row's `scan_file` is never replaced: the row says
+which scan a person looked at, and that is part of the review.
+
+A run ends with one line per reviewed version — `override v… model=… figures=N shapes=N` — and,
+with `--sharpest-scan`, a `sharpest scan switched=N` count of the versions that moved to another
+printing. The per-version progress lines are what they were.
+
+A row is added only after a person has looked at the result on **every printing of the group**. A
+mask is served to the whole version, so a silhouette that reads on the reviewed scan and lifts the
+name bar on a reprint of the same painting is a defect shipped to every one of them, and the row
+that carries it cannot tell the difference. Until the whole group has been read the row stays out
+of the file, and the version goes on the withdrawal list instead
+("Withdrawing a generated cut-out").

@@ -13,6 +13,14 @@ until asked for: ``--whole-creature`` pads each box, prompts one creature once,
 takes the widest candidate SAM is still confident about, and hands that box to
 the cleanup.  Without it the prompts, the candidate choice and the cleanup are
 what every earlier run used.
+
+A silhouette a person had to fix is data rather than a hand-composed file: a row
+of ``scripts/data/figure-mask-overrides.jsonl`` replaces the grounding row of its
+version and can name the scan to build from, the checkpoint to prompt, the
+candidate rule, and the parts that were placed by hand (``docs/FIGURE_MASKS.md``,
+"Reviewed overrides").  ``--no-overrides`` ignores that file, ``--only-overrides``
+builds nothing else, and ``--sharpest-scan`` picks, for a grounding row whose
+version has several printings, the printing whose scan holds the most pixels.
 """
 from __future__ import annotations
 
@@ -34,6 +42,20 @@ OUT = REPLICA / "figure-masks"
 # resumes from a tmpfs file can resume from an evicted one.
 JSONL = Path(__file__).with_name("out") / "qwen-artwork-figures.jsonl"
 MODEL = os.environ.get("POKOIN_SAM2_MODEL", "facebook/sam2.1-hiera-small")
+# The reviewed rows live in the repository, because they are the review: which scan a silhouette
+# was cut from, which checkpoint was prompted, and which part no model could be made to follow.
+OVERRIDES = Path(__file__).with_name("data") / "figure-mask-overrides.jsonl"
+# A row names a checkpoint by its short side.  The default stays whatever the environment says, so
+# a run that asks for neither keeps building exactly what it built before.
+SAM_MODELS = {"small": "facebook/sam2.1-hiera-small", "large": "facebook/sam2.1-hiera-large"}
+OVERRIDE_KEYS = frozenset({
+    "version", "name", "note", "scan_file", "sam_model", "select",
+    "coordinate_space", "figures", "shapes", "exclude", "clean",
+})
+OVERRIDE_SELECTS = frozenset({"best", "largest"})
+# Every number of a reviewed row is thousandths of the card it was read on, the way a grounding
+# row's boxes are; a row that spells the space another way is a row nobody checked.
+COORDINATE_SPACES = frozenset({"full_card_1000"})
 
 # --- prompt geometry (docs/FIGURE_MASKS.md, "Prompt geometry") ---
 # With --whole-creature: pad each box outward by 2% of its own span.  Qwen is asked
@@ -277,6 +299,265 @@ def load_cards(path) -> dict[str, tuple[str, str, str]]:
                     str(row.get("image") or "").strip(),
                 )
     return cards
+
+
+def coordinate_number(value, line: int, what: str) -> float:
+    """One number a reviewed row carries, or the reason that row is not buildable."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"line {line}: {what} must be a number")
+    return float(value)
+
+
+def card_number(value, line: int, what: str) -> float:
+    """One coordinate of a reviewed row, in 0..1000, or the reason the row is not buildable."""
+    number = coordinate_number(value, line, what)
+    if not 0.0 <= number <= RECT_THOUSANDTHS:
+        raise ValueError(f"line {line}: {what} outside 0..{int(RECT_THOUSANDTHS)}")
+    return number
+
+
+def span_numbers(values, count: int, line: int, what: str) -> list[float]:
+    """The numbers a box, an ellipse or a fade has to carry, read as numbers and not yet as places."""
+    if not isinstance(values, list) or len(values) != count:
+        raise ValueError(f"line {line}: {what} must be {count} numbers of the card")
+    return [coordinate_number(value, line, f"{what} number") for value in values]
+
+
+def card_span(values, count: int, line: int, what: str) -> list[float]:
+    """A box, an ellipse or a fade: the numbers it has to carry, every one of them on the card."""
+    numbers = span_numbers(values, count, line, what)
+    return [card_number(number, line, f"{what} number") for number in numbers]
+
+
+def override_ellipse(values, line: int) -> list[float]:
+    """An ellipse, judged by its own rule first: a radius is a size, the other numbers are places.
+
+    ``rx`` of zero is the mistake of writing a shape's width instead of its half-width, and a
+    negative one the mistake of writing two corners instead of a centre. Both are refused as the
+    radius they are, because a card-range message would send the reader to the centre.
+    """
+    numbers = span_numbers(values, 4, line, "an ellipse")
+    if numbers[2] <= 0.0 or numbers[3] <= 0.0:
+        raise ValueError(f"line {line}: an ellipse rx and ry must be positive")
+    return [card_number(number, line, "an ellipse number") for number in numbers]
+
+
+def override_figures(values, line: int) -> list[dict]:
+    """The prompt boxes of a reviewed row, written the way a grounding row writes them."""
+    if not isinstance(values, list):
+        raise ValueError(f"line {line}: figures must be a list")
+    figures = []
+    for figure in values:
+        if not isinstance(figure, dict) or set(figure) - {"label", "box"}:
+            raise ValueError(f"line {line}: a figure is a label and a box")
+        figures.append({
+            "label": str(figure.get("label") or ""),
+            "box": card_span(figure.get("box"), 4, line, "a figure box"),
+        })
+    return figures
+
+
+def override_shapes(values, line: int) -> list[dict]:
+    """The parts of a reviewed row that were placed by hand: an ellipse, and how it fades in."""
+    if not isinstance(values, list):
+        raise ValueError(f"line {line}: shapes must be a list")
+    shapes = []
+    for shape in values:
+        if not isinstance(shape, dict) or set(shape) - {"ellipse", "fade_top"}:
+            raise ValueError(f"line {line}: a shape is an ellipse and an optional fade")
+        ellipse = override_ellipse(shape.get("ellipse"), line)
+        fade = shape.get("fade_top")
+        if fade is not None:
+            fade = card_span(fade, 2, line, "a fade")
+            if fade[0] >= fade[1]:
+                raise ValueError(f"line {line}: a fade needs its first y below its second")
+        shapes.append({"ellipse": ellipse, "fade_top": fade})
+    return shapes
+
+
+def override_excludes(values, line: int) -> list[list[float]]:
+    """The boxes a reviewed row empties after everything else is drawn."""
+    if not isinstance(values, list):
+        raise ValueError(f"line {line}: exclude must be a list of boxes")
+    return [card_span(box, 4, line, "an excluded box") for box in values]
+
+
+def parse_override(row, line: int) -> dict:
+    """One reviewed row, checked and filled in with the defaults the builder needs.
+
+    Every refusal says which line it came from and what is wrong, because the file is read whole
+    before a checkpoint loads and the person fixing it should not have to run the build twice per
+    typo.
+    """
+    if not isinstance(row, dict):
+        raise ValueError(f"line {line}: not a JSON object")
+    if "image_key" in row:
+        # A row copied from a grounding row names the same thing the other way, and only a refusal
+        # that says both names saves the reader from hunting for it.
+        raise ValueError(f"line {line}: the overrides file names its scan scan_file, not image_key")
+    unknown = sorted(set(row) - OVERRIDE_KEYS)
+    if unknown:
+        raise ValueError(f"line {line}: unknown key {unknown[0]!r}")
+    version = str(row.get("version") or "").strip()
+    if not version:
+        raise ValueError(f"line {line}: missing version")
+    try:
+        safe_version(version)
+    except ValueError as error:
+        raise ValueError(f"line {line}: {error}") from None
+    for key in ("scan_file", "note"):
+        if not str(row.get(key) or "").strip():
+            raise ValueError(f"line {line}: missing {key}")
+    model = row.get("sam_model")
+    if model is not None and model not in SAM_MODELS:
+        raise ValueError(f"line {line}: sam_model must be small or large")
+    select = row.get("select")
+    if select is not None and select not in OVERRIDE_SELECTS:
+        raise ValueError(f"line {line}: select must be best or largest")
+    space = row.get("coordinate_space")
+    if space is not None and space not in COORDINATE_SPACES:
+        raise ValueError(f"line {line}: coordinate_space must be full_card_1000")
+    clean = row.get("clean")
+    if clean is not None and not isinstance(clean, bool):
+        raise ValueError(f"line {line}: clean must be true or false")
+    figures = override_figures(row.get("figures") or [], line)
+    shapes = override_shapes(row.get("shapes") or [], line)
+    if not figures and not shapes:
+        raise ValueError(f"line {line}: neither figures nor shapes")
+    return {
+        "version": version,
+        "name": str(row.get("name") or "").strip(),
+        "note": str(row["note"]).strip(),
+        "scan_file": str(row["scan_file"]).strip(),
+        "sam_model": model,
+        "select": select,
+        "clean": clean,
+        "figures": figures,
+        "shapes": shapes,
+        "exclude": override_excludes(row.get("exclude") or [], line),
+    }
+
+
+def load_overrides(path) -> dict[str, dict]:
+    """Each reviewed row by version, in the order the file writes them.
+
+    Nothing here is forgiving on purpose: a row that cannot be read stops the run, so a silhouette
+    is never written from a half-understood instruction.  A file that is not there is not a broken
+    row, it is a project with no reviews yet.
+    """
+    if path is None:
+        return {}
+    path = Path(path)
+    if not path.is_file():
+        return {}
+    overrides: dict[str, dict] = {}
+    for line, text in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        if not text.strip():
+            continue
+        try:
+            row = json.loads(text)
+        except json.JSONDecodeError as error:
+            raise SystemExit(f"overrides {path}: line {line}: not JSON ({error.msg})") from None
+        try:
+            override = parse_override(row, line)
+        except ValueError as error:
+            raise SystemExit(f"overrides {path}: {error}") from None
+        version = override["version"]
+        if version in overrides:
+            raise SystemExit(f"overrides {path}: line {line}: version {version} twice")
+        overrides[version] = override
+    return overrides
+
+
+def model_for(override: dict) -> str:
+    """The checkpoint a reviewed row is prompted with, which is the run's default by silence."""
+    return SAM_MODELS[override["sam_model"]] if override["sam_model"] else MODEL
+
+
+def build_jobs(rows, overrides: dict[str, dict], only_overrides: bool = False) -> list[dict]:
+    """What this run builds, in order, each entry saying which row it builds from.
+
+    A reviewed row takes the place its grounding row had, so the run still reads top to bottom the
+    way it always did; a reviewed version no grounding row carries is built after them.  With
+    ``--only-overrides`` the grounding rows are not built at all.
+    """
+    if only_overrides:
+        return [
+            {"version": version, "override": override, "row": None}
+            for version, override in overrides.items()
+        ]
+    jobs, grounded = [], set()
+    for row in rows:
+        version = str(row.get("version") or "")
+        grounded.add(version)
+        override = overrides.get(version)
+        jobs.append({"version": version, "override": override, "row": None if override else row})
+    for version, override in overrides.items():
+        if version not in grounded:
+            jobs.append({"version": version, "override": override, "row": None})
+    return jobs
+
+
+def grounding_rows(path: Path, only_overrides: bool) -> list[dict]:
+    """The rows a run grounds its silhouettes on, which a run of reviews alone does not need.
+
+    ``scripts/qwen-artwork-figures.py`` writes this file, so a fresh checkout has none of it, and a
+    reviewed version needs nothing from it: the row brings its own scan, boxes and checkpoint.  Any
+    other run has nothing to build without it, and one line naming the path and the step that writes
+    it says more than a traceback over a file that was never produced.
+    """
+    if not Path(path).is_file():
+        if only_overrides:
+            print(f"no grounding file at {path}: building the reviewed rows alone", flush=True)
+            return []
+        raise SystemExit(f"--jsonl {path} is not there: scripts/qwen-artwork-figures.py writes it")
+    return load_rows(path)
+
+
+def version_scans(path) -> dict[str, list[str]]:
+    """``version -> the scans the card list gives it``, which is what a sharper printing is picked from.
+
+    The list is a convenience for a trial rather than a source of truth, so a file that is missing,
+    unreadable or empty is a run that keeps each row's own scan instead of an error.
+    """
+    if path is None or not Path(path).is_file():
+        return {}
+    try:
+        cards = load_cards(path)
+    except OSError:
+        return {}
+    scans: dict[str, list[str]] = {}
+    for version, _, image in cards.values():
+        if version and image:
+            scans.setdefault(version, []).append(image)
+    return scans
+
+
+def scan_pixels(path: Path) -> int:
+    """How many pixels a scan holds, or 0 when there is no whole file there to ask."""
+    try:
+        with Image.open(path) as image:
+            return int(image.width) * int(image.height)
+    except (OSError, ValueError):
+        return 0
+
+
+def sharpest_scan(objects: Path, own: str, images: list[str]) -> str:
+    """The printing of one version whose scan holds the most pixels.
+
+    A box is thousandths of the card, so the grounding row's prompt lands in the same place of a
+    sharper scan of the same painting, and a sharper scan is the one SAM can follow an edge along.
+    Equal sizes keep the row's own scan -- nothing was gained by moving -- and a scan that is not
+    there, or cannot be read, is not a candidate.
+    """
+    best, best_pixels = own, scan_pixels(objects / own) if own else 0
+    for image in images or []:
+        if not image or image == own:
+            continue
+        pixels = scan_pixels(objects / image)
+        if pixels > best_pixels:
+            best, best_pixels = image, pixels
+    return best
 
 
 def ct_key(value) -> str:
@@ -692,6 +973,68 @@ def write_mask(mask: np.ndarray, path: Path) -> None:
     write_alpha(mask_alpha(mask), path)
 
 
+def fade_ramp(fade_top: list[float], height: int) -> np.ndarray:
+    """What share of itself each row of a fading shape keeps: nothing at ``y0``, all of it at ``y1``.
+
+    A part that reaches under the printed name line has to lift into it rather than start on a hard
+    row, and the ramp is measured in thousandths of the card so a small scan fades over the same
+    stretch of painting a large one does.
+    """
+    y0, y1 = fade_top
+    rows = np.arange(height, dtype=float) * RECT_THOUSANDTHS / height
+    return np.clip((rows - y0) / (y1 - y0), 0.0, 1.0)
+
+
+def shape_alpha(shape: dict, width: int, height: int) -> np.ndarray:
+    """One hand-placed shape as the 0..255 alpha it adds to a silhouette.
+
+    Each axis is scaled by its own size: a card is not square, so an ellipse given as 300 by 212
+    thousandths is as wide on the card as it is tall, not as wide on a square crop of it.
+    """
+    centre_x, centre_y, span_x, span_y = shape["ellipse"]
+    centre_x, span_x = centre_x * width / RECT_THOUSANDTHS, span_x * width / RECT_THOUSANDTHS
+    centre_y, span_y = centre_y * height / RECT_THOUSANDTHS, span_y * height / RECT_THOUSANDTHS
+    across = (np.arange(width, dtype=float) - centre_x) / span_x
+    down = (np.arange(height, dtype=float) - centre_y) / span_y
+    inside = (down * down)[:, None] + (across * across)[None, :] <= 1.0
+    alpha = np.rint(inside * 255.0).astype(np.uint8)
+    fade = shape.get("fade_top")
+    if fade is not None:
+        alpha = np.rint(alpha * fade_ramp(fade, height)[:, None]).astype(np.uint8)
+    return alpha
+
+
+def apply_excludes(alpha: np.ndarray, boxes: list[list[float]], width: int, height: int) -> np.ndarray:
+    """Empty the alpha inside each box, and touch no row outside one."""
+    for x1, y1, x2, y2 in pixel_boxes([{"box": box} for box in boxes], width, height):
+        left, top = int(round(x1)), int(round(y1))
+        right, bottom = int(round(x2)), int(round(y2))
+        alpha[top:bottom + 1, left:right + 1] = 0
+    return alpha
+
+
+def reviewed_alpha(
+    union: np.ndarray | None,
+    override: dict,
+    width: int,
+    height: int,
+    clean: bool,
+    keep_boxes: list[list[float]] | None = None,
+) -> np.ndarray:
+    """The alpha a reviewed row writes: SAM's part, the shapes joined onto it, the boxes emptied.
+
+    The order is the whole point of the row.  The cleanup runs on the SAM part alone, so a shape is
+    never counted as a speck the way a foil island is, and never filled as a lake the way a painted
+    gap is; the exclusions run last, so a box that names printed text takes the hand-placed part
+    with it.  A row with no boxes and only shapes is a silhouette made of nothing else.
+    """
+    part = clean_mask(union, keep_boxes=keep_boxes) if (clean and union is not None) else union
+    alpha = mask_alpha(part) if part is not None else np.zeros((height, width), dtype=np.uint8)
+    for shape in override["shapes"]:
+        alpha = np.maximum(alpha, shape_alpha(shape, width, height))
+    return apply_excludes(alpha, override["exclude"], width, height)
+
+
 def resolve_dirs(source: Path, out: Path, source_flag: str = "--objects") -> tuple[Path, Path]:
     """Refuse a run whose output directory is the directory it reads.
 
@@ -771,6 +1114,54 @@ def prompt_geometry_wanted(args: argparse.Namespace) -> bool:
     )
 
 
+def pick_device() -> str:
+    """Where a checkpoint runs: the accelerator torch can see, otherwise the CPU."""
+    import torch
+
+    return "cuda" if torch.cuda.is_available() else "cpu"
+
+
+def load_segmenter(model: str):
+    """One SAM 2.1 checkpoint, read once per run and kept for the rows that ask for it."""
+    import torch
+    from transformers import Sam2Model, Sam2Processor
+
+    device = pick_device()
+    processor = Sam2Processor.from_pretrained(model)
+    model = Sam2Model.from_pretrained(model).to(device).eval()
+    return (processor, model, device)
+
+
+def segmenter_for(model: str, loaded: dict):
+    """The checkpoints this run has: a second one is read only when a row asks for it."""
+    if model not in loaded:
+        loaded[model] = load_segmenter(model)
+        print(f"model={model} device={pick_device()}", flush=True)
+    return loaded[model]
+
+
+def sam_union(rgb, boxes: list[list[float]], segmenter, select: str, slack: float) -> np.ndarray:
+    """The silhouette one row's prompt boxes give SAM, as a single boolean mask.
+
+    This is the whole model call, in one place, so everything around it -- which scan, which boxes,
+    which checkpoint, what is joined on afterwards -- is data a test can read without weights.
+    """
+    import torch
+
+    processor, model, device = segmenter
+    with torch.inference_mode():
+        inputs = processor(images=rgb, input_boxes=[boxes], return_tensors="pt")
+        inputs = {key: value.to(device) if hasattr(value, "to") else value for key, value in inputs.items()}
+        outputs = model(**inputs, multimask_output=True)
+        masks = processor.post_process_masks(
+            outputs.pred_masks.cpu(), inputs["original_sizes"].cpu()
+        )[0]
+        if select == "largest":
+            areas = [(box[2] - box[0]) * (box[3] - box[1]) for box in boxes]
+            return union_largest_masks(masks, outputs.iou_scores, slack, areas)
+        return union_best_masks(masks, outputs.iou_scores)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--jsonl", type=Path, default=JSONL)
@@ -784,59 +1175,107 @@ def main(argv: list[str] | None = None) -> int:
     )
     add_prompt_options(parser, select=True)
     parser.add_argument("--slack", type=float, default=CANDIDATE_SLACK)
+    parser.add_argument(
+        "--overrides",
+        type=Path,
+        default=OVERRIDES,
+        help=f"reviewed rows that replace the grounding row of their version (default {OVERRIDES})",
+    )
+    parser.add_argument(
+        "--no-overrides",
+        action="store_true",
+        help="ignore the reviewed rows and build every grounding row",
+    )
+    parser.add_argument(
+        "--only-overrides",
+        action="store_true",
+        help="build just the reviewed versions, and nothing else; needs --out",
+    )
+    parser.add_argument(
+        "--sharpest-scan",
+        action="store_true",
+        help="build a grounding row on the scan of its version that holds the most pixels",
+    )
+    parser.add_argument(
+        "--cards",
+        type=Path,
+        default=None,
+        help="card list (ct_id,version,image) naming a version's printings, for --sharpest-scan",
+    )
     args = parser.parse_args(argv)
     resolve_prompt_options(parser, args)
+    if args.only_overrides and args.out.resolve() == OUT.resolve():
+        parser.error("--only-overrides needs --out: a trial must not land on the served set")
     args.objects, args.out = resolve_dirs(args.objects, args.out)
 
-    rows = load_rows(args.jsonl)
+    overrides = {} if args.no_overrides else load_overrides(args.overrides)
+    rows = grounding_rows(args.jsonl, args.only_overrides)
+    jobs = build_jobs(rows, overrides, args.only_overrides)
     if args.limit:
-        rows = rows[: max(0, args.limit)]
+        jobs = jobs[: max(0, args.limit)]
     args.out.mkdir(parents=True, exist_ok=True)
+    printings = version_scans(args.cards) if args.sharpest_scan else {}
+    print(f"rows {len(jobs)} model={MODEL} device={pick_device()}", flush=True)
 
-    import torch
-    from transformers import Sam2Model, Sam2Processor
-
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    processor = Sam2Processor.from_pretrained(MODEL)
-    model = Sam2Model.from_pretrained(MODEL).to(device).eval()
-    print(f"rows {len(rows)} model={MODEL} device={device}", flush=True)
-
-    with torch.inference_mode():
-        for index, row in enumerate(rows, start=1):
-            version = safe_version(row["version"])
-            dest = args.out / f"{version}.webp"
-            if dest.is_file() and dest.stat().st_size:
-                continue
-            source = args.objects / row["image_key"]
-            with Image.open(source) as image:
-                rgb = image.convert("RGB")
-            figures = row.get("figures") or []
-            if prompt_geometry_wanted(args):
-                # Merge on the grounded geometry, then pad: the pad must not be what
-                # makes two separate creatures share one prompt.
-                boxes = prompt_boxes(
-                    figures, rgb.width, rgb.height, args.box_pad, args.merge_gap
-                )
-                keep_boxes = boxes
-            else:
-                boxes = pixel_boxes(figures, rgb.width, rgb.height)
-                keep_boxes = None
-            if not boxes:
-                write_mask(np.zeros((rgb.height, rgb.width), dtype=bool), dest)
-                continue
-            inputs = processor(images=rgb, input_boxes=[boxes], return_tensors="pt")
-            inputs = {key: value.to(device) if hasattr(value, "to") else value for key, value in inputs.items()}
-            outputs = model(**inputs, multimask_output=True)
-            masks = processor.post_process_masks(
-                outputs.pred_masks.cpu(), inputs["original_sizes"].cpu()
-            )[0]
-            if args.select == "largest":
-                areas = [(box[2] - box[0]) * (box[3] - box[1]) for box in boxes]
-                union = union_largest_masks(masks, outputs.iou_scores, args.slack, areas)
-            else:
-                union = union_best_masks(masks, outputs.iou_scores)
+    segmenters: dict = {}
+    moved = 0
+    for index, job in enumerate(jobs, start=1):
+        version = safe_version(job["version"])
+        dest = args.out / f"{version}.webp"
+        if dest.is_file() and dest.stat().st_size:
+            continue
+        override, row = job["override"], job["row"]
+        if override is not None:
+            # The scan a person reviewed the silhouette on is part of the review, so no printing
+            # search, however sharp, replaces it.
+            image_key = override["scan_file"]
+        else:
+            image_key = row["image_key"]
+            if args.sharpest_scan:
+                sharper = sharpest_scan(args.objects, image_key, printings.get(version) or [])
+                if sharper != image_key:
+                    image_key, moved = sharper, moved + 1
+        source = args.objects / image_key
+        with Image.open(source) as image:
+            rgb = image.convert("RGB")
+        figures = (override if override is not None else row)["figures"]
+        if prompt_geometry_wanted(args):
+            # Merge on the grounded geometry, then pad: the pad must not be what
+            # makes two separate creatures share one prompt.
+            boxes = prompt_boxes(
+                figures, rgb.width, rgb.height, args.box_pad, args.merge_gap
+            )
+            keep_boxes = boxes
+        else:
+            boxes = pixel_boxes(figures, rgb.width, rgb.height)
+            keep_boxes = None
+        if override is None and not boxes:
+            write_mask(np.zeros((rgb.height, rgb.width), dtype=bool), dest)
+            continue
+        union = None
+        if boxes:
+            model = model_for(override) if override is not None else MODEL
+            chosen = override["select"] if override is not None else None
+            select = chosen or args.select
+            union = sam_union(rgb, boxes, segmenter_for(model, segmenters), select, args.slack)
+        if override is None:
             write_mask(union if args.no_clean else clean_mask(union, keep_boxes=keep_boxes), dest)
-            print(f"{index}/{len(rows)} {version} figures={len(figures)} prompts={len(boxes)}", flush=True)
+        else:
+            clean = not args.no_clean if override["clean"] is None else override["clean"]
+            alpha = reviewed_alpha(union, override, rgb.width, rgb.height, clean, keep_boxes)
+            write_alpha(alpha, dest)
+        print(f"{index}/{len(jobs)} {version} figures={len(figures)} prompts={len(boxes)}", flush=True)
+
+    for job in jobs:
+        override = job["override"]
+        if override is not None:
+            print(
+                f"override {override['version']} model={model_for(override)} "
+                f"figures={len(override['figures'])} shapes={len(override['shapes'])}",
+                flush=True,
+            )
+    if args.sharpest_scan:
+        print(f"sharpest scan switched={moved}", flush=True)
     return 0
 
 
