@@ -12,124 +12,31 @@
 # A version leaves this list only when its cut-out has been regenerated and looked at.
 
 v220008	# M Sceptile ex
-v220022	# M Tyranitar ex
 v225660	# Scizor GX
-v226540	# Solgaleo & Lunala GX
 v226552	# Reshiram & Zekrom GX
-v226562	# Silvally GX
-v239122	# Ultra Necrozma GX
 v241116	# Primarina GX
-v242860	# Xurkitree GX
-v248460	# Victini
-v249804	# Virizion EX
-v249806	# Genesect EX
-v249808	# Jirachi EX
-v249812	# Palkia EX
-v250264	# Thundurus EX
-v250270	# Latios EX
-v250274	# Ghetsis
-v250276	# Professor Juniper
-v252262	# Kingdra
-v253428	# M Gallade ex
-v253568	# Bewear GX
 v253794	# Zygarde GX
-v253854	# Leafeon GX
-v253856	# Glaceon GX
-v253924	# Magikarp & Wailord GX
-v254038	# Moltres & Zapdos & Articuno GX
-v254104	# Pikachu GX
-v258778	# Zamazenta V
 v259662	# Pikachu & Zekrom GX
-v259710	# Gengar & Mimikyu GX
 v260674	# Dawn Wings Necrozma GX
 v260678	# Dusk Mane Necrozma GX
 v260682	# Palkia GX
 v262834	# Rowlet & Alolan Exeggutor GX
-v262914	# U-Turn Board
-v264080	# Emolga EX
-v290046	# Butterfree V
-v290114	# Charizard V
 v290118	# Charizard VMAX
-v290166	# Centiskorch V
-v290426	# Galarian Slowbro V
-v290962	# Centiskorch V
-v301076	# Galarian Darmanitan V
-v301084	# Coalossal V
-v301092	# Aegislash V
-v306040	# Bird Keeper
 v308088	# Houndoom
-v308090	# Exp. Share
-v316858	# Electrode
-v316860	# Bronzong
 v316862	# Snorlax
-v316868	# Fog Crystal
-v322172	# Rayquaza V
-v332812	# Trevenant V
-v332816	# Volcarona V
-v332822	# Suicune V
-v332838	# Golurk V
-v332856	# Garbodor V
-v332858	# Dragonite V
-v332866	# Noivern V
-v332940	# Stormy Mountains
-v401480	# Tsareena V
-v401488	# Mew V
-v401500	# Greedent V
 v401508	# Elesa's Sparkle
 v401520	# Inteleon VMAX
-v412942	# Kindler
-v413300	# Charizard VSTAR
-v425574	# Temple of Sinnoh
-v443158	# Hisuian Zoroark VSTAR
-v451536	# Morpeko V-UNION
-v454674	# Bibarel
 v466700	# Zeraora VSTAR
 v467766	# Electivire
-v467778	# Thievul
 v470376	# Cynthia's Ambition
 v471596	# Riolu
-v476440	# Mewtwo GX
-v483914	# Miraidon ex
-v487298	# Clavell
-v490166	# Farigiraf
-v497770	# Skeledirge ex
-v502892	# Alakazam ex
-v521146	# Melmetal GX
-v522542	# Kangaskhan ex
-v522756	# Cyclizar
-v525270	# Ferrothorn
-v525272	# Bombirdier ex
 v525280	# Tapu Koko ex
-v531038	# Loudred
 v540636	# Koraidon ex
 v540658	# Ting-Lu ex
-v540702	# Chi-Yu ex
 v545830	# MSalamence ex
-v550348	# Iron Crown ex
-v550354	# Iron Leaves ex
 v550644	# Mudsdale
-v550664	# Gengar ex
-v550666	# Raging Bolt ex
-v562380	# Walking Wake ex
-v573072	# Blissey ex
-v581172	# Fezandipiti ex
-v611352	# Durant ex
 v611368	# Gravity Mountain
-v626534	# Amarys
 v653372	# Team Rocket's Meowth
 v720132	# Dustox
 v720188	# Mega Gengar ex
-v736064	# Mega Zygarde ex
-v756126	# Xerneas
 v779840	# Chikorita
-v783016	# Iron Defender
-v783018	# Energy Switch
-v783022	# Dark Bell
-v783026	# Brave Bangle
-v791550	# Treecko
-v791570	# Sprigatito
-v806342	# Kecleon
-v806364	# Custom Vest
-v813604	# Galarian Meowth
-v826544	# Mew
-v848260	# Riolu

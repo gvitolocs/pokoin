@@ -1564,6 +1564,195 @@ class ClusterStrideTest(unittest.TestCase):
         self.assertEqual(QA.cluster_stride((1400, 2000)), 8)
 
 
+class LabConversionTest(unittest.TestCase):
+    """The one sRGB-to-Lab conversion, against the values CIE publishes for three primaries.
+
+    Every colour measure reads this pair. A matrix multiplied the wrong way round still ranks two
+    pictures the same distance apart, so nothing that compares cards catches it; white coming out
+    above L 100 does.
+    """
+
+    def lab(self, *triplet):
+        return QA.to_lab(np.array([[triplet]], dtype=np.uint8))[0, 0]
+
+    def test_white_is_maximal_lightness_and_no_colour(self):
+        lightness, a, b = self.lab(255, 255, 255)
+        self.assertAlmostEqual(lightness, 100.0, delta=0.02)
+        self.assertAlmostEqual(a, 0.0, delta=0.02)
+        self.assertAlmostEqual(b, 0.0, delta=0.02)
+
+    def test_mid_grey_sits_at_the_linear_fallback_lightness(self):
+        lightness, a, b = self.lab(128, 128, 128)
+        self.assertAlmostEqual(lightness, 53.59, delta=0.05)
+        self.assertAlmostEqual(a, 0.0, delta=0.05)
+        self.assertAlmostEqual(b, 0.0, delta=0.05)
+
+    def test_pure_red_is_the_reference_chromatic_red(self):
+        lightness, a, b = self.lab(255, 0, 0)
+        self.assertAlmostEqual(lightness, 53.24, delta=0.1)
+        self.assertAlmostEqual(a, 80.09, delta=0.2)
+        self.assertAlmostEqual(b, 67.20, delta=0.2)
+
+
+class CutoutColourMeasuresTest(unittest.TestCase):
+    """Laying one version's cut-out over a scan, on pictures made to tell two things apart.
+
+    A bright scan of the right figure and a recoloured printing of another both move the raw
+    colour distance; only one of them is the wrong picture. Each case is paired with the number
+    that separates it, so a measure that stopped discriminating fails here rather than on a card.
+    """
+
+    HEIGHT, WIDTH = 120, 80
+    COOL = (50, 75, 100)  # hue 210, saturation 0.5
+    WARM = (240, 180, 120)  # hue 30, the same saturation
+
+    def cutout(self, colour, alpha=255):
+        rows, cols = np.mgrid[0:self.HEIGHT, 0:self.WIDTH]
+        figure = ((rows - 62.0) / 42.0) ** 2 + ((cols - 40.0) / 26.0) ** 2 <= 1.0
+        rgba = np.zeros((self.HEIGHT, self.WIDTH, 4), dtype=np.uint8)
+        rgba[figure] = (*colour, alpha)
+        return rgba
+
+    def field(self, colour):
+        return np.tile(np.array(colour, dtype=np.uint8), (self.HEIGHT, self.WIDTH, 1))
+
+    def test_a_brighter_scan_of_the_same_picture_stays_the_same_picture(self):
+        # Every channel doubled: the pigments are unchanged, only the light on them is, which is
+        # what a scan under a lamp is. Raw distance calls that a mismatch; hue does not, and the
+        # chroma moves a little instead of across the card.
+        measures = QA.cutout_measures(self.cutout(self.COOL), self.field(tuple(c * 2 for c in self.COOL)))
+        self.assertGreater(measures["colour_diff"], 0.25)
+        self.assertEqual(measures["hue_shift"], 0.0)
+        self.assertLess(measures["chroma_diff"], 0.15)
+        self.assertAlmostEqual(measures["scan_sat"], measures["cut_sat"], delta=0.001)
+        self.assertEqual(measures["scan_hue_spread"], 0.0)
+
+    def test_the_same_shape_printed_in_another_hue_answers_for_another_figure(self):
+        # The same saturation, a half-turn over in hue: the picture is of a different creature,
+        # and only the colour pair is allowed to say so.
+        measures = QA.cutout_measures(self.cutout(self.COOL), self.field(self.WARM))
+        self.assertEqual(measures["hue_shift"], 180.0)
+        self.assertGreater(measures["chroma_diff"], 0.35)
+        self.assertAlmostEqual(measures["scan_sat"], measures["cut_sat"], delta=0.001)
+
+    def test_a_pastel_rainbow_spreads_hues_a_flat_printing_does_not(self):
+        rainbow = np.zeros((self.HEIGHT, self.WIDTH, 3), dtype=np.uint8)
+        bands = [(245, 190, 200), (245, 235, 180), (190, 235, 200), (180, 225, 245), (215, 190, 245)]
+        for index, colour in enumerate(bands):
+            rainbow[index * 24:(index + 1) * 24] = colour
+        cutout = self.cutout(self.COOL)
+        spread = QA.cutout_measures(cutout, rainbow)
+        self.assertGreater(spread["scan_hue_spread"], 45.0)
+        self.assertLess(spread["scan_sat"], 0.35)
+        # One hue across the card, however bright, has nothing to spread.
+        self.assertEqual(QA.cutout_measures(cutout, self.field(self.COOL))["scan_hue_spread"], 0.0)
+
+    def test_the_upper_window_answers_for_the_creature_and_not_the_frame(self):
+        # The creature's own colour above, a rainbow frame below it: the whole figure reads as a
+        # printing of another painting, and the part the figure is drawn in still matches.
+        cutout = self.cutout((120, 180, 240))
+        scan = self.field((120, 180, 240))
+        for index, colour in enumerate([(245, 190, 200), (245, 235, 180), (190, 235, 200), (180, 225, 245)]):
+            scan[54 + index * 13:67 + index * 13] = colour
+        measures = QA.cutout_measures(cutout, scan)
+        self.assertGreater(measures["hue_shift"], 20.0)
+        self.assertGreater(measures["scan_hue_spread"], 60.0)
+        self.assertEqual(measures["hue_shift_top"], 0.0)
+        self.assertEqual(measures["scan_hue_spread_top"], 0.0)
+
+    def test_a_grey_figure_has_no_hue_to_argue_about(self):
+        # Not enough colour is answered as nothing to say, not as a reassuring zero.
+        measures = QA.cutout_measures(self.cutout((120, 120, 120)), self.field((180, 180, 180)))
+        self.assertIsNone(measures["hue_shift"])
+        self.assertIsNone(measures["scan_hue_spread"])
+        self.assertEqual(measures["scan_sat"], 0.0)
+        self.assertAlmostEqual(measures["colour_diff"], 60.0 / 255.0, delta=0.001)
+        self.assertLess(measures["chroma_diff"], 0.02)
+
+    def test_a_cut_out_on_the_scan_it_came_from_agrees_at_its_own_edge(self):
+        cutout = self.cutout(self.COOL)
+        scan = self.field((210, 210, 215))
+        rows, cols = np.mgrid[0:self.HEIGHT, 0:self.WIDTH]
+        scan[((rows - 62.0) / 42.0) ** 2 + ((cols - 40.0) / 26.0) ** 2 <= 1.0] = self.COOL
+        measures = QA.cutout_measures(cutout, scan)
+        self.assertEqual(measures["colour_diff"], 0.0)
+        self.assertEqual(measures["chroma_diff"], 0.0)
+        self.assertEqual(measures["hue_shift"], 0.0)
+        self.assertGreater(measures["edge_support"], 0.9)
+
+    def test_every_measurement_reports_its_upper_window(self):
+        measures = QA.cutout_measures(self.cutout(self.COOL), self.field(self.WARM))
+        for name in QA.MEMBER_MEASURES:
+            self.assertIn(name, measures, f"{name} is summed over and never written")
+        for name in ("colour_diff", "chroma_diff", "hue_shift", "scan_sat", "cut_sat", "scan_hue_spread"):
+            self.assertIn(f"{name}_top", measures)
+
+
+class MemberSummaryTest(unittest.TestCase):
+    # One card claims the cut-out was drawn on it, two have no grounding row at all, and the
+    # rest are other printings of the version -- the three states a member line can be in.
+    OWNERS = (True, False, False, None, False, False, None, False, False, False)
+
+    def rows(self, colour_diffs=None):
+        diffs = colour_diffs or [0.2] * len(self.OWNERS)
+        return [
+            {
+                "version": "v-a",
+                "ct_id": str(index),
+                "name": f"card {index}",
+                "owner": owner,
+                "colour_diff": diffs[index],
+            }
+            for index, owner in enumerate(self.OWNERS)
+        ]
+
+    def summary(self, rows):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            QA.print_member_summary(rows, {"no-cutout": 0, "no-scan": 1, "bad-name": 0})
+        return out.getvalue().splitlines()
+
+    def cells(self, lines, name):
+        line = next(line for line in lines if line.startswith(f"{name} "))
+        return [float(cell) for cell in line.split()[1:]]
+
+    def test_the_table_reports_percentiles_over_every_card(self):
+        rows = self.rows([index / 100.0 for index in range(1, 11)])
+        lines = self.summary(rows)
+        header = next(line for line in lines if line.startswith("measurement"))
+        for percent in QA.MEMBER_PERCENTILES:
+            self.assertIn(f"p{percent}", header)
+        self.assertNotIn("owner", header)
+        cells = self.cells(lines, "colour_diff")
+        self.assertEqual(len(cells), len(QA.MEMBER_PERCENTILES))
+        self.assertEqual(cells, sorted(cells))
+        self.assertAlmostEqual(cells[1], 0.055, places=4)
+        self.assertAlmostEqual(cells[3], 0.0973, places=4)
+        # A measurement no row carries is not a zero: the table says it does not know.
+        self.assertIn("-", next(line for line in lines if line.startswith("hue_shift ")))
+
+    def test_the_printing_claimed_as_drawn_on_is_not_split_out_of_the_table(self):
+        # The claimed card is the outlier here. A table split by the claim would hide it in its
+        # own column; this one carries it into the tail of every percentile.
+        cells = self.cells(self.summary(self.rows([0.9] + [0.1] * 9)), "colour_diff")
+        self.assertEqual(cells[:2], [0.1, 0.1])
+        self.assertGreater(cells[3], 0.5)
+
+    def test_the_counts_say_which_rows_the_grounding_file_grounds(self):
+        line = self.summary(self.rows())[0]
+        self.assertIn("measured 10", line)
+        self.assertIn("claimed as drawn on 1", line)
+        self.assertIn("another printing of the version 7", line)
+        self.assertIn("no grounding row 2", line)
+
+    def test_the_report_row_keeps_the_claim_as_a_column(self):
+        # Nothing downstream reads it as an exemption; it is there to be looked at.
+        member = {"version": "v-a", "ct_id": "12", "name": "x", "owner": True, "scan": Path("12_x.jpg")}
+        self.assertEqual(
+            QA.member_line(member), {"version": "v-a", "ct_id": "12", "name": "x", "owner": True}
+        )
+
+
 class SummaryTest(unittest.TestCase):
     def test_a_check_that_was_not_asked_for_says_so(self):
         # N3: a count of zero reads like a clean catalog; an option that was not given
