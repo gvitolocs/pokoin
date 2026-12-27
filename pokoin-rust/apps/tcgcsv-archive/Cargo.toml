@@ -1,0 +1,23 @@
+[package]
+name = "tcgcsv-archive"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# TCGCSV's dated price archives turned into the script the tcgprices database
+# imports them with (docs/TCGCSV_PRICES.md, "History from the dated archives").
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "pokoin-tcgcsv-archive"
+path = "src/main.rs"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+hex = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+
+[lints.rust]
+unsafe_code = "forbid"

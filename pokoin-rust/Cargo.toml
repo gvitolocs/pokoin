@@ -15,6 +15,7 @@ members = [
   "apps/newset",
   "apps/tcgplayer-sync-box",
   "apps/ux-collect",
+  "apps/tcgcsv-archive",
   "crates/config",
   "crates/db",
   "crates/cache",
