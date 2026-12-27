@@ -138,3 +138,27 @@ export function suggestedHoldingAsk(prices, holding) {
   if (!value?.value) return '';
   return String(Math.round(value.value));
 }
+
+/**
+ * The seller's own saved trade/asking price on a holding, or null. This is a
+ * personal valuation for trades — the row is still not listed for sale.
+ */
+export function persistedHoldingPricePkn(row) {
+  const raw = row?.pricePkn ?? row?.tradeValuePkn;
+  if (raw == null || raw === '') return null;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0) return null;
+  return value;
+}
+
+/** `{ [id]: pkn }` for the rows that carry a saved price: seeds the ask inputs. */
+export function initialHoldingAsks(rows = []) {
+  const asks = {};
+  for (const row of rows || []) {
+    const id = String(row?.id || '');
+    const pkn = persistedHoldingPricePkn(row);
+    if (!id || pkn == null) continue;
+    asks[id] = pkn;
+  }
+  return asks;
+}

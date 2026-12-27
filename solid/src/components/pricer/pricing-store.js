@@ -11,6 +11,7 @@ import {
 import { currencyContext, membershipMap, normalizeStrategy } from '@market/pricer.js';
 import { game } from '@market/game.js';
 import { authUid, getBearer } from '../../stores/auth.js';
+import { authSession } from '../../stores/session.js';
 import { createTabCache } from '../../lib/tab-cache.js';
 
 import { rememberedComp } from '../inventory/price-memo.js';
@@ -35,7 +36,11 @@ export function createPricing(options = {}) {
   let previewState = preview
     ? { strategies: [], groups: [], pairs: [], ...(options.previewState || {}) }
     : null;
-  const cached = preview ? null : pricingCache.get(untrack(authUid));
+  // The cached session uid and restored Firebase uid refer to the same seller,
+  // so Firebase finishing hydration during `getBearer()` must never discard
+  // the strategies/groups response we just fetched (same invariant as Inventory.jsx).
+  const sellerUid = () => authUid() || authSession()?.uid || '';
+  const cached = preview ? null : pricingCache.get(untrack(sellerUid));
   const first = preview ? local.snapshot(previewState) : cached?.data || { strategies: [], groups: [], memberships: [] };
   const [strategies, setStrategies] = createSignal(first.strategies);
   const [groups, setGroups] = createSignal(first.groups);
@@ -82,9 +87,9 @@ export function createPricing(options = {}) {
       publish(local.snapshot(previewState));
       return null;
     }
-    const uid = authUid();
-    const stored = pricingCache.get(uid);
-    if (!force && stored && pricingCache.fresh(uid)) {
+    const startUid = sellerUid();
+    const stored = startUid ? pricingCache.get(startUid) : null;
+    if (!force && stored && pricingCache.fresh(startUid)) {
       publish(stored.data);
       setPricerSettings(() => stored.settings);
       setCurrencyRate(() => stored.rate);
@@ -100,13 +105,14 @@ export function createPricing(options = {}) {
       setError(err.message || 'Could not load your pricing groups.');
       throw err;
     }
-    if (authUid() !== uid) return null;
+    const endUid = sellerUid();
+    if (!endUid || (startUid && endUid !== startUid)) return null;
     const data = {
       strategies: strategyData.strategies || [],
       groups: groupData.groups || strategyData.groups || [],
       memberships: groupData.memberships || [],
     };
-    pricingCache.set(uid, { data, settings: strategyData.pricerSettings || {}, rate: strategyData.currencyRate ?? null, answer: strategyData });
+    pricingCache.set(endUid, { data, settings: strategyData.pricerSettings || {}, rate: strategyData.currencyRate ?? null, answer: strategyData });
     publish(data);
     setPricerSettings(() => strategyData.pricerSettings || {});
     setCurrencyRate(() => strategyData.currencyRate ?? null);
@@ -160,7 +166,7 @@ export function createPricing(options = {}) {
       commitPreview(local.deleteStrategy(previewState, id));
       return;
     }
-    const uid = authUid();
+    const uid = sellerUid();
     const prevList = untrack(strategies);
     const removedIdx = prevList.findIndex((entry) => entry.id === id);
     const removedEntry = removedIdx >= 0 ? prevList[removedIdx] : null;
@@ -182,14 +188,14 @@ export function createPricing(options = {}) {
         const token = await getBearer();
         const data = await deletePricingStrategy(id, token);
         pendingDeleteIds.delete(id);
-        if (authUid() !== uid) return;
+        if (sellerUid() !== uid) return;
         publish(data);
         if (pendingDeleteIds.size === 0) {
           await refresh({ force: true }).catch((err) => setError(err.message || 'Could not reload your pricing groups.'));
         }
       } catch (err) {
         pendingDeleteIds.delete(id);
-        if (authUid() === uid) {
+        if (sellerUid() === uid) {
           pricingCache.delete(uid);
           if (removedEntry) {
             setStrategies((list) => {
@@ -240,9 +246,9 @@ export function createPricing(options = {}) {
     pairs,
     memberships,
     pricerSettings,
-    setPricerSettings: (value) => { pricingCache.delete(authUid()); setPricerSettings(value); },
+    setPricerSettings: (value) => { pricingCache.delete(sellerUid()); setPricerSettings(value); },
     currencyRate,
-    setCurrencyRate: (value) => { pricingCache.delete(authUid()); setCurrencyRate(value); },
+    setCurrencyRate: (value) => { pricingCache.delete(sellerUid()); setCurrencyRate(value); },
     currencyCtx,
     loaded,
     error,

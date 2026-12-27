@@ -51,6 +51,41 @@ export function isEditableTarget(target) {
   return false;
 }
 
+/** Roles a non-native element carries when it behaves like a control. */
+const INTERACTIVE_ROLES = ['button', 'menuitem', 'option', 'checkbox', 'switch', 'tab'];
+/** Input types activated by Enter / Space instead of typed into. */
+const ACTIVATED_INPUT_TYPES = ['checkbox', 'radio', 'button', 'submit', 'reset'];
+
+/** Roles that answer a typed letter by jumping to the entry it starts with. */
+const TYPED_KEY_ROLES = ['option', 'menuitem'];
+
+/**
+ * Whether the focused control has a use of its own for a typed character: a
+ * listbox option or a menu entry typeaheads to the entry that starts with it.
+ * A button, a link, a checkbox or a tab does nothing with a letter, so the desk keeps it.
+ */
+export function ownsTypedKeys(target) {
+  if (!target || typeof target !== 'object') return false;
+  if (typeof target.getAttribute !== 'function') return false;
+  return TYPED_KEY_ROLES.includes(String(target.getAttribute('role') || '').toLowerCase());
+}
+
+/**
+ * Whether the key belongs to the focused control rather than the desk: a button,
+ * a link, a disclosure, a listbox option, a checkbox… Enter and Space must reach
+ * these natively, or the keyboard cannot click them (P0-WEB-2).
+ */
+export function isInteractiveTarget(target) {
+  if (!target || typeof target !== 'object') return false;
+  const tag = String(target.tagName || '').toUpperCase();
+  if (tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY' || tag === 'SELECT') return true;
+  if (tag === 'INPUT') return ACTIVATED_INPUT_TYPES.includes(String(target.type || 'text').toLowerCase());
+  if (typeof target.getAttribute === 'function') {
+    return INTERACTIVE_ROLES.includes(String(target.getAttribute('role') || '').toLowerCase());
+  }
+  return false;
+}
+
 /**
  * The desk scopes hotkeys to the Quantity input of the article being added
  * (`document.activeElement === quantityInputRef`). Digits type quantity;
@@ -96,11 +131,14 @@ export function shortcutFor(event, context = {}) {
   const key = String(event.key || '');
   const mod = Boolean(event.metaKey || event.ctrlKey);
   const editable = isEditableTarget(event.target);
+  const interactive = isInteractiveTarget(event.target);
   const hotkeyQty = isHotkeyQtyTarget(event.target);
   const draftKeys = Boolean(context.draftActive && hotkeyQty);
   const attrTarget = draftKeys ? 'draft' : 'row';
 
-  if (key === 'Escape') return { command: 'cancel' };
+  // Escape closes what the desk itself opened. On a control it belongs to that
+  // control (or nothing), so it must not fall through to the destructive cancel.
+  if (key === 'Escape') return interactive ? null : { command: 'cancel' };
   if (context.helpOpen) return key === '?' ? { command: 'help' } : null;
   if (context.modalOpen) return null;
 
@@ -116,6 +154,11 @@ export function shortcutFor(event, context = {}) {
   if (editable && !hotkeyQty) {
     return null;
   }
+
+  // Enter and Space on a control are the browser's own click or toggle, and a typed
+  // character stays with it only where it means something (`ownsTypedKeys`, P0-WEB-2).
+  if (interactive && !event.altKey
+    && (key === 'Enter' || key === ' ' || (key.length === 1 && ownsTypedKeys(event.target)))) return null;
 
   if (hotkeyQty) {
     // Digits / backspace type into Quantity (native), like PT.
@@ -343,7 +386,7 @@ export const HELP_SECTIONS = [
   {
     title: 'Queue row',
     rows: [
-      ['Same letter keys', 'Edit the focused row when Qty is not focused'],
+      ['Same letter keys', 'Edit the focused row when no text field has the focus (Qty excepted)'],
       ['Enter / Space', 'Confirm match, go to next that needs review'],
       ['c', 'Copy row as another version'],
       ['Delete', 'Remove scan (undo with ⌘Z)'],

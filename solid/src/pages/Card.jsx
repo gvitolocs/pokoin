@@ -108,7 +108,7 @@ import { applyListingLive, subscribeListingLive } from '@market/listing-live.js'
 import { conditionChipSrc, publicShopSellerLabel, sellerHref } from '@market/listing-meta.js';
 import { listingsKnown, rememberListingRows } from '@market/listings-cache.js';
 import { flagSrc, languagesForNationality } from '@market/locale.js';
-import { hasLocalizedNames, loadLocalizedNames, localizedCardName } from '@market/localized-names.js';
+import { hasLocalizedNames, loadLocalizedNames, localizedCardName } from '@market/localized-names-data.js';
 import { currencyFromSearch, fiatFromPkn, pknRateLabel } from '@market/pkn.js';
 import { pokemonHref, speciesFromCard } from '@market/pokemon-hubs.js';
 import { clearActiveDeskCard, setActiveDeskCard } from '@market/poko-chat.js';
@@ -536,11 +536,15 @@ function CardDesk(props) {
       if (cached.card.canonicalPath) replaceToCanonical(cached.card.canonicalPath);
     }
   } else {
+  // No `fresh`: router.js `preloadCard` already asked for this exact URL while
+  // the desk chunk loaded, and `fresh` skips both the in-flight read and the
+  // memory copy — a second /api/marketplace-card-page for the same card on
+  // every desk load. A stored copy still paints at once and `onUpdate`
+  // revalidates it in the background, which is what this branch is for.
   fetchCard(cardId, {
     lang,
     slug: untrack(() => props.slug || ''),
     includeOffers: false,
-    fresh: Boolean(cached),
     onUpdate: showCard,
   })
     .then(showCard)
@@ -1715,37 +1719,50 @@ function CardDesk(props) {
               <div class="asset-sub-row">
                 <p class="asset-sub">
                   <Show when={setName()}>
-                    <a
-                      href={gameHref(setHref())}
-                      draggable="true"
-                      onClick={() => track(Action.clickSet, card())}
-                      onPointerDown={() => preloadDragImage(setLogo())}
-                      onDragStart={(event) => {
-                        event.stopPropagation();
-                        writeListingDrag(event, bundleReference({
-                          kind: 'expansion',
-                          slug: setSlug(setName()),
-                          name: setName(),
-                          imageUrl: setLogo(),
-                          path: setHref(),
-                        }));
-                      }}
-                    >{setName()}</a>
-                    <Show when={nativeSetName()}>
-                      <span class="asset-native-set" lang={nativeCardLang() === 'jp' ? 'ja' : nativeCardLang()}> · {nativeSetName()}</span>
-                    </Show>
+                    <span class={nativeSetName() ? 'asset-set-group has-native-set' : 'asset-set-group'}>
+                      <a
+                        class="asset-set-link"
+                        href={gameHref(setHref())}
+                        draggable="true"
+                        onClick={() => track(Action.clickSet, card())}
+                        onPointerDown={() => preloadDragImage(setLogo())}
+                        onDragStart={(event) => {
+                          event.stopPropagation();
+                          writeListingDrag(event, bundleReference({
+                            kind: 'expansion',
+                            slug: setSlug(setName()),
+                            name: setName(),
+                            imageUrl: setLogo(),
+                            path: setHref(),
+                          }));
+                        }}
+                      >{setName()}</a>
+                      <Show when={nativeSetName()}>
+                        <span class="asset-native-set" lang={nativeCardLang() === 'jp' ? 'ja' : nativeCardLang()}>{nativeSetName()}</span>
+                      </Show>
+                    </span>
                   </Show>
                   <Show when={collector()}>
-                    {setName() ? ' ' : ''}
-                    {collector()}
+                    <span class="asset-collector">{collector()}</span>
                   </Show>
                   <Show when={rarityKind()}>
                     <span class={['rarity-kind', `is-${rarityKind()}`]}>{rarityKindLabel(card())}</span>
                   </Show>
                   <Show when={artist()}>
-                    {' · '}
-                    <Show when={artistPath()} fallback={<span>{artist()}</span>}>
+                    <Show
+                      when={artistPath()}
+                      fallback={(
+                        <span class="asset-artist-chip is-static">
+                          <svg class="asset-artist-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M4 20h4l10.6-10.6a2.1 2.1 0 0 0 0-3l-1-1a2.1 2.1 0 0 0-3 0L4 16z" />
+                            <path d="m13.6 6.4 4 4" />
+                          </svg>
+                          <span class="asset-artist-chip-name">{artist()}</span>
+                        </span>
+                      )}
+                    >
                       <a
+                        class="asset-artist-chip"
                         href={gameHref(artistPath())}
                         draggable="true"
                         onClick={() => track(Action.clickArtist, card())}
@@ -1760,7 +1777,13 @@ function CardDesk(props) {
                             path: artistPath(),
                           }));
                         }}
-                      >{artist()}</a>
+                      >
+                        <svg class="asset-artist-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M4 20h4l10.6-10.6a2.1 2.1 0 0 0 0-3l-1-1a2.1 2.1 0 0 0-3 0L4 16z" />
+                          <path d="m13.6 6.4 4 4" />
+                        </svg>
+                        <span class="asset-artist-chip-name">{artist()}</span>
+                      </a>
                     </Show>
                   </Show>
                 </p>

@@ -168,6 +168,7 @@ async fn a_listing_is_stored_under_the_catalog_that_holds_its_card() {
     run_sql(&main, LISTINGS_SQL).await;
     run_sql(&main, include_str!("../../../../scripts/sql/096_marketplace_outbox.sql")).await;
     run_sql(&main, include_str!("../../../../scripts/sql/115_seller_api_grants.sql")).await;
+    run_sql(&main, include_str!("../../../../scripts/sql/166_seller_api_key_binding.sql")).await;
     for pool in [&main, &bss, &wow] {
         run_sql(pool, CATALOG_SQL).await;
     }

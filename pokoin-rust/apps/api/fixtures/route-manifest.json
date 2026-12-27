@@ -1048,7 +1048,7 @@
    "POST"
   ],
   "file": "poko-market.js",
-  "purpose": "Poko market intelligence: read-only card resolution, sold-market quotes, liquidity, artist collection quotes, snapshot. One shared tool surface for every Poko channel."
+  "purpose": "Poko market intelligence: read-only card resolution, sold-market quotes, liquidity, artist collection quotes, snapshot, Cardmarket and TCGplayer prices, and Poko-side arbitrage maths. One shared tool surface for every Poko channel."
  },
  {
   "path": "/api/poko-personal-context",
@@ -1290,6 +1290,16 @@
   ],
   "file": "marketplace-card-price-history.js",
   "purpose": "Daily CardTrader lowest listed asks and separately sourced TCGplayer market quotes for one exact public printing. Never synthetic sales."
+ },
+ {
+  "path": "/api/marketplace-prices",
+  "methods": [
+   "GET",
+   "POST",
+   "OPTIONS"
+  ],
+  "file": "new (native Rust: crates/accounts/src/handlers/cross_market.rs; no Node origin)",
+  "purpose": "Cardmarket EUR prices (guide and language/condition floors) and TCGplayer USD prices for one printing or a page of printings, plus the stored ECB rate. Prices only; no spread."
  },
  {
   "path": "/api/marketplace-live",

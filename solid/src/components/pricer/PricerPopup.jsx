@@ -237,6 +237,10 @@ export default function PricerPopup(props) {
     document.addEventListener('keydown', onDocKey, true);
     return () => document.removeEventListener('keydown', onDocKey, true);
   });
+  if (!rows() && props.pricing && !props.pricing.loaded()) {
+    props.pricing.refresh().catch(() => {});
+  }
+
   onCleanup(() => {
     if (opener && typeof opener.focus === 'function' && document.contains(opener)) opener.focus();
   });

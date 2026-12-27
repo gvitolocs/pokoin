@@ -9,6 +9,7 @@ pub mod extension;
 pub mod listings;
 pub mod mobile_activity;
 pub mod orders;
+pub mod price_drop_alerts;
 pub mod pricer;
 pub mod seller;
 pub mod seller_api;

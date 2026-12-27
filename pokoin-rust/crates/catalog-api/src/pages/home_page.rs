@@ -14,9 +14,23 @@ use pokoin_api_common::RouteState;
 use serde_json::{json, Map, Value};
 
 use super::support;
-use crate::shared::{cache, home_recent, js, rails, react_card, react_sql, sold_trends};
+use crate::shared::{
+    cache, home_recent, js, page_snapshot, rails, react_card, react_sql, sold_trends,
+};
 
-const SNAPSHOT_TTL_SEC: i64 = 120; // Matches HTTP s-maxage=120
+const SNAPSHOT_TTL_SEC: i64 = 600; // Matches HTTP s-maxage=300 with a long stale tail
+
+/// The one key the list builder stores for a game's home (`kind=home`).
+const HOME_SNAPSHOT_KEY: &str = "default";
+/// One read cuts the stored window. The rail ids in `sections` name cards past
+/// the request's own limit, so the window is never shorter than what the build
+/// stored; a satellite catalog never reaches this many home cards.
+const HOME_SNAPSHOT_ROWS: i64 = 200;
+
+/// The public home policy. A rail price is display only (cart and checkout
+/// re-price every line), so the edge may hold it for minutes instead of
+/// revalidating on every satellite visitor.
+pub const HOME_CACHE: &str = "public, max-age=60, s-maxage=300, stale-while-revalidate=3600";
 
 /// `emptySections()`.
 pub fn empty_sections() -> Map<String, Value> {
@@ -116,6 +130,69 @@ async fn build_home_snapshot(
     game: &str,
     limit: i64,
 ) -> Result<Value, sqlx::Error> {
+    if !is_pokemon {
+        // One indexed primary-key read instead of the satellite's three SQL
+        // queries, which cost 2.5–5.0 s on Magic and 1.16 s on Yu-Gi-Oh!. A
+        // missing or malformed snapshot falls through to the live build.
+        if let Some(snapshot) = stored_home_snapshot(pool).await {
+            return Ok(snapshot);
+        }
+    }
+    live_home_snapshot(pool, is_pokemon, game, limit).await
+}
+
+/// The body of one stored home snapshot: the rows are the cards, the head
+/// carries the rail ids. `None` for a snapshot the route must not serve.
+fn home_snapshot_body(page: &page_snapshot::Page) -> Option<Value> {
+    let sections = page.head.get("sections")?.as_object()?;
+    let cards: Vec<Value> = page
+        .rows
+        .iter()
+        .filter_map(|raw| serde_json::from_str::<Value>(raw).ok())
+        .collect();
+    if cards.is_empty() {
+        return None;
+    }
+    Some(json!({
+        "cards": cards,
+        "sections": Value::Object(sections.clone()),
+        "source": "snapshot",
+    }))
+}
+
+/// The stored satellite home, or `None` when the builder has not confirmed one
+/// within [`page_snapshot::max_age`].
+async fn stored_home_snapshot(pool: &sqlx::PgPool) -> Option<Value> {
+    let page = page_snapshot::read(
+        pool,
+        page_snapshot::HOME,
+        HOME_SNAPSHOT_KEY,
+        0,
+        HOME_SNAPSHOT_ROWS,
+        false,
+    )
+    .await?;
+    home_snapshot_body(&page)
+}
+
+/// The satellite home body `pokoin-api job build-lists --kind=home` stores: the
+/// live build, never the prebuilt one this route answers from.
+pub async fn build_home_snapshot_for_storage(
+    pool: &sqlx::PgPool,
+    game: &str,
+    limit: i64,
+) -> Result<Value, sqlx::Error> {
+    live_home_snapshot(pool, false, game, limit).await
+}
+
+/// The live build: the Pokémon rails, or for every satellite the newest /
+/// best-seller / spotlight queries.
+async fn live_home_snapshot(
+    pool: &sqlx::PgPool,
+    is_pokemon: bool,
+    game: &str,
+    limit: i64,
+) -> Result<Value, sqlx::Error> {
     if is_pokemon {
         // Rails first; failures fall through to the newest/hot SQL fallback.
         let rail_ids: Vec<String> = rails::HOME_RAILS
@@ -159,7 +236,11 @@ async fn build_home_snapshot(
         );
         (newest?, hot?, Vec::new())
     } else {
-        let (newest, best, spotlight) = tokio::join!(
+        // At most two concurrent queries: a satellite pool holds two
+        // connections, so a third parallel read only queues behind the first
+        // two and burns the 3 s acquire timeout ("pool timed out while waiting
+        // for an open connection" -> 500 on Magic).
+        let (newest, best) = tokio::join!(
             react_card::with_timeout(
                 4500,
                 "marketplace-home-page newest",
@@ -172,13 +253,14 @@ async fn build_home_snapshot(
                 react_sql::read_best_seller_cards(pool, best_cap),
                 Ok(Vec::new()),
             ),
-            react_card::with_timeout(
-                4500,
-                "marketplace-home-page spotlight",
-                react_sql::read_spotlight_cards(pool, featured_cap),
-                Ok(Vec::new()),
-            ),
         );
+        let spotlight = react_card::with_timeout(
+            4500,
+            "marketplace-home-page spotlight",
+            react_sql::read_spotlight_cards(pool, featured_cap),
+            Ok(Vec::new()),
+        )
+        .await;
         (newest?, best?, spotlight?)
     };
 
@@ -235,7 +317,7 @@ async fn build_home_snapshot(
             (js::is_safe_integer(n) && n > 0.0).then_some(n as i64)
         })
         .collect();
-    let (paths, cheapest, trends) = tokio::join!(
+    let (paths, cheapest) = tokio::join!(
         react_card::with_timeout(
             2000,
             "marketplace-home-page urls",
@@ -248,13 +330,16 @@ async fn build_home_snapshot(
             react_sql::read_cheapest_map(pool, is_pokemon, &ids, &blueprint_ids),
             react_sql::CheapestMap::default(),
         ),
-        react_card::with_timeout(
-            2500,
-            "marketplace-home-page sold_trends",
-            sold_trends::read_sold_trends(pool, &blueprint_ids),
-            Ok(std::collections::HashMap::new()),
-        ),
     );
+    // Third read, sequential: two connections per satellite pool, so a parallel
+    // sold-trends read would only wait for one of the pair above.
+    let trends = react_card::with_timeout(
+        2500,
+        "marketplace-home-page sold_trends",
+        sold_trends::read_sold_trends(pool, &blueprint_ids),
+        Ok(std::collections::HashMap::new()),
+    )
+    .await;
     let paths = paths?;
     let trends = trends.unwrap_or_default();
     let enriched = react_sql::apply_canonical_and_cheapest(&by_id, &paths, &cheapest);
@@ -402,7 +487,6 @@ async fn load_by_ids(
 ) -> Result<Vec<Value>, sqlx::Error> {
     let numeric: Vec<i64> = ids.iter().filter_map(|id| id.parse().ok()).collect();
     let rows = react_sql::read_candidates_by_card_ids(pool, is_pokemon, &numeric).await?;
-    let paths = react_sql::read_canonical_paths(pool, &numeric).await?;
     let blueprint_ids: Vec<i64> = rows
         .iter()
         .filter_map(|row| {
@@ -410,10 +494,17 @@ async fn load_by_ids(
             (js::is_safe_integer(n) && n > 0.0).then_some(n as i64)
         })
         .collect();
-    let cheapest = react_sql::read_cheapest_map(pool, is_pokemon, &numeric, &blueprint_ids).await;
-    Ok(react_card::to_react_cards(
-        &react_sql::apply_canonical_and_cheapest(&rows, &paths, &cheapest),
-    ))
+    let (paths, cheapest) = tokio::join!(
+        react_sql::read_canonical_paths(pool, &numeric),
+        react_sql::read_cheapest_map(pool, is_pokemon, &numeric, &blueprint_ids),
+    );
+    // Sequential: one satellite pool holds two connections, so a third parallel
+    // read would only queue behind the pair and hit the acquire timeout.
+    let trends = sold_trends::read_sold_trends(pool, &blueprint_ids).await;
+    let paths = paths?;
+    let enriched = react_sql::apply_canonical_and_cheapest(&rows, &paths, &cheapest);
+    let trended = sold_trends::apply_sold_trends(&enriched, &trends.unwrap_or_default());
+    Ok(react_card::to_react_cards(&trended))
 }
 
 /// Route handler (GET; OPTIONS is answered by the preflight route).
@@ -512,11 +603,7 @@ async fn handle(state: RouteState, headers: HeaderMap, uri: Uri) -> Response {
         wanted,
         StatusCode::OK,
         plain_body(&snapshot, &game, sections),
-        // The Pokémon home rails' window (rails.rs): with s-maxage=30 most
-        // satellite visitors waited on a synchronous edge revalidation
-        // (0.24-1.13 s measured) instead of a 0.04 s HIT. Cart and checkout
-        // re-price every line, so a rail price at most 2 min old is display only.
-        "public, max-age=30, s-maxage=120, stale-while-revalidate=600",
+        HOME_CACHE,
     )
 }
 
@@ -589,5 +676,78 @@ mod tests {
         // Excludes id=1 (in best_ids), id=3 (name "luffy" in best_names), and
         // takes id=9 (OP-17) over 5th EB-05 card id=8.
         assert_eq!(ids, vec!["4", "5", "6", "7", "9"]);
+    }
+
+    #[test]
+    fn home_snapshot_outlives_the_edge_window_and_the_cache_header_matches() {
+        // A satellite home build is a handful of queries on a two-connection
+        // pool; the snapshot has to outlive the edge window it feeds so a burst
+        // of misses cannot starve the pool.
+        assert_eq!(SNAPSHOT_TTL_SEC, 600);
+        assert_eq!(
+            HOME_CACHE,
+            "public, max-age=60, s-maxage=300, stale-while-revalidate=3600"
+        );
+        // The snapshot TTL still covers the shared-cache window, so a revalidation
+        // never lands on an expired snapshot.
+        const { assert!(SNAPSHOT_TTL_SEC >= 300) };
+    }
+
+    fn stored_page(head: Value, rows: Vec<Value>) -> page_snapshot::Page {
+        page_snapshot::Page {
+            head,
+            rows: rows.iter().map(page_snapshot::text).collect(),
+            row_count: rows.len(),
+            c1: None,
+        }
+    }
+
+    fn one_card() -> Vec<Value> {
+        vec![json!({ "id": "1", "name": "Lightning Bolt" })]
+    }
+
+    #[test]
+    fn a_stored_home_snapshot_is_reassembled_into_the_route_body() {
+        let page = stored_page(
+            json!({
+                "game": "magic",
+                "sections": { "bestSellerIds": ["1", "2"], "featuredIds": ["3"] },
+            }),
+            one_card(),
+        );
+        let snapshot = home_snapshot_body(&page).expect("a stored home is served");
+        assert_eq!(snapshot["cards"], json!(one_card()));
+        assert_eq!(snapshot["sections"]["bestSellerIds"], json!(["1", "2"]));
+        assert_eq!(snapshot["source"], json!("snapshot"));
+        // `plain_body` keeps a non-empty `source` and overlays the sections.
+        let body = plain_body(&snapshot, "magic", merged_sections(&snapshot));
+        assert_eq!(body["source"], json!("snapshot"));
+        assert_eq!(body["game"], json!("magic"));
+        assert!(body["sections"]["recentlySeenIds"].is_array());
+    }
+
+    #[test]
+    fn a_malformed_home_snapshot_falls_back_to_the_live_build() {
+        let body = |head: Value| home_snapshot_body(&stored_page(head, one_card())).is_none();
+        // No `sections` in the head at all.
+        assert!(body(json!({ "game": "magic" })));
+        // `sections` is not an object.
+        assert!(body(json!({ "sections": [] })));
+        // No cards to serve.
+        let empty = page_snapshot::Page {
+            head: json!({ "sections": {} }),
+            rows: Vec::new(),
+            row_count: 0,
+            c1: None,
+        };
+        assert!(home_snapshot_body(&empty).is_none());
+        // Every stored row is unreadable.
+        let broken = page_snapshot::Page {
+            head: json!({ "sections": { "bestSellerIds": [] } }),
+            rows: vec!["not json".to_string()],
+            row_count: 1,
+            c1: None,
+        };
+        assert!(home_snapshot_body(&broken).is_none());
     }
 }

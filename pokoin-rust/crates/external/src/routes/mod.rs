@@ -36,6 +36,10 @@ pub fn router(state: DomainState) -> Router {
             "/api/cardtrader-sync",
             get(cardtrader::sync_status).post(cardtrader::sync_start),
         )
+        .route(
+            "/api/cardtrader-sync-decisions",
+            get(cardtrader::sync_decisions_get).post(cardtrader::sync_decisions_post),
+        )
         .route("/api/cardtrader-assets", get(cardtrader::assets))
         .route("/api/cardtrader-zero", get(cardtrader::zero))
         // `/api/cardtrader-zero-pick` and `-picked` move stock: pokoin-commerce.

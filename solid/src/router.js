@@ -46,7 +46,10 @@ function preloadCard({ params, intent }) {
     warmupCard(peekHandoffCard(id) || { id }, { lang, listings: true });
     return;
   }
-  fetchCard(id, { lang, slug: params.slug || '' }).then((page) => {
+  // The same storable read the desk makes (Card.jsx passes `includeOffers: false`
+  // and no `fresh`), so the desk adopts this request instead of firing a second
+  // /api/marketplace-card-page for the same card.
+  fetchCard(id, { lang, slug: params.slug || '', includeOffers: false }).then((page) => {
     // The hero starts with the card page, not after the desk chunk renders;
     // the desk's related prefetch waits for it.
     preloadDeskArt(page?.card);

@@ -1,0 +1,44 @@
+# Generated figure cut-outs that must not be used.
+#
+# One version per line (`v123456`), optionally followed by a tab or spaces and a `#`
+# comment naming the card. Blank lines and lines whose first character is `#` are
+# ignored; any other line stops the generator with its line number, so a typo cannot
+# withdraw nothing in silence.
+#
+# `scripts/generate-figure-cutouts-manifest.mjs` always subtracts this list before
+# writing the manifest, so regenerating from a directory of cut-out files cannot bring
+# a withdrawn cut-out back.
+#
+# A version leaves this list only when its cut-out has been regenerated and looked at.
+
+v220008	# M Sceptile ex
+v225660	# Scizor GX
+v226552	# Reshiram & Zekrom GX
+v241116	# Primarina GX
+v253794	# Zygarde GX
+v259662	# Pikachu & Zekrom GX
+v260674	# Dawn Wings Necrozma GX
+v260678	# Dusk Mane Necrozma GX
+v260682	# Palkia GX
+v262834	# Rowlet & Alolan Exeggutor GX
+v290118	# Charizard VMAX
+v308088	# Houndoom
+v316862	# Snorlax
+v401508	# Elesa's Sparkle
+v401520	# Inteleon VMAX
+v466700	# Zeraora VSTAR
+v467766	# Electivire
+v470376	# Cynthia's Ambition
+v471596	# Riolu
+v525280	# Tapu Koko ex
+v540636	# Koraidon ex
+v540658	# Ting-Lu ex
+v545830	# MSalamence ex
+v550644	# Mudsdale
+v611368	# Gravity Mountain
+v653372	# Team Rocket's Meowth
+v720132	# Dustox
+v720188	# Mega Gengar ex
+v779840	# Chikorita
+v454634	# Hisuian Goodra
+v813628	# Sylveon ex

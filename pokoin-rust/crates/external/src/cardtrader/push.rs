@@ -119,16 +119,11 @@ pub fn price_body(pkn: f64, channel: crate::ct_fees::Channel) -> Option<Value> {
 
 /// The properties a Pokémon product carries: condition, language and the
 /// printing flags, spelled the way CardTrader's Pokémon blueprint wants them.
-/// One mapping for both a create ([`product_body`]) and a facet edit of a live
+/// The condition is the one [`crate::price_check::condition_key`] gives a
+/// listing, so every stored spelling reaches the right CardTrader word. One
+/// mapping for both a create ([`product_body`]) and a facet edit of a live
 /// product ([`facet_body`]).
 pub fn pokemon_properties(listing: &Value) -> serde_json::Map<String, Value> {
-    let condition = match field(listing, "condition", 20).to_uppercase().as_str() {
-        "SP" | "LP" => "Slightly Played",
-        "MP" => "Moderately Played",
-        "PL" | "HP" => "Heavily Played",
-        "PO" => "Poor",
-        _ => "Near Mint",
-    };
     let language = match field(listing, "language", 10).to_uppercase().as_str() {
         "JP" | "JA" | "JPN" => "jp",
         "KO" | "KR" => "ko",
@@ -144,7 +139,7 @@ pub fn pokemon_properties(listing: &Value) -> serde_json::Map<String, Value> {
         _ => "en",
     };
     let mut properties = serde_json::Map::new();
-    properties.insert("condition".into(), json!(condition));
+    properties.insert("condition".into(), json!(pokemon_condition(listing)));
     properties.insert("pokemon_language".into(), json!(language));
     properties.insert("signed".into(), json!(listing["signed"] == true));
     properties.insert("altered".into(), json!(listing["altered"] == true));
@@ -157,6 +152,20 @@ pub fn pokemon_properties(listing: &Value) -> serde_json::Map<String, Value> {
         properties.insert("pokemon_first_edition".into(), json!(true));
     }
     properties
+}
+
+/// The condition word a Pokémon product carries for a listing, from
+/// [`crate::price_check::condition_key`]: what [`pokemon_properties`] says.
+fn pokemon_condition(listing: &Value) -> String {
+    match crate::price_check::condition_key(&field(listing, "condition", 20)).as_str() {
+        "SP" => "Slightly Played",
+        "MP" => "Moderately Played",
+        "PL" => "Heavily Played",
+        "Poor" => "Poor",
+        // NM, an unset condition, and anything `condition_key` does not know.
+        _ => "Near Mint",
+    }
+    .to_string()
 }
 
 /// CardTrader `POST /products` body for a Pokoin listing.
@@ -312,6 +321,33 @@ pub fn ct_condition(condition: &str, possible: &[Value]) -> Option<String> {
     })
 }
 
+/// A facet the blueprint cannot carry: refuse, so nothing is created or
+/// rewritten rather than listed on CardTrader as another copy.
+fn facet_unsupported(what: &str) -> ApiError {
+    ApiError::bad_request(format!("CardTrader has no {what} for this card."))
+        .with_code("cardtrader_facet_unsupported")
+}
+
+/// The condition word a product of a game other than Pokémon carries, spelled
+/// only as its blueprint's `condition` property allows (`None` keeps the default).
+#[allow(clippy::result_large_err)]
+fn blueprint_condition(listing: &Value, editable: &[Value]) -> ApiResult<String> {
+    let condition = field(listing, "condition", 20);
+    let allowed = |name: &str| {
+        editable
+            .iter()
+            .find(|property| property["name"].as_str() == Some(name))
+            .and_then(|property| property["possible_values"].as_array())
+            .cloned()
+    };
+    match allowed("condition") {
+        Some(possible) => {
+            ct_condition(&condition, &possible).ok_or_else(|| facet_unsupported("such condition"))
+        }
+        None => Ok(ct_condition(&condition, &[]).unwrap_or_else(|| "Near Mint".into())),
+    }
+}
+
 /// The properties a non-Pokémon product carries, from its blueprint's
 /// `editable_properties` (`marketplace_<game>.cardtrader_blueprints`): only
 /// properties the blueprint has and values it allows (`riftbound_language`,
@@ -335,23 +371,15 @@ pub fn blueprint_properties(
             .cloned()
             .unwrap_or_default()
     };
-    let refuse = |what: &str| {
-        ApiError::bad_request(format!("CardTrader has no {what} for this card."))
-            .with_code("cardtrader_facet_unsupported")
-    };
     let mut properties = serde_json::Map::new();
-    let condition = field(listing, "condition", 20);
-    let condition = match named(&|name| name == "condition") {
-        Some(property) => {
-            ct_condition(&condition, &possible(property)).ok_or_else(|| refuse("such condition"))?
-        }
-        None => ct_condition(&condition, &[]).unwrap_or_else(|| "Near Mint".into()),
-    };
-    properties.insert("condition".into(), json!(condition));
+    properties.insert(
+        "condition".into(),
+        json!(blueprint_condition(listing, editable)?),
+    );
     if let Some(property) = named(&|name| name.ends_with("_language")) {
         let language = field(listing, "language", 10);
-        let code =
-            ct_language(&language, &possible(property)).ok_or_else(|| refuse("such language"))?;
+        let code = ct_language(&language, &possible(property))
+            .ok_or_else(|| facet_unsupported("such language"))?;
         properties.insert(
             property["name"].as_str().unwrap_or_default().to_string(),
             json!(code),
@@ -386,7 +414,7 @@ pub fn blueprint_properties(
         }
         let property = named(test)
             .filter(|property| boolean(property))
-            .ok_or_else(|| refuse(what))?;
+            .ok_or_else(|| facet_unsupported(what))?;
         properties.insert(
             property["name"].as_str().unwrap_or_default().to_string(),
             json!(true),
@@ -470,6 +498,29 @@ pub fn facet_body(was: &Value, listing: &Value, editable: Option<&[Value]>) -> A
     Ok(json!({
         "properties": Value::Object(properties),
         "graded": listing["graded"] == true,
+        "error_mode": "strict",
+    }))
+}
+
+/// The condition word one listing's product must carry, dispatched exactly as
+/// `facet_properties` is, so one place per game maps a condition to a word.
+#[allow(clippy::result_large_err)]
+pub fn condition_word(listing: &Value, editable: Option<&[Value]>) -> ApiResult<String> {
+    if listing_game(listing) == "pokemon" {
+        return Ok(pokemon_condition(listing));
+    }
+    match editable {
+        Some(editable) => blueprint_condition(listing, editable),
+        None => Err(blueprint_unknown()),
+    }
+}
+
+/// CardTrader `PUT /products/:id` body for a condition fix: the word
+/// [`condition_word`] gives, and nothing that overwrites the seller's other facets.
+#[allow(clippy::result_large_err)]
+pub fn condition_body(listing: &Value, editable: Option<&[Value]>) -> ApiResult<Value> {
+    Ok(json!({
+        "properties": { "condition": condition_word(listing, editable)? },
         "error_mode": "strict",
     }))
 }
@@ -632,9 +683,11 @@ pub fn is_pending_source(source: &str) -> bool {
     source.starts_with("ct:pending:")
 }
 
-/// Statuses in which a listing must not stay for sale on CardTrader.
+/// Statuses in which a listing must not stay for sale on CardTrader. A paused
+/// listing is off sale too: it leaves its group and, standing alone on a
+/// product, destroys it (docs/CARDTRADER_SELLER_SYNC.md).
 pub fn off_sale(status: &str) -> bool {
-    matches!(status, "inactive" | "sold_out")
+    matches!(status, "inactive" | "sold_out" | "paused")
 }
 
 /// Upsert the push link row (`marketplace_cardtrader_product_links`).
@@ -684,6 +737,38 @@ fn is_missing_table(error: &sqlx::Error) -> bool {
     error.as_database_error().and_then(|e| e.code()).as_deref() == Some("42P01")
 }
 
+/// Pokoin's own listing-photo origins, as the photo upload and the scan desk
+/// write them. A listing's `photoUrls` is seller-editable JSON, and what is
+/// picked here is fetched **by this server** and pushed to CardTrader — so
+/// without this allowlist any HTTPS URL (a VPS on the Pi's own network, an
+/// internal endpoint, someone else's bucket) became a server-side fetch.
+fn is_pokoin_listing_photo(candidate: &str) -> bool {
+    const EXTENSIONS: [&str; 4] = [".jpg", ".jpeg", ".png", ".webp"];
+    let Ok(parsed) = url::Url::parse(candidate) else {
+        return false;
+    };
+    // Exact hosts, no credentials, no port, no query or fragment:
+    // `pokoin.com.evil.tld`, `evil.tld#@pokoin.com` and a proxying `:8080` must
+    // all fall out.
+    if parsed.scheme() != "https"
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.port().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return false;
+    }
+    let path = parsed.path();
+    let hosted = match parsed.host_str().unwrap_or("") {
+        "pokoin.com" | "api.pokoin.com" => path.starts_with("/api/user-photos/listing/"),
+        "cdn.pokoin.com" => path.starts_with("/user-photos/listing/"),
+        _ => false,
+    };
+    let name = path.to_ascii_lowercase();
+    hosted && EXTENSIONS.iter().any(|ext| name.ends_with(ext))
+}
+
 fn extract_listing_photo_urls(listing: &Value) -> Vec<String> {
     let raw = listing
         .get("photoUrls")
@@ -701,11 +786,12 @@ fn extract_listing_photo_urls(listing: &Value) -> Vec<String> {
         }
         let url = if trimmed.starts_with("/api/user-photos/") {
             format!("https://api.pokoin.com{trimmed}")
-        } else if trimmed.starts_with("https://") {
-            trimmed.to_string()
         } else {
-            continue;
+            trimmed.to_string()
         };
+        if !is_pokoin_listing_photo(&url) {
+            continue;
+        }
         if !out.iter().any(|e| e == &url) {
             out.push(url);
         }
@@ -755,6 +841,9 @@ async fn sync_listing_photos_to_cardtrader(
     }
     let http = match reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
+        // The proxy serves the bytes; a redirect would be an escape from the
+        // allowlist above, so it is not followed.
+        .redirect(reqwest::redirect::Policy::none())
         .build()
     {
         Ok(c) => c,
@@ -937,6 +1026,106 @@ pub async fn push_and_link(
 }
 
 #[cfg(test)]
+mod condition_tests {
+    use super::*;
+
+    /// A stored condition and the CardTrader word a Pokémon product gets for it:
+    /// every spelling `condition_key` knows, plus one it does not.
+    const SENT: &[(&str, &str)] = &[
+        ("", "Near Mint"),
+        ("NM", "Near Mint"),
+        ("M", "Near Mint"),
+        ("MT", "Near Mint"),
+        ("MINT", "Near Mint"),
+        ("Near Mint", "Near Mint"),
+        ("SP", "Slightly Played"),
+        ("LP", "Slightly Played"),
+        ("EX", "Slightly Played"),
+        ("Excellent", "Slightly Played"),
+        ("Slightly Played", "Slightly Played"),
+        ("Lightly Played", "Slightly Played"),
+        ("MP", "Moderately Played"),
+        ("GD", "Moderately Played"),
+        ("Good", "Moderately Played"),
+        ("Moderately Played", "Moderately Played"),
+        ("PL", "Heavily Played"),
+        ("HP", "Heavily Played"),
+        ("PLD", "Heavily Played"),
+        ("Played", "Heavily Played"),
+        ("Heavily Played", "Heavily Played"),
+        ("PO", "Poor"),
+        ("Poor", "Poor"),
+        ("POOR", "Poor"),
+        ("poor", "Poor"),
+        ("DMG", "Poor"),
+        ("Damaged", "Poor"),
+        ("bent corner", "Near Mint"),
+    ];
+
+    fn pokemon_listing(condition: &str) -> Value {
+        json!({
+            "cardId": "41778",
+            "pricePkn": 726,
+            "quantityAvailable": 1,
+            "condition": condition,
+            "language": "EN",
+        })
+    }
+
+    /// The condition word a create and a facet edit of one listing sends.
+    fn sent_conditions(listing: &Value) -> (Value, Value) {
+        let created = product_body(listing).expect("pokemon create body");
+        let edited = facet_body(&json!({}), listing, None).expect("pokemon facet body");
+        let word = |body: &Value| body["properties"]["condition"].clone();
+        (word(&created), word(&edited))
+    }
+
+    #[test]
+    fn stored_conditions_get_their_cardtrader_word_on_create_and_on_edit() {
+        for &(stored, want) in SENT {
+            let listing = pokemon_listing(stored);
+            let (created, edited) = sent_conditions(&listing);
+            assert_eq!(created, want, "{stored} on create");
+            assert_eq!(edited, want, "{stored} on edit");
+        }
+    }
+
+    #[test]
+    fn a_listing_stored_as_poor_is_never_sent_as_near_mint() {
+        for stored in ["Poor", "POOR", "poor", "PO", "DMG", "Damaged"] {
+            let listing = pokemon_listing(stored);
+            let (created, edited) = sent_conditions(&listing);
+            assert_eq!(created, "Poor", "{stored} on create");
+            assert_eq!(edited, "Poor", "{stored} on edit");
+        }
+    }
+
+    #[test]
+    fn condition_body_names_the_condition_and_no_other_property() {
+        let listing = json!({
+            "cardId": "41778",
+            "pricePkn": 726,
+            "quantityAvailable": 1,
+            "condition": "SP",
+            "language": "NL",
+            "signed": true,
+            "altered": true,
+            "graded": true,
+            "firstEdition": true,
+        });
+        let body = condition_body(&listing, None).expect("condition body");
+        let sent = body.as_object().expect("body object");
+        assert_eq!(sent.len(), 2);
+        assert!(sent.contains_key("properties"));
+        assert!(sent.contains_key("error_mode"));
+        assert_eq!(body["error_mode"], "strict");
+        let properties = body["properties"].as_object().expect("properties object");
+        assert_eq!(properties.len(), 1);
+        assert_eq!(properties["condition"], "Slightly Played");
+    }
+}
+
+#[cfg(test)]
 mod multigame_tests {
     use super::*;
 
@@ -1046,5 +1235,154 @@ mod multigame_tests {
         assert_eq!(body["properties"]["mtg_language"], "en");
         assert!(body["properties"].get("pokemon_language").is_none());
         assert!(body["properties"].get("mtg_foil").is_none());
+    }
+
+    /// Stored conditions the two mappings are asked about: one per branch of
+    /// [`ct_condition`], plus words neither of them knows.
+    const STORED: &[&str] = &["", "M", "SP", "LP", "MP", "PL", "PO", "bent corner"];
+
+    /// A listing of `game` stored as `condition`, with no facet but the condition.
+    fn card(game: &str, condition: &str) -> Value {
+        json!({
+            "marketplaceGame": game, "cardId": "41778", "pricePkn": 726,
+            "quantityAvailable": 1, "condition": condition, "language": "EN",
+        })
+    }
+
+    /// [`condition_word`] is the `condition` property of the mapping the same
+    /// call uses, for Pokémon and for a game whose word comes from its blueprint.
+    #[test]
+    fn condition_word_is_the_condition_of_the_same_mapping() {
+        for stored in STORED {
+            let listing = card("pokemon", stored);
+            let properties = pokemon_properties(&listing);
+            let word = condition_word(&listing, None).expect("pokemon word");
+            assert_eq!(word, properties["condition"], "{stored} of pokemon");
+
+            let listing = card("magic", stored);
+            let mapped = blueprint_properties(&listing, &mtg_editable());
+            let word = condition_word(&listing, Some(&mtg_editable()));
+            match (mapped, word) {
+                (Ok(properties), Ok(word)) => {
+                    assert_eq!(word, properties["condition"], "{stored} of magic");
+                }
+                (Err(first), Err(second)) => {
+                    assert_eq!(first.code, second.code, "{stored} of magic");
+                    assert_eq!(second.code.as_deref(), Some("cardtrader_facet_unsupported"));
+                }
+                _ => panic!("condition_word and blueprint_properties differ on {stored}"),
+            }
+        }
+    }
+
+    /// [`condition_word`] refuses as the blueprint mapping does: a condition the
+    /// blueprint allows no word for, and a blueprint that cannot be read.
+    #[test]
+    fn condition_word_refuses_where_the_blueprint_mapping_refuses() {
+        let narrow = vec![json!({"name": "condition", "possible_values": ["Mint"]})];
+        let listing = card("riftbound", "SP");
+        let first = blueprint_properties(&listing, &narrow).expect_err("narrow blueprint");
+        let second = condition_word(&listing, Some(&narrow)).expect_err("narrow word");
+        assert_eq!(first.code, second.code);
+        assert_eq!(second.code.as_deref(), Some("cardtrader_facet_unsupported"));
+        let err = condition_word(&listing, None).expect_err("unknown blueprint");
+        assert_eq!(err.code.as_deref(), Some("cardtrader_blueprint_unknown"));
+    }
+
+    /// A condition fix of another game's product names the condition alone: its
+    /// word comes from the blueprint, and none of the other properties does.
+    #[test]
+    fn condition_body_of_another_game_names_the_condition_alone() {
+        let listing = json!({
+            "marketplaceGame": "riftbound", "cardId": "41778", "pricePkn": 726,
+            "condition": "PL", "language": "IT", "mtg_foil": true, "signed": true,
+        });
+        let body = condition_body(&listing, Some(&mtg_editable())).expect("riftbound body");
+        let sent = body.as_object().expect("body object");
+        assert_eq!(sent.len(), 2);
+        assert!(sent.contains_key("properties"));
+        assert!(sent.contains_key("error_mode"));
+        assert_eq!(body["error_mode"], "strict");
+        let properties = body["properties"].as_object().expect("properties object");
+        assert_eq!(properties.len(), 1);
+        assert_eq!(properties["condition"], "Played");
+    }
+}
+
+#[cfg(test)]
+mod photo_tests {
+    use super::*;
+
+    #[test]
+    fn pokoin_listing_photos_are_kept() {
+        for url in [
+            "https://api.pokoin.com/api/user-photos/listing/uid1/ab12.jpg",
+            "https://pokoin.com/api/user-photos/listing/uid1/ab12.jpeg",
+            "https://cdn.pokoin.com/user-photos/listing/uid1/ab12.png",
+            "https://cdn.pokoin.com/user-photos/listing/uid1/AB12.WEBP",
+        ] {
+            assert!(is_pokoin_listing_photo(url), "{url} is Pokoin's own");
+        }
+    }
+
+    #[test]
+    fn anything_else_is_not_fetched_by_the_server() {
+        for url in [
+            // The audit's primitive: an arbitrary HTTPS host this process would
+            // fetch and hand on to CardTrader.
+            "https://evil.example/frontpage.jpg",
+            // Host look-alikes.
+            "https://pokoin.com.evil.example/api/user-photos/listing/a.jpg",
+            "https://evil.pokoin.com/api/user-photos/listing/a.jpg",
+            "https://api.pokoin.com.evil.example/api/user-photos/listing/a.jpg",
+            "https://user@cdn.pokoin.com/user-photos/listing/a.jpg",
+            // Internal and non-TLS targets.
+            "https://127.0.0.1:8080/api/user-photos/listing/a.jpg",
+            "https://169.254.169.254/latest/meta-data.jpg",
+            "https://[fd00::1]/api/user-photos/listing/a.jpg",
+            "http://api.pokoin.com/api/user-photos/listing/a.jpg",
+            // Our own host, wrong tree.
+            "https://api.pokoin.com/api/user-photos/chat/uid1/a.jpg",
+            "https://api.pokoin.com/api/admin/listing/a.jpg",
+            "https://cdn.pokoin.com/card-images/a.jpg",
+            // A port, query or fragment turns the same path into a different
+            // resource (and a different host:port).
+            "https://api.pokoin.com:8443/api/user-photos/listing/a.jpg",
+            "https://api.pokoin.com/api/user-photos/listing/a.jpg?x=1",
+            "https://api.pokoin.com/api/user-photos/listing/a.jpg#x",
+            // Not an image.
+            "https://api.pokoin.com/api/user-photos/listing/a.sh",
+            "https://api.pokoin.com/api/user-photos/listing/a",
+            // The legacy public bucket: not ours to fetch.
+            "https://pokoin-user-photos.r2.dev/user-photos/listing/a.jpg",
+        ] {
+            assert!(!is_pokoin_listing_photo(url), "{url} must not be fetched");
+        }
+    }
+
+    #[test]
+    fn only_two_allowed_photos_of_a_listing_are_pushed() {
+        let listing = json!({
+            "photoUrls": [
+                "/api/user-photos/listing/uid1/one.jpg",
+                "https://evil.example/two.jpg",
+                "https://cdn.pokoin.com/user-photos/listing/uid1/three.png",
+                "https://api.pokoin.com/api/user-photos/listing/uid1/four.jpg",
+                "https://api.pokoin.com/api/user-photos/listing/uid1/four.jpg",
+            ]
+        });
+        assert_eq!(
+            extract_listing_photo_urls(&listing),
+            vec![
+                "https://api.pokoin.com/api/user-photos/listing/uid1/one.jpg".to_string(),
+                "https://cdn.pokoin.com/user-photos/listing/uid1/three.png".to_string(),
+            ],
+            "the relative path is absoluteised, the foreign URL dropped, and the cap held"
+        );
+        let foreign = json!({"photoUrls": ["https://evil.example/a.jpg"]});
+        assert!(extract_listing_photo_urls(&foreign).is_empty());
+        assert!(extract_listing_photo_urls(&json!([])).is_empty());
+        let not_an_array = json!({"photo_urls": "not-an-array"});
+        assert!(extract_listing_photo_urls(&not_an_array).is_empty());
     }
 }

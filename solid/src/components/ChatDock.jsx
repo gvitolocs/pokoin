@@ -1,6 +1,7 @@
 import { createEffect, createSignal, For, onSettled, Show, untrack } from 'solid-js';
 import { useLocation } from '@solidjs/router';
 import { listConversations, sendChatMessage, uploadChatPhoto } from '@market/chat-client.js';
+import { fetchCardTraderSyncDecisions, fetchPriceDropAlerts } from '@market/api.js';
 import {
   addChatTag,
   beginCardDrag,
@@ -29,9 +30,13 @@ import { game } from '@market/game.js';
 import { MESSAGES_UNREAD_EVENT, MESSAGES_UNREAD_REFRESH_MS, unreadMessagesCount } from '@market/messages-unread.js';
 import {
   getActiveDeskCard,
+  isCardTraderSyncPrompt,
+  isPriceDropAlertPrompt,
   isPokoPeer,
   POKO_DISPLAY,
+  POKO_FULL_NAME,
   POKO_PEER,
+  pokoListBlock,
   subscribeActiveDeskCard,
 } from '@market/poko-chat.js';
 import { APP } from '@market/punchouts.js';
@@ -51,7 +56,11 @@ import AppLink from './AppLink.jsx';
 import Avatar from './Avatar.jsx';
 import ChatListingTag from './ChatListingTag.jsx';
 import ChatPhotos from './ChatPhotos.jsx';
+import ChatRankedList from './ChatRankedList.jsx';
 import ChatText from './ChatText.jsx';
+import PokoPriceDropAlertCard from './PokoPriceDropAlertCard.jsx';
+import PokoSilverLock, { pokoLocked } from './PokoSilverLock.jsx';
+import PokoSyncDecisionCard from './PokoSyncDecisionCard.jsx';
 import PokoThinking from './PokoThinking.jsx';
 
 /** The dock's open / view / peer / draft tags (market/src/chat-dock-store.js). */
@@ -76,6 +85,8 @@ function ConversationList(props) {
   const [drafts, setDrafts] = createSignal(getChatDrafts());
   const [overUid, setOverUid] = createSignal('');
   const [error, setError] = createSignal('');
+  const syncPending = () => Number(props.pokoPendingDecisions?.() || 0);
+  const dropPending = () => Number(props.pokoPendingDropAlerts?.() || 0);
 
   createEffect(signedIn, (on) => {
     if (!on) return undefined;
@@ -106,6 +117,8 @@ function ConversationList(props) {
     if (!carriesListing(event)) return;
     event.preventDefault();
     event.stopPropagation();
+    // A blocked ask shows no highlight: the row still opens, and attaches nothing.
+    if (isPokoPeer(uid) && pokoLocked()) return;
     setOverUid(uid);
   }
 
@@ -115,6 +128,11 @@ function ConversationList(props) {
     setOverUid('');
     const reference = readListingDrag(event);
     if (!reference) return;
+    // A member without Silver opens the assistant, and the card stays where it was.
+    if (isPokoPeer(uid) && pokoLocked()) {
+      props.onPoko?.();
+      return;
+    }
     acceptTrayDrop(messagesTrayId(uid));
     dropOnConversation(uid, label, reference);
   }
@@ -127,8 +145,8 @@ function ConversationList(props) {
           <span class="chat-dock-empty-orb" aria-hidden="true">
             <img src={mascotUrl} alt="" />
           </span>
-          <strong>Collector messages &amp; Poko AI</strong>
-          <p>Chat with sellers, drag cards into threads, or ask Poko for instant card help.</p>
+          <strong>Collector messages &amp; {POKO_FULL_NAME}</strong>
+          <p>Chat with sellers, drag cards into threads, or ask {POKO_FULL_NAME} for instant card help.</p>
           <AppLink class="chat-dock-cta" to={signInHref()}>Sign in to chat</AppLink>
         </div>
       )}
@@ -147,7 +165,18 @@ function ConversationList(props) {
                 <img src={mascotUrl} alt="" />
               </span>
               <span class="chat-dock-row-copy">
-                <strong class="chat-dock-row-title">{POKO_DISPLAY} <span class="chat-dock-ai-pill">AI</span></strong>
+                <strong class="chat-dock-row-title">
+                  {POKO_DISPLAY} <span class="chat-dock-ai-pill">AI</span>
+                  <Show when={pokoLocked()}>
+                    <span class="pkm-silver-pill is-xs">Silver</span>
+                  </Show>
+                  <Show when={syncPending() > 0}>
+                    <span class="poko-row-badge">{syncPending() > 9 ? '9+' : syncPending()} sync</span>
+                  </Show>
+                  <Show when={dropPending() > 0}>
+                    <span class="poko-row-badge is-drop">{dropPending() > 9 ? '9+' : dropPending()} {dropPending() === 1 ? 'drop' : 'drops'}</span>
+                  </Show>
+                </strong>
                 <em>Ask about cards — drop one to attach</em>
               </span>
             </button>
@@ -156,7 +185,7 @@ function ConversationList(props) {
         <Show when={error()}><p class="chat-dock-error" role="alert">{error()}</p></Show>
         <Show
           when={rows().length}
-          fallback={<Show when={seen()}><p class="chat-dock-hint">No people yet — talk to Poko above, or message a seller.</p></Show>}
+          fallback={<Show when={seen()}><p class="chat-dock-hint">No people yet — talk to {POKO_FULL_NAME} above, or message a seller.</p></Show>}
         >
           <For each={rows()} keyed={(row) => row.pairKey || row.peerUid}>
             {(row) => (
@@ -200,6 +229,9 @@ export default function ChatDock() {
   const [over, setOver] = createSignal(false);
   const [showDropHint, setShowDropHint] = createSignal(chatDropHintVisible());
   const [unread, setUnread] = createSignal(0);
+  // CardTrader listings waiting on the seller's sync decision, inside Poko.
+  const [pokoPendingDecisions, setPokoPendingDecisions] = createSignal(0);
+  const [pokoPendingDropAlerts, setPokoPendingDropAlerts] = createSignal(0);
   // This Poko conversation's page-chip state: × turned it off, or these card ids were sent.
   const [chipOff, setChipOff] = createSignal(false);
   const [chipUsed, setChipUsed] = createSignal([]);
@@ -289,6 +321,7 @@ export default function ChatDock() {
     enabled: () => threadOpen() && poko(),
     pathname: () => location.pathname,
   });
+  const blocked = () => poko() && pokoLocked();
 
   function updateText(value) {
     textNow = value;
@@ -318,7 +351,11 @@ export default function ChatDock() {
     () => [signedIn(), dock().open, location.pathname],
     ([on, open]) => {
       if (!on || open) {
-        if (!on) setUnread(0);
+        if (!on) {
+          setUnread(0);
+          setPokoPendingDecisions(0);
+          setPokoPendingDropAlerts(0);
+        }
         return undefined;
       }
       let live = true;
@@ -333,11 +370,47 @@ export default function ChatDock() {
           /* badge is best-effort */
         }
       };
+      // Pending CardTrader sync decisions ride the same poll; a missing endpoint
+      // is not an error the seller should see.
+      const refreshSync = async () => {
+        try {
+          const token = await getBearer();
+          if (!token || !live) return;
+          const result = await fetchCardTraderSyncDecisions(token, { status: 'pending' });
+          if (!live) return;
+          const pending = Array.isArray(result?.decisions)
+            ? result.decisions.length
+            : Number(result?.pendingCount || 0);
+          setPokoPendingDecisions(pending);
+        } catch (_) {
+          /* badge is best-effort */
+        }
+      };
+      const refreshDrops = async () => {
+        try {
+          const token = await getBearer();
+          if (!token || !live) return;
+          const result = await fetchPriceDropAlerts(token, { status: 'pending' });
+          if (!live) return;
+          const pending = Number.isFinite(Number(result?.pendingCount))
+            ? Number(result.pendingCount)
+            : (Array.isArray(result?.alerts) ? result.alerts.length : 0);
+          setPokoPendingDropAlerts(pending);
+        } catch (_) {
+          /* badge is best-effort */
+        }
+      };
       refresh();
+      refreshSync();
+      refreshDrops();
       const timer = setInterval(refresh, MESSAGES_UNREAD_REFRESH_MS);
+      const syncTimer = setInterval(refreshSync, MESSAGES_UNREAD_REFRESH_MS);
+      const dropTimer = setInterval(refreshDrops, MESSAGES_UNREAD_REFRESH_MS);
       return () => {
         live = false;
         clearInterval(timer);
+        clearInterval(syncTimer);
+        clearInterval(dropTimer);
       };
     },
   );
@@ -410,6 +483,7 @@ export default function ChatDock() {
   const threadError = () => error() || (poko() ? pokoThread.error() : thread.error());
   const peerRef = () => ({ uid: dock().peer, username: poko() ? POKO_PEER : handle() });
   const me = () => ({ uid: authUser()?.uid, username: accountProfile()?.username });
+  const badgeCount = () => unread() + pokoPendingDecisions() + pokoPendingDropAlerts();
 
   async function addPhotoFiles(files) {
     const room = MAX_CHAT_PHOTOS - photos().length;
@@ -443,12 +517,18 @@ export default function ChatDock() {
       if (poko()) {
         const tags = state.tags.slice();
         const attachedImages = photos().slice();
+        const typed = text();
         const sentChips = tags.filter((row) => row.pageCard).map((row) => String(row.cardId));
         if (sentChips.length) setChipUsed((used) => [...used, ...sentChips]);
         updateText('');
         setPhotos([]);
         clearChatTags();
         await pokoThread.send({ message, tags, photos: attachedImages });
+        // A refused ask puts the draft back where it was typed, so unlocking finds it waiting.
+        if (blocked()) {
+          updateText(typed);
+          setPhotos(attachedImages);
+        }
       } else {
         const token = await getBearer();
         if (!token) throw new Error('Sign in to send a message.');
@@ -471,7 +551,7 @@ export default function ChatDock() {
       <button
         type="button"
         class={['chat-fab', { 'is-hidden': dock().open }]}
-        aria-label={unread() > 0 ? `Open messages, ${unread()} unread` : 'Open messages'}
+        aria-label={badgeCount() > 0 ? `Open messages, ${badgeCount()} unread` : 'Open messages'}
         aria-expanded={dock().open}
         tabIndex={dock().open ? -1 : 0}
         onPointerEnter={onFabEnter}
@@ -491,8 +571,8 @@ export default function ChatDock() {
           <circle cx="12" cy="11.5" r="1.25" fill="#14121d" />
           <circle cx="15.5" cy="11.5" r="1.25" fill="#14121d" />
         </svg>
-        <Show when={unread() > 0}>
-          <span class="chat-fab-badge" aria-hidden="true">{unread() > 9 ? '9+' : unread()}</span>
+        <Show when={badgeCount() > 0}>
+          <span class="chat-fab-badge" aria-hidden="true">{badgeCount() > 9 ? '9+' : badgeCount()}</span>
         </Show>
       </button>
 
@@ -519,7 +599,7 @@ export default function ChatDock() {
           event.preventDefault();
           event.stopPropagation();
           pinChatDock();
-          if (dock().view === 'thread') setOver(true);
+          if (dock().view === 'thread' && !blocked()) setOver(true);
         }}
         onDragLeave={(event) => {
           if (event.currentTarget.contains(event.relatedTarget)) return;
@@ -530,9 +610,9 @@ export default function ChatDock() {
           event.preventDefault();
           event.stopPropagation();
           setOver(false);
-          markChatDrop();
           pinChatDock();
-          if (dock().view !== 'thread') return;
+          if (dock().view !== 'thread' || blocked()) return;
+          markChatDrop();
           const reference = readListingDrag(event);
           if (reference) {
             acceptTrayDrop(messagesTrayId(dock().peer || POKO_PEER));
@@ -590,6 +670,8 @@ export default function ChatDock() {
             when={dock().view !== 'list'}
             fallback={(
               <ConversationList
+                pokoPendingDecisions={pokoPendingDecisions}
+                pokoPendingDropAlerts={pokoPendingDropAlerts}
                 onPoko={() => openThread(POKO_PEER, POKO_DISPLAY, text())}
                 onOpen={(row) => openThread(row.peerUid, row.peerUsername, text(), {
                   displayName: row.peerDisplayName,
@@ -609,27 +691,72 @@ export default function ChatDock() {
             >
               <For each={events()} keyed={(event) => event.id}>
                 {(event) => (
-                  <div
-                    class={[
-                      'chat-bubble',
-                      { mine: event().mine, 'is-unavailable': event().source === 'unavailable' || event().source === 'send_failed' },
-                    ]}
-                  >
-                    <Show when={event().text}><ChatText text={event().text} /></Show>
-                    <Show when={event().source === 'unavailable'}><p class="chat-dock-hint">Could not reply — try again.</p></Show>
-                    <Show when={event().source === 'send_failed'}><p class="chat-dock-hint">Not delivered — try again.</p></Show>
-                    <ChatPhotos urls={event().images || []} />
-                    <Show when={(event().listings || event().cards || []).length}>
-                      <span class="chat-tags">
-                        <For each={event().listings || event().cards || []}>
-                          {(row) => <ChatListingTag row={row} peer={peerRef()} me={me()} defaultGame={poko() ? 'pokemon' : ''} />}
-                        </For>
-                      </span>
+                  <>
+                    <div
+                      class={[
+                        'chat-bubble',
+                        { mine: event().mine, 'is-unavailable': event().source === 'unavailable' || event().source === 'send_failed' },
+                      ]}
+                    >
+                      <Show when={event().text}><ChatText text={event().text} /></Show>
+                      <Show when={event().source === 'unavailable'}><p class="chat-dock-hint">Could not reply — try again.</p></Show>
+                      <Show when={event().source === 'send_failed'}><p class="chat-dock-hint">Not delivered — try again.</p></Show>
+                      <ChatPhotos urls={event().images || []} />
+                      <Show when={poko() && isCardTraderSyncPrompt(event())}>
+                        <PokoSyncDecisionCard
+                          event={event()}
+                          getBearer={getBearer}
+                          signedIn={signedIn}
+                          onUpdated={(count) => {
+                            const next = Number(count);
+                            if (Number.isFinite(next)) setPokoPendingDecisions(next);
+                          }}
+                        />
+                      </Show>
+                      <Show when={poko() && isPriceDropAlertPrompt(event())}>
+                        <PokoPriceDropAlertCard
+                          event={event()}
+                          getBearer={getBearer}
+                          signedIn={signedIn}
+                          onUpdated={(count) => {
+                            const next = Number(count);
+                            if (Number.isFinite(next)) setPokoPendingDropAlerts(next);
+                          }}
+                          onAskPoko={blocked() ? undefined : (row) => {
+                            if (row?.cardId) {
+                              addChatTag({
+                                kind: 'card',
+                                cardId: row.cardId,
+                                cardName: row.cardName,
+                                setName: row.setName,
+                                condition: row.condition,
+                                language: row.language,
+                                imageUrl: row.cardImageUrl,
+                                pricePkn: row.newPricePkn,
+                                game: row.game || 'pokemon',
+                              });
+                            }
+                            updateText(`Why did ${row?.cardName || 'this card'} drop ${Number(row?.dropPct || 0).toFixed(1)}%? Was it downballed or a real market dip?`);
+                          }}
+                        />
+                      </Show>
+                      <Show when={(event().listings || event().cards || []).length}>
+                        <span class="chat-tags">
+                          <For each={event().listings || event().cards || []}>
+                            {(row) => <ChatListingTag row={row} peer={peerRef()} me={me()} defaultGame={poko() ? 'pokemon' : ''} />}
+                          </For>
+                        </span>
+                      </Show>
+                      <Show when={!event().text && !(event().listings || event().cards || []).length && !(event().images || []).length && !pokoListBlock(event())}>
+                        <p>…</p>
+                      </Show>
+                    </div>
+                    {/* The list is the answer's own card, beside the bubble rather than in it,
+                        so there is one frame to read rather than a card inside a bubble. */}
+                    <Show when={poko() && pokoListBlock(event())}>
+                      <ChatRankedList event={event()} getBearer={getBearer} />
                     </Show>
-                    <Show when={!event().text && !(event().listings || event().cards || []).length && !(event().images || []).length}>
-                      <p>…</p>
-                    </Show>
-                  </div>
+                  </>
                 )}
               </For>
               <Show when={poko() && pokoThread.busy()}>
@@ -640,12 +767,19 @@ export default function ChatDock() {
             </div>
             <Show when={threadError()}><p class="chat-dock-error" role="alert">{threadError()}</p></Show>
             <Show
-              when={signedIn() && dock().peer}
+              when={signedIn() && dock().peer && !blocked()}
               fallback={(
-                <div class="chat-dock-signin-bar">
-                  <span>Sign in to message {poko() ? 'Poko' : 'this seller'}.</span>
-                  <AppLink class="chat-dock-cta-sm" to={signInHref()}>Sign in</AppLink>
-                </div>
+                <Show
+                  when={blocked()}
+                  fallback={(
+                    <div class="chat-dock-signin-bar">
+                      <span>Sign in to message {poko() ? POKO_FULL_NAME : 'this seller'}.</span>
+                      <AppLink class="chat-dock-cta-sm" to={signInHref()}>Sign in</AppLink>
+                    </div>
+                  )}
+                >
+                  <PokoSilverLock />
+                </Show>
               )}
             >
               <form class="chat-dock-compose" onSubmit={send}>
@@ -714,7 +848,7 @@ export default function ChatDock() {
                     rows="1"
                     maxlength={1000}
                     value={text()}
-                    placeholder={poko() ? 'Ask Poko anything…' : (handle() ? `Message @${handle()}…` : 'Write a message…')}
+                    placeholder={poko() ? `Ask ${POKO_FULL_NAME} anything…` : (handle() ? `Message @${handle()}…` : 'Write a message…')}
                     onInput={(event) => {
                       pinChatDock();
                       updateText(event.target.value);

@@ -1,5 +1,5 @@
 import { createEffect, createSignal, Show } from 'solid-js';
-import { SILVER_PRICE_PKN } from '@market/silver.js';
+import UnlockSilverLink from '../UnlockSilverLink.jsx';
 
 function formatElapsed(ms) {
   const s = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
@@ -86,7 +86,7 @@ export function SilverPricingGate(props) {
           when a card is not yet in the weekly or daily dump. Free accounts continue to use Suggested prices.
         </p>
         <div class="pricer-form-actions">
-          <a class="btn" href="/profile">Unlock Silver · {SILVER_PRICE_PKN} PKN</a>
+          <UnlockSilverLink />
         </div>
       </section>
     </Show>

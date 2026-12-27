@@ -6,7 +6,8 @@ API application: a token, a shared secret, a webhook URL and signed events.
 
 Source: `pokoin-rust/crates/commerce/src/seller_api.rs` (tokens, event log,
 delivery worker) and `handlers/seller_api.rs` (routes). Schema:
-`scripts/sql/115_seller_api_grants.sql`.
+`scripts/sql/115_seller_api_grants.sql`, plus
+`scripts/sql/166_seller_api_key_binding.sql` (why a listing is on the key table).
 
 ## The token is not a sign-in
 
@@ -28,14 +29,21 @@ gets `seller:stock`. A seller holds at most 10 live grants.
 "Accedi con Pokoin" in Card Rails also issues one: the Card Rails API passes
 `"grant": true` to `POST /api/cardrails-token`, and the answer carries
 `grant` (`pkn_…`) next to the identity. It is a `cardrails` grant labelled
-**Accedi con Pokoin**; each sign-in revokes the previous one, and a seller
-already at 10 hand-made grants gets the identity without a grant. The shared
-secret is sealed with `CARDTRADER_TOKEN_ENCRYPTION_KEY`, so the Pi API needs
-that variable (it already has it for CardTrader).
+**Accedi con Pokoin**; each sign-in revokes the previous one and moves its
+`seller_api_listing_keys` rows onto the new grant (166), so a re-sign-in never
+re-lists what the tool already listed and keeps reading the same `externalKey`;
+a seller already at 10 hand-made grants gets the identity without a grant. The
+shared secret is sealed with `CARDTRADER_TOKEN_ENCRYPTION_KEY`, so the Pi API
+needs that variable (it already has it for CardTrader).
 
 ## Managing grants (signed-in seller)
 
-`GET /api/seller-api-grants` → `{ grants: [{ id, client, label, scope, tokenPrefix, webhookUrl, createdAt, lastUsedAt }] }`
+`GET /api/seller-api-grants` → `{ grants: [{ id, client, label, scope, tokenPrefix, webhookUrl, createdAt, lastUsedAt, createdListingCount }] }`
+
+`createdListingCount` is how many of the seller's live listings that token
+created (`binding = 'created'` key, `source = pokoin_user_listing`, never pushed
+to another market). It is what the profile panel shows next to the token and
+what **Remove its listings** would take down.
 
 `POST /api/seller-api-grants` with `{ action, … }`:
 
@@ -45,6 +53,7 @@ that variable (it already has it for CardTrader).
 | `revoke` | `id` | The token stops working at once; its undelivered webhooks are dropped |
 | `webhook` | `id`, `url` | Sets the webhook URL by hand (empty clears it) |
 | `test` | `id` | Queues a `webhook.test` event for that grant |
+| `unlist-created` | `id` | `{ ok: true, unlisted }` — takes off the shelf only the live listings that token created. Its CardTrader imports, Scan Desk batches, and any listing that carries a `ct:` id are never touched. The token may be live or already revoked; a repeat unlists 0. |
 
 ## Connector (the app, with its grant)
 
@@ -96,14 +105,20 @@ Rules worth knowing:
   card id (required), `price` is EUR (200 PKN per euro) or pass `pricePkn`,
   `quantity`, `condition`, `language`, `finish`/`printing`, explicit `firstEdition`, `signed`, `altered`, `location`. `priceEurCents` is also supported. An unpriced item must explicitly use `status: "paused"`; it cannot become an active zero-price sale. Apply `scripts/sql/118_unpriced_paused_inventory.sql` before deploying this support.
 - **`update` changes only the fields the item carries.** Same mapping as
-  `list`: `priceEurCents` converts to PKN (200 per euro), `condition` and
-  `language` upper-case, `printing` (`Standard`, `Holo`, `Reverse Holo`,
+  `list`: `priceEurCents` converts to PKN (200 per euro), `condition` is
+  canonicalized onto Pokoin's scale (`price_check::condition_key`: `PO`, `DMG`,
+  `DAMAGED` → `Poor`, `M`, `NEAR MINT` → `NM`, `EX`, `LP` → `SP`, `GD` → `MP`,
+  `HP`, `PLD` → `PL`, empty → `NM`), `language` upper-cases, `printing`
+  (`Standard`, `Holo`, `Reverse Holo`,
   `First Edition`) sets `reverse`/`foilState`, `location` is trimmed to 64
   characters. Repeating the same update answers `changed: false` and writes
   nothing. `priceEurCents` of 0 or less is unpriced inventory: the listing is
   paused and no price is sent. Only live listings can be updated — active,
   paused or sold out; anything else answers `409 listing_removed`, and an
   unknown (or another seller's) listing answers `404 listing_not_found`.
+- **`scan-settings` keeps the Card Rails spellings.** The same condition is
+  answered as `PO`, not `Poor`: the batch defaults are written for Card Rails's
+  validator, and only `list` and `update` canonicalize on the way in.
 - **`unlist` takes a listing off the market.** It is the same write the
   seller UI's delete makes: status `inactive`, quantity 0, a `listing.destroy`
   event, and the CardTrader product (if any) is destroyed. Repeating the call
@@ -127,7 +142,10 @@ Rules worth knowing:
   `list` creates nothing: it answers that listing with
   `created: false, matched: "cardtrader_product"` and binds the key to it
   (`409 ct_product_listed` if another key of this grant already is that
-  listing). That listing keeps its own price, quantity and location, and the
+  listing). The key is bound as `matched` (166), and the pairing is recorded in
+  `marketplace_cardtrader_product_links` with `origin = 'match'`; a `matched`
+  key never makes the listing the connector's own — see
+  [INVENTORY_ORIGIN.md](INVENTORY_ORIGIN.md). That listing keeps its own price, quantity and location, and the
   call's pricing asks nothing of it: the pricing checks do not run for a
   matched item, so an unknown `pricingGroupId` is not refused and the answer
   carries no pricing field. Already has means live — a listing that is active,
@@ -197,6 +215,10 @@ is pinned to a public address resolved at delivery time.
 - Migration `115_seller_api_grants.sql` goes on the nezopt writer first. Until
   it is applied the routes answer `503 seller_api_disabled` and the listing
   outbox and order paths carry on unchanged.
+- Migration `166_seller_api_key_binding.sql` (expand, writer) adds
+  `seller_api_listing_keys.binding`. Apply it before this build: the origin read
+  and `unlist-created` both filter on it, and it backfills the historical
+  matched rows from the listings they point at.
 - Shared secrets are encrypted with `CARDTRADER_TOKEN_ENCRYPTION_KEY`, the key
   the CardTrader integration already uses.
 - `POKOIN_SELLER_WEBHOOK_WORKER=0` stops the delivery worker on an instance.

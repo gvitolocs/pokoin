@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, untrack } from 'solid-js';
 import { useDialogFocusTrap } from '../../lib/a11y.js';
 import { encodeQr, qrLogoLayout, qrPath } from '@market/qr.js';
 import { phoneConnectUrl } from '@market/scan-api.js';
@@ -12,6 +12,7 @@ import {
   shouldAskBoxName,
 } from '@market/box-name.js';
 import BoxNameAsk from '../../components/BoxNameAsk.jsx';
+import { SilverPricingGate } from '../../components/pricer/PricerProgressBar.jsx';
 import { FIELD_LABEL, perfRows, perfSink } from './version-sets.js';
 import {
   boxMenuItems,
@@ -85,7 +86,7 @@ function boxSuggestions(boxes, draft) {
  * this bar; `stackOff` is the seller's switch and `onTouched()` tells the desk
  * the seller has got hold of the Location field; `api` receives
  * `{ commitLocation }` so the desk can apply what is being typed before it
- * creates a row with the box from before.
+ * creates a row with the box from before, and `null` when this bar leaves the page.
  * `pricing` (the `fetchPricingStrategies` answer) fills
  * the Pricing select, last in the row, when `showPricing` (listing for sale).
  */
@@ -125,6 +126,8 @@ export function DefaultsBar(props) {
   let locationSent = String(untrack(() => d().location ?? ''));
 
   createEffect(sizeOpen, (open) => {
+    // The desk counts this dialog as a modal: no row hotkey may land behind it.
+    props.onStackSetupChange?.(open);
     if (!open) return undefined;
     const onDoc = (event) => {
       if (sizeMenu && !sizeMenu.contains(event.target)) setSizeOpen(false);
@@ -132,6 +135,9 @@ export function DefaultsBar(props) {
     document.addEventListener('mousedown', onDoc);
     return () => document.removeEventListener('mousedown', onDoc);
   });
+  // A batch that closes takes this bar with it: the release has to come from here,
+  // because no further report will ever say false.
+  onCleanup(() => props.onStackSetupChange?.(false));
   // An answer only repaints a field the seller is not working in. A defaults
   // write that came back while the box was still being typed used to copy its
   // own value over the text — the seed did the same, and the seller lost the
@@ -248,7 +254,10 @@ export function DefaultsBar(props) {
       locationSent = location;
       setLocationDraft(location);
     },
+    closeStackSetup: () => setSizeOpen(false),
   });
+  // The handle belongs to this bar: the desk must not command a control that left with the batch.
+  onCleanup(() => untrack(() => props.api?.(null)));
   // Giuseppe 2026-10-04: the location applies while typing — a short pause is
   // enough, no Enter. Blur and Enter still commit immediately.
   createEffect(() => [locationDraft(), d().location], ([draft, location]) => {
@@ -366,7 +375,18 @@ export function DefaultsBar(props) {
         </div>
         {/* Location + gear: the stack setup (cards per stack, stack, position)
             lives behind the gear, not on the bar. Every scan is one card. */}
-        <div ref={(el) => { sizeMenu = el; }} class={['sd-field grow sd-location', { 'is-full': props.stackFull, 'is-off': locationState().off }]}>
+        <div
+          ref={(el) => { sizeMenu = el; }}
+          class={['sd-field grow sd-location', { 'is-full': props.stackFull, 'is-off': locationState().off }]}
+          onKeyDown={(e) => {
+            // Escape belongs to this bar: it shuts the stack setup, it never
+            // reaches the desk's cancel underneath the dialog (P0-WEB-3).
+            if (e.key !== 'Escape' || !sizeOpen()) return;
+            e.preventDefault();
+            e.stopPropagation();
+            setSizeOpen(false);
+          }}
+        >
           <label for="scan-default-location">Location</label>
           <span class="sd-location-input">
             <input
@@ -397,11 +417,14 @@ export function DefaultsBar(props) {
                 if (showBoxMenu()) {
                   const list = menuItems();
                   if (e.key === 'ArrowDown') {
+                    // Nothing left after the filter: stepping would latch at -1.
+                    if (!list.length) return;
                     e.preventDefault();
-                    setBoxActive((i) => Math.min(list.length - 1, i + 1));
+                    setBoxActive((i) => Math.max(0, Math.min(list.length - 1, i + 1)));
                     return;
                   }
                   if (e.key === 'ArrowUp') {
+                    if (!list.length) return;
                     e.preventDefault();
                     setBoxActive((i) => Math.max(0, i - 1));
                     return;
@@ -412,9 +435,19 @@ export function DefaultsBar(props) {
                     return;
                   }
                   if (e.key === 'Escape') {
+                    // The box list closes; the desk's cancel must not run over a
+                    // selection the seller just made (P0-WEB-3).
+                    e.preventDefault();
+                    e.stopPropagation();
                     setBoxMenuOpen(false);
                     return;
                   }
+                }
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.currentTarget.blur();
+                  return;
                 }
                 blurOnEnter(e);
               }}

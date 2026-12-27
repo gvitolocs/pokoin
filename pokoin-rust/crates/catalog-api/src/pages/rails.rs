@@ -52,10 +52,17 @@ async fn handle(state: RouteState, headers: HeaderMap, uri: Uri) -> Response {
             .iter()
             .map(|card| (rails::card_id(card), card))
             .collect();
-        let ordered: Vec<Value> = ids
+        let mut ordered: Vec<Value> = ids
             .iter()
             .filter_map(|id| by_id.get(id).cloned().cloned())
             .collect();
+        let bps = crate::shared::sold_trends::pokemon_public_blueprint_ids(&ordered);
+        if let Ok(trends) = crate::shared::sold_trends::read_sold_trends(&pool, &bps).await {
+            crate::shared::sold_trends::apply_sold_trends_to_pokemon_public_cards(
+                &mut ordered,
+                &trends,
+            );
+        }
         return support::json_with_cache_control_c1(
             wanted,
             StatusCode::OK,
@@ -84,7 +91,11 @@ async fn handle(state: RouteState, headers: HeaderMap, uri: Uri) -> Response {
             json!({ "error": "Rail not found.", "id": id }),
         );
     };
-    let cards = rails::publicize_cards(&rails::as_cards(row.cards.as_ref()));
+    let mut cards = rails::publicize_cards(&rails::as_cards(row.cards.as_ref()));
+    let bps = crate::shared::sold_trends::pokemon_public_blueprint_ids(&cards);
+    if let Ok(trends) = crate::shared::sold_trends::read_sold_trends(&pool, &bps).await {
+        crate::shared::sold_trends::apply_sold_trends_to_pokemon_public_cards(&mut cards, &trends);
+    }
     let updated_at = match row.updated_at {
         Some(at) => Value::String(at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
         None => Value::Null,

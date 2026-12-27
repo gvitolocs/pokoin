@@ -49,15 +49,10 @@ async fn read_account(state: &DomainState, headers: &HeaderMap) -> AccountResult
             .and_then(|doc| doc.get_i64(field))
             .unwrap_or(0)
     };
-    let silver_until = user.as_ref().and_then(|doc| {
-        doc.get_timestamp_millis("silverUntil")
-            .and_then(super::iso_from_millis)
-            .or_else(|| {
-                chrono::DateTime::parse_from_rfc3339(&doc.get_str("silverUntil"))
-                    .ok()
-                    .and_then(|time| super::iso_from_millis(time.timestamp_millis()))
-            })
-    });
+    let silver_until = user
+        .as_ref()
+        .and_then(crate::domain::silver::silver_until_ms)
+        .and_then(super::iso_from_millis);
     let wallet_address = text("walletAddress");
     let linked_wallet = wallet_address
         .strip_prefix("0x")

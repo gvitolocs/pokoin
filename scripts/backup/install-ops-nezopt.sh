@@ -7,6 +7,7 @@
 #   scripts/backup/install-ops-nezopt.sh backups         # nightly pg_dump, wal-g mirror, monthly restore tests
 #   scripts/backup/install-ops-nezopt.sh pi-follow       # Pi offline = skip; pi-health; Pi notify hook; Pi CDN tunnel
 #   scripts/backup/install-ops-nezopt.sh pi-hooks-live   # after the Pi hooks run: sync/video timers become hourly backstops
+#   scripts/backup/install-ops-nezopt.sh lan-containers  # start the containers bound to the LAN address when that address exists
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 ops="$repo/deploy/ops/nezopt-user"
@@ -233,11 +234,23 @@ pi_hooks_live() {
   systemctl --user list-timers pokoin-overflow-sync.timer poko-video-mirror.timer --no-pager
 }
 
+# The two containers that publish a port on the LAN address: after a boot Docker starts them before
+# the link has that address, their bind fails and nothing brings them back. The unit starts what it
+# finds stopped for that reason only, once the address is there; its settings file is optional and the
+# unit holds the defaults, so nothing to write here.
+lan_containers() {
+  vinstall -m 644 "$ops/pokoin-lan-containers.service" "$ops/pokoin-lan-containers.timer" "$units/"
+  systemctl --user daemon-reload
+  systemctl --user enable --now pokoin-lan-containers.timer
+  systemctl --user list-timers pokoin-lan-containers.timer --no-pager
+}
+
 case "${1:-}" in
   alerts) alerts ;;
   slot-cap) slot_cap ;;
   backups) backups ;;
   pi-follow) pi_follow ;;
   pi-hooks-live) pi_hooks_live ;;
+  lan-containers) lan_containers ;;
   *) sed -n '2,10p' "$0"; exit 2 ;;
 esac

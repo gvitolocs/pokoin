@@ -98,6 +98,33 @@ async fn enforce_limit(
     Ok(())
 }
 
+/// Bucket of a scan Connect limit. Every identity goes through the shared
+/// hashed/versioned builder: `scan_rate_limits.bucket` is readable by anything
+/// with SELECT on the table, so it must never hold a client IP (or any other
+/// raw identity) as text.
+fn bucket(scope: &str, identity: &str) -> String {
+    pokoin_api_common::limits::rate_limit_bucket(scope, identity)
+}
+
+/// Who a pairing claim is limited by: the caller's IP and, when the edge
+/// resolved none (`""` / `"unknown"`), the one-time code it is claiming. Keying
+/// the missing IP on its own would give every IP-less caller the same bucket, so
+/// one flood of anonymous claims would lock the pairing feature out for
+/// everyone; a per-code bucket still bounds the guesses against that code.
+fn pairing_identity(ip: &str, pin: &str, qr: &str) -> String {
+    let ip = ip.trim();
+    if !ip.is_empty() && ip != "unknown" {
+        return ip.to_string();
+    }
+    if !pin.is_empty() {
+        return format!("pin:{pin}");
+    }
+    if !qr.is_empty() {
+        return format!("qr:{qr}");
+    }
+    "pair-without-identity".to_string()
+}
+
 /// `createPairing` — 20 attempts at a free 4-digit PIN.
 pub async fn create_pairing(
     conn: &mut sqlx::PgConnection,
@@ -206,46 +233,95 @@ pub async fn disconnect_phone_row(
     Ok(Some(value))
 }
 
-/// `liveSessionForBatch` — expire/disconnect stale sessions, keep at most one.
-pub async fn live_session_for_batch(
+/// One phone, one live session. Housekeeping is the same as the per-batch rule
+/// — a session with no scan for `SCAN_IDLE_MS` loses its phone, an idle one ends
+/// — but it runs over every tab of the seller, so a session left behind on
+/// another tab is retired instead of keeping the pairing. A connected session
+/// wins over a waiting one: that is the one holding the phone's credential.
+pub async fn live_session_for_seller(
     conn: &mut sqlx::PgConnection,
     seller_uid: &str,
-    batch_id: &str,
     now_ms: i64,
     now: OffsetDateTime,
 ) -> ApiResult<Option<Value>> {
     let rows = sqlx::query(
         "select * from public.scan_sessions
-         where seller_uid = $1 and batch_id = $2::uuid and status <> 'ended'
+         where seller_uid = $1 and status <> 'ended'
          order by created_at desc
          for update",
     )
     .bind(seller_uid)
-    .bind(batch_id)
     .fetch_all(&mut *conn)
     .await?;
-    let mut live: Option<Value> = None;
+    let mut best: Option<Value> = None;
+    let mut retired: Vec<String> = Vec::new();
     for row in rows {
         let value = row_value(&row);
-        let id = value
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        if rules::is_scan_idle_expired(&value, now_ms) {
-            let dropped = disconnect_phone_row(conn, &id, now).await?;
-            if live.is_none() {
-                live = dropped.or(Some(value));
-            }
+        let id = session_id_of(&value);
+        let candidate = if rules::is_scan_idle_expired(&value, now_ms) {
+            disconnect_phone_row(conn, &id, now).await?.unwrap_or(value)
         } else if rules::is_idle_expired(&value, now_ms) {
             let _ = end_session_row(conn, &id, "expired").await?;
-        } else if live.is_none() {
-            live = Some(value);
+            continue;
         } else {
-            let _ = end_session_row(conn, &id, "replaced").await?;
+            value
+        };
+        let kept_is_better = best
+            .as_ref()
+            .is_some_and(|kept| session_rank(kept) >= session_rank(&candidate));
+        if kept_is_better {
+            retired.push(id);
+        } else {
+            if let Some(kept) = best.replace(candidate) {
+                retired.push(session_id_of(&kept));
+            }
         }
     }
-    Ok(live)
+    for id in retired {
+        let _ = end_session_row(conn, &id, "replaced").await?;
+    }
+    Ok(best)
+}
+
+fn session_id_of(value: &Value) -> String {
+    value
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// Connected beats waiting: the desk must not drop a phone that is paired.
+fn session_rank(value: &Value) -> u8 {
+    u8::from(value.get("status").and_then(Value::as_str) == Some("connected"))
+}
+
+/// Point a live session at another open batch tab. The phone credential and the
+/// pairing stay: the seller keeps scanning without pairing again, and every read
+/// that resolves the batch through the session (`heartbeat`, `scan`, defaults)
+/// follows the new tab from the next request on.
+///
+/// `public.scan_sessions` has no `updated_at` — writing one here was the bug
+/// that made every tab switch answer a 500 — so the statement is a const the
+/// tests below hold to the columns of the live dump.
+const RETARGET_SESSION_SQL: &str = "update public.scan_sessions
+            set batch_id = $2::uuid,
+                version = version + 1,
+                last_activity_at = now()
+          where id = $1::uuid and status in ('waiting', 'connected')
+          returning *";
+
+async fn retarget_session(
+    conn: &mut sqlx::PgConnection,
+    session_id: &str,
+    batch_id: &str,
+) -> ApiResult<Option<Value>> {
+    let updated = sqlx::query(RETARGET_SESSION_SQL)
+        .bind(session_id)
+        .bind(batch_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+    Ok(updated.as_ref().map(row_value))
 }
 
 /// `startSession` — resume or create the open batch + session (+ pairing).
@@ -320,18 +396,25 @@ pub async fn start_session(db: &DbPools, seller_uid: &str, batch_id: &str) -> Ap
         }
     };
 
-    let mut session = live_session_for_batch(
-        &mut tx,
-        seller_uid,
-        batch["id"].as_str().unwrap_or_default(),
-        now_ms,
-        now,
-    )
-    .await?;
+    let target_batch = batch["id"].as_str().unwrap_or_default();
+    let mut session = live_session_for_seller(&mut tx, seller_uid, now_ms, now).await?;
+    // Resuming a tab the phone is not on yet: retarget the live session instead
+    // of creating a second one, or the orphan `waiting` row keeps the pairing and
+    // every scan lands in the tab the seller left.
+    if let Some(ref row) = session {
+        if row
+            .get("batch_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            != target_batch
+        {
+            session = retarget_session(&mut tx, &session_id_of(row), target_batch).await?;
+        }
+    }
     if session.is_none() {
         enforce_limit(
             &mut tx,
-            &format!("start:{seller_uid}"),
+            &bucket("scan-session-start", seller_uid),
             rules::LIMIT_SESSION_START_PER_SELLER,
             now_ms,
         )
@@ -340,7 +423,7 @@ pub async fn start_session(db: &DbPools, seller_uid: &str, batch_id: &str) -> Ap
             "insert into public.scan_sessions (seller_uid, batch_id) values ($1, $2::uuid) returning *",
         )
         .bind(seller_uid)
-        .bind(batch["id"].as_str().unwrap_or_default())
+        .bind(target_batch)
         .fetch_one(&mut *tx)
         .await?;
         session = Some(row_value(&inserted));
@@ -408,7 +491,7 @@ pub async fn regenerate_pairing(
     }
     enforce_limit(
         &mut tx,
-        &format!("regen:{session_id}"),
+        &bucket("scan-pairing-regen", session_id),
         rules::LIMIT_PAIRING_REGEN_PER_SESSION,
         now_ms,
     )
@@ -545,6 +628,27 @@ fn session_gone(idle: bool) -> ApiError {
     }
 }
 
+/// The candidate pairing with its session, locked but **not** consumed: the
+/// session gates run on the row it returns, and only a claim that passes them
+/// deletes the pairing by id. Reads through the open batch, newest pairing first,
+/// so an expired sibling row for the same PIN cannot eat a live claim.
+const CLAIM_PAIRING_SQL: &str = "select p.id::text as pairing_id, s.*
+                                   from public.scan_pairings p
+                                   join public.scan_sessions s on s.id = p.session_id
+                                   join public.scan_batches b on b.id = s.batch_id and b.status = 'open'
+                                  where p.expires_at > now()
+                                    and (
+                                      ($1 <> '' and $2 <> '' and p.pin = $1 and p.qr_secret = $2)
+                                      or ($1 <> '' and $2 = '' and p.pin = $1)
+                                      or ($1 = '' and $2 <> '' and p.qr_secret = $2)
+                                    )
+                                  order by p.created_at desc
+                                  limit 1
+                                  for update of s, p";
+
+/// Consumes the one pairing row a validated claim matched.
+const CONSUME_PAIRING_SQL: &str = "delete from public.scan_pairings where id = $1::uuid";
+
 /// `claimPairing` — phone claims PIN/QR and receives a phone token.
 pub async fn claim_pairing(
     db: &DbPools,
@@ -573,11 +677,13 @@ pub async fn claim_pairing(
         String::new()
     };
 
-    // Per-IP pairing buckets key on the /64 for IPv6: a PIN guesser must not
-    // get a fresh budget per address.
-    let ip_key = pokoin_api_common::limits::ip_rate_identity(ip);
-    let ip_bucket = format!("pairfail:ip:{ip_key}");
-    let global_bucket = "pairfail:global".to_string();
+    // Pairing buckets hold no raw IP: the identity is hashed by the shared
+    // builder, which also folds IPv6 to its /64 so a guesser gets no fresh
+    // budget per address.
+    let pair_identity = pairing_identity(ip, &code, &secret);
+    let ip_bucket = bucket("scan-pair-fail-ip", &pair_identity);
+    let global_bucket = bucket("scan-pair-fail-global", "all");
+    let try_bucket = bucket("scan-pair-try-ip", &pair_identity);
     if limit_hits(
         &mut tx,
         &global_bucket,
@@ -594,51 +700,28 @@ pub async fn claim_pairing(
     {
         return Err(too_many(rules::LIMIT_PAIR_FAIL_PER_IP, now_ms));
     }
-    let tries = limit_increment(
-        &mut tx,
-        &format!("pairtry:ip:{ip_key}"),
-        rules::LIMIT_PAIR_TRY_PER_IP,
-        now_ms,
-    )
-    .await?;
+    let tries = limit_increment(&mut tx, &try_bucket, rules::LIMIT_PAIR_TRY_PER_IP, now_ms).await?;
     if tries > rules::LIMIT_PAIR_TRY_PER_IP.max {
         return Err(too_many(rules::LIMIT_PAIR_TRY_PER_IP, now_ms));
     }
 
-    let mut claimed_session_id: Option<String> = None;
-    if !code.is_empty() || !secret.is_empty() {
-        let row = sqlx::query(
-            "delete from public.scan_pairings
-              where expires_at > now()
-                and (
-                  ($1 <> '' and $2 <> '' and pin = $1 and qr_secret = $2)
-                  or ($1 <> '' and $2 = '' and pin = $1)
-                  or ($1 = '' and $2 <> '' and qr_secret = $2)
-                )
-              returning session_id::text as session_id",
-        )
-        .bind(&code)
-        .bind(&secret)
-        .fetch_optional(&mut *tx)
-        .await?;
-        claimed_session_id = row.and_then(|row| row.try_get::<String, _>("session_id").ok());
-    }
-
     let mut session: Option<Value> = None;
-    if let Some(session_id) = &claimed_session_id {
-        let row = sqlx::query(
-            "select s.* from public.scan_sessions s
-             join public.scan_batches b on b.id = s.batch_id and b.status = 'open'
-             where s.id = $1::uuid for update of s",
-        )
-        .bind(session_id)
-        .fetch_optional(&mut *tx)
-        .await?;
+    let mut claimed_pairing: Option<String> = None;
+    if !code.is_empty() || !secret.is_empty() {
+        let row = sqlx::query(CLAIM_PAIRING_SQL)
+            .bind(&code)
+            .bind(&secret)
+            .fetch_optional(&mut *tx)
+            .await?;
         if let Some(row) = row {
             let value = row_value(&row);
             let ok = value.get("status").and_then(Value::as_str) == Some("waiting")
                 && !rules::is_idle_expired(&value, now_ms);
             if ok {
+                claimed_pairing = value
+                    .get("pairing_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
                 session = Some(value);
             }
         }
@@ -656,6 +739,15 @@ pub async fn claim_pairing(
         tx.commit().await?;
         return Err(ApiError::bad_request("Code not valid or expired.").with_code("invalid_code"));
     };
+
+    // Consume the code now that the claim is proven, and by id so a sibling
+    // pairing for the same PIN stays available to its own session.
+    if let Some(pairing_id) = &claimed_pairing {
+        sqlx::query(CONSUME_PAIRING_SQL)
+            .bind(pairing_id)
+            .execute(&mut *tx)
+            .await?;
+    }
 
     let phone_token = rules::random_secret(32);
     let label = rules::device_label(user_agent, device);
@@ -676,9 +768,10 @@ pub async fn claim_pairing(
     let batch_row = sqlx::query(
         "select defaults, defaults_version,
                 (select count(*) from public.scan_items where batch_id = $1::uuid and status = 'active') as active_cards
-           from public.scan_batches where id = $1::uuid",
+           from public.scan_batches where id = $1::uuid and seller_uid = $2",
     )
     .bind(&batch_id)
+    .bind(updated["seller_uid"].as_str().unwrap_or_default())
     .fetch_optional(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -883,11 +976,15 @@ pub async fn items_after(
     ))
 }
 
-/// `latestSession` for a batch (stream header).
+/// `latestSession` for a batch (stream header). A live session wins over an
+/// older ended one: a tab the phone was retargeted to keeps the session it was
+/// born with on another tab, so ordering by `created_at` alone would report a
+/// dead session for the tab that is actually being scanned into.
 pub async fn latest_session(db: &DbPools, batch_id: &str) -> ApiResult<Option<Value>> {
     let pool = writer(db).await?;
     let row = sqlx::query(
-        "select * from public.scan_sessions where batch_id = $1::uuid order by created_at desc limit 1",
+        "select * from public.scan_sessions where batch_id = $1::uuid
+         order by (status = 'ended') asc, created_at desc limit 1",
     )
     .bind(batch_id)
     .fetch_optional(&pool)
@@ -923,6 +1020,15 @@ pub async fn list_open_batches(db: &DbPools, seller_uid: &str) -> ApiResult<Valu
     ))
 }
 
+/// How many scan tabs one seller may hold open at once.
+const MAX_OPEN_BATCHES: i64 = 20;
+
+/// The per-seller lock that makes the open-tab cap and its insert one step
+/// (S-P2-5). Keyed by the seller's uid, so one seller never queues behind
+/// another's.
+const CREATE_BATCH_LOCK_SQL: &str =
+    "select pg_advisory_xact_lock(hashtext('scan_batch_create:' || $1))";
+
 /// Create a fresh open scan batch ("+ New tab").
 pub async fn create_batch(
     db: &DbPools,
@@ -931,20 +1037,30 @@ pub async fn create_batch(
     defaults: &Value,
 ) -> ApiResult<Value> {
     let pool = writer(db).await?;
+    let clean_title = rules::clean_scan_text(title, 60);
+    let normalized = rules::normalize_defaults(defaults, &rules::default_batch_defaults());
+    let now_ms = crate::time_util::now_ms();
+    let mut tx = pool.begin().await?;
+    // The cap and the insert are one step under a per-seller advisory lock: two
+    // tabs opened together used to both count 19 and both land, so the cap only
+    // held for one seller at a time by luck. The key is the seller's own uid, so
+    // one seller never queues behind another's.
+    sqlx::query(CREATE_BATCH_LOCK_SQL)
+        .bind(seller_uid)
+        .execute(&mut *tx)
+        .await?;
     let open_count: i64 = sqlx::query_scalar(
         "select count(*) from public.scan_batches where seller_uid = $1 and status = 'open'",
     )
     .bind(seller_uid)
-    .fetch_one(&pool)
+    .fetch_one(&mut *tx)
     .await?;
-    if open_count >= 20 {
-        return Err(ApiError::conflict(
-            "You already have 20 open scan tabs. Close or submit one first.",
-        )
+    if open_count >= MAX_OPEN_BATCHES {
+        return Err(ApiError::conflict(format!(
+            "You already have {MAX_OPEN_BATCHES} open scan tabs. Close or submit one first."
+        ))
         .with_code("too_many_tabs"));
     }
-    let clean_title = rules::clean_scan_text(title, 60);
-    let normalized = rules::normalize_defaults(defaults, &rules::default_batch_defaults());
     let row = sqlx::query(
         "insert into public.scan_batches (seller_uid, status, title, defaults, defaults_version, defaults_history)
          values ($1, 'open', $2, $3::jsonb, 1, jsonb_build_array(jsonb_build_object('version', 1, 'defaults', $3::jsonb, 'changedAt', $4)))
@@ -953,9 +1069,10 @@ pub async fn create_batch(
     .bind(seller_uid)
     .bind(&clean_title)
     .bind(&normalized)
-    .bind(crate::time_util::now_ms())
-    .fetch_one(&pool)
+    .bind(now_ms)
+    .fetch_one(&mut *tx)
     .await?;
+    tx.commit().await?;
     let mut val = row_value(&row);
     if let Some(obj) = val.as_object_mut() {
         obj.insert("active_count".into(), json!(0));
@@ -1012,19 +1129,14 @@ pub async fn switch_session_batch(
     if batch.get("status").and_then(Value::as_str) != Some("open") {
         return Err(ApiError::conflict("Target scan tab is not open.").with_code("batch_closed"));
     }
-    let updated = sqlx::query(
-        "update public.scan_sessions
-            set batch_id = $3::uuid,
-                version = version + 1,
-                last_activity_at = now()
-          where id = $1::uuid and seller_uid = $2 and status in ('waiting', 'connected')
-          returning *",
-    )
-    .bind(session_id)
-    .bind(seller_uid)
-    .bind(batch_id)
-    .fetch_optional(&mut *tx)
-    .await?;
+    // Ownership first, so an id that is not the seller's is a 404 and not a
+    // silent no-op; the retarget itself only touches a live session.
+    let session = lock_session(&mut tx, seller_uid, session_id).await?;
+    let updated = if session.get("status").and_then(Value::as_str) == Some("ended") {
+        None
+    } else {
+        retarget_session(&mut tx, session_id, batch_id).await?
+    };
     let Some(updated) = updated else {
         return Err(ApiError::conflict("Session is no longer active.").with_code("session_ended"));
     };
@@ -1033,7 +1145,7 @@ pub async fn switch_session_batch(
     let now = crate::time_util::now_ms();
     Ok(json!({
         "ok": true,
-        "session": rules::session_view(&row_value(&updated), now),
+        "session": rules::session_view(&updated, now),
         "batch": rules::batch_view(&batch),
         "pairing": pairing,
         "serverTime": now,
@@ -1363,7 +1475,7 @@ pub async fn ingest_scan(db: &DbPools, token: &str, body: &Value) -> ApiResult<V
     let pool = writer(db).await?;
     let mut tx = pool.begin().await?;
 
-    let Some(session) = session_for_token(&mut tx, token, true).await? else {
+    let Some((session, batch)) = lock_phone_session(&mut tx, token).await? else {
         tx.commit().await?;
         return Err(session_gone(false));
     };
@@ -1452,7 +1564,7 @@ pub async fn ingest_scan(db: &DbPools, token: &str, body: &Value) -> ApiResult<V
     if session.get("paused") == Some(&Value::Bool(true)) {
         return Err(ApiError::conflict("Scanning is paused on the dashboard.").with_code("paused"));
     }
-    let scan_bucket = format!("scan:{}", session["id"].as_str().unwrap_or_default());
+    let scan_bucket = bucket("scan-ingest", session["id"].as_str().unwrap_or_default());
     if limit_hits(
         &mut tx,
         &scan_bucket,
@@ -1473,11 +1585,11 @@ pub async fn ingest_scan(db: &DbPools, token: &str, body: &Value) -> ApiResult<V
     )
     .await?;
     let batch_id = session["batch_id"].as_str().unwrap_or_default().to_string();
-    let batch_seller = session["seller_uid"].as_str().unwrap_or_default();
-    // Open or closed is decided by the row this transaction has just locked. The
-    // `batch_status` joined with the session is the value that was committed before
-    // the lock, so a submit that closed the batch in between stayed invisible here.
-    let batch = lock_batch(&mut tx, batch_seller, &batch_id, true).await?;
+    // `batch` is the row this transaction locked, ahead of the session
+    // (`lock_phone_session`), so open or closed is decided by what was committed
+    // at that moment. The `batch_status` joined with the session is the value
+    // that was committed before the lock, so a submit that closed the batch in
+    // between stayed invisible there.
     if batch
         .get("item_position")
         .and_then(Value::as_i64)
@@ -1832,6 +1944,11 @@ impl ScanOwnership for MemoryScanOwnership {
     }
 }
 
+/// A batch is only ever read or locked through its owner: a session's `batch_id`
+/// is data, and two sellers' rows share one id space.
+const LOCK_OWN_BATCH_SQL: &str =
+    "select * from public.scan_batches where id = $1::uuid and seller_uid = $2 for update";
+
 async fn lock_batch(
     conn: &mut sqlx::PgConnection,
     seller_uid: &str,
@@ -1841,13 +1958,11 @@ async fn lock_batch(
     if !rules::is_uuid(batch_id) {
         return Err(ApiError::not_found("Batch not found."));
     }
-    let row = sqlx::query(
-        "select * from public.scan_batches where id = $1::uuid and seller_uid = $2 for update",
-    )
-    .bind(batch_id)
-    .bind(seller_uid)
-    .fetch_optional(&mut *conn)
-    .await?;
+    let row = sqlx::query(LOCK_OWN_BATCH_SQL)
+        .bind(batch_id)
+        .bind(seller_uid)
+        .fetch_optional(&mut *conn)
+        .await?;
     let value = row
         .as_ref()
         .map(row_value)
@@ -1856,6 +1971,43 @@ async fn lock_batch(
         return Err(ApiError::conflict("This batch is closed.").with_code("batch_closed"));
     }
     Ok(value)
+}
+
+/// The phone's session and its batch, locked in the one canonical order: the
+/// batch first, then the session. `switch_session_batch` locks the two rows the
+/// same way, so a phone scan crossing a tab switch cannot take them in the
+/// opposite order and deadlock (S-P1-2).
+///
+/// The session is read unlocked to learn its batch, the batch is locked, then the
+/// session is locked and re-read. A tab switch that landed in between retargeted
+/// the session to another batch, so the pair is retried once on the new batch;
+/// if it moved again the scan is refused rather than written to a batch the
+/// seller is not looking at.
+async fn lock_phone_session(
+    conn: &mut sqlx::PgConnection,
+    token: &str,
+) -> ApiResult<Option<(Value, Value)>> {
+    for _ in 0..2 {
+        let Some(probed) = session_for_token(conn, token, false).await? else {
+            return Ok(None);
+        };
+        let batch_id = probed["batch_id"].as_str().unwrap_or_default().to_string();
+        let seller_uid = probed["seller_uid"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let batch = lock_batch(conn, &seller_uid, &batch_id, true).await?;
+        let Some(session) = session_for_token(conn, token, true).await? else {
+            return Ok(None);
+        };
+        if session["batch_id"].as_str().unwrap_or_default() == batch_id {
+            return Ok(Some((session, batch)));
+        }
+    }
+    Err(
+        ApiError::conflict("This scan tab moved to another batch mid-scan. Pair again.")
+            .with_code("session_retargeted"),
+    )
 }
 
 async fn touch_sessions(conn: &mut sqlx::PgConnection, batch_id: &str) -> ApiResult<()> {
@@ -1965,7 +2117,7 @@ pub async fn phone_set_defaults(db: &DbPools, token: &str, body: &Value) -> ApiR
     let mut tx = pool.begin().await?;
     let now = OffsetDateTime::now_utc();
     let now_ms = crate::time_util::now_ms();
-    let Some(session) = session_for_token(&mut tx, token, true).await? else {
+    let Some((session, batch)) = lock_phone_session(&mut tx, token).await? else {
         tx.commit().await?;
         return Err(session_gone(false));
     };
@@ -1987,14 +2139,10 @@ pub async fn phone_set_defaults(db: &DbPools, token: &str, body: &Value) -> ApiR
     }
     let session_id = session["id"].as_str().unwrap_or_default().to_string();
     let batch_id = session["batch_id"].as_str().unwrap_or_default().to_string();
-    let batch = sqlx::query("select * from public.scan_batches where id = $1::uuid for update")
-        .bind(&batch_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .map(|row| row_value(&row));
-    let Some(batch) = batch else {
+
+    if batch.get("id").is_none() {
         return Err(ApiError::not_found("Batch not found."));
-    };
+    }
     if batch.get("status").and_then(Value::as_str) != Some("open") {
         return Err(ApiError::new(409, "This batch is already closed.").with_code("batch_closed"));
     }
@@ -2665,17 +2813,21 @@ pub async fn add_manual(
     Ok(json!({ "items": [rules::item_view(&row_value(&inserted))] }))
 }
 
+/// Every live session of one batch, as text ids: `end_session_row` binds a text
+/// id while the column is a uuid, and a tab's discard or submit ends only its
+/// own sessions — the other open tabs keep the phone.
+const END_BATCH_SESSIONS_SQL: &str =
+    "select id::text as id from public.scan_sessions where batch_id = $1::uuid and status <> 'ended'";
+
 /// `discardBatch`.
 pub async fn discard_batch(db: &DbPools, seller_uid: &str, batch_id: &str) -> ApiResult<Value> {
     let pool = writer(db).await?;
     let mut tx = pool.begin().await?;
     let _ = lock_batch(&mut tx, seller_uid, batch_id, true).await?;
-    let sessions = sqlx::query(
-        "select id::text as id from public.scan_sessions where batch_id = $1::uuid and status <> 'ended'",
-    )
-    .bind(batch_id)
-    .fetch_all(&mut *tx)
-    .await?;
+    let sessions = sqlx::query(END_BATCH_SESSIONS_SQL)
+        .bind(batch_id)
+        .fetch_all(&mut *tx)
+        .await?;
     for session in sessions {
         let id: String = session.try_get("id")?;
         let _ = end_session_row(&mut tx, &id, "discarded").await?;
@@ -2852,33 +3004,6 @@ pub async fn submit_batch(
         ))
         .with_code("not_ready"));
     }
-
-    let stock_rows: Vec<Value> = if write_pokoin
-        && rows.iter().any(|row| {
-            !row.get("location")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim()
-                .is_empty()
-        }) {
-        sqlx::query(
-            "select location
-               from public.marketplace_user_listings
-              where seller_uid = $1
-                and status in ('active', 'paused')
-                and quantity_available > 0
-                and nullif(location, '') is not null",
-        )
-        .bind(seller_uid)
-        .fetch_all(&mut *tx)
-        .await?
-        .iter()
-        .map(row_value)
-        .collect()
-    } else {
-        Vec::new()
-    };
-    let _ = stock_rows;
 
     struct Created {
         item_id: String,
@@ -3547,12 +3672,10 @@ const CARDTRADER_SUBMIT_CONCURRENCY: usize = 4;
 
 async fn end_batch_sessions(pool: &PgPool, batch_id: &str) -> ApiResult<()> {
     let mut tx = pool.begin().await?;
-    let sessions = sqlx::query(
-        "select id::text as id from public.scan_sessions where batch_id = $1::uuid and status <> 'ended'",
-    )
-    .bind(batch_id)
-    .fetch_all(&mut *tx)
-    .await?;
+    let sessions = sqlx::query(END_BATCH_SESSIONS_SQL)
+        .bind(batch_id)
+        .fetch_all(&mut *tx)
+        .await?;
     for session in sessions {
         let id: String = session.try_get("id")?;
         let _ = end_session_row(&mut tx, &id, "completed").await?;
@@ -4100,5 +4223,318 @@ pub async fn mutate_batch(
             .await
         }
         _ => Err(ApiError::bad_request("Unknown batch action.")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        bucket, pairing_identity, session_id_of, session_rank, CLAIM_PAIRING_SQL,
+        CONSUME_PAIRING_SQL, CREATE_BATCH_LOCK_SQL, END_BATCH_SESSIONS_SQL, LOCK_OWN_BATCH_SQL,
+        MAX_OPEN_BATCHES, RETARGET_SESSION_SQL,
+    };
+    use serde_json::json;
+
+    /// The live shape of the scan tables, the same dump the database tests
+    /// rebuild with.
+    const SCAN_SCHEMA: &str = include_str!("../tests/fixtures/scan_schema.sql");
+
+    fn table_columns(table: &str) -> Vec<String> {
+        let head = format!("CREATE TABLE public.{table} (");
+        let start = SCAN_SCHEMA
+            .find(&head)
+            .unwrap_or_else(|| panic!("{head} is in the dump"));
+        let body = &SCAN_SCHEMA[start..];
+        let end = body
+            .find("\n);")
+            .unwrap_or_else(|| panic!("no end to {table}"));
+        body[..end]
+            .lines()
+            .skip(1)
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with("CONSTRAINT"))
+            .filter_map(|line| line.split_whitespace().next())
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// The columns an `update … set a = …, b = …` statement writes.
+    fn set_columns(sql: &str) -> Vec<String> {
+        let lower = sql.to_ascii_lowercase();
+        let start = lower.find(" set ").map(|at| at + 5).expect("a set clause");
+        let rest = &lower[start..];
+        let stop = rest
+            .find(" where ")
+            .or_else(|| rest.find(" returning "))
+            .unwrap_or(rest.len());
+        rest[..stop]
+            .split(',')
+            .filter_map(|part| part.split('=').next().map(str::trim))
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn the_tab_switch_writes_only_columns_the_table_has() {
+        let columns = table_columns("scan_sessions");
+        assert!(
+            !columns.iter().any(|name| name.as_str() == "updated_at"),
+            "public.scan_sessions has no updated_at: writing one made every tab switch a 500"
+        );
+        let written = set_columns(RETARGET_SESSION_SQL);
+        assert_eq!(
+            written,
+            vec![
+                "batch_id".to_string(),
+                "version".to_string(),
+                "last_activity_at".to_string()
+            ],
+            "the switch repoints the tab, bumps the version and stamps the activity"
+        );
+        for name in &written {
+            assert!(
+                columns.contains(name),
+                "{name} is not a column of public.scan_sessions"
+            );
+        }
+    }
+
+    #[test]
+    fn one_tabs_submit_or_discard_ends_only_its_own_sessions() {
+        let columns = table_columns("scan_sessions");
+        assert!(
+            END_BATCH_SESSIONS_SQL.contains("where batch_id = $1::uuid and status <> 'ended'"),
+            "a tab's submit or discard ends its own sessions, never another tab's"
+        );
+        for name in ["id", "batch_id", "status"] {
+            assert!(
+                columns.contains(&name.to_string()),
+                "{name} is not a column of public.scan_sessions"
+            );
+        }
+    }
+
+    #[test]
+    fn a_connected_session_outranks_a_waiting_one() {
+        let connected = json!({ "id": "s1", "status": "connected" });
+        let waiting = json!({ "id": "s2", "status": "waiting" });
+        assert!(
+            session_rank(&connected) > session_rank(&waiting),
+            "the desk must not drop a phone that is paired"
+        );
+        assert_eq!(
+            session_rank(&waiting),
+            session_rank(&json!({ "status": "ended" }))
+        );
+        assert_eq!(session_id_of(&connected), "s1");
+        assert_eq!(session_id_of(&json!({ "status": "waiting" })), "");
+    }
+
+    /// This module's own source, for the invariants no database can show.
+    const STORE_SOURCE: &str = include_str!("scan_store.rs");
+
+    /// One function's body, from its `async fn name(` to the next one.
+    fn fn_body(name: &str) -> &str {
+        let head = format!("async fn {name}(");
+        let start = STORE_SOURCE
+            .find(&head)
+            .unwrap_or_else(|| panic!("{head} is in the source"));
+        let rest = &STORE_SOURCE[start..];
+        let end = [rest.find("\nasync fn "), rest.find("\npub async fn ")]
+            .into_iter()
+            .flatten()
+            .min()
+            .unwrap_or(rest.len());
+        &rest[..end]
+    }
+
+    /// The one canonical lock order: a transaction that locks both tables takes
+    /// `scan_batches` first and `scan_sessions` second, so a phone scan crossing
+    /// a tab switch cannot take them the other way round and deadlock (S-P1-2).
+    #[test]
+    fn a_session_and_its_batch_are_always_locked_batch_first() {
+        let locked = fn_body("lock_phone_session");
+        let probed = locked
+            .find("session_for_token(conn, token, false)")
+            .expect("the session is read unlocked to learn its batch");
+        let batch = locked.find("lock_batch(").expect("the batch is locked");
+        let session = locked
+            .find("session_for_token(conn, token, true)")
+            .expect("the session is locked after it");
+        assert!(probed < batch && batch < session, "batch, then session");
+        assert!(
+            locked.contains(r#"session["batch_id"].as_str().unwrap_or_default() == batch_id"#),
+            "the locked session is re-checked against the batch the lock was taken on"
+        );
+        assert!(
+            locked.contains("for _ in 0..2"),
+            "a retarget mid-flight is retried once, not written through"
+        );
+
+        // Both phone paths that touch two tables go through it.
+        for name in ["ingest_scan", "phone_set_defaults"] {
+            let path = fn_body(name);
+            assert!(
+                path.contains("lock_phone_session("),
+                "{name} locks the two tables the one way"
+            );
+            assert!(
+                !path.contains("session_for_token(&mut tx, token, true)"),
+                "{name} no longer locks the session on its own"
+            );
+        }
+        // A heartbeat and a leave touch the session only, so they hold no second
+        // order to keep.
+        for name in ["heartbeat", "leave"] {
+            assert!(
+                !fn_body(name).contains("lock_batch("),
+                "{name} locks no batch, so its session lock cannot cross one"
+            );
+        }
+        // The tab switch keeps the same order it always did.
+        let switched = fn_body("switch_session_batch");
+        assert!(
+            switched.find("lock_batch(").unwrap_or(usize::MAX)
+                < switched.find("lock_session(").unwrap_or(0),
+            "the switch locks the batch before the session"
+        );
+    }
+
+    /// The open-tab cap is one step with its insert, under a lock the seller's own
+    /// uid keys (S-P2-5): two tabs opened together used to both count 19 and both
+    /// land.
+    #[test]
+    fn the_open_tab_cap_and_its_insert_are_one_locked_step() {
+        assert_eq!(MAX_OPEN_BATCHES, 20);
+        assert!(
+            CREATE_BATCH_LOCK_SQL.contains("pg_advisory_xact_lock"),
+            "the lock lives as long as the transaction"
+        );
+        assert!(
+            CREATE_BATCH_LOCK_SQL.contains("'scan_batch_create:' || $1"),
+            "the lock is keyed by the seller, so one never queues behind another"
+        );
+        let body = fn_body("create_batch");
+        let begin = body.find("pool.begin()").expect("one transaction");
+        let lock = body.find("CREATE_BATCH_LOCK_SQL").expect("the lock");
+        let count = body
+            .find("select count(*) from public.scan_batches")
+            .expect("the cap");
+        let insert = body
+            .find("insert into public.scan_batches")
+            .expect("the insert");
+        let commit = body.find("tx.commit()").expect("the commit");
+        assert!(
+            begin < lock && lock < count && count < insert && insert < commit,
+            "lock, count, insert and commit are one step"
+        );
+        assert!(
+            body.contains("&mut *tx"),
+            "the cap and the insert run inside it"
+        );
+    }
+
+    #[test]
+    fn a_rate_bucket_never_carries_the_raw_identity() {
+        let ip = bucket("scan-pair-fail-ip", "203.0.113.9");
+        assert!(ip.starts_with("pokoin:rl:v1:scan-pair-fail-ip:"));
+        // Anything with SELECT on scan_rate_limits could read a raw IP back out.
+        assert!(!ip.contains("203.0.113.9"));
+        assert_eq!(ip, bucket("scan-pair-fail-ip", "203.0.113.9"));
+        assert_ne!(ip, bucket("scan-pair-fail-ip", "203.0.113.10"));
+        // The fail and try windows of one caller are separate, as are the per-IP
+        // and the global window.
+        assert_ne!(ip, bucket("scan-pair-try-ip", "203.0.113.9"));
+        assert_ne!(
+            bucket("scan-pair-fail-global", "all"),
+            bucket("scan-pair-fail-ip", "all")
+        );
+        // One IPv6 /64 is one caller, a different /64 is not.
+        let same = bucket("scan-pair-fail-ip", "2001:db8:1:2::9");
+        assert_eq!(bucket("scan-pair-fail-ip", "2001:db8:1:2::1"), same);
+        assert_ne!(bucket("scan-pair-fail-ip", "2001:db8:1:3::1"), same);
+    }
+
+    #[test]
+    fn an_unresolved_ip_is_limited_per_code_instead_of_globally() {
+        assert_eq!(
+            pairing_identity("203.0.113.9", "1234", "secret"),
+            "203.0.113.9"
+        );
+        assert_eq!(
+            pairing_identity("  203.0.113.9 ", "1234", ""),
+            "203.0.113.9"
+        );
+        // Empty and "unknown" both mean "the edge could not resolve a peer". They
+        // must fall back to the code being claimed, or a single flood of anonymous
+        // claims would pair-lock every other seller out of Scan Connect.
+        for unresolved in ["", "   ", "unknown"] {
+            for scope in ["scan-pair-fail-ip", "scan-pair-try-ip"] {
+                let a = bucket(scope, &pairing_identity(unresolved, "1234", ""));
+                let b = bucket(scope, &pairing_identity(unresolved, "5678", ""));
+                assert_ne!(a, b, "{scope} collapsed two anonymous callers");
+            }
+        }
+        assert_eq!(
+            pairing_identity("unknown", "", "aB3_-cD4eF5"),
+            "qr:aB3_-cD4eF5"
+        );
+        // Nothing to key on at all is still one named bucket, not an empty one.
+        assert_eq!(pairing_identity("", "", ""), "pair-without-identity");
+    }
+
+    #[test]
+    fn a_pairing_is_consumed_only_after_its_session_passes() {
+        let claim = CLAIM_PAIRING_SQL.to_ascii_lowercase();
+        // A delete before the session gates ran burned a code the seller still had.
+        assert!(
+            claim.starts_with("select"),
+            "the claim reads the pairing first"
+        );
+        assert!(
+            !claim.contains("delete"),
+            "the delete is CONSUME_PAIRING_SQL"
+        );
+        assert!(
+            claim.contains("for update"),
+            "two tabs cannot connect on one code"
+        );
+        assert!(
+            claim.contains("join public.scan_sessions s"),
+            "the gated row"
+        );
+        assert!(
+            claim.contains("b.status = 'open'"),
+            "a closed batch is no claim"
+        );
+        assert!(
+            claim.contains("p.expires_at > now()"),
+            "an expired code is no claim"
+        );
+        assert!(
+            claim.contains("order by p.created_at desc"),
+            "newest pairing first"
+        );
+        assert!(claim.contains("limit 1"), "one pairing is claimed per call");
+
+        let consume = CONSUME_PAIRING_SQL.to_ascii_lowercase();
+        assert!(consume.contains("delete from public.scan_pairings"));
+        // By id, so the same PIN on another session survives this claim.
+        assert!(
+            consume.contains("where id = $1::uuid"),
+            "only the matched row goes"
+        );
+        assert!(
+            !consume.contains("pin"),
+            "deleting by pin burns a sibling's code"
+        );
+    }
+
+    #[test]
+    fn a_batch_is_only_ever_locked_through_its_owner() {
+        let lock = LOCK_OWN_BATCH_SQL.to_ascii_lowercase();
+        assert!(lock.contains("where id = $1::uuid and seller_uid = $2"));
+        assert!(lock.ends_with("for update"));
     }
 }

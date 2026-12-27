@@ -102,7 +102,7 @@ idempotency key, and what a retry, a crash or a replay does:
 | Step | Idempotency key | Retry | Crash | Replay / race |
 | --- | --- | --- | --- | --- |
 | Card Rails asks `sold-prices` for unpriced copies | none (read) | same answer | nothing written | — |
-| Card Rails `list` → `seller_api_listing_keys` + `marketplace_user_listings` | `(grant_id, idempotency_key)`, Card Rails sends `cardrails:<item id>` | a bound key answers its listing (`created: false`) | the key is bound in the insert's own transaction (`BIND_API_KEY_SQL`, compare-and-set on `listing_id is null`): a crash leaves no row and an unbound key (the retry creates it) or both | two attempts at once both insert; one binds, the other rolls back (`409 list_key_bound`) and answers the bound row |
+| Card Rails `list` → `seller_api_listing_keys` + `marketplace_user_listings` | `(grant_id, idempotency_key)`, Card Rails sends `cardrails:<item id>` | a bound key answers its listing (`created: false`) | the key is bound in the insert's own transaction (`BIND_API_KEY_SQL`, compare-and-set on `listing_id is null`, `binding = 'created'` — 166): a crash leaves no row and an unbound key (the retry creates it) or both | two attempts at once both insert; one binds, the other rolls back (`409 list_key_bound`) and answers the bound row |
 | Card Rails attaches the listing id | Card Rails `inventory_items.pokoin_listing_id is null` | — | its pull links a copy to the one listing with its facets and location | — |
 | Price → on sale | the row's state: `paused` and `price_pkn = 0` | `update` with the same price: `changed: false` | single statement | `job price-unpriced-listings` compares-and-sets on "still paused at 0 with stock" |
 | Reconcile push claim | `source_listing_id` compare-and-set `"" → ct:pending:link-<ms>` | a claimed listing is not a candidate | the claim stays; see in-doubt | the outbox push uses the same claim (`ct:pending:<event>`), so only one of them ever creates |
@@ -114,6 +114,18 @@ idempotency key, and what a retry, a crash or a replay does:
 Every CardTrader write lists the gross-up of the Pokoin price, never the
 Pokoin price itself (that is already net, and CardTrader would take its fee
 twice): see [PRICING.md](PRICING.md#writing-to-cardtrader-the-fee-once-2026-10-21).
+
+A `list` that names a product the shelf already has answers that listing and
+binds its key as `binding = 'matched'` (166), recording the pairing in
+`marketplace_cardtrader_product_links` with `origin = 'match'`. Only a `created`
+key makes a row Card Rails in the seller's book
+([INVENTORY_ORIGIN.md](INVENTORY_ORIGIN.md)), so a matched CardTrader import or
+Scan Desk copy keeps the channel that brought it, and **Remove its listings**
+(`POST /api/seller-api-grants {"action":"unlist-created","id":…}`) takes down
+only a token's own creations — never an import, a batch, or a listing that
+carries a `ct:` id. `list` and `update` also canonicalize the condition they are
+sent (`PO`, `DMG` → `Poor`), so a Card Rails copy and a scan of the same card
+group onto one CardTrader product instead of two.
 
 Why the Vendetta copies of 2026-10-20 stayed paused: Pokoin's quote read only
 Pokémon tables, so Card Rails got no price for any Riftbound copy and listed
@@ -515,6 +527,147 @@ and the complete-export fallback. TLC checks:
   webhook/reconcile scheduling.
 
 See [`../specs/README.md`](../specs/README.md) for the commands.
+
+## Off-sale listings stay off sale (2026-12-22)
+
+`inactive`, `paused` and `sold_out` are all off sale
+(`cardtrader::push::off_sale`): a Pokoin listing in any of these statuses must
+never stay for sale on CardTrader. `paused` was the gap — rows set to it kept
+their product listed, and reconcile counted the live product under `imported`.
+
+- Unlist/edit paths treat `destroy` on a `paused` row like any other
+  off-sale status: the CardTrader product is destroyed and `source_listing_id`
+  is cleared in the same transaction, so later reconciles cannot re-match it.
+- Reconcile's sibling and leave-group queries count only `status = 'active'`
+  rows as live siblings, so pausing a listing no longer keeps the product
+  selling in its group.
+
+**Ghosts.** A ghost is a live CardTrader product whose only Pokoin listing is
+off sale — stock taken off Pokoin that CardTrader still sells (for example a
+status changed straight in Postgres, with no outbox event). Reconcile now
+detects it: the Import branch decrements `imported`, increments
+`ghostOffSale`, logs a warning and appends up to 50 entries to
+`ghostOffSaleItems`. Auto-destroy needs the run to hold the seller lock, a
+complete export, a direction that pushes to CardTrader, and the kill-switch
+unset (`POKOIN_CT_AUTO_DESTROY_GHOSTS=0` disables it; reporting stays on).
+A destroy skips any product an `active` sibling still sells, treats 404 as
+already gone, and stops the run's ghost destroys at the first 429. Summary
+keys: `ghostOffSale`, `ghostsDestroyed`, `ghostDestroyFailed`,
+`ghostOffSaleItems`.
+
+**Manual audit.** `pokoin-api job cardtrader-off-sale-audit` checks the same
+invariant outside reconcile, per seller, dry-run by default:
+
+```bash
+# report only — no CardTrader or database writes
+pokoin-api job cardtrader-off-sale-audit --seller=<uid>
+pokoin-api job cardtrader-off-sale-audit              # every CT-connected seller
+
+# destroy ghosts directly (zero quantity then DELETE, five writes per second,
+# 404 = gone, stop at the first 429) and mark confirmed-gone links
+pokoin-api job cardtrader-off-sale-audit --seller=<uid> --apply
+pokoin-api job cardtrader-off-sale-audit --apply --unlink --csv=/tmp/off-sale.csv
+
+# queue the destroys through public.marketplace_outbox instead
+pokoin-api job cardtrader-off-sale-audit --apply --via-outbox
+```
+
+Flags: `--statuses=<csv>` (default `inactive,paused,sold_out`; `active` is
+rejected), `--sealed-only`, `--via-outbox`, `--unlink` (clears
+`source_listing_id` on rows confirmed gone), `--csv=<path>`, `--seller=<uid>`.
+Each off-sale listing classifies as `live_ghost` (product still on CardTrader)
+or `stale_db_link` (product already gone: its link is marked
+`missing_from_ct` with quantity 0). A product with an `active` sibling is
+never touched, and a write is refused when the export had unparsed rows. Each
+seller prints one summary line: `cardtrader off-sale audit {json}`.
+
+**Condition audit.** `pokoin-api job cardtrader-condition-audit --seller=<uid> --csv=/tmp/conditions.csv`
+compares each active listing's condition with the condition its CardTrader product carries (one
+`/products/export` read), by meaning: two words of one condition under another spelling ('Mint' and
+'Near Mint', 'Damaged' and 'Poor') are `same`, counted in `sameMeaning`, and never written. A mismatch
+counts by origin, action (`wouldRepair`, `ownProduct`, `siblings`) and pair (`"Near Mint -> Poor"`). A dry
+run unless `--apply`, which corrects only products Pokoin made (`push`) and writes nothing to Pokoin: it
+sends the condition property alone (`push::condition_body`), so the language and printing flags the seller
+set on CardTrader stay theirs, and it asks each listing of the database again before its write
+(`skipped: {"changed": 3}`). A link that does not let Pokoin write is reported (`writes: false`,
+`writeRefusal`) and never written, and `--apply` holds the reconcile lock of the seller for its write pass
+or stops at `stoppedBy: busy`.
+Five options widen that pass, and none is read unless typed whole: `--own` also corrects the
+seller's own products (`import` or `match`, never a product with no link row), `--location=<text>`
+compares only the listings whose `location` starts with that text, letter case aside,
+`--pair=<ct>:<pokoin>` corrects only that pair while the others stay counted and reported, and
+`--override-link` writes through a link that does not let Pokoin write (the record keeps
+`writeRefusal` beside `linkOverride`; `not_connected` and `one_day_ready` are never waived).
+`--max=<n>` is the one option that is on without being typed, at 50: a pass that would send more
+sends nothing and stops at `stoppedBy: over_max`, with `wouldRepair` naming how many and a dry run
+saying `overMax: true`, so a run typing none of these options is not the run that predates them
+once more than 50 corrections stand. A narrowing option left blank (`--pair=`), missing its `=`
+(`--max 5`) or given twice is a filter nobody finished typing: it stops the job with an error
+before anything is compared. A `--pair` whose two words match no pair the summary prints,
+compared exactly as printed, is reported as `pairNotFound` with the pairs that do exist, and
+`--apply` stops at `stoppedBy: pair_not_found`. `--own` and `--override-link` are an operator's
+decision taken with the seller, never a default.
+Every game the seller lists is compared, not Pokémon alone: a listing of another game is compared on its
+stored condition, by meaning like any other, and `--game=<slug>` narrows the pass to one game, counted per
+game in `comparedByGame` and `mismatchesByGame`. Its word is `push::condition_word` over the blueprint's
+`editable_properties`, read once per game, so it is a word that blueprint allows. A database or blueprint
+that cannot be read is `skipped.blueprint_unknown`; a condition the blueprint allows no word for, or a
+blueprint that names no condition at all, is `skipped.condition_unsupported` (the save path sends its
+default word there, this pass writes nothing): both are reported with their canonical word and never
+written. A word that means another grade than the stored condition - the push table maps the short
+codes, not the long spellings - is `skipped.word_differs`, and the write pass refuses it for every
+game, Pokémon included.
+
+**Condition set.** `pokoin-api job listing-condition-set --seller=<uid> --location-regex='^box-1-' --from=NM --to=SP --apply --csv=out/graded.csv`
+changes the condition of a seller's active listings in the locations a Postgres regex picks, through the seller's own bulk save
+(`bulk_patch_listings`: row compare, listing event, outbox, cache invalidation, CardTrader facet push under their link rule)
+with the patch `{"condition": <to>}` and nothing else; an existing `--csv` file is never overwritten. A dry run unless `--apply`, at most
+`--max` (200) listings (`stoppedBy: over_max` when more match, `over_scan` with `advice` when the read came back fuller than its bound),
+one listing per request under the seller's reconcile lock (`busy` when another pass holds it), each asked of the writer again directly
+before its own request (`skipped` when it is gone, sold out or regraded by then), ending at the first rate-limited answer
+(`rate_limited`, read from the failed entry's `code`) or on its own clock (`time_budget`); a rerun continues where a pass stopped. Like the
+seller's own bulk edit, a grade of one copy among identical copies separates it from the CardTrader product they share: the summary counts
+those listings (`leftSharedProduct`) and any pricing group the answer named (`leftPricingGroups`).
+
+## Ask-and-remember mismatches (2026-12-22)
+
+Instead of silently force-importing a CT-only product or auto-destroying an
+off-sale one, reconcile asks the seller once and remembers the answer forever.
+Rows live in `public.cardtrader_sync_decisions` (migration 167), keyed
+`(seller_uid, ct_product_id)`, with `decision` in `pending`,
+`import_to_pokoin`, `keep_ct_only`, `remove_from_ct` and
+`mismatch_kind` in `ct_only`, `off_sale_on_pokoin`.
+
+During `cardtrader-seller-reconcile`, every import candidate (any direction)
+consults the table:
+
+- **Remembered `keep_ct_only`**: counted as `keptCtOnly`, never touched.
+- **Remembered `import_to_pokoin`**: imported with reactivation, linked,
+  `resolved_at` stamped.
+- **Remembered `remove_from_ct`**: zeroed and destroyed on CardTrader (sibling
+  gate, 404 = gone, 429 stops the run like the ghost pass), link marked
+  `missing_from_ct`, counted as `removedFromCt`/`ghostsDestroyed`.
+- **Pending / unknown**: recorded as a pending mismatch (metadata refreshed,
+  a decided row is never overwritten) and counted as `awaitingDecision`. It is
+  **never** force-imported nor destroyed.
+
+One batched Poko message per run covers all newly pending products: one
+assistant event in `poko_conversations/{uid}/events` (id `ct-sync-<uuid>`,
+genuine Firestore `timestampValue` `createdAt`, `source:
+cardtrader_sync_prompt`, up to 6 card previews, metadata with the product ids
+and up to 25 item rows), plus `lastPromptEventId`/`pendingSyncDecisionsCount`
+on the conversation doc. Products already notified are never prompted again;
+pending rows a complete export no longer contains are pruned. Summary keys:
+`awaitingDecision`, `keptCtOnly`, `removedFromCt`, `pokoNotified`. A failed
+notification only warns — the sync still succeeds and retries next run.
+
+Seller choices are carried out by `GET/POST /api/cardtrader-sync-decisions`
+(`?status=pending|all`; POST body `{"decisions":[{"ctProductId","decision"}]}`
+and/or `{"applyToAllPending","mismatchKind"}`). POST persists each choice
+first, then executes it: `remove_from_ct` is capped at 50 CardTrader writes
+per request (200 ms apart; the remainder waits for the next reconcile), and
+`import_to_pokoin` imports once from a single fresh export with net prices.
+Response: `{ok, applied, failed, pendingCount}`.
 
 ## Operations
 

@@ -95,7 +95,7 @@ enum Cmd {
     AlarmSend,
     /// Exit non-zero unless the alarm route took one test message.
     AlarmTest,
-    /// Exit non-zero unless the alert sender and recipient are configured (prints no values).
+    /// Exit non-zero unless the alert sender, recipient and a mail transport are configured (prints no values).
     MailConfigCheck {
         /// Test only: REPLACES the host's default env file list, so on a host it changes what is
         /// checked. Never pass it from an install script or unit. Repeatable.

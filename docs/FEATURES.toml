@@ -182,7 +182,7 @@ status = "proved"
 
 [[flow]]
 id = "unlock-silver"
-name = "User pays 100 PKN to unlock Silver"
+name = "User pays 1000 PKN to unlock Silver"
 money = true
 entry = ["solid/src/pages/Profile.jsx", "market/src/silver.js"]
 proof = ["pokoin-rust/crates/commerce/src/handlers/wallet.rs::a_timestamp_typed_future_silver_until_is_active"]
@@ -232,8 +232,12 @@ status = "partial"
 id = "seller-api"
 name = "Third-party connector lists stock through grants and the Seller API"
 money = true
-entry = ["solid/src/components/profile/SellerApiPanel.jsx"]
+entry = ["solid/src/components/profile/SellerApiPanel.jsx", "market/src/api.js"]
 proof = ["pokoin-rust/crates/commerce/tests/seller_api_flow.rs::a_grant_connects_sets_stock_lists_and_hears_every_event"]
+# the one flow test drives connect, stock, list, update, unlist, sales, events, the webhook and revoke, and
+# with them: a ctProductId match binding its key 'matched' (not 'created'), the product link of a match,
+# PO/DMG stored as Poor while scan-settings keeps answering PO, createdListingCount, unlist-created touching
+# only the token's own rows, and a re-sign-in moving the connector's idempotency keys onto the new grant.
 status = "proved"
 
 [[flow]]
@@ -277,6 +281,14 @@ proof = ["pokoin-rust/crates/external/src/cardtrader/integration.rs::connect_dis
 status = "partial"
 
 [[flow]]
+id = "cardtrader-sync-decisions"
+name = "Seller decides CT-only/off-sale CardTrader mismatches once via a Poko prompt and the choice is remembered forever"
+money = true
+entry = ["pokoin-rust/crates/external/src/cardtrader/sync.rs", "pokoin-rust/crates/external/src/routes/cardtrader.rs", "docs/CARDTRADER_SELLER_SYNC.md"]
+proof = ["pokoin-rust/crates/external/src/cardtrader/sync.rs::an_undecided_ct_only_mismatch_is_pending_prompted_once_and_never_touched", "pokoin-rust/crates/external/src/cardtrader/sync.rs::an_off_sale_mismatch_records_its_listing_and_prompts_once", "pokoin-rust/crates/external/src/cardtrader/sync.rs::a_remembered_keep_ct_only_is_skipped_silently", "pokoin-rust/crates/external/src/cardtrader/sync.rs::a_remembered_import_to_pokoin_imports_links_and_resolves", "pokoin-rust/crates/external/src/cardtrader/sync.rs::a_remembered_remove_from_ct_destroys_and_resolves", "pokoin-rust/crates/external/src/firebase.rs::a_timestamp_sentinel_encodes_to_a_firestore_timestamp_value"]
+status = "partial"
+
+[[flow]]
 id = "channel-sync-tcgplayer"
 name = "Seller's TCGplayer sync box syncs stock and pulls orders"
 money = true
@@ -305,7 +317,42 @@ id = "cardrails-authorize"
 name = "Third-party app authorizes via PKCE and gets a token"
 money = true
 entry = ["solid/src/pages/ConnectCardRails.jsx", "market/src/cardrails-connect.js"]
-proof = ["pokoin-rust/crates/accounts/tests/cardrails.rs::authorize_mints_a_code_and_the_redirect_deep_link"]
+proof = ["pokoin-rust/crates/accounts/tests/cardrails.rs::authorize_mints_a_code_and_the_redirect_deep_link", "pokoin-rust/crates/accounts/tests/cardrails.rs::the_exchange_hands_card_rails_a_seller_grant_when_asked", "pokoin-rust/crates/commerce/tests/seller_api_flow.rs::a_grant_connects_sets_stock_lists_and_hears_every_event"]
+# a sign-in grant is minted by the exchange and replaced by the next one: the flow test's last block checks
+# against real Postgres that the old token's idempotency keys move to the new grant, so the tool keeps reading
+# its own externalKey and never lists a card twice after the seller signs in again.
+status = "proved"
+
+[[flow]]
+id = "collection-trade-price"
+name = "Seller keeps a trade or ask price on a held collection item"
+money = true
+entry = ["solid/src/components/inventory/CollectionHoldings.jsx", "solid/src/components/inventory/SafeHoldings.jsx"]
+proof = ["pokoin-rust/crates/accounts/tests/router_contract.rs::marketplace_collection_get_includes_the_persisted_trade_price", "pokoin-rust/crates/accounts/tests/router_contract.rs::marketplace_collection_update_persists_the_trade_price_and_for_trade", "pokoin-rust/crates/accounts/tests/router_contract.rs::marketplace_collection_update_clears_the_price_on_null_or_zero", "pokoin-rust/crates/accounts/tests/router_contract.rs::marketplace_collection_update_refuses_another_owners_item_with_404", "pokoin-rust/crates/accounts/tests/router_contract.rs::marketplace_collection_update_refuses_for_trade_on_an_nft_holding", "pokoin-rust/crates/accounts/src/domain/collection.rs::price_pkn_json_reads_the_stored_trade_price", "market/src/collection-holdings.test.js::persistedHoldingPricePkn reads the saved trade price and never a zero or a junk value"]
+# A priced holding stays unlisted: the write touches user_card_collections only, never a marketplace_user_listings
+# row or CardTrader state, so an ask is a trade valuation and not a sale waiting to happen.
+status = "proved"
+
+[[flow]]
+id = "poko-assistant"
+name = "User chats with the Poko assistant and plays poko bets"
+money = true
+entry = ["solid/src/pages/Messages.jsx", "solid/src/components/ChatDock.jsx", "solid/src/components/ChatRankedList.jsx", "market/src/poko-chat.js", "solid/src/lib/poko-thread.js", "solid/src/components/profile/TelegramConnectPanel.jsx", "pokoin-rust/crates/accounts/src/domain/silver.rs"]
+proof = ["pokoin-rust/crates/accounts/tests/router_contract.rs", "pokoin-rust/crates/accounts/tests/router_contract.rs::poko_chat_post_without_silver_is_refused_and_writes_nothing", "market/src/poko-chat.test.js::pokoListBlock hands back its own rows and never the objects of the block", "market/src/poko-chat.test.js::pokoListBlock cuts the text of the block to what the card has room for", "market/src/poko-chat.test.js::pokoListBlock draws twenty rows at most, whatever the block carries", "market/src/poko-chat.test.js::pokoListBlock rejects a gain block whose prices are not PKN", "market/src/poko-chat.test.js::pokoListRowTarget links a row to the desk of its own card id", "market/src/poko-chat.test.js::pokoListSitePath follows a block path only where this site answers", "market/src/poko-chat.test.js::the list money is the site money, printed by the shared formatter", "market/src/poko-chat.test.js::the list moves an event signature with every field the card draws"]
+# the bets move the PKN balance and the ranked-list answer prints card prices in PKN, so this flow shows money.
+# Only text the block itself carries is drawn, and every link it names is rebuilt from the row's card id or refused.
+status = "partial"
+
+[[flow]]
+id = "inventory-origin"
+name = "Seller sees which channel brought each row and which ones look duplicated"
+money = false
+entry = ["solid/src/pages/Inventory.jsx", "solid/src/components/inventory/InventoryBoard.jsx", "solid/src/components/inventory/ListingEditDrawer.jsx", "solid/src/pages/ScanDesk.jsx"]
+proof = ["market/src/inventory-origin.test.js", "pokoin-rust/crates/commerce/src/listing_origin.rs::pokoin_sources_outrank_the_cardrails_key", "pokoin-rust/crates/commerce/src/listing_origin.rs::cardrails_key_marks_a_connector_creation", "pokoin-rust/crates/commerce/tests/seller_api_flow.rs::a_grant_connects_sets_stock_lists_and_hears_every_event"]
+# docs/INVENTORY_ORIGIN.md: an import source names the channel, Pokoin's own writers stay Pokoin, only a
+# binding = 'created' key (166) on a cardrails grant marks a row Card Rails, and it stays so after the token
+# is revoked. The two twins are kept identical by their own tests; seller_api_flow asserts the labels on the real
+# book read, against a database (it skips without POKOIN_TEST_DATABASE_URL).
 status = "proved"
 
 [[flow]]
@@ -323,6 +370,14 @@ money = false
 entry = ["solid/src/pages/ScanDesk.jsx", "market/src/scan-api.js"]
 proof = []
 status = "unproved"
+
+[[flow]]
+id = "scan-tabs"
+name = "Seller works several scan tabs; the phone follows the active one"
+money = false
+entry = ["solid/src/pages/ScanDesk.jsx", "solid/src/pages/scan-desk/tabs.js", "market/src/scan-api.js", "market/src/scan-desk.css", "pokoin-rust/crates/external/src/scan_store.rs", "pokoin-rust/crates/external/src/routes/scan.rs"]
+proof = ["pokoin-rust/crates/external/tests/scan_multi_tab_flow.rs::switching_a_tab_repoints_the_session_and_keeps_the_pairing", "pokoin-rust/crates/external/tests/scan_multi_tab_flow.rs::discarding_one_tab_leaves_the_other_tabs_session_alone", "pokoin-rust/crates/external/src/scan_store.rs::the_tab_switch_writes_only_columns_the_table_has", "solid/src/pages/scan-desk/tabs.test.js::a reload lands on the saved tab only while it is still open", "solid/src/pages/scan-desk/tabs.test.js::an answer from a tab left behind cannot paint the tab switched to"]
+status = "proved"
 
 [[flow]]
 id = "scan-identify"
@@ -517,11 +572,11 @@ proof = ["pokoin-rust/crates/accounts/tests/router_contract.rs"]
 status = "partial"
 
 [[flow]]
-id = "poko-assistant"
-name = "User chats with the Poko assistant and plays poko bets"
+id = "cross-market-arbitrage"
+name = "Poko reads Cardmarket and TCGplayer prices and computes arbitrage with its Rust tools"
 money = false
-entry = ["solid/src/lib/poko-thread.js", "solid/src/components/profile/TelegramConnectPanel.jsx"]
-proof = ["pokoin-rust/crates/accounts/tests/router_contract.rs"]
+entry = ["pokoin-rust/crates/accounts/src/handlers/cross_market.rs", "pokoin-rust/crates/accounts/src/domain/cross_market.rs", "pokoin-rust/crates/accounts/src/poko_brain/tools.rs", "pokoin-rust/crates/accounts/src/poko_brain/prompt.rs"]
+proof = ["pokoin-rust/crates/accounts/src/domain/cross_market.rs::spread_converts_tcgplayer_usd_to_eur", "pokoin-rust/crates/accounts/src/domain/cross_market.rs::realistic_filter_drops_cheap_and_outlier_spreads", "pokoin-rust/crates/accounts/src/handlers/cross_market.rs::pick_tcg_quote_prefers_normal_market_price", "pokoin-rust/crates/accounts/src/handlers/cross_market.rs::rank_priced_rows_computes_spreads_from_price_data", "pokoin-rust/crates/accounts/src/handlers/cross_market.rs::tcg_price_queries_cast_text_snapshot_timestamp", "pokoin-rust/crates/accounts/src/poko_brain/prompt.rs::prompt_teaches_simultaneous_cardmarket_and_tcgplayer_access", "pokoin-rust/crates/accounts/tests/router_contract.rs::poko_market_accepts_the_price_and_arbitrage_tools", "pokoin-rust/crates/accounts/tests/router_contract.rs::marketplace_prices_is_data_only_and_rejects_a_bad_language", "pokoin-rust/crates/accounts/tests/router_contract.rs::marketplace_prices_arbitrage_route_is_not_mounted"]
 status = "partial"
 
 [[flow]]
@@ -562,8 +617,8 @@ id = "new-set-pipeline"
 name = "Operator gives a new set its OCR text, artists and artwork layout"
 money = false
 entry = []
-proof = []
-status = "unproved"
+proof = ["pokoin-rust/apps/newset/src/illus.rs::a_credit_ends_at_the_line_that_carries_it", "pokoin-rust/apps/newset/src/artists.rs::the_credit_head_is_the_name_and_nothing_after_it", "pokoin-rust/apps/newset/src/artists.rs::a_name_the_book_holds_wins_however_its_words_look", "pokoin-rust/apps/newset/src/artists.rs::a_name_written_in_capitals_is_a_name", "pokoin-rust/apps/newset/src/artists.rs::a_one_word_name_the_book_trusts_is_accepted", "pokoin-rust/apps/newset/src/artists.rs::a_truncated_given_name_with_one_owner_is_accepted", "pokoin-rust/apps/newset/src/artists.rs::a_near_miss_of_a_known_name_is_accepted", "pokoin-rust/apps/newset/src/artists.rs::a_name_written_family_name_first_is_accepted", "pokoin-rust/apps/newset/src/artists.rs::a_batch_changes_nothing_about_a_credit", "pokoin-rust/apps/newset/src/artists.rs::every_rule_records_its_own_reason", "pokoin-rust/apps/newset/src/artists.rs::the_credits_seen_in_production_resolve_as_expected"]
+status = "partial"
 
 [[flow]]
 id = "competitive-limitless"

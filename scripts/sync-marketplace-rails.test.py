@@ -380,7 +380,10 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
         # preceding observed sale day within TREND_LOOKBACK_DAYS), measured per EN / JP / ZH printing.
         self.assertEqual(rails.TREND_MIN_DAYS, 1)
         self.assertEqual(rails.TREND_WINDOW_DAYS, 1)
-        self.assertEqual(rails.TREND_LOOKBACK_DAYS, 30)
+        self.assertEqual(rails.TREND_LOOKBACK_DAYS, 90)
+        self.assertEqual(rails.TREND_DAILY_WINDOW_DAYS, 1)
+        self.assertEqual(rails.TREND_WEEKLY_WINDOW_DAYS, 7)
+        self.assertEqual(rails.TREND_MONTHLY_WINDOW_DAYS, 30)
         self.assertEqual(rails.TREND_CONDITION, "NM")
         self.assertEqual(rails.TREND_LANGUAGES, ("EN", "JP", "ZH"))
         # A card with no such market falls back to every condition and language, and
@@ -477,6 +480,7 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
                     "baselineDays": 1,
                     "language": "EN",
                     "facet": "1d:NM:EN",
+                    "medianPkn": 20.0,
                 }
             },
         )
@@ -489,7 +493,7 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
         rows = self.sale_rows("A", (0, 0), 20) + self.sale_rows("A", (1, 1), 10)
         self.assertEqual(
             rails.sold_trend_map(rows, today=self.ANCHOR)["A"],
-            {"pct": 100.0, "recentDays": 1, "baselineDays": 1, "language": "EN", "facet": "1d:NM:EN"},
+            {"pct": 100.0, "recentDays": 1, "baselineDays": 1, "language": "EN", "facet": "1d:NM:EN", "medianPkn": 20.0},
         )
 
     def test_sold_trend_map_anchors_on_latest_day_when_today_absent(self):
@@ -504,6 +508,7 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
                     "baselineDays": 1,
                     "language": "EN",
                     "facet": "1d:NM:EN",
+                    "medianPkn": 20.0,
                 }
             },
         )
@@ -525,6 +530,7 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
                     "baselineDays": 1,
                     "language": "JP",
                     "facet": "1d:NM:JP",
+                    "medianPkn": 30.0,
                 }
             },
         )
@@ -540,7 +546,7 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
         )
         self.assertEqual(
             rails.sold_trend_map(rows, today=self.ANCHOR)["A"],
-            {"pct": 100.0, "recentDays": 1, "baselineDays": 1, "language": "EN", "facet": "1d:NM:EN"},
+            {"pct": 100.0, "recentDays": 1, "baselineDays": 1, "language": "EN", "facet": "1d:NM:EN", "medianPkn": 20.0},
         )
 
     def test_sold_trend_map_ignores_other_languages_and_missing_language(self):
@@ -565,19 +571,27 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
                     "baselineDays": 1,
                     "language": "ZH",
                     "facet": "1d:NM:ZH",
+                    "medianPkn": 20.0,
                 }
             },
         )
 
     def test_sold_trend_map_window_bounds(self):
-        # 0 to 29 days before the anchor is the 30-day lookback; offset 30 is outside.
-        inside = self.sale_rows("A", (0,), 20) + self.sale_rows("A", (29,), 10)
+        # 0 to 89 days before the anchor is the 90-day lookback; offset 90 is outside.
+        # A traded at offset 0 and offset 89 -> classified as monthly (30d:NM:EN).
+        inside = self.sale_rows("A", (0,), 20) + self.sale_rows("A", (89,), 10)
         self.assertEqual(
             rails.sold_trend_map(inside, today=self.ANCHOR)["A"],
-            {"pct": 100.0, "recentDays": 1, "baselineDays": 1, "language": "EN", "facet": "1d:NM:EN"},
+            {"pct": 100.0, "recentDays": 1, "baselineDays": 1, "language": "EN", "facet": "30d:NM:EN", "medianPkn": 20.0},
         )
-        # Offset 30 is dropped, leaving only 1 day in lookback: no chip.
-        outside = self.sale_rows("B", (0,), 20) + self.sale_rows("B", (30,), 10)
+        # Weekly: last 7d (offset 2) vs prior 7d (offset 9) -> 7d:NM:EN.
+        weekly = self.sale_rows("W", (2,), 15) + self.sale_rows("W", (9,), 10)
+        self.assertEqual(
+            rails.sold_trend_map(weekly, today=self.ANCHOR)["W"],
+            {"pct": 50.0, "recentDays": 1, "baselineDays": 1, "language": "EN", "facet": "7d:NM:EN", "medianPkn": 15.0},
+        )
+        # Offset 90 is dropped, leaving only 1 day in lookback: no chip.
+        outside = self.sale_rows("B", (0,), 20) + self.sale_rows("B", (90,), 10)
         self.assertEqual(rails.sold_trend_map(outside, today=self.ANCHOR), {})
 
     def test_sold_trend_map_empty_is_empty(self):
@@ -596,6 +610,7 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
                     "baselineDays": 1,
                     "language": None,
                     "facet": "1d:ALL",
+                    "medianPkn": 20.0,
                 }
             },
         )
@@ -610,7 +625,7 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
         )
         self.assertEqual(
             rails.sold_trend_map(rows, today=self.ANCHOR)["A"],
-            {"pct": 100.0, "recentDays": 1, "baselineDays": 1, "language": "EN", "facet": "1d:NM:EN"},
+            {"pct": 100.0, "recentDays": 1, "baselineDays": 1, "language": "EN", "facet": "1d:NM:EN", "medianPkn": 20.0},
         )
 
     def test_sold_trend_map_falls_back_when_near_mint_is_too_thin(self):
@@ -630,6 +645,7 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
                     "baselineDays": 1,
                     "language": None,
                     "facet": "1d:ALL",
+                    "medianPkn": 20.0,
                 }
             },
         )
@@ -689,7 +705,8 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
                     "recentDays": 1,
                     "baselineDays": 1,
                     "language": "EN",
-                    "facet": "1d:NM:EN",
+                    "facet": "30d:NM:EN",
+                    "medianPkn": 20.0,
                 }
             },
         )
@@ -708,8 +725,8 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
         self.assertNotIn("d.condition", pooled)
         self.assertNotIn("d.language", pooled)
         self.assertIn("NOT coalesce(d.graded, false)", pooled)
-        self.assertIn("NOT coalesce(d.reverse, false)", pooled)
-        self.assertIn("NOT coalesce(d.first_edition, false)", pooled)
+        self.assertIn("NOT coalesce(d.reverse, false)", near_mint)
+        self.assertIn("NOT coalesce(d.first_edition, false)", near_mint)
         self.assertIn("GROUP BY c.card_id, d.observed_day", pooled)
         # ...and the near-mint half keeps measuring one printing.
         self.assertIn("upper(btrim(d.condition)) = 'NM'", near_mint)
@@ -742,8 +759,8 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
             rails.psql_json_lines = _refuse_database
         sql, timeout = seen[0]
         self.assertEqual(timeout, 60)
-        self.assertIn("- (30 - 1)", sql)
-        self.assertEqual(sql, rails.sold_median_windows_sql(30))
+        self.assertIn("- (90 - 1)", sql)
+        self.assertEqual(sql, rails.sold_median_windows_sql(90))
 
     def test_tile_sql_carries_the_offer_count_and_median(self):
         # The concrete ask/bid listing now comes from the shared view, not inline
@@ -975,6 +992,73 @@ class StockQuoteTilePayloadTests(unittest.TestCase):
         finally:
             rails.psql_json_lines = _refuse_database
             rails._TREND_CACHE.clear()
+
+    def _seed_median_cache(self, mapping):
+        rails._TREND_CACHE.clear()
+        rails._TREND_CACHE["map"] = {
+            cid: {
+                "pct": pct,
+                "recentDays": rails.TREND_MIN_DAYS,
+                "baselineDays": rails.TREND_MIN_DAYS,
+                "language": "EN",
+                "facet": "1d:NM:EN",
+                "medianPkn": median_pkn,
+            }
+            for cid, (pct, median_pkn) in mapping.items()
+        }
+
+    def test_eur_from_pkn_is_the_inverse_of_pkn_from_eur(self):
+        # 1 PKN = 0.005 EUR, so 2400 PKN is 12 EUR — the same rate the tile uses.
+        self.assertEqual(rails.eur_from_pkn(2400), 12.0)
+        self.assertEqual(rails.pkn_from_eur(12.0), 2400.0)
+        self.assertIsNone(rails.eur_from_pkn(0))
+        self.assertIsNone(rails.eur_from_pkn(-5))
+        self.assertIsNone(rails.eur_from_pkn(None))
+        self.assertIsNone(rails.eur_from_pkn("junk"))
+
+    def test_stamp_trend_fills_a_missing_median_sold_eur(self):
+        # A card the tile SQL priced nowhere still shows its real last sale.
+        self._seed_median_cache({"42": (5.0, 2400)})
+        try:
+            cards = [{"card_id": "42", "id": "42"}]
+            rails.stamp_trend(cards)
+            self.assertEqual(cards[0]["medianSoldEur"], 12.0)
+            self.assertEqual(cards[0]["trendPct"], 5.0)
+        finally:
+            rails._TREND_CACHE.clear()
+
+    def test_stamp_trend_keeps_an_existing_median_sold_eur(self):
+        # A median the tile SQL already published is authoritative.
+        self._seed_median_cache({"42": (5.0, 2400)})
+        try:
+            cards = [{"card_id": "42", "id": "42", "medianSoldEur": 3.5}]
+            rails.stamp_trend(cards)
+            self.assertEqual(cards[0]["medianSoldEur"], 3.5)
+            zeroed = [{"card_id": "42", "id": "42", "medianSoldEur": 0}]
+            rails.stamp_trend(zeroed)
+            self.assertEqual(zeroed[0]["medianSoldEur"], 12.0)
+        finally:
+            rails._TREND_CACHE.clear()
+
+    def test_stamp_trend_invents_no_median_without_sales(self):
+        # No qualifying trend means no sold figure at all: the tile keeps saying
+        # "No offers" rather than a fabricated price.
+        self._seed_cache({"9": 5.0})
+        try:
+            cards = [{"card_id": "9", "id": "9"}]
+            rails.stamp_trend(cards)
+            self.assertNotIn("medianSoldEur", cards[0])
+        finally:
+            rails._TREND_CACHE.clear()
+
+    def test_sold_trend_map_carries_the_latest_day_median(self):
+        rows = [
+            {"card_id": "42", "scope": "NM", "language": "EN", "day": "2026-12-19", "median_pkn": 150},
+            {"card_id": "42", "scope": "NM", "language": "EN", "day": "2026-12-18", "median_pkn": 100},
+        ]
+        entry = rails.sold_trend_map(rows, today="2026-12-19").get("42")
+        self.assertIsNotNone(entry)
+        self.assertEqual(entry["medianPkn"], 150)
 
 
 class DatabaseGuardTests(unittest.TestCase):

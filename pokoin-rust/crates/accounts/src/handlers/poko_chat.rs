@@ -38,6 +38,7 @@ use crate::domain::poko_chat::{
 use crate::domain::scan_chat_context::{
     format_scan_chat_context, is_scan_desk_path, ScanBatchSnapshot, ScanItemSnapshot,
 };
+use crate::domain::silver;
 use crate::error::{ApiError, Result};
 use crate::firestore::{
     new_document_id, Direction, DocData, Firestore, Query as FirestoreQuery, Value,
@@ -858,6 +859,20 @@ async fn poko_chat_inner(
         return Ok(json_with_cors(
             StatusCode::TOO_MANY_REQUESTS,
             json!({ "error": "Too many messages, please slow down." }),
+        ));
+    }
+
+    // Every POST has now spent its slice of the route limit. Silver members ask
+    // the assistant; everyone else keeps reading their transcript on the GET path.
+    let user = firestore.doc(format!("users/{}", claims.uid)).get().await?;
+    let now_ms = state.clock().now().timestamp_millis();
+    if !silver::is_silver_member(user.as_ref(), now_ms) {
+        return Ok(json_with_cors(
+            StatusCode::FORBIDDEN,
+            json!({
+                "error": "Poko Pro AI is part of Pokoin Silver.",
+                "code": "silver_required",
+            }),
         ));
     }
 

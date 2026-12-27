@@ -86,14 +86,30 @@ pub async fn cards(pool: &PgPool, ids: &[i64], game: &str) -> Result<Vec<Value>,
         .filter_map(|r| positive_id(&text(r, &["ct_id"])))
         .collect::<Vec<_>>();
     let public_ids = ids.iter().map(i64::to_string).collect::<Vec<_>>();
-    let prices = if game == "pokemon" {
-        let (prices,shades,themes,scans,quotes)=tokio::join!(
-   cache_prices(pool,&ct_ids,&public_ids),
-   optional_rows(pool,"marketplace_leftover_art_shades","select to_jsonb(s) from public.marketplace_leftover_art_shades s where ct_id=any($1::bigint[])",&ct_ids),
-   optional_rows(pool,"marketplace_leftover_visual_themes","select to_jsonb(t) from public.marketplace_leftover_visual_themes t where ct_id=any($1::bigint[])",&ct_ids),
-   optional_rows(pool,"marketplace_leftover_lang_scans",LANG_SCANS_SQL,&ct_ids),
-   tile_quote(pool,&public_ids)
-  );
+    let (prices, trends) = if game == "pokemon" {
+        let (prices, shades, themes, scans, quotes, trends) = tokio::join!(
+            cache_prices(pool, &ct_ids, &public_ids),
+            optional_rows(
+                pool,
+                "marketplace_leftover_art_shades",
+                "select to_jsonb(s) from public.marketplace_leftover_art_shades s where ct_id=any($1::bigint[])",
+                &ct_ids,
+            ),
+            optional_rows(
+                pool,
+                "marketplace_leftover_visual_themes",
+                "select to_jsonb(t) from public.marketplace_leftover_visual_themes t where ct_id=any($1::bigint[])",
+                &ct_ids,
+            ),
+            optional_rows(
+                pool,
+                "marketplace_leftover_lang_scans",
+                LANG_SCANS_SQL,
+                &ct_ids,
+            ),
+            tile_quote(pool, &public_ids),
+            pokoin_catalog_api::shared::sold_trends::read_sold_trends(pool, &ct_ids),
+        );
         let shades: HashMap<_, _> = shades?
             .into_iter()
             .map(|r| (text(&r, &["ct_id"]), r))
@@ -126,10 +142,15 @@ pub async fn cards(pool: &PgPool, ids: &[i64], game: &str) -> Result<Vec<Value>,
                 row[TILE_QUOTE_READ] = json!(true);
             }
         }
-        prices?
+        (prices?, trends.unwrap_or_default())
     } else {
-        cache_prices(pool, &ct_ids, &public_ids).await?
+        let (prices, trends) = tokio::join!(
+            cache_prices(pool, &ct_ids, &public_ids),
+            pokoin_catalog_api::shared::sold_trends::read_sold_trends(pool, &ct_ids),
+        );
+        (prices?, trends.unwrap_or_default())
     };
+    pokoin_catalog_api::shared::sold_trends::apply_sold_trends_snake(&mut rows, &trends);
     apply_cache_prices(&mut rows, &prices);
     stamp_pokemon_japanese(pool, &mut rows, game).await;
     let mut by_id: HashMap<i64, Value> = rows
@@ -366,6 +387,19 @@ fn tile_cards(
         if let Some(row) = row.filter(|row| has_tile_quote(row)) {
             for (snake, camel) in TILE_QUOTE_FIELDS {
                 card[camel] = tile_quote_field(row, snake);
+            }
+        }
+        if let Some(row) = live.get(&key).copied() {
+            for (snake, camel) in [
+                ("trend_pct", "trendPct"),
+                ("trend_facet", "trendFacet"),
+                ("trend_recent_days", "trendRecentDays"),
+                ("trend_baseline_days", "trendBaselineDays"),
+                ("median_sold_eur", "medianSoldEur"),
+            ] {
+                if let Some(val) = row.get(snake).filter(|v| !v.is_null()) {
+                    card[camel] = val.clone();
+                }
             }
         }
         cards.push(card);
@@ -1272,7 +1306,11 @@ async fn pokemon_japanese_index(pool: &PgPool) -> Arc<PokemonJapaneseIndex> {
 }
 
 fn lookup_japanese_card_name(index: &PokemonJapaneseIndex, english: &str) -> Option<String> {
-    let raw = english.split_whitespace().collect::<Vec<_>>().join(" ");
+    let raw = english
+        .replace(['\u{2019}', '\u{2018}', '\u{02BC}'], "'")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     if raw.is_empty() {
         return None;
     }
@@ -1282,18 +1320,113 @@ fn lookup_japanese_card_name(index: &PokemonJapaneseIndex, english: &str) -> Opt
     if let Some(hit) = index.names_lower.get(&raw.to_lowercase()) {
         return Some(hit.clone());
     }
+    // Longest/most-specific prefixes first (e.g. `mega tokyo's ` before `mega `,
+    // `team rocket's ` before `rocket's `). Kept in parity with
+    // `market/src/localized-names-data.js` (`JP_PREFIXES`).
     let prefixes: &[(&str, &str)] = &[
+        ("tree of beginning's ", "はじまりの樹の"),
+        ("rescue team dx's ", "救助隊DXの"),
+        ("crystal tower's ", "結晶塔の"),
+        ("team galactic's ", "ギンガ団の"),
         ("team rocket's ", "ロケット団の"),
-        ("rocket's ", "ロケット団の"),
+        ("team plasma's ", "プラズマ団の"),
+        ("team magma's ", "マグマ団の"),
+        ("team japan's ", "チームジャパンの"),
+        ("team aqua's ", "アクア団の"),
+        ("mega tokyo's ", "メガトウキョーの"),
+        ("origin forme ", "オリジン"),
+        ("single strike ", "いちげき"),
+        ("rapid strike ", "れんげき"),
+        ("lt. surge's ", "マチスの"),
+        ("alto mare's ", "アルトマーレの"),
+        ("hiroshima's ", "ヒロシマの"),
+        ("poképark's ", "ポケパークの"),
+        ("pokepark's ", "ポケパークの"),
+        ("yokohama's ", "ヨコハマの"),
+        ("kanazawa's ", "カナザワの"),
+        ("imakuni?'s ", "イマクニ？の"),
+        ("giovanni's ", "サカキの"),
+        ("larousse's ", "ラルースの"),
+        ("lizabeth's ", "リザベスの"),
+        ("falkner's ", "ハヤトの"),
+        ("whitney's ", "アカネの"),
+        ("jasmine's ", "ミカンの"),
+        ("sabrina's ", "ナツメの"),
+        ("cynthia's ", "シロナの"),
+        ("fukuoka's ", "フクオカの"),
+        ("shibuya's ", "シブヤの"),
+        ("sapporo's ", "サッポロの"),
+        ("phantom's ", "ファントムの"),
+        ("rebecca's ", "レベッカの"),
+        ("kathryn's ", "キャスリンの"),
+        ("detective ", "名探偵"),
+        ("galarian ", "ガラル"),
+        ("paldean ", "パルデア"),
+        ("hisuian ", "ヒスイ"),
         ("shining ", "ひかる"),
         ("radiant ", "かがやく"),
-        ("dark ", "わるい"),
-        ("light ", "やさしい"),
+        ("armored ", "アーマード"),
+        ("surfing ", "なみのり"),
+        ("rocket's ", "ロケット団の"),
+        ("blaine's ", "カツラの"),
+        ("marnie's ", "マリィの"),
+        ("lillie's ", "リーリエの"),
+        ("steven's ", "ダイゴの"),
+        ("janine's ", "アンズの"),
+        ("forina's ", "ファウンスの"),
+        ("samiya's ", "サミーヤの"),
+        ("butler's ", "バトラーの"),
+        ("tohoku's ", "トウホクの"),
+        ("ooyama's ", "オーヤマの"),
+        ("oakley's ", "ザンナーの"),
+        ("audrey's ", "オードリーの"),
+        ("easter's ", "イースターの"),
+        ("______'s ", "＿の"),
+        ("flying ", "そらをとぶ"),
+        ("primal ", "ゲンシ"),
         ("alolan ", "アローラ"),
-        ("galarian ", "ガラル"),
-        ("hisuian ", "ヒスイ"),
-        ("paldean ", "パルデア"),
+        ("misty's ", "カスミの"),
+        ("erika's ", "エリカの"),
+        ("brock's ", "タケシの"),
+        ("ethan's ", "ヒビキの"),
+        ("arven's ", "ペパーの"),
+        ("larry's ", "アオキの"),
+        ("holon's ", "ホロンの"),
+        ("lance's ", "ワタルの"),
+        ("clair's ", "イブキの"),
+        ("pryce's ", "ヤナギの"),
+        ("morty's ", "マツバの"),
+        ("bugsy's ", "ツクシの"),
+        ("chuck's ", "シジマの"),
+        ("karen's ", "カリンの"),
+        ("bruno's ", "シバの"),
+        ("lisia's ", "ルチアの"),
+        ("aaron's ", "アーロンの"),
+        ("annie's ", "リオンの"),
+        ("ilene's ", "アイリーンの"),
+        ("pitch's ", "ピッチの"),
+        ("_____'s ", "＿の"),
+        ("light ", "やさしい"),
+        ("iono's ", "ナンジャモの"),
+        ("koga's ", "キョウの"),
+        ("will's ", "イツキの"),
+        ("rika's ", "チリの"),
+        ("rota's ", "オルドランの"),
+        ("aura's ", "波導の"),
+        ("kidd's ", "キッドの"),
+        ("rafe's ", "リュウの"),
+        ("ross's ", "ロスの"),
+        ("shep's ", "シェップの"),
+        ("dark ", "わるい"),
         ("mega ", "M"),
+        ("hop's ", "ホップの"),
+        ("ash's ", "サトシの"),
+        ("may's ", "ハルカの"),
+        ("red's ", "レッドの"),
+        ("sea's ", "海の"),
+        ("sky's ", "空の"),
+        ("sid's ", "シドの"),
+        ("n's ", "Nの"),
         ("m ", "M"),
     ];
     let mut body = raw.as_str();
@@ -1485,4 +1618,42 @@ pub async fn localize(pool:&PgPool,rows:&mut [Value],lang:&str,game:&str)->Resul
   }
  }
  Ok(())
+}
+
+#[cfg(test)]
+mod japanese_name_tests {
+    use super::*;
+
+    fn sample_index() -> PokemonJapaneseIndex {
+        let mut idx = PokemonJapaneseIndex::default();
+        for (en, ja) in [
+            ("Comfey", "キュワワー"),
+            ("Clefairy", "ピッピ"),
+            ("Zoroark", "ゾロアーク"),
+            ("Snorlax", "カビゴン"),
+            ("Bellibolt", "ハラバリー"),
+            ("Pikachu", "ピカチュウ"),
+            ("Charizard", "リザードン"),
+            ("Palkia", "パルキア"),
+        ] {
+            idx.names_exact.insert(en.into(), ja.into());
+            idx.names_lower.insert(en.to_lowercase(), ja.into());
+        }
+        idx
+    }
+
+    #[test]
+    fn lookup_japanese_card_name_composes_trainer_owner_and_promo_prefixes() {
+        let idx = sample_index();
+        assert_eq!(lookup_japanese_card_name(&idx, "Lillie's Comfey").as_deref(), Some("リーリエのキュワワー"));
+        assert_eq!(lookup_japanese_card_name(&idx, "Lillie\u{2019}s Clefairy ex").as_deref(), Some("リーリエのピッピ ex"));
+        assert_eq!(lookup_japanese_card_name(&idx, "N's Zoroark ex").as_deref(), Some("Nのゾロアーク ex"));
+        assert_eq!(lookup_japanese_card_name(&idx, "Hop's Snorlax").as_deref(), Some("ホップのカビゴン"));
+        assert_eq!(lookup_japanese_card_name(&idx, "Iono's Bellibolt ex").as_deref(), Some("ナンジャモのハラバリー ex"));
+        assert_eq!(lookup_japanese_card_name(&idx, "_____'s Pikachu").as_deref(), Some("＿のピカチュウ"));
+        assert_eq!(lookup_japanese_card_name(&idx, "Mega Tokyo's Pikachu").as_deref(), Some("メガトウキョーのピカチュウ"));
+        assert_eq!(lookup_japanese_card_name(&idx, "Mega Charizard EX").as_deref(), Some("Mリザードン EX"));
+        assert_eq!(lookup_japanese_card_name(&idx, "Origin Forme Palkia VSTAR").as_deref(), Some("オリジンパルキア VSTAR"));
+        assert_eq!(lookup_japanese_card_name(&idx, "Unknown Trainer Card"), None);
+    }
 }

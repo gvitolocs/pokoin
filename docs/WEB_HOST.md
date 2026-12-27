@@ -179,6 +179,46 @@ Only these paths run the Worker script:
 
 Ordinary HTML, JS, and CSS **do not** run the Worker script.
 
+### The `window.__CF$cv$params` CSP violation (Cloudflare RUM beacon)
+
+Live pages log `Executing inline script violated following Content-Security-Policy directive: "script-src"` for an
+inline `<script>` that sets `window.__CF$cv$params = {…}` and then appends
+`https://static.cloudflareinsights.com/beacon.min.js`. That script is not ours: it is the
+**Web Analytics / Browser Insights RUM beacon injected by Cloudflare's automatic setup**, and its
+token is the zone's, not a file in this repo (nothing here references `cloudflareinsights.com`).
+
+It cannot be fixed from this repository, for two independent reasons:
+
+1. **Injection happens after our response.** Cloudflare rewrites HTML in its own post-response phase, so
+   the inline beacon is not present in anything the Worker or the asset returns. Nothing we emit can
+   carry its nonce, and there is no hash to pin: the payload is per-request (`d`, `vd`, `t`, `s`).
+2. **No Worker sees the document.** `/marketplace`, `/` and every other HTML route are answered by
+   Workers Static Assets; `run_worker_first` is limited to the API/asset paths above, so a per-request
+   CSP nonce would first require moving all HTML behind the Worker and replacing the static `_headers`
+   CSP with a generated one.
+
+`script-src 'self' …` deliberately has no `'unsafe-inline'` (see the CSP line in
+`scripts/write-cloudflare-web-routing.mjs` → `headerLines()`); do not add one to silence this console
+error. Google Customer Reviews is loaded the same way and breaks on inline scripts
+(`market/src/google-reviews.js`).
+
+**Fix it in the Cloudflare dashboard**, in this order of preference:
+
+- **Web Analytics → your site → Manage site → Installation → Automatic setup: off**, then add the
+  *manual* beacon to the HTML head as an external script. An external `<script src>` is allowed by
+  `script-src 'self'` once `https://static.cloudflareinsights.com` is added to it — no inline script,
+  no weakening:
+  ```html
+  <script defer src="https://static.cloudflareinsights.com/beacon.min.js"
+          data-cf-beacon='{"token":"<site token>"}'></script>
+  ```
+  The token is only in the dashboard; it is not committed here.
+- Or leave the automatic beacon off entirely and accept losing RUM: Cloudflare's Free plan does not
+  offer a CSP-compatible automatic install.
+- **Not** the cause, so do not toggle these looking for it: Bot Fight Mode / Scrape Shield / Email
+  Obfuscation. Challenge and Bot Fight scripts are `__cf_chl_*` / `cf-chl` and appear only on a
+  challenged response, and Email Obfuscation rewrites `mailto:` links, not script tags.
+
 **Why the domain was not attached:**
 The Cloudflare account is over the 100,000 Worker-script daily cap until **2026-10-04 00:00 UTC**. On the preview, static files return `200` and `/api` returns `429`.
 

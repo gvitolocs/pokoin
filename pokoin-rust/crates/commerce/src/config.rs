@@ -290,7 +290,7 @@ impl CommerceConfig {
             bitcoin_settlement_address: env_first(&["BITCOIN_SETTLEMENT_ADDRESS"]),
             bitcoin_min_confirmations: env_i64("BITCOIN_MIN_CONFIRMATIONS", 1),
             packlink_api_key: env_first(&["PACKLINK_API_KEY"]),
-            silver_price_pkn: env_i64("SILVER_PRICE_PKN", SILVER_PRICE_PKN),
+            silver_price_pkn: SILVER_PRICE_PKN,
             pokoin_treasury_username: env_first(&["POKOIN_TREASURY_USERNAME"])
                 .unwrap_or_else(|| "pokoin".into()),
             earn_pkn_inbox: env_first(&["EARN_PKN_INBOX"])
@@ -311,9 +311,11 @@ impl CommerceConfig {
     }
 }
 
-/// Silver membership price in site PKN (one year). `market/src/silver.js`
-/// shows the same price; keep them equal.
-pub const SILVER_PRICE_PKN: i64 = 100;
+/// Silver membership price in site PKN (one year), and the only source for it:
+/// `CommerceConfig::silver_price_pkn` is this constant, so the environment is
+/// never read for this price. `market/src/silver.js` shows the same price; keep
+/// them equal.
+pub const SILVER_PRICE_PKN: i64 = 1000;
 
 impl Default for CommerceConfig {
     fn default() -> Self {
@@ -370,4 +372,50 @@ pub fn log_pkn_switches(config: &CommerceConfig) {
         config.pkn_top_ups.label(),
         config.pkn_card_sales.label(),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SILVER_PRICE_PKN;
+
+    /// Every declaration of the Silver price in `market/src/silver.js` starts
+    /// with this and ends with `;`.
+    const JS_SILVER_PRICE: &str = "export const SILVER_PRICE_PKN = ";
+
+    fn js_silver_price_pkn() -> i64 {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../market/src/silver.js");
+        let source = std::fs::read_to_string(path)
+            .unwrap_or_else(|error| panic!("cannot read {path}: {error}"));
+        let line = source
+            .lines()
+            .find(|line| line.starts_with(JS_SILVER_PRICE))
+            .unwrap_or_else(|| {
+                panic!("{path} must state the price as `{JS_SILVER_PRICE}<number>;`")
+            });
+        let number = line[JS_SILVER_PRICE.len()..]
+            .strip_suffix(';')
+            .unwrap_or_else(|| panic!("{path} price line must end with `;`: {line}"))
+            .trim();
+        number.parse::<i64>().unwrap_or_else(|error| {
+            panic!("`{number}` in {path} is not a whole number of PKN: {error}")
+        })
+    }
+
+    #[test]
+    fn silver_price_matches_the_marketplace_constant() {
+        assert_eq!(js_silver_price_pkn(), SILVER_PRICE_PKN);
+    }
+
+    #[test]
+    fn silver_price_is_a_thousand_pkn() {
+        assert_eq!(SILVER_PRICE_PKN, 1000);
+    }
+
+    /// A configuration built the way `Default` builds it reports the constant as
+    /// the price, so the charge and the shown price cannot diverge.
+    #[test]
+    fn silver_price_pkn_comes_from_the_constant() {
+        let config = super::CommerceConfig::default();
+        assert_eq!(config.silver_price_pkn, SILVER_PRICE_PKN);
+    }
 }

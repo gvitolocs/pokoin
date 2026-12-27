@@ -136,7 +136,7 @@ test('PH-C051 trendFromCard only reports a real move and says which facet', () =
   assert.equal(trendFromCard({ trendPct: NaN, ...enough }), null);
   assert.equal(trendFromCard({ trendPct: 'x', ...enough }), null);
   assert.deepEqual(trendFromCard({ trendPct: -4.2, ...enough }), {
-    pct: -4.2, dir: 'down', windowDays: 1, condition: 'NM', language: 'JP',
+    pct: -4.2, dir: 'down', windowDays: 1, period: 'daily', condition: 'NM', language: 'JP',
     label: 'NM JP', recentDays: 1, baselineDays: 1,
   });
 });
@@ -148,7 +148,7 @@ test('PH-C051 trendFromCard needs TREND_MIN_DAYS sold days in EACH window', () =
   assert.equal(n, 1);
   assert.deepEqual(
     trendFromCard({ trendPct: 4, trendFacet: '1d:NM:EN', trendRecentDays: n, trendBaselineDays: n }),
-    { pct: 4, dir: 'up', windowDays: 1, condition: 'NM', language: 'EN',
+    { pct: 4, dir: 'up', windowDays: 1, period: 'daily', condition: 'NM', language: 'EN',
       label: 'NM EN', recentDays: n, baselineDays: n },
     'exactly the minimum on both sides is enough',
   );
@@ -169,18 +169,31 @@ test('the chip labels the daily facet it measured: near mint by language, or all
   assert.equal(trendFromCard({ trendPct: 12.5, ...enough, trendFacet: '1d:ALL' }).windowDays, 1);
 });
 
-test('trendFromCard measures only a 1-day near-mint facet or the all-conditions one', () => {
+test('trendFromCard supports daily (1d), weekly (7d), and monthly (30d) facets and rejects invalid scopes', () => {
   const enough = { trendRecentDays: 1, trendBaselineDays: 1 };
-  // Old monthly stamps (`30d:...`), old vocabulary, another window or any other
-  // scope say nothing about the daily price diff, so they draw no chip.
+  const daily = trendFromCard({ trendPct: 8.5, ...enough, trendFacet: '1d:NM:EN' });
+  assert.equal(daily.period, 'daily');
+  assert.equal(daily.windowDays, 1);
+  const weekly = trendFromCard({ trendPct: -5.2, ...enough, trendFacet: '7d:NM:EN' });
+  assert.equal(weekly.period, 'weekly');
+  assert.equal(weekly.windowDays, 7);
+  const weeklyAll = trendFromCard({ trendPct: 3.1, ...enough, trendFacet: '7d:ALL' });
+  assert.equal(weeklyAll.period, 'weekly');
+  assert.equal(weeklyAll.label, 'All');
+  const monthly = trendFromCard({ trendPct: 12.5, ...enough, trendFacet: '30d:NM:JP' });
+  assert.equal(monthly.period, 'monthly');
+  assert.equal(monthly.windowDays, 30);
+  const monthlyAll = trendFromCard({ trendPct: -2.0, ...enough, trendFacet: '30d:ALL' });
+  assert.equal(monthlyAll.period, 'monthly');
+  assert.equal(monthlyAll.label, 'All');
   for (const trendFacet of [
-    'blend', 'facet', '', undefined, '7d:NM:EN', '30d:NM:EN', '30d:ALL', '1d:SP:EN', '1d:NM:IT', '1d:NM:', 'x',
-    '7d:ALL', 'ALL', '1d:ALL:EN', '1D:NM', 'all',
+    'blend', 'facet', '', undefined, '14d:NM:EN', '90d:ALL', '1d:SP:EN', '1d:NM:IT', '1d:NM:', 'x',
+    'ALL', '1d:ALL:EN', '1D:NM', 'all',
   ]) {
     assert.equal(
       trendFromCard({ trendPct: 12.5, ...enough, trendFacet }),
       null,
-      `${trendFacet} is not a daily facet the producer stamps`,
+      `${trendFacet} is not a valid facet the producer stamps`,
     );
   }
   assert.equal(trendFromCard({ trendPct: 2, ...enough, trendFacet: ' 1d:nm:jp ' }).language, 'JP');

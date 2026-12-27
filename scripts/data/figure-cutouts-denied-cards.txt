@@ -1,0 +1,390 @@
+# Printings that must not wear their version's generated figure cut-out.
+#
+# One card id per line (`ct_id`, the digits a scan file is named for), optionally followed
+# by a tab or spaces and a `#` comment naming the card. Blank lines and lines whose first
+# character is `#` are ignored; any other line stops the generator with its line number, so
+# a typo cannot deny nothing in silence.
+#
+# A CLIP version gathers printings of the same painting, and one cut-out is drawn on one of
+# their scans, so the others of that version are being shown a figure that is not theirs. A card
+# enters this list when its own scan says so, and the site then draws it its silhouette instead.
+# Whom a cut-out fits is decided per card, from that card's pixels: the printing a picture was
+# generated from is not exempt, since it is often a recoloured printing that fits nothing. Gold,
+# rainbow and ghost foils are refused their cut-out by the rarity veto and never need a line here.
+#
+# `scripts/generate-figure-cutouts-manifest.mjs` reads this file on every run and writes it
+# to `market/src/figure-cutouts-denied.js`; a card leaves the list only after its scan has
+# been measured against the cut-out again. See docs/FIGURE_MASKS.md, "Which printings a
+# cut-out fits".
+110011	# M Tyranitar ex
+112243	# Golisopod GX
+112244	# Tapu Bulu GX
+112247	# Tapu Fini GX
+112255	# Noivern GX
+112826	# Articuno GX
+112831	# Stakataka GX
+112832	# Rayquaza GX
+113004	# Solgaleo & Lunala GX
+113281	# Silvally GX
+113551	# Buzzwole GX
+114396	# Ultra Necrozma GX
+114668	# Ho-Oh EX
+119569	# Lucario GX
+120559	# Alolan Ninetales GX
+120564	# Tapu Lele GX
+120565	# Lycanroc GX
+121354	# Moltres & Zapdos & Articuno GX
+121430	# Xurkitree GX
+121435	# Naganadel GX
+121444	# Scizor GX
+121450	# Noivern GX
+121463	# Tapu Bulu GX
+121464	# Tapu Fini GX
+121465	# Tapu Koko GX
+121466	# Tapu Lele GX
+122684	# Blacephalon GX
+124230	# Victini
+124902	# Virizion EX
+124903	# Genesect EX
+124904	# Jirachi EX
+124906	# Palkia EX
+125135	# Latios EX
+125137	# Ghetsis
+125138	# Professor Juniper
+126131	# Kingdra
+126714	# M Gallade ex
+126783	# Tapu Koko GX
+126806	# Tapu Koko GX
+126927	# Leafeon GX
+126928	# Glaceon GX
+126962	# Magikarp & Wailord GX
+127019	# Moltres & Zapdos & Articuno GX
+127052	# Pikachu GX
+127529	# Zoroark GX
+128572	# Espeon GX
+129389	# Zamazenta V
+129396	# Lapras VMAX
+129401	# Marnie
+129855	# Gengar & Mimikyu GX
+130336	# Xurkitree GX
+130367	# Solgaleo GX
+130811	# Greninja & Zoroark GX
+131441	# Slowpoke & Psyduck GX
+131457	# U-Turn Board
+132040	# Emolga EX
+133166	# Rillaboom VMAX
+135314	# Metagross GX
+135317	# Tapu Lele GX
+135318	# Lycanroc GX
+135496	# Buzzwole GX
+135498	# Silvally GX
+137122	# Golisopod GX
+137485	# Ho-Oh EX
+137487	# Rayquaza EX
+138773	# Xurkitree GX
+138778	# Naganadel GX
+138779	# Lucario GX
+138786	# Zoroark GX
+138788	# Scizor GX
+138789	# Metagross GX
+138791	# Stakataka GX
+138796	# Noivern GX
+138799	# Tapu Bulu GX
+138800	# Tapu Fini GX
+138801	# Tapu Koko GX
+138802	# Tapu Lele GX
+138805	# Ultra Necrozma GX
+139840	# Eternatus VMAX
+139841	# Scizor VMAX
+139843	# Piers
+139997	# Alolan Ninetales GX
+140351	# Slowpoke & Psyduck GX
+140943	# Victini EX
+142272	# Zamazenta V
+142583	# Altaria GX
+142590	# Stakataka GX
+142592	# Rayquaza GX
+143381	# Lapras VMAX
+143490	# Gengar & Mimikyu GX
+143501	# Gengar & Mimikyu GX
+143774	# Kingdra
+143863	# Noivern GX
+144017	# Leafeon GX
+144074	# Nihilego GX
+144316	# Lysandre
+145057	# Charizard V
+145083	# Centiskorch V
+145213	# Galarian Slowbro V
+145481	# Centiskorch V
+145494	# Scizor VMAX
+147259	# Piers
+150542	# Coalossal V
+150546	# Aegislash V
+153020	# Bird Keeper
+153027	# Alcremie VMAX
+153135	# Centiskorch V
+153146	# Ditto VMAX
+154029	# Flapple VMAX
+154032	# Single Strike Urshifu VMAX
+154034	# Rapid Strike Urshifu VMAX
+154045	# Exp. Share
+155715	# Eternatus VMAX
+158429	# Electrode
+158430	# Bronzong
+158434	# Fog Crystal
+161086	# Rayquaza V
+166406	# Trevenant V
+166408	# Volcarona V
+166411	# Suicune V
+166419	# Golurk V
+166429	# Dragonite V
+166433	# Noivern V
+166470	# Stormy Mountains
+200740	# Tsareena V
+200744	# Mew V
+200750	# Greedent V
+200759	# Chandelure VMAX
+206461	# Kindler
+206583	# Charizard VSTAR
+212496	# Hisuian Lilligant VSTAR
+212683	# Ice Rider Calyrex VMAX
+212733	# Origin Forme Dialga VSTAR
+212787	# Temple of Sinnoh
+219746	# Hisuian Zoroark VSTAR
+221579	# Hisuian Zoroark VSTAR
+221580	# Hisuian Zoroark VSTAR
+224824	# Alcremie VMAX
+225497	# Charizard V
+225505	# Toxtricity VMAX
+225651	# Zacian V
+225652	# Zamazenta V
+225661	# Cramorant V
+225672	# Dragapult VMAX
+225674	# Crobat VMAX
+225768	# Morpeko V-UNION
+225787	# Cramorant V
+225788	# Zacian V
+225789	# Zamazenta V
+227282	# Dunsparce
+227337	# Bibarel
+227874	# Regidrago VSTAR
+227923	# Unown VSTAR
+228459	# Cramorant V
+231157	# Chandelure VMAX
+232757	# Regidrago VSTAR
+233140	# Shadow Rider Calyrex VMAX
+233141	# Single Strike Urshifu VMAX
+233803	# Charizard VSTAR
+233889	# Thievul
+234222	# Hisuian Lilligant VSTAR
+234224	# Origin Forme Dialga VSTAR
+234518	# Hisuian Zoroark VSTAR
+234564	# Hisuian Zoroark VSTAR
+234569	# Hisuian Zoroark VSTAR
+234750	# Boost Shake
+234944	# Charizard VSTAR
+235193	# Dunsparce
+235671	# Miraidon ex
+235683	# Miraidon ex
+236235	# Kindler
+236243	# Kindler
+236580	# Hisuian Zoroark VSTAR
+237789	# Tapu Koko GX
+238220	# Mewtwo GX
+240095	# Rapid Strike Urshifu VMAX
+240214	# Flapple VMAX
+240216	# Single Strike Urshifu VMAX
+241958	# Miraidon ex
+242202	# Charizard V
+243643	# Skeledirge ex
+243658	# Skeledirge ex
+244116	# Charizard VSTAR
+245083	# Farigiraf
+246777	# Greninja & Zoroark GX
+248885	# Skeledirge ex
+248926	# Skeledirge ex
+251446	# Alakazam ex
+251450	# Kangaskhan ex
+251469	# Alakazam ex
+254292	# Solgaleo & Lunala GX
+254586	# Rillaboom VMAX
+255398	# Charizard ex
+255401	# Charizard ex
+255669	# Artazon
+258361	# Charizard GX
+258427	# Lunala GX
+259100	# Hisuian Zoroark VSTAR
+260536	# Garchomp & Giratina GX
+260573	# Melmetal GX
+260582	# Melmetal GX
+261248	# Alakazam ex
+261378	# Cyclizar
+262635	# Ferrothorn
+262636	# Bombirdier ex
+262814	# Articuno GX
+265311	# Garchomp ex
+265519	# Loudred
+269836	# Moltres & Zapdos & Articuno GX
+269838	# Moltres & Zapdos & Articuno GX
+270333	# Alakazam ex
+270350	# Miraidon ex
+270351	# Chi-Yu ex
+273016	# Poncho-wearing Pikachu
+273031	# Poncho-wearing Pikachu
+274426	# Chien-Pao ex
+274427	# Miraidon ex
+274428	# Ting-Lu ex
+274563	# Koraidon ex
+275174	# Iron Crown ex
+275177	# Iron Leaves ex
+275330	# Walking Wake ex
+275332	# Gengar ex
+275333	# Raging Bolt ex
+275343	# Walking Wake ex
+275344	# Raging Bolt ex
+276745	# Skeledirge ex
+277508	# Centiskorch V
+281086	# Koraidon ex
+281190	# Walking Wake ex
+281194	# Gengar ex
+281197	# Raging Bolt ex
+285918	# Solgaleo GX
+286536	# Blissey ex
+290586	# Fezandipiti ex
+304689	# Pikachu ex
+305668	# Pikachu ex
+305676	# Durant ex
+306329	# Pikachu ex
+306357	# Pikachu ex
+313163	# Terapagos ex
+313267	# Amarys
+314498	# Dialga GX
+314513	# Lucario GX
+319037	# Alakazam ex
+319044	# Alakazam ex
+327135	# Cynthia's Garchomp ex
+329985	# Jamming Tower
+329988	# Skeledirge ex
+330010	# Artazon
+330012	# Skeledirge ex
+330417	# Tapu Fini GX
+330421	# Tapu Bulu GX
+332933	# Tapu Koko GX
+334058	# Ethan's Ho-Oh ex
+334062	# Jamming Tower
+337095	# Tsareena V
+337746	# Stormy Mountains
+337761	# Chandelure VMAX
+337774	# Greedent V
+337776	# Rayquaza V
+337783	# Golurk V
+337787	# Trevenant V
+338785	# Regidrago VSTAR
+338786	# Unown VSTAR
+340576	# Miraidon ex
+344476	# Chien-Pao ex
+345747	# Hisuian Lilligant VSTAR
+346974	# Origin Forme Dialga VSTAR
+346987	# Temple of Sinnoh
+347263	# Bibarel
+347684	# Volcarona V
+347685	# Suicune V
+347688	# Dragonite V
+347690	# Noivern V
+349054	# Kindler
+349063	# Kindler
+349462	# Hisuian Zoroark VSTAR
+349466	# Hisuian Zoroark VSTAR
+349757	# Single Strike Urshifu VMAX
+349770	# Bronzong
+349773	# Fog Crystal
+349774	# Exp. Share
+350228	# Garchomp ex
+350229	# Charizard ex
+352845	# Solgaleo & Lunala GX
+353114	# Garchomp & Giratina GX
+353723	# Moltres & Zapdos & Articuno GX
+358236	# Lucario & Melmetal GX
+358241	# U-Turn Board
+361284	# Ferrothorn
+361287	# Loudred
+361304	# Chi-Yu ex
+361305	# Miraidon ex
+364217	# Koraidon ex
+366744	# Charizard V
+366836	# Coalossal V
+366843	# Bird Keeper
+366848	# Scizor VMAX
+366998	# Alcremie VMAX
+366999	# Eternatus VMAX
+367000	# Piers
+367661	# Iron Leaves ex
+367665	# Walking Wake ex
+367671	# Iron Crown ex
+367676	# Raging Bolt ex
+367701	# Walking Wake ex
+367704	# Raging Bolt ex
+368032	# Mega Zygarde ex
+368857	# Flapple VMAX
+368863	# Rapid Strike Urshifu VMAX
+368948	# Aegislash V
+369048	# Cramorant V
+369348	# Centiskorch V
+369353	# Zamazenta V
+369360	# Centiskorch V
+369365	# Rillaboom VMAX
+369375	# Zamazenta V
+369576	# Toxtricity VMAX
+369579	# Lapras VMAX
+369590	# Marnie
+369592	# Electrode
+369681	# Arceus & Dialga & Palkia GX
+369682	# Naganadel & Guzzlord GX
+369962	# Metagross GX
+369981	# Naganadel GX
+369982	# Scizor GX
+369983	# Metagross GX
+369986	# Tapu Lele GX
+369988	# Solgaleo GX
+369989	# Ultra Necrozma GX
+370169	# Xurkitree GX
+370189	# Xurkitree GX
+370192	# Zoroark GX
+370194	# Noivern GX
+370196	# Tapu Bulu GX
+370197	# Tapu Koko GX
+370386	# Altaria GX
+370401	# Lucario GX
+370408	# Tapu Fini GX
+373611	# Dunsparce
+373879	# Mewtwo GX
+373900	# Lucario GX
+374061	# Sylveon GX
+374063	# Espeon GX
+378063	# Xerneas
+390567	# Pikachu ex
+390588	# Durant ex
+390604	# Pikachu ex
+391509	# Energy Switch
+391513	# Brave Bangle
+395775	# Treecko
+395785	# Sprigatito
+395794	# Pikachu GX
+403171	# Kecleon
+403182	# Custom Vest
+406802	# Galarian Meowth
+407474	# Ethan's Ho-Oh ex
+407480	# Levincia
+408047	# Koraidon ex
+412476	# Salamence ex
+413272	# Mew
+413273	# Mew
+413852	# Mew
+419155	# Tapu Bulu GX
+419157	# Slowpoke & Psyduck GX
+419158	# Tapu Fini GX
+419160	# Gengar & Mimikyu GX
+419161	# Tapu Lele GX
+419162	# Rayquaza GX
+419171	# Pikachu V-UNION
+424130	# Riolu

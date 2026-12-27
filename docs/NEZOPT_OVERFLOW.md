@@ -165,9 +165,12 @@ again (`follow` in `nezopt-k3s.sh`). The timers stay as an hourly backstop
 3. **Release**, as before: the Pi's commit, an x86_64 build from a detached worktree, a rollout.
 
 **`release <sha>`** (`nezopt-k3s.sh release <sha>`) is step 3 alone, for the commit you name. It takes the release from
-`$POKOIN_REPO` instead of the Pi: it refuses anything but a full 40-character commit that exists there, builds the
-x86_64 binary when `releases/<sha12>/pokoin-api` is missing, moves the `current` link and prunes the old releases the way
-`sync` does, then rolls `pokoin-api` and `pokoin-listing-sync`. It never reads the Pi, never rebuilds a secret, never
+`$POKOIN_REPO` instead of the Pi: it refuses anything but a full 40-character commit that exists there **and is merged
+into `origin/main`** (exit 2, nothing touched: an unmerged commit is branch work, and this is the command the deploy
+gate points an operator at), builds the x86_64 binary when `releases/<sha12>/pokoin-api` is missing, moves the
+`current` link and prunes the old releases the way
+`sync` does, then rolls `pokoin-api` and `pokoin-listing-sync`. `sync` and `release` take the same lock
+(`$STATE/k3s-sync.lock`, `POKOIN_K3S_SYNC_LOCK`), so a hand-run release never races the 5-minute timer. It never reads the Pi, never rebuilds a secret, never
 touches sitemaps or extension zips, and never applies a manifest. That is what the nightly auto-deploy runs with
 `POKOIN_DEPLOY_TARGET=overflow` (docs/AUTO_DEPLOY.md), because the `sync` unit is blocked on purpose while the Pi is out
 of service. If the link already points at that release, it says so and restarts nothing.
@@ -234,7 +237,7 @@ scripts/nezopt-k3s.sh video         # poko-video mirror now (additive)
 scripts/nezopt-k3s.sh env-diff      # key names that differ between the Pi process env and its env file
 scripts/nezopt-k3s.sh apply         # after editing either manifest (applies both; also deletes the retired meili-* CronJobs)
 scripts/nezopt-k3s.sh reindex       # rebuild the Redis Search index now
-scripts/nezopt-k3s.sh install       # (re)install the sync timer and its script + manifest copies
+scripts/nezopt-k3s.sh install       # (re)install the sync timer, the scripts it runs, and the manifest copies
 scripts/nezopt-k3s.sh network       # Docker network, DB attachments, scan + Hermes bridges (idempotent)
 scripts/nezopt-k3s.sh down          # stop k3s (the Pi keeps serving alone)
 ```

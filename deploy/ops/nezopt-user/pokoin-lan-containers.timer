@@ -1,0 +1,12 @@
+[Unit]
+Description=Look every minute for a container the missing LAN address left stopped (pokoin-lan-containers.service)
+
+[Timer]
+OnBootSec=45s
+OnUnitActiveSec=60s
+AccuracySec=5s
+Persistent=false
+Unit=pokoin-lan-containers.service
+
+[Install]
+WantedBy=timers.target

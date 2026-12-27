@@ -5,8 +5,7 @@ use axum::extract::State;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use pokoin_search::{
-    clean_print_language, clean_text, page_body, rank_rows,
-    redis_search_query, SearchRow,
+    clean_print_language, clean_text, page_body, rank_rows, redis_search_query, SearchRow,
 };
 use serde_json::json;
 
@@ -22,7 +21,6 @@ pub async fn search_page(
     headers: HeaderMap,
     uri: axum::http::Uri,
 ) -> Response {
-
     let path = uri.path_and_query().map(|pq| pq.as_str()).unwrap_or("");
     let query_string = path.split_once('?').map(|(_, q)| q).unwrap_or("");
     let params: Vec<(String, String)> =
@@ -47,7 +45,11 @@ pub async fn search_page(
             .unwrap_or("en"),
         12,
     );
-    let lang = if lang_raw.is_empty() { "en".into() } else { lang_raw };
+    let lang = if lang_raw.is_empty() {
+        "en".into()
+    } else {
+        lang_raw
+    };
     let limit = parse_limit(param("limit"), 100, 100);
     let offset = parse_offset(param("offset"));
     let print_language = clean_print_language(
@@ -55,13 +57,17 @@ pub async fn search_page(
             .or_else(|| param("printLanguage"))
             .unwrap_or("all"),
     );
-    let Some(pool)=crate::catalog_api::game_pool(&state,&game).await else {
-        return crate::catalog_api::response(StatusCode::SERVICE_UNAVAILABLE,json!({"error":"Marketplace database unavailable."}),"no-store")
+    let Some(pool) = crate::catalog_api::game_pool(&state, &game).await else {
+        return crate::catalog_api::response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"error":"Marketplace database unavailable."}),
+            "no-store",
+        );
     };
-    // One gate slot per request, held for the whole database section. It sits
-    // behind `read_cache`, so a Redis hit or a coalesced follower never reaches
-    // it. Satellite games are not gated: they search their own small pool
-    // (`catalog_api::game_pool`), not the catalogue pool the gate protects.
+    // One gate slot per request, held for the whole database section, for every
+    // game: it sits behind `read_cache`, so a Redis hit or a coalesced follower
+    // never reaches it, and a satellite fallback scan — the one path here that
+    // can still touch the whole table — is bounded by the same door.
     let params = SearchParams {
         query: query.as_str(),
         game: game.as_str(),
@@ -74,9 +80,6 @@ pub async fn search_page(
         print_language: print_language.as_str(),
     };
     let work = database_work(&state, &pool, wanted, &params);
-    if game != "pokemon" {
-        return work.await;
-    }
     match state.search_page_gate.run(work).await {
         Ok(response) => response,
         Err(busy) => shed(busy.waited_ms, state.search_page_gate.slots()),
@@ -205,7 +208,11 @@ async fn database_work(
         Ok(found) => found,
         Err(error) => {
             tracing::error!(%error, "redis search page failed");
-            return crate::catalog_api::response(StatusCode::SERVICE_UNAVAILABLE,json!({"error":"Marketplace search temporarily unavailable."}),"no-store");
+            return crate::catalog_api::response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error":"Marketplace search temporarily unavailable."}),
+                "no-store",
+            );
         }
     };
     state.meili_ms.fetch_add(
@@ -274,9 +281,13 @@ async fn database_work(
         cards,
     );
     if include_facets {
+        // Facets are an overlay on cards that already succeeded: a slow or failing
+        // facet query leaves the empty overlay `page_body` built and the search
+        // answers with its cards, instead of failing a request that had already
+        // found them.
         match facets(pool, query, lang).await {
             Ok(products) => body["facets"]["products"] = serde_json::json!(products),
-            Err(e) => return crate::catalog_api::failure(&e),
+            Err(error) => tracing::warn!(%error, game = %game, "search facets degraded to none"),
         }
     }
     if let Some(flag) = body.get_mut("hasMore") {
@@ -293,10 +304,9 @@ async fn database_work(
         body,
         "public, max-age=15, s-maxage=60, stale-while-revalidate=120",
     );
-    response.headers_mut().insert(
-        "x-pokoin-handler",
-        "rust-search".parse().unwrap(),
-    );
+    response
+        .headers_mut()
+        .insert("x-pokoin-handler", "rust-search".parse().unwrap());
     response
 }
 
@@ -325,7 +335,10 @@ async fn redis_candidates(
     };
     let text = redis_search_query(query, print_language);
     if text.is_empty() {
-        return Ok(Found { hits: Vec::new(), total: Some(0) });
+        return Ok(Found {
+            hits: Vec::new(),
+            total: Some(0),
+        });
     }
     let reply: redis::Value = redis::cmd("FT.SEARCH")
         .arg(&state.config.redis_index)
@@ -364,59 +377,106 @@ async fn redis_candidates(
         }
         index += 2;
     }
-    Ok(Found { hits, total:Some(total) })
+    Ok(Found {
+        hits,
+        total: Some(total),
+    })
 }
 
 /// Candidate cap for a product-filtered page: one Redis call, then SQL.
 const PRODUCT_CANDIDATES: i64 = 5000;
 
 /// Every candidate for `query` with its relevance score, in one FT.SEARCH.
-async fn redis_scored_candidates(state:&AppState,query:&str,print_language:&str,cap:i64)->Result<(Vec<(Hit,f64)>,i64),redis::RedisError>{
- let Some(mut conn)=state.redis.read().await.clone() else {
-  return Err(redis::RedisError::from((redis::ErrorKind::IoError,"redis is not configured")));
- };
- let text=redis_search_query(query,print_language);
- if text.is_empty(){return Ok((Vec::new(),0))}
- let reply:redis::Value=redis::cmd("FT.SEARCH").arg(&state.config.redis_index).arg(text)
-  .arg("WITHSCORES").arg("LIMIT").arg(0).arg(cap.clamp(1,10_000))
-  .arg("RETURN").arg(2).arg("card_id").arg("search_weight")
-  .arg("DIALECT").arg(2).arg("TIMEOUT").arg(1500)
-  .query_async(&mut conn).await?;
- let rows=match reply {redis::Value::Array(rows)=>rows,_=>Vec::new()};
- let total=redis_int(rows.first()).unwrap_or(0);
- let mut hits=Vec::new();
- let mut index=1;
- // WITHSCORES: key, score, fields per document.
- while index+2<rows.len(){
-  let score=match &rows[index+1]{
-   redis::Value::BulkString(bytes)=>String::from_utf8_lossy(bytes).parse::<f64>().unwrap_or(0.0),
-   redis::Value::Double(value)=>*value,
-   redis::Value::SimpleString(text)=>text.parse::<f64>().unwrap_or(0.0),
-   _=>0.0,
-  };
-  let fields=redis_pairs(&rows[index+2]);
-  if let Some(card_id)=fields.get("card_id").and_then(|value|value.parse().ok()){
-   let weight=fields.get("search_weight").and_then(|value|value.parse().ok()).unwrap_or(0.0);
-   hits.push((Hit{card_id,weight},score));
-  }
-  index+=3;
- }
- Ok((hits,total))
+async fn redis_scored_candidates(
+    state: &AppState,
+    query: &str,
+    print_language: &str,
+    cap: i64,
+) -> Result<(Vec<(Hit, f64)>, i64), redis::RedisError> {
+    let Some(mut conn) = state.redis.read().await.clone() else {
+        return Err(redis::RedisError::from((
+            redis::ErrorKind::IoError,
+            "redis is not configured",
+        )));
+    };
+    let text = redis_search_query(query, print_language);
+    if text.is_empty() {
+        return Ok((Vec::new(), 0));
+    }
+    let reply: redis::Value = redis::cmd("FT.SEARCH")
+        .arg(&state.config.redis_index)
+        .arg(text)
+        .arg("WITHSCORES")
+        .arg("LIMIT")
+        .arg(0)
+        .arg(cap.clamp(1, 10_000))
+        .arg("RETURN")
+        .arg(2)
+        .arg("card_id")
+        .arg("search_weight")
+        .arg("DIALECT")
+        .arg(2)
+        .arg("TIMEOUT")
+        .arg(1500)
+        .query_async(&mut conn)
+        .await?;
+    let rows = match reply {
+        redis::Value::Array(rows) => rows,
+        _ => Vec::new(),
+    };
+    let total = redis_int(rows.first()).unwrap_or(0);
+    let mut hits = Vec::new();
+    let mut index = 1;
+    // WITHSCORES: key, score, fields per document.
+    while index + 2 < rows.len() {
+        let score = match &rows[index + 1] {
+            redis::Value::BulkString(bytes) => {
+                String::from_utf8_lossy(bytes).parse::<f64>().unwrap_or(0.0)
+            }
+            redis::Value::Double(value) => *value,
+            redis::Value::SimpleString(text) => text.parse::<f64>().unwrap_or(0.0),
+            _ => 0.0,
+        };
+        let fields = redis_pairs(&rows[index + 2]);
+        if let Some(card_id) = fields.get("card_id").and_then(|value| value.parse().ok()) {
+            let weight = fields
+                .get("search_weight")
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(0.0);
+            hits.push((Hit { card_id, weight }, score));
+        }
+        index += 3;
+    }
+    Ok((hits, total))
 }
 
 /// Score desc, then card id: FT.SEARCH breaks score ties differently on each
 /// call, so offset pages must be cut from one deterministic order (otherwise a
 /// card can show on two pages while another never shows).
-fn stable_candidate_order(hits:&mut [(Hit,f64)]){
- hits.sort_by(|a,b|b.1.total_cmp(&a.1).then(a.0.card_id.cmp(&b.0.card_id)));
+fn stable_candidate_order(hits: &mut [(Hit, f64)]) {
+    hits.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.card_id.cmp(&b.0.card_id)));
 }
 
 // Product constraints apply before pagination. The current Redis schema has
 // no product TAG, so read every candidate once, filter the ids in SQL, then page.
-async fn filtered_candidates(state:&AppState,pool:&sqlx::PgPool,query:&str,print_language:&str,product:&str,limit:i64,offset:i64)->Result<Found,redis::RedisError>{
- if product.is_empty(){return redis_candidates(state,query,print_language,limit,offset).await}
- let (mut scored,redis_total)=redis_scored_candidates(state,query,print_language,PRODUCT_CANDIDATES).await?;
- let ids=scored.iter().map(|(hit,_)|hit.card_id).collect::<Vec<_>>();
+async fn filtered_candidates(
+    state: &AppState,
+    pool: &sqlx::PgPool,
+    query: &str,
+    print_language: &str,
+    product: &str,
+    limit: i64,
+    offset: i64,
+) -> Result<Found, redis::RedisError> {
+    if product.is_empty() {
+        return redis_candidates(state, query, print_language, limit, offset).await;
+    }
+    let (mut scored, redis_total) =
+        redis_scored_candidates(state, query, print_language, PRODUCT_CANDIDATES).await?;
+    let ids = scored
+        .iter()
+        .map(|(hit, _)| hit.card_id)
+        .collect::<Vec<_>>();
     let allowed = if product == "card" {
         sqlx::query_scalar::<_, i64>(
             "select card_id from public.marketplace_search_candidates where card_id=any($1::bigint[]) and product_type in ('card', 'jumbo')",
@@ -439,16 +499,28 @@ async fn filtered_candidates(state:&AppState,pool:&sqlx::PgPool,query:&str,print
             "product filter database query failed",
         ))
     })?;
- let allowed:std::collections::HashSet<_>=allowed.into_iter().collect();
- let mut seen=std::collections::HashSet::new();
- scored.retain(|(hit,_)|allowed.contains(&hit.card_id)&&seen.insert(hit.card_id));
- stable_candidate_order(&mut scored);
- let total=if redis_total<=PRODUCT_CANDIDATES {Some(scored.len() as i64)} else {None};
- Ok(Found{hits:scored.into_iter().map(|(hit,_)|hit).skip(offset.max(0) as usize).take(limit as usize).collect(),total})
+    let allowed: std::collections::HashSet<_> = allowed.into_iter().collect();
+    let mut seen = std::collections::HashSet::new();
+    scored.retain(|(hit, _)| allowed.contains(&hit.card_id) && seen.insert(hit.card_id));
+    stable_candidate_order(&mut scored);
+    let total = if redis_total <= PRODUCT_CANDIDATES {
+        Some(scored.len() as i64)
+    } else {
+        None
+    };
+    Ok(Found {
+        hits: scored
+            .into_iter()
+            .map(|(hit, _)| hit)
+            .skip(offset.max(0) as usize)
+            .take(limit as usize)
+            .collect(),
+        total,
+    })
 }
 
-fn rank_record(row:&serde_json::Value,weight:f64,order:usize)->SearchRow {
- use pokoin_catalog::card::{text,number};
+fn rank_record(row: &serde_json::Value, weight: f64, order: usize) -> SearchRow {
+    use pokoin_catalog::card::{number, text};
     // PH-C051: the batch ask / bid / offers were stamped onto the row (snake_case)
     // by `catalog_api::cards` from the shared marketplace_tile_quote function; surface
     // them camelCase for the tile, only when a concrete ask or bid is present.
@@ -480,23 +552,49 @@ fn rank_record(row:&serde_json::Value,weight:f64,order:usize)->SearchRow {
         put_str("trendFacet", "trend_facet", &mut map);
         put_num("trendRecentDays", "trend_recent_days", &mut map);
         put_num("trendBaselineDays", "trend_baseline_days", &mut map);
+        // The sold median a tile with no ask shows ("Last sold"). The candidate
+        // row carries it snake_case from `apply_sold_trends_snake`; a payload
+        // that already projected it may spell it camelCase. Only a positive
+        // figure travels, exactly as `react_record` does.
+        if let Some(median) = row
+            .get("median_sold_eur")
+            .or_else(|| row.get("medianSoldEur"))
+            .filter(|value| value.as_f64().is_some_and(|n| n.is_finite() && n > 0.0))
+        {
+            map.insert("medianSoldEur".into(), median.clone());
+        }
         if map.is_empty() {
             None
         } else {
             Some(serde_json::Value::Object(map))
         }
     };
- SearchRow{
-  card_id:number(row,&["card_id"]) as i64,ct_id:Some(number(row,&["ct_id"]) as i64).filter(|i|*i>0),
-  name:text(row,&["name"]),set_name:text(row,&["set_name"]),card_number:text(row,&["card_number"]),rarity:text(row,&["rarity"]),
-  item_kind:text(row,&["item_kind"]),product_type:text(row,&["product_type"]),image_url:text(row,&["image_url"]),cdn_image_url:text(row,&["cdn_image_url"]),
-  preview_image_url:text(row,&["preview_image_url"]),homepage_image_url:text(row,&["homepage_image_url"]),
-  artist:text(row,&["artist"]),illustrator:text(row,&["illustrator"]),nationality:text(row,&["nationality"]),product_variant:text(row,&["product_variant"]),emoji:text(row,&["emoji"]),
-  search_weight:weight,redis_order:order,price:Some(number(row,&["lowest_price_pkn"])).filter(|p|*p>0.),stock:number(row,&["listed_quantity"]) as i64,
+    SearchRow {
+        card_id: number(row, &["card_id"]) as i64,
+        ct_id: Some(number(row, &["ct_id"]) as i64).filter(|i| *i > 0),
+        name: text(row, &["name"]),
+        set_name: text(row, &["set_name"]),
+        card_number: text(row, &["card_number"]),
+        rarity: text(row, &["rarity"]),
+        item_kind: text(row, &["item_kind"]),
+        product_type: text(row, &["product_type"]),
+        image_url: text(row, &["image_url"]),
+        cdn_image_url: text(row, &["cdn_image_url"]),
+        preview_image_url: text(row, &["preview_image_url"]),
+        homepage_image_url: text(row, &["homepage_image_url"]),
+        artist: text(row, &["artist"]),
+        illustrator: text(row, &["illustrator"]),
+        nationality: text(row, &["nationality"]),
+        product_variant: text(row, &["product_variant"]),
+        emoji: text(row, &["emoji"]),
+        search_weight: weight,
+        redis_order: order,
+        price: Some(number(row, &["lowest_price_pkn"])).filter(|p| *p > 0.),
+        stock: number(row, &["listed_quantity"]) as i64,
         has_cardtrader: row["has_cardtrader_listing"].as_bool().unwrap_or(false),
         eligible_count: number(row, &["cardtrader_eligible_listing_count"]) as i64,
         quote,
- }
+    }
 }
 
 fn parse_limit(value: Option<&str>, fallback: i64, max: i64) -> i64 {
@@ -524,7 +622,6 @@ fn parse_offset(value: Option<&str>) -> i64 {
     }
     (offset.trunc() as i64).min(10_000)
 }
-
 
 fn redis_int(value: Option<&redis::Value>) -> Option<i64> {
     match value {
@@ -558,10 +655,22 @@ fn redis_pairs(value: &redis::Value) -> HashMap<String, String> {
     out
 }
 
-pub(crate) async fn sql_search_page(wanted:pokoin_api_common::compact::Wanted,pool:&sqlx::PgPool,query:&str,game:&str,product_type:&str,product_only:bool,lang:&str,limit:i64,offset:i64,include_facets:bool)->Response {
- let phrase=query.trim().to_lowercase();
- let like=format!("%{phrase}%");
- let pokemon=game=="pokemon";
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn sql_search_page(
+    wanted: pokoin_api_common::compact::Wanted,
+    pool: &sqlx::PgPool,
+    query: &str,
+    game: &str,
+    product_type: &str,
+    product_only: bool,
+    lang: &str,
+    limit: i64,
+    offset: i64,
+    include_facets: bool,
+) -> Response {
+    let phrase = query.trim().to_lowercase();
+    let like = crate::game_search::like_pattern(&phrase);
+    let pokemon = game == "pokemon";
     // Satellites have no search engine of their own: every typed word has to be
     // somewhere in the row's own text, hyphen included or not, so `luffy op01`
     // and `romance dawn` find the expansion instead of drowning in it.
@@ -579,10 +688,10 @@ pub(crate) async fn sql_search_page(wanted:pokoin_api_common::compact::Wanted,po
     let ids = if pokemon {
         let sql = r#"select c.card_id from public.marketplace_search_candidates c
  where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null
- and ($1='' or c.search_text ilike $2 or word_similarity($1,coalesce(c.set_name,''))>0.4 or word_similarity($1,coalesce(c.name,''))>0.4)
+ and ($1='' or c.search_text ilike $2 escape '\' or word_similarity($1,coalesce(c.set_name,''))>0.4 or word_similarity($1,coalesce(c.name,''))>0.4)
  and ($3='' or ($3='card' and c.product_type in ('card','jumbo')) or c.product_type=$3)
  and (not $4 or (c.item_kind='product' and coalesce(c.product_type,'')<>'jumbo'))
- order by case when lower(c.name)=$1 then 0 when lower(c.set_name)=$1 then 1 when lower(c.name) like $2 then 2 when lower(c.set_name) like $2 then 3 else 4 end,
+ order by case when lower(c.name)=$1 then 0 when lower(c.set_name)=$1 then 1 when lower(c.name) like $2 escape '\' then 2 when lower(c.set_name) like $2 escape '\' then 3 else 4 end,
  c.search_weight desc,c.card_id desc limit $5 offset $6"#;
         match sqlx::query_scalar::<_, i64>(sql)
             .bind(&phrase)
@@ -616,9 +725,37 @@ pub(crate) async fn sql_search_page(wanted:pokoin_api_common::compact::Wanted,po
             Ok(r) => r,
             Err(e) => return crate::catalog_api::failure(&e),
         }
+    } else if tokens.is_empty() && idx_tokens.is_empty() {
+        // A phrase with no alphanumeric characters at all (`%%%`, `___`, `///`)
+        // matches nothing: answer with an empty page without issuing a query.
+        let body = page_body(
+            query,
+            game,
+            product_type,
+            product_only,
+            lang,
+            limit,
+            offset,
+            None,
+            Vec::new(),
+        );
+        return crate::catalog_api::response_c1(
+            wanted,
+            StatusCode::OK,
+            body,
+            "public, max-age=15, s-maxage=60, stale-while-revalidate=120",
+        );
     } else {
         let ranking = coverage.ranking("$1");
         let idx_first = 7 + tokens.len();
+        let trigrams = crate::game_search::trigram_tokens(&idx_tokens);
+        // Short tokens (`v` in `039 v`) are filtered exactly inside the small
+        // materialized CTE instead of leaving the trigram pass to match them lossily.
+        let outer = if tokens.is_empty() {
+            String::new()
+        } else {
+            format!(" where {}", coverage.all("m.tflat"))
+        };
         let mut fast_ids: Vec<i64> = Vec::new();
         let mut ran_fast = false;
         if let Some(fast_pred) =
@@ -634,7 +771,7 @@ pub(crate) async fn sql_search_page(wanted:pokoin_api_common::compact::Wanted,po
   and ({fast_pred})
   and ($3='' or ($3='card' and c.product_type in ('card','jumbo')) or c.product_type=$3)
   and (not $4 or (c.item_kind='product' and coalesce(c.product_type,'')<>'jumbo')))
-  select m.card_id from matched m
+  select m.card_id from matched m{outer}
   order by {ranking},
   case when not $4 and $3<>'sealed' and m.item_kind='single' then 0 else 1 end,m.search_weight desc,m.imported_at desc nulls last,m.card_id desc limit $5 offset $6"#
             );
@@ -646,21 +783,83 @@ pub(crate) async fn sql_search_page(wanted:pokoin_api_common::compact::Wanted,po
                 .bind(limit + 1)
                 .bind(offset);
             for token in &tokens {
-                statement = statement.bind(format!("%{token}%"));
+                statement = statement.bind(crate::game_search::like_pattern(token));
             }
-            if crate::game_search::has_trigram_token(&idx_tokens) {
-                for token in &idx_tokens {
-                    statement = statement.bind(format!("%{token}%"));
-                }
+            for token in &trigrams {
+                statement = statement.bind(crate::game_search::like_pattern(token));
             }
             fast_ids = match statement.fetch_all(pool).await {
                 Ok(r) => r,
                 Err(e) => return crate::catalog_api::failure(&e),
             };
+        } else if tokens.len() == 1 {
+            // A 1-2 character alphanumeric prefix (`ve`, `03`): btree ranges on
+            // `name_prefix` / `set_prefix` plus an exact or prefix match on the
+            // collector number, where `pg_trgm` has nothing to offer.
+            if let Some(hi) = crate::game_search::prefix_upper_bound(&tokens[0]) {
+                let lo_idx = idx_first;
+                let hi_idx = idx_first + 1;
+                let prefix_sql = format!(
+                    r#"with matched as materialized (
+  select c.card_id,c.item_kind,c.product_type,c.search_weight,c.imported_at,
+   replace(lower(c.name),'-','') as nflat,replace(lower(coalesce(c.set_name,'')),'-','') as sflat,replace(lower(c.search_text),'-','') as tflat
+  from public.marketplace_search_candidates c
+  where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null
+  and ((c.name_prefix >= ${lo_idx} and c.name_prefix < ${hi_idx})
+    or (c.set_prefix >= ${lo_idx} and c.set_prefix < ${hi_idx})
+    or lower(c.card_number) = ${lo_idx}
+    or lower(c.card_number) like ${lo_idx} || '%')
+  and ($3='' or ($3='card' and c.product_type in ('card','jumbo')) or c.product_type=$3)
+  and (not $4 or (c.item_kind='product' and coalesce(c.product_type,'')<>'jumbo')))
+  select m.card_id from matched m{outer}
+  order by {ranking},
+  case when not $4 and $3<>'sealed' and m.item_kind='single' then 0 else 1 end,m.search_weight desc,m.imported_at desc nulls last,m.card_id desc limit $5 offset $6"#
+                );
+                let mut statement = sqlx::query_scalar::<_, i64>(&prefix_sql)
+                    .bind(&phrase)
+                    .bind(&like)
+                    .bind(product_type)
+                    .bind(product_only)
+                    .bind(limit + 1)
+                    .bind(offset);
+                for token in &tokens {
+                    statement = statement.bind(crate::game_search::like_pattern(token));
+                }
+                statement = statement.bind(&tokens[0]).bind(&hi);
+                fast_ids = match statement.fetch_all(pool).await {
+                    Ok(r) => r,
+                    Err(e) => return crate::catalog_api::failure(&e),
+                };
+            }
         }
-        if !fast_ids.is_empty() || (ran_fast && offset > 0) {
-            fast_ids
-        } else {
+        let mut use_fallback = fast_ids.is_empty();
+        if use_fallback && ran_fast && offset > 0 {
+            // Page 2+ with an empty fast pass: page 1 either ran the fast pass
+            // and simply did not reach this page — then the empty page is right —
+            // or the fast pass matched nothing and page 1 used the fallback —
+            // then page 2 must use it too. Probe the fast candidate set to tell
+            // the two apart instead of guessing from the offset.
+            if let Some(probe_pred) =
+                crate::game_search::Coverage::fast_trgm_predicate(&phrase, "$1", 2, &idx_tokens)
+            {
+                let probe_sql = format!(
+                    r#"select exists(
+ select 1 from public.marketplace_search_candidates c
+ where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null
+  and ({probe_pred}))"#
+                );
+                let mut probe = sqlx::query_scalar::<_, bool>(&probe_sql).bind(&like);
+                for token in &trigrams {
+                    probe = probe.bind(crate::game_search::like_pattern(token));
+                }
+                let fast_has_rows: bool = match probe.fetch_one(pool).await {
+                    Ok(v) => v,
+                    Err(e) => return crate::catalog_api::failure(&e),
+                };
+                use_fallback = !fast_has_rows;
+            }
+        }
+        if use_fallback {
             let sql = format!(
                 r#"select m.card_id from (
   select c.card_id,c.item_kind,c.product_type,c.search_weight,c.imported_at,
@@ -682,52 +881,125 @@ pub(crate) async fn sql_search_page(wanted:pokoin_api_common::compact::Wanted,po
                 .bind(limit + 1)
                 .bind(offset);
             for token in &tokens {
-                statement = statement.bind(format!("%{token}%"));
+                statement = statement.bind(crate::game_search::like_pattern(token));
             }
             match statement.fetch_all(pool).await {
                 Ok(r) => r,
                 Err(e) => return crate::catalog_api::failure(&e),
             }
+        } else {
+            fast_ids
         }
     };
- let has_more=ids.len()>limit as usize;
- let mut raw=match crate::catalog_api::cards(pool,&ids[..ids.len().min(limit as usize)],game).await {Ok(r)=>r,Err(e)=>return crate::catalog_api::failure(&e)};
- if let Err(e)=crate::catalog_api::localize(pool,&mut raw,lang,game).await{return crate::catalog_api::failure(&e)}
- let cards=raw.iter().map(pokoin_catalog::react_record).collect::<Vec<_>>();
- let mut body=page_body(query,game,product_type,product_only,lang,limit,offset,None,cards);
- body["hasMore"]=json!(has_more);
- if include_facets && pokemon {
-  match facets(pool,query,lang).await {Ok(r)=>body["facets"]["products"]=json!(r),Err(e)=>return crate::catalog_api::failure(&e)}
- }
- crate::catalog_api::response_c1(wanted,StatusCode::OK,body,"public, max-age=15, s-maxage=60, stale-while-revalidate=120")
+    let has_more = ids.len() > limit as usize;
+    let mut raw =
+        match crate::catalog_api::cards(pool, &ids[..ids.len().min(limit as usize)], game).await {
+            Ok(r) => r,
+            Err(e) => return crate::catalog_api::failure(&e),
+        };
+    if let Err(e) = crate::catalog_api::localize(pool, &mut raw, lang, game).await {
+        return crate::catalog_api::failure(&e);
+    }
+    let cards = raw
+        .iter()
+        .map(pokoin_catalog::react_record)
+        .collect::<Vec<_>>();
+    let mut body = page_body(
+        query,
+        game,
+        product_type,
+        product_only,
+        lang,
+        limit,
+        offset,
+        None,
+        cards,
+    );
+    body["hasMore"] = json!(has_more);
+    if include_facets && pokemon {
+        // Facets are an overlay on cards that already succeeded: a slow or failing
+        // facet query leaves the empty overlay `page_body` built and the search answers
+        // with its cards, instead of failing a request that had already found them.
+        match facets(pool, query, lang).await {
+            Ok(r) => body["facets"]["products"] = json!(r),
+            Err(e) => tracing::warn!(%e,game=%game,"search facets degraded to none"),
+        }
+    }
+    crate::catalog_api::response_c1(
+        wanted,
+        StatusCode::OK,
+        body,
+        "public, max-age=15, s-maxage=60, stale-while-revalidate=120",
+    )
 }
-fn facet_terms(query:&str)->Vec<String>{
- query.chars().take(120).collect::<String>().to_lowercase().split(|c:char|!c.is_ascii_alphanumeric())
- .filter(|s|!s.is_empty() && (s.len()>=2 || s.chars().all(|c|c.is_ascii_digit())))
- .map(|s|format!("%{s}%")).collect()
+/// Facet terms bound as `ilike` patterns. Every term costs seven column tests plus
+/// one correlated translation lookup, so a long paste of words would fan the
+/// predicate out without bound; the head of the query is what names the products.
+const MAX_FACET_TERMS: usize = 6;
+fn facet_terms(query: &str) -> Vec<String> {
+    query
+        .chars()
+        .take(120)
+        .collect::<String>()
+        .to_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|s| !s.is_empty() && (s.len() >= 2 || s.chars().all(|c| c.is_ascii_digit())))
+        .take(MAX_FACET_TERMS)
+        .map(|s| format!("%{s}%"))
+        .collect()
 }
-async fn facets(pool:&sqlx::PgPool,query:&str,lang:&str)->Result<Vec<serde_json::Value>,sqlx::Error>{
- let terms=facet_terms(query);
- let fields=["name","set_name","trainer_name","card_type","rarity","card_number","product_variant"];
- // Bind each term in a fixed OR predicate. A correlated unnest anti-join forced
- // a full catalog scan and repeated translation scans for every candidate.
- let clauses=terms.iter().enumerate().map(|(i,_)|{
+async fn facets(
+    pool: &sqlx::PgPool,
+    query: &str,
+    lang: &str,
+) -> Result<Vec<serde_json::Value>, sqlx::Error> {
+    let terms = facet_terms(query);
+    let fields = [
+        "name",
+        "set_name",
+        "trainer_name",
+        "card_type",
+        "rarity",
+        "card_number",
+        "product_variant",
+    ];
+    // Bind each term in a fixed OR predicate. A correlated unnest anti-join forced
+    // a full catalog scan and repeated translation scans for every candidate.
+    let clauses=terms.iter().enumerate().map(|(i,_)|{
   let pattern=2*i+1;let language=2*i+2;
   let mut tests=fields.iter().map(|f|format!("c.{f} ilike ${pattern}")).collect::<Vec<_>>();
   tests.push(format!("c.name in (select t.name from public.marketplace_card_name_translations t where t.language=${language} and t.localized_name ilike ${pattern})"));
   format!("({})",tests.join(" or "))
  }).collect::<Vec<_>>();
- let predicate=if clauses.is_empty(){String::new()}else{format!(" and {}",clauses.join(" and "))};
- let sql=format!(r#"with product_facets as (
+    let predicate = if clauses.is_empty() {
+        String::new()
+    } else {
+        format!(" and {}", clauses.join(" and "))
+    };
+    let sql = format!(
+        r#"with product_facets as (
  select case when c.item_kind='product' and coalesce(c.product_type,'')<>'jumbo' then coalesce(nullif(c.product_type,''),'sealed_product') else 'card' end product_type,count(*)::bigint count
  from public.marketplace_search_candidates c
  where coalesce(c.preview_image_url,c.cdn_image_url,c.image_url) is not null {predicate}
  group by 1)
- select product_type,count from product_facets order by case when product_type='card' then 0 when product_type='booster_box' then 10 when product_type='booster_pack' then 20 else 100 end,count desc,product_type asc"#);
- let mut q=sqlx::query_as::<_,(String,i64)>(&sql);
- for term in &terms {q=q.bind(term).bind(lang);}
- let rows=q.fetch_all(pool).await?;
- Ok(rows.into_iter().map(|(product,count)|json!({"productType":product,"count":count})).collect())
+ select product_type,count from product_facets order by case when product_type='card' then 0 when product_type='booster_box' then 10 when product_type='booster_pack' then 20 else 100 end,count desc,product_type asc"#
+    );
+    // `set local` inside a transaction, so a slow facet scan is cancelled by the
+    // server rather than held past the response that already has its cards.
+    let mut tx = pool.begin().await?;
+    sqlx::query("set local statement_timeout='1500ms'")
+        .execute(&mut *tx)
+        .await?;
+    let mut q = sqlx::query_as::<_, (String, i64)>(&sql);
+    for term in &terms {
+        q = q.bind(term).bind(lang);
+    }
+    let rows = q.fetch_all(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(rows
+        .into_iter()
+        .map(|(product, count)| json!({"productType":product,"count":count}))
+        .collect())
 }
 fn normalize_product_type(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
@@ -756,6 +1028,32 @@ mod facet_tests {
         );
         assert_eq!(facet_terms("Misty's 061"), vec!["%misty%", "%061%"]);
     }
+    #[test]
+    fn facet_terms_are_bounded() {
+        let query = "alpha beta gamma delta epsilon zeta eta theta";
+        assert_eq!(
+            facet_terms(query),
+            vec![
+                "%alpha%",
+                "%beta%",
+                "%gamma%",
+                "%delta%",
+                "%epsilon%",
+                "%zeta%"
+            ]
+        );
+        assert_eq!(facet_terms(query).len(), MAX_FACET_TERMS);
+    }
+
+    #[test]
+    fn a_pasted_query_does_not_widen_the_predicate() {
+        // 120 characters of two-letter words would be 40 terms, each an eight-test
+        // OR clause plus a correlated translation lookup.
+        let query = "ab ".repeat(60);
+        assert_eq!(facet_terms(&query).len(), MAX_FACET_TERMS);
+        assert_eq!(facet_terms(&query), vec!["%ab%"; MAX_FACET_TERMS]);
+    }
+
     #[test]
     fn oversized_product_type_normalizes_for_singles_and_jumbo() {
         assert_eq!(normalize_product_type("single"), "card");

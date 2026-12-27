@@ -601,9 +601,13 @@ let searchWarmupTimer = 0;
 /**
  * After marketplace home paints: wake the typeahead path so the first keystroke
  * is not a cold Meili/TLS hit. Same idea as Flutter `_ensureFirstCharWarmup`.
- * Token-predict warmup is Pokemon-only (name-token table). Best-effort; never
- * throws into UI. `engine: false` warms only the network (the Solid app loads
- * the suggest engine on search intent, not on idle after the first paint).
+ * Best-effort; never throws into UI. `engine: false` warms only the network (the
+ * Solid app loads the suggest engine on search intent, not on idle after the
+ * first paint).
+ *
+ * No `searchbar-token-predict` warmup: the SPA suggest engine ranks from its own
+ * name pool and never reads that endpoint, so the call was a 2.5 s server build
+ * on every Pokémon home for nothing.
  */
 export function warmupSearchBar({ engine = true } = {}) {
   if (typeof window === 'undefined') {
@@ -632,9 +636,6 @@ export function warmupSearchBar({ engine = true } = {}) {
         )));
       })
       .catch(() => {});
-    if (isPokemonGame()) {
-      getJson(`/api/searchbar-token-predict?warmup=1&limit=1&search_language=${encodeURIComponent(lang)}`).catch(() => {});
-    }
   };
   if (typeof window.requestIdleCallback === 'function') {
     searchWarmupTimer = window.requestIdleCallback(run, { timeout: 800 });
@@ -1280,7 +1281,8 @@ export function connectCardTrader(token, cardTraderToken) {
   });
 }
 
-/** The seller's live API tokens (Card Rails and other inventory apps). */
+/** The seller's live API tokens (Card Rails and other inventory apps), each
+ * with `createdListingCount`: the shelf listings that token created. */
 export function fetchSellerApiGrants(token) {
   return getJson('/api/seller-api-grants', {
     headers: {
@@ -1290,7 +1292,12 @@ export function fetchSellerApiGrants(token) {
   });
 }
 
-/** `{ action: 'create' | 'revoke' | 'webhook' | 'test', … }` on the seller's API tokens. */
+/**
+ * `{ action: 'create' | 'revoke' | 'webhook' | 'test' | 'unlist-created', … }`
+ * on the seller's API tokens. `unlist-created` also takes `id`: it takes off the
+ * shelf only the listings that token created, never an import or a copy it
+ * matched to an existing listing.
+ */
 export function sellerApiGrantAction(token, body) {
   return getJson('/api/seller-api-grants', {
     method: 'POST',
@@ -1487,6 +1494,53 @@ export function fetchCardTraderSyncStatus(token) {
   });
 }
 
+/**
+ * The seller's remembered choices on CardTrader listings that are not listed on
+ * Pokoin. `status: 'all'` also returns handled rows, so a prompt can show what
+ * was already decided; `'pending'` is the count behind the Poko badge.
+ */
+export function fetchCardTraderSyncDecisions(token, { status = 'pending' } = {}) {
+  const params = new URLSearchParams({ status: String(status || 'pending') });
+  return getJson(`/api/cardtrader-sync-decisions?${params}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: 'no-store',
+  });
+}
+
+/** Record per-item or bulk sync decisions (`import_to_pokoin`, `keep_ct_only`, `remove_from_ct`). */
+export function submitCardTraderSyncDecisions(payload, token) {
+  return getJson('/api/cardtrader-sync-decisions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload || {}),
+  });
+}
+
+/** Fetch daily repricing >=10% price-drop alerts for the signed-in seller. */
+export function fetchPriceDropAlerts(token, { status = 'pending', batchId = '' } = {}) {
+  const params = new URLSearchParams({ status: String(status || 'pending') });
+  if (batchId) params.set('batchId', String(batchId));
+  return getJson(`/api/marketplace-price-drop-alerts?${params}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: 'no-store',
+  });
+}
+
+/** Keep new prices or restore previous prices for >=10% daily price-drop alerts. */
+export function submitPriceDropAlerts(payload, token) {
+  return getJson('/api/marketplace-price-drop-alerts', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload || {}),
+  });
+}
+
 export function cancelListing(listingId, token, sellerUid) {
   const id = String(listingId || '');
   const params = new URLSearchParams({ id });
@@ -1627,6 +1681,7 @@ export function cardFromCatalogRow(row = {}) {
     emoji: row.emoji || row.cardIdentityEmoji || '',
     artShade: row.artShade || row.art_shade || '',
     artLayout: row.artLayout || row.art_layout || '',
+    artRect: row.artRect || row.art_rect || '',
     version: row.version || row.version_set || '',
     pokedexNum: Number(row.pokedex_num || row.pokedexNum) || 0,
     expansionSort: Number(row.expansion_sort || row.expansionSort) || 0,
@@ -1906,11 +1961,42 @@ function rememberCompleteExpansion({ slug = '', expansionName = '' } = {}, data)
 const promoFanCache = new Map();
 const promoFanInflight = new Map();
 
+/** Satellite sets have no `set:` rail, so their fan comes from the snapshot page. */
+const PROMO_FAN_SNAPSHOT_LIMIT = 48;
+
+/** Pokémon chase pool: the set rail, then the expansion page when the rail is empty. */
+async function pokemonPromoFanPool(key) {
+  const rail = await fetchExpansionFromLists({ slug: key, limit: 200, offset: 0 }).catch(() => null);
+  const fromRail = (rail?.cards || []).filter((card) => card?.id);
+  if (fromRail.length) {
+    return fromRail;
+  }
+  const params = new URLSearchParams({
+    slug: key,
+    limit: '120',
+    offset: '0',
+    productType: 'card',
+  });
+  const page = mapExpansionCards(await getJsonC1(`/api/marketplace-expansion-page?${params}`).catch(() => null));
+  return (page?.cards || []).filter((card) => card?.id);
+}
+
+/**
+ * A satellite TCG's fan pool. `marketplace_rails` only exists for Pokémon, so
+ * asking for `set:<slug>` there is a guaranteed 404 before the fallback; those
+ * sets read the prebuilt snapshot (`marketplace-list?kind=set`) instead.
+ */
+function satellitePromoFanPool(key) {
+  return fetchExpansion({ slug: key, limit: PROMO_FAN_SNAPSHOT_LIMIT })
+    .then((page) => (page?.cards || []).filter((card) => card?.id))
+    .catch(() => []);
+}
+
 export function peekPromoFanPool(slug) {
   return promoFanCache.get(String(slug || '').trim()) || null;
 }
 
-/** Set-rail chase pool for the home fan. No PKN overlay — the fan does not show price. */
+/** Set chase pool for the home fan. No PKN overlay — the fan does not show price. */
 export function fetchPromoFanPool(slug) {
   const key = String(slug || '').trim();
   if (!key) {
@@ -1922,22 +2008,8 @@ export function fetchPromoFanPool(slug) {
   if (promoFanInflight.has(key)) {
     return promoFanInflight.get(key);
   }
-  const pending = fetchExpansionFromLists({ slug: key, limit: 200, offset: 0 })
-    .catch(() => null)
-    .then(async (rail) => {
-      const fromRail = (rail?.cards || []).filter((card) => card?.id);
-      if (fromRail.length) {
-        promoFanCache.set(key, fromRail);
-        return fromRail;
-      }
-      const params = new URLSearchParams({
-        slug: key,
-        limit: '120',
-        offset: '0',
-        productType: 'card',
-      });
-      const page = mapExpansionCards(await getJsonC1(`/api/marketplace-expansion-page?${params}`).catch(() => null));
-      const cards = (page?.cards || []).filter((card) => card?.id);
+  const pending = (isPokemonGame() ? pokemonPromoFanPool(key) : satellitePromoFanPool(key))
+    .then((cards) => {
       promoFanCache.set(key, cards);
       return cards;
     })
@@ -2848,6 +2920,23 @@ export function fetchPokoChatHistory(token, { before = '' } = {}) {
   if (before) params.set('before', before);
   return getJson(`/api/poko-chat?${params}`, {
     headers: { Authorization: `Bearer ${token}` },
+  });
+}
+
+/**
+ * One period of a ranked-list answer, as the same block the answer carried.
+ * `params` comes from `pokoListQueryParams`, so the request holds only the fields
+ * the assistant named; `signal` lets a newer choice or an unmount cancel it.
+ */
+export function fetchPokoList(token, params = {}, { signal } = {}) {
+  const query = new URLSearchParams({ action: 'list' });
+  for (const [key, value] of Object.entries(params || {})) {
+    const text = String(value ?? '').trim();
+    if (text) query.set(key, text);
+  }
+  return getJson(`/api/poko-chat?${query}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal,
   });
 }
 
@@ -3925,6 +4014,24 @@ export function removeCollectionItem({ itemId, quantity = 1 } = {}, token) {
       Authorization: `Bearer ${token}`,
     },
     body: JSON.stringify({ itemId, quantity }),
+  });
+}
+
+/**
+ * Persisted trade/ask price on a held item (`pricePkn`, `forTrade`).
+ * A priced collection item stays not for sale: this never lists it.
+ */
+export function updateOwnedCollectionItem({ itemId, pricePkn, forTrade } = {}, token) {
+  const body = { itemId };
+  if (pricePkn !== undefined) body.pricePkn = pricePkn;
+  if (forTrade !== undefined) body.forTrade = forTrade;
+  return getJson('/api/marketplace-collection?action=update', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(body),
   });
 }
 

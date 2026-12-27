@@ -288,11 +288,16 @@ async fn listing_game(
     }
     Ok(game)
 }
-/// A listing the Card Rails Seller API connector created for its own seller.
+/// A listing the Seller API connector created for its own seller (166): a
+/// `created` key on a `cardrails` grant of the same seller. No `revoked_at`
+/// filter: origin is provenance, not live authorisation, so a connector row
+/// stays Card Rails after the seller revokes the token it was made with.
+/// Rows the call only *matched* to a listing that already existed carry a
+/// `matched` binding and keep their own origin.
 const CARDRAILS_KEY_SQL: &str = "exists (select 1 from public.seller_api_listing_keys k \
 join public.seller_api_grants g on g.id = k.grant_id \
 where k.listing_id = listings.id and g.seller_uid = listings.seller_uid \
-and k.idempotency_key like 'cardrails:%')";
+and k.binding = 'created' and g.client = 'cardrails')";
 fn read_sql(
     query: &HashMap<String, String>,
     seller: &str,
@@ -980,8 +985,11 @@ pub(crate) async fn create_listing(
 /// Binds a Seller API `list` idempotency key to the new row in the insert's
 /// own transaction: only while the key is still unbound (compare-and-set),
 /// so two attempts with one key never both commit a row, and a crash leaves
-/// either no row and an unbound key (the retry creates it) or both.
-pub(crate) const BIND_API_KEY_SQL: &str = "update public.seller_api_listing_keys set listing_id = $3 \
+/// either no row and an unbound key (the retry creates it) or both. The bind
+/// is a `created` one (166): this path makes the listing, which is what the
+/// inventory origin and the grant's created count read.
+pub(crate) const BIND_API_KEY_SQL: &str = "update public.seller_api_listing_keys \
+    set listing_id = $3, binding = 'created' \
      where grant_id = $1 and idempotency_key = $2 and listing_id is null";
 
 /// [`create_listing`] for a Seller API `list` call: `api_key` is the grant
@@ -1458,13 +1466,43 @@ pub async fn marketplace_listings_patch(
 }
 
 const BULK_PATCH_MAX_IDS: usize = 500;
+const BULK_FACET_PATCH_MAX_IDS: usize = 40;
+
+fn patch_mutates_ct_facets(patch: &Value) -> bool {
+    const FACET_KEYS: [&str; 8] = [
+        "condition",
+        "language",
+        "foilState",
+        "reverse",
+        "firstEdition",
+        "signed",
+        "altered",
+        "graded",
+    ];
+    patch
+        .as_object()
+        .is_some_and(|obj| FACET_KEYS.iter().any(|k| obj.contains_key(*k)))
+}
+
+/// The `code` of one failed entry: CardTrader's own answer for a refusal
+/// (`cardtrader_http_429` says waiting helps), else the error's code, else empty.
+fn item_error_code(error: &ApiError) -> String {
+    error
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.get(sync::REFUSAL_CODE))
+        .and_then(Value::as_str)
+        .or(error.code.as_deref())
+        .unwrap_or_default()
+        .to_string()
+}
 
 /// `PATCH /api/marketplace-listings?action=bulk` — apply one partial listing
 /// patch (or bulk unlist via `{ "status": "inactive" }`) across up to 500
-/// selected listings in a single authenticated request, preserving every
-/// transactional invariant of [`update_listing_guarded`] (row lock, pricing
-/// group ownership guard, CardTrader sibling handover, facet sync, and outbox
-/// enqueue) while kicking sync once at the end.
+/// selected listings (capped at 40 when mutating CardTrader-synced facets so
+/// synchronous CardTrader facet verification stays well under HTTP timeouts)
+/// in a single authenticated request, preserving every transactional invariant
+/// of [`update_listing_guarded`] while kicking sync once at the end.
 #[allow(clippy::result_large_err)]
 async fn bulk_patch_listings(
     state: &DomainState,
@@ -1484,13 +1522,18 @@ async fn bulk_patch_listings(
         return Err(ApiError::bad_request("patch must set at least one field."));
     }
 
-    let mut ids: Vec<String> = Vec::with_capacity(raw_ids.len().min(BULK_PATCH_MAX_IDS));
+    let max_ids = if patch_mutates_ct_facets(&patch) {
+        BULK_FACET_PATCH_MAX_IDS
+    } else {
+        BULK_PATCH_MAX_IDS
+    };
+    let mut ids: Vec<String> = Vec::with_capacity(raw_ids.len().min(max_ids));
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for raw in raw_ids {
         let id = clean_listing_id(raw.as_str().unwrap_or(""));
         if !id.is_empty() && seen.insert(id.clone()) {
             ids.push(id);
-            if ids.len() >= BULK_PATCH_MAX_IDS {
+            if ids.len() >= max_ids {
                 break;
             }
         }
@@ -1502,6 +1545,7 @@ async fn bulk_patch_listings(
             "removed": [],
             "failed": [],
             "leftPricingGroups": [],
+            "leftSharedProduct": [],
         }));
     }
 
@@ -1518,13 +1562,14 @@ async fn bulk_patch_listings(
     let mut removed: Vec<String> = Vec::new();
     let mut failed: Vec<Value> = Vec::new();
     let mut left_groups: Vec<Value> = Vec::new();
+    let mut left_product: Vec<String> = Vec::new();
     let mut any_queued = false;
     let mut invalidated: std::collections::HashSet<(String, String)> =
         std::collections::HashSet::new();
 
     for id in ids {
         match update_listing_bulk_item(state, claims, &id, &patch, &guard).await {
-            Ok((listing, outcome, queued, game, card_id)) => {
+            Ok((listing, outcome, queued, game, card_id, left_shared)) => {
                 if queued {
                     any_queued = true;
                 }
@@ -1534,6 +1579,11 @@ async fn bulk_patch_listings(
                 if let Some((gid, gname)) = outcome.left {
                     left_groups.push(json!({ "id": id, "groupId": gid, "groupName": gname }));
                 }
+                // No PUT and no facet write tells the caller of this one, so the
+                // answer names the listing that left its product.
+                if left_shared {
+                    left_product.push(id.clone());
+                }
                 if is_unlist {
                     removed.push(id);
                 } else {
@@ -1541,7 +1591,8 @@ async fn bulk_patch_listings(
                 }
             }
             Err(err) => {
-                failed.push(json!({ "id": id, "error": err.message }));
+                let code = item_error_code(&err);
+                failed.push(json!({ "id": id, "error": err.message, "code": code }));
             }
         }
     }
@@ -1559,7 +1610,49 @@ async fn bulk_patch_listings(
         "removed": removed,
         "failed": failed,
         "leftPricingGroups": left_groups,
+        "leftSharedProduct": left_product,
     }))
+}
+
+/// The only patch an operator may send: a grade alone, and one of the five codes
+/// Pokoin stores (`NM, SP, MP, PL, Poor`) exactly as written — the save stores the
+/// word it is given, so a long spelling like "Excellent" would land on the row. A
+/// second key would mean a second permission; both are refused here, not trusted to
+/// a caller.
+fn operator_patch_only_a_grade(patch: &Value) -> bool {
+    let Some(keys) = patch.as_object().filter(|keys| keys.len() == 1) else {
+        return false;
+    };
+    let Some(spelled) = keys.get("condition").and_then(Value::as_str) else {
+        return false;
+    };
+    pokoin_external::price_check::CT_CONDITION_SETS
+        .iter()
+        .any(|(stored, _)| *stored == spelled)
+}
+
+/// The seller's own `PATCH /api/marketplace-listings?action=bulk` for a trusted
+/// operator job. Not a route: nothing authenticates the caller, so `seller_uid`
+/// is both the identity the path acts as and the only seller it can reach — the
+/// bulk item update matches `id` against it. The patch is a grade and nothing
+/// else; the uid must be one the caller is allowed to use.
+#[allow(clippy::result_large_err)]
+pub async fn operator_patch_listings(
+    state: &DomainState,
+    seller_uid: &str,
+    ids: &[String],
+    patch: &Value,
+) -> Result<Value, ApiError> {
+    if seller_uid.trim().is_empty() || ids.is_empty() || !operator_patch_only_a_grade(patch) {
+        return Err(ApiError::bad_request(
+            "An operator bulk gives the seller's own listings one grade.",
+        ));
+    }
+    let claims = crate::Claims {
+        uid: seller_uid.to_string(),
+        ..Default::default()
+    };
+    bulk_patch_listings(state, &claims, &json!({ "ids": ids, "patch": patch })).await
 }
 
 #[allow(clippy::result_large_err)]
@@ -1569,7 +1662,17 @@ async fn update_listing_bulk_item(
     id: &str,
     body: &Value,
     guard: &super::pricer::GroupGuard,
-) -> Result<(Value, super::pricer::GroupOutcome, bool, String, String), ApiError> {
+) -> Result<
+    (
+        Value,
+        super::pricer::GroupOutcome,
+        bool,
+        String,
+        String,
+        bool,
+    ),
+    ApiError,
+> {
     let uuid = uuid::Uuid::parse_str(id)
         .map_err(|_| ApiError::not_found("Listing not found for this seller."))?;
     let existing = sqlx::query_scalar::<_, Value>(
@@ -1606,6 +1709,7 @@ async fn update_listing_bulk_item(
     let status = live::field(body, "status", 20);
     let inactive = status == "inactive"
         || status == "sold_out"
+        || status == "paused"
         || (body.get("quantityAvailable").is_some()
             && live::number(&body["quantityAvailable"]) == 0.0);
     let sql = format!(
@@ -1676,6 +1780,18 @@ async fn update_listing_bulk_item(
     }
     let destroy = inactive && !source.is_empty() && !leaving;
     let edit = leave.or_else(|| sync::cardtrader_edit(&before, &row));
+    // A paused listing that stands alone on its product is destroyed: the event
+    // below carries the captured `source` to CardTrader, and the row is detached
+    // here, inside the transaction, so a later reconcile never re-links it or
+    // counts it as live stock. Inactive and sold-out keep their source
+    // (listing_unlist_flow.rs); only paused is cleared.
+    if destroy && status == "paused" {
+        sqlx::query(sync::LEAVE_GROUP_SQL)
+            .bind(uuid)
+            .bind(&source)
+            .execute(&mut *tx)
+            .await?;
+    }
     let queued = sync::enqueue(
         &mut tx,
         sync::event(
@@ -1720,7 +1836,7 @@ async fn update_listing_bulk_item(
     ) {
         object.insert("cardtrader".into(), write);
     }
-    Ok((listing, outcome, queued, game, card_id))
+    Ok((listing, outcome, queued, game, card_id, leaving))
 }
 pub(crate) async fn update_listing(
     state: &DomainState,
@@ -1771,6 +1887,7 @@ pub(crate) async fn update_listing_guarded(
     let status = live::field(body, "status", 20);
     let inactive = status == "inactive"
         || status == "sold_out"
+        || status == "paused"
         || (body.get("quantityAvailable").is_some()
             && live::number(&body["quantityAvailable"]) == 0.0);
     let sql=format!("with written as (update public.marketplace_user_listings set {} where id = $1::uuid and seller_uid = ${} returning *) select to_jsonb(written) as listing from written",sets.join(", "),values.len());
@@ -1838,6 +1955,18 @@ pub(crate) async fn update_listing_guarded(
     }
     let destroy = inactive && !source.is_empty() && !leaving;
     let edit = leave.or_else(|| sync::cardtrader_edit(&before, &row));
+    // A paused listing that stands alone on its product is destroyed: the event
+    // below carries the captured `source` to CardTrader, and the row is detached
+    // here, inside the transaction, so a later reconcile never re-links it or
+    // counts it as live stock. Inactive and sold-out keep their source
+    // (listing_unlist_flow.rs); only paused is cleared.
+    if destroy && status == "paused" {
+        sqlx::query(sync::LEAVE_GROUP_SQL)
+            .bind(uuid)
+            .bind(&source)
+            .execute(&mut *tx)
+            .await?;
+    }
     let queued=sync::enqueue(&mut tx,sync::event(&row,&json!({"sellerUid":claims.uid,"mutation":sync::mutation(&existing,body,&status),"destroyCardtrader":destroy,"sourceListingId":source,"cardtraderEdit":edit}),state.now_ms())).await?;
     // A facet change of a listing that stands alone on its product goes to
     // CardTrader here: inside the seller's request, under the row lock, before
@@ -1927,6 +2056,7 @@ async fn update_listing_run_price_inner(
     let status = live::field(body, "status", 20);
     let inactive = status == "inactive"
         || status == "sold_out"
+        || status == "paused"
         || (body.get("quantityAvailable").is_some()
             && live::number(&body["quantityAvailable"]) == 0.0);
     let sql = format!(
@@ -2000,6 +2130,18 @@ async fn update_listing_run_price_inner(
     }
     let destroy = inactive && !source.is_empty() && !leaving;
     let edit = leave.or_else(|| sync::cardtrader_edit(&before, &row));
+    // A paused listing that stands alone on its product is destroyed: the event
+    // below carries the captured `source` to CardTrader, and the row is detached
+    // here, inside the transaction, so a later reconcile never re-links it or
+    // counts it as live stock. Inactive and sold-out keep their source
+    // (listing_unlist_flow.rs); only paused is cleared.
+    if destroy && status == "paused" {
+        sqlx::query(sync::LEAVE_GROUP_SQL)
+            .bind(uuid)
+            .bind(&source)
+            .execute(&mut *tx)
+            .await?;
+    }
     let queued = sync::enqueue(
         &mut tx,
         sync::event(
@@ -2757,5 +2899,31 @@ mod tests {
             pokoin_external::cardtrader::push::listing_game(&listing),
             "magic"
         );
+    }
+
+    #[test]
+    fn an_operator_bulk_carries_one_grade_and_nothing_else() {
+        assert!(operator_patch_only_a_grade(&json!({ "condition": "SP" })));
+        assert!(!operator_patch_only_a_grade(&json!({})));
+        assert!(!operator_patch_only_a_grade(
+            &json!({ "status": "inactive" })
+        ));
+        assert!(!operator_patch_only_a_grade(&json!({
+            "condition": "SP",
+            "pricePkn": 3,
+        })));
+        assert!(!operator_patch_only_a_grade(&json!({ "condition": 4 })));
+        // Only the five stored codes pass: the save keeps the word it is given, so a
+        // blank one, an unknown grade, and one that only means a grade are refused.
+        assert!(!operator_patch_only_a_grade(
+            &json!({ "condition": "Gem Mint" })
+        ));
+        assert!(!operator_patch_only_a_grade(&json!({ "condition": "" })));
+        assert!(!operator_patch_only_a_grade(&json!({ "condition": "LP" })));
+        assert!(!operator_patch_only_a_grade(
+            &json!({ "condition": "Excellent" })
+        ));
+        assert!(operator_patch_only_a_grade(&json!({ "condition": "Poor" })));
+        assert!(!operator_patch_only_a_grade(&Value::Null));
     }
 }

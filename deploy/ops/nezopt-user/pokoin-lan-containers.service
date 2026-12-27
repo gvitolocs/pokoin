@@ -1,0 +1,35 @@
+[Unit]
+Description=Start the containers bound to the LAN address once that address exists
+# Docker starts before the host's link carries the address, so a container that publishes a port on it
+# fails its bind and is left alone: restart=unless-stopped only brings back a container that ran.
+
+[Service]
+Type=oneshot
+Environment=POKOIN_LAN_ADDRESS=192.168.178.47
+Environment=POKOIN_LAN_CONTAINERS="pokoin-marketplace-postgres-15t pokoin-leftover-cdn"
+EnvironmentFile=-%h/.config/pokoin/lan-containers.env
+# A container stopped on purpose and one whose start failed on the missing address are both "exited", and
+# an exit code separates them no better: it says nothing about why, and the boot time it would have to be
+# compared against moves whenever the clock is corrected. So the recorded fault is the only reason to start
+# one: an exited (or created) container is started when Docker wrote the bind error into .State.Error.
+# Anything else is named in one line and left be, and a running container says nothing at all. Nothing runs
+# while the address is on no interface, and the timer calls the unit again until it is. The unit fails on a
+# docker start that does not take, on a missing ip or docker, on an empty setting, on a daemon it cannot
+# reach, and on its start time limit; the shared drop-in reports a failed unit (service.d/90-alert.conf).
+ExecStart=/bin/bash -c '\
+set -f; \
+[ -n "$$POKOIN_LAN_ADDRESS" ] || { echo "no address set"; exit 1; }; \
+set -- $$POKOIN_LAN_CONTAINERS; [ $$# -gt 0 ] || { echo "no containers set"; exit 1; }; \
+command -v docker >/dev/null || { echo "docker not found"; exit 1; }; \
+addrs=$$(ip -o addr show) || { echo "ip failed"; exit 1; }; \
+[ -n "$$addrs" ] || { echo "ip failed"; exit 1; }; \
+[[ "$$addrs" == *" inet $$POKOIN_LAN_ADDRESS/"* ]] || exit 0; \
+rc=0; \
+for c in "$$@"; do d=$$(docker inspect -f "{{.State.Status}}|{{.State.ExitCode}}|{{.State.Error}}" "$$c" 2>&1) || { read -r m <<<"$$d"; echo "unknown $$c: $$m"; [[ "$$d" == *"Docker daemon"* || "$$d" == *"docker API"* ]] && rc=1; continue; }; \
+IFS="|" read -r st ec err <<<"$$d"; \
+if [ "$$st" = running ]; then continue; fi; \
+if [ "$$st" != exited ] && [ "$$st" != created ]; then echo "left stopped $$c (state $$st)"; continue; fi; \
+if [[ "$$err" == *"cannot assign requested address"* ]]; then docker start "$$c" >/dev/null && { echo "started $$c"; continue; }; echo "left stopped $$c (docker start failed)"; rc=1; continue; fi; \
+echo "left stopped $$c (exit $$ec, no bind fault recorded)"; \
+done; exit $$rc'
+TimeoutStartSec=2min

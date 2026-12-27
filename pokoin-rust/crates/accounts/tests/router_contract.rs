@@ -19,7 +19,7 @@ const DOCS: &str = "/databases/(default)/documents";
 /// The service token lives in the process environment, so every case that
 /// depends on it runs inside one test holding a lock. Parallel tests in this
 /// binary must not race on env mutation.
-static SERVICE_TOKEN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static SERVICE_TOKEN_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 
 async fn call(
@@ -176,6 +176,44 @@ async fn mobile_account_is_private_and_contains_only_the_callers_profile_and_bal
         })
     );
     assert!(transport.requests_to("someone-else").is_empty());
+}
+
+/// A `silverUntil` stored as an RFC 3339 string renders in the same millisecond
+/// ISO format as the timestamp form the account contract already asserts.
+#[tokio::test]
+async fn account_me_renders_a_string_silver_until_as_millisecond_iso() {
+    let transport = ScriptedTransport::new();
+    transport.on_json(
+        "/documents/users/string-silver",
+        200,
+        document(
+            &format!("projects/{TEST_PROJECT}{DOCS}/users/string-silver"),
+            serde_json::json!({ "silverUntil": { "stringValue": "2027-01-02T00:00:00Z" } }),
+        ),
+    );
+    transport.on_json(
+        "/documents/balances/string-silver",
+        200,
+        document(
+            &format!("projects/{TEST_PROJECT}{DOCS}/balances/string-silver"),
+            serde_json::json!({
+                "availablePkn": { "integerValue": "0" },
+                "lockedPkn": { "integerValue": "0" },
+            }),
+        ),
+    );
+    let app = router(test_state(&transport));
+    let token = sign_id_token(id_token_claims(
+        "string-silver",
+        "a@b.co",
+        chrono::Utc::now().timestamp(),
+    ));
+    let (status, body, _) = call(&app, "GET", "/api/account-me", Some(&token), None).await;
+    assert_eq!(status, StatusCode::OK, "body={body}");
+    assert_eq!(
+        body["silverUntil"],
+        serde_json::json!("2027-01-02T00:00:00.000Z")
+    );
 }
 
 #[tokio::test]
@@ -933,6 +971,342 @@ async fn marketplace_collection_remove_deletes_at_zero_quantity() {
     assert!(commit["writes"][0].get("delete").is_some());
 }
 
+/// One owned collection doc, answered on `GET`, plus the write the update answers with.
+fn script_collection_doc(transport: &Arc<ScriptedTransport>, id: &str, fields: serde_json::Value) {
+    let name = format!("projects/{TEST_PROJECT}{DOCS}/user_card_collections/{id}");
+    transport.on(&format!("user_card_collections/{id}"), move |_| {
+        HttpResponse::json(200, document(&name, fields.clone()))
+    });
+    transport.on_json(":commit", 200, serde_json::json!({ "writeResults": [{}] }));
+}
+
+fn owned_collection_token() -> String {
+    let now = chrono::Utc::now().timestamp();
+    sign_id_token(id_token_claims("user-1", "a@b.co", now))
+}
+
+fn collection_doc_fields(extra: serde_json::Value) -> serde_json::Value {
+    let mut fields = serde_json::json!({
+        "uid": { "stringValue": "user-1" },
+        "quantity": { "integerValue": "2" },
+        "ownershipType": { "stringValue": "physical" }
+    });
+    for (key, value) in extra.as_object().unwrap() {
+        fields[key.clone()] = value.clone();
+    }
+    fields
+}
+
+/// The fields of the single Firestore write the update sent.
+fn collection_commit_fields(transport: &Arc<ScriptedTransport>) -> serde_json::Value {
+    let commit: serde_json::Value =
+        serde_json::from_slice(&transport.requests_to(":commit")[0].body).unwrap();
+    commit["writes"][0]["update"]["fields"].clone()
+}
+
+#[tokio::test]
+async fn marketplace_collection_get_includes_the_persisted_trade_price() {
+    let transport = ScriptedTransport::new();
+    let doc = |id: &str, extra: serde_json::Value| {
+        serde_json::json!({ "document": document(
+            &format!("projects/{TEST_PROJECT}{DOCS}/user_card_collections/{id}"),
+            collection_doc_fields(extra)
+        ) })
+    };
+    script_run_query(
+        &transport,
+        serde_json::json!([
+            doc(
+                "scan:1",
+                serde_json::json!({
+                    "cardName": { "stringValue": "Pikachu" },
+                    "pricePkn": { "doubleValue": 250.5 },
+                    "forTrade": { "booleanValue": true }
+                })
+            ),
+            // The older field is the fallback while `pricePkn` is absent.
+            doc(
+                "scan:2",
+                serde_json::json!({
+                    "cardName": { "stringValue": "Eevee" },
+                    "tradeValuePkn": { "integerValue": "90" }
+                })
+            ),
+            doc(
+                "scan:3",
+                serde_json::json!({ "cardName": { "stringValue": "Ditto" } })
+            )
+        ]),
+    );
+    let app = router(test_state(&transport));
+    let (status, body, headers) = call(
+        &app,
+        "GET",
+        "/api/marketplace-collection",
+        Some(&owned_collection_token()),
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["cache-control"], "private, no-store");
+    // Collection order is by name: Ditto, Eevee, Pikachu.
+    let items = body["items"].as_array().unwrap();
+    assert_eq!(items[0]["cardName"], serde_json::json!("Ditto"));
+    assert!(items[0]["pricePkn"].is_null());
+    assert_eq!(items[0]["forTrade"], serde_json::json!(false));
+    assert_eq!(items[1]["pricePkn"], serde_json::json!(90));
+    assert_eq!(items[2]["pricePkn"], serde_json::json!(250.5));
+    assert_eq!(items[2]["forTrade"], serde_json::json!(true));
+}
+
+#[tokio::test]
+async fn marketplace_collection_update_persists_the_trade_price_and_for_trade() {
+    let transport = ScriptedTransport::new();
+    script_collection_doc(
+        &transport,
+        "scan:1",
+        collection_doc_fields(serde_json::json!({})),
+    );
+    let app = router(test_state(&transport));
+    let (status, body, headers) = call(
+        &app,
+        "POST",
+        "/api/marketplace-collection?action=update",
+        Some(&owned_collection_token()),
+        Some(serde_json::json!({ "itemId": "scan:1", "pricePkn": 250, "forTrade": true })),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["cache-control"], "private, no-store");
+    assert_eq!(body["ok"], serde_json::json!(true));
+    assert_eq!(body["itemId"], serde_json::json!("scan:1"));
+    // An integral price stays an integer, the Pokoin PKN convention.
+    assert_eq!(body["pricePkn"], serde_json::json!(250));
+    assert_eq!(body["forTrade"], serde_json::json!(true));
+
+    let fields = collection_commit_fields(&transport);
+    assert_eq!(
+        fields["pricePkn"],
+        serde_json::json!({ "integerValue": "250" })
+    );
+    assert_eq!(
+        fields["forTrade"],
+        serde_json::json!({ "booleanValue": true })
+    );
+    assert!(fields.get("quantity").is_none());
+    let commit: serde_json::Value =
+        serde_json::from_slice(&transport.requests_to(":commit")[0].body).unwrap();
+    let mask = commit["writes"][0]["updateMask"]["fieldPaths"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|path| path.as_str().unwrap().to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(mask, vec!["pricePkn", "forTrade", "updatedAt"]);
+
+    // A priced holding stays strictly not for sale: the write lands on the
+    // collection doc alone, never on a marketplace listing.
+    assert!(transport.requests_to(":commit").iter().all(|request| {
+        let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+        body["writes"].as_array().unwrap().iter().all(|write| {
+            write["update"]["name"]
+                .as_str()
+                .or_else(|| write["transform"]["document"].as_str())
+                .unwrap_or("")
+                .contains("user_card_collections")
+        })
+    }));
+}
+
+#[tokio::test]
+async fn marketplace_collection_update_price_and_trade_aliases_write_the_same_row() {
+    for action in ["price", "trade"] {
+        let transport = ScriptedTransport::new();
+        script_collection_doc(
+            &transport,
+            "scan:1",
+            collection_doc_fields(serde_json::json!({})),
+        );
+        let app = router(test_state(&transport));
+        let uri = format!("/api/marketplace-collection?action={action}");
+        let (status, body, _) = call(
+            &app,
+            "POST",
+            &uri,
+            Some(&owned_collection_token()),
+            Some(serde_json::json!({ "itemId": "scan:1", "pricePkn": 12.5, "forTrade": false })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["pricePkn"], serde_json::json!(12.5));
+        assert_eq!(body["forTrade"], serde_json::json!(false));
+        let fields = collection_commit_fields(&transport);
+        assert_eq!(
+            fields["pricePkn"],
+            serde_json::json!({ "doubleValue": 12.5 })
+        );
+    }
+}
+
+#[tokio::test]
+async fn marketplace_collection_update_clears_the_price_on_null_or_zero() {
+    for price in [serde_json::Value::Null, serde_json::json!(0)] {
+        let transport = ScriptedTransport::new();
+        script_collection_doc(
+            &transport,
+            "scan:1",
+            collection_doc_fields(serde_json::json!({ "pricePkn": { "doubleValue": 250.0 } })),
+        );
+        let app = router(test_state(&transport));
+        let (status, body, _) = call(
+            &app,
+            "POST",
+            "/api/marketplace-collection?action=update",
+            Some(&owned_collection_token()),
+            Some(serde_json::json!({ "itemId": "scan:1", "pricePkn": price })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body["pricePkn"].is_null());
+        // A clear is a null field, and an omitted `forTrade` is left untouched.
+        let fields = collection_commit_fields(&transport);
+        assert_eq!(
+            fields["pricePkn"],
+            serde_json::json!({ "nullValue": serde_json::Value::Null })
+        );
+        assert!(fields.get("forTrade").is_none());
+    }
+}
+
+#[tokio::test]
+async fn marketplace_collection_update_rejects_a_negative_invalid_or_oversized_price() {
+    for price in [
+        serde_json::json!(-5),
+        serde_json::json!("250"),
+        serde_json::json!(true),
+        serde_json::json!(100_000_001),
+    ] {
+        let transport = ScriptedTransport::new();
+        script_collection_doc(
+            &transport,
+            "scan:1",
+            collection_doc_fields(serde_json::json!({})),
+        );
+        let app = router(test_state(&transport));
+        let (status, body, _) = call(
+            &app,
+            "POST",
+            "/api/marketplace-collection?action=update",
+            Some(&owned_collection_token()),
+            Some(serde_json::json!({ "itemId": "scan:1", "pricePkn": price })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            body,
+            serde_json::json!({ "error": "Trade price must be a positive amount." })
+        );
+        assert!(transport.requests_to(":commit").is_empty());
+    }
+}
+
+#[tokio::test]
+async fn marketplace_collection_update_refuses_another_owners_item_with_404() {
+    let transport = ScriptedTransport::new();
+    transport.on("user_card_collections/scan:1", |_| {
+        HttpResponse::json(
+            200,
+            document(
+                &format!("projects/{TEST_PROJECT}{DOCS}/user_card_collections/scan:1"),
+                serde_json::json!({
+                    "uid": { "stringValue": "someone-else" },
+                    "quantity": { "integerValue": "1" }
+                }),
+            ),
+        )
+    });
+    let app = router(test_state(&transport));
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/marketplace-collection?action=update",
+        Some(&owned_collection_token()),
+        Some(serde_json::json!({ "itemId": "scan:1", "pricePkn": 250 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        body,
+        serde_json::json!({ "error": "Collection item not found." })
+    );
+    assert!(transport.requests_to(":commit").is_empty());
+}
+
+#[tokio::test]
+async fn marketplace_collection_update_refuses_for_trade_on_an_nft_holding() {
+    let transport = ScriptedTransport::new();
+    script_collection_doc(
+        &transport,
+        "scan:1",
+        collection_doc_fields(serde_json::json!({ "ownershipType": { "stringValue": "nft" } })),
+    );
+    let app = router(test_state(&transport));
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/marketplace-collection?action=update",
+        Some(&owned_collection_token()),
+        Some(serde_json::json!({ "itemId": "scan:1", "forTrade": true })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body,
+        serde_json::json!({ "error": "NFT holdings are not listed for trade." })
+    );
+    assert!(transport.requests_to(":commit").is_empty());
+}
+
+#[tokio::test]
+async fn marketplace_collection_update_needs_a_field_and_an_item_id() {
+    let transport = ScriptedTransport::new();
+    script_collection_doc(
+        &transport,
+        "scan:1",
+        collection_doc_fields(serde_json::json!({})),
+    );
+    let app = router(test_state(&transport));
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/marketplace-collection?action=update",
+        Some(&owned_collection_token()),
+        Some(serde_json::json!({ "itemId": "scan:1" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body,
+        serde_json::json!({ "error": "Nothing to update on this collection item." })
+    );
+
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/marketplace-collection?action=update",
+        Some(&owned_collection_token()),
+        Some(serde_json::json!({ "pricePkn": 250 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        body,
+        serde_json::json!({ "error": "Collection item id is required." })
+    );
+}
+
 #[tokio::test]
 async fn news_comments_get_requires_a_valid_article_id() {
     let transport = ScriptedTransport::new();
@@ -1323,7 +1697,7 @@ async fn the_wrong_method_is_rejected_with_an_allow_header() {
 
 #[tokio::test]
 async fn poko_market_requires_a_service_token_and_valid_tool() {
-    let _guard = SERVICE_TOKEN_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let _guard = SERVICE_TOKEN_LOCK.lock().await;
     std::env::remove_var("POKO_MARKET_SERVICE_TOKEN");
     std::env::remove_var("POKONTACT_SERVICE_TOKEN");
 
@@ -1367,7 +1741,7 @@ async fn poko_market_requires_a_service_token_and_valid_tool() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(
         body["error"].as_str().unwrap(),
-        "unknown tool; expected one of resolve_card, card_quote, card_market_offers, card_ocr, card_liquidity, collection_quote, suggest_cards, market_snapshot, top_movers, top_sellers, card_sales, card_price_history, deal_check, set_sales, recent_sales, artist_cards, set_info"
+        "unknown tool; expected one of resolve_card, card_quote, card_market_offers, card_ocr, card_liquidity, collection_quote, suggest_cards, market_snapshot, top_movers, top_sellers, card_sales, card_price_history, deal_check, set_sales, recent_sales, artist_cards, set_info, market_prices, compute_arbitrage"
     );
     std::env::remove_var("POKO_MARKET_SERVICE_TOKEN");
     std::env::remove_var("POKONTACT_SERVICE_TOKEN");
@@ -1375,7 +1749,7 @@ async fn poko_market_requires_a_service_token_and_valid_tool() {
 
 #[tokio::test]
 async fn poko_market_validates_input_before_querying_the_database() {
-    let _guard = SERVICE_TOKEN_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let _guard = SERVICE_TOKEN_LOCK.lock().await;
     std::env::set_var("POKO_MARKET_SERVICE_TOKEN", "s3cret");
 
     let transport = ScriptedTransport::new();
@@ -1406,6 +1780,85 @@ async fn poko_market_validates_input_before_querying_the_database() {
     }
     std::env::remove_var("POKO_MARKET_SERVICE_TOKEN");
     std::env::remove_var("POKONTACT_SERVICE_TOKEN");
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn poko_market_accepts_the_price_and_arbitrage_tools() {
+    let _guard = SERVICE_TOKEN_LOCK.lock().await;
+    std::env::set_var("POKO_MARKET_SERVICE_TOKEN", "s3cret");
+
+    let transport = ScriptedTransport::new();
+    let app = router(test_state_with_db(&transport));
+
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/poko-market",
+        Some("s3cret"),
+        Some(serde_json::json!({
+            "tool": "compute_arbitrage",
+            "params": { "buyMarket": "cardmarket", "sellMarket": "cardmarket" }
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"], "buyMarket and sellMarket must be different");
+
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/poko-market",
+        Some("s3cret"),
+        Some(serde_json::json!({
+            "tool": "market_prices",
+            "params": { "language": "not-a-language" }
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["error"],
+        "language must be a print language such as EN, IT, or JP"
+    );
+
+    std::env::remove_var("POKO_MARKET_SERVICE_TOKEN");
+    std::env::remove_var("POKONTACT_SERVICE_TOKEN");
+}
+
+#[tokio::test]
+async fn marketplace_prices_is_data_only_and_rejects_a_bad_language() {
+    let transport = ScriptedTransport::new();
+    let app = router(test_state_with_db(&transport));
+    let (status, body, _) = call(
+        &app,
+        "GET",
+        "/api/marketplace-prices?language=not-a-language",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["error"],
+        "language must be a print language such as EN, IT, or JP"
+    );
+    assert!(body.get("spread").is_none(), "{body}");
+}
+
+#[tokio::test]
+async fn marketplace_prices_arbitrage_route_is_not_mounted() {
+    let transport = ScriptedTransport::new();
+    let app = router(test_state(&transport));
+    let (status, _body, _) = call(
+        &app,
+        "GET",
+        "/api/marketplace-cross-market-arbitrage",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -1880,7 +2333,7 @@ async fn poko_connect_firebase_actions_need_a_bearer() {
 
 #[tokio::test]
 async fn poko_connect_service_token_flow() {
-    let _guard = SERVICE_TOKEN_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let _guard = SERVICE_TOKEN_LOCK.lock().await;
     std::env::remove_var("POKO_MARKET_SERVICE_TOKEN");
     std::env::remove_var("POKONTACT_SERVICE_TOKEN");
 
@@ -2367,7 +2820,7 @@ async fn poko_personal_context_is_post_only() {
 async fn poko_personal_context_requires_a_bearer_or_the_service_token() {
     // The service token is process-global, so every test that clears it must
     // hold the same lock.
-    let _guard = SERVICE_TOKEN_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let _guard = SERVICE_TOKEN_LOCK.lock().await;
     std::env::remove_var("POKO_MARKET_SERVICE_TOKEN");
     std::env::remove_var("POKONTACT_SERVICE_TOKEN");
     let transport = ScriptedTransport::new();
@@ -2411,7 +2864,7 @@ async fn poko_personal_context_validates_the_action() {
 
 #[tokio::test]
 async fn poko_personal_context_requires_a_user_for_the_service_path() {
-    let _guard = SERVICE_TOKEN_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let _guard = SERVICE_TOKEN_LOCK.lock().await;
     std::env::set_var("POKO_MARKET_SERVICE_TOKEN", "s3cret");
     let transport = ScriptedTransport::new();
     let app = router(test_state(&transport));
@@ -2548,7 +3001,7 @@ async fn marketplace_associate_admin_claim_skips_the_profile_lookup() {
 
 #[tokio::test]
 async fn poko_bets_is_post_only_and_needs_the_service_token() {
-    let _guard = SERVICE_TOKEN_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let _guard = SERVICE_TOKEN_LOCK.lock().await;
     std::env::remove_var("POKO_MARKET_SERVICE_TOKEN");
     std::env::remove_var("POKONTACT_SERVICE_TOKEN");
     let transport = ScriptedTransport::new();
@@ -2607,7 +3060,7 @@ async fn poko_bets_is_post_only_and_needs_the_service_token() {
 
 #[tokio::test]
 async fn poko_bets_stake_rejects_bad_input_before_touching_any_store() {
-    let _guard = SERVICE_TOKEN_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let _guard = SERVICE_TOKEN_LOCK.lock().await;
     std::env::set_var("POKO_MARKET_SERVICE_TOKEN", "bets-secret");
     let transport = ScriptedTransport::new();
     let app = router(test_state_with_db(&transport));
@@ -2655,7 +3108,7 @@ async fn poko_bets_stake_rejects_bad_input_before_touching_any_store() {
 /// exactly the pot, and a replay must be a no-op.
 #[tokio::test]
 async fn poko_bets_settle_pays_the_pot_exactly_and_is_idempotent() {
-    let _guard = SERVICE_TOKEN_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let _guard = SERVICE_TOKEN_LOCK.lock().await;
     std::env::set_var("POKO_MARKET_SERVICE_TOKEN", "bets-secret");
     let transport = ScriptedTransport::new();
 
@@ -3050,8 +3503,102 @@ async fn poko_chat_history_is_the_default_get_action() {
 }
 
 #[tokio::test]
+async fn poko_chat_history_exposes_sync_prompt_metadata_and_omits_it_otherwise() {
+    let transport = ScriptedTransport::new();
+    // Firestore answers DESC; the handler reverses the page into chat order.
+    transport.on_method("POST", ":runQuery", |_| {
+        HttpResponse::json(
+            200,
+            serde_json::json!([
+                { "document": document(
+                    &format!("projects/{TEST_PROJECT}{DOCS}/poko_conversations/user-1/events/evt_prompt"),
+                    serde_json::json!({
+                        "role": { "stringValue": "assistant" },
+                        "text": { "stringValue": "3 CardTrader listings are not on Pokoin yet." },
+                        "source": { "stringValue": "cardtrader_sync_prompt" },
+                        "metadata": { "mapValue": { "fields": {
+                            "kind": { "stringValue": "cardtrader_sync_prompt" },
+                            "batchId": { "stringValue": "batch-1" },
+                            "truncated": { "booleanValue": false },
+                            "productIds": { "arrayValue": { "values": [
+                                { "stringValue": "ct-1" }, { "stringValue": "ct-2" }] } },
+                            "items": { "arrayValue": { "values": [
+                                { "mapValue": { "fields": {
+                                    "ctProductId": { "stringValue": "ct-1" },
+                                    "cardName": { "stringValue": "Pikachu" },
+                                    "mismatchKind": { "stringValue": "ct_only" } } } }
+                            ] } }
+                        } } },
+                        "createdAt": { "timestampValue": "2026-12-20T00:00:00Z" }
+                    })) },
+                { "document": document(
+                    &format!("projects/{TEST_PROJECT}{DOCS}/poko_conversations/user-1/events/evt_plain"),
+                    serde_json::json!({
+                        "role": { "stringValue": "user" },
+                        "text": { "stringValue": "quanto vale Pikachu?" },
+                        "createdAt": { "timestampValue": "2026-12-19T00:00:00Z" }
+                    })) }
+            ]),
+        )
+    });
+    let app = router(test_state(&transport));
+    let now = chrono::Utc::now().timestamp();
+    let token = sign_id_token(id_token_claims("user-1", "a@b.co", now));
+
+    let (status, body, _) = call(
+        &app,
+        "GET",
+        "/api/poko-chat?action=history",
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body={body}");
+    let events = body["events"].as_array().unwrap();
+    assert_eq!(events.len(), 2);
+
+    // An ordinary turn keeps the shape it always had: no metadata key at all.
+    assert_eq!(events[0]["id"], serde_json::json!("evt_plain"));
+    assert!(events[0].get("metadata").is_none(), "body={body}");
+
+    let prompt = &events[1];
+    assert_eq!(prompt["id"], serde_json::json!("evt_prompt"));
+    assert_eq!(
+        prompt["source"],
+        serde_json::json!("cardtrader_sync_prompt")
+    );
+    assert_eq!(
+        prompt["metadata"]["kind"],
+        serde_json::json!("cardtrader_sync_prompt")
+    );
+    assert_eq!(prompt["metadata"]["batchId"], serde_json::json!("batch-1"));
+    assert_eq!(prompt["metadata"]["truncated"], serde_json::json!(false));
+    assert_eq!(
+        prompt["metadata"]["productIds"],
+        serde_json::json!(["ct-1", "ct-2"])
+    );
+    assert_eq!(
+        prompt["metadata"]["items"][0]["ctProductId"],
+        serde_json::json!("ct-1")
+    );
+    assert_eq!(
+        prompt["metadata"]["items"][0]["mismatchKind"],
+        serde_json::json!("ct_only")
+    );
+}
+
+#[tokio::test]
 async fn poko_chat_post_needs_a_message_card_or_image() {
     let transport = ScriptedTransport::new();
+    transport.on("users/user-1", |_| {
+        HttpResponse::json(
+            200,
+            document(
+                &format!("projects/{TEST_PROJECT}{DOCS}/users/user-1"),
+                serde_json::json!({ "silverUntil": { "timestampValue": "2099-01-01T00:00:00Z" } }),
+            ),
+        )
+    });
     let app = router(test_state(&transport));
     let now = chrono::Utc::now().timestamp();
     let token = sign_id_token(id_token_claims("user-1", "a@b.co", now));
@@ -3068,12 +3615,21 @@ async fn poko_chat_post_needs_a_message_card_or_image() {
 /// turn is still persisted — never a locally scripted answer.
 #[tokio::test]
 async fn poko_chat_falls_back_truthfully_when_the_assistant_is_unreachable() {
-    let _guard = SERVICE_TOKEN_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let _guard = SERVICE_TOKEN_LOCK.lock().await;
     std::env::remove_var("POKO_CHAT_URL");
     std::env::remove_var("POKONTACT_SERVICE_URL");
     std::env::remove_var("POKO_API_TOKEN");
     std::env::remove_var("POKONTACT_SERVICE_TOKEN");
     let transport = ScriptedTransport::new();
+    transport.on("users/user-1", |_| {
+        HttpResponse::json(
+            200,
+            document(
+                &format!("projects/{TEST_PROJECT}{DOCS}/users/user-1"),
+                serde_json::json!({ "silverUntil": { "timestampValue": "2099-01-01T00:00:00Z" } }),
+            ),
+        )
+    });
     transport.on_method("POST", ":commit", |request| {
         let body: serde_json::Value =
             serde_json::from_slice(&request.body).unwrap_or(serde_json::Value::Null);
@@ -3147,13 +3703,325 @@ async fn poko_chat_falls_back_truthfully_when_the_assistant_is_unreachable() {
     );
 }
 
+/// A signed-in account with no Silver grant is refused before body parsing,
+/// photo identification, any assistant call or any transcript write.
+#[tokio::test]
+async fn poko_chat_post_without_silver_is_refused_and_writes_nothing() {
+    let transport = ScriptedTransport::new();
+    transport.on("users/plaincollector", |_| {
+        HttpResponse::json(
+            200,
+            document(
+                &format!("projects/{TEST_PROJECT}{DOCS}/users/plaincollector"),
+                serde_json::json!({ "username": { "stringValue": "plain" } }),
+            ),
+        )
+    });
+    transport.on_method("POST", ":commit", |request| {
+        let body: serde_json::Value =
+            serde_json::from_slice(&request.body).unwrap_or(serde_json::Value::Null);
+        let count = body["writes"].as_array().map(Vec::len).unwrap_or(0);
+        HttpResponse::json(
+            200,
+            serde_json::json!({ "writeResults": vec![serde_json::json!({}); count] }),
+        )
+    });
+    let app = router(test_state(&transport));
+    let now = chrono::Utc::now().timestamp();
+    let token = sign_id_token(id_token_claims("plaincollector", "a@b.co", now));
+
+    // A message plus a photo under the caller's own chat-photo path: the refusal
+    // must come before the photo scanner runs on it.
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/poko-chat",
+        Some(&token),
+        Some(serde_json::json!({
+            "message": "quanto vale Pikachu?",
+            "images": ["https://api.pokoin.com/api/user-photos/chat/plaincollector/0123456789abcdef.jpg"],
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "body={body}");
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "error": "Poko Pro AI is part of Pokoin Silver.",
+            "code": "silver_required",
+        })
+    );
+    assert!(transport.requests_to(":commit").is_empty());
+    assert!(transport.requests_to("identify").is_empty());
+
+    // An empty body is refused for membership, not as a validation error, which
+    // proves the gate runs before body parsing.
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/poko-chat",
+        Some(&token),
+        Some(serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "body={body}");
+    assert_eq!(body["code"], serde_json::json!("silver_required"));
+    assert!(transport.requests_to(":commit").is_empty());
+}
+
+/// An unlisted user document (the read finds nothing) is refused the same way.
+#[tokio::test]
+async fn poko_chat_post_without_a_user_document_is_refused() {
+    let transport = ScriptedTransport::new();
+    transport.on("users/ghost-user", |_| {
+        HttpResponse::json(404, serde_json::json!({}))
+    });
+    let app = router(test_state(&transport));
+    let now = chrono::Utc::now().timestamp();
+    let token = sign_id_token(id_token_claims("ghost-user", "a@b.co", now));
+
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/poko-chat",
+        Some(&token),
+        Some(serde_json::json!({ "message": "hi" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "body={body}");
+    assert_eq!(body["code"], serde_json::json!("silver_required"));
+}
+
+/// An account whose `silverUntil` is in the future clears the gate and reaches
+/// the assistant path: with no Poko service configured it gets the documented
+/// fallback and the turn is still persisted.
+#[tokio::test]
+async fn poko_chat_post_with_a_future_silver_until_clears_the_gate() {
+    let _guard = SERVICE_TOKEN_LOCK.lock().await;
+    std::env::remove_var("POKO_CHAT_URL");
+    std::env::remove_var("POKONTACT_SERVICE_URL");
+    std::env::remove_var("POKO_API_TOKEN");
+    std::env::remove_var("POKONTACT_SERVICE_TOKEN");
+    let transport = ScriptedTransport::new();
+    transport.on("users/member-user", |_| {
+        HttpResponse::json(
+            200,
+            document(
+                &format!("projects/{TEST_PROJECT}{DOCS}/users/member-user"),
+                serde_json::json!({ "silverUntil": { "timestampValue": "2099-01-01T00:00:00Z" } }),
+            ),
+        )
+    });
+    transport.on_method("POST", ":commit", |request| {
+        let body: serde_json::Value =
+            serde_json::from_slice(&request.body).unwrap_or(serde_json::Value::Null);
+        let count = body["writes"].as_array().map(Vec::len).unwrap_or(0);
+        HttpResponse::json(
+            200,
+            serde_json::json!({ "writeResults": vec![serde_json::json!({}); count] }),
+        )
+    });
+    let app = router(test_state(&transport));
+    let now = chrono::Utc::now().timestamp();
+    let token = sign_id_token(id_token_claims("member-user", "a@b.co", now));
+
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/poko-chat",
+        Some(&token),
+        Some(serde_json::json!({ "message": "quanto vale Pikachu?" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body={body}");
+    assert_eq!(body["ok"], serde_json::json!(false));
+    assert_eq!(body["source"], serde_json::json!("unavailable"));
+    assert!(!transport.requests_to(":commit").is_empty());
+}
+
+/// An admin clears the gate without a `silverUntil` and reaches the same
+/// assistant fallback.
+#[tokio::test]
+async fn poko_chat_post_as_admin_clears_the_gate() {
+    let _guard = SERVICE_TOKEN_LOCK.lock().await;
+    std::env::remove_var("POKO_CHAT_URL");
+    std::env::remove_var("POKONTACT_SERVICE_URL");
+    std::env::remove_var("POKO_API_TOKEN");
+    std::env::remove_var("POKONTACT_SERVICE_TOKEN");
+    let transport = ScriptedTransport::new();
+    transport.on("users/admin-user", |_| {
+        HttpResponse::json(
+            200,
+            document(
+                &format!("projects/{TEST_PROJECT}{DOCS}/users/admin-user"),
+                serde_json::json!({ "admin": { "booleanValue": true } }),
+            ),
+        )
+    });
+    transport.on_method("POST", ":commit", |request| {
+        let body: serde_json::Value =
+            serde_json::from_slice(&request.body).unwrap_or(serde_json::Value::Null);
+        let count = body["writes"].as_array().map(Vec::len).unwrap_or(0);
+        HttpResponse::json(
+            200,
+            serde_json::json!({ "writeResults": vec![serde_json::json!({}); count] }),
+        )
+    });
+    let app = router(test_state(&transport));
+    let now = chrono::Utc::now().timestamp();
+    let token = sign_id_token(id_token_claims("admin-user", "a@b.co", now));
+
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/poko-chat",
+        Some(&token),
+        Some(serde_json::json!({ "message": "quanto vale Pikachu?" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body={body}");
+    assert_eq!(body["ok"], serde_json::json!(false));
+    assert_eq!(body["source"], serde_json::json!("unavailable"));
+    assert!(!transport.requests_to(":commit").is_empty());
+}
+
+/// A non-member still reads their transcript: the history branch is open to all
+/// and takes no membership read.
+#[tokio::test]
+async fn poko_chat_non_member_history_is_open() {
+    let transport = ScriptedTransport::new();
+    transport.on_method("POST", ":runQuery", |_| {
+        HttpResponse::json(200, serde_json::json!([]))
+    });
+    let app = router(test_state(&transport));
+    let now = chrono::Utc::now().timestamp();
+    let token = sign_id_token(id_token_claims("plain-user", "a@b.co", now));
+
+    let (status, body, _) = call(
+        &app,
+        "GET",
+        "/api/poko-chat?action=history",
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body={body}");
+    assert_eq!(body["ok"], serde_json::json!(true));
+    assert!(transport.requests_to("users/plain-user").is_empty());
+}
+
+/// A `silverUntil` in the past grants nothing: the POST is refused.
+#[tokio::test]
+async fn poko_chat_expired_silver_until_is_refused() {
+    let transport = ScriptedTransport::new();
+    transport.on("users/stale-user", |_| {
+        HttpResponse::json(
+            200,
+            document(
+                &format!("projects/{TEST_PROJECT}{DOCS}/users/stale-user"),
+                serde_json::json!({ "silverUntil": { "timestampValue": "2000-01-01T00:00:00Z" } }),
+            ),
+        )
+    });
+    let app = router(test_state(&transport));
+    let now = chrono::Utc::now().timestamp();
+    let token = sign_id_token(id_token_claims("stale-user", "a@b.co", now));
+
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/poko-chat",
+        Some(&token),
+        Some(serde_json::json!({ "message": "hi" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "body={body}");
+    assert_eq!(body["code"], serde_json::json!("silver_required"));
+}
+
+/// Each admin field clears the gate: `isAdmin` true, `role` trimmed and
+/// lowercased, and a `roles` entry matched case-insensitively.
+#[tokio::test]
+async fn poko_chat_admin_fields_clear_the_gate() {
+    let cases = [
+        serde_json::json!({ "isAdmin": { "booleanValue": true } }),
+        serde_json::json!({ "role": { "stringValue": " Admin " } }),
+        serde_json::json!({ "roles": { "arrayValue": { "values": [{ "stringValue": "ADMIN" }] } } }),
+    ];
+    for (index, fields) in cases.into_iter().enumerate() {
+        let uid = format!("admincase{index}");
+        let transport = ScriptedTransport::new();
+        let name = format!("projects/{TEST_PROJECT}{DOCS}/users/{uid}");
+        transport.on(&format!("users/{uid}"), move |_| {
+            HttpResponse::json(200, document(&name, fields.clone()))
+        });
+        transport.on_method("POST", ":commit", |request| {
+            let body: serde_json::Value =
+                serde_json::from_slice(&request.body).unwrap_or(serde_json::Value::Null);
+            let count = body["writes"].as_array().map(Vec::len).unwrap_or(0);
+            HttpResponse::json(
+                200,
+                serde_json::json!({ "writeResults": vec![serde_json::json!({}); count] }),
+            )
+        });
+        let app = router(test_state(&transport));
+        let token = sign_id_token(id_token_claims(
+            &uid,
+            "a@b.co",
+            chrono::Utc::now().timestamp(),
+        ));
+
+        let (status, body, _) = call(
+            &app,
+            "POST",
+            "/api/poko-chat",
+            Some(&token),
+            Some(serde_json::json!({ "message": "hi" })),
+        )
+        .await;
+        assert_ne!(status, StatusCode::FORBIDDEN, "case {index} body={body}");
+        assert_ne!(
+            body["code"],
+            serde_json::json!("silver_required"),
+            "case {index} body={body}"
+        );
+    }
+}
+
+/// When the user document cannot be read the question is never answered: no
+/// success status and no transcript write.
+#[tokio::test]
+async fn poko_chat_user_document_read_failure_is_not_answered() {
+    let transport = ScriptedTransport::new();
+    transport.on("users/flaky-user", |_| {
+        HttpResponse::json(
+            500,
+            serde_json::json!({ "error": { "message": "read failed" } }),
+        )
+    });
+    let app = router(test_state(&transport));
+    let now = chrono::Utc::now().timestamp();
+    let token = sign_id_token(id_token_claims("flaky-user", "a@b.co", now));
+
+    let (status, _body, _) = call(
+        &app,
+        "POST",
+        "/api/poko-chat",
+        Some(&token),
+        Some(serde_json::json!({ "message": "hi" })),
+    )
+    .await;
+    assert!(!status.is_success(), "status={status}");
+    assert!(transport.requests_to(":commit").is_empty());
+}
+
 // ---------------------------------------------------------------------------
 // poko-bot-chat
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
 async fn poko_bot_chat_requires_the_service_token_and_a_valid_turn() {
-    let _guard = SERVICE_TOKEN_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let _guard = SERVICE_TOKEN_LOCK.lock().await;
     std::env::remove_var("POKO_MARKET_SERVICE_TOKEN");
     std::env::remove_var("POKONTACT_SERVICE_TOKEN");
 
@@ -3300,7 +4168,7 @@ async fn portfolio_reports_an_unconfigured_catalog_truthfully() {
 /// A non-Pokemon game resolves its own catalog URL instead of the default.
 #[tokio::test]
 async fn portfolio_resolves_a_per_game_catalog_url() {
-    let _guard = SERVICE_TOKEN_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let _guard = SERVICE_TOKEN_LOCK.lock().await;
     std::env::remove_var("MARKETPLACE_DATABASE_URL");
     std::env::remove_var("DATABASE_URL");
     std::env::set_var(

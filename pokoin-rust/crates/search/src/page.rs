@@ -6,9 +6,8 @@ use unicode_normalization::UnicodeNormalization;
 
 static COLLECTOR: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(^|[^0-9])([0-9]{1,4}[a-z]?)/([0-9]{1,4})([^0-9]|$)").unwrap());
-static COLLECTOR_ANY: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(^|[^0-9])[0-9]{1,4}[a-z]?/[0-9]{1,4}([^0-9]|$)").unwrap()
-});
+static COLLECTOR_ANY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(^|[^0-9])[0-9]{1,4}[a-z]?/[0-9]{1,4}([^0-9]|$)").unwrap());
 
 #[derive(Clone, Debug)]
 pub struct SearchCandidate {
@@ -78,8 +77,19 @@ fn collector_key(value: &str) -> String {
     let Some(caps) = COLLECTOR.captures(&folded) else {
         return String::new();
     };
-    let left: i64 = caps.get(2).and_then(|m| m.as_str().trim_end_matches(|c: char| c.is_ascii_alphabetic()).parse().ok()).unwrap_or(0);
-    let right: i64 = caps.get(3).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
+    let left: i64 = caps
+        .get(2)
+        .and_then(|m| {
+            m.as_str()
+                .trim_end_matches(|c: char| c.is_ascii_alphabetic())
+                .parse()
+                .ok()
+        })
+        .unwrap_or(0);
+    let right: i64 = caps
+        .get(3)
+        .and_then(|m| m.as_str().parse().ok())
+        .unwrap_or(0);
     if left == 0 || right == 0 {
         return String::new();
     }
@@ -97,8 +107,16 @@ pub fn rank_rows(rows: &mut [SearchRow], query: &str) {
         return;
     }
     rows.sort_by(|left, right| {
-        let left_match = if collector_key(&left.card_number) == wanted { 0 } else { 1 };
-        let right_match = if collector_key(&right.card_number) == wanted { 0 } else { 1 };
+        let left_match = if collector_key(&left.card_number) == wanted {
+            0
+        } else {
+            1
+        };
+        let right_match = if collector_key(&right.card_number) == wanted {
+            0
+        } else {
+            1
+        };
         left_match.cmp(&right_match)
     });
 }
@@ -169,9 +187,17 @@ fn public_card_id(card_id: i64, ct_id: Option<i64>) -> i64 {
 fn canonical_path(row: &SearchRow) -> String {
     let id = public_card_id(row.card_id, row.ct_id);
     let number = row.card_number.trim().trim_start_matches('#').trim();
-    let number = if number == row.card_id.to_string() { "" } else { number };
+    let number = if number == row.card_id.to_string() {
+        ""
+    } else {
+        number
+    };
     let slug = [
-        slug_part(if row.rarity.trim().is_empty() { "Card" } else { &row.rarity }),
+        slug_part(if row.rarity.trim().is_empty() {
+            "Card"
+        } else {
+            &row.rarity
+        }),
         slug_part(&row.name),
         slug_part(number),
         slug_part(&row.set_name),
@@ -185,6 +211,23 @@ fn canonical_path(row: &SearchRow) -> String {
     } else {
         String::new()
     }
+}
+
+/// The leftover id at the head of a path segment, rewritten to the public id.
+/// Anchored to the segment boundary with `strip_prefix`, never an unanchored
+/// substring replace: the same digits inside a longer run, inside a slug, or in
+/// the query string name something else, and mangling them breaks a valid URL.
+fn rewrite_leftover_id(source: &str, ct: &str, public_id: &str) -> String {
+    let wanted = format!("{ct}_");
+    let replacement = format!("{public_id}_");
+    source
+        .split('/')
+        .map(|segment| match segment.strip_prefix(&wanted) {
+            Some(rest) => format!("{replacement}{rest}"),
+            None => segment.to_owned(),
+        })
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 fn rewrite_cdn(url: &str, card_id: i64, ct_id: Option<i64>) -> String {
@@ -204,7 +247,7 @@ fn rewrite_cdn(url: &str, card_id: i64, ct_id: Option<i64>) -> String {
             }
         });
     let rewritten = if let Some(ct) = ct.filter(|ct| ct != &public_id) {
-        source.replace(&format!("{ct}_"), &format!("{public_id}_"))
+        rewrite_leftover_id(source, &ct, &public_id)
     } else {
         source.to_string()
     };
@@ -215,7 +258,9 @@ fn rewrite_cdn(url: &str, card_id: i64, ct_id: Option<i64>) -> String {
 }
 
 fn reqwest_free_url(value: &str) -> Result<String, ()> {
-    let rest = value.strip_prefix("https://cdn.pokoin.com").or_else(|| value.strip_prefix("http://cdn.pokoin.com"));
+    let rest = value
+        .strip_prefix("https://cdn.pokoin.com")
+        .or_else(|| value.strip_prefix("http://cdn.pokoin.com"));
     let Some(path) = rest else {
         return Err(());
     };
@@ -227,8 +272,16 @@ pub fn has_collector(value: &str) -> bool {
 }
 
 pub fn react_card(row: &SearchRow) -> Value {
-    let mut item_kind = if row.item_kind.is_empty() { "single".into() } else { row.item_kind.clone() };
-    let mut product_type = if row.product_type.is_empty() { "card".into() } else { row.product_type.clone() };
+    let mut item_kind = if row.item_kind.is_empty() {
+        "single".into()
+    } else {
+        row.item_kind.clone()
+    };
+    let mut product_type = if row.product_type.is_empty() {
+        "card".into()
+    } else {
+        row.product_type.clone()
+    };
     if product_type.eq_ignore_ascii_case("jumbo") {
         item_kind = "single".into();
         product_type = "jumbo".into();
@@ -237,13 +290,21 @@ pub fn react_card(row: &SearchRow) -> Value {
         product_type = "card".into();
     }
     let image = rewrite_cdn(
-        if !row.cdn_image_url.is_empty() { &row.cdn_image_url } else { &row.image_url },
+        if !row.cdn_image_url.is_empty() {
+            &row.cdn_image_url
+        } else {
+            &row.image_url
+        },
         row.card_id,
         row.ct_id,
     );
     let preview = {
         let raw = rewrite_cdn(&row.preview_image_url, row.card_id, row.ct_id);
-        if raw.is_empty() { image.clone() } else { raw }
+        if raw.is_empty() {
+            image.clone()
+        } else {
+            raw
+        }
     };
     let homepage = rewrite_cdn(&row.homepage_image_url, row.card_id, row.ct_id);
     let tile_homepage = homepage.contains("_homepage.webp") && !homepage.is_empty();
@@ -369,7 +430,10 @@ mod tests {
 
     #[test]
     fn exact_name_outranks_a_heavier_partial() {
-        assert!(local_name_score("Pikachu", "pikachu", 10.0) > local_name_score("Pikachu V", "pikachu", 4000.0));
+        assert!(
+            local_name_score("Pikachu", "pikachu", 10.0)
+                > local_name_score("Pikachu V", "pikachu", 4000.0)
+        );
     }
 
     #[test]
@@ -402,8 +466,51 @@ mod tests {
     fn card_json_uses_the_public_image_path() {
         let card = react_card(&row("Charizard", "4/102", 1.0));
         assert_eq!(card["gridImageUrl"], "/card-images/10_charizard.jpg");
-        assert_eq!(card["canonicalPath"], "/marketplace/en/cards/10/rare-charizard-4-102-base-set");
+        assert_eq!(
+            card["canonicalPath"],
+            "/marketplace/en/cards/10/rare-charizard-4-102-base-set"
+        );
         assert_eq!(card["price"], 12.0);
+    }
+
+    #[test]
+    fn rewrite_cdn_anchors_the_leftover_id_to_the_path_segment() {
+        // The leftover id heads the object key, so it becomes the public id.
+        assert_eq!(
+            rewrite_cdn(
+                "https://cdn.pokoin.com/riftbound/377536_rek-sai.webp",
+                755072,
+                Some(377536)
+            ),
+            "/card-images/riftbound/755072_rek-sai.webp"
+        );
+        // Already rewritten: nothing of the leftover id is left to match.
+        assert_eq!(
+            rewrite_cdn(
+                "/card-images/riftbound/755072_rek-sai.webp",
+                755072,
+                Some(377536)
+            ),
+            "/card-images/riftbound/755072_rek-sai.webp"
+        );
+        // The same digits inside a longer run are a different object.
+        assert_eq!(
+            rewrite_cdn(
+                "https://cdn.pokoin.com/riftbound/1377536_rek-sai.webp",
+                755072,
+                Some(377536)
+            ),
+            "/card-images/riftbound/1377536_rek-sai.webp"
+        );
+        // The id inside a slug and in the query string is not the object key.
+        assert_eq!(
+            rewrite_cdn(
+                "https://cdn.pokoin.com/riftbound/755072_rek-sai-377536.webp?alt=377536",
+                755072,
+                Some(377536)
+            ),
+            "/card-images/riftbound/755072_rek-sai-377536.webp?alt=377536"
+        );
     }
 
     #[test]

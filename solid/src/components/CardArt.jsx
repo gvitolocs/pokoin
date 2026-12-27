@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, onCleanup, onSettled, Show } from 'solid-js';
-import { artCutFor, artCutVars } from '@market/art-cut.js';
+import { artRectFor, artTileStyles } from '@market/art-cut.js';
 import { artworkCleanFullArtSrc, artworkFigureCutoutSrc, artworkFigureMaskSrc, figureOrigin, loadFigureBox } from '@market/art-figure-mask.js';
 import { cardReference, writeListingDrag } from '@market/chat-listing.js';
 import { DEAD_IMAGE, rememberImageFallback, workingImage } from '@market/image-fallback-memo.js';
@@ -33,9 +33,11 @@ function logCardArt(event, detail) {
  * `langScans` (a card row's `langScans`) puts the TCGdex scan in the picked
  * card language first (market/src/lang-scans.js); the leftover scan is its
  * fallback. Crops (`cut`) keep the leftover: their windows are measured on it.
+ *
+ * `cutSurface` names the tile shape (`album`, `artist-thumb`, `shop`, `suggest`) and
+ * both only choose the rectangle and fit that `@market/art-cut.js` derives from the
+ * card.
  */
-/** Masks confirmed empty/404 so hovering e.g. Energy or flat Stadiums never blurs the tile. */
-const emptyFigureMasks = new Set();
 /** Clean text-free full-art URLs confirmed present or 404 so hover crossfades stay instant. */
 const loadedCleanFullArt = new Set();
 const missingCleanFullArt = new Set();
@@ -86,7 +88,7 @@ export default function CardArt(props) {
   const shown = () => retryImageUrl(current(), retry());
   const cardId = () => props.card?.id || props.card?.card_id || '';
   let errorSent = false;
-  let img;
+  const [imgEl, setImgEl] = createSignal(null);
   let retryTimer = 0;
   const clearRetry = () => {
     clearTimeout(retryTimer);
@@ -168,6 +170,13 @@ export default function CardArt(props) {
     ?? (props.cut && props.cutSurface === 'album' ? artworkFigureMaskSrc(props.card) : ''));
   const cleanFullArt = createMemo(() => (props.cut && props.cutSurface === 'album' ? artworkCleanFullArtSrc(props.card) : ''));
   const figureCutout = createMemo(() => (props.cut && props.cutSurface === 'album' ? artworkFigureCutoutSrc(props.card) : ''));
+  // One geometry for the tile crop and for the hover layer's origin, so the
+  // lifted painting always sits where the cut placed it.
+  const cutGeometry = createMemo(() => artRectFor(props.card, { surface: props.cutSurface }));
+  const cutStyle = createMemo(() => {
+    const cut = cutGeometry();
+    return artTileStyles(cut.rect, { cellAspect: cut.cellAspect, fit: cut.fit });
+  });
   const [showFigure, setShowFigure] = createSignal(false);
   const [figurePhase, setFigurePhase] = createSignal('in');
   const [figureHit, setFigureHit] = createSignal(null);
@@ -191,7 +200,7 @@ export default function CardArt(props) {
     const mask = figureMask();
     const hit = figureHit();
     if (!hit || hit.mask !== mask || !hit.box) return {};
-    const origin = figureOrigin(hit.box, artCutFor(props.card, props.cutSurface));
+    const origin = figureOrigin(hit.box, cutGeometry().rect);
     return {
       '--figure-cx': String(origin.x),
       '--figure-cy': String(origin.y),
@@ -201,9 +210,14 @@ export default function CardArt(props) {
     '--art-figure-mask': activeFigureCutout() ? 'none' : `url("${cdnFetchUrl(figureMask())}")`,
     ...figureOriginStyle(),
   }));
-  onSettled(() => {
-    const node = img?.closest('.tile');
-    if (!node || !figureMask()) return undefined;
+  // Solid 2.0 requires the two-argument createEffect(compute, effect) form; a
+  // single-argument call crashes at runtime reading `.effect` off undefined.
+  // Tracking both figureMask() and the mounted element ensures tiles whose
+  // `card.version` or <img> hydrates after first paint still bind hover cleanly.
+  createEffect(
+    () => [figureMask(), imgEl()?.closest('.tile') || null],
+    ([mask, node]) => {
+      if (!node || !mask) return undefined;
     // CSS exit is 220ms. The margin lets the scale and 3D tilt land on the
     // painting before the layers unmount.
     const exitMs = 240;
@@ -252,7 +266,7 @@ export default function CardArt(props) {
     };
     const enter = (event) => {
       const mask = figureMask();
-      if (!mask || emptyFigureMasks.has(mask)) return;
+      if (!mask) return;
       exitGen += 1;
       const gen = exitGen;
       const cleanRaw = cleanFullArt();
@@ -267,8 +281,8 @@ export default function CardArt(props) {
         }
       }
       const cutoutRaw = figureCutout();
-      const boxSource = cutoutRaw || mask;
-      const boxUrl = cdnFetchUrl(boxSource);
+      const boxUrl = cdnFetchUrl(cutoutRaw || mask);
+      const maskUrl = cutoutRaw ? cdnFetchUrl(mask) : boxUrl;
       window.clearTimeout(exitTimer);
       exitTimer = 0;
       const hit = figureHit();
@@ -278,21 +292,9 @@ export default function CardArt(props) {
         if (event && 'clientX' in event) applyTilt(event);
         return;
       }
-      loadFigureBox(boxUrl).then((box) => {
-        if (!box) {
-          if (cutoutRaw) {
-            missingCleanFullArt.add(boxUrl);
-          } else {
-            emptyFigureMasks.add(mask);
-          }
-          if (figureMask() === mask) {
-            clearTilt();
-            setShowFigure(false);
-          }
-          return;
-        }
+      const reveal = (box, fromCutout) => {
         if (figureMask() !== mask || gen !== exitGen) return;
-        if (cutoutRaw && figureCutout() === cutoutRaw) {
+        if (fromCutout && figureCutout() === cutoutRaw) {
           loadedCleanFullArt.add(boxUrl);
           setFigureCutoutLoadedUrl(boxUrl);
         }
@@ -300,6 +302,26 @@ export default function CardArt(props) {
         setFigurePhase('in');
         setShowFigure(true);
         if (event && 'clientX' in event) applyTilt(event);
+      };
+      const hide = () => {
+        if (figureMask() !== mask || gen !== exitGen) return;
+        clearTilt();
+        setShowFigure(false);
+      };
+      loadFigureBox(boxUrl).then((box) => {
+        if (box) return reveal(box, Boolean(cutoutRaw));
+        if (!cutoutRaw) {
+          // A null box is not a missing mask: readFigureBox returns null on transient
+          // network and decode blips too, and loadFigureBox already drops failed
+          // promises so the next hover measures the mask again from scratch.
+          return hide();
+        }
+        // A blipped cutout request is not a missing cutout: measure the shared
+        // alpha mask instead, and never poison this card's hover for the session.
+        return loadFigureBox(maskUrl).then((maskBox) => {
+          if (!maskBox) return hide();
+          return reveal(maskBox, false);
+        });
       });
     };
     const leave = () => {
@@ -354,9 +376,9 @@ export default function CardArt(props) {
   );
 
   const image = () => (
-    <Show when={props.full || gateOpen()} fallback={<span ref={(node) => { img = node; }} class="tile-ph" aria-hidden="true" />}>
+    <Show when={props.full || gateOpen()} fallback={<span ref={setImgEl} class="tile-ph" aria-hidden="true" />}>
       <img
-        ref={(node) => { img = node; }}
+        ref={setImgEl}
         class={[props.class, { 'is-lang-scan': Boolean(langScanLanguage(current())) }]}
         alt={props.alt || ''}
         loading={props.loading}
@@ -385,13 +407,13 @@ export default function CardArt(props) {
       fallback={(
         <Show when={props.fallback !== 'hide'}>
           <Show when={props.cut} fallback={placeholder()}>
-            <span class="art-cut" style={artCutVars(props.card, props.cutSurface)}>{placeholder()}</span>
+            <span class="art-cut" style={cutStyle()}>{placeholder()}</span>
           </Show>
         </Show>
       )}
     >
       <Show when={props.cut} fallback={image()}>
-        <span class="art-cut" style={artCutVars(props.card, props.cutSurface)}>
+        <span class="art-cut" style={cutStyle()}>
           {image()}
           <Show when={activeCleanArt() && showFigure()}>
             <img

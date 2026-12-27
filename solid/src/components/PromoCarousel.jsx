@@ -17,6 +17,8 @@ import { handOffCard } from '../lib/card-handoff.js';
 import CardArt from './CardArt.jsx';
 
 const PROMO_INTERVAL_MS = 5500;
+/** Neighbour slides wait this long for idle before their fan is asked for. */
+const PROMO_NEIGHBOR_IDLE_MS = 1500;
 const ROLES = ['left', 'center', 'right'];
 
 function loadFanPool(slug) {
@@ -27,8 +29,10 @@ function prefetchExpansionPage(slug) {
   fetchExpansion({ slug, limit: 48 }).catch(() => {});
 }
 
+/** The slide after and before `index`, for the pools that flank the one on screen. */
 function neighborIndexes(index, count) {
-  return [index, (index + 1) % count, (index - 1 + count) % count];
+  if (count < 2) return [];
+  return [(index + 1) % count, (index - 1 + count) % count];
 }
 
 // Same early start as React: the first slide's chase pool is requested when
@@ -233,13 +237,15 @@ export default function PromoCarousel() {
     return () => { cancel = true; };
   }, { defer: true });
 
-  // The current slide and its neighbours: paint a cached pool at once, fetch the rest.
+  // The current slide and its neighbours: paint a cached pool at once, fetch the
+  // rest. The active slide loads immediately; the two neighbours wait for idle, so
+  // a homepage mount fires one fan fetch and not three. A slide change or a new
+  // banner list cancels the pending neighbours.
   createEffect(
     () => [index(), banners()],
     ([at, list]) => {
       if (!list.length) return;
-      neighborIndexes(at, list.length).forEach((slot) => {
-        const slug = list[slot].slug;
+      const paint = (slug) => {
         const peeked = peekPromoFanPool(slug);
         if (peeked?.length) {
           setCardsBySlug((current) => (current[slug] ? current : { ...current, [slug]: peeked }));
@@ -247,7 +253,20 @@ export default function PromoCarousel() {
         loadFanPool(slug)
           .then((cards) => setCardsBySlug((current) => ({ ...current, [slug]: cards || [] })))
           .catch(() => {});
-      });
+      };
+      paint(list[at].slug);
+      const neighbours = neighborIndexes(at, list.length);
+      if (!neighbours.length) return undefined;
+      let cancel = false;
+      const schedule = typeof requestIdleCallback === 'function' ? requestIdleCallback : (fn) => setTimeout(fn, PROMO_NEIGHBOR_IDLE_MS);
+      const handle = schedule(() => {
+        if (!cancel) neighbours.forEach((slot) => paint(list[slot].slug));
+      }, { timeout: PROMO_NEIGHBOR_IDLE_MS });
+      const unschedule = typeof cancelIdleCallback === 'function' ? cancelIdleCallback : clearTimeout;
+      return () => {
+        cancel = true;
+        unschedule(handle);
+      };
     },
   );
 

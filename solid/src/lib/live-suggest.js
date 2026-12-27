@@ -15,6 +15,7 @@ import { createRepaintGate, SUGGEST_REPAINT_MS } from '@market/suggest-repaint.j
 import { loadSuggestEngine, suggestPage } from '../components/SearchBox.jsx';
 import { printLang, searchLang } from '../stores/locale.js';
 import { filterSatelliteRows } from './live-suggest-filter.js';
+import { flattenPickable } from './live-suggest-rows.js';
 
 /**
  * Same typeahead engine as the header search bar (SearchBox.jsx), as a flat
@@ -35,39 +36,6 @@ function suggestThumbSrc(card) {
   }
 }
 
-function flattenPickable(groups, isLiveStub, gameId = 'pokemon') {
-  const rows = [];
-  for (const group of groups || []) {
-    for (const printing of group.printings || []) {
-      if (isLiveStub && isLiveStub(printing)) continue;
-      const card = {
-        id: String(printing.card_id || printing.id || ''),
-        name: printing.name || group.name || '',
-        set: printing.set_name || printing.set || '',
-        number: printing.collector_number || printing.number || '',
-        image: printing.image || printing.cdn_image_url || printing.image_url || '',
-        symbolUrl: printing.expansionSymbolUrl || printing.expansion_symbol_url || printing.symbolImageUrl || '',
-        nationality: printing.nationality || '',
-        expansion_nationality: printing.expansion_nationality || printing.expansionNationality || '',
-        game: gameId,
-      };
-      if (!card.id) continue;
-      rows.push({
-        id: card.id,
-        name: card.name,
-        set: card.set,
-        number: card.number,
-        image: suggestThumbSrc(card),
-        symbolUrl: card.symbolUrl,
-        nationality: card.nationality,
-        expansion_nationality: card.expansion_nationality,
-        game: gameId,
-      });
-    }
-  }
-  return rows;
-}
-
 /** Reactive flat list of pickable printings for a reactive `query` accessor. */
 export function createLiveSuggest(query, { kind = 'singles', limit = 20, game: gameSource = null } = {}) {
   const [engine, setEngine] = createSignal(null);
@@ -75,6 +43,8 @@ export function createLiveSuggest(query, { kind = 'singles', limit = 20, game: g
   const [epoch, setEpoch] = createSignal(0);
   const [namesTick, setNamesTick] = createSignal(0);
   const [satelliteState, setSatelliteState] = createSignal({ game: '', query: '', rows: [] });
+  /** A satellite page is asked for but not landed: the rows on screen are stale. */
+  const [satellitePending, setSatellitePending] = createSignal(false);
   const activeGame = () => {
     const raw = typeof gameSource === 'function' ? gameSource() : gameSource;
     return knownGameId(raw) || game().id;
@@ -148,7 +118,9 @@ export function createLiveSuggest(query, { kind = 'singles', limit = 20, game: g
             let page;
             try {
               page = await suggestPage(lookup, {
-                limit: size, offset, progressive: true, hydrate: true, signal: controller.signal, lang, printLang: print, game: 'pokemon',
+                // api.js always pages with print_language=all and narrows locally,
+                // so the print chip must not split these memo keys.
+                limit: size, offset, progressive: true, hydrate: true, signal: controller.signal, lang, game: 'pokemon',
               });
             } catch (_) {
               return;
@@ -181,8 +153,8 @@ export function createLiveSuggest(query, { kind = 'singles', limit = 20, game: g
   // Catalog hydration (name / artist / set printings the resolver points at),
   // and the satellite-game suggest path (memoized + 80 ms debounce, matching SearchBox.jsx).
   createEffect(
-    () => [engine(), String(query() || '').trim(), searchLang(), printLang(), activeGame()],
-    ([live, term, lang, _print, targetGame]) => {
+    () => [engine(), String(query() || '').trim(), searchLang(), activeGame()],
+    ([live, term, lang, targetGame]) => {
       current = term;
       if (targetGame === 'pokemon') {
         if (!live || !term || !liveReady(term)) return undefined;
@@ -238,12 +210,16 @@ export function createLiveSuggest(query, { kind = 'singles', limit = 20, game: g
         return () => controller.abort();
       }
       if (!term || !liveReady(term)) {
+        setSatellitePending(false);
         setSatelliteState({ game: targetGame, query: '', rows: [] });
         return undefined;
       }
       // Clear stale rows only when switching TCGs; keep prior results while narrowing.
       setSatelliteState((prev) => (prev.game === targetGame ? prev : { game: targetGame, query: '', rows: [] }));
       const controller = new AbortController();
+      // From this keystroke until its page lands (debounce included), the rows
+      // held are the ones before it: the memo must not treat them as final.
+      setSatellitePending(true);
       const timer = setTimeout(() => {
         suggestPage(term, { limit, signal: controller.signal, lang, printLang: 'all', game: targetGame })
           .then((data) => {
@@ -258,12 +234,16 @@ export function createLiveSuggest(query, { kind = 'singles', limit = 20, game: g
             setSatelliteState({
               game: targetGame,
               query: term,
-              rows: flattenPickable(groups, null, targetGame),
+              rows: flattenPickable(groups, null, targetGame, suggestThumbSrc),
             });
+            setSatellitePending(false);
           })
-          .catch(() => {});
+          .catch(() => {
+            if (!controller.signal.aborted) setSatellitePending(false);
+          });
       }, SATELLITE_DEBOUNCE_MS);
       return () => {
+        setSatellitePending(false);
         controller.abort();
         clearTimeout(timer);
       };
@@ -278,7 +258,12 @@ export function createLiveSuggest(query, { kind = 'singles', limit = 20, game: g
       const state = satelliteState();
       if (state.game !== targetGame || !state.rows.length) return [];
       if (state.query === term) return state.rows.slice(0, limit);
-      return filterSatelliteRows(state.rows, term).slice(0, limit);
+      const narrowed = filterSatelliteRows(state.rows, term);
+      // Narrowing that finds nothing while this exact text's page is still on its
+      // way is the client filter's limit, not an answer: the rows already held
+      // beat a popup that blanks out and refills a moment later.
+      if (!narrowed.length && satellitePending()) return state.rows.slice(0, limit);
+      return narrowed.slice(0, limit);
     }
     const live = engine();
     liveTick();
@@ -286,6 +271,6 @@ export function createLiveSuggest(query, { kind = 'singles', limit = 20, game: g
     namesTick();
     if (!live || !live.suggestLiveReady(term)) return [];
     const groups = live.paintCatalogGroups(term, { printLang: printLang(), searchLang: searchLang(), kind, limit });
-    return flattenPickable(groups, live.isLiveStub, 'pokemon').slice(0, limit);
+    return flattenPickable(groups, live.isLiveStub, 'pokemon', suggestThumbSrc).slice(0, limit);
   });
 }

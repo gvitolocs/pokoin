@@ -1,12 +1,20 @@
 import { ARTOFPKM_FIGURE_MASK_REV, ARTOFPKM_FIGURE_MASK_VERSIONS } from './figure-masks-artofpkm.js';
 import { FIGURE_CUTOUT_REV, HEALED_FIGURE_CUTOUT_VERSIONS } from './figure-cutouts-manifest.js';
+import { FIGURE_CUTOUT_DENIED_CARDS } from './figure-cutouts-denied.js';
 import { SUPPRESSED_LEGACY_MASK_VERSIONS } from './figure-masks-suppressed.js';
+import { leftoverCdnId } from './card-id.js';
 import { resolveArtLayout } from './art-layout.js';
 
-const FIGURE_MASK_REV = 'biref-21';
-const CLEAN_FULLART_REV = 'clean-1';
+/** Single source of truth for the figure-masks-clean/ cache-bust. Import this in
+ * review boards instead of re-typing the literal — stale literals serve old masks. */
+export const FIGURE_MASK_REV = 'biref-22';
+export const CLEAN_FULLART_REV = 'clean-1';
 
 export { FIGURE_CUTOUT_REV, HEALED_FIGURE_CUTOUT_VERSIONS };
+
+/** Artist albums scroll through thousands of versions in one session: evict the
+ * oldest resolved/rejected loads instead of growing the Map forever. */
+export const FIGURE_BOX_CACHE_MAX = 500;
 
 const figureBoxLoads = new Map();
 
@@ -35,9 +43,34 @@ function isSpecialFoilVariant(card = {}) {
   return /\brainbow\b|hyper\s*rare|\bgold\b|ghost\s*rare/.test(blob);
 }
 
+/**
+ * The row's own catalogue id as `ct_id`, from whichever row the album was handed: the raw
+ * queries name it `ct_id`/`blueprint_id`, an API tile row carries only the public `id`, which
+ * is twice the catalogue id. '' when the row names no card.
+ */
+export function cardCtId(card = {}) {
+  const listed = String(card?.ct_id || card?.blueprint_id || '').trim();
+  if (/^\d+$/.test(listed)) return listed;
+  return leftoverCdnId(String(card?.id ?? card?.card_id ?? ''));
+}
+
+/**
+ * Whether this printing is refused its version's cut-out because that picture is another
+ * printing's. Every printing of a version is judged on its own row: the row the cut-out was
+ * generated from is not exempt, because the picture it fits is a fact about the scan, not about
+ * which printing happened to be asked to draw it. A row without a catalogue id is not refused —
+ * nothing can be said of it.
+ */
+export function figureCutoutDenied(card = {}, denied = FIGURE_CUTOUT_DENIED_CARDS) {
+  const ct = cardCtId(card);
+  return ct !== '' && denied.has(Number(ct));
+}
+
 /** Pixel-locked, AI-healed RGBA figure cutout for album hover pop-outs.
  * Returned only for explicitly verified versions in HEALED_FIGURE_CUTOUT_VERSIONS
- * so non-healed cards never issue extra requests. Skips rainbow/gold/ghost foils. */
+ * so non-healed cards never issue extra requests. Skips rainbow/gold/ghost foils,
+ * and printings whose own scan says the version's cut-out is not their figure: those
+ * keep the silhouette drawn by artworkFigureMaskSrc instead. */
 export function artworkFigureCutoutSrc(card = {}) {
   const version = String(card.version || card.version_set || '').trim();
   if (!/^[A-Za-z0-9._-]+$/.test(version)) {
@@ -47,6 +80,9 @@ export function artworkFigureCutoutSrc(card = {}) {
     return '';
   }
   if (isSpecialFoilVariant(card)) {
+    return '';
+  }
+  if (figureCutoutDenied(card)) {
     return '';
   }
   return `/card-images/figure-cutouts/${version}.webp?v=${FIGURE_CUTOUT_REV}`;
@@ -64,12 +100,7 @@ export function artworkCleanFullArtSrc(card = {}) {
   if (resolveArtLayout(card) !== 'bleed') {
     return '';
   }
-  const kind = String(card.rarityKind || card.rarity_kind || '').trim().toLowerCase();
-  if (kind === 'rainbow' || kind === 'gold' || kind === 'ghost') {
-    return '';
-  }
-  const blob = `${card.rarity || ''} ${card.number || ''}`.toLowerCase();
-  if (/\brainbow\b|hyper\s*rare|\bgold\b|ghost\s*rare/.test(blob)) {
+  if (isSpecialFoilVariant(card)) {
     return '';
   }
   return `/card-images/fullart-clean/${version}.webp?v=${CLEAN_FULLART_REV}`;
@@ -176,7 +207,9 @@ async function readFigureBox(url) {
 /** Browser only: fetch the mask (CDN sends Access-Control-Allow-Origin: *), decode with createImageBitmap, draw to an
  * OffscreenCanvas (fallback document.createElement('canvas')) downscaled so the height is at most 160px, read alpha
  * and resolve figureAlphaBox(...). Cache one Promise per URL in a module-level Map. Any failure resolves null (never
- * rejects, never logs noisily). Returns Promise.resolve(null) when fetch/createImageBitmap are unavailable (node). */
+ * rejects, never logs noisily). Returns Promise.resolve(null) when fetch/createImageBitmap are unavailable (node).
+ * A null result is dropped again instead of pinned forever: one dropped CDN request must not kill hover for that
+ * card until the next page load. */
 export function loadFigureBox(url) {
   if (typeof fetch !== 'function' || typeof createImageBitmap !== 'function') {
     return Promise.resolve(null);
@@ -185,7 +218,15 @@ export function loadFigureBox(url) {
   if (!key) return Promise.resolve(null);
   const cached = figureBoxLoads.get(key);
   if (cached) return cached;
-  const pending = readFigureBox(key).then((box) => box ?? null, () => null);
+  const forget = () => {
+    // Only drop this load: a newer Promise re-inserted for the same URL stays.
+    if (figureBoxLoads.get(key) === pending) figureBoxLoads.delete(key);
+    return null;
+  };
+  const pending = readFigureBox(key).then((box) => (box ? box : forget()), forget);
   figureBoxLoads.set(key, pending);
+  while (figureBoxLoads.size > FIGURE_BOX_CACHE_MAX) {
+    figureBoxLoads.delete(figureBoxLoads.keys().next().value);
+  }
   return pending;
 }

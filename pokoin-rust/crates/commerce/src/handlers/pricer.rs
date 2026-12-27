@@ -10,6 +10,8 @@
 //! dry run and Apply), the daily job (`job pricing-groups-daily`) and a batch
 //! that arrives with a group or strategy (Card Rails `list`, the Scan desk).
 
+#![allow(clippy::result_large_err)]
+
 use std::collections::{HashMap, HashSet};
 
 use futures_util::stream::{self, StreamExt};
@@ -39,7 +41,8 @@ const APPLY_CONCURRENCY: usize = 12;
 pub const MAX_APPLY: usize = 5_000;
 
 pub(crate) fn from_external(error: pokoin_external::ApiError) -> ApiError {
-    let status = axum::http::StatusCode::from_u16(error.status).unwrap_or(axum::http::StatusCode::BAD_GATEWAY);
+    let status = axum::http::StatusCode::from_u16(error.status)
+        .unwrap_or(axum::http::StatusCode::BAD_GATEWAY);
     let out = ApiError::new(status, error.message);
     match error.code {
         Some(code) => out.with_code(code),
@@ -53,12 +56,21 @@ fn external_pools(state: &DomainState) -> pokoin_external::db::DbPools {
 
 /// The seller's strategies (upgraded as the strategies route reads them).
 pub async fn seller_strategies(uid: &str) -> Result<Vec<Value>, ApiError> {
-    let fs = FirestoreRest::from_env().ok_or_else(|| ApiError::internal("Firebase Admin credentials are not configured."))?;
-    let doc = pokoin_external::firebase::FirestoreStore::get_doc(&fs, "users", uid).await.map_err(from_external)?;
+    let fs = FirestoreRest::from_env()
+        .ok_or_else(|| ApiError::internal("Firebase Admin credentials are not configured."))?;
+    let doc = pokoin_external::firebase::FirestoreStore::get_doc(&fs, "users", uid)
+        .await
+        .map_err(from_external)?;
     let mut strategies: Vec<Value> = Vec::new();
     let now = pokoin_external::time_util::iso_from_ms(pokoin_external::time_util::now_ms());
     if doc.exists {
-        for row in doc.data.get("pricingStrategies").and_then(Value::as_array).into_iter().flatten() {
+        for row in doc
+            .data
+            .get("pricingStrategies")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
             let upgraded = pricing::upgrade_stored_strategy(row, &strategies, &now);
             strategies.push(upgraded);
         }
@@ -69,25 +81,76 @@ pub async fn seller_strategies(uid: &str) -> Result<Vec<Value>, ApiError> {
 /// What the seller nets on CardTrader and their CardTrader account id, when
 /// connected: comps are netted at that rate and exclude the seller's own
 /// CardTrader offers so an undercut strategy never undercuts itself.
-async fn seller_ct_profile(
-    state: &DomainState,
-    uid: &str,
-) -> (Option<pokoin_external::ct_fees::Channel>, Vec<String>) {
+///
+/// "Not connected" and "could not tell" are different answers, and the old code
+/// collapsed both into `(None, [])`: an Apply that could not read the integration
+/// priced against the seller's own live offers and undercut itself by a cent per
+/// run, with nothing in the response to show for it.
+enum CtProfile {
+    /// No usable CardTrader integration: nothing to net, nothing to exclude.
+    Absent,
+    /// Connected, and the account whose offers must stay out of the comps.
+    Connected {
+        channel: pokoin_external::ct_fees::Channel,
+        account_id: String,
+    },
+    /// Firestore would not answer (or answered with a connected doc that carries
+    /// no account id), so the seller's own offers cannot be identified.
+    Unverified(&'static str),
+}
+
+async fn seller_ct_profile(state: &DomainState, uid: &str) -> CtProfile {
     let Some(fs) = FirestoreRest::from_env() else {
-        return (None, Vec::new());
+        return CtProfile::Unverified("no Firebase Admin credentials");
     };
     let Ok(doc) = pokoin_external::cardtrader::integration::read_pricing_doc(&fs, uid).await else {
-        return (None, Vec::new());
+        return CtProfile::Unverified("the CardTrader integration could not be read");
     };
-    if !doc.exists {
-        return (None, Vec::new());
+    let status = pokoin_external::cardtrader::integration::safe_status_from_doc(&doc);
+    if !doc.exists || status.get("connected") != Some(&Value::Bool(true)) {
+        return CtProfile::Absent;
     }
+    let Some(account_id) = pokoin_external::ct_fees::seller_ct_account_id(&doc.data) else {
+        // Enabled with a token but no `metadata.user.id`: whatever the comps
+        // say, this seller's own offers are in them unlabelled.
+        return CtProfile::Unverified("the connected integration has no CardTrader account id");
+    };
     let channel =
         pokoin_external::ct_fees::resolve_seller_channel_pool(state.read_db(), &doc.data).await;
-    let exclude = pokoin_external::ct_fees::seller_ct_account_id(&doc.data)
-        .into_iter()
-        .collect();
-    (Some(channel), exclude)
+    CtProfile::Connected {
+        channel,
+        account_id,
+    }
+}
+
+/// The Apply refusal: the seller's own CardTrader offers cannot be identified,
+/// so pricing them would be writing a self-undercut.
+fn apply_identity_error(reason: &'static str) -> ApiError {
+    const MESSAGE: &str = "Could not verify your CardTrader account, so nothing was written.";
+    ApiError::new(axum::http::StatusCode::BAD_GATEWAY, MESSAGE)
+        .with_code("ct_identity_unavailable")
+        .with_meta(json!({ "reason": reason }))
+}
+
+/// The comp read's `(channel, exclude)` from the profile. `apply` fails closed on
+/// an unverifiable identity: a dry run that shows a slightly wrong comp is
+/// recoverable, a written price that raced its own undercut is not.
+fn ct_comps(
+    profile: CtProfile,
+    apply: bool,
+) -> Result<(Option<pokoin_external::ct_fees::Channel>, Vec<String>), Box<ApiError>> {
+    match profile {
+        CtProfile::Absent => Ok((None, Vec::new())),
+        CtProfile::Connected {
+            channel,
+            account_id,
+        } => Ok((Some(channel), vec![account_id])),
+        CtProfile::Unverified(reason) if !apply => {
+            tracing::warn!(reason, "pricer: CardTrader identity unverified");
+            Ok((None, Vec::new()))
+        }
+        CtProfile::Unverified(reason) => Err(Box::new(apply_identity_error(reason))),
+    }
 }
 
 /// Pokoin's own sold feed (the last 90 days of `marketplace_sales`), through
@@ -146,20 +209,48 @@ pub async fn comps_for(
             sources: price_check::ReadSources::ALL,
             unified: false,
         },
+        // A read for the board, not a write: an unverified CardTrader identity
+        // shows the comp as it is, it does not fail the request.
+        false,
     )
     .await
+    .map(|(comps, _)| comps)
 }
 
 /// Strategy-scoped comp reader: only fetches the external source(s) `strategy`
 /// actually needs (skipping Firestore sold feeds, Cardmarket, TCGplayer, etc.
 /// for CardTrader offer strategies) and uses the in-memory PKP3 price book
-/// fast-path with seller self-exclusion.
+/// fast-path with seller self-exclusion. `apply` is whether the caller writes the
+/// prices it gets: an Apply cannot price without its own CardTrader identity.
 pub async fn comps_for_strategy(
     state: &DomainState,
     uid: &str,
     rows: &[Value],
     strategy: &Value,
+    apply: bool,
 ) -> Result<HashMap<String, Value>, Box<ApiError>> {
+    comps_for_strategy_with_channel(state, uid, rows, strategy, apply)
+        .await
+        .map(|(comps, _)| comps)
+}
+
+/// [`comps_for_strategy`], and the CardTrader channel the comps were netted at —
+/// `None` when the seller has no CardTrader profile. A `feeExclusive: false`
+/// rule prices from the competitor's ask, and only this channel says which
+/// commission to come back from (`pricing::plan_row_for_channel`).
+pub async fn comps_for_strategy_with_channel(
+    state: &DomainState,
+    uid: &str,
+    rows: &[Value],
+    strategy: &Value,
+    apply: bool,
+) -> Result<
+    (
+        HashMap<String, Value>,
+        Option<pokoin_external::ct_fees::Channel>,
+    ),
+    Box<ApiError>,
+> {
     let (source, basis) = pricing::source_and_basis(strategy);
     let sources = price_check::ReadSources::for_strategy(source, basis);
     let zero_only = pricing::zero_only(strategy);
@@ -175,6 +266,7 @@ pub async fn comps_for_strategy(
             sources,
             unified: false,
         },
+        apply,
     )
     .await
 }
@@ -184,7 +276,14 @@ async fn comps_for_opts(
     uid: &str,
     rows: &[Value],
     base_opts: price_check::ReadOpts,
-) -> Result<HashMap<String, Value>, Box<ApiError>> {
+    require_ct: bool,
+) -> Result<
+    (
+        HashMap<String, Value>,
+        Option<pokoin_external::ct_fees::Channel>,
+    ),
+    Box<ApiError>,
+> {
     let pools = external_pools(state);
     let need_ct = base_opts.sources.ct_offers || base_opts.sources.ct_sold;
     let (ct_profile, sales) = tokio::join!(
@@ -192,7 +291,7 @@ async fn comps_for_opts(
             if need_ct {
                 seller_ct_profile(state, uid).await
             } else {
-                (None, Vec::new())
+                CtProfile::Absent
             }
         },
         async {
@@ -203,7 +302,7 @@ async fn comps_for_opts(
             }
         }
     );
-    let (channel, exclude_ct_sellers) = ct_profile;
+    let (channel, exclude_ct_sellers) = ct_comps(ct_profile, require_ct)?;
 
     // Group rows by game and deduplicate PriceItems by `price_check_key` so
     // multiple copies of the same card/condition/language/finish are only
@@ -215,7 +314,10 @@ async fn comps_for_opts(
         if item.card_id.is_empty() || !item.card_id.chars().all(|c| c.is_ascii_digit()) {
             continue;
         }
-        let game = row["marketplace_game"].as_str().unwrap_or("pokemon").to_string();
+        let game = row["marketplace_game"]
+            .as_str()
+            .unwrap_or("pokemon")
+            .to_string();
         let key = price_check::price_check_key(&item);
         by_game.entry(game).or_default().push((row, item, key));
     }
@@ -288,7 +390,7 @@ async fn comps_for_opts(
             }
         }
     }
-    Ok(out)
+    Ok((out, channel))
 }
 
 /// The plan for `rows` under `strategy`, and with `apply` its changes
@@ -298,8 +400,15 @@ async fn comps_for_opts(
 /// `group`: the group being applied. Each write then holds only while the
 /// listing is still in it (a manual price that took it out meanwhile wins:
 /// PO2 ManualPriceKept); such a listing is counted in `left`.
-pub async fn run_plan(state: &DomainState, uid: &str, rows: &[Value], strategy: &Value, apply: bool, group: Option<&str>) -> Result<Value, ApiError> {
-    let comps = comps_for_strategy(state, uid, rows, strategy)
+pub async fn run_plan(
+    state: &DomainState,
+    uid: &str,
+    rows: &[Value],
+    strategy: &Value,
+    apply: bool,
+    group: Option<&str>,
+) -> Result<Value, ApiError> {
+    let (comps, channel) = comps_for_strategy_with_channel(state, uid, rows, strategy, apply)
         .await
         .map_err(|error| *error)?;
     let mut plan = Vec::new();
@@ -308,7 +417,7 @@ pub async fn run_plan(state: &DomainState, uid: &str, rows: &[Value], strategy: 
     for row in rows.iter().take(MAX_APPLY) {
         let id = row["id"].as_str().unwrap_or("");
         let comp = comps.get(id);
-        let outcome = pricing::plan_row(row, comp, strategy);
+        let outcome = pricing::plan_row_for_channel(row, comp, strategy, channel);
         if outcome == PlanOutcome::Skipped {
             continue;
         }
@@ -319,6 +428,7 @@ pub async fn run_plan(state: &DomainState, uid: &str, rows: &[Value], strategy: 
             PlanOutcome::Unchanged => unchanged += 1,
             PlanOutcome::Change { current, comp_pkn, target, activate } => plan.push(json!({
                 "listingId": id, "cardId": row["card_id"], "cardName": row["card_name"], "setName": row["set_name"],
+                "cardImageUrl": row["card_image_url"],
                 "collectorNumber": row["collector_number"], "condition": row["condition"], "language": row["language"],
                 "game": row["marketplace_game"], "status": row["status"],
                 "current": current, "compPkn": comp_pkn,
@@ -329,6 +439,7 @@ pub async fn run_plan(state: &DomainState, uid: &str, rows: &[Value], strategy: 
         scoped += 1;
     }
     let mut applied = 0;
+    let mut applied_ids: Vec<String> = Vec::new();
     let mut left = 0;
     let mut failed = Vec::new();
     if apply && !plan.is_empty() {
@@ -347,7 +458,10 @@ pub async fn run_plan(state: &DomainState, uid: &str, rows: &[Value], strategy: 
         let mut shared_bucket: HashMap<&str, usize> = HashMap::new();
         for entry in &plan {
             let id = entry["listingId"].as_str().unwrap_or("").to_string();
-            let update = pricing::plan_update(entry["target"].as_f64().unwrap_or(0.0), entry["activate"] == true);
+            let update = pricing::plan_update(
+                entry["target"].as_f64().unwrap_or(0.0),
+                entry["activate"] == true,
+            );
             let src = source_by_id.get(id.as_str()).copied().unwrap_or("");
             if src.is_empty() {
                 buckets.push(vec![(id, update)]);
@@ -370,6 +484,7 @@ pub async fn run_plan(state: &DomainState, uid: &str, rows: &[Value], strategy: 
             let guard_ref = &guard;
             async move {
                 let mut b_applied = 0usize;
+                let mut b_applied_ids: Vec<String> = Vec::new();
                 let mut b_left = 0usize;
                 let mut b_queued = false;
                 let mut b_failed: Vec<Value> = Vec::new();
@@ -381,6 +496,7 @@ pub async fn run_plan(state: &DomainState, uid: &str, rows: &[Value], strategy: 
                     {
                         Ok(Some(queued)) => {
                             b_applied += 1;
+                            b_applied_ids.push(id);
                             if queued {
                                 b_queued = true;
                             }
@@ -391,12 +507,15 @@ pub async fn run_plan(state: &DomainState, uid: &str, rows: &[Value], strategy: 
                         }
                     }
                 }
-                (b_applied, b_left, b_queued, b_failed)
+                (b_applied, b_applied_ids, b_left, b_queued, b_failed)
             }
         }))
         .buffer_unordered(APPLY_CONCURRENCY);
-        while let Some((b_applied, b_left, b_queued, b_failed)) = results.next().await {
+        while let Some((b_applied, b_applied_ids, b_left, b_queued, b_failed)) =
+            results.next().await
+        {
             applied += b_applied;
+            applied_ids.extend(b_applied_ids);
             left += b_left;
             if b_queued {
                 any_queued = true;
@@ -407,10 +526,14 @@ pub async fn run_plan(state: &DomainState, uid: &str, rows: &[Value], strategy: 
             super::listings::kick_sync(state);
         }
     }
-    let activated = plan.iter().filter(|entry| entry["activate"] == true).count();
+    let activated = plan
+        .iter()
+        .filter(|entry| entry["activate"] == true)
+        .count();
     Ok(json!({
         "plan": plan, "scoped": scoped, "noComp": no_comp, "unchanged": unchanged,
-        "activated": activated, "applied": applied, "left": left, "failed": failed,
+        "activated": activated, "applied": applied, "appliedIds": applied_ids,
+        "left": left, "failed": failed,
         "dryRun": !apply, "explain": explain,
     }))
 }
@@ -418,19 +541,33 @@ pub async fn run_plan(state: &DomainState, uid: &str, rows: &[Value], strategy: 
 /// Apply a group: its strategy over its live and paused listings, and the
 /// summary kept on the group. `only` narrows it to some of its listings
 /// (a batch that just joined it).
-pub async fn apply_group(state: &DomainState, uid: &str, group_id: &str, only: Option<&[Uuid]>, apply: bool, trigger: &str) -> Result<Value, ApiError> {
+pub async fn apply_group(
+    state: &DomainState,
+    uid: &str,
+    group_id: &str,
+    only: Option<&[Uuid]>,
+    apply: bool,
+    trigger: &str,
+) -> Result<Value, ApiError> {
     let db = state.write_db();
     let group = pricing_store::group(db, uid, group_id)
         .await
         .map_err(from_external)?
-        .ok_or_else(|| ApiError::not_found("Pricing group not found.").with_code("pricing_group_unknown"))?;
+        .ok_or_else(|| {
+            ApiError::not_found("Pricing group not found.").with_code("pricing_group_unknown")
+        })?;
     let strategies = seller_strategies(uid).await?;
     let strategy = strategies
         .iter()
         .find(|s| s["id"] == group["strategyId"])
         .cloned()
-        .ok_or_else(|| ApiError::conflict("This group's strategy was deleted. Pick another one.").with_code("pricing_strategy_unknown"))?;
-    let mut rows = pricing_store::group_rows(db, uid, group_id).await.map_err(from_external)?;
+        .ok_or_else(|| {
+            ApiError::conflict("This group's strategy was deleted. Pick another one.")
+                .with_code("pricing_strategy_unknown")
+        })?;
+    let mut rows = pricing_store::group_rows(db, uid, group_id)
+        .await
+        .map_err(from_external)?;
     if let Some(only) = only {
         let keep: std::collections::HashSet<String> = only.iter().map(Uuid::to_string).collect();
         rows.retain(|row| row["id"].as_str().is_some_and(|id| keep.contains(id)));
@@ -446,22 +583,37 @@ pub async fn apply_group(state: &DomainState, uid: &str, group_id: &str, only: O
             out["failed"].as_array().map_or(0, Vec::len),
             trigger,
         );
-        pricing_store::record_applied(db, uid, group_id, &summary).await.map_err(from_external)?;
+        pricing_store::record_applied(db, uid, group_id, &summary)
+            .await
+            .map_err(from_external)?;
     }
     out["groupId"] = json!(group_id);
+    out["groupName"] = group["name"].clone();
     out["strategyId"] = strategy["id"].clone();
+    out["strategyName"] = strategy["name"].clone();
     Ok(out)
 }
 
 /// A strategy on chosen listings, outside any group.
-pub async fn apply_strategy(state: &DomainState, uid: &str, strategy_id: &str, ids: &[Uuid], apply: bool) -> Result<Value, ApiError> {
+pub async fn apply_strategy(
+    state: &DomainState,
+    uid: &str,
+    strategy_id: &str,
+    ids: &[Uuid],
+    apply: bool,
+) -> Result<Value, ApiError> {
     let strategies = seller_strategies(uid).await?;
     let strategy = strategies
         .iter()
         .find(|s| s["id"] == strategy_id)
         .cloned()
-        .ok_or_else(|| ApiError::bad_request("Pick one of your strategies.").with_code("pricing_strategy_unknown"))?;
-    let rows = pricing_store::listing_rows(state.write_db(), uid, ids).await.map_err(from_external)?;
+        .ok_or_else(|| {
+            ApiError::bad_request("Pick one of your strategies.")
+                .with_code("pricing_strategy_unknown")
+        })?;
+    let rows = pricing_store::listing_rows(state.write_db(), uid, ids)
+        .await
+        .map_err(from_external)?;
     let mut out = run_plan(state, uid, &rows, &strategy, apply, None).await?;
     out["strategyId"] = json!(strategy_id);
     Ok(out)
@@ -480,7 +632,15 @@ pub enum BatchPricing {
 impl BatchPricing {
     /// From `pricingGroupId` / `pricingStrategyId` (the group wins).
     pub fn from_fields(value: &Value) -> Self {
-        let text = |key: &str| value[key].as_str().map(str::trim).unwrap_or("").chars().take(40).collect::<String>();
+        let text = |key: &str| {
+            value[key]
+                .as_str()
+                .map(str::trim)
+                .unwrap_or("")
+                .chars()
+                .take(40)
+                .collect::<String>()
+        };
         let (group, strategy) = (text("pricingGroupId"), text("pricingStrategyId"));
         if !group.is_empty() {
             BatchPricing::Group(group)
@@ -495,29 +655,47 @@ impl BatchPricing {
     pub async fn check(&self, state: &DomainState, uid: &str) -> Result<(), ApiError> {
         match self {
             BatchPricing::None => Ok(()),
-            BatchPricing::Group(id) => match pricing_store::group(state.write_db(), uid, id).await.map_err(from_external)? {
+            BatchPricing::Group(id) => match pricing_store::group(state.write_db(), uid, id)
+                .await
+                .map_err(from_external)?
+            {
                 Some(_) => Ok(()),
-                None => Err(ApiError::bad_request("Unknown pricing group.").with_code("pricing_group_unknown")),
+                None => Err(ApiError::bad_request("Unknown pricing group.")
+                    .with_code("pricing_group_unknown")),
             },
             BatchPricing::Strategy(id) => {
-                if seller_strategies(uid).await?.iter().any(|s| s["id"] == id.as_str()) {
+                if seller_strategies(uid)
+                    .await?
+                    .iter()
+                    .any(|s| s["id"] == id.as_str())
+                {
                     Ok(())
                 } else {
-                    Err(ApiError::bad_request("Unknown pricing strategy.").with_code("pricing_strategy_unknown"))
+                    Err(ApiError::bad_request("Unknown pricing strategy.")
+                        .with_code("pricing_strategy_unknown"))
                 }
             }
         }
     }
 
     /// The listings just created join the group and get their price.
-    pub async fn price_new_listings(&self, state: &DomainState, uid: &str, ids: &[Uuid]) -> Result<Value, ApiError> {
+    pub async fn price_new_listings(
+        &self,
+        state: &DomainState,
+        uid: &str,
+        ids: &[Uuid],
+    ) -> Result<Value, ApiError> {
         match self {
             BatchPricing::None => Ok(json!({ "applied": 0 })),
             BatchPricing::Group(group_id) => {
-                pricing_store::add_members(state.write_db(), uid, group_id, ids).await.map_err(from_external)?;
+                pricing_store::add_members(state.write_db(), uid, group_id, ids)
+                    .await
+                    .map_err(from_external)?;
                 apply_group(state, uid, group_id, Some(ids), true, "batch").await
             }
-            BatchPricing::Strategy(strategy_id) => apply_strategy(state, uid, strategy_id, ids, true).await,
+            BatchPricing::Strategy(strategy_id) => {
+                apply_strategy(state, uid, strategy_id, ids, true).await
+            }
         }
     }
 }
@@ -527,10 +705,20 @@ impl BatchPricing {
 /// `group`, it holds only while the listing is still in that group, checked
 /// under the row lock; `Ok(false)` when the listing left it (PO2
 /// ManualPriceKept: a manual price that took it out meanwhile wins).
-pub async fn write_run_price(state: &DomainState, uid: &str, group: Option<&str>, listing_id: &str, update: &Value) -> Result<bool, ApiError> {
-    let claims = crate::Claims { uid: uid.to_string(), ..Default::default() };
+pub async fn write_run_price(
+    state: &DomainState,
+    uid: &str,
+    group: Option<&str>,
+    listing_id: &str,
+    update: &Value,
+) -> Result<bool, ApiError> {
+    let claims = crate::Claims {
+        uid: uid.to_string(),
+        ..Default::default()
+    };
     let guard = group.map_or(GroupGuard::None, |g| GroupGuard::Run(g.to_string()));
-    match super::listings::update_listing_guarded(state, &claims, listing_id, update, &guard).await {
+    match super::listings::update_listing_guarded(state, &claims, listing_id, update, &guard).await
+    {
         Ok(_) => Ok(true),
         Err(error) if error.code.as_deref() == Some("pricing_group_left") => Ok(false),
         Err(error) => Err(error),
@@ -542,7 +730,9 @@ pub async fn write_run_price(state: &DomainState, uid: &str, group: Option<&str>
 /// tool resending its mirror) is not one. Prices compare to the cent of a PKN.
 pub fn is_manual_price(stored_pkn: f64, new_pkn: Option<f64>) -> bool {
     match new_pkn {
-        Some(pkn) if pkn.is_finite() && pkn > 0.0 => !(stored_pkn.is_finite() && (stored_pkn - pkn).abs() < 0.005),
+        Some(pkn) if pkn.is_finite() && pkn > 0.0 => {
+            !(stored_pkn.is_finite() && (stored_pkn - pkn).abs() < 0.005)
+        }
         _ => false,
     }
 }
@@ -598,7 +788,10 @@ pub enum GroupGuard {
     Run(String),
     /// A hand-made write (MyPokoin edit, Card Rails `update`): the group it
     /// names (`named_group`), and whether naming another group joins it.
-    Manual { named: Option<String>, may_join: bool },
+    Manual {
+        named: Option<String>,
+        may_join: bool,
+    },
 }
 
 /// What a [`GroupGuard`] did: the group (`id`, `name`) the listing left, and
@@ -632,21 +825,26 @@ pub async fn apply_guard(
             .fetch_one(&mut *tx)
             .await?;
             if !still {
-                return Err(ApiError::conflict("This listing left the pricing group.").with_code("pricing_group_left"));
+                return Err(ApiError::conflict("This listing left the pricing group.")
+                    .with_code("pricing_group_left"));
             }
             return Ok(GroupOutcome::default());
         }
         GroupGuard::Manual { named, may_join } => (named.clone(), *may_join),
     };
-    let price = body.get("pricePkn").map(crate::listing_live::number).filter(|pkn| pkn.is_finite() && *pkn > 0.0);
+    let price = body
+        .get("pricePkn")
+        .map(crate::listing_live::number)
+        .filter(|pkn| pkn.is_finite() && *pkn > 0.0);
     if named.is_none() && price.is_none() {
         // No price and no group named: nothing to decide (PO3).
         return Ok(GroupOutcome::default());
     }
     // A database without the pricing tables (a test of another feature) has no groups.
-    let grouped: bool = sqlx::query_scalar("select to_regclass('public.seller_pricing_group_members') is not null")
-        .fetch_one(&mut *tx)
-        .await?;
+    let grouped: bool =
+        sqlx::query_scalar("select to_regclass('public.seller_pricing_group_members') is not null")
+            .fetch_one(&mut *tx)
+            .await?;
     if !grouped {
         return Ok(GroupOutcome::default());
     }
@@ -659,7 +857,11 @@ pub async fn apply_guard(
     .bind(uid)
     .fetch_optional(&mut *tx)
     .await?;
-    let movement = group_move(current.as_ref().map(|(g, _)| g.as_str()), named.as_deref(), is_manual_price(stored_pkn, price));
+    let movement = group_move(
+        current.as_ref().map(|(g, _)| g.as_str()),
+        named.as_deref(),
+        is_manual_price(stored_pkn, price),
+    );
     match movement {
         GroupMove::Keep => Ok(GroupOutcome::default()),
         GroupMove::Join(_) if !may_join => Ok(GroupOutcome::default()),
@@ -669,7 +871,10 @@ pub async fn apply_guard(
                 .bind(uid)
                 .execute(&mut *tx)
                 .await?;
-            Ok(GroupOutcome { left: current, moved: true })
+            Ok(GroupOutcome {
+                left: current,
+                moved: true,
+            })
         }
         GroupMove::Join(group) => {
             let joined = sqlx::query(
@@ -684,9 +889,13 @@ pub async fn apply_guard(
             .execute(&mut *tx)
             .await?;
             if joined.rows_affected() == 0 {
-                return Err(ApiError::bad_request("Unknown pricing group.").with_code("pricing_group_unknown"));
+                return Err(ApiError::bad_request("Unknown pricing group.")
+                    .with_code("pricing_group_unknown"));
             }
-            Ok(GroupOutcome { left: None, moved: true })
+            Ok(GroupOutcome {
+                left: None,
+                moved: true,
+            })
         }
     }
 }
@@ -694,7 +903,11 @@ pub async fn apply_guard(
 /// `POST /api/marketplace-pricing-groups/apply` — `{ groupId | strategyId,
 /// listingIds?, dryRun }`. A dry run returns the plan; otherwise the plan is
 /// written and the result says what was applied and what failed.
-pub async fn apply_post(State(state): State<DomainState>, headers: HeaderMap, bytes: Bytes) -> Response {
+pub async fn apply_post(
+    State(state): State<DomainState>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Response {
     let result = async {
         let claims = super::listings::auth(&state, &headers).await?;
         let silver = claims.has_admin_access() || {
@@ -710,14 +923,18 @@ pub async fn apply_post(State(state): State<DomainState>, headers: HeaderMap, by
         let body = super::listings::parse_body(&headers, &bytes)?;
         let apply = body["dryRun"] != true;
         let ids = pricing_store::listing_ids(&body["listingIds"]);
-        match BatchPricing::from_fields(&json!({ "pricingGroupId": body["groupId"], "pricingStrategyId": body["strategyId"] })) {
+        match BatchPricing::from_fields(
+            &json!({ "pricingGroupId": body["groupId"], "pricingStrategyId": body["strategyId"] }),
+        ) {
             BatchPricing::Group(group_id) => {
                 let only = (!ids.is_empty()).then_some(ids.as_slice());
                 apply_group(&state, &claims.uid, &group_id, only, apply, "apply").await
             }
             BatchPricing::Strategy(strategy_id) => {
                 if ids.is_empty() {
-                    return Err(ApiError::bad_request("listingIds are required with a strategy."));
+                    return Err(ApiError::bad_request(
+                        "listingIds are required with a strategy.",
+                    ));
                 }
                 apply_strategy(&state, &claims.uid, &strategy_id, &ids, apply).await
             }
@@ -731,16 +948,130 @@ pub async fn apply_post(State(state): State<DomainState>, headers: HeaderMap, by
 /// The daily run: every group with `autoDaily`, oldest apply first. One
 /// group's failure is counted and the run goes on.
 pub async fn run_daily(state: &DomainState, apply: bool) -> Result<Value, ApiError> {
-    let groups = pricing_store::daily_groups(state.write_db()).await.map_err(from_external)?;
+    let groups = pricing_store::daily_groups(state.write_db())
+        .await
+        .map_err(from_external)?;
     let (mut done, mut failed, mut changed) = (0, Vec::new(), 0);
+    let mut drops_by_seller: std::collections::BTreeMap<
+        String,
+        Vec<super::price_drop_alerts::DropCandidate>,
+    > = std::collections::BTreeMap::new();
     for (uid, group_id) in &groups {
         match apply_group(state, uid, group_id, None, apply, "daily").await {
             Ok(out) => {
                 done += 1;
-                changed += if apply { out["applied"].as_u64().unwrap_or(0) } else { out["plan"].as_array().map_or(0, |p| p.len() as u64) };
+                changed += if apply {
+                    out["applied"].as_u64().unwrap_or(0)
+                } else {
+                    out["plan"].as_array().map_or(0, |p| p.len() as u64)
+                };
+                if apply {
+                    let drops = super::price_drop_alerts::collect_drop_candidates(&out);
+                    if !drops.is_empty() {
+                        drops_by_seller
+                            .entry(uid.clone())
+                            .or_default()
+                            .extend(drops);
+                    }
+                }
             }
             Err(error) => failed.push(json!({ "groupId": group_id, "error": error.message })),
         }
     }
-    Ok(json!({ "groups": groups.len(), "done": done, "changed": changed, "failed": failed, "apply": apply }))
+    let mut drop_alerts = 0usize;
+    if apply {
+        for (uid, mut candidates) in drops_by_seller {
+            let listing_ids: Vec<Uuid> = candidates.iter().map(|c| c.listing_id).collect();
+            if let Ok(rows) =
+                pricing_store::listing_rows(state.write_db(), &uid, &listing_ids).await
+            {
+                if let Ok((comps, _)) = comps_for_opts(
+                    state,
+                    &uid,
+                    &rows,
+                    price_check::ReadOpts {
+                        zero_only: false,
+                        all_sellers: true,
+                        exclude_ct_sellers: Vec::new(),
+                        use_price_book: true,
+                        sources: price_check::ReadSources::default(),
+                        unified: false,
+                    },
+                    false,
+                )
+                .await
+                {
+                    super::price_drop_alerts::attach_insights(&mut candidates, &comps);
+                }
+            }
+            drop_alerts +=
+                super::price_drop_alerts::record_and_notify_seller(state, &uid, candidates).await;
+        }
+    }
+    Ok(json!({
+        "groups": groups.len(),
+        "done": done,
+        "changed": changed,
+        "dropAlerts": drop_alerts,
+        "failed": failed,
+        "apply": apply,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ct_comps, CtProfile};
+    use axum::http::StatusCode;
+    use pokoin_external::ct_fees::Channel;
+
+    #[test]
+    fn a_connected_identity_nets_at_its_rate_and_excludes_itself() {
+        let (channel, exclude) = ct_comps(
+            CtProfile::Connected {
+                channel: Channel::Direct,
+                account_id: "9911".into(),
+            },
+            true,
+        )
+        .expect("Apply proceeds on a verified identity");
+        assert_eq!(channel, Some(Channel::Direct));
+        assert_eq!(exclude, vec!["9911".to_string()]);
+    }
+
+    #[test]
+    fn a_seller_without_cardtrader_prices_the_market_as_it_is() {
+        for apply in [false, true] {
+            let (channel, exclude) = ct_comps(CtProfile::Absent, apply).unwrap();
+            assert_eq!(channel, None);
+            assert!(exclude.is_empty());
+        }
+    }
+
+    /// The self-undercut ratchet: with the identity unreadable the comps kept the
+    /// seller's own live offers in them, so every Apply found its own ask and cut
+    /// it by a cent.
+    #[test]
+    fn an_apply_that_cannot_verify_the_seller_writes_nothing() {
+        for reason in [
+            "no Firebase Admin credentials",
+            "the CardTrader integration could not be read",
+            "the connected integration has no CardTrader account id",
+        ] {
+            let error = ct_comps(CtProfile::Unverified(reason), true)
+                .err()
+                .unwrap_or_else(|| panic!("Apply must fail closed on {reason}"));
+            assert_eq!(error.status, StatusCode::BAD_GATEWAY);
+            assert_eq!(error.code.as_deref(), Some("ct_identity_unavailable"));
+            assert_eq!(
+                error.meta.as_ref().and_then(|meta| meta["reason"].as_str()),
+                Some(reason),
+                "the response says which read failed"
+            );
+        }
+        // A dry run only shows numbers, so it keeps going and says nothing of its
+        // own — it writes no price to regret.
+        let (channel, exclude) = ct_comps(CtProfile::Unverified("read failed"), false).unwrap();
+        assert_eq!(channel, None);
+        assert!(exclude.is_empty());
+    }
 }
