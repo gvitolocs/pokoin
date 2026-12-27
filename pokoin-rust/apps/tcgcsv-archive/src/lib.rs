@@ -44,28 +44,40 @@ pub const STAGING_ROWS: &str = "tcgcsv_archive_rows";
 /// The same month's days, with the file name and hash each one came from.
 pub const STAGING_FILES: &str = "tcgcsv_archive_files";
 
-/// The `(observed_on, category_id)` pairs the copied rows hold, before the days the
-/// database already covers are taken out of them.
+/// The `(observed_on, category_id)` pairs the copied rows hold, each marked with the
+/// reason it is left out, if it is. The table outlives the commit so that the script's
+/// last statement can count the two reasons.
 pub const STAGING_PAIRS: &str = "tcgcsv_archive_pairs";
+
+/// The pairs whose rows the price table already holds, which is what refuses a month
+/// that would be written twice.
+pub const STAGING_CLASH: &str = "tcgcsv_archive_clash";
 
 /// One run: the command line turned into a report or a script.
 ///
 /// The exit code is `inspect`'s alone: a day that was there and was refused is listed
-/// in its report and makes the run end non-zero.
+/// in its report and makes the run end non-zero. Any run that was refused a folder it
+/// promised to remove ends non-zero too — the bytes are still on the operator's disk.
 pub fn dispatch(command: Command) -> Result<i32, String> {
     let named = command.name();
-    match command {
+    let (code, left) = match command {
         Command::Inspect(args) => {
             let summary = inspect(&args)?;
             summary.tell(named);
-            Ok(if summary.failed > 0 { 1 } else { 0 })
+            let code = if summary.failed > 0 { 1 } else { 0 };
+            (code, summary.left)
         }
         Command::Sql(args) => {
             let stdout = std::io::stdout();
             let mut out = stdout.lock();
             let summary = sql(&args, &mut out)?;
             summary.tell(named);
-            Ok(0)
+            (0, summary.left)
         }
-    }
+    };
+    Ok(if code == 0 && !left.is_empty() {
+        1
+    } else {
+        code
+    })
 }

@@ -15,6 +15,22 @@ pub struct Month {
     pub number: u32,
 }
 
+/// The years a day or a month may name: wide enough for every day TCGCSV has ever
+/// published, narrow enough that no date accepted here is one whose own month
+/// arithmetic cannot be finished. A partition bound, an archive name and an import
+/// row are all built from these, so the bound is stated once, here.
+const FIRST_YEAR: i32 = 2000;
+const LAST_YEAR: i32 = 2100;
+
+fn year_within(year: i32, text: &str, what: &str) -> Result<(), String> {
+    if (FIRST_YEAR..=LAST_YEAR).contains(&year) {
+        return Ok(());
+    }
+    Err(format!(
+        "need a {what} of a year between {FIRST_YEAR} and {LAST_YEAR}, got {text:?}"
+    ))
+}
+
 impl Day {
     pub fn iso(&self) -> String {
         self.0.format("%Y-%m-%d").to_string()
@@ -30,6 +46,12 @@ impl Day {
     /// The next day, or `None` at chrono's ceiling, which no archive reaches.
     pub fn next(&self) -> Option<Day> {
         self.0.succ_opt().map(Day)
+    }
+
+    /// The days `self` through `last` hold, both ends counted: what `span` would
+    /// build. A day after `self` answers at least 1.
+    pub fn days_through(&self, last: Day) -> i64 {
+        i64::from(last.0.num_days_from_ce() - self.0.num_days_from_ce()) + 1
     }
 
     /// Every day from `self` through `last`, in order; empty when `last` is
@@ -75,6 +97,11 @@ impl Month {
             .expect("a month between 1 and 12 always has a next first day"))
     }
 
+    /// The month's last day: the last day an archive of this month may be for.
+    pub fn last(&self) -> Day {
+        Day(self.first_of_next().0 - chrono::Duration::days(1))
+    }
+
     /// `YYYY-MM`, as `--month` takes it and as the report writes it.
     pub fn iso(&self) -> String {
         format!("{:04}-{:02}", self.year, self.number)
@@ -107,22 +134,25 @@ fn month_shape(text: &str) -> bool {
         && bytes[5..].iter().all(u8::is_ascii_digit)
 }
 
-/// A `YYYY-MM-DD` day.
+/// A `YYYY-MM-DD` day of a year between `FIRST_YEAR` and `LAST_YEAR`.
 pub fn parse_day(text: &str) -> Result<Day, String> {
     if !day_shape(text) {
         return Err(format!("need a YYYY-MM-DD day, got {text:?}"));
     }
+    let year = text[..4].parse::<i32>().expect("four ASCII digits");
+    year_within(year, text, "day")?;
     NaiveDate::parse_from_str(text, "%Y-%m-%d")
         .map(Day)
         .map_err(|error| format!("need a real YYYY-MM-DD day, got {text:?} ({error})"))
 }
 
-/// A `YYYY-MM` month.
+/// A `YYYY-MM` month of a year between `FIRST_YEAR` and `LAST_YEAR`.
 pub fn parse_month(text: &str) -> Result<Month, String> {
     if !month_shape(text) {
         return Err(format!("need a YYYY-MM month, got {text:?}"));
     }
     let year = text[..4].parse::<i32>().expect("four ASCII digits");
+    year_within(year, text, "month")?;
     let number = text[5..].parse::<u32>().expect("two ASCII digits");
     if !(1..=12).contains(&number) {
         return Err(format!("need a month from 01 to 12, got {text:?}"));
@@ -204,5 +234,81 @@ mod tests {
             .unwrap()
             .span(parse_day("2024-02-28").unwrap())
             .is_empty());
+    }
+
+    #[test]
+    fn a_span_is_counted_as_the_days_it_holds_not_as_the_difference() {
+        assert_eq!(
+            parse_day("2024-02-08")
+                .unwrap()
+                .days_through(parse_day("2024-02-10").unwrap()),
+            3
+        );
+        assert_eq!(
+            parse_day("2024-02-28")
+                .unwrap()
+                .days_through(parse_day("2024-03-01").unwrap()),
+            3
+        );
+        assert_eq!(
+            parse_day("2024-02-08")
+                .unwrap()
+                .days_through(parse_day("2024-02-08").unwrap()),
+            1
+        );
+        assert_eq!(
+            parse_day("2024-02-10")
+                .unwrap()
+                .days_through(parse_day("2024-02-08").unwrap()),
+            -1
+        );
+    }
+
+    #[test]
+    fn a_month_ends_the_day_before_the_next_one_begins() {
+        for (month, wanted) in [
+            ("2024-02", "2024-02-29"),
+            ("2023-02", "2023-02-28"),
+            ("2024-04", "2024-04-30"),
+            ("2024-12", "2024-12-31"),
+            ("2100-12", "2100-12-31"),
+        ] {
+            let parsed = parse_month(month).expect("a month of the test's own");
+            assert_eq!(parsed.last().iso(), wanted, "{month}");
+            assert_eq!(parsed.first().iso(), format!("{}-01", month), "{month}");
+        }
+    }
+
+    #[test]
+    fn a_year_the_month_arithmetic_cannot_be_trusted_for_is_refused() {
+        let error = parse_month("9999-12").expect_err("a year out of reach");
+        assert!(error.contains("9999-12"), "{error}");
+        assert!(error.contains("between 2000 and 2100"), "{error}");
+        for wrong in ["1999-12", "2101-01", "0001-01"] {
+            assert!(parse_month(wrong).is_err(), "parsed {wrong} as a month");
+            assert!(
+                parse_day(&format!("{wrong}-01")).is_err(),
+                "parsed a day of {wrong}"
+            );
+        }
+        assert!(parse_day("1999-12-31").is_err());
+        assert!(parse_day("2101-01-01").is_err());
+        assert_eq!(
+            parse_day("2000-01-01").expect("the first year").iso(),
+            "2000-01-01"
+        );
+        assert_eq!(
+            parse_day("2100-12-31").expect("the last year").iso(),
+            "2100-12-31"
+        );
+        // The bound is on what is asked for; the bound of a month at the edge is
+        // still the next year's first day, which is where the partition ends.
+        assert_eq!(
+            parse_month("2100-12")
+                .expect("the last month")
+                .first_of_next()
+                .iso(),
+            "2101-01-01"
+        );
     }
 }
