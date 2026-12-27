@@ -140,6 +140,8 @@ spec:
     to:
     - ipBlock:
         cidr: 172.31.250.10/32
+    - ipBlock:
+        cidr: 172.31.250.11/32
   - ports:
     - port: 443
       protocol: TCP
