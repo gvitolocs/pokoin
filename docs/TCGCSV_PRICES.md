@@ -219,3 +219,65 @@ rebuilds it whole (built beside, swapped by rename in one transaction); it is
 never updated in place. Every other reader — the full price-history response,
 the authenticated TCGplayer history route and the accounts price reads — keeps
 reading `all_daily_prices`.
+
+## History from the dated archives
+
+The daily pull only ever sees the newest publication, so a day it missed is gone
+from the feed. TCGCSV's dated archives are the way back: one solid 7z per day,
+`prices-YYYY-MM-DD.ppmd.7z` (PPMD, 2 to 5 MB, 50 to 110 MB unpacked), from
+2024-02-08 until the suspension, each holding `YYYY-MM-DD/<categoryId>/<groupId>/prices`.
+`pokoin-tcgcsv-archive` (`pokoin-rust/apps/tcgcsv-archive`) reads those days and
+writes text — a report, or the one `psql` transaction that imports a month. It opens
+no network connection, no database connection and reads no credentials; it never
+unpacks anything itself but runs the external `7z` into a folder of its own under
+`--work` and removes that folder again, also when the day inside it could not be
+read. `--seven-zip` names the program when `7z` is not the one on `PATH`.
+
+Inspect before importing anything. It writes one JSON report and no SQL:
+
+```bash
+pokoin-tcgcsv-archive inspect --archives /home/nez/mnt/mybook/tcgprices/tcgcsv/archives \
+    --from 2024-02-08 --to 2024-02-29 \
+    --work /home/nez/mnt/mybook/tcgprices/tcgcsv/work \
+    --report /home/nez/mnt/mybook/tcgprices/tcgcsv/work/report.json
+```
+
+For each day of the span the report carries the archive's file name, byte size and
+SHA-256, the number of `prices` files, and rows and groups per category, with the
+totals per category and overall. A day the folder does not hold is listed as
+`missing`; a day that failed is listed with its error and the run goes on, ending
+non-zero so nobody reads a clean report out of a month that was not clean. Days are
+processed in date order, and the same files give the same report on every run.
+`--unpacked` reads a folder of already unpacked day trees instead of archives, which
+is what the tests use, so they need no `7z`.
+
+Then one month at a time, piped straight into the database:
+
+```bash
+pokoin-tcgcsv-archive sql --archives /home/nez/mnt/mybook/tcgprices/tcgcsv/archives \
+    --month 2024-02 --work /home/nez/mnt/mybook/tcgprices/tcgcsv/work \
+    --skip-days /home/nez/mnt/mybook/tcgprices/tcgcsv/work/held-days.txt |
+    psql -X -v ON_ERROR_STOP=1 -d tcgprices
+```
+
+`sql` writes the whole month's script to standard output and nothing else — progress
+goes to standard error. It reads and checks the entire month into a spool file before
+its first byte, so a month that is refused anywhere leaves no half script behind; the
+script it does write is one `BEGIN; … COMMIT;`, so a pipe that stops halfway commits
+nothing. Inside it: a month already imported from this source is refused; the month's
+partition `historical_prices_YYYY_MM` and its two indexes are created if they are
+missing; the rows go into a temporary staging table through one `COPY … FROM STDIN`
+and every `(observed_on, category_id)` pair that another `history_month_imports` row
+already covers — including the days the daily snapshots hold, which is exactly what
+`--skip-days` names, one `YYYY-MM-DD` per line — is deleted from the pair list, and
+only the rows whose pair is left reach `historical_prices`. The import row is built in
+SQL from the rows that insert returned, so what `report -> 'daily_coverage'` counts is
+what landed and nothing else, and it carries the month's `archive_signature` (SHA-256
+over the month's day names and archive hashes in date order). `--source` is the second
+half of that row's key and defaults to `tcgcsv-archive`; the existing `pokefolio-data`
+rows are left alone.
+
+The graph series table is not updated by an import: `build_graph_series.py` rebuilds
+`tcg_graph_series` whole and is never run as part of this, so after a history import
+the rebuild has to be run by hand before the card page's "All" graph shows the new
+days. Until it has, those days reach only the readers of `all_daily_prices`.
