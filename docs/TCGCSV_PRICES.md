@@ -224,60 +224,120 @@ reading `all_daily_prices`.
 
 The daily pull only ever sees the newest publication, so a day it missed is gone
 from the feed. TCGCSV's dated archives are the way back: one solid 7z per day,
-`prices-YYYY-MM-DD.ppmd.7z` (PPMD, 2 to 5 MB, 50 to 110 MB unpacked), from
-2024-02-08 until the suspension, each holding `YYYY-MM-DD/<categoryId>/<groupId>/prices`.
-`pokoin-tcgcsv-archive` (`pokoin-rust/apps/tcgcsv-archive`) reads those days and
-writes text — a report, or the one `psql` transaction that imports a month. It opens
-no network connection, no database connection and reads no credentials; it never
-unpacks anything itself but runs the external `7z` into a folder of its own under
-`--work` and removes that folder again, also when the day inside it could not be
-read. `--seven-zip` names the program when `7z` is not the one on `PATH`.
+`prices-YYYY-MM-DD.ppmd.7z` (PPMD, 2 to 5 MB, 50 to 110 MB unpacked), one for every day
+from 2024-02-08 up to the present, each holding
+`YYYY-MM-DD/<categoryId>/<groupId>/prices`. `pokoin-tcgcsv-archive`
+(`pokoin-rust/apps/tcgcsv-archive`) reads those days and writes text — a report, or the
+one `psql` transaction that imports a month. It opens no network connection, no database
+connection and reads no credentials. It never unpacks anything itself: it runs the external
+`7z` twice per day, once as `7z l -slt` to learn what the archive holds and once as
+`7z x -y -o<dir>` into a folder of its own under `--work`, and it compares that folder with
+the listing before it reads a row — one top-level entry, named for the day the archive is
+named for, holding exactly the files the listing named. An extraction that ended 0 with
+half a tree is a refused day, not a short one. The folder leaves with the run, also when
+the day inside it could not be read; a folder that cannot be removed is said on standard
+error with the path to delete by hand, and the run does not end clean. `--seven-zip` names
+the program when `7z` is not the one on `PATH`.
 
 Inspect before importing anything. It writes one JSON report and no SQL:
 
 ```bash
-pokoin-tcgcsv-archive inspect --archives /home/nez/mnt/mybook/tcgprices/tcgcsv/archives \
+pokoin-tcgcsv-archive inspect --archives /home/nes/data/tcgprices/tcgcsv/archive \
     --from 2024-02-08 --to 2024-02-29 \
-    --work /home/nez/mnt/mybook/tcgprices/tcgcsv/work \
-    --report /home/nez/mnt/mybook/tcgprices/tcgcsv/work/report.json
+    --work /home/nes/data/tcgprices/tcgcsv/work \
+    --report /home/nes/data/tcgprices/tcgcsv/work/report.json
 ```
 
 For each day of the span the report carries the archive's file name, byte size and
-SHA-256, the number of `prices` files, and rows and groups per category, with the
-totals per category and overall. A day the folder does not hold is listed as
-`missing`; a day that failed is listed with its error and the run goes on, ending
-non-zero so nobody reads a clean report out of a month that was not clean. Days are
-processed in date order, and the same files give the same report on every run.
-`--unpacked` reads a folder of already unpacked day trees instead of archives, which
-is what the tests use, so they need no `7z`.
+SHA-256, the number of `prices` files, and rows and groups per category, with the totals
+per category and overall. A day the folder does not hold is listed as `missing`; a day that
+failed is listed with its error and the run goes on, ending non-zero so nobody reads a
+clean report out of a month that was not clean. Days are processed in date order, and the
+same files give the same report on every run — the report holds no timestamp of the run
+that made it. Without `--from` and `--to` the span is the input's own first and last day,
+and a span of more than 4000 days is refused as a report nobody reads.
+`--unpacked` reads a folder of already unpacked day trees instead of archives, which is
+what the tests use, so they need no `7z`.
+
+Names are read strictly, in both inputs. An archive-shaped name that is not a real date —
+`prices-2024-02-8.ppmd.7z`, or `prices-2024-02-16.ppmd.7z.part` left by a stopped
+download — refuses the run instead of going unnoticed, and a `--unpacked` root holds
+nothing but day folders. Category and group folders are plain digits with no leading zero,
+and a symbolic link anywhere in a tree is refused: none of that is something a dated dump
+holds.
 
 Then one month at a time, piped straight into the database:
 
 ```bash
-pokoin-tcgcsv-archive sql --archives /home/nez/mnt/mybook/tcgprices/tcgcsv/archives \
-    --month 2024-02 --work /home/nez/mnt/mybook/tcgprices/tcgcsv/work \
-    --skip-days /home/nez/mnt/mybook/tcgprices/tcgcsv/work/held-days.txt |
-    psql -X -v ON_ERROR_STOP=1 -d tcgprices
+pokoin-tcgcsv-archive sql --archives /home/nes/data/tcgprices/tcgcsv/archive \
+    --month 2024-02 --work /home/nes/data/tcgprices/tcgcsv/work |
+    psql -X -d tcgprices
 ```
 
 `sql` writes the whole month's script to standard output and nothing else — progress
-goes to standard error. It reads and checks the entire month into a spool file before
-its first byte, so a month that is refused anywhere leaves no half script behind; the
-script it does write is one `BEGIN; … COMMIT;`, so a pipe that stops halfway commits
-nothing. Inside it: a month already imported from this source is refused; the month's
-partition `historical_prices_YYYY_MM` and its two indexes are created if they are
-missing; the rows go into a temporary staging table through one `COPY … FROM STDIN`
-and every `(observed_on, category_id)` pair that another `history_month_imports` row
-already covers — including the days the daily snapshots hold, which is exactly what
-`--skip-days` names, one `YYYY-MM-DD` per line — is deleted from the pair list, and
-only the rows whose pair is left reach `historical_prices`. The import row is built in
-SQL from the rows that insert returned, so what `report -> 'daily_coverage'` counts is
-what landed and nothing else, and it carries the month's `archive_signature` (SHA-256
-over the month's day names and archive hashes in date order). `--source` is the second
-half of that row's key and defaults to `tcgcsv-archive`; the existing `pokefolio-data`
-rows are left alone.
+goes to standard error. It reads and checks the entire month into a spool file before its
+first byte, so a month that is refused anywhere leaves no half script behind, and what it
+does write is one `BEGIN; … COMMIT;`, so a pipe that stops halfway commits nothing.
+`--from` and `--to` narrow which days of the month are read, and the run refuses a span
+whose calendar days the input does not hold: an import row that claims a month with holes
+in it would tell `all_daily_prices` those days are covered. Months and days are taken
+between the years 2000 and 2100.
 
-The graph series table is not updated by an import: `build_graph_series.py` rebuilds
-`tcg_graph_series` whole and is never run as part of this, so after a history import
-the rebuild has to be run by hand before the card page's "All" graph shows the new
-days. Until it has, those days reach only the readers of `all_daily_prices`.
+The script asks for its own safety instead of leaving it to the flags on the command line.
+It opens with `\set ON_ERROR_STOP on`, `SET client_encoding = 'UTF8'`, `BEGIN` and
+`SET LOCAL lock_timeout = '15s'`: a month it refuses is an error and a non-zero `psql`
+exit, never a month that looks imported, and the partition and its indexes wait only
+briefly for a lock the site's readers hold rather than queueing the database behind the
+import. In order, inside it:
+
+- the month's partition `historical_prices_YYYY_MM` and its two indexes are created unless
+  they are there already;
+- the rows go into a temporary staging table through one `COPY … FROM STDIN;` — a statement
+  that ends, so `psql` enters copy mode and reads the lines after it as data — in date,
+  category, group, file order;
+- the distinct `(observed_on, category_id)` pairs of those rows are marked with the reason
+  each is left out: `history` when some `history_month_imports` row of any source covers
+  that day and category in its `report -> 'daily_coverage'`, and `snapshot` when
+  `snapshot_categories` lists that category for that day, which is where the daily snapshots
+  are — the snapshot's day is the first ten characters of its `snapshot_timestamp`. A pair
+  the snapshots hold is never imported, without anyone having to name its day;
+- a pair that survives both lists is refused outright when `historical_prices` already holds
+  rows for it. That table has no unique constraint, so a second copy of a month would land
+  beside the first and give the card page two points for one day; the script notices it
+  instead, and names the first few pairs;
+- the rows whose pair is left are inserted, and the import row is built in SQL out of what
+  that insert returned, so what `report -> 'daily_coverage'` counts is what landed and
+  nothing else. It carries the month's `archive_signature` (SHA-256 over the month's day
+  names and archive hashes, in date order). A month that inserted nothing writes no import
+  row and says so with a `NOTICE`, which leaves it open to be run again;
+- `COMMIT`, then `ANALYZE` on the partition, then one `SELECT` that says what the database
+  did: rows inserted, days that got rows, and the pairs left out under each of the two
+  reasons.
+
+That last statement is the number to record. The run's own stderr says what it *read*: for
+`2024-02` it said 8,028,423 rows while the database took 7,208,083 of them, because category
+3 on all 22 of those days was already held as `pokefolio-data`.
+
+`--source` is the second half of the import row's key and defaults to `tcgcsv-archive`; a
+name is 1 to 40 characters of `a-z`, `0-9` and `-`, so nothing of it can end a SQL literal,
+and every string the script writes goes through one quoting function. The existing
+`pokefolio-data` rows are left alone.
+
+Rehearse a month before its script is pointed at the live database: run it whole against a
+scratch copy — `… sql … | psql -X -d tcgprices_scratch`, or the same pipe over ssh — and
+compare the inserted count and `daily_coverage` it reports with what the run announced.
+`pokoin-rust/apps/tcgcsv-archive/tests/psql.rs` is that rehearsal as a test:
+`POKOIN_TCGCSV_TEST_PSQL` holds the command line it runs its scripts through, and without
+that variable set the test asks for no database and passes.
+
+A month that has gone in is not importable again from the same source, and deleting its row
+of `history_month_imports` no longer opens it: the guard that reads the rows themselves is
+the one that answers. Replacing a month means removing its rows from that partition first,
+which is database work and not this tool's.
+
+The graph series table is not updated by an import. An import reaches the readers of
+`all_daily_prices` the moment its transaction commits, because that view is a union over
+`historical_prices`; the card page's "All" graph is the one reader that does not, because it
+reads `tcg_graph_series`, which `build_graph_series.py` rebuilds whole and which no part of
+this run touches. After a history import that rebuild has to be run by hand before the new
+days show on the graph.

@@ -43,6 +43,36 @@ fn shape(value: Option<&Value>) -> String {
     }
 }
 
+/// The magnitude past which `f64` no longer holds every integer: `2^53`.
+const EXACT_MAGNITUDE: f64 = 9_007_199_254_740_992.0;
+
+/// Whether this number can be written so that the `numeric` column ends up holding
+/// the number the file stated.
+///
+/// An integer of at most 64 bits is printed by its own digits, and a float smaller
+/// than [`EXACT_MAGNITUDE`] is printed by the shortest decimal that reads back as the
+/// very same float — `14.64`, `3.0`, `1e-7`, `-0.0` — which is the number the file
+/// wrote to the last digit `f64` can carry. Anything else would arrive as a different
+/// number: an integer the file wrote with more digits than 64 bits reaches the tool as
+/// a rounded float, so the digits it was made of are already gone. Such a price is
+/// refused where the file is read, and the file's name goes with the refusal.
+///
+/// The one form that cannot be met here is a literal small enough to underflow to
+/// zero (`1e-400`), which arrives as the float `0.0` and is written as `0.0`: no
+/// number TCGCSV has ever published for a price is anywhere near that. A literal past
+/// `f64` altogether never reaches this question — the JSON reader refuses the file
+/// before the tool is shown the number — so `is_finite` is the same answer from the
+/// tool's own side rather than the only place it is given.
+pub fn faithful(number: &Number) -> bool {
+    if number.is_i64() || number.is_u64() {
+        return true;
+    }
+    match number.as_f64() {
+        Some(value) => value.is_finite() && value.abs() < EXACT_MAGNITUDE,
+        None => false,
+    }
+}
+
 /// An integer that is stored as one: `190087` is, `190087.0` and `"190087"` are not.
 fn integer(item: &Map<String, Value>, key: &str) -> Option<i64> {
     let number = item.get(key).and_then(Value::as_number)?;
@@ -61,7 +91,11 @@ fn price(
 ) -> Result<Option<Number>, String> {
     match item.get(key) {
         None | Some(Value::Null) => Ok(None),
-        Some(Value::Number(number)) => Ok(Some(number.clone())),
+        Some(Value::Number(number)) if faithful(number) => Ok(Some(number.clone())),
+        Some(Value::Number(number)) => Err(format!(
+            "{shown}: {at} holds {key}, which is a number this tool cannot write as the \
+             number the file stated ({number})"
+        )),
         Some(other) => Err(format!(
             "{shown}: {at} holds {key}, which is neither a number nor null ({})",
             shape(Some(other))
@@ -193,6 +227,107 @@ mod tests {
     /// A file whose `results` holds one element built from the given fields.
     fn one(fields: &str) -> String {
         with(&format!("{{{fields}}}"))
+    }
+
+    fn number(text: &str) -> Number {
+        serde_json::from_str::<Number>(text).expect("a JSON number")
+    }
+
+    #[test]
+    fn a_number_is_faithful_up_to_the_digits_a_float_cannot_carry() {
+        for exact in [
+            "0",
+            "-0.0",
+            "3.0",
+            "1e-7",
+            "-14.64",
+            "18446744073709551615",
+            "-9223372036854775808",
+            "9007199254740992",
+        ] {
+            assert!(faithful(&number(exact)), "{exact} was refused");
+        }
+        for lossy in [
+            "1010101010101010101010101010101010101010",
+            "1e20",
+            "-1e99",
+            "18446744073709551616",
+        ] {
+            assert!(!faithful(&number(lossy)), "{lossy} was taken on faith");
+        }
+    }
+
+    #[test]
+    fn the_number_forms_an_archive_may_hold_come_out_as_the_file_wrote_them() {
+        let rows = read(&one(
+            r#""productId": 1, "subTypeName": "X", "lowPrice": 1e-7, "midPrice": -0.0,
+               "highPrice": 3.0, "marketPrice": -14.64,
+               "directLowPrice": 18446744073709551615"#,
+        ))
+        .expect("a file of odd number forms");
+        let shown: Vec<String> = rows[0]
+            .prices
+            .iter()
+            .map(|price| price.as_ref().expect("a price").to_string())
+            .collect();
+        assert_eq!(
+            shown,
+            vec![
+                "1e-7".to_string(),
+                "-0.0".to_string(),
+                "3.0".to_string(),
+                "-14.64".to_string(),
+                "18446744073709551615".to_string(),
+            ]
+        );
+    }
+
+    /// A price the tool would have to round to write is a refusal, and the refusal says
+    /// which key of which file it came from: no row of the month is made from a file whose
+    /// numbers the month cannot carry.
+    #[test]
+    fn a_number_the_tool_cannot_write_back_is_refused_with_its_key_and_file() {
+        let file = "2024-02-08/3/100000/prices";
+        for (key, body) in [
+            (
+                "lowPrice",
+                r#""productId": 1, "subTypeName": "X", "lowPrice": 18446744073709551616"#,
+            ),
+            (
+                "marketPrice",
+                r#""productId": 1, "subTypeName": "X", "marketPrice": 1010101010101010101010101010101010101010"#,
+            ),
+            (
+                "directLowPrice",
+                r#""productId": 1, "subTypeName": "X", "directLowPrice": 1e308"#,
+            ),
+        ] {
+            let error = read(&one(body)).expect_err("a price that cannot be stored");
+            assert!(error.contains(file), "{body} → {error}");
+            assert!(
+                error.contains("cannot write as the number the file stated"),
+                "{body} → {error}"
+            );
+            assert!(error.contains(key), "{body} → {error}");
+        }
+    }
+
+    /// Past what `f64` can hold there is no number for the tool to look at: the JSON reader
+    /// is what refuses, and the position of the literal stands in for the key, which the
+    /// reader does not name. The file is still refused whole, which is what the run promises.
+    #[test]
+    fn a_number_the_json_reader_cannot_hold_is_refused_with_its_file_and_place() {
+        let file = "2024-02-08/3/100000/prices";
+        for body in [
+            r#""productId": 1, "subTypeName": "X", "lowPrice": 1e400"#,
+            r#""productId": 1, "subTypeName": "X", "directLowPrice": -1e320"#,
+        ] {
+            let error = read(&one(body)).expect_err("a number that cannot even be read");
+            assert!(error.contains(file), "{body} → {error}");
+            assert!(error.contains("is not valid JSON"), "{body} → {error}");
+            assert!(error.contains("number out of range"), "{body} → {error}");
+            assert!(error.contains("column"), "{body} → {error}");
+        }
     }
 
     #[test]

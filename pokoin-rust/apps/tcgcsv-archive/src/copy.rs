@@ -65,9 +65,11 @@ pub fn row_line(row: &Row) -> String {
     fields.join("\t")
 }
 
-/// The `COPY` that opens a body of these rows.
+/// The `COPY` that opens a body of these rows. The semicolon is not decoration:
+/// `psql` only enters copy-from-stdin mode once it has decided the statement is
+/// finished, and without it the data lines are read back as SQL.
 pub fn copy_head(table: &str) -> String {
-    format!("COPY {table} ({COLUMNS}) FROM STDIN")
+    format!("COPY {table} ({COLUMNS}) FROM STDIN;")
 }
 
 fn why(error: io::Error) -> String {
@@ -160,6 +162,33 @@ mod tests {
     fn a_number_is_printed_as_the_file_wrote_it() {
         let one = price(&["3", "0.1", "1000", "0", "14.64"]);
         assert_eq!(fields(&one)[5..].join("|"), "3|0.1|1000|0|14.64");
+    }
+
+    #[test]
+    fn the_forms_a_reader_accepts_are_printed_as_the_file_wrote_them() {
+        let one = price(&["1e-7", "-0.0", "3.0", "-14.64", "18446744073709551615"]);
+        assert_eq!(
+            fields(&one)[5..].join("|"),
+            "1e-7|-0.0|3.0|-14.64|18446744073709551615"
+        );
+        assert_eq!(line_of(&one).split('\t').count(), FIELDS);
+    }
+
+    #[test]
+    fn the_copy_head_is_a_statement_psql_can_end() {
+        assert_eq!(
+            copy_head("tcgcsv_archive_rows"),
+            "COPY tcgcsv_archive_rows (observed_on, category_id, group_id, product_id, \
+             subtype, low_price, mid_price, high_price, market_price, direct_low_price) \
+             FROM STDIN;"
+        );
+    }
+
+    #[test]
+    fn the_columns_are_the_fields_a_row_writes() {
+        assert_eq!(COLUMNS.split(", ").count(), FIELDS);
+        let one = price(&["1", "2", "3", "4", "5"]);
+        assert_eq!(fields(&one).len(), COLUMNS.split(", ").count());
     }
 
     #[test]

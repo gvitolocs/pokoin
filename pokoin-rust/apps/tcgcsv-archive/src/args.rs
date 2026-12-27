@@ -5,7 +5,6 @@
 //! error, and a flag the subcommand has no use for is refused rather than ignored.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::dates::{parse_day, parse_month, Day, Month};
@@ -19,10 +18,14 @@ pub const DEFAULT_PROGRAM: &str = "7z";
 /// `--source`, the second half of the key of the row in `history_month_imports`.
 pub const DEFAULT_SOURCE: &str = "tcgcsv-archive";
 
+/// `--source`: the characters a name of the import row may be built from, and how
+/// long it may be. Nothing a quote or a dollar tag could be ended by.
+const SOURCE_MAX: usize = 40;
+
 pub const USAGE: &str = "usage: pokoin-tcgcsv-archive inspect (--archives DIR | --unpacked DIR)
              [--from YYYY-MM-DD] [--to YYYY-MM-DD] --work DIR --report FILE [--seven-zip PATH]
        pokoin-tcgcsv-archive sql (--archives DIR | --unpacked DIR) --month YYYY-MM --work DIR
-             [--skip-days FILE] [--source NAME] [--seven-zip PATH]";
+             [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--source NAME] [--seven-zip PATH]";
 
 /// Every flag either subcommand may name.
 const OPTIONS: &[&str] = &[
@@ -34,7 +37,6 @@ const OPTIONS: &[&str] = &[
     "--from",
     "--to",
     "--month",
-    "--skip-days",
     "--source",
 ];
 
@@ -56,7 +58,8 @@ const SQL: &[&str] = &[
     "--work",
     "--seven-zip",
     "--month",
-    "--skip-days",
+    "--from",
+    "--to",
     "--source",
 ];
 
@@ -105,8 +108,12 @@ pub struct Sql {
     pub work: PathBuf,
     pub seven_zip: PathBuf,
     pub month: Month,
-    /// A file of `YYYY-MM-DD` lines: the days the database already holds.
-    pub skip_days: Option<PathBuf>,
+    /// The first day of the month the run is answerable for; the month's own first
+    /// day when it is not given.
+    pub from: Day,
+    /// The last day of the month the run is answerable for; the month's own last day
+    /// when it is not given.
+    pub to: Day,
     pub source: String,
 }
 
@@ -179,13 +186,23 @@ fn input(given: &Given) -> Result<Input, String> {
     }
 }
 
-/// `--source`: a name that survives being written into one SQL string literal.
+/// `--source`: a name that survives being written into every place the script puts
+/// it — a SQL string literal, a `RAISE EXCEPTION` format string and a row of a text
+/// column — which the character set below does by not containing anything that
+/// would have to be escaped anywhere.
 fn source(given: &Given) -> Result<String, String> {
     let Some(text) = text(given, "--source") else {
         return Ok(DEFAULT_SOURCE.to_string());
     };
-    if text.chars().any(|c| (c as u32) < 0x20 || c as u32 == 0x7f) {
-        return Err(format!("--source holds a control character: {text:?}"));
+    let shaped = text.len() <= SOURCE_MAX
+        && !text.is_empty()
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+    if !shaped {
+        return Err(format!(
+            "--source must be 1 to {SOURCE_MAX} characters of a-z, 0-9 and -, got {text:?}"
+        ));
     }
     Ok(text)
 }
@@ -207,6 +224,30 @@ fn span(given: &Given) -> Result<(Option<Day>, Option<Day>), String> {
         }
     }
     Ok((first, last))
+}
+
+/// `--from` and `--to` of a `sql` run: the days of the month the run is answerable
+/// for, which defaults to the whole month. A day of another month is refused: it
+/// would ask the run to answer for a day it cannot import and to notice a day that
+/// was never meant to be there.
+fn expected(given: &Given, month: Month) -> Result<(Day, Day), String> {
+    let (from, to) = span(given)?;
+    let given_days = [("--from", from), ("--to", to)];
+    for (name, day) in given_days {
+        if let Some(day) = day {
+            if !month.holds(day) {
+                return Err(format!(
+                    "{name} {} is not a day of month {}\n{USAGE}",
+                    day.iso(),
+                    month.iso()
+                ));
+            }
+        }
+    }
+    Ok((
+        from.unwrap_or_else(|| month.first()),
+        to.unwrap_or_else(|| month.last()),
+    ))
 }
 
 fn refused(given: &Given, allowed: &[&str], command: &str) -> Result<(), String> {
@@ -262,12 +303,14 @@ pub fn parse(argv: Vec<String>) -> Result<Command, String> {
                 Some(text) => parse_month(&text)?,
                 None => return Err(format!("--month is required\n{USAGE}")),
             };
+            let (from, to) = expected(&given, month)?;
             Ok(Command::Sql(Sql {
                 input,
                 work: required(&given, "--work")?,
                 seven_zip: program(&given),
                 month,
-                skip_days: path(&given, "--skip-days"),
+                from,
+                to,
                 source: source(&given)?,
             }))
         }
@@ -277,56 +320,9 @@ pub fn parse(argv: Vec<String>) -> Result<Command, String> {
     }
 }
 
-/// The `YYYY-MM-DD` lines of `--skip-days`. An empty line says nothing, and
-/// anything that is not a day is refused with its line number, because a day this
-/// tool cannot read is a day it would import twice.
-pub fn read_skip_days(file: &Path) -> Result<Vec<Day>, String> {
-    let shown = file.display().to_string();
-    let text = fs::read_to_string(file).map_err(|error| format!("{shown}: {error}"))?;
-    let mut days: Vec<Day> = Vec::new();
-    for (number, line) in text.lines().enumerate() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        let day = parse_day(line).map_err(|error| format!("{shown}:{}: {error}", number + 1))?;
-        if !days.contains(&day) {
-            days.push(day);
-        }
-    }
-    Ok(days)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    struct Gone(PathBuf);
-
-    impl Gone {
-        fn new(tag: &str) -> Gone {
-            let dir = std::env::temp_dir().join(format!(
-                "pokoin-tcgcsv-archive-{tag}-{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|since| since.as_nanos())
-                    .unwrap_or(0)
-            ));
-            fs::create_dir_all(&dir).expect("a temp folder the test can write");
-            Gone(dir)
-        }
-
-        fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for Gone {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
 
     fn argv(words: &[&str]) -> Vec<String> {
         words.iter().map(|word| word.to_string()).collect()
@@ -362,6 +358,14 @@ mod tests {
         words
     }
 
+    /// The days a `sql` run of these flags is answerable for, as `first..last`.
+    fn expected_days(extra: &[&str]) -> String {
+        let Command::Sql(args) = parse(sql_args(extra)).expect("a complete sql run") else {
+            panic!("asked for sql");
+        };
+        format!("{}..{}", args.from.iso(), args.to.iso())
+    }
+
     #[test]
     fn sql_takes_its_month_and_its_input() {
         let parsed = parse(argv(&[
@@ -382,7 +386,8 @@ mod tests {
         assert_eq!(args.work, PathBuf::from("/w"));
         assert_eq!(args.seven_zip, PathBuf::from(DEFAULT_PROGRAM));
         assert_eq!(args.source, DEFAULT_SOURCE);
-        assert_eq!(args.skip_days, None);
+        assert_eq!(args.from.iso(), "2024-02-01");
+        assert_eq!(args.to.iso(), "2024-02-29");
     }
 
     #[test]
@@ -394,7 +399,7 @@ mod tests {
             "--work=/w",
             "--source=pokefolio-data",
             "--seven-zip=/usr/local/bin/7z",
-            "--skip-days=/s.txt",
+            "--from=2024-12-02",
         ]))
         .expect("one-word arguments");
         let Command::Sql(args) = parsed else {
@@ -404,7 +409,8 @@ mod tests {
         assert_eq!(args.month.first().iso(), "2024-12-01");
         assert_eq!(args.source, "pokefolio-data");
         assert_eq!(args.seven_zip, PathBuf::from("/usr/local/bin/7z"));
-        assert_eq!(args.skip_days, Some(PathBuf::from("/s.txt")));
+        assert_eq!(args.from.iso(), "2024-12-02");
+        assert_eq!(args.to.iso(), "2024-12-31");
     }
 
     #[test]
@@ -468,22 +474,31 @@ mod tests {
     fn a_flag_of_the_other_subcommand_is_refused() {
         let error = parse(inspect_words(&["--month", "2024-02"])).expect_err("a month in a span");
         assert!(error.contains("inspect does not take --month"), "{error}");
+        let error = parse(inspect_words(&["--source", "x"])).expect_err("a name in a report");
+        assert!(error.contains("inspect does not take --source"), "{error}");
         let error = parse(sql_args(&["--report", "/r"])).expect_err("a report in a script");
         assert!(error.contains("sql does not take --report"), "{error}");
-        let error = parse(sql_args(&["--from", "2024-02-08"])).expect_err("a span in a month");
-        assert!(error.contains("sql does not take --from"), "{error}");
+        let error = parse(sql_args(&["--skip-days", "/s"])).expect_err("a flag that is gone");
+        assert!(error.contains("unknown option --skip-days"), "{error}");
     }
 
     #[test]
     fn a_flag_is_given_once_and_keeps_its_shape() {
         let error = parse(sql_args(&["--work", "/other"])).expect_err("a flag twice");
         assert!(error.contains("--work is given twice"), "{error}");
-        for bad in ["2024-2", "2024-13", "2024-02-08", "yesterday"] {
+        for bad in [
+            "2024-2",
+            "2024-13",
+            "2024-02-08",
+            "yesterday",
+            "1999-12",
+            "2101-01",
+        ] {
             let words = argv(&["sql", "--unpacked", "/in", "--month", bad, "--work", "/w"]);
             let error = parse(words).expect_err("{bad} is not a month");
             assert!(error.contains(bad), "{bad} → {error}");
         }
-        for bad in ["2024-2-8", "2024-02-30"] {
+        for bad in ["2024-2-8", "2024-02-30", "1999-12-31"] {
             let error = parse(inspect_words(&["--from", bad])).expect_err("{bad} is not a day");
             assert!(error.contains(bad), "{bad} → {error}");
         }
@@ -505,30 +520,97 @@ mod tests {
     }
 
     #[test]
-    fn a_source_holds_nothing_that_would_end_its_line() {
-        assert_eq!(source(&Given::new()).expect("the default"), DEFAULT_SOURCE);
-        let mut given: Given = BTreeMap::new();
-        given.insert("--source", "x".to_string());
-        assert_eq!(source(&given).expect("a name"), "x");
-        given.insert("--source", "a\nb".to_string());
-        assert!(source(&given).is_err());
+    fn the_days_a_run_is_answerable_for_are_a_week_of_its_own_month() {
+        assert_eq!(expected_days(&[]), "2024-02-01..2024-02-29");
+        assert_eq!(
+            expected_days(&["--from", "2024-02-08", "--to", "2024-02-09"]),
+            "2024-02-08..2024-02-09"
+        );
+        assert_eq!(
+            expected_days(&["--from", "2024-02-28"]),
+            "2024-02-28..2024-02-29"
+        );
+        assert_eq!(
+            expected_days(&["--to", "2024-02-03"]),
+            "2024-02-01..2024-02-03"
+        );
+        let whole = parse(argv(&[
+            "sql",
+            "--unpacked",
+            "/in",
+            "--month",
+            "2024-12",
+            "--work",
+            "/w",
+        ]))
+        .expect("a month without a span");
+        let Command::Sql(args) = whole else {
+            panic!("asked for sql");
+        };
+        assert_eq!(args.from.iso(), "2024-12-01");
+        assert_eq!(args.to.iso(), "2024-12-31");
+        for (words, wanted) in [
+            (
+                vec!["--from", "2024-01-31"],
+                "2024-01-31 is not a day of month 2024-02",
+            ),
+            (
+                vec!["--to", "2024-03-01"],
+                "2024-03-01 is not a day of month 2024-02",
+            ),
+        ] {
+            let error = parse(sql_args(&words)).expect_err("a day of another month");
+            assert!(error.contains(wanted), "{wanted} → {error}");
+            assert!(error.contains("usage:"), "{error}");
+        }
+        let error = parse(sql_args(&["--from", "2024-02-09", "--to", "2024-02-08"]))
+            .expect_err("a month span that runs back");
+        assert!(
+            error.contains("--to 2024-02-08 is before --from 2024-02-09"),
+            "{error}"
+        );
     }
 
     #[test]
-    fn the_days_to_leave_out_are_the_lines_they_are_written_on() {
-        let root = Gone::new("skip-days");
-        let file = root.path().join("skip.txt");
-        fs::write(&file, "2024-02-08\n\n  2024-02-09 \n2024-02-08\n").expect("a file");
-        let days = read_skip_days(&file).expect("two days");
-        assert_eq!(
-            days.iter().map(Day::iso).collect::<Vec<_>>(),
-            ["2024-02-08", "2024-02-09"]
+    fn a_source_is_only_what_a_name_of_a_run_may_hold() {
+        assert_eq!(source(&Given::new()).expect("the default"), DEFAULT_SOURCE);
+        let long = "z".repeat(40);
+        let mut given: Given = BTreeMap::new();
+        for good in ["x", "tcgcsv-archive", "pokefolio-data", "a0-9", "-x", &long] {
+            given.insert("--source", good.to_string());
+            assert_eq!(source(&given).expect("a name"), good);
+        }
+        for bad in [
+            "z".repeat(41),
+            "TCGCSV".to_string(),
+            "tcgcsv archive".to_string(),
+            "tcgcsv'-archive".to_string(),
+            "$tcgcsv_archive$".to_string(),
+            "a\nb".to_string(),
+            "a\\b".to_string(),
+            String::new(),
+            "ünïcode".to_string(),
+        ] {
+            given.insert("--source", bad.clone());
+            let error = source(&given).expect_err("{bad} is not a name of a run");
+            assert!(
+                error.contains("--source must be 1 to 40 characters"),
+                "{error}"
+            );
+        }
+        let too_long = "z".repeat(41);
+        let error = parse(sql_args(&["--source", too_long.as_str()]))
+            .expect_err("a name too long for a row");
+        assert!(
+            error.contains("--source must be 1 to 40 characters"),
+            "{error}"
         );
-        fs::write(&file, "2024-02-08\nno-day\n").expect("a file");
-        let error = read_skip_days(&file).expect_err("a line that is not a day");
-        assert!(error.contains("skip.txt:2"), "{error}");
-        let missing = root.path().join("gone.txt");
-        assert!(read_skip_days(&missing).is_err());
+        let error = parse(sql_args(&["--source", "$tcgcsv_archive$"]))
+            .expect_err("a name that would end the guard it is written beside");
+        assert!(
+            error.contains("--source must be 1 to 40 characters"),
+            "{error}"
+        );
     }
 
     #[test]

@@ -184,9 +184,13 @@ pub fn document(input: &str, from: Day, to: Day, days: &[DayReport]) -> Value {
 }
 
 /// What a run did, in the counts the operator reads on standard error.
+///
+/// These are the counts of what the run *read*. A script that is piped into a live
+/// database imports less than that — the pairs the database already holds are left out
+/// by the script itself — and the last statement of the script is what says how much.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Summary {
-    /// The days the span covers (`inspect`) or the month holds (`sql`).
+    /// The days the span covers (`inspect`) or the run was asked for (`sql`).
     pub days: usize,
     /// The days that were read to their end.
     pub present: usize,
@@ -196,10 +200,11 @@ pub struct Summary {
     pub prices_files: usize,
     pub rows: u64,
     pub groups: u64,
-    /// The days `--skip-days` left out.
-    pub skipped: Vec<Day>,
     /// The report `inspect` wrote.
     pub report: Option<PathBuf>,
+    /// The paths under `--work` the run was refused to remove. None of them is in the
+    /// report, and an otherwise clean run that has one ends non-zero.
+    pub left: Vec<String>,
 }
 
 impl Summary {
@@ -207,8 +212,8 @@ impl Summary {
     /// went to standard output, and nothing of this belongs in it.
     pub fn tell(&self, command: &str) {
         eprintln!(
-            "{command}: {} of {} days read, {} rows, {} prices files, {} groups, {} \
-             missing, {} failed, {} skipped",
+            "{command}: {} of {} days read, {} rows read, {} prices files, {} groups, {} \
+             missing, {} failed",
             self.present,
             self.days,
             self.rows,
@@ -216,7 +221,6 @@ impl Summary {
             self.groups,
             self.missing,
             self.failed,
-            self.skipped.len(),
         );
         if let Some(report) = &self.report {
             eprintln!("{command}: the report is {}", report.display());
@@ -354,9 +358,65 @@ mod tests {
         assert_eq!(totals["groups_by_category"]["3"], 2);
     }
 
+    /// The whole document, against what a reader of the tool expects it to say: no key
+    /// more, no key less, and nothing of when it was made.
     #[test]
-    fn the_same_days_are_the_same_document() {
-        assert_eq!(root(), root());
+    fn the_document_says_the_days_rows_and_gaps_it_promised() {
+        let wanted = serde_json::json!({
+            "input": "--unpacked /in",
+            "from": "2024-02-08",
+            "to": "2024-02-10",
+            "day_count": 3,
+            "days": [
+                {
+                    "date": "2024-02-08",
+                    "file": "prices-2024-02-08.ppmd.7z",
+                    "size_bytes": 2_000_000,
+                    "sha256": "aa",
+                    "prices_files": 3,
+                    "rows": { "3": 4, "85": 1 },
+                    "groups": { "3": 2, "85": 1 },
+                    "total_rows": 5,
+                    "total_groups": 3
+                },
+                { "date": "2024-02-09", "missing": true },
+                {
+                    "date": "2024-02-10",
+                    "file": "prices-2024-02-10.ppmd.7z",
+                    "error": "results is not an array"
+                }
+            ],
+            "totals": {
+                "days": 3,
+                "present": 2,
+                "missing": 1,
+                "failed": 1,
+                "prices_files": 3,
+                "rows": 5,
+                "rows_by_category": { "3": 4, "85": 1 },
+                "groups_by_category": { "3": 2, "85": 1 }
+            }
+        });
+        assert_eq!(root(), wanted);
+    }
+
+    #[test]
+    fn the_document_holds_no_moment_the_run_made_it_at() {
+        let keys = root()
+            .as_object()
+            .expect("the report is an object")
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            keys,
+            vec!["input", "from", "to", "day_count", "days", "totals"],
+            "a report of the same files has to be the same bytes"
+        );
+    }
+
+    #[test]
+    fn the_days_are_listed_in_the_order_the_span_walked_them() {
         let mut back = days();
         back.reverse();
         let shuffled = document(
