@@ -4121,6 +4121,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tcgcsv-archive"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "hex",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "tcgplayer-match"
 version = "0.1.0"
 dependencies = [
