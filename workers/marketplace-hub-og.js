@@ -2,12 +2,14 @@
 
 import { GAMES, publicGamePath } from '../market/src/game.js';
 import { TCG_ERA_ORDER, tcgEraYears } from '../market/src/tcg-eras.js';
+import { footerBlockHtml } from './footer-block.js';
 import {
   API_ORIGIN,
   OG_CACHE_TTL_SEC,
   cardOgImageUrl,
   crawlerNotFound,
   crawlerUnavailable,
+  fetchFooterLatestSets,
   OG_CACHE_VERSION,
   isLinkPreviewBot,
   isSearchEngineBot,
@@ -200,8 +202,13 @@ export function hubSeo(parsed) {
   };
 }
 
-export function renderHubOgHtml(parsed, cards = [], image = hubImageFromCards(cards)) {
+export function renderHubOgHtml(parsed, cards = [], image = hubImageFromCards(cards), footer = {}) {
   const seo = hubSeo(parsed);
+  const block = footerBlockHtml({
+    lang: parsed.language,
+    game: footer.game || '',
+    latestSets: footer.latestSets,
+  });
   const title = escapeHtml(seo.title);
   const heading = escapeHtml(seo.heading);
   const description = escapeHtml(seo.description);
@@ -239,6 +246,7 @@ export function renderHubOgHtml(parsed, cards = [], image = hubImageFromCards(ca
   <p>${description}</p>
   <p>Prices in PKN on <a href="https://pokoin.com">Pokoin</a>, the collectors' marketplace.</p>
   ${links ? `<ul>${links}</ul>` : ''}
+${block}
 </body>
 </html>`;
 }
@@ -370,11 +378,16 @@ export function catalogSeo(parsed, { name = '' } = {}) {
   };
 }
 
-export function renderCatalogOgHtml(seo, links = [], image = '') {
+export function renderCatalogOgHtml(seo, links = [], image = '', footer = {}) {
   const title = escapeHtml(seo.title);
   const heading = escapeHtml(seo.heading);
   const description = escapeHtml(seo.description);
   const path = escapeHtml(seo.path);
+  const block = footerBlockHtml({
+    lang: footer.lang || 'en',
+    game: footer.game || '',
+    latestSets: footer.latestSets,
+  });
   const type = seo.type === 'WebPage' ? 'WebPage' : 'CollectionPage';
   const robots = seo.robots
     ? `\n  <meta name="robots" content="${escapeHtml(seo.robots)}" />`
@@ -411,6 +424,7 @@ export function renderCatalogOgHtml(seo, links = [], image = '') {
   <p>${description}</p>
   <p>Prices in PKN on <a href="https://pokoin.com">Pokoin</a>, the collectors' marketplace.</p>
   ${items ? `<ul>${items}</ul>` : ''}
+${block}
 </body>
 </html>`;
 }
@@ -505,6 +519,8 @@ async function handleCatalogOg(request, env, ctx, parsed) {
   }
   let extras = { name: '', links: [] };
   let lookupFailed = false;
+  // Read alongside the page's own lookup: the block never adds its wait to it.
+  const latestSets = fetchFooterLatestSets(parsed.game);
   try {
     extras = await fetchCatalogExtras(parsed);
   } catch (_) {
@@ -520,7 +536,11 @@ async function handleCatalogOg(request, env, ctx, parsed) {
     extras = { name: '', links: [] };
   }
   const seo = catalogSeo(parsed, { name: extras.name });
-  const html = renderCatalogOgHtml(seo, extras.links, extras.image || '');
+  const html = renderCatalogOgHtml(seo, extras.links, extras.image || '', {
+    lang: parsed.language,
+    game: parsed.game,
+    latestSets: await latestSets,
+  });
   const response = new Response(html, {
     status: 200,
     headers: {
@@ -590,6 +610,9 @@ async function handleHubOg(request, env, ctx) {
   }
   let cards = [];
   let lookupFailed = false;
+  // Read alongside the hub's own lookup: the block never adds its wait to it.
+  // These hub paths carry no game prefix, so the footer block is Pokémon's.
+  const latestSets = fetchFooterLatestSets();
   try {
     cards = await fetchHubCards(parsed);
   } catch (_) {
@@ -599,7 +622,7 @@ async function handleHubOg(request, env, ctx) {
   }
   const unknownHub = Boolean(parsed.slug) && (parsed.kind === 'pokemon' || parsed.kind === 'rarities') && !cards.length;
   if (searchBot && unknownHub) return crawlerNotFound();
-  const html = renderHubOgHtml(parsed, cards);
+  const html = renderHubOgHtml(parsed, cards, hubImageFromCards(cards), { latestSets: await latestSets });
   const response = new Response(html, {
     status: 200,
     headers: {
