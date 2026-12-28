@@ -1836,6 +1836,13 @@
   padding: 0.28rem 0.62rem;
   border-radius: 999px;
   cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+
+/* The chosen period keeps its own gold; an unchosen one only warms toward the text tone. */
+.poko-list-periods button:hover:not(:disabled):not([aria-pressed='true']) {
+  color: var(--text);
+  background: rgb(255 255 255 / 0.06);
 }
 
 .poko-list-periods button[aria-pressed='true'] {
@@ -1863,7 +1870,7 @@
   min-height: 44px;
   padding: 9px 12px;
   border-top: 1px solid rgb(255 255 255 / 0.06);
-  transition: opacity 0.16s ease;
+  transition: opacity 0.18s ease, background-color 0.16s ease;
 }
 
 .poko-list-row:hover {
@@ -1948,6 +1955,7 @@
   height: 100%;
   object-fit: cover;
   opacity: 0;
+  transition: opacity 180ms ease;
 }
 
 .poko-list-thumb.is-loaded img {
@@ -2089,6 +2097,13 @@
   cursor: pointer;
 }
 
+/* The two pointer targets outside the rows — the foot's pill and the amount link — answer a
+   hover with tone and never with layout, so neither one snaps in. */
+.poko-list-more,
+.poko-list-amount {
+  transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
 .poko-list-more:hover {
   border-color: var(--muted);
 }
@@ -2116,5 +2131,11 @@
   .chat-typing span {
     animation: none !important;
     transition: opacity 0.15s ease !important;
+  }
+
+  .poko-list-thumb img,
+  .poko-list-row,
+  .poko-list-periods button {
+    transition: none;
   }
 }

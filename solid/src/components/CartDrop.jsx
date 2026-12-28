@@ -62,7 +62,7 @@ export default function CartDrop() {
           </div>
         )}
       >
-        <div class="cart-drop-grid">
+        <div class={['cart-drop-grid', { 'is-single': shown().length === 1 }]}>
           <For each={shown()} keyed={(row) => row.id}>
             {(row) => (
               <span
