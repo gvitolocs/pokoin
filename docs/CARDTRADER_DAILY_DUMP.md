@@ -225,6 +225,16 @@ Two rules are new for the other games:
   sales: what left over several nights would land on one day, like the
   11–12 Sep cutovers (D00000G, D00000R). Same-id drips still count.
 
+The foil facet of Dragon Ball Super moved around 2026-11-08. Measured on production
+on 2026-12-28: the same listing is not foil in the 6 November dump and foil in the
+13 November one, and the game's share of foil sold slices went from about 10% to 57%
+across those nights while no other game moved — CardTrader began writing the foil
+label into that game's dumps. A printing that only exists as foil therefore has sold
+days marked *not* foil before that date, and its desk line ends in early November; a
+one-time correction marked those older days as foil for the cards that were never sold
+foil before and only foil since (about 1,480 cards). A full replay from the dumps
+before that night writes the old marking back.
+
 `--dry-run` computes and reports without writing; `--compare` also reads the
 stored rows of the days it would write, so
 `--game pokemon --write-from <day> --dry-run --compare` is the parity check

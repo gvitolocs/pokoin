@@ -214,8 +214,15 @@ function shiftDay(day, delta) {
 /** A vanished listing is a sale only after it has stayed gone for 3 days. */
 export const SOLD_CHANGE_DAYS = 3;
 
-export function changeOverConfirmedDays(days, span = SOLD_CHANGE_DAYS) {
-  const rows = days || [];
+/**
+ * The sold change of one day against the day `span` days before it, with the two
+ * days it was measured between. `fromDay`/`toDay` are what a caller needs to say
+ * how old the newest of them is: a change of `-8.3% · 3 days` reads as "over the
+ * last three days" when it is really the step between two dated sales. `gapDays`
+ * is that step — the distance between the two sales, not the look-back `span`.
+ */
+export function soldChangeSpan(days, span = SOLD_CHANGE_DAYS) {
+  const rows = Array.isArray(days) ? days : [];
   if (rows.length < 2) return null;
   const latest = rows[rows.length - 1];
   const cutoff = shiftDay(latest.day, -span);
@@ -226,7 +233,14 @@ export function changeOverConfirmedDays(days, span = SOLD_CHANGE_DAYS) {
     else break;
   }
   if (!previous || !(previous.medianPkn > 0) || !(latest.medianPkn > 0)) return null;
-  return Number(((latest.medianPkn - previous.medianPkn) / previous.medianPkn).toFixed(6));
+  const distance = (Date.parse(`${latest.day}T00:00:00Z`) - Date.parse(`${previous.day}T00:00:00Z`)) / 86400000;
+  const gapDays = Number.isFinite(distance) ? Math.max(0, Math.round(distance)) : 0;
+  return {
+    pct: Number(((latest.medianPkn - previous.medianPkn) / previous.medianPkn).toFixed(6)),
+    fromDay: previous.day,
+    toDay: latest.day,
+    gapDays,
+  };
 }
 
 export function buildSalesSeries(dayRows = []) {
@@ -243,12 +257,13 @@ export function buildSalesSeries(dayRows = []) {
     }))
     .filter((row) => row.day && row.medianPkn > 0)
     .sort((left, right) => left.day.localeCompare(right.day));
-  const change24hPct = changeOverConfirmedDays(days);
+  const change = soldChangeSpan(days);
   return {
     days,
     sampleCount: days.reduce((sum, row) => sum + row.sampleCount, 0),
     soldQty: days.reduce((sum, row) => sum + row.soldQty, 0),
-    change24hPct,
+    change24hPct: change?.pct ?? null,
+    change,
     firstDay: days[0]?.day || null,
     lastDay: days[days.length - 1]?.day || null,
     lastMedianPkn: days[days.length - 1]?.medianPkn || null,
@@ -280,6 +295,100 @@ export function nationalitySoldSlices(slices, nationality) {
     return list;
   }
   return list.filter((row) => ASIAN_CARD_LANGS.includes(String(row.language || '').toUpperCase()));
+}
+
+/** A combination has to have sold inside this window to open the desk on it. */
+export const SOLD_RECENT_DAYS = 30;
+
+/**
+ * The parts of a sold combination, the one worth changing first standing first:
+ * the foil toggle, then the language, then the grade. First edition and graded
+ * come last because most games never sell them.
+ */
+const SOLD_OPENING_PARTS = ['reverse', 'language', 'condition', 'firstEdition', 'graded'];
+
+function soldFacetParts(row = {}) {
+  const source = row || {};
+  return {
+    condition: String(source.condition || '').trim(),
+    language: String(source.language || '').trim().toUpperCase(),
+    reverse: rowFlag(source, 'reverse'),
+    firstEdition: rowFlag(source, 'firstEdition'),
+    graded: rowFlag(source, 'graded'),
+  };
+}
+
+/**
+ * The combination the desk should open on when its usual one has not sold
+ * lately. A card whose sold days are keyed on a facet the desk does not open on
+ * (a printing that only sells foil since the label reached its listings) would
+ * otherwise plot a line that stops months ago and price itself from that last
+ * dead day.
+ *
+ * `null` when there is nothing to move: `picked` says the visitor named a
+ * combination, the usual one has a sold day in the last `recentDays` itself, or
+ * no combination has. Otherwise the combination whose newest sold day is inside
+ * the window and that differs from `opening` in the fewest parts, a part earlier
+ * in SOLD_OPENING_PARTS winning over one later, and the newer sold day winning
+ * between equals. Its own facet parts, ready for the desk to pick, plus `day`.
+ */
+export function soldOpeningFacet(slices, opening, today = '', {
+  recentDays = SOLD_RECENT_DAYS,
+  nationality = '',
+  picked = false,
+} = {}) {
+  if (picked) return null;
+  const wanted = soldFacetParts(opening || {});
+  const windowDays = Math.max(0, Math.trunc(numberValue(recentDays, SOLD_RECENT_DAYS)));
+  const from = shiftDay(dayKey(today) || dayKey(new Date()), -windowDays);
+  if (!from || !wanted.condition || !wanted.language) return null;
+
+  const newest = new Map();
+  for (const row of nationalitySoldSlices(slices, nationality)) {
+    const day = dayKey(row?.day);
+    // The same day the graph would plot: dated, priced, inside the window.
+    if (!day || day < from || !(numberValue(row?.medianPkn ?? row?.median_pkn) > 0)) continue;
+    const facet = soldFacetParts(row);
+    if (!facet.condition || !facet.language) continue;
+    const key = SOLD_OPENING_PARTS.map((part) => String(facet[part])).join('|');
+    const seen = newest.get(key);
+    if (seen) {
+      if (day > seen.day) seen.day = day;
+      continue;
+    }
+    newest.set(key, { ...facet, day });
+  }
+
+  let best = null;
+  for (const candidate of newest.values()) {
+    let count = 0;
+    let rank = 0;
+    SOLD_OPENING_PARTS.forEach((part, index) => {
+      if (candidate[part] === wanted[part]) return;
+      count += 1;
+      // A part that stands earlier in the order is the smaller move, so it
+      // outweighs all the parts that stand later together.
+      rank += 1 << (SOLD_OPENING_PARTS.length - index);
+    });
+    // The usual combination sells on its own: the desk opens on it as always.
+    if (!count) return null;
+    // Fewer parts first; within them the change that touches the part standing
+    // earlier in SOLD_OPENING_PARTS; then the newer sold day.
+    const worseCount = best && count > best.count;
+    const worsePart = best && count === best.count && rank < best.rank;
+    const olderDay = best && count === best.count && rank === best.rank && candidate.day <= best.day;
+    if (worseCount || worsePart || olderDay) continue;
+    best = { ...candidate, rank, count };
+  }
+  if (!best) return null;
+  return {
+    condition: best.condition,
+    language: best.language,
+    reverse: best.reverse,
+    firstEdition: best.firstEdition,
+    graded: best.graded,
+    day: best.day,
+  };
 }
 
 /**
