@@ -5245,6 +5245,19 @@ html.is-pointer-dragging body {
   border-radius: 14px;
   background: #15141b;
   box-shadow: 0 18px 50px rgb(0 0 0 / 0.5);
+  animation: inv-pop-in 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* The one arrival of a menu the bulk line opens: a short settle from the trigger, never a slide. */
+@keyframes inv-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .pricer-menu-head {
@@ -5271,6 +5284,7 @@ html.is-pointer-dragging body {
   font-size: 13px;
   text-align: left;
   cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
 }
 
 .pricer-menu-item:hover {
@@ -5281,6 +5295,7 @@ html.is-pointer-dragging body {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
 }
 
 .inv-bulk-del-btn:not(:disabled):hover {
@@ -5328,6 +5343,7 @@ html.is-pointer-dragging body {
   font: inherit;
   font-size: 12px;
   font-weight: 600;
+  transition: border-color 140ms ease, background-color 140ms ease;
 }
 
 .inv-bulk-field select:focus,
@@ -5376,6 +5392,8 @@ html.is-pointer-dragging body {
   font-size: 11px;
   font-weight: 700;
   cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease,
+    box-shadow 140ms ease;
 }
 
 .inv-bulk-cond-btn.is-keep[aria-pressed='true'] {
@@ -5391,10 +5409,14 @@ html.is-pointer-dragging body {
 
 .inv-bulk-cond-btn img {
   opacity: 0.45;
+  transition: opacity 150ms ease, transform 150ms ease;
 }
 
+/* The grade the bar points at lifts a hair as the pointer arrives, so the chip that will be
+   staged reads as the answer before the click lands. */
 .inv-bulk-cond-btn:not(:disabled):hover img {
   opacity: 0.8;
+  transform: scale(1.06);
 }
 
 /* The chosen grade is the one lit chip; the rest stay behind it. */
@@ -5445,6 +5467,8 @@ html.is-pointer-dragging body {
   background: var(--surface);
   box-shadow: 0 18px 42px rgb(0 0 0 / 0.6);
   scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.22) transparent;
+  animation: inv-pop-in 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .inv-bulk-more-grid {
@@ -5475,6 +5499,7 @@ html.is-pointer-dragging body {
   font: inherit;
   font-size: 12px;
   font-weight: 600;
+  transition: border-color 140ms ease, background-color 140ms ease;
 }
 
 .inv-bulk-mini select:focus,
@@ -5504,6 +5529,7 @@ html.is-pointer-dragging body {
   font-size: 11px;
   font-weight: 650;
   cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
 }
 
 .inv-bulk-reset:not(:disabled):hover {
@@ -5548,6 +5574,7 @@ html.is-pointer-dragging body {
   font: inherit;
   font-size: 11.5px;
   font-weight: 700;
+  transition: border-color 140ms ease, background-color 140ms ease;
 }
 
 .inv-bulk-only select:focus {
@@ -5626,6 +5653,32 @@ html.is-pointer-dragging body {
   .inv-bulk-actions {
     width: 100%;
     justify-content: flex-end;
+  }
+}
+
+/* A reader who asked for stillness gets the bar and its menu at their final state: the menu
+   arrives without the settle, and no control eases its colour underneath the pointer. */
+@media (prefers-reduced-motion: reduce) {
+  .pricer-menu,
+  .inv-bulk-more {
+    animation: none;
+  }
+
+  .pricer-menu-item,
+  .inv-bulk-del-btn,
+  .inv-bulk-reset,
+  .inv-bulk-cond-btn,
+  .inv-bulk-cond-btn img,
+  .inv-bulk-field select,
+  .inv-bulk-field input,
+  .inv-bulk-mini select,
+  .inv-bulk-mini input,
+  .inv-bulk-only select {
+    transition: none;
+  }
+
+  .inv-bulk-cond-btn:not(:disabled):hover img {
+    transform: none;
   }
 }
 
@@ -8958,9 +9011,15 @@ button.sell-quote.is-src-pokoin {
   border: 1px solid rgba(212, 160, 23, 0.35);
   text-decoration: none;
   white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 140ms ease;
 }
 .sd-pricing-silver-lock:hover {
   background: rgba(212, 160, 23, 0.2);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sd-pricing-silver-lock {
+    transition: none;
+  }
 }
 
 /* CLS protection: keep auth-wait pages full-viewport so the footer never flashes near top. */
