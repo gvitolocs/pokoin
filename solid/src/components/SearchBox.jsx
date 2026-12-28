@@ -854,7 +854,10 @@ export default function SearchBox(props) {
 
   // Thumbs + per-card shade buckets for the rows on screen.
   // Rotation may also warm the next tail page; it never preloads the whole pool.
-  createEffect(flat, (rows) => {
+  // Only while the popup is up: `/marketplace/search?q=…` ranks its rows in this
+  // same box with no popup, and warming those pictures spends the visit's
+  // bandwidth on rows nobody has seen — the results page loads its own tiles.
+  createEffect(() => (open() ? flat() : []), (rows) => {
     if (!rows.length) return;
     warmRows(rows, rotatePreload.length ? rows.concat(rotatePreload) : rows);
   });
