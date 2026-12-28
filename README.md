@@ -11,8 +11,8 @@ Android/iOS CardVault is a separate app
 
 See [docs/LANDING.md](docs/LANDING.md) for the landing pipeline, copy, and
 deploy. Marketplace: [docs/MARKET.md](docs/MARKET.md). Card-art surfaces:
-[docs/CARD_ART.md](docs/CARD_ART.md). Pi CDN + nezopt 15T replica (crop/CLIP
-here, not on the Pi): [docs/GAMES.md](docs/GAMES.md). Scan catalogs:
+[docs/CARD_ART.md](docs/CARD_ART.md). Pi CDN + `nespc` Postgres writer (migrated from nezopt; crop/CLIP
+still off-Pi): [docs/GAMES.md](docs/GAMES.md). Scan catalogs:
 [docs/SCAN.md](docs/SCAN.md). Public card id is leftover
 `ct_id` × 2; Milo `id` is that leftover, not TCGplayer. Home first paint:
 [docs/HOME_FIRST_PAINT.md](docs/HOME_FIRST_PAINT.md). HTTP API map:
@@ -48,7 +48,7 @@ public `card_id` display cache): [docs/ARTISTS.md](docs/ARTISTS.md).
 
 - Provides the public README for the Pokoin ecosystem.
 - Holds the pokoin.com landing (`index.html`, `home/`) and the Solid
-  marketplace (`solid/`, shared modules in `market/`). Deploys itself to Vercel project `web`.
+  marketplace (`solid/`, shared modules in `market/`). Published live to Cloudflare Workers Static Assets (`pokoin-web`) via `scripts/publish-web.sh` ([docs/WEB_HOST.md](docs/WEB_HOST.md)); Vercel project `web` is rollback only.
 
 ### CardVault
 
@@ -124,7 +124,7 @@ Flutter Android/iOS. Not the pokoin.com web host. Details: [docs/APP.md](docs/AP
 | Market signals and news | Next.js, React, TypeScript, Tailwind CSS, Vercel, Vercel Cron, SQLite via `better-sqlite3` |
 | Browser extension | Chrome Manifest V3, JavaScript modules, side panel, content scripts, local storage |
 | Chain and RPC | Go, Proof-of-Stake node runtime, EVM-style JSON-RPC compatibility, Docker Compose, Watchtower, Oracle/Docker node deployment |
-| Public hosting boundary | Vercel hosts web/static surfaces; node infrastructure backs `rpc.pokoin.com` chain and RPC endpoints |
+| Public hosting boundary | Cloudflare Workers Static Assets (`pokoin-web`) hosts `pokoin.com` (Vercel `web` is rollback only); node infrastructure backs `rpc.pokoin.com` chain and RPC endpoints |
 
 ## Setup
 
@@ -195,17 +195,17 @@ environment files must not be committed.
 
 ## Deployment Status
 
-This repo is the public web. Android/iOS is CardVault. As of 2026-10-03,
-`pokoin.com` is temporarily the Pi origin, and the target is Cloudflare
-Workers Static Assets. Vercel project `web` is the rollback, not the live
-host. Map: [docs/WEB_HOST.md](docs/WEB_HOST.md). Details:
-[docs/LANDING.md](docs/LANDING.md), [docs/MARKET.md](docs/MARKET.md),
-[docs/APP.md](docs/APP.md).
+This repo is the public web. Android/iOS is CardVault. Live `pokoin.com` is
+hosted on **Cloudflare Workers Static Assets** (`pokoin-web`, published with
+`scripts/publish-web.sh`). Vercel project `web` is the rollback only, not the
+live host. Map: [docs/WEB_HOST.md](docs/WEB_HOST.md). Details:
+[docs/DEPLOY.md](docs/DEPLOY.md), [docs/LANDING.md](docs/LANDING.md),
+[docs/MARKET.md](docs/MARKET.md), [docs/APP.md](docs/APP.md).
 
 ## Usage
 
 - Visit `https://pokoin.com/` for the landing and `https://pokoin.com/marketplace` for the marketplace.
-- Wallet, auth, cart, checkout, forum, scan, and buy are this SPA (`/wallet`, `/auth`, `/cart`, `/checkout`, `/forum`, `/scan`, `/buy`).
+- Wallet, auth, cart, checkout, orders, messages, scan, and buy are this SPA (`/wallet`, `/auth`, `/cart`, `/checkout`, `/orders`, `/messages`, `/scan`, `/buy`).
 - Use `https://rpc.pokoin.com/rpc` as the documented public PokoinPoS RPC URL.
 - Use `https://explorer.pokoin.com` as the documented public explorer URL.
 - Load the Card Extension locally in Chrome to add Pokoin links on supported

@@ -4,12 +4,10 @@ Public chrome is this SPA. Android/iOS CardVault is a separate app on
 `app.pokoin.com`. App-only history and Flutter-web leftovers:
 [APP.md](APP.md). Do not alias that host onto Vercel project `web`.
 
-| Host | Vercel project | What |
+| Host | Live host | What |
 | --- | --- | --- |
-| `https://pokoin.com` | `web` (`prj_1x0bUwaSZPeMRU90jQL5Ak8WWnPX`) | Landing + Solid marketplace. Pokémon at `/`. Other TCGs at `/{slug}` |
-| `https://onepiece.pokoin.com` | same `web` | 301 → `https://pokoin.com/one-piece` |
-| `https://riftbound.pokoin.com` | same `web` | 301 → `https://pokoin.com/riftbound` |
-| `https://app.pokoin.com` | `pokoin-flutter` (`prj_nrmYJjDGMPh4fZVO7dexZ77BTPls`) | Flutter CardVault |
+| `https://pokoin.com` | Cloudflare Workers Static Assets `pokoin-web` (Vercel `web` is rollback only) | Landing + Solid marketplace. Pokémon at `/`. Other TCGs at `/{slug}` |
+| `https://app.pokoin.com` | Vercel `pokoin-flutter` (`prj_nrmYJjDGMPh4fZVO7dexZ77BTPls`) | Flutter CardVault |
 
 `explorer.pokoin.com` is served by the same `web` project via host-based
 rewrites to `/explorer/*` (PokoinPoS explorer UI, `explorer/README.md`) —
@@ -47,7 +45,7 @@ Desk is `public_id`, not TCGPlayer `id`. [SCAN.md](SCAN.md), [MARKET.md](MARKET.
 Back/forward restores window scroll for that history entry (`scroll-restore.js`).
 Restore only on **POP**; **PUSH/REPLACE** still start at the top. Hash links
 are left alone. Persist the last real Y in a ref — layout cleanup must not save
-`readWindowY()` after the card page has already scrolled to 0. Artist / Explore /
+`readWindowY()` after the card page has already scrolled to 0. Artist /
 Portfolio / Search / Expansion stash `shown` + filters via `rememberPageView`
 and hydrate only when the **path** matches (do not leak a `default` key across
 URLs). Artist albums also stash how many tiles were shown (`ALBUM_PAGE=24` on
@@ -89,12 +87,11 @@ Every control is a **same-origin** path on `pokoin.com`. Never
 | Control | href on pokoin.com |
 | --- | --- |
 | Logo / Marketplace | `/marketplace` |
-| Home | `/` (static landing, full page) |
-| Forum | `/forum` |
-| Signal | `/marketplace/signal` |
+| Messages | `/messages` |
+| Dashboard | `/dashboard` |
 | Competitive | `/marketplace/competitive` |
 | PKN chip | `/wallet` |
-| Profile / Sign in | `/profile` or `/auth?from=` |
+| MyPokoin / Profile | `/mypokoin` (or `/auth?from=` when signed out) |
 | Cart | `/cart` (`pokoin.cartItems`) |
 | Language flag | **Top bar**, right of search. Card **title** language (`pokoin.searchLanguage`). **32px** (the old Poko size). Pokoin logo is **40px**. Same 32px flag on `≤720px`. |
 | Print flag | **Inside the search pill**, gold magnifying glass. Opens the card **print** language filter (`pokoin.printLanguage`). Search submit is Enter. |
@@ -326,14 +323,14 @@ JPEGs are not part of that cache — the portal fetches the one scan on enter.
 Chrome hrefs          punchouts.js APP
      │
      ▼
-pokoin-web  ──build-web.sh──►  dist-web/          Vercel `web`     pokoin.com
+pokoin-web  ──publish-web.sh──►  dist-web/        CF Workers `pokoin-web`  pokoin.com
 CardVault   ──deploy-pokoin-flutter-new-project.sh──►  Vercel `pokoin-flutter`
                                                           alias app.pokoin.com
 ```
 
 1. Change a route in `market/src/punchouts.js` (and landing `index.html` if it
    is a marketing link).
-2. Deploy the **web** (`scripts/build-web.sh` / Vercel project `web`).
+2. Publish the **web** (`scripts/publish-web.sh` → Cloudflare Workers Static Assets `pokoin-web`; [WEB_HOST.md](WEB_HOST.md)).
 3. Change Android/iOS UI in CardVault, then deploy **only** `pokoin-flutter`.
    Do **not** alias `pokoin.com`. See [APP.md](APP.md).
 
@@ -357,7 +354,7 @@ credentialless desk iframe has the same rule: `publicApiUrl()` rewrites SPA
 `/api` calls to `api.pokoin.com` so home tiles and expansion pages are not
 403s without `cf_clearance`.
 
-Forum, Signal, Competitive, Wallet, Profile, and Cart on
+Messages, Dashboard, Competitive, Wallet, MyPokoin, Profile, Orders, and Cart on
 `https://pokoin.com/marketplace` are same-origin SPA routes. They must not
 open `app.pokoin.com`.
 
