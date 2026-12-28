@@ -150,6 +150,20 @@ impl RunDir {
             .map(|(_, expansion, _)| expansion)
             .collect()
     }
+
+    /// `(books, expansion ids)` per game over the whole folder, from the listing alone: no book is
+    /// opened. [`RunDir::game_book_expansions`] answers it for one game, which is what the replay
+    /// needs; the check of a night walks every game it has, and reading the folder once per game
+    /// would read it as many times as there are games.
+    pub fn night_books_by_game(&self) -> Result<BTreeMap<i64, (usize, BTreeSet<i64>)>, String> {
+        let mut games: BTreeMap<i64, (usize, BTreeSet<i64>)> = BTreeMap::new();
+        for (game, expansion, _) in self.book_files()? {
+            let books = games.entry(game).or_default();
+            books.0 += 1;
+            books.1.insert(expansion);
+        }
+        Ok(games)
+    }
 }
 
 /// How much of a game's expansions a night has to have to be judged complete. A dump
@@ -161,8 +175,19 @@ pub const COMPLETE_SHARE: f64 = 0.9;
 /// [`NightBooks::partial`] judges a night with it, and the replay asks it after every decoded
 /// book to know whether that night still needs a blueprint list remembered for it.
 pub fn book_is_short(books: usize, denominator: f64) -> bool {
-    denominator > 0.0 && (books as f64) < COMPLETE_SHARE * denominator
+    book_short(books, denominator, COMPLETE_SHARE)
 }
+
+/// The same comparison with its bar named, so the two bars below cannot grow apart.
+pub fn book_short(books: usize, denominator: f64, share: f64) -> bool {
+    denominator > 0.0 && (books as f64) < share * denominator
+}
+
+/// How much of a game's book the nightly dump has to bring in for the night to be a full import:
+/// 95%. Stricter than [`COMPLETE_SHARE`] because it answers a different question: that one asks
+/// whether a night may rewrite a whole day, this one whether the dump brought the catalog it set
+/// out to bring. A night between the two is priced by the replay and still named in the summary.
+pub const DUMP_COMPLETE_SHARE: f64 = 0.95;
 
 /// One night's evidence for one game, as the replay of it left it.
 #[derive(Clone, Debug)]
@@ -199,6 +224,19 @@ impl NightBooks {
     /// window's own estimate of a complete night's book count, used only when the folder
     /// does not name this game's expansion count.
     fn partial(&self, reference: Option<f64>) -> Option<String> {
+        self.short_of(reference, COMPLETE_SHARE, self.expansions)
+    }
+
+    /// The judgement of [`NightBooks::partial`] with its bar and its denominator given, so the
+    /// replay that scopes a write and [`night_verdict`] that reports a night read one rule.
+    /// `expansions` is the folder's own count, which [`night_verdict`] replaces with the book of
+    /// the earlier nights when the folder names none.
+    fn short_of(
+        &self,
+        reference: Option<f64>,
+        share: f64,
+        expansions: Option<usize>,
+    ) -> Option<String> {
         if self.books == 0 {
             return Some("no book for this game".to_string());
         }
@@ -207,8 +245,8 @@ impl NightBooks {
         // managed, and `completed`/`totalExpansions` count every game in the run. One
         // Bridge timeout on a Magic expansion, or a deadline stop after Pokémon finished,
         // cannot condemn a whole Pokémon book.
-        if let Some(total) = self.expansions {
-            return short_by(self.books, total as f64);
+        if let Some(total) = expansions {
+            return short_by(self.books, total as f64, share);
         }
         // Without that count the hole in a book is invisible to the arithmetic — the night
         // looks exactly as large as a night that simply has fewer expansions — so the
@@ -234,16 +272,16 @@ impl NightBooks {
                 )
             });
         }
-        short_by(self.books, reference?)
+        short_by(self.books, reference?, share)
     }
 }
 
 /// The reason a book of `books` is short of a denominator, `None` when it is not.
-fn short_by(books: usize, denominator: f64) -> Option<String> {
-    book_is_short(books, denominator).then(|| {
+fn short_by(books: usize, denominator: f64, share: f64) -> Option<String> {
+    book_short(books, denominator, share).then(|| {
         format!(
             "{books} of {denominator:.0} expansions, below {:.0}% of it",
-            COMPLETE_SHARE * 100.0
+            share * 100.0
         )
     })
 }
@@ -315,6 +353,98 @@ pub fn book_reference(nights: &[NightBooks]) -> Option<f64> {
         .flat_map(night_ids)
         .collect();
     (!ids.is_empty()).then_some(ids.len() as f64)
+}
+
+/// One game's night, judged as a full import or not, with the numbers a report is made of: the
+/// books the folder held, the book it was measured against, which of the two that number came
+/// from, and the reason a night that fell short gave.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GameVerdict {
+    pub day: Day,
+    pub game: i64,
+    /// `complete`, `partial` or `missing`.
+    pub verdict: &'static str,
+    pub books: usize,
+    /// The book the night was measured against: 0 when nothing names one.
+    pub expected: usize,
+    /// Which number `expected` is: `"this night's list"`, `"earlier nights"` or `"nothing"`.
+    pub expectation: &'static str,
+    pub observed: usize,
+    pub missing: usize,
+    pub why: Option<String>,
+}
+
+impl GameVerdict {
+    pub fn value(&self) -> Value {
+        json!({
+            "day": date_of(self.day).to_string(),
+            "gameId": self.game,
+            "verdict": self.verdict,
+            "books": self.books,
+            "expected": self.expected,
+            "expectation": self.expectation,
+            "observed": self.observed,
+            "missing": self.missing,
+            "why": self.why,
+        })
+    }
+}
+
+/// Is this game's night a full import, at [`DUMP_COMPLETE_SHARE`]? The denominator is the night's
+/// own expansion list when its folder names one, and `history` — how big the game's book was on
+/// the nights before it — when it does not. A night with no book is missing whichever of the two
+/// measures it; a night with a book nothing measures is complete, because nothing can say a part
+/// of it is gone, which is the only way a game that is new to the root can be read.
+pub fn night_verdict(night: &NightBooks, history: Option<usize>) -> GameVerdict {
+    let list = night.expansions.filter(|total| *total > 0);
+    let expected = list.or_else(|| history.filter(|total| *total > 0));
+    let expectation = if list.is_some() {
+        "this night's list"
+    } else if expected.is_some() {
+        "earlier nights"
+    } else {
+        "nothing"
+    };
+    let why = night.short_of(None, DUMP_COMPLETE_SHARE, expected);
+    let verdict = if night.books == 0 {
+        "missing"
+    } else if why.is_some() {
+        "partial"
+    } else {
+        "complete"
+    };
+    GameVerdict {
+        day: night.day,
+        game: night.game,
+        verdict,
+        books: night.books,
+        expected: expected.unwrap_or(0),
+        expectation,
+        observed: night.books,
+        missing: expected.map_or(0, |total| total.saturating_sub(night.books)),
+        why,
+    }
+}
+
+/// A night with no folder of its own. The rule needs no denominator to call that missing — there
+/// is no book — but the mail wants the number the game's own book was measured against, which is
+/// `expected` here and nowhere else on such a night.
+pub fn missing_night(day: Day, game: i64, expected: usize) -> GameVerdict {
+    GameVerdict {
+        day,
+        game,
+        verdict: "missing",
+        books: 0,
+        expected,
+        expectation: if expected > 0 {
+            "earlier nights"
+        } else {
+            "nothing"
+        },
+        observed: 0,
+        missing: expected,
+        why: Some("no dump folder for this night".to_string()),
+    }
 }
 
 /// Run folders between `from` and `to` (inclusive) that hold listing books.

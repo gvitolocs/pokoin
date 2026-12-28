@@ -1152,4 +1152,69 @@ grep -q 'refresh_cardtrader_blueprint_daily_analytics' "$log" \
 grep -q 'analytics: skipped (prices stage exited 127)' "$tmp/err" \
   || fail "analytics skip on price fail: missing skip message: $(cat "$tmp/err")"
 
+# 29. A night whose dump is not a full import: the runner asks the sold tool about the night right
+#     after the dump, keeps its JSON in the night's folder, says the games and their counts where
+#     the mail reads them, fails the run, and still runs every stage that comes after it. A night
+#     the check passes reports the same stage with a 0 and exits 0.
+cat >"$tmp/bin/sold-check" <<STUB
+#!/usr/bin/env bash
+if [[ "\$1" == "--check-night" ]]; then
+  echo "check \$*" >>"$log"
+  if [[ "\${DUMP_CHECK_EXIT:-1}" == 0 ]]; then
+    echo "2026-11-26: full import, 2458 books of 3 games."
+    exit 0
+  fi
+  echo "magic: 588 books, expected 802 (this night's list), partial"
+  echo "2026-11-26: NOT a full import: magic 588 of 802 (1 partial, 0 missing)."
+  exit 1
+fi
+echo "sold \$*" >>"$log"
+exit 0
+STUB
+chmod +x "$tmp/bin/sold-check"
+night_root="$tmp/daily/2026-11-26"
+mkdir -p "$night_root"
+: >"$log"
+code=0
+env "${scoped[@]}" POKOIN_CATALOG_RUN_ROOT="$night_root" POKOIN_CT_SOLD_BIN="$tmp/bin/sold-check" \
+  bash "$runner" >/dev/null 2>"$tmp/err" || code=$?
+(( code != 0 )) || fail "dump check: a night that is not a full import exited 0"
+grep -q -- "--check-night 2026-11-26 --out $night_root/dump-check.json" "$log" \
+  || fail "dump check: the night was never checked: $(grep 'check' "$log")"
+notify_line="$(grep 'cardtrader-daily-notify.py' "$log")"
+[[ "$notify_line" == *"dump-check=1"* && "$notify_line" == *"--exit-code 1"* ]] \
+  || fail "dump check: summary $notify_line"
+grep -q '2026-11-26: NOT a full import: magic 588 of 802' "$tmp/err" \
+  || fail "dump check: the games are not named in the log: $(cat "$tmp/err")"
+grep -q 'dump 2026-11-26 is not a full import' "$tmp/err" \
+  || fail "dump check: the run does not say the night failed: $(cat "$tmp/err")"
+for stage in prices sold-magic; do
+  grep -q -- "--unit=pokoin-daily-$stage-" "$log" \
+    || fail "dump check: the $stage stage did not run after a short night"
+done
+: >"$log"
+code=0
+env "${scoped[@]}" POKOIN_CATALOG_RUN_ROOT="$night_root" POKOIN_CT_SOLD_BIN="$tmp/bin/sold-check" \
+  DUMP_CHECK_EXIT=0 bash "$runner" >/dev/null 2>"$tmp/err" || code=$?
+[[ "$code" == 0 ]] || fail "dump check: a full night exited $code: $(cat "$tmp/err")"
+notify_line="$(grep 'cardtrader-daily-notify.py' "$log")"
+[[ "$notify_line" == *"dump-check=0"* && "$notify_line" == *"--exit-code 0"* ]] \
+  || fail "dump check: full night summary $notify_line"
+grep -q 'NOT a full import' "$tmp/err" && fail "dump check: a whole night was called short"
+# A run root that names no UTC day has no night to ask about: the check says so and reports no
+# status at all, rather than passing a night it never read.
+plain_root="$tmp/run-not-a-day"
+mkdir -p "$plain_root"
+: >"$log"
+: >"$tmp/err"
+code=0
+env "${scoped[@]}" POKOIN_CATALOG_RUN_ROOT="$plain_root" POKOIN_CT_SOLD_BIN="$tmp/bin/sold-check" \
+  bash "$runner" >/dev/null 2>>"$tmp/err" || code=$?
+[[ "$code" == 0 ]] || fail "dump check: a root that names no day exited $code: $(cat "$tmp/err")"
+grep -q 'dump-check: skipped, run root is not a UTC day' "$tmp/err" \
+  || fail "dump check: a skipped check said nothing: $(cat "$tmp/err")"
+grep -q -- '--check-night' "$log" && fail "dump check: a night was checked without a date"
+notify_line="$(grep 'cardtrader-daily-notify.py' "$log")"
+[[ "$notify_line" != *dump-check* ]] || fail "dump check: a root with no day reported a status: $notify_line"
+
 echo "run-all-cardtrader-daily: ok"
