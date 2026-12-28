@@ -300,3 +300,18 @@ test('a preferred language opens the desk only where the printing is really sold
   // A set released in one Asian language cannot be steered to a European one.
   assert.equal(defaultTrendLanguage({ nationality: 'indonesian', preferredLang: 'EN' }), 'ID');
 });
+
+test('a Bandai card opens on the chip it was found under', () => {
+  // One blueprint, several languages on sale: a Japanese chip of a worldwide One
+  // Piece set is the JP desk of that same card, not another printing (print-config.js).
+  assert.deepEqual(sellLanguages({ game: 'one_piece', nationality: 'western' }), ['EN', 'JP', 'FR', 'ZH', 'KO']);
+  assert.deepEqual(sellLanguages({ game: 'dragon_ball_super', nationality: 'western' }), ['EN', 'JP', 'FR']);
+  assert.equal(defaultTrendLanguage({ game: 'one_piece', nationality: 'western', preferredLang: 'JP' }), 'JP');
+  assert.equal(defaultTrendLanguage({ game: 'one_piece', nationality: 'western', preferredLang: 'ZH' }), 'ZH');
+  assert.equal(defaultTrendLanguage({ game: 'dragon_ball_super', nationality: 'western', preferredLang: 'JP' }), 'JP');
+  assert.equal(defaultTrendLanguage({ game: 'riftbound', preferredLang: 'ZH' }), 'ZH');
+  // With no chip to follow, the game's own first language still opens the desk.
+  for (const game of ['one_piece', 'dragon_ball_super', 'riftbound']) {
+    assert.equal(defaultTrendLanguage({ game, nationality: 'western' }), 'EN');
+  }
+});

@@ -191,7 +191,7 @@ export function inferSatellitePrintBucket(row = {}, gameId = '') {
  *
  * Satellites only: a Pokémon row carries no edition of its own, so its chip is
  * applied by `cardsForPrint` (search-print.js) through the expansion-nationality
- * table.
+ * table. A `hybrid` catalogue answers `matchesRegionalPrint` below, not this rule.
  */
 export function matchesGamePrint(row, code, gameId) {
   const id = configGameId(gameId);
@@ -199,7 +199,24 @@ export function matchesGamePrint(row, code, gameId) {
   const want = String(code || 'all').trim().toLowerCase();
   if (!config || config.mode === 'listing' || !want || want === 'all') return true;
   const evidence = evidenceBucket(row, id);
+  if (config.mode === 'hybrid') return matchesRegionalPrint(evidence, want);
   if (!evidence) return MIXED_WHEN_UNMARKED.has(id) || want === 'western';
+  return printLangMatchesBucket(want, evidence);
+}
+
+/**
+ * A `hybrid` catalogue — One Piece — prints its regular sets worldwide: OP-01
+ * through OP-11, EB and ST exist as English, Japanese and Chinese cards off one
+ * blueprint, and the database stamps all three `nationality: 'western'`. Only
+ * the region-locked sets (Asian Promos, Chinese Exclusives) are one region, and
+ * they are the only rows a chip may exclude. Mirrors the API's
+ * OP_REGIONAL_SQL / OP_CHINESE_ONLY_SQL / OP_ASIAN_ONLY_SQL: applying the
+ * blueprint rule here would wipe ~100 sets off the Japanese and Chinese chips.
+ */
+function matchesRegionalPrint(evidence, want) {
+  if (!evidence || evidence === 'western') return true;
+  if (evidence === 'chinese') return want === 'chinese';
+  if (evidence === 'japanese' || evidence === 'korean') return want === 'japanese';
   return printLangMatchesBucket(want, evidence);
 }
 

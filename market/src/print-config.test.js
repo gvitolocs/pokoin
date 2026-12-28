@@ -161,11 +161,31 @@ test('a marked Yu-Gi-Oh! or One Piece set leaves the other chip', () => {
   assert.equal(matchesGamePrint({ name: 'Age of Discovery' }, 'western', 'yugioh'), true);
   assert.equal(matchesGamePrint({ name: 'Age of Discovery' }, 'japanese', 'yugioh'), false);
   assert.equal(matchesGamePrint({ name: 'Legend of Blue-Eyes [OCG]' }, 'japanese', 'yugioh'), true);
-  assert.equal(matchesGamePrint({ name: 'OP-05 ASIAN PROMOS' }, 'western', 'one_piece'), false);
-  assert.equal(matchesGamePrint({ name: 'Chinese Exclusives' }, 'chinese', 'one_piece'), true);
   // A listing-mode game answers its own chip: the client keeps every row.
   assert.equal(matchesGamePrint({ name: 'Promos' }, 'chinese', 'riftbound'), true);
   assert.equal(matchesGamePrint({ name: 'Anything' }, 'japanese', 'magic'), true);
+});
+
+test('One Piece ships one worldwide blueprint and two region-locked ones', () => {
+  // OP-01..OP-11, EB and ST are EN, JP and ZH off the same print run, and the
+  // database files all of them `western`: only the regional sets narrow a chip.
+  for (const want of ['western', 'japanese', 'chinese']) {
+    assert.equal(matchesGamePrint({ set: 'OP-01 ROMANCE DAWN' }, want, 'one_piece'), true, `unmarked/${want}`);
+    assert.equal(matchesGamePrint({ set: 'OP-01 ROMANCE DAWN', nationality: 'western' }, want, 'one_piece'), true, `western/${want}`);
+    assert.equal(matchesGamePrint({ set: 'ST-13 SHANKS', nationality: 'us' }, want, 'one_piece'), true, `us/${want}`);
+  }
+  // The region-locked sets really are one region.
+  assert.equal(matchesGamePrint({ set: 'OP-05 ASIAN PROMOS' }, 'japanese', 'one_piece'), true);
+  assert.equal(matchesGamePrint({ set: 'OP-05 ASIAN PROMOS' }, 'western', 'one_piece'), false);
+  assert.equal(matchesGamePrint({ set: 'OP-05 ASIAN PROMOS' }, 'chinese', 'one_piece'), false);
+  assert.equal(matchesGamePrint({ set: 'Chinese Exclusives' }, 'chinese', 'one_piece'), true);
+  assert.equal(matchesGamePrint({ set: 'Chinese Exclusives' }, 'western', 'one_piece'), false);
+  assert.equal(matchesGamePrint({ set: 'Chinese Exclusives' }, 'japanese', 'one_piece'), false);
+  // A row that states an Asian nationality of its own is not a worldwide copy.
+  assert.equal(matchesGamePrint({ set: 'OP-01 ROMANCE DAWN', nationality: 'japanese' }, 'japanese', 'one_piece'), true);
+  assert.equal(matchesGamePrint({ set: 'OP-01 ROMANCE DAWN', nationality: 'japanese' }, 'western', 'one_piece'), false);
+  // Only One Piece is a hybrid catalogue: Yu-Gi-Oh! still excludes the other region.
+  assert.equal(matchesGamePrint({ set: 'Age of Discovery', nationality: 'western' }, 'japanese', 'yugioh'), false);
 });
 
 test('a satellite row badges in its game\'s own short words', () => {

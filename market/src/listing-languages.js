@@ -39,10 +39,18 @@ const REDIRECT = {
  * playriftbound.com and its 2026 roadmap; Traditional Chinese is announced but not
  * out, and Pokoin's own Riftbound sales are EN, ZH and FR only. It has never been
  * printed in the other European languages, so Pokémon's western set is wrong for it.
+ *
+ * Bandai's two games are listed here because one of their blueprints is *sold* in
+ * several languages side by side: an English OP-01 Monkey D. Luffy and its Japanese
+ * and Chinese copies are listings of the same card, so the desk offers those chips
+ * (and versionRedirects stops calling them another printing). One Piece prints
+ * worldwide EN / JP / FR / ZH / KO, Dragon Ball Super EN / JP / FR.
  * A game with no entry keeps the nationality and release rules below.
  */
 export const GAME_SELL_LANGS = {
   riftbound: ['EN', 'FR', 'ZH', 'KO'],
+  one_piece: ['EN', 'JP', 'FR', 'ZH', 'KO'],
+  dragon_ball_super: ['EN', 'JP', 'FR'],
 };
 
 /** The game's own listing languages in its own order, or null when it has none. */
