@@ -2,13 +2,13 @@
 
 `/marketplace/competitive` is powered live by `GET /api/marketplace-competitive` in `pokoin-rust` (`crates/catalog-api/src/market/competitive.rs`), backed by PostgreSQL (`limitless_public_*` & `limitless_players`, migration `scripts/sql/156_competitive_limitless_v2.sql`).
 
-Data is scraped daily from `limitlesstcg.com` on `nespc` using **LucinaNet** (`~/services/limitless-scraper/limitless_lucinet.py`, `pokoin-limitless-daily.timer` + resumable `pokoin-limitless-backfill.service`) and synced automatically to `nezopt` writer Postgres (replicated to `pi-home`) and both CDNs (`pokoin-limitless-sync.timer`).
+Data is scraped daily from `limitlesstcg.com` on `nespc` using **LucinaNet** (`~/services/limitless-scraper/limitless_lucinet.py`, `pokoin-limitless-daily.timer` + resumable `pokoin-limitless-backfill.service`) and synced automatically to `nespc` writer Postgres (replicated to `pi-home`) and both CDNs (`pokoin-limitless-sync.timer`).
 
 Every picture on `/marketplace/competitive` is **same-origin Pokoin**:
 
 `/card-images/competitive/{sprites|formats|scans|flags|sets|blog}/…`
 
-Production `pokoin.com/card-images/*` proxies to `https://cdn.pokoin.com` (`/srv/pokoin/card-images/objects/competitive` on `pi-home`, mirrored on `nezopt` leftover CDN). Only missing assets are downloaded; never hotlink Limitless CDNs.
+Production `pokoin.com/card-images/*` proxies to `https://cdn.pokoin.com` (`/srv/pokoin/card-images/objects/competitive` on `pi-home`, mirrored on `nespc` leftover CDN). Only missing assets are downloaded; never hotlink Limitless CDNs.
 
 ## API Views (`GET /api/marketplace-competitive`)
 

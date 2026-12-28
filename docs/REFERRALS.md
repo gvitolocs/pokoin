@@ -47,7 +47,7 @@ and `market/src/referral.test.js`.
 
 ## Ambassador program
 
-Public page: `pokoin.com/ambassadorprogram`. Signed-in visitors see their
+Public page: `pokoin.com/invite` (merged with Invite & Earn in PR #1103; `/ambassadorprogram` redirects to `/invite`). Signed-in visitors see their
 trainer card (tier, mission meter, next unlock).
 
 Missions (`pokoin-rust/crates/accounts/src/domain/ambassador.rs`, copy in
@@ -66,7 +66,7 @@ Tiers: **Collector** → **Ambassador** (3 missions, or `role='ambassador'` on
 the roster) → **Senior Ambassador** (5 missions and 10 activated referrals)
 → **City Ambassador** (roster ambassador with `city` set).
 
-Recording a verified mission (nezopt writer, `scripts/sql/096_ambassador_program.sql`):
+Recording a verified mission (`nespc` writer, `scripts/sql/096_ambassador_program.sql`):
 
 ```sql
 insert into public.marketplace_ambassador_contributions (email, mission, note, link, verified_by)
@@ -97,4 +97,4 @@ royalty desk.
    replica streams it).
 2. `scripts/deploy-pokoin-rust.sh` — the Rust release (referral, associate
    city, reconcile job; [RUST_RUNTIME.md](RUST_RUNTIME.md)).
-3. `scripts/deploy-web.sh <commit>` for the pages.
+3. `scripts/publish-web.sh` (and `--promote <version-id>`) for the pages.

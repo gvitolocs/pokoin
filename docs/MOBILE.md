@@ -41,7 +41,7 @@ at the same 393×852 viewport.
 | Query | What it is for |
 | --- | --- |
 | `(max-width: 1100px)` | Card desk drops the three-column wide layout (Best Deal under art+center). Promo fan shrinks. Not the compact chrome. |
-| `(max-width: 720px)` | **One compact breakpoint** for chrome, search suggest, and card desk. Burger + **40px** Pokoin logo + search + **32px** title-language flag. Print-language picker is the **magnifying glass** inside the pill. Search is **Enter**. Icon nav moves into the burger panel. **Top bar columns:** `auto auto minmax(0, 1fr) auto`. Suggest: **two-column** row (`main \| art`), set square hidden, print flag overlays the art crop; expansion `<em>` stays in the DOM (clipped); collector number moves into the title. Card desk stacks Best Deal → art → shop → list form. Home promo copy stacks. Wallet/forum/scan grids go one column. Test: `node --test market/src/suggest-layout.test.js`. |
+| `(max-width: 720px)` | **One compact breakpoint** for chrome, search suggest, and card desk. Burger + **40px** Pokoin logo + search + **32px** title-language flag. Print-language picker is the **magnifying glass** inside the pill. Search is **Enter**. Icon nav moves into the burger panel. **Top bar columns:** `auto auto minmax(0, 1fr) auto`. Suggest: **two-column** row (`main \| art`), set square hidden, print flag overlays the art crop; expansion `<em>` stays in the DOM (clipped); collector number moves into the title. Card desk stacks Best Deal → art → shop → list form. Home promo copy stacks. Wallet/orders/scan grids go one column. Test: `node --test market/src/suggest-layout.test.js`. |
 | `(max-width: 480px)` | **Phone aesthetics** (iPhone 16). See below. Desktop is not in this query. |
 
 ## Phone-only (`≤480px`) — market

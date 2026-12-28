@@ -23,7 +23,7 @@
 | CardVault app | `gvitolocs/cardvault` | Flutter Android/iOS — **not** the shared API |
 | Shared Pokoin API | Pi `api.pokoin.com`, one native Rust binary (`pokoin-rust/`, unit `pokoin-rust-api`); the nespc k3s overflow (`pokoin-k3s` on `nespc`; removed from `nezopt` 2026-12-18) runs the same release | Both Web and CardVault call it. Deploy: `scripts/deploy-pokoin-rust.sh` ([docs/RUST_RUNTIME.md](docs/RUST_RUNTIME.md)). The Node backend (`pokoin-oracle-api`, CardVault’s `pokemon_card_vault/api`) is retired; what still runs on Node is listed in [docs/rust-migration/NODE_REMAINING.md](docs/rust-migration/NODE_REMAINING.md). |
 
-`/home/nez/Projects/pokoin-web` is the canonical integration/deployment
+`/home/nez/Projects/Startup/Pokoin/pokoin-web` (legacy symlink `/home/nez/Projects/pokoin-web`) is the canonical integration/deployment
 checkout. It is **not** a development workspace:
 
 - Every code change happens in an isolated Paseo/git worktree — one agent,
@@ -42,9 +42,11 @@ checkout. It is **not** a development workspace:
   stage only your explicitly owned paths.
 - Never discard, stash, reset, clean, overwrite, or commit another agent's
   WIP. When in doubt, leave it alone and say so.
-- Production deploys run `scripts/deploy-web.sh` against the exact,
-  already-pushed `origin/main` commit — never from a dirty working tree or
-  a feature branch. Do not push or deploy unless explicitly instructed.
+- Production web deploys run `scripts/publish-web.sh` (live Cloudflare Workers
+  `pokoin-web`; `scripts/deploy-web.sh` is the Vercel rollback path only)
+  against the exact, already-pushed `origin/main` commit — never from a dirty
+  working tree or a feature branch. Do not push or deploy unless explicitly
+  instructed.
 - Worktree isolation is a correctness requirement, not a recommendation:
   un-isolated edits have repeatedly collided with concurrent agents in this
   repository and nearly shipped half-finished work. Commits made directly

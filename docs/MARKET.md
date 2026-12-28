@@ -235,12 +235,11 @@ SPA and `/api/marketplace-home?v=rising-month` (Worker strips `?v=`).
 | --- | --- | --- |
 | Top bar | Search | Autocomplete → card page; submit → `/marketplace/search`. Popup and search page split **Singles / Product / Users**. Rows match CardTrader **density** (set mark, thumb, bold `Name - number`, expansion `#n`) on the dark gold chrome. Spec: [CHROME.md](CHROME.md#header-search-cardtrader-style-rows). |
 | Top bar | Logo | Marketplace home |
-| Top bar | Home | Landing `/` |
-| Top bar | Forum | `/forum` (GET `/api/forum`, 8s timeout) |
-| Top bar | Signal | `/marketplace/signal` (catalog dump + home rails; honest empty 24h) |
-| Top bar | Competitive | `/marketplace/competitive` (Oracle pictures, snapshot data) |
+| Top bar | Messages | `/messages` (Poko chat + buyer/seller threads) |
+| Top bar | Dashboard | `/dashboard` (seller overview) |
+| Top bar | Competitive | `/marketplace/competitive` (live Limitless backend + Pokoin CDN assets) |
 | Top bar | PKN chip | `/wallet` (MetaMask + PokoinPoS `26062026`) |
-| Top bar | Profile icon | Signed in → `/profile`; unsigned → `/auth?from=` |
+| Top bar | Profile / MyPokoin icon | Signed in → `/mypokoin`; unsigned → `/auth?from=` |
 | Top bar | Cart | `/cart` (`localStorage pokoin.cartItems`) |
 | Header | Set name | `/marketplace/sets/:slug` |
 | Header | Artist | `/marketplace/{lang}/artists/{slug}` |
@@ -269,7 +268,6 @@ Do not send `listingId` in `marketplace-event`.
 | --- | --- |
 | `/marketplace` | Promo slides, rails, grid, protection callout (“100% coverage on your assets”) → `/protection`, Sell callout → `/inventory` |
 | `/marketplace/search` | Query, **Singles / Product / Users** tabs (`?tab=`), client Rarity / Set / Sort (`search-filters.js`). Artist desks keep the old Type dropdown. Load more, tile → card. Result count can show **Searching…**. |
-| `/marketplace/explore` | Pokoin catalog in PKN, filters, page 48 |
 | `/marketplace/portfolio` | Set bars, rails, search holdings, holding desk (PKN, `GET /api/marketplace-portfolio`, no CardTrader leftover art) |
 | `/marketplace/sets` | Era chips + search, Watchtower / leftover wordmarks (`set-logos.js`). `fetchExpansions({ limit: 2000 })`. Not a flat 80-row dump. Gold era headings link to `/marketplace/eras/:id`. Set desk `/marketplace/sets/:slug` sorts **Official** when we have a checklist (`set-official-lists.js`: Celebrations, Lost Origin, Platinum Arceus), else Number. Letter-prefix secrets (AR/SH/TG) sort after n/m even on Number — do not interleave AR1 with 001/099. Skeletons until the full walk (`hasMore === false`), then `_homepage.webp` in **12-card** batches — [Set desk first paint](#set-desk-first-paint). The next 12 wait for a scroll; do not IntersectionObserver-cascade the whole set. |
 | `/marketplace/eras` | TCG block names (`TCG_ERA_ORDER`). Gold links to each setlist. |
@@ -277,24 +275,22 @@ Do not send `listingId` in `marketplace-event`.
 | `/marketplace/watchlist` | Hydrate ids, clear, tiles |
 | `/product/:kind` | Seeded search (box/pack/graded/nft). Empty `query=` times out — do not. |
 | `/marketplace/competitive…` | Static dump: tournaments, decks, lists, players, cards. Pictures from Oracle `/card-images/competitive/`. [COMPETITIVE.md](COMPETITIVE.md) |
-| `/forum` | Categories, topics, create (bearer), replies, image upload after topic/post id |
-| `/marketplace/signal` | Native PKN asking + home rail counts. No fake 24h. |
+| `/invite` | Invite & Earn + Ambassador program (merged in PR #1103; `/ambassadorprogram` redirects here) |
 | `/wallet` | Connect MetaMask, send PKN, AMM quote/swap on `0x…2606`, WPKN quote + signed request |
 | `/buy` | Stripe PKN packages (Starter/Collector/Validator). Return `?session_id=` confirms. |
 | `/auth` | Email/password, Google, return `?from=` |
 | `/profile` | Session, site PKN, Silver, sign out, admin link if role |
 | `/cart` | Amazon basket layout: tick rows to check out (unticked stay), qty pill, Delete + Undo, Delete all, Save for later, Share, live price/stock re-check with Important messages and cheaper-copy swap, seller parcels with shipping preview, Subtotal + gift + Checkout, Your Items tabs, personal carousels |
 | `/checkout` | Bearer `POST /api/marketplace-orders`. Physical: PKN escrow until the buyer confirms delivery. NFT-only: pay now. Tax 8%. Physical shipping 2000 PKN. With `PKN_PURCHASES=paused`: PKN orders and card checkouts that spend the PKN balance are refused **409** `pkn_paused` before anything is written; card payment without the discount works and the page hides the Site PKN choice and the discount. |
-| `/orders` | Buyer confirm / report; seller mark shipped. |
+| `/orders` | Unified Orders desk with **All / Purchases / Sales** tabs (merged in PR #1103; `/bought` and `/sales` redirect here): buyer confirm/report, seller mark shipped & sold history. |
 | `/protection` | Buyer protection: escrow, 7-day no-ship refund, dispute times. |
-| `/orders` | Firestore `orders` for uid |
 | `/nft` | Firestore `user_card_collections` (NFT rows) + shipping intent |
 | `/inventory` | Seller listings for Firebase uid |
 | `/scan` | Photo → leftover-JPEG identify (`pokemon_generic` / `one_piece_singles`). Live API default is TCGPlayer — the SPA must set `catalog`. Desk is `public_id`. [SCAN.md](SCAN.md). |
 | `/extension/auth-bridge` | Chrome extension Cardmarket auth. Firebase ID token `postMessage` (`pokoin-auth-token`). No marketplace chrome. |
-| `/espurr` `/sanitize` `/ocr` | Operator review boards (`TestDock`). Not public chrome. `/ocr` is one leftover per expansion; Qwen3-VL leftover print vs DB `nationality`, plus the PP-OCRv5 sample. |
+| `/espurr` `/sanitize` `/ocr` `/artwork` `/jumbos` `/poko` `/tests` `/maintenance` `/offline` | Internal QA/review boards gated to `test.pokoin.com`, localhost/dev, or admin (`solid/src/routes/tools.js`). Not public chrome. |
 | `/admin` | Firestore admin only. Expansion symbol editor at `/marketplace/admin/edit`. |
-| `/docs` `/contact` `/privacy` `/earn` `/whitepaper` `/health` | Static desk + RPC probe on health |
+| `/contact` `/privacy` `/sitemap` | Public info & legal pages (`/docs`, `/earn`, `/whitepaper`, `/health`, `/forum`, `/exchange`, `/marketplace/explore`, `/marketplace/signal`, `/stock` are retired redirects) |
 | `/about` | Public story page (hero, how it works, surfaces). Not internals. |
 | `/careers` | Public careers page (mission, principles, why join, open roles). Empty when no postings. |
 
@@ -312,9 +308,9 @@ origin OG Worker subtract the 999 offset so old bookmarks still open.
 
 | URL | What happens |
 | --- | --- |
-| `/marketplace/{lang}/cards/{id}/{slug}` | Canonical. SPA. Cloudflare Worker passes through to Vercel. |
-| `/marketplace/{lang}/cards/{id}` | Cloudflare Worker 302 from the packed slug index to the canonical slug URL. |
-| Same paths with a trailing `/` | Same. Vercel must still rewrite the slash form of the SPA to `/market/index.html` or it 404s (`x-vercel-error: NOT_FOUND`). |
+| `/marketplace/{lang}/cards/{id}/{slug}` | Canonical. SPA served from Cloudflare Workers Static Assets (`pokoin-web`). |
+| `/marketplace/{lang}/cards/{id}` | Static `_redirects` / Worker 302 to the canonical card route. |
+| Same paths with a trailing `/` | Same; `_redirects` rewrites SPA paths to `/market/app.html`. |
 | `/marketplace/{id}` | Same Worker 302 (`https://pokoin.com/marketplace/239324`). |
 | `/{id}` | Same Worker 302 (`https://pokoin.com/239324`). |
 | `/{id}/{slug}` | Same Worker 302. |
