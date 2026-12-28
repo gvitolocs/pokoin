@@ -23,13 +23,14 @@ import { applyLastMedianPrices, applyTilePrice, formatPkn, formatPknNumber, idsM
 export { formatPkn, formatPknNumber };
 import { readRecentCardIds, rememberCardId, peekRecentTile } from './recents.js';
 import { framedByChromeExtension, publicApiUrl } from './extension-auth-bridge.js';
-import { withGameQuery, withGameQueryFor, isPokemonGame, gameHeadersForUrl, gameRequestHeaders, gameRequestHeadersFor, catalogGameFromUrl, game, publicGamePath } from './game.js';
+import { withGameQuery, withGameQueryFor, isPokemonGame, gameHeadersForUrl, gameRequestHeaders, gameRequestHeadersFor, catalogGameFromUrl, game, knownGameId, publicGamePath } from './game.js';
 import { homePayloadMatchesGame } from './home-cache.js';
 import { ebaySearchUrl, sanitizeCardName, tcgplayerSearchUrl, vintedSearchUrl } from './identity.js';
 import { cardmarketChoices } from './cardmarket-matches.js';
 import { publicIdFromScanHit, scanCatalogId } from './scan-id.js';
 import { SCAN_API_BASE, scanIdentifyUrl } from './scan-live.js';
 import { getSearchLang } from './locale.js';
+import { gamePrintConfig } from './print-config.js';
 import { artistSlug } from './artist-name.js';
 import { expansionNationality } from './expansion-nationality.js';
 import { collectPrintingThumbUrls, preloadSuggestThumbs } from './suggest-images.js';
@@ -390,12 +391,17 @@ export function fetchSearch({
   if (productSearchOnly) {
     params.set('productSearchOnly', '1');
   }
-  // printLang stays on the signature so prefetch and the results page share
-  // one call. It is not sent: marketplace-search-page drops every row once
-  // print_language is set, because hydrated cards come back with a blank
-  // nationality and unknown is not western/japanese/chinese. The page filters
-  // the unfiltered window with rowPrintBucket (search-print.js).
-  void printLang;
+  // Pokémon never sends it, whatever its chip holds: marketplace-search-page
+  // drops every row once print_language is set there, because hydrated cards
+  // come back with a blank nationality and unknown is not western/japanese/
+  // chinese. Its page filters the unfiltered window with rowPrintBucket
+  // (search-print.js). A satellite game whose editions are known (print-config.js)
+  // asks on the wire instead.
+  const print = String(printLang || '').trim().toLowerCase();
+  const printSite = knownGameId(gameId || game()?.id) || 'pokemon';
+  if (print !== 'all' && printSite !== 'pokemon' && gamePrintConfig(printSite)) {
+    params.set('print_language', print);
+  }
   return getJsonC1(`/api/marketplace-search-page?${params}`, {
     signal,
     ...(gameId ? { game: gameId } : {}),
@@ -582,7 +588,13 @@ export function fetchSuggest(query, {
     // nationality is known, so filtering that index silently loses printings.
     print_language: 'all',
   });
-  void printLang;
+  // Pokémon keeps the 'all' above for the reason in that comment; a satellite
+  // game whose editions are known narrows its own candidates instead.
+  const print = String(printLang || '').trim().toLowerCase();
+  const printSite = knownGameId(gameId || game()?.id) || 'pokemon';
+  if (print !== 'all' && printSite !== 'pokemon' && gamePrintConfig(printSite)) {
+    params.set('print_language', print);
+  }
   if (hydrate) params.set('hydrate', '1');
   if (progressive) params.set('progressive', '1');
   if (offset > 0) params.set('offset', String(offset));

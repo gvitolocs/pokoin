@@ -1289,7 +1289,9 @@ export function ManualAddBar(props) {
                   },
                 })}
               />
-              <Show when={addGame() === 'pokemon'}><PrintLangToggle /></Show>
+              {/* The desk's Pokémon pool, so the Pokémon chip — even when the
+                  visitor is scanning from another TCG's site. */}
+              <Show when={addGame() === 'pokemon'}><PrintLangToggle gameId="pokemon" /></Show>
             </div>
             <PrintingSuggestList listId={listId} results={results()} active={active()} onPick={pick} />
           </div>
