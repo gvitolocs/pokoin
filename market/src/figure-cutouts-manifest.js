@@ -1,13 +1,13 @@
 /** Delta-encoded base36 manifest of verified AI-healed, pixel-locked RGBA figure cutouts
  * served from `/card-images/figure-cutouts/<ver>.webp?v=<rev>` on both CDN origins.
- * Total verified versions: 3442.
+ * Total verified versions: 3445.
  * Cut-outs withdrawn after review (`scripts/data/figure-cutouts-withdrawn.txt`) are subtracted on
  * every run, so they are never listed even while their files remain in the source directory.
  * A version listed here is still refused for the printings named by
  * `market/src/figure-cutouts-denied.js`: a cut-out is one printing's picture, and the others of the
  * version are being shown something that is not theirs.
  * Regenerate via `node scripts/generate-figure-cutouts-manifest.mjs --dir <figure-cutouts> --rev <heal-N>` (--rev required). */
-export const FIGURE_CUTOUT_REV = 'heal-20';
+export const FIGURE_CUTOUT_REV = 'heal-21';
 
 export const FIGURE_CUTOUT_V_DELTAS_B36 = [
   '4pjq g c a 12 c 54 4 2 2 2 2 2 2 2 2 2 6 16 9m ku 2 2 2 2 2 2 2 2 2 u gi 2 2 2 2 2 2 2 2 2 2 2 4w 2a',
@@ -83,9 +83,9 @@ export const FIGURE_CUTOUT_V_DELTAS_B36 = [
   '2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 4 2 2 2 2 2 2 15a 7e 25e 2 2 2 2 2 2 2 2 bz4 2q 86 e e',
   '2fu 2 2 2 2 2 2 2 7g sw y r6 44 i4 2 2 2 2 2 2 2 4 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2',
   '14e 4zi 2 k 2 e 2 2 2 e2 2 12 4 2 2 c 2 2 2s8 o 8 4 44 2 2 2ci ds 6 2 2 6 4 4 2lc 2ti 32 3y 2 2 2 4',
-  '34 2 2 2 2 2 4 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 8 2 2 2 2 47k 3w e e 13c 48 2 6 2 2 4 4 2 2 2 2',
-  '2 2 2 4 2 2 2 2 4 2 2 10a 7pm 13m 54 w4 2s 2 2 2 70e 5a 4 4 yc g 31k 6 1fo 364 1ds 2 2 2 2 2 4 2 2 4',
-  '2 2 2 2 2 2 2 2 2 2 4 2 2 8 4 2 2 2',
+  '34 2 2 2 2 2 4 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 8 2 2 2 2 47k 3w e e 13c 42 2 2 2 2 6 2 2 4 4 2',
+  '2 2 2 2 2 2 4 2 2 2 2 4 2 2 10a 7pm 13m 54 w4 2s 2 2 2 70e 5a 4 4 yc g 31k 6 1fo 364 1ds 2 2 2 2 2 4',
+  '2 2 4 2 2 2 2 2 2 2 2 2 2 4 2 2 8 4 2 2 2',
 ].join(' ');
 
 export const FIGURE_CUTOUT_EXTRA = [];
