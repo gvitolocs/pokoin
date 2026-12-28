@@ -392,24 +392,28 @@ mod tests {
     fn no_other_game_or_bucket_filters_rows() {
         // Pokemon filters in its search index; the listing-language games share
         // one blueprint per card and scope only their sold trends.
-        for game in ["pokemon", "magic", "one_piece", "riftbound", "yugioh", ""] {
+        for game in [
+            "pokemon",
+            "magic",
+            "one_piece",
+            "riftbound",
+            "yugioh",
+            "weiss_schwarz",
+            "",
+        ] {
             for bucket in ["all", "", "korean", "EN", "chinese", "western", "japanese"] {
                 let clause = satellite_print_sql_clause(game, bucket, "c");
+                // Yu-Gi-Oh! and Weiss Schwarz know only TCG/OCG (western/japanese);
+                // a `chinese` bucket has no row predicate there. One Piece is the
+                // game with the third region.
                 let filtered = matches!(
                     (game, bucket),
-                    (
-                        "yugioh" | "weiss_schwarz" | "one_piece",
-                        "western" | "japanese" | "chinese"
-                    )
+                    ("yugioh" | "weiss_schwarz", "western" | "japanese")
+                        | ("one_piece", "western" | "japanese" | "chinese")
                 );
                 assert_eq!(clause.is_some(), filtered, "{game}/{bucket}");
             }
         }
-        // Weiss Schwarz has no `chinese` print at all.
-        assert_eq!(
-            satellite_print_sql_clause("weiss_schwarz", "chinese", "c"),
-            None
-        );
     }
 
     #[test]

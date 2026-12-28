@@ -302,6 +302,29 @@ pub async fn read_expansions_from_set_counts_for_game(
         }
         _ => None,
     };
+    // A satellite database classifies each set once in `pokoin_expansions`, which is
+    // where the print flag of a Sets tile comes from. The Pokémon database has no
+    // such relation, so the join is written only where the table is there and the
+    // column otherwise answers the empty string this reader returned until now.
+    // `pokoin_expansions.name` carries no unique constraint, hence the deduplicated
+    // subquery: a plain join could repeat a set row in the list.
+    let has_sat_exp = super::table_presence::presence(pool, "public.pokoin_expansions").await
+        == super::table_presence::Presence::Present;
+    let sat_exp_join = if has_sat_exp {
+        "
+      left join (
+        select distinct on (name) name, nationality
+        from public.pokoin_expansions
+        order by name, (nationality = 'unknown') asc, expansion_id asc
+      ) sat_exp on sat_exp.name = c.set_name"
+    } else {
+        ""
+    };
+    let nationality_col = if has_sat_exp {
+        "coalesce(nullif(nullif(trim(sat_exp.nationality), ''), 'unknown'), '') as nationality"
+    } else {
+        "''::text as nationality"
+    };
     let sql = match bp_table {
         Some(table) => format!(
             "
@@ -322,18 +345,20 @@ pub async fn read_expansions_from_set_counts_for_game(
         coalesce(bp.expansion_id, 0)::bigint as expansion_id,
         coalesce(bp.code, '') as code,
         coalesce(logos.logo_image_url, '') as logo_image_url,
-        coalesce(logos.symbol_image_url, '') as symbol_image_url
+        coalesce(logos.symbol_image_url, '') as symbol_image_url,
+        {nationality_col}
       from public.marketplace_set_card_counts c
       left join bp_meta bp
         on bp.set_name = c.set_name
       left join public.pokoin_pokemon_expansions logos
-        on logos.name = c.set_name
+        on logos.name = c.set_name{sat_exp_join}
       where c.catalog_card_count > 0
       order by c.catalog_card_count desc, c.set_name
       limit $1
     "
         ),
-        None => "
+        None => format!(
+            "
       select
         c.set_name as name,
         c.slug,
@@ -341,15 +366,16 @@ pub async fn read_expansions_from_set_counts_for_game(
         0::bigint as expansion_id,
         ''::text as code,
         coalesce(logos.logo_image_url, '') as logo_image_url,
-        coalesce(logos.symbol_image_url, '') as symbol_image_url
+        coalesce(logos.symbol_image_url, '') as symbol_image_url,
+        {nationality_col}
       from public.marketplace_set_card_counts c
       left join public.pokoin_pokemon_expansions logos
-        on logos.name = c.set_name
+        on logos.name = c.set_name{sat_exp_join}
       where c.catalog_card_count > 0
       order by c.catalog_card_count desc, c.set_name
       limit $1
     "
-        .to_string(),
+        ),
     };
     let rows =
         super::sql_json::rows_json(pool, &sql, &[super::sql_json::SqlBind::Int(cap)]).await?;
@@ -1715,6 +1741,22 @@ fn unique_positive(ids: impl Iterator<Item = i64>) -> Vec<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_set_row_carries_the_nationality_its_query_answered() {
+        // The statement does the classification (a missing row, a blank and
+        // `unknown` all answer ""), this mapping only normalizes what it was given.
+        for (stored, printed) in [
+            ("japanese", "japanese"),
+            ("  Western ", "western"),
+            ("", ""),
+        ] {
+            let row = json!({"name": "Romance Dawn", "nationality": stored});
+            assert_eq!(expansion_from_set_count(&row, "")["nationality"], printed);
+        }
+        let row = json!({"name": "Promo"});
+        assert_eq!(expansion_from_set_count(&row, "")["nationality"], "");
+    }
 
     #[test]
     fn sales_windows_are_bounded_so_the_observed_day_index_stays_usable() {
