@@ -206,6 +206,35 @@ fn evaluate_horizon(
     None
 }
 
+/// `preferred_lang` as the caller meant it: trimmed, uppercased, absent when blank.
+fn normalize_preferred_lang(preferred_lang: Option<&str>) -> Option<String> {
+    preferred_lang
+        .map(str::trim)
+        .filter(|target| !target.is_empty())
+        .map(|target| target.to_ascii_uppercase())
+}
+
+/// Whether a row's language is the caller's preferred one. CardTrader spells the
+/// same market two ways (`ZHT` beside `ZH`, `JA` beside `JP`), so a Chinese- or
+/// Japanese-scoped trend accepts both.
+fn language_matches(target: &str, lang: &str) -> bool {
+    lang == target
+        || match target {
+            "ZH" => lang == "ZHT",
+            "JP" => lang == "JA",
+            _ => false,
+        }
+}
+
+/// Languages a near-mint bucket may hold: the primary set when the caller has no
+/// preference, and only the preferred language (with its aliases) when it has one.
+fn scoped_language_ok(lang: &str, preferred: Option<&str>) -> bool {
+    match preferred {
+        None => language_rank(lang).is_some(),
+        Some(target) => language_matches(target, lang),
+    }
+}
+
 /// Bucket `(blueprint_id, scope, language, day, median_pkn)` observations into
 /// `{blueprint_id: SoldTrend}` using the cascading daily (`1d`) → weekly (`7d`)
 /// → monthly (`30d`) rule inside the trailing `TREND_LOOKBACK_DAYS` calendar days.
@@ -213,6 +242,20 @@ pub fn sold_trend_map(
     rows: &[SoldDayObservation],
     today: Option<NaiveDate>,
 ) -> HashMap<i64, SoldTrend> {
+    sold_trend_map_for_lang(rows, today, None)
+}
+
+/// [`sold_trend_map`] scoped to one listing language. With `preferred_lang` the
+/// `ALL` facet — one median pooled across every language of the blueprint — is
+/// dropped entirely rather than kept as a fallback, so a Japanese search never
+/// answers with the English market price and vice versa. `None` is exactly
+/// [`sold_trend_map`].
+pub fn sold_trend_map_for_lang(
+    rows: &[SoldDayObservation],
+    today: Option<NaiveDate>,
+    preferred_lang: Option<&str>,
+) -> HashMap<i64, SoldTrend> {
+    let preferred = normalize_preferred_lang(preferred_lang);
     let mut latest: Option<NaiveDate> = None;
     let mut valid: Vec<&SoldDayObservation> = Vec::with_capacity(rows.len());
     for row in rows {
@@ -222,10 +265,10 @@ pub fn sold_trend_map(
         let scope = row.scope.trim().to_ascii_uppercase();
         let lang = row.language.trim().to_ascii_uppercase();
         if scope == TREND_CONDITION {
-            if language_rank(&lang).is_none() {
+            if !scoped_language_ok(&lang, preferred.as_deref()) {
                 continue;
             }
-        } else if scope != TREND_FALLBACK_FACET {
+        } else if scope != TREND_FALLBACK_FACET || preferred.is_some() {
             continue;
         }
         if latest.is_none_or(|prev| row.day > prev) {
@@ -384,16 +427,44 @@ pub async fn read_sold_trends(
     pool: &PgPool,
     blueprint_ids: &[i64],
 ) -> Result<HashMap<i64, SoldTrend>, sqlx::Error> {
+    read_sold_trends_for_lang(pool, blueprint_ids, None).await
+}
+
+/// [`read_sold_trends`] with its trend scoped to one listing language
+/// (`EN`, `JP`, `ZH`), so a satellite game whose blueprint is shared across
+/// markets answers each language filter with that language's own sales. The
+/// statement is unchanged: the fetched rows are filtered per language here,
+/// because the `ALL` facet the query also reads pools every language together.
+pub async fn read_sold_trends_for_lang(
+    pool: &PgPool,
+    blueprint_ids: &[i64],
+    preferred_lang: Option<&str>,
+) -> Result<HashMap<i64, SoldTrend>, sqlx::Error> {
+    let observations = fetch_sold_observations(pool, blueprint_ids).await?;
+    Ok(sold_trend_map_for_lang(
+        &observations,
+        None,
+        preferred_lang,
+    ))
+}
+
+/// The raw observations behind one [`read_sold_trends_for_lang`] call: one
+/// indexed statement, parsed into `(scope, language, day, median_pkn)` per
+/// blueprint. An empty result, not an error, when the table is missing.
+async fn fetch_sold_observations(
+    pool: &PgPool,
+    blueprint_ids: &[i64],
+) -> Result<Vec<SoldDayObservation>, sqlx::Error> {
     let mut ids: Vec<i64> = blueprint_ids.iter().copied().filter(|id| *id > 0).collect();
     ids.sort_unstable();
     ids.dedup();
     if ids.is_empty() {
-        return Ok(HashMap::new());
+        return Ok(Vec::new());
     }
     if table_presence::presence(pool, "public.cardtrader_sold_daily").await
         != table_presence::Presence::Present
     {
-        return Ok(HashMap::new());
+        return Ok(Vec::new());
     }
 
     let sql = sold_trends_sql();
@@ -421,7 +492,7 @@ pub async fn read_sold_trends(
             median_pkn: pkn,
         });
     }
-    Ok(sold_trend_map(&observations, None))
+    Ok(observations)
 }
 
 fn row_blueprint_id(row: &Value) -> Option<i64> {
@@ -629,6 +700,102 @@ mod tests {
         assert_eq!(c5.window_days, 30);
 
         assert!(!map.contains_key(&6));
+    }
+
+    /// One blueprint sold in English, Japanese and Chinese, plus the cross-language
+    /// `ALL` facet the pooled query always reads: a language-scoped request answers
+    /// with its own language only, never with the pooled or the foreign median.
+    fn language_scoped_rows() -> Vec<SoldDayObservation> {
+        vec![
+            // 1: EN +200->150 (+50%), JP 100->80 (-20%), ALL 100->200 (+100%).
+            obs(1, "NM", "EN", "2026-12-19", 150.0),
+            obs(1, "NM", "EN", "2026-12-18", 100.0),
+            obs(1, "NM", "JP", "2026-12-19", 80.0),
+            obs(1, "NM", "JP", "2026-12-18", 100.0),
+            obs(1, "ALL", "ALL", "2026-12-19", 200.0),
+            obs(1, "ALL", "ALL", "2026-12-18", 100.0),
+            // 2: ZH beats its ZHT alias on rank; EN is a different market.
+            obs(2, "NM", "ZH", "2026-12-19", 60.0),
+            obs(2, "NM", "ZH", "2026-12-18", 50.0),
+            obs(2, "NM", "ZHT", "2026-12-19", 90.0),
+            obs(2, "NM", "ZHT", "2026-12-18", 100.0),
+            obs(2, "NM", "EN", "2026-12-19", 500.0),
+            obs(2, "NM", "EN", "2026-12-18", 100.0),
+            // 3: sold only as ZHT, so a Chinese request has to reach for the alias.
+            obs(3, "NM", "ZHT", "2026-12-19", 45.0),
+            obs(3, "NM", "ZHT", "2026-12-18", 90.0),
+            obs(3, "NM", "EN", "2026-12-19", 500.0),
+            obs(3, "NM", "EN", "2026-12-18", 100.0),
+        ]
+    }
+
+    #[test]
+    fn sold_trend_map_for_lang_keeps_one_language_and_drops_the_pooled_facet() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 19).unwrap();
+        let rows = language_scoped_rows();
+
+        let jp = sold_trend_map_for_lang(&rows, Some(today), Some("JP"));
+        let c1 = jp.get(&1).expect("japanese trend for card 1");
+        assert_eq!(c1.pct, -20.0);
+        assert_eq!(c1.facet, "1d:NM:JP");
+        assert_eq!(c1.latest_median_pkn, 80.0);
+        // No English or pooled row leaked into a Japanese answer.
+        assert_eq!(jp.len(), 1);
+        assert!(!jp.contains_key(&2) && !jp.contains_key(&3));
+
+        let en = sold_trend_map_for_lang(&rows, Some(today), Some("EN"));
+        let c1 = en.get(&1).expect("english trend for card 1");
+        assert_eq!(c1.pct, 50.0);
+        assert_eq!(c1.facet, "1d:NM:EN");
+        assert_eq!(c1.latest_median_pkn, 150.0);
+        assert_eq!(en.get(&3).expect("english reaches card 3").pct, 400.0);
+        assert_eq!(en.len(), 3);
+
+        let zh = sold_trend_map_for_lang(&rows, Some(today), Some(" zh "));
+        let c2 = zh.get(&2).expect("chinese trend for card 2");
+        assert_eq!(c2.pct, 20.0);
+        assert_eq!(c2.facet, "1d:NM:ZH");
+        assert_eq!(c2.latest_median_pkn, 60.0);
+        // ZHT is the same market spelled the other way, so a Chinese-only
+        // printing still gets its own trend instead of none.
+        let c3 = zh.get(&3).expect("ZHT counts as chinese");
+        assert_eq!(c3.pct, -50.0);
+        assert_eq!(c3.facet, "1d:NM:ZHT");
+        assert_eq!(c3.latest_median_pkn, 45.0);
+        assert_eq!(zh.len(), 2);
+    }
+
+    #[test]
+    fn sold_trend_map_is_the_unscoped_call_of_its_language_variant() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 19).unwrap();
+        let rows = language_scoped_rows();
+        assert_eq!(
+            sold_trend_map(&rows, Some(today)),
+            sold_trend_map_for_lang(&rows, Some(today), None)
+        );
+        // Unscoped, the primary language order still decides and ALL stays a
+        // fallback: nothing about the existing callers changed.
+        let map = sold_trend_map(&rows, Some(today));
+        assert_eq!(map.get(&1).expect("card 1").facet, "1d:NM:EN");
+        assert_eq!(map.get(&2).expect("card 2").facet, "1d:NM:EN");
+        assert_eq!(map.get(&3).expect("card 3").facet, "1d:NM:EN");
+    }
+
+    #[test]
+    fn a_pooled_blueprint_stays_unscoped_only() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 19).unwrap();
+        let rows = vec![
+            obs(9, "ALL", "ALL", "2026-12-19", 200.0),
+            obs(9, "ALL", "ALL", "2026-12-18", 100.0),
+        ];
+        assert!(sold_trend_map(&rows, Some(today))
+            .get(&9)
+            .expect("pooled trend")
+            .facet
+            .ends_with(":ALL"));
+        for lang in ["EN", "JP", "ZH"] {
+            assert!(sold_trend_map_for_lang(&rows, Some(today), Some(lang)).is_empty());
+        }
     }
 
     #[test]

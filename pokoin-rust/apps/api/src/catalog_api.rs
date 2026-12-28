@@ -70,6 +70,20 @@ pub fn game_db_url(game: &str) -> Option<String> {
 // JSON projections tolerate satellite catalogs without Pokemon-only columns.
 // Price preference is explicit and deterministic: cheapest provider wins.
 pub async fn cards(pool: &PgPool, ids: &[i64], game: &str) -> Result<Vec<Value>, sqlx::Error> {
+    cards_with_print_lang(pool, ids, game, "all").await
+}
+/// [`cards`] for one `print_language` bucket (`all` | `western` | `japanese` |
+/// `chinese`). The bucket never changes which rows come back — the caller filtered
+/// those — but it decides two things about the rows themselves: a game that prints
+/// one blueprint for every market reads its sold median from the language that
+/// bucket actually buys in, and every satellite row carries the print nationality
+/// its filter implies.
+pub async fn cards_with_print_lang(
+    pool: &PgPool,
+    ids: &[i64],
+    game: &str,
+    print_language: &str,
+) -> Result<Vec<Value>, sqlx::Error> {
     if ids.is_empty() {
         return Ok(vec![]);
     }
@@ -146,18 +160,138 @@ pub async fn cards(pool: &PgPool, ids: &[i64], game: &str) -> Result<Vec<Value>,
     } else {
         let (prices, trends) = tokio::join!(
             cache_prices(pool, &ct_ids, &public_ids),
-            pokoin_catalog_api::shared::sold_trends::read_sold_trends(pool, &ct_ids),
+            pokoin_catalog_api::shared::sold_trends::read_sold_trends_for_lang(
+                pool,
+                &ct_ids,
+                preferred_trend_lang(game, print_language),
+            ),
         );
         (prices?, trends.unwrap_or_default())
     };
     pokoin_catalog_api::shared::sold_trends::apply_sold_trends_snake(&mut rows, &trends);
     apply_cache_prices(&mut rows, &prices);
     stamp_pokemon_japanese(pool, &mut rows, game).await;
+    stamp_satellite_nationality(&mut rows, game);
     let mut by_id: HashMap<i64, Value> = rows
         .into_iter()
         .filter_map(|r| Some((positive_id(&text(&r, &["card_id"]))?, r)))
         .collect();
     Ok(ids.iter().filter_map(|id| by_id.remove(id)).collect())
+}
+/// `needle` (a lowercase ASCII word) appears in `haystack` as a whole word,
+/// ignoring case: the Rust reading of the Postgres `\y…\y` the print clauses use, so
+/// a stamped nationality and a filtered row never disagree.
+fn contains_ascii_word(haystack: &str, needle: &str) -> bool {
+    let haystack = haystack.to_ascii_lowercase();
+    let byte = haystack.as_bytes();
+    let word = |b: u8| b.is_ascii_alphanumeric();
+    let mut from = 0;
+    while let Some(at) = haystack[from..].find(needle) {
+        let start = from + at;
+        let end = start + needle.len();
+        if (start == 0 || !word(byte[start - 1])) && (end == byte.len() || !word(byte[end])) {
+            return true;
+        }
+        from = end;
+    }
+    false
+}
+/// The print bucket of a satellite card whose catalog row carries no stamped
+/// `nationality`, inferred from the row's own name and set — the same rules as
+/// `game_search::satellite_print_sql_clause`, in Rust.
+///
+/// `pokoin_expansions` classifies a set once, so an unclassified or older set would
+/// otherwise show no flag and fall out of every `print_language` bucket on the tile
+/// while its row still passed the list filter. `None` when the game has no such rule:
+/// Pokémon stamps its own nationality from `pokoin_pokemon_expansions`, and the games
+/// that print one blueprint per market have nothing to infer per row.
+pub fn infer_satellite_nationality(game: &str, name: &str, set_name: &str) -> Option<&'static str> {
+    match game {
+        // Weiss Schwarz prints the same card in Japanese and in English; the card
+        // name is the only thing on the row that says which.
+        "weiss_schwarz" => {
+            let cjk = name
+                .chars()
+                .any(|c| ('\u{3040}'..='\u{30FF}').contains(&c) || ('\u{4E00}'..='\u{9FFF}').contains(&c));
+            Some(if cjk { "japanese" } else { "western" })
+        }
+        // Yu-Gi-Oh!: an OCG set is the Japanese market, every other set is TCG.
+        "yugioh" => Some(if contains_ascii_word(set_name, "ocg") {
+            "japanese"
+        } else {
+            "western"
+        }),
+        // One Piece shares one blueprint per card: only the region-exclusive sets
+        // belong to a single market, the rest are worldwide.
+        "one_piece" => {
+            let set = set_name.to_ascii_lowercase();
+            if set.contains("chinese") || contains_ascii_word(&set, "cn") {
+                Some("chinese")
+            } else if set.contains("asian")
+                || set.contains("japanese")
+                || set.contains("japan")
+                || contains_ascii_word(&set, "jp")
+            {
+                Some("japanese")
+            } else {
+                Some("western")
+            }
+        }
+        _ => None,
+    }
+}
+/// The CardTrader listing language a print bucket buys in, for the satellite games
+/// whose blueprints are shared worldwide and whose only per-bucket difference is the
+/// sold data: `one_piece` (which also filters its sets) and the pure listing-language
+/// games `dragon_ball_super` and `riftbound`. `None` means "read the market as one",
+/// which is what Pokémon and every other game still do.
+pub fn preferred_trend_lang(game: &str, print_language: &str) -> Option<&'static str> {
+    if !matches!(game, "one_piece" | "dragon_ball_super" | "riftbound") {
+        return None;
+    }
+    match print_language {
+        "western" => Some("EN"),
+        "japanese" => Some("JP"),
+        "chinese" => Some("ZH"),
+        _ => None,
+    }
+}
+/// Stamp `nationality` onto satellite rows that have none, so the tile flag and the
+/// `print_language` bucket agree with the filter that produced them. A stamped
+/// nationality from the catalog always wins: it is the curated answer, this is the
+/// fallback that reads the row.
+pub(crate) fn stamp_satellite_nationality(rows: &mut [Value], game: &str) {
+    if game == "pokemon" || rows.is_empty() {
+        return;
+    }
+    for row in rows.iter_mut() {
+        let Some(obj) = row.as_object_mut() else {
+            continue;
+        };
+        let current = obj
+            .get("nationality")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if !current.is_empty() && current != "unknown" {
+            continue;
+        }
+        let name = obj
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let set_name = obj
+            .get("set_name")
+            .or_else(|| obj.get("set"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if let Some(nat) = infer_satellite_nationality(game, &name, &set_name) {
+            obj.insert("nationality".into(), json!(nat));
+        }
+    }
 }
 /// One compact string per western leftover with TCGdex language scans:
 /// `de,fr,it:swsh/swsh3/136`. Every language of a printing shares the path
@@ -1655,5 +1789,171 @@ mod japanese_name_tests {
         assert_eq!(lookup_japanese_card_name(&idx, "Mega Charizard EX").as_deref(), Some("Mリザードン EX"));
         assert_eq!(lookup_japanese_card_name(&idx, "Origin Forme Palkia VSTAR").as_deref(), Some("オリジンパルキア VSTAR"));
         assert_eq!(lookup_japanese_card_name(&idx, "Unknown Trainer Card"), None);
+    }
+}
+
+#[cfg(test)]
+mod print_language_tests {
+    use super::*;
+
+    #[test]
+    fn contains_ascii_word_needs_both_boundaries() {
+        assert!(contains_ascii_word("OCG Structure Deck", "ocg"));
+        assert!(contains_ascii_word("Ritter Yu-Gi-Oh! OCG", "ocg"));
+        assert!(contains_ascii_word("ocg", "ocg"));
+        assert!(contains_ascii_word("Duelist Pack: OCG", "ocg"));
+        // A substring of a longer word is not the word.
+        assert!(!contains_ascii_word("OCGXTRA", "ocg"));
+        assert!(!contains_ascii_word("Neo-OCGism", "ocg"));
+        assert!(!contains_ascii_word("", "ocg"));
+        assert!(contains_ascii_word("Asian Promos JP-01", "jp"));
+        assert!(!contains_ascii_word("Asian Promos JPS", "jp"));
+    }
+
+    #[test]
+    fn yugioh_splits_the_ocg_from_everything_else() {
+        assert_eq!(
+            infer_satellite_nationality("yugioh", "Dark Magician", "Rise of the Duelist"),
+            Some("western")
+        );
+        assert_eq!(
+            infer_satellite_nationality("yugioh", "Dark Magician", "OCG Structure Deck: Sinister Force"),
+            Some("japanese")
+        );
+        // `ocg` inside another word is not the Japanese market.
+        assert_eq!(
+            infer_satellite_nationality("yugioh", "Dark Magician", "Dragon Star of OCGX"),
+            Some("western")
+        );
+        // An empty set name is still a TCG row, never no bucket at all.
+        assert_eq!(
+            infer_satellite_nationality("yugioh", "Dark Magician", ""),
+            Some("western")
+        );
+    }
+
+    #[test]
+    fn weiss_schwarz_reads_the_card_name_script() {
+        assert_eq!(
+            infer_satellite_nationality("weiss_schwarz", "デグーチ", "Angel Beats!"),
+            Some("japanese")
+        );
+        assert_eq!(
+            // A kanji-only name (CJK ideograph block) is Japanese too.
+            infer_satellite_nationality("weiss_schwarz", "学園", "BanG Dream!"),
+            Some("japanese")
+        );
+        assert_eq!(
+            infer_satellite_nationality("weiss_schwarz", "Deguchi", "Angel Beats!"),
+            Some("western")
+        );
+        // Katakana U+30AB sits inside the block; the Hangul and half-width blocks
+        // around it are not Weiss Schwarz prints.
+        assert_eq!(
+            infer_satellite_nationality("weiss_schwarz", "ガ", "Set"),
+            Some("japanese")
+        );
+        assert_eq!(
+            infer_satellite_nationality("weiss_schwarz", "ｶﾞ", "Set"),
+            Some("western")
+        );
+        assert_eq!(
+            infer_satellite_nationality("weiss_schwarz", "", ""),
+            Some("western")
+        );
+    }
+
+    #[test]
+    fn one_piece_buckets_the_regional_exclusives() {
+        assert_eq!(
+            infer_satellite_nationality("one_piece", "Monkey D. Luffy", "OP-01 Romance Dawn"),
+            Some("western")
+        );
+        assert_eq!(
+            infer_satellite_nationality("one_piece", "Roronoa Zoro", "Asian Promos"),
+            Some("japanese")
+        );
+        assert_eq!(
+            infer_satellite_nationality("one_piece", "Nami", "P-052 JP PROMOTION"),
+            Some("japanese")
+        );
+        assert_eq!(
+            infer_satellite_nationality("one_piece", "Luffy", "Chinese Exclusives"),
+            Some("chinese")
+        );
+        assert_eq!(
+            infer_satellite_nationality("one_piece", "Luffy", "P-065 CN PROMOTION"),
+            Some("chinese")
+        );
+        // `cn` inside a word is not the Chinese market, and Chinese outranks Asian
+        // for a set named after both.
+        assert_eq!(
+            infer_satellite_nationality("one_piece", "Luffy", "CNP reprint"),
+            Some("western")
+        );
+        assert_eq!(
+            infer_satellite_nationality("one_piece", "Luffy", "Asian Chinese Legal"),
+            Some("chinese")
+        );
+    }
+
+    #[test]
+    fn no_other_game_infers_a_nationality_from_the_row() {
+        for game in ["pokemon", "magic", "riftbound", "lorcana", ""] {
+            assert_eq!(
+                infer_satellite_nationality(game, "デグーチ", "OCG Asian Chinese"),
+                None,
+                "{game}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_shared_blueprint_games_scope_their_sold_trends() {
+        for game in ["one_piece", "dragon_ball_super", "riftbound"] {
+            assert_eq!(preferred_trend_lang(game, "western"), Some("EN"));
+            assert_eq!(preferred_trend_lang(game, "japanese"), Some("JP"));
+            assert_eq!(preferred_trend_lang(game, "chinese"), Some("ZH"));
+            // `all` and any other bucket keep the pooled market median.
+            assert_eq!(preferred_trend_lang(game, "all"), None);
+            assert_eq!(preferred_trend_lang(game, "korean"), None);
+        }
+        for game in ["pokemon", "yugioh", "weiss_schwarz", "magic"] {
+            for bucket in ["all", "western", "japanese", "chinese"] {
+                assert_eq!(preferred_trend_lang(game, bucket), None, "{game}/{bucket}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_satellite_row_keeps_the_nationality_it_already_has() {
+        let mut rows = vec![
+            json!({"card_id": 1, "name": "デグーチ", "set_name": "Angel Beats!", "nationality": "unknown"}),
+            json!({"card_id": 2, "name": "Deguchi", "set_name": "Angel Beats!", "nationality": "chinese"}),
+            json!({"card_id": 3, "name": "Deguchi", "set_name": "Angel Beats!"}),
+            json!({"card_id": 4, "name": "デグーチ", "set_name": "Angel Beats!", "nationality": " "}),
+        ];
+        stamp_satellite_nationality(&mut rows, "weiss_schwarz");
+        // `unknown` and a blank are no answer, so the row's own script fills them.
+        assert_eq!(rows[0]["nationality"], "japanese");
+        assert_eq!(rows[2]["nationality"], "western");
+        assert_eq!(rows[3]["nationality"], "japanese");
+        // A curated stamp from the catalog always wins over the inferred fallback.
+        assert_eq!(rows[1]["nationality"], "chinese");
+
+        // Pokemon reads its own expansion table, and a game with no rule has nothing
+        // to infer: neither may overwrite a row the search page is about to show.
+        for game in ["pokemon", "magic", ""] {
+            let mut untouched = vec![json!({"card_id": 9, "name": "Pikachu", "set_name": "Base Set"})];
+            stamp_satellite_nationality(&mut untouched, game);
+            assert_eq!(
+                untouched,
+                vec![json!({"card_id": 9, "name": "Pikachu", "set_name": "Base Set"})],
+                "{game}"
+            );
+        }
+        let mut none: Vec<Value> = Vec::new();
+        stamp_satellite_nationality(&mut none, "yugioh");
+        assert!(none.is_empty());
     }
 }

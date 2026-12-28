@@ -131,6 +131,75 @@ pub fn prefix_upper_bound(prefix: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
+/// A bare SQL identifier: `[A-Za-z_][A-Za-z0-9_]*`. The print clauses below splice
+/// their table alias straight into the statement, so the alias is checked rather
+/// than trusted — no request value ever reaches this function, and one that tried
+/// would answer `None`.
+fn is_sql_identifier(value: &str) -> bool {
+    let mut chars = value.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_alphabetic() || first == '_' => {}
+        _ => return false,
+    }
+    chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
+/// Whole-word `OCG` in a set name is the Japanese Yu-Gi-Oh! market; every other
+/// set is TCG. `\y` is the Postgres word boundary, so `Dragon OCG Art` matches and
+/// a set merely ending in `ocgx` does not.
+const YUGIOH_OCG_SQL: &str = r"~* '\yocg\y'";
+/// A CJK card name is a Japanese Weiss Schwarz printing: Hiragana through
+/// Katakana plus the unified ideographs. The range is written with the characters
+/// themselves because a backslash inside a standard SQL literal (with
+/// `standard_conforming_strings`) is a literal backslash, not an escape.
+const WS_CJK_SQL: &str = r"~ '[ぁ-ヿ一-鿿]'";
+/// One Piece sets that exist in only one region's market. Shared worldwide sets
+/// carry neither word, so `western` drops this whole family.
+const OP_REGIONAL_SQL: &str = r"~* '(asian|chinese|\ycn\y|japanese|japan|\yjp\y)'";
+/// The Chinese-exclusive half of that family (`Asian Promos` aside).
+const OP_CHINESE_ONLY_SQL: &str = r"~* '(chinese|\ycn\y)'";
+/// The Asian/Japanese-exclusive half of that family.
+const OP_ASIAN_ONLY_SQL: &str = r"~* '(asian|japanese|japan|\yjp\y)'";
+
+/// The `print_language` row filter of a satellite game whose editions share one
+/// blueprint per card and differ only by the set they were printed in, as a SQL
+/// boolean expression over `alias`.
+///
+/// `yugioh` splits OCG from TCG on the set name, `weiss_schwarz` on whether the
+/// card name is written in CJK, and `one_piece` drops the region-exclusive sets a
+/// filter cannot show (its shared sets stay in every bucket). `dragon_ball_super`
+/// and `riftbound` print one blueprint for every market and scope only their sold
+/// trends, and Pokémon filters in its search index: all answer `None`, which the
+/// callers read as "no extra predicate".
+pub fn satellite_print_sql_clause(game: &str, print_language: &str, alias: &str) -> Option<String> {
+    if !is_sql_identifier(alias) {
+        return None;
+    }
+    let sets = |pattern: &str| format!("coalesce({alias}.set_name,'') {pattern}");
+    let names = |pattern: &str| format!("coalesce({alias}.name,'') {pattern}");
+    match (game, print_language) {
+        ("yugioh", "japanese") => Some(sets(YUGIOH_OCG_SQL)),
+        ("yugioh", "western") => Some(format!("not ({})", sets(YUGIOH_OCG_SQL))),
+        ("weiss_schwarz", "japanese") => Some(names(WS_CJK_SQL)),
+        ("weiss_schwarz", "western") => Some(format!("not ({})", names(WS_CJK_SQL))),
+        ("one_piece", "western") => Some(format!("not ({})", sets(OP_REGIONAL_SQL))),
+        ("one_piece", "japanese") => Some(format!("not ({})", sets(OP_CHINESE_ONLY_SQL))),
+        ("one_piece", "chinese") => Some(format!("not ({})", sets(OP_ASIAN_ONLY_SQL))),
+        _ => None,
+    }
+}
+
+/// [`satellite_print_sql_clause`] already wrapped as `and (…)` on a newline, or the
+/// empty string when the game needs no row filter — so both satellite readers
+/// write it into their statement unconditionally and every parameter they bind
+/// keeps its position.
+pub fn satellite_print_fragment(game: &str, print_language: &str, alias: &str) -> String {
+    match satellite_print_sql_clause(game, print_language, alias) {
+        Some(clause) => format!("\n  and ({clause})"),
+        None => String::new(),
+    }
+}
+
 /// The satellite candidate columns, flattened once per row by the wrapping
 /// subquery: `nflat` name, `sflat` expansion, `tflat` whole search text.
 pub struct Coverage {
@@ -276,6 +345,80 @@ mod tests {
         assert_eq!(like_pattern("a\\b"), "%a\\\\b%");
         assert_eq!(like_pattern("%%%"), "%\\%\\%\\%%");
         assert_eq!(like_pattern("039_vet\\x%y"), "%039\\_vet\\\\x\\%y%");
+    }
+
+    #[test]
+    fn satellite_print_clauses_are_fixed_sql_over_the_alias() {
+        // Every clause names its game column and carries the alias it was given.
+        assert_eq!(
+            satellite_print_sql_clause("yugioh", "japanese", "c"),
+            Some(r#"coalesce(c.set_name,'') ~* '\yocg\y'"#.into())
+        );
+        assert_eq!(
+            satellite_print_sql_clause("yugioh", "western", "m"),
+            Some(r#"not (coalesce(m.set_name,'') ~* '\yocg\y')"#.into())
+        );
+        // A single backslash reaches Postgres: `\\y` would match a literal one.
+        assert!(!satellite_print_sql_clause("yugioh", "japanese", "c")
+            .unwrap()
+            .contains(r"\\y"));
+        // Weiss Schwarz matches the CJK code points themselves, not an escape.
+        assert_eq!(
+            satellite_print_sql_clause("weiss_schwarz", "japanese", "c"),
+            Some("coalesce(c.name,'') ~ '[ぁ-ヿ一-鿿]'".into())
+        );
+        assert_eq!(
+            satellite_print_sql_clause("weiss_schwarz", "western", "c"),
+            Some("not (coalesce(c.name,'') ~ '[ぁ-ヿ一-鿿]')".into())
+        );
+        assert_eq!(
+            satellite_print_sql_clause("one_piece", "western", "c"),
+            Some(
+                r"not (coalesce(c.set_name,'') ~* '(asian|chinese|\ycn\y|japanese|japan|\yjp\y)')"
+                    .into()
+            )
+        );
+        assert_eq!(
+            satellite_print_sql_clause("one_piece", "japanese", "c"),
+            Some(r#"not (coalesce(c.set_name,'') ~* '(chinese|\ycn\y)')"#.into())
+        );
+        assert_eq!(
+            satellite_print_sql_clause("one_piece", "chinese", "c"),
+            Some(r#"not (coalesce(c.set_name,'') ~* '(asian|japanese|japan|\yjp\y)')"#.into())
+        );
+    }
+
+    #[test]
+    fn no_other_game_or_bucket_filters_rows() {
+        // Pokemon filters in its search index; the listing-language games share
+        // one blueprint per card and scope only their sold trends.
+        for game in ["pokemon", "magic", "one_piece", "riftbound", "yugioh", ""] {
+            for bucket in ["all", "", "korean", "EN", "chinese", "western", "japanese"] {
+                let clause = satellite_print_sql_clause(game, bucket, "c");
+                let filtered = matches!(
+                    (game, bucket),
+                    (
+                        "yugioh" | "weiss_schwarz" | "one_piece",
+                        "western" | "japanese" | "chinese"
+                    )
+                );
+                assert_eq!(clause.is_some(), filtered, "{game}/{bucket}");
+            }
+        }
+        // Weiss Schwarz has no `chinese` print at all.
+        assert_eq!(satellite_print_sql_clause("weiss_schwarz", "chinese", "c"), None);
+    }
+
+    #[test]
+    fn an_alias_that_is_not_an_identifier_splices_nothing() {
+        assert_eq!(
+            satellite_print_sql_clause("yugioh", "japanese", "c; drop table cards"),
+            None
+        );
+        assert_eq!(satellite_print_sql_clause("yugioh", "japanese", ""), None);
+        assert_eq!(satellite_print_sql_clause("yugioh", "japanese", "1"), None);
+        assert_eq!(satellite_print_sql_clause("yugioh", "japanese", "'"), None);
+        assert!(satellite_print_sql_clause("yugioh", "japanese", "c2").is_some());
     }
 
     #[test]
