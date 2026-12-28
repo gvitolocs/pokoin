@@ -5,10 +5,16 @@
 //! Every failure is also pushed to the Secretary app (`/v1/notify`, deduplicated there by
 //! `<host>:unit:<unit>`, the same key the sentinel uses); that push never fails the command.
 
-use crate::{digest, env, hc, mail, secretary, sys};
+use crate::{digest, env, hc, mail, ops_policy, secretary, sys};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use std::time::Duration;
+
+const SYSTEMCTL_TIMEOUT: Duration = Duration::from_secs(10);
+const JOURNALCTL_TIMEOUT: Duration = Duration::from_secs(15);
+const DEFAULT_JOURNAL_LOOKBACK_S: u64 = 3600;
+const MAX_JOURNAL_LOOKBACK_S: u64 = 86_400;
 
 #[derive(Default, Serialize, Deserialize, Debug, PartialEq)]
 pub struct UnitState {
@@ -95,7 +101,8 @@ fn mail_and_ping(unit: &str, user: bool, pushed: &mut Option<(String, String)>) 
         "-p", "Description", "-p", "Result", "-p", "ExecMainCode", "-p", "ExecMainStatus",
         "-p", "ActiveEnterTimestamp", "-p", "InactiveEnterTimestamp", "-p", "NRestarts",
     ]);
-    let show = sys::output("systemctl", &show_args).unwrap_or_else(|e| format!("systemctl show failed: {e}\n"));
+    let show = sys::output_timeout("systemctl", &show_args, SYSTEMCTL_TIMEOUT)
+        .unwrap_or_else(|e| format!("systemctl show failed: {e}\n"));
     let result = show
         .lines()
         .find_map(|l| l.strip_prefix("Result="))
@@ -113,9 +120,14 @@ fn mail_and_ping(unit: &str, user: bool, pushed: &mut Option<(String, String)>) 
         }
     }
     let lines = env::get_or("POKOIN_NOTIFY_JOURNAL_LINES", "80");
+    let lookback_s = env::get_num("POKOIN_NOTIFY_JOURNAL_LOOKBACK_S", DEFAULT_JOURNAL_LOOKBACK_S)
+        .clamp(60, MAX_JOURNAL_LOOKBACK_S);
+    let since_ts = ops_policy::bounded_lookback_since(u64::try_from(now).unwrap_or(0), 0, lookback_s);
+    let since_arg = format!("@{since_ts}");
     let mut journal_args = scope.to_vec();
-    journal_args.extend(["-u", unit, "-n", &lines, "--no-pager", "-o", "short-iso"]);
-    let journal = sys::output("journalctl", &journal_args).unwrap_or_else(|e| format!("journalctl failed: {e}\n"));
+    journal_args.extend(["-u", unit, "--since", &since_arg, "-n", &lines, "--no-pager", "-o", "short-iso"]);
+    let journal = sys::output_timeout("journalctl", &journal_args, JOURNALCTL_TIMEOUT)
+        .unwrap_or_else(|e| format!("journalctl failed: {e}\n"));
     *pushed = Some((result.clone(), journal.clone()));
 
     let slug = hc::slug_for_unit(&hc::host_prefix(), unit);

@@ -1,7 +1,11 @@
 use anyhow::{anyhow, bail, Context, Result};
 use std::ffi::CString;
+use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+const MAX_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Runs a command to completion; stdout on success, stderr in the error otherwise.
 pub fn output(program: &str, args: &[&str]) -> Result<String> {
@@ -19,6 +23,83 @@ pub fn output(program: &str, args: &[&str]) -> Result<String> {
         );
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Runs a command with a wall-clock timeout and bounded pipe reads, killing the child's entire
+/// process group and reaping the child if it exceeds `timeout`. Prevents hung `journalctl` /
+/// `docker exec` calls (and any grandchildren inheriting their pipes) from blocking alert mail.
+pub fn output_timeout(program: &str, args: &[&str], timeout: Duration) -> Result<String> {
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // Own process group so timeout kill terminates grandchildren holding stdout/stderr open.
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::setpgid(0, 0);
+                Ok(())
+            });
+        }
+    }
+    let mut child = cmd.spawn().with_context(|| format!("spawn {program}"))?;
+
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let out_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(p) = stdout_pipe {
+            let _ = p.take(MAX_OUTPUT_BYTES).read_to_end(&mut buf);
+        }
+        buf
+    });
+    let err_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(p) = stderr_pipe {
+            let _ = p.take(MAX_OUTPUT_BYTES).read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait().with_context(|| format!("wait {program}"))? {
+            Some(status) => break status,
+            None => {
+                if Instant::now() >= deadline {
+                    #[cfg(unix)]
+                    if let Ok(pgid) = i32::try_from(child.id()) {
+                        unsafe {
+                            libc::kill(-pgid, libc::SIGKILL);
+                        }
+                    }
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    bail!(
+                        "{program} {} timed out after {}s",
+                        args.join(" "),
+                        timeout.as_secs()
+                    );
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    };
+
+    let stdout = out_handle.join().unwrap_or_default();
+    let stderr = err_handle.join().unwrap_or_default();
+    if !status.success() {
+        bail!(
+            "{program} {} exited {}: {}",
+            args.join(" "),
+            status,
+            String::from_utf8_lossy(&stderr).trim()
+        );
+    }
+    Ok(String::from_utf8_lossy(&stdout).into_owned())
 }
 
 /// `docker exec <container> psql` over the container's local socket (trust auth).
@@ -130,5 +211,18 @@ mod tests {
     fn root_is_not_a_child_mount_but_has_free_space() {
         assert!(free_bytes(Path::new("/")).unwrap() > 0);
         assert!(!is_mountpoint(Path::new("/definitely/missing")));
+    }
+
+    #[test]
+    fn output_timeout_succeeds_and_kills_slow_child() {
+        let ok = output_timeout("sh", &["-c", "printf hello"], Duration::from_secs(5)).unwrap();
+        assert_eq!(ok, "hello");
+
+        let started = Instant::now();
+        let err = output_timeout("sh", &["-c", "sleep 10"], Duration::from_millis(120))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("timed out"), "{err}");
+        assert!(started.elapsed() < Duration::from_secs(3));
     }
 }
