@@ -16,8 +16,8 @@ Type=oneshot
 RemainAfterExit=yes
 # Two knobs only. `scaling_max_freq` is deliberately untouched: that cap is how the host keeps its
 # thermal limits and its boost ceiling, and moving it is a decision, not an idle policy.
-# $$ is a shell variable, not a systemd one; a write the driver refuses is reported and fails the unit.
-ExecStart=/usr/bin/sh -c 'fail=0; for knob in scaling_governor energy_performance_preference; do want=powersave; test "$$knob" = scaling_governor || want=balance_performance; for d in /sys/devices/system/cpu/cpu*/cpufreq; do test -w "$$d/$$knob" || continue; printf %s "$$want" > "$$d/$$knob" || { echo "nezopt-power: $$d/$$knob refused $$want" >&2; fail=1; }; done; done; exit $$fail'
+# $$ escapes shell variables from systemd env expansion; %%s (or echo) avoids systemd %s (login shell) expansion.
+ExecStart=/usr/bin/sh -c 'fail=0; for knob in scaling_governor energy_performance_preference; do want=powersave; test "$$knob" = scaling_governor || want=balance_performance; for d in /sys/devices/system/cpu/cpu*/cpufreq; do test -w "$$d/$$knob" || continue; echo "$$want" > "$$d/$$knob" || { echo "nezopt-power: $$d/$$knob refused $$want" >&2; fail=1; }; done; done; exit $$fail'
 
 [Install]
 WantedBy=multi-user.target
