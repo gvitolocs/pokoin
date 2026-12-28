@@ -103,7 +103,7 @@ then Best Deal.
    3. Center: gold **sold-median graph** (`market/src/sold-graph.js`) when
    `GET /api/marketplace-card-sales?cardId=&slices=1` returns stored daily
    combinations (`slices`). First paint may use `localStorage`
-   (`sold-sales-cache.js`, key `pokoin.cardSales.v11.`, TTL 15 days). The
+   (`sold-sales-cache.js`, key `pokoin.cardSales.v12.`, TTL 15 days). The
    desk still refetches slices on each visit so a new persist day is not
    stuck. Filter
    clicks only recompute locally — tiles / versions last-median still use the
@@ -1227,7 +1227,7 @@ CardTrader daily (Oracle GET, nezopt NVMe persist, flock)
     vs the Pi clone / leftover cheap-25 ids, not those days’ markets. Dropped;
     keep `quantity_decreased` (`051_…`, `059_…`
     `sanitize-sep12-complete-book-cutover.sql`).
-  - SPA desk cache key: `pokoin.cardSales.v11.` (15 days). First paint can
+  - SPA desk cache key: `pokoin.cardSales.v12.` (15 days). First paint can
     use the cache; the desk still refetches slices on each visit so a new
     persist day (13 Sep …) is not stuck behind the TTL.
 

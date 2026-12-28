@@ -183,7 +183,11 @@ which leaves Pokémon to the Oracle job. Its cap is
 `POKOIN_DAILY_MEM_SOLD_POKEMON` (8G, not yet measured, same as `sold`), and a
 value that is not `YYYY-MM-DD` fails the stage before the binary starts. The tool
 writes Pokémon only where migration 153 is applied, and says so as a failed stage
-where it is not, so the handover is one switch and not two.
+where it is not, so the handover is one switch and not two. The `analytics` stage
+is gated the same way: `POKOIN_DAILY_ANALYTICS` is `off` in the script, and the
+stage is what feeds the graph's `cardtrader` series. On the server both switches
+are set — `POKOIN_DAILY_ANALYTICS=on` and
+`POKOIN_CT_SOLD_POKEMON_FROM=2026-12-03` (read on production on 2026-12-28).
 
 It writes only `cardtrader_sold_daily` (migration 131), for the days
 `[first night replayed + 4, last night]`: the first four nights only rebuild the

@@ -64,6 +64,14 @@ namespace `pokoin-overflow`. No Node runs here.
 | `pokoin-api` | The Pi's exact Rust release (same commit, **x86_64** build) in `gcr.io/distroless/cc-debian12:nonroot`, HPA **2 → 4** pods at 60 % CPU. Each pod serves the full api.pokoin.com **edge** on `:8080` (micro-cache, sitemaps, API on pod loopback `:18082`). Reached only through the in-cluster `cloudflared` (Cloudflare LB origin, Pi 0.9 / NEZ 0.1). |
 | `search-delta` | CronJob every 2 min: `pokoin-api job search-delta`, the Redis Search delta (same job as the Pi timer). A missing index (Redis restarted) is rebuilt in full. |
 | `search-reindex` | CronJob 03:17: `pokoin-api job search-reindex`, full rebuild of the `pokoin:cards` index (drift guard). |
+| `build-lists-sets` | CronJob `*/15 * * * *`: `pokoin-api job build-lists --kind=set,home`, the prebuilt set desks and the home rails (`pokoin-rust/apps/api/src/lists.rs`). |
+| `build-lists-sellers` | CronJob `*/2 * * * *`: `pokoin-api job build-lists --kind=seller`, the prebuilt seller desks. |
+| `build-lists-artists` | CronJob `30 4 * * *`: `pokoin-api job build-lists --kind=artist,name,species`, the artist, name and species desks. |
+| `build-lists-versions` | CronJob `40 * * * *`: `pokoin-api job build-lists --kind=version`, the same-artwork version lists. |
+| `build-lists-related` | CronJob `10 5 * * *`: `pokoin-api job build-lists --kind=related`, every card's best 12 related rows (`pokoin-rust/apps/api/src/related.rs`). |
+| `build-lists-related-delta` | CronJob `25,55 * * * *`: `pokoin-api job build-lists --kind=related-delta`, only the items whose own row, price or neighbours changed since the last build. |
+| `build-lists-medians` | CronJob `10 4 * * *`: `pokoin-api job build-lists --kind=median`, one display median per card in `marketplace_card_daily_median`. |
+| `fx-rates-daily` | CronJob `30 16 * * *`: `pokoin-api job fx-rates-daily`, the ECB pull into `fx_rates_daily` (`pokoin-rust/apps/api/src/jobs/fx_rates.rs`). |
 | `redis` | Redis 8 with Search: the overflow's own search index and cache. |
 | `meili` | Rollback-only Meilisearch copy. Search runs on Redis (`MARKETPLACE_SEARCH_ENGINE=redis`); nothing syncs Meili any more. |
 
