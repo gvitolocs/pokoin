@@ -8,6 +8,10 @@
 //! earlier run wrote, and `--write-from` / `--write-to` move the two ends of that range
 //! without shortening the replay. 093's three complete absences mean the newest days fill
 //! in over the next two nights, exactly as on the Pokémon graph.
+//!
+//! `--check-night YYYY-MM-DD` asks a different question of one night and writes nothing: was the
+//! dump a full import for every game it expects (`crate::check`). The nightly runner asks it before
+//! it prices anything.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -15,6 +19,7 @@ use std::time::Instant;
 
 use serde_json::{json, Value};
 
+use crate::check;
 use crate::db;
 use crate::engine::{Day, Engine, Night};
 use crate::listing::{Listing, Raw, Rules, Shaper};
@@ -28,7 +33,7 @@ const DEFAULT_ROOT_SUFFIX: &str = "data/pokoin-catalog-refresh/daily";
 const USAGE: &str =
     "usage: pokoin-cardtrader-sold [--root DIR] [--game SLUG,...] [--from YYYY-MM-DD] \
 [--to YYYY-MM-DD] [--write-from YYYY-MM-DD] [--write-to YYYY-MM-DD] [--dry-run] [--compare] \
-[--sample BLUEPRINT_ID]";
+[--sample BLUEPRINT_ID] [--check-night YYYY-MM-DD] [--json] [--out FILE]";
 
 #[derive(Default)]
 struct Args {
@@ -41,6 +46,10 @@ struct Args {
     dry_run: bool,
     compare: bool,
     sample: Option<i64>,
+    /// Read-only: judge one night of the dump as a full import or not, and say nothing else.
+    check_night: Option<Day>,
+    json: bool,
+    out: Option<PathBuf>,
 }
 
 impl Args {
@@ -82,6 +91,11 @@ impl Args {
                             .map_err(|_| "--sample needs a blueprint id".to_string())?,
                     )
                 }
+                "--check-night" => {
+                    args.check_night = Some(day_of(parse_date(&value("--check-night")?)?))
+                }
+                "--json" => args.json = true,
+                "--out" => args.out = Some(PathBuf::from(value("--out")?)),
                 "--help" | "-h" => return Err(USAGE.into()),
                 _ => return Err(format!("unknown argument {arg}\n{USAGE}")),
             }
@@ -141,7 +155,22 @@ fn writing_field(write: WriteRange, last: Day) -> String {
 }
 
 pub async fn run() -> Result<i32, String> {
-    let args = Args::parse()?;
+    // A check asked for by name owes the exit code `crate::check` documents: 2 for a command line
+    // it could not read, where a bad roll of the graph keeps the app's own 1.
+    let checking =
+        std::env::args().any(|arg| arg == "--check-night" || arg.starts_with("--check-night="));
+    let args = match Args::parse() {
+        Ok(args) => args,
+        Err(error) if checking => {
+            eprintln!("pokoin-cardtrader-sold: {error}");
+            return Ok(2);
+        }
+        Err(error) => return Err(error),
+    };
+    if let Some(day) = args.check_night {
+        let root = args.root.clone().unwrap_or_else(default_root);
+        return Ok(check::run(&root, day, args.json, args.out.as_deref()));
+    }
     let root = args.root.clone().unwrap_or_else(default_root);
     let to = match args.to.or_else(run_root_day) {
         Some(day) => day,
@@ -200,6 +229,12 @@ pub async fn run() -> Result<i32, String> {
     for game in &games {
         let report = run_game(game, &runs, write, to, rate, &args, login.as_ref()).await;
         if report.get("error").is_some_and(|value| !value.is_null()) {
+            failed = true;
+        }
+        // A night with no book for this game is not a pass that went well: nothing was priced for
+        // it. `error` is a broken run, and this is a missing one, so the status says which.
+        let verdict = report["newestNight"]["verdict"].as_str().unwrap_or("");
+        if verdict == "missing" {
             failed = true;
         }
         println!("{}", report);
@@ -404,6 +439,25 @@ async fn run_game(
                 .map(|total| total.to_string())
                 .unwrap_or_else(|| "?".to_string()),
             row["why"].as_str().unwrap_or(""),
+        );
+    }
+    // The night this pass priced last, judged by the bar a full import is held to (the check's
+    // own) rather than by the looser one that scoped its write: a pass that brought the whole
+    // catalog and a pass that brought a third of it are not the same night, and `error` says
+    // nothing about either. A night with no folder of its own is missing by itself: `discover`
+    // only walks the folders that are there, so the newest row would be an older night's.
+    let history = nights::book_reference(&evidence).map(|books| books as usize);
+    let newest = match evidence.last() {
+        Some(night) if night.day == to => nights::night_verdict(night, history),
+        Some(night) => nights::missing_night(to, game.game_id, night.books),
+        None => nights::missing_night(to, game.game_id, history.unwrap_or(0)),
+    };
+    report["newestNight"] = newest.value();
+    if newest.verdict == "missing" {
+        let day = date_of(to);
+        eprintln!(
+            "pokoin-cardtrader-sold: {} had no book for {}; the day was not priced",
+            game.slug, day
         );
     }
     // Every per-night row says what the pass made of that night, and a partial one how far

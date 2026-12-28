@@ -488,6 +488,37 @@ dump_pid=""
 dump_unit=""
 (( dump_result == 0 )) || result=1
 stage_args+=(--stage-result "dump=$dump_result")
+# The nightly dump is meant to write a full book for every game, and a night that did not has to be
+# loud rather than priced quietly. The sold tool owns that rule and answers it from the folder
+# listing alone, never a book: its lines go to the journal, where the failure mail reads them, and
+# the same facts stay in the night's folder as dump-check.json. Not a systemd scope: nothing is
+# decoded here, and the runner's test counts the scoped stages one by one.
+dump_check_result=0
+dump_check_lines=""
+dump_check_summary=""
+dump_check_day="$(basename "$POKOIN_CATALOG_RUN_ROOT")"
+if [[ "$dump_check_day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+  if [[ -f "$SOLD_BIN" && -x "$SOLD_BIN" ]]; then
+    dump_check_lines="$("$SOLD_BIN" --check-night "$dump_check_day" \
+      --out "$POKOIN_CATALOG_RUN_ROOT/dump-check.json" 2>&1)" || dump_check_result=$?
+    printf '%s\n' "$dump_check_lines" >&2
+    dump_check_summary="$(printf '%s\n' "$dump_check_lines" | tail -n 1)"
+    if (( dump_check_result == 1 )); then
+      result=1
+      echo "run-all-cardtrader-daily: dump $dump_check_day is not a full import; see dump-check.json." >&2
+    elif (( dump_check_result != 0 )); then
+      # 2 is the check saying it could not read the night, which is not a verdict on the dump but is
+      # no pass either: an installed sold binary that knows no --check-night answers with this.
+      result=1
+      echo "run-all-cardtrader-daily: dump-check exited $dump_check_result; the night was not judged." >&2
+    fi
+    stage_args+=(--stage-result "dump-check=$dump_check_result")
+  else
+    echo "run-all-cardtrader-daily: dump-check: not executable: $SOLD_BIN" >&2
+  fi
+else
+  echo "run-all-cardtrader-daily: dump-check: skipped, run root is not a UTC day: $POKOIN_CATALOG_RUN_ROOT" >&2
+fi
 # Price the books this run actually stored. A dump that stopped at its deadline
 # still has a price cache: only fetched expansions are in scope. Not a regular executable
 # file is a failure of the stage, not a silent pass: the nightly summary must say so, and
@@ -597,6 +628,12 @@ if [[ -n "$scope_dir" ]]; then
   rm -rf "$scope_dir"
 else
   rm -f "$stop_file"
+fi
+# The dump's completeness verdict again, here at the end: the mail of a failed unit quotes the last
+# journal lines, and the run has written hundreds of them since the dump was waited for. One line,
+# naming the games and their counts, is what the night is remembered by.
+if (( dump_check_result != 0 )); then
+  echo "run-all-cardtrader-daily: $dump_check_summary" >&2
 fi
 notify "$result"
 exit "$result"

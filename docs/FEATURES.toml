@@ -471,7 +471,7 @@ status = "unproved"
 id = "sold-prices"
 name = "Visitor sees sold medians and price history"
 money = false
-entry = ["solid/src/components/desk/SoldPriceGraph.jsx", "solid/src/pages/Card.jsx", "market/src/price-history.js", "market/src/price-history-cache.js", "market/src/sold-graph.js", "market/src/styles.css", "pokoin-rust/apps/cardtrader-sold/src/sold.rs", "pokoin-rust/apps/cardtrader-sold/src/engine.rs", "pokoin-rust/apps/cardtrader-sold/src/listing.rs", "pokoin-rust/apps/cardtrader-sold/src/db.rs", "pokoin-rust/apps/cardtrader-sold/src/run.rs", "pokoin-rust/apps/cardtrader-sold/src/nights.rs", "scripts/sql/153_cardtrader_sold_engine_ownership.sql", "scripts/sql-reverts/153_cardtrader_sold_engine_ownership.revert.sql"]
+entry = ["solid/src/components/desk/SoldPriceGraph.jsx", "solid/src/pages/Card.jsx", "market/src/price-history.js", "market/src/price-history-cache.js", "market/src/sold-graph.js", "market/src/styles.css", "pokoin-rust/apps/cardtrader-sold/src/sold.rs", "pokoin-rust/apps/cardtrader-sold/src/engine.rs", "pokoin-rust/apps/cardtrader-sold/src/listing.rs", "pokoin-rust/apps/cardtrader-sold/src/db.rs", "pokoin-rust/apps/cardtrader-sold/src/run.rs", "pokoin-rust/apps/cardtrader-sold/src/nights.rs", "pokoin-rust/apps/cardtrader-sold/src/check.rs", "scripts/sql/153_cardtrader_sold_engine_ownership.sql", "scripts/sql-reverts/153_cardtrader_sold_engine_ownership.revert.sql"]
 proof = []
 status = "unproved"
 
