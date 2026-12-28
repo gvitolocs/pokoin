@@ -8,13 +8,16 @@ This directory contains machine-checked proofs of the pure policy invariants use
 - **Overflow-free percentile indexing** (`percentile_index`): exact `u128` half-up nearest-rank index, proved `< len` for all `len > 0` up to `u64::MAX`.
 - **Additive immediate-alert filter monotonicity** (`merge_immediate_patterns`, `lemma_merge_immediate_never_narrows`): executable Verus model over all 4 branches (`None`, `Some("")`, single-pattern pass-through, multi-pattern union) proving extra drop-in patterns (`POKOIN_SENTINEL_IMMEDIATE_EXTRA*`) never narrow an unset/empty base and preserve every base and extra match.
 - **Saturating backup retention** (`prune_drop_count`): never wraps and preserves `keep` snapshots when `total >= keep`.
+- **Idle-suspend policy** (`idle_suspend_decision`): the 1-to-1 `spec fn`/`exec fn` mirror proves that an active blocker both forbids the suspend and resets the idle clock, that the post-wake grace window never suspends (with the saturating add that keeps `wake_ts + min_uptime_s` from wrapping), that `should_suspend` holds exactly when there is no blocker, the grace has passed and the idle span reached `min_idle_s`, and that the returned idle stamp is never in the future.
 
 ## Reproducing Verus verification
 
 ```bash
-verus tools/pokoin-ops/verus/ops_policy_proof.rs
-# Expected: verification results:: 13 verified, 0 errors
+scripts/verify-pokoin-ops-proofs.sh          # from the repository root; --with-rattle also runs AnTT and Rattle
+verus tools/pokoin-ops/verus/ops_policy_proof.rs   # what that script calls
 ```
+
+Expected: every function above verified, 0 errors (the version CI pins, and the run's exact count, are in `.github/workflows/pokoin-ops-ci.yml`). Verus runs on the GitHub runner of `pokoin-ops-ci.yml`, or through `verus-remote` on nespc; a nezopt session refuses to run a prover, so the local call answers with that refusal rather than a result.
 
 ## Reproducing Rattle + AnTT verification
 

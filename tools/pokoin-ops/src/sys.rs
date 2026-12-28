@@ -2,7 +2,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use std::ffi::CString;
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 const MAX_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
@@ -29,6 +29,28 @@ pub fn output(program: &str, args: &[&str]) -> Result<String> {
 /// process group and reaping the child if it exceeds `timeout`. Prevents hung `journalctl` /
 /// `docker exec` calls (and any grandchildren inheriting their pipes) from blocking alert mail.
 pub fn output_timeout(program: &str, args: &[&str], timeout: Duration) -> Result<String> {
+    let (status, stdout, stderr) = run_bounded(program, args, timeout)?;
+    if !status.success() {
+        bail!(
+            "{program} {} exited {}: {}",
+            args.join(" "),
+            status,
+            String::from_utf8_lossy(&stderr).trim()
+        );
+    }
+    Ok(String::from_utf8_lossy(&stdout).into_owned())
+}
+
+/// `output_timeout` for a probe whose exit code is part of the answer: `systemctl is-active` exits
+/// non-zero for a unit that is simply not active. Returns `(exit_ok, stdout)`, and only a command
+/// that cannot be spawned or that outlives `timeout` is an `Err` — so a caller can tell "the probe
+/// said no" from "the probe did not run".
+pub fn output_answer(program: &str, args: &[&str], timeout: Duration) -> Result<(bool, String)> {
+    let (status, stdout, _stderr) = run_bounded(program, args, timeout)?;
+    Ok((status.success(), String::from_utf8_lossy(&stdout).into_owned()))
+}
+
+fn run_bounded(program: &str, args: &[&str], timeout: Duration) -> Result<(ExitStatus, Vec<u8>, Vec<u8>)> {
     let mut cmd = Command::new(program);
     cmd.args(args)
         .stdin(Stdio::null())
@@ -89,17 +111,7 @@ pub fn output_timeout(program: &str, args: &[&str], timeout: Duration) -> Result
         }
     };
 
-    let stdout = out_handle.join().unwrap_or_default();
-    let stderr = err_handle.join().unwrap_or_default();
-    if !status.success() {
-        bail!(
-            "{program} {} exited {}: {}",
-            args.join(" "),
-            status,
-            String::from_utf8_lossy(&stderr).trim()
-        );
-    }
-    Ok(String::from_utf8_lossy(&stdout).into_owned())
+    Ok((status, out_handle.join().unwrap_or_default(), err_handle.join().unwrap_or_default()))
 }
 
 /// `docker exec <container> psql` over the container's local socket (trust auth).
@@ -180,6 +192,12 @@ pub fn is_root() -> bool {
     unsafe { libc::geteuid() == 0 }
 }
 
+/// The process that started this one: a guard uses it to avoid inhibiting on its own caller.
+pub fn parent_pid() -> u32 {
+    // SAFETY: libc::getppid is always safe and never fails.
+    unsafe { libc::getppid() }.try_into().unwrap_or(0)
+}
+
 pub const GB: u64 = 1_000_000_000;
 
 #[cfg(test)]
@@ -208,6 +226,11 @@ mod tests {
     }
 
     #[test]
+    fn parent_pid_names_the_process_that_started_this_one() {
+        assert!(parent_pid() > 0);
+    }
+
+    #[test]
     fn root_is_not_a_child_mount_but_has_free_space() {
         assert!(free_bytes(Path::new("/")).unwrap() > 0);
         assert!(!is_mountpoint(Path::new("/definitely/missing")));
@@ -224,5 +247,18 @@ mod tests {
             .to_string();
         assert!(err.contains("timed out"), "{err}");
         assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn output_answer_keeps_the_stdout_of_a_failing_probe() {
+        // What `systemctl is-active` does for a unit that is not active: an answer, not an error.
+        let (ok, out) = output_answer("sh", &["-c", "printf 'inactive\\n'; exit 3"], Duration::from_secs(5)).unwrap();
+        assert!(!ok);
+        assert_eq!(out.trim(), "inactive");
+        let (ok, _) = output_answer("sh", &["-c", "printf active"], Duration::from_secs(5)).unwrap();
+        assert!(ok);
+        // A probe that cannot run, or outlives its timeout, is still an error.
+        assert!(output_answer("pokoin-ops-definitely-not-here", &[], Duration::from_secs(5)).is_err());
+        assert!(output_answer("sh", &["-c", "sleep 10"], Duration::from_millis(120)).is_err());
     }
 }

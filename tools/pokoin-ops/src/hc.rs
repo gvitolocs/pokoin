@@ -126,6 +126,7 @@ pub const CHECKS: &[CheckSpec] = &[
     CheckSpec { slug: "nezopt-sentinel", period_s: 5 * MIN, grace_s: 15 * MIN, what: "nezopt sentinel, every 5 min" },
     CheckSpec { slug: "nezopt-alarm-send", period_s: MIN, grace_s: 10 * MIN, what: "nezopt phone alarm sender, every minute" },
     CheckSpec { slug: "oracle-cardtrader-daily-market-refresh", period_s: DAY, grace_s: 36 * HOUR, what: "Oracle CardTrader market refresh, 01:00 UTC, up to 36 h" },
+    CheckSpec { slug: "oracle-sentinel", period_s: 5 * MIN, grace_s: 15 * MIN, what: "Oracle sentinel, every 5 min" },
 ];
 
 /// Create or update every check (Healthchecks management API v3, `unique: ["slug"]`).
@@ -167,6 +168,9 @@ mod tests {
             slug_for_unit("oracle-", "pokoin-cardtrader-daily-market-refresh.service"),
             "oracle-cardtrader-daily-market-refresh"
         );
+        // The same unit name on three hosts, told apart by POKOIN_HC_SLUG_PREFIX alone.
+        assert_eq!(slug_for_unit("oracle-", "pokoin-sentinel.service"), "oracle-sentinel");
+        assert_eq!(slug_for_unit("pi-", "pokoin-sentinel.service"), "pi-sentinel");
         assert_eq!(slug_for_unit("", "Weird_Unit@x.y.service"), "weird-unit-x-y");
     }
 
@@ -192,6 +196,7 @@ mod tests {
             ("nezopt-", "pokoin-sentinel.service"),
             ("nezopt-", "pokoin-alarm-send.service"),
             ("oracle-", "pokoin-cardtrader-daily-market-refresh.service"),
+            ("oracle-", "pokoin-sentinel.service"),
         ] {
             let slug = slug_for_unit(prefix, unit);
             assert!(CHECKS.iter().any(|c| c.slug == slug), "no CheckSpec for {slug}");

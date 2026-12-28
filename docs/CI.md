@@ -14,6 +14,7 @@ The fast check runs on nezopt in your worktree. GitHub repeats the gate that alr
 | Undefined-name check | `scripts/js-undef-check.sh` — ESLint with one rule, `no-undef`, configured in `solid/eslint.config.mjs` — as the job `js-undef` | GitHub, on every pull request and every push to `main`; `js-gate` needs it, so it decides whether the PR may merge | Whether a `.js`/`.jsx` file under `solid/src`, `market/src` or `workers` uses a name nothing defines; see "JavaScript tests" below |
 | GitHub `secret-gate` | `.github/workflows/secrets-ci.yml`: `scripts/ci-secret-scan.sh` (gitleaks over the commit range and the tree, fails on any allowlist change) and its test | GitHub, on every pull request and every push to `main` | Whether the PR may merge, once the owner makes it a required check; it is also in scripts/ci-required-checks, so a commit ships only when it is green; docs/SECRETS.md |
 | `flow-db` | Same workflow, `scripts/run-flow-tests.sh` against a Postgres 17 service | GitHub, only when Rust files changed | Part of `rust-gate`: every `*_flow` binary runs in a database of its own, and a binary that fails, prints `skipped:` or runs no test is a failure |
+| GitHub `pokoin-ops-gate` | `.github/workflows/pokoin-ops-ci.yml`: jobs `changes`, `test-and-prove` (`cargo test`, `cargo clippy --all-targets -- -D warnings`, `scripts/backup/install-ops.test.sh`, `scripts/verify-pokoin-ops-proofs.sh` on a checksummed Verus) | GitHub, on every pull request and every push to `main`; the jobs run only when `tools/pokoin-ops/**`, `deploy/ops/**`, `scripts/backup/install-ops*` or that workflow changed | Whether the ops tool, its systemd units, its installer tests and its Verus proof are green; see "pokoin-ops: `pokoin-ops-ci.yml`" below |
 | Release gate | `cargo test --workspace --locked` in `scripts/build-pokoin-rust-release.sh` | nezopt, at deploy | Whether a release is built and deployed |
 
 ## `scripts/check-fast`
@@ -91,6 +92,24 @@ Because `rust-gate` always runs, requiring it cannot block front-end PRs. Do thi
 5. Save. Do not add `test`, `changed` or `flow-db`; each is skipped on non-Rust PRs and a skipped required check counts as passed only through `rust-gate`, which now waits for all three.
 
 The same steps apply to `repo-gate` (from `.github/workflows/repo-ci.yml`): merge the workflow first, then require `repo-gate` as well.
+
+## pokoin-ops: `pokoin-ops-ci.yml`
+
+`tools/pokoin-ops` is its own cargo workspace (its lockfile must never move the API's), it ships the
+systemd units under `deploy/ops/`, and its policy core carries proofs. One workflow covers all three,
+with the same shape as `rust-ci.yml`: `permissions: contents: read`, actions pinned by commit SHA, no
+secret, no deploy step, no self-hosted runner, and a `changes` job so the gate passes at once on a PR
+that touched none of those paths.
+
+- `changes`: the paths are `tools/pokoin-ops/`, `deploy/ops/`, `scripts/backup/install-ops*`, `scripts/verify-pokoin-ops-proofs.sh` and the workflow itself.
+- `test-and-prove`: `cargo test --locked`, `cargo clippy --all-targets --locked -- -D warnings` (this crate is warning-free, unlike the API workspace, so `-D` costs nothing to keep), the stubbed installer tests, then the proofs.
+- The proofs: `scripts/verify-pokoin-ops-proofs.sh` takes Verus from `$VERUS_BIN`, `command -v verus`, `$HOME/tools/verus/<version>/verus-x86-linux/verus` (what the workflow below downloads) or `$HOME/tools/verus/verus-x86-linux/verus` (the path `pokoin-rust/verus/run.sh` uses), and runs it on `tools/pokoin-ops/verus/ops_policy_proof.rs`. CI downloads the release the workflow pins (version and SHA256 in its `env:` block), verifies the checksum before anything executes, and caches the unpacked bundle under a key that carries both. With `RATTLE_REPO` (or `--with-rattle`) it also runs the AnTT kernel on `rattle/antt/Lib.antt` and builds and runs `rattle/src/main.rt`, taking those two binaries from `$RATTLE_REPO/rattle/build` (the checkout's own build tree) before `target/release`; neither is in CI, because the rattle repository is not a dependency of this one.
+- `pokoin-ops-gate`: always runs, passes at once when `ops=false`, otherwise only when `test-and-prove` succeeded.
+
+nezopt cannot run Verus: proofs are off-limits there (they run on GitHub, or through `verus-remote` on
+nespc for a prover's iteration), so a local `scripts/verify-pokoin-ops-proofs.sh` reports that refusal
+rather than a pass. Require `pokoin-ops-gate` with the same steps as above, and only after it has run
+green once — and add it to `scripts/ci-required-checks` no earlier than that (see "Deploy gate").
 
 ## JavaScript tests: `js-ci.yml`
 
