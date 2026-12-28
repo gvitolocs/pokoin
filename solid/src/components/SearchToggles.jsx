@@ -165,27 +165,32 @@ export function PrintLangToggle(props = {}) {
           onKeyDown={(event) => handleListboxKeyDown(event, list, { onClose: () => setOpen(false), triggerEl: trigger })}
         >
           <For each={options()}>
-            {(item) => (
-              <li role="presentation">
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={(item.code === activePrint()) ? 'true' : 'false'}
-                  class={{ 'is-active': item.code === activePrint() }}
-                  onClick={() => {
-                    setPrintLang(item.code, gameId());
-                    setOpen(false);
-                    trigger?.focus();
-                  }}
-                >
-                  <Show when={item.flag} fallback={<GlobeIcon size="22" />}>
-                    <img src={flagSrc(item.flag)} alt="" width="22" height="22" />
-                  </Show>
-                  <span>{item.label}</span>
-                  <em>{item.tag || (item.flag ? item.flag.toUpperCase() : 'ALL')}</em>
-                </button>
-              </li>
-            )}
+            {(item) => {
+              const tag = item.tag || (item.flag ? item.flag.toUpperCase() : 'ALL');
+              return (
+                <li role="presentation">
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={(item.code === activePrint()) ? 'true' : 'false'}
+                    class={{ 'is-active': item.code === activePrint() }}
+                    onClick={() => {
+                      setPrintLang(item.code, gameId());
+                      setOpen(false);
+                      trigger?.focus();
+                    }}
+                  >
+                    <Show when={item.flag} fallback={<GlobeIcon size="22" />}>
+                      <img src={flagSrc(item.flag)} alt="" width="22" height="22" />
+                    </Show>
+                    <span>{item.label}</span>
+                    <Show when={tag.toUpperCase() !== String(item.label || '').trim().toUpperCase()}>
+                      <em>{tag}</em>
+                    </Show>
+                  </button>
+                </li>
+              );
+            }}
           </For>
         </ul>
       </Show>

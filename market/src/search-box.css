@@ -837,6 +837,15 @@ html.is-card-dragging .zoom::backdrop { display: none; }
   font-variant-numeric: tabular-nums;
 }
 
+.print-lang-toggle > .lang-menu {
+  width: max-content;
+  min-width: 14.5rem;
+}
+
+.print-lang-toggle > .lang-menu button span {
+  white-space: nowrap;
+}
+
 .lang-menu img,
 .print-lang-all {
   display: block;
