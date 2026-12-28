@@ -135,7 +135,12 @@ alerts() {
   vinstall -D -m 644 "$ops/pokoin-notify@.service.d-90-alert.conf" "$units/pokoin-notify@.service.d/90-alert.conf"
   vinstall -D -m 644 "$ops/pokoin-uptime-mail.service.d-90-alert.conf" "$units/pokoin-uptime-mail.service.d/90-alert.conf"
   vinstall -D -m 644 "$ops/pokoin-digest.service.d-90-alert.conf" "$units/pokoin-digest.service.d/90-alert.conf"
-  if [[ ! -f "$cfg/expected-active.txt" ]]; then
+  host_short="$(hostname -s 2>/dev/null || hostname)"
+  if [[ -f "$ops/expected-active.${host_short}.txt" ]]; then
+    # Host-specific manifests in git are the source of truth, so the installed copy tracks the repo.
+    vinstall -m 644 "$ops/expected-active.${host_short}.txt" "$cfg/expected-active.txt"
+    say "wrote $cfg/expected-active.txt from expected-active.${host_short}.txt"
+  elif [[ ! -f "$cfg/expected-active.txt" ]]; then
     vinstall -m 644 "$ops/expected-active.txt.example" "$cfg/expected-active.txt"
     say "wrote $cfg/expected-active.txt (units/containers the sentinel expects to be running)"
   fi
