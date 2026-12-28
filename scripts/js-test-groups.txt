@@ -1,8 +1,12 @@
 # One line per gate job of .github/workflows/js-ci.yml. Fields are TAB separated:
 #   group <TAB> working directory (relative to the repo root) <TAB> command <TAB> file globs
-# scripts/js-run-group.sh runs the command in the working directory with the tracked files matching the globs appended
-# (paths relative to the working directory). scripts/js-test-inventory.sh reads the same globs, so a job and the check
-# that every test file is run cannot drift apart. In a glob, * stops at a slash, ** crosses slashes, and a leading ! excludes.
-# Several globs are separated by a space. The gate job `js-gate` needs one job per line here.
-market	.	node --test --test-force-exit	market/src/*.test.js scripts/sql/*.test.js scripts/catalogue-import-check.test.cjs workers/*.test.js
-solid	solid	node --test --test-force-exit	solid/src/**/*.test.js
+# scripts/js-run-group.sh runs the command once per tracked file matching the globs, one process after the other, in the
+# working directory, with the file as its argument relative to that directory and the TAP reporter asked for explicitly.
+# Each file's own `# tests`/`# fail` summary is what the job counts, so a command has to print one. A file that reports
+# a failing test or exits non-zero, that reports no test or no summary, or that outlives the per-file limit, fails the
+# job rather than going uncounted; a file cut off is reported as not finished and counts as neither a pass nor a test.
+# scripts/js-test-inventory.sh reads the same globs, so a job and the check that every test file is run cannot drift
+# apart. In a glob, * stops at a slash, ** crosses slashes, and a leading ! excludes. Several globs are separated by a
+# space. The gate job `js-gate` needs one job per line here.
+market	.	node --test	market/src/*.test.js scripts/sql/*.test.js scripts/catalogue-import-check.test.cjs workers/*.test.js
+solid	solid	node --test	solid/src/**/*.test.js
