@@ -26,6 +26,14 @@ STUB
   chmod +x "$tmp/stubs/$c"
 done
 cp "$tmp/stubs/pokoin-ops" "$home/.local/bin/pokoin-ops"
+# systemctl: logs its call. `show ... -p OnFailure --value` answers STUB_ONFAILURE, empty unless a test sets
+# it: the oracle installer asserts that value is empty, so the test home models a shadowed drop-in by default.
+cat >"$tmp/stubs/systemctl" <<'STUB'
+#!/usr/bin/env bash
+echo "systemctl $*" >>"$LOG"
+if [[ -n "${STUB_ONFAILURE:-}" && "$*" == show* && "$*" == *"-p OnFailure"* ]]; then echo "$STUB_ONFAILURE"; fi
+exit 0
+STUB
 # install logs its call and the sha256 of its source file. STUB_SWAP_AT_INSTALL=1 changes the files in the user staging
 # directory before the first install call returns (a swap after the root step has copied and verified them).
 cat >"$tmp/stubs/install" <<'STUB'
@@ -181,6 +189,48 @@ grep -Eq "^install -o root -g root -m 755 $root_re/pokoin-ops /usr/local/bin/pok
 grep -Eq "^install -D -m 644 $root_re/ct-alerts.conf " "$LOG" || fail "oracle: a drop-in was not installed from the root-owned copy"
 ! grep -Eq "^install .* $stage_re/" "$LOG" || fail "oracle: installed from the user staging directory"
 no_stage_left oracle
+# The sentinel: service + timer, its role, and the timer enabled and started by the install step.
+for pair in \
+  "pokoin-sentinel.service=/etc/systemd/system/pokoin-sentinel.service" \
+  "pokoin-sentinel.timer=/etc/systemd/system/pokoin-sentinel.timer" \
+  "service-90-alert.conf=/etc/systemd/system/service.d/90-alert.conf" \
+  "notify-90-alert.conf=/etc/systemd/system/pokoin-notify@.service.d/90-alert.conf" \
+  "sentinel-90-alert.conf=/etc/systemd/system/pokoin-sentinel.service.d/90-alert.conf" \
+  "journald-50-pokoin-size.conf=/etc/systemd/journald.conf.d/50-pokoin-size.conf"; do
+  grep -Eq "^install -D -m 644 $root_re/${pair%%=*} ${pair#*=}\$" "$LOG" \
+    || fail "oracle: ${pair%%=*} was not installed at ${pair#*=}"
+done
+grep -q '^systemctl enable --now pokoin-sentinel.timer$' "$LOG" || fail "oracle: the sentinel timer was not enabled"
+grep -q '^pokoin-ops sentinel --role oracle --dry-run$' "$LOG" || fail "oracle: the new role was not proven before enabling it"
+grep -q 'sentinel --role oracle' "$repo/deploy/ops/oracle/pokoin-sentinel.service" || fail "oracle: the unit does not run the oracle role"
+grep -q 'POKOIN_HC_SLUG_PREFIX=oracle-' "$repo/deploy/ops/oracle/alerts.env.example" || fail "oracle: the slug prefix is not documented"
+# The type-wide drop-in alerts every service, so both guards must clear OnFailure= themselves.
+grep -q '^OnFailure=pokoin-notify@%n.service$' "$repo/deploy/ops/oracle/service.d-90-alert.conf" || \
+  fail "oracle: the type drop-in does not alert"
+for g in pokoin-notify@.service.d-90-alert.conf pokoin-sentinel.service.d-90-alert.conf; do
+  grep -q '^OnFailure=$' "$repo/deploy/ops/oracle/$g" || fail "oracle: $g does not guard against recursion"
+done
+
+# The guard is not only written down: the install step asks the live host, after daemon-reload and
+# before the timer that could fire the units is enabled, and a unit that still alerts stops it there.
+good_cfg
+run "$sd/install-ops-oracle.sh"
+[[ "$rc_out" == 0 ]] || fail "oracle guard: a stubbed install must pass ($(cat "$tmp/out"))"
+for guarded in pokoin-notify@_.service pokoin-sentinel.service; do
+  grep -q "^systemctl show $guarded -p OnFailure --value\$" "$LOG" || fail "oracle guard: $guarded was never asked"
+done
+asked="$(grep -n '^systemctl show pokoin-sentinel.service -p OnFailure --value$' "$LOG" | cut -d: -f1)"
+reloaded="$(grep -n '^systemctl daemon-reload$' "$LOG" | head -1 | cut -d: -f1)"
+enabled="$(grep -n '^systemctl enable --now pokoin-sentinel.timer$' "$LOG" | head -1 | cut -d: -f1)"
+[[ "$asked" -gt "$reloaded" ]] || fail "oracle guard: the guard ran before daemon-reload"
+[[ "$asked" -lt "$enabled" ]] || fail "oracle guard: the timer was enabled before the guard ran"
+STUB_ONFAILURE=pokoin-notify@_.service run "$sd/install-ops-oracle.sh"
+[[ "$rc_out" != 0 ]] || fail "oracle guard: an unshadowed OnFailure= must fail the install"
+grep -q 'recursion guard: pokoin-notify@_.service still has OnFailure=' "$tmp/out" || fail "oracle guard: the refusal does not name the unit"
+! grep -q '^systemctl enable --now pokoin-sentinel.timer$' "$LOG" || fail "oracle guard: the timer was enabled anyway"
+no_stage_left "oracle guard"
+# bash 4 kept a prefix assignment alive after the function returned; the tests below need it gone.
+unset STUB_ONFAILURE
 
 # nezopt backups: with wal-g absent the verify-only timer is enabled and restore-test is not;
 # with wal-g present restore-test is enabled and verify is not (restore-test already runs verify).
@@ -307,7 +357,8 @@ t_sites_pi() {
 }
 t_sites_oracle() {
   local d="$1" n
-  for n in pokoin-ops pokoin-notify@.service ct-alerts.conf; do
+  for n in pokoin-ops pokoin-notify@.service ct-alerts.conf pokoin-sentinel.service pokoin-sentinel.timer \
+           service-90-alert.conf notify-90-alert.conf sentinel-90-alert.conf journald-50-pokoin-size.conf; do
     good_cfg; STUB_CORRUPT_ONLY="$n" run "$d/install-ops-oracle.sh"
     mismatch_refused "oracle key-check step ($n)"
     good_cfg; STUB_SWAP_AT_TESTF="$n" run "$d/install-ops-oracle.sh"

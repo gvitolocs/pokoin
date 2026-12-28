@@ -1,0 +1,16 @@
+[Unit]
+Description=Suspend this host when it has been idle, checked every 5 minutes
+# This host only, and the service it starts says the same: a copy of these units on another machine
+# must never be able to put it to sleep.
+ConditionHost=nezopt
+
+[Timer]
+# Ten minutes after boot before the first ask, so the boot-time jobs are not cut short; the same
+# 5 minutes as the sentinels, which is also the gap the guard uses to tell a resume from a late tick.
+OnBootSec=10min
+OnUnitActiveSec=5min
+AccuracySec=30s
+Unit=nezopt-idle-guard.service
+
+[Install]
+WantedBy=timers.target

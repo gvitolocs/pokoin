@@ -36,6 +36,42 @@ pub fn prune_drop_count(total: u64, keep: u64) -> u64 {
     if total >= keep { total - keep } else { 0 }
 }
 
+/// The idle clock of a tick, exactly the Rust `if idle_since == 0 { now } else { idle_since.min(now) }`:
+/// a stamp of `0` starts the clock here, a stamp ahead of `now` is clamped to `now` and never trusted.
+#[total]
+pub fn idle_start(now: u64, idle_since: u64) -> u64 {
+    if idle_since == 0 {
+        now
+    } else if idle_since <= now {
+        idle_since
+    } else {
+        now
+    }
+}
+
+/// The clock the guard stores: a blocker (`active_blockers > 0`) resets it to `0`.
+#[total]
+pub fn idle_next_since(now: u64, idle_since: u64, active_blockers: u64) -> u64 {
+    if active_blockers > 0 { 0 } else { idle_start(now, idle_since) }
+}
+
+/// The suspend decision: never with a blocker, never inside the post-wake grace
+/// (`wake_ts + min_uptime_s`, saturating so a stale clock cannot wrap the window shut).
+#[total]
+pub fn should_suspend(now: u64, idle_since: u64, wake_ts: u64, min_idle_s: u64, min_uptime_s: u64, active_blockers: u64) -> bool {
+    if active_blockers > 0 {
+        return false;
+    }
+    let start = idle_start(now, idle_since);
+    let cap = 18_446_744_073_709_551_615u64;
+    let grace_until = if cap - wake_ts < min_uptime_s { cap } else { wake_ts + min_uptime_s };
+    if now < grace_until {
+        return false;
+    }
+    let idle_s = if now < start { 0 } else { now - start };
+    idle_s >= min_idle_s
+}
+
 fn main() {
     // 16-day stale state.json clamped to 1h max lookback
     let stale = bounded_lookback_since(1_798_447_200, 1_797_069_072, 3600);
@@ -55,4 +91,24 @@ fn main() {
     // Saturating backup retention drop count
     assert!(prune_drop_count(120, 60) == 60);
     assert!(prune_drop_count(10, 60) == 0);
+    // Idle-suspend guard: two hours idle past the grace suspends, one blocker does not
+    let now = 1_798_447_200u64;
+    let idle = now - 7200;
+    assert!(should_suspend(now, idle, now - 86_400, 1800, 900, 0));
+    assert!(idle_next_since(now, idle, 0) == idle);
+    assert!(!should_suspend(now, idle, now - 86_400, 1800, 900, 1));
+    assert!(idle_next_since(now, idle, 1) == 0);
+    // Inside the post-wake grace (woke 10 min ago, 900 s of uptime required) it never suspends
+    assert!(!should_suspend(now, idle, now - 600, 1800, 900, 0));
+    // The idle boundary is inclusive, and a stamp ahead of the clock is clamped to now
+    assert!(should_suspend(now, now - 1800, 0, 1800, 0, 0));
+    assert!(!should_suspend(now, now - 1799, 0, 1800, 0, 0));
+    assert!(idle_start(now, now + 3600) == now);
+    assert!(!should_suspend(now, now + 3600, 0, 1800, 0, 0));
+    // A first tick only starts the clock; u64::MAX saturates the grace instead of wrapping it
+    assert!(!should_suspend(now, 0, now - 3600, 1800, 900, 0));
+    let cap = 18_446_744_073_709_551_615u64;
+    // wake_ts + min_uptime_s would wrap to 99 here; saturating, the grace is still open at cap - 50
+    assert!(!should_suspend(cap - 50, 0, cap - 100, 0, 200, 0));
+    assert!(should_suspend(cap, cap - 1, cap, 1, 1, 0));
 }

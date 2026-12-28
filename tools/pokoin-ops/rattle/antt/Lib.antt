@@ -2,7 +2,7 @@
 -- Verified with `antt check --allow-native-ext nat,list,char,string Lib.antt` (0 holes, 0 axioms).
 
 from Prim.Native.Nat use ℕ, max, min, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌≤◌, ◌<◌
-from native.Bool use eqb
+from native.Bool use eqb, leb
 from std.Bool use Bool, true, false, cond, ◌||◌
 from std.Path use ◌≡◌
 
@@ -58,6 +58,53 @@ thm_prune_preserves_keep total keep h = omega
 pub thm_prune_nonempty : (total keep : ℕ) → 0 < total → 0 < keep → 0 < total - prune_drop_count total keep
 unfolding prune_drop_count
 thm_prune_nonempty total keep ht hk = omega
+
+-- Model of `ops_policy::idle_suspend_decision`. `blocked` is `active_blockers > 0`; the two guards
+-- are the ones the Verus session proves: a blocker never suspends and resets the idle clock, and the
+-- post-wake grace window (`wake_ts + min_uptime_s`) is never suspended inside.
+-- ℕ is unbounded, so `◌-◌` is truncated subtraction; `u64::MAX` saturation of `wake_ts + min_uptime_s`
+-- is proved separately in Verus (`ops_policy_proof.rs`, `sat_add`).
+pub idle_start : ℕ → ℕ → ℕ
+idle_start now idle_since = cond (eqb idle_since 0) now (min now idle_since)
+
+pub idle_next_since : (now idle_since : ℕ) → (blocked : Bool) → ℕ
+idle_next_since now idle_since blocked = cond blocked 0 (idle_start now idle_since)
+
+pub should_suspend : (now idle_since wake_ts min_idle_s min_uptime_s : ℕ) → (blocked : Bool) → Bool
+should_suspend now idle_since wake_ts min_idle_s min_uptime_s blocked =
+  cond blocked false (cond (leb (wake_ts + min_uptime_s) now)
+                           (leb min_idle_s (now - idle_start now idle_since))
+                           false)
+
+pub thm_idle_start_le_now : (now idle_since : ℕ) → idle_start now idle_since ≤ now
+unfolding idle_start
+thm_idle_start_le_now now idle_since = grind_qf
+
+-- The stored clock is a fixed point of the clamp: a later tick measures from the same start.
+pub thm_idle_start_is_a_fixed_point : (now idle_since : ℕ) → idle_start now (idle_start now idle_since) ≡ idle_start now idle_since
+unfolding idle_start
+thm_idle_start_is_a_fixed_point now idle_since = grind_qf
+
+pub thm_blocker_never_suspends : (now idle_since wake_ts min_idle_s min_uptime_s : ℕ) → should_suspend now idle_since wake_ts min_idle_s min_uptime_s true ≡ false
+unfolding should_suspend
+thm_blocker_never_suspends now idle_since wake_ts min_idle_s min_uptime_s = grind_qf
+
+pub thm_blocker_resets_the_idle_clock : (now idle_since : ℕ) → idle_next_since now idle_since true ≡ 0
+unfolding idle_next_since
+thm_blocker_resets_the_idle_clock now idle_since = grind_qf
+
+pub thm_wake_grace_never_suspends : (now idle_since wake_ts min_idle_s min_uptime_s : ℕ) → (blocked : Bool) → now < wake_ts + min_uptime_s → should_suspend now idle_since wake_ts min_idle_s min_uptime_s blocked ≡ false
+unfolding should_suspend
+thm_wake_grace_never_suspends now idle_since wake_ts min_idle_s min_uptime_s blocked h = grind_qf
+
+-- Past the grace, with no blocker, suspending is exactly "the idle clock reached min_idle_s".
+pub thm_past_the_grace_idle_decides : (now idle_since wake_ts min_idle_s min_uptime_s : ℕ) → wake_ts + min_uptime_s ≤ now → should_suspend now idle_since wake_ts min_idle_s min_uptime_s false ≡ leb min_idle_s (now - idle_start now idle_since)
+unfolding should_suspend
+thm_past_the_grace_idle_decides now idle_since wake_ts min_idle_s min_uptime_s h = grind_qf
+
+pub thm_suspend_means_no_blocker : (now idle_since wake_ts min_idle_s min_uptime_s : ℕ) → (blocked : Bool) → should_suspend now idle_since wake_ts min_idle_s min_uptime_s blocked ≡ true → blocked ≡ false
+unfolding should_suspend
+thm_suspend_means_no_blocker now idle_since wake_ts min_idle_s min_uptime_s blocked h = grind_qf
 
 -- Model of `ops_policy::merge_immediate_patterns`:
 -- `base_set = false` -> None (mail all); `base_empty = true` -> Some("") (match all);

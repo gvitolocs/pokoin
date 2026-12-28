@@ -7,8 +7,10 @@
 //! - `percentile_index` (overflow-free `u128` nearest-rank half-up indexing, always `< len`)
 //! - `merge_immediate_patterns` (additive union model: unset base stays `None`, set base only widens)
 //! - `prune_drop_count` (never wraps, preserves `keep` snapshots whenever `total >= keep`)
+//! - `idle_suspend_decision` (an active blocker never suspends, the post-wake grace never suspends,
+//!   and suspending is exactly "no blocker, past the grace, idle long enough")
 //!
-//! Verify with Verus (e.g. `0.2026.12.06.d8ac11a`):
+//! Verify with Verus (e.g. `0.2026.12.06.d8ac11a`), or `scripts/verify-pokoin-ops-proofs.sh`:
 //!   verus tools/pokoin-ops/verus/ops_policy_proof.rs
 
 use vstd::prelude::*;
@@ -298,6 +300,153 @@ pub fn bounded_scan_loop(max_bytes: u64, line_len: u64) -> (scanned: u64)
     }
     scanned
 }
+
+// ============================================================================
+// 7. Idle-suspend guard (`idle_suspend_decision`): the exact 1-to-1 spec + exec
+// ============================================================================
+
+// Saturating `u64` add/sub in spec form, written so every step is in range (`sat_add` is
+// `wake_ts.saturating_add(min_uptime_s)`, `sat_sub` is the clamped idle span).
+pub open spec fn sat_add(a: u64, b: u64) -> u64 {
+    if u64::MAX - a < b { u64::MAX } else { (a + b) as u64 }
+}
+
+pub open spec fn sat_sub(a: u64, b: u64) -> u64 {
+    if a < b { 0u64 } else { (a - b) as u64 }
+}
+
+// The idle clock of a tick (`start` in the Rust body): `idle_since == 0` starts it at `now`, and
+// a stamp ahead of `now` (the clock went backwards) is clamped to `now`, never trusted.
+pub open spec fn idle_start_spec(now: u64, idle_since: u64) -> u64 {
+    if idle_since == 0u64 || idle_since > now { now } else { idle_since }
+}
+
+pub open spec fn idle_next_since_spec(now: u64, idle_since: u64, active_blockers: u32) -> u64 {
+    if active_blockers > 0u32 { 0u64 } else { idle_start_spec(now, idle_since) }
+}
+
+pub open spec fn should_suspend_spec(
+    now: u64,
+    idle_since: u64,
+    wake_ts: u64,
+    min_idle_s: u64,
+    min_uptime_s: u64,
+    active_blockers: u32,
+) -> bool {
+    active_blockers == 0u32
+        && !(now < sat_add(wake_ts, min_uptime_s))
+        && sat_sub(now, idle_start_spec(now, idle_since)) >= min_idle_s
+}
+
+/// Exact specification of `ops_policy::idle_suspend_decision`.
+pub open spec fn idle_suspend_decision_spec(
+    now: u64,
+    idle_since: u64,
+    wake_ts: u64,
+    min_idle_s: u64,
+    min_uptime_s: u64,
+    active_blockers: u32,
+) -> (bool, u64) {
+    (
+        should_suspend_spec(now, idle_since, wake_ts, min_idle_s, min_uptime_s, active_blockers),
+        idle_next_since_spec(now, idle_since, active_blockers),
+    )
+}
+
+/// Verified implementation of `ops_policy::idle_suspend_decision`.
+pub fn idle_suspend_decision_exec(
+    now: u64,
+    idle_since: u64,
+    wake_ts: u64,
+    min_idle_s: u64,
+    min_uptime_s: u64,
+    active_blockers: u32,
+) -> (out: (bool, u64))
+    ensures
+        out.0 == should_suspend_spec(now, idle_since, wake_ts, min_idle_s, min_uptime_s, active_blockers),
+        out.1 == idle_next_since_spec(now, idle_since, active_blockers),
+        // Rule 1: an active blocker always wins, and it resets the idle clock.
+        active_blockers > 0u32 ==> (!out.0 && out.1 == 0u64),
+        // Rule 2: the post-wake grace window is never suspended inside.
+        now < sat_add(wake_ts, min_uptime_s) ==> !out.0,
+        // Nothing else suspends: suspending means exactly "idle long enough, past the grace".
+        out.0 <==> (
+            active_blockers == 0u32
+                && now >= sat_add(wake_ts, min_uptime_s)
+                && sat_sub(now, idle_start_spec(now, idle_since)) >= min_idle_s
+        ),
+        out.1 <= now,
+{
+    if active_blockers > 0u32 {
+        return (false, 0u64);
+    }
+
+    let start: u64 = if idle_since == 0u64 {
+        now
+    } else if idle_since <= now {
+        idle_since
+    } else {
+        now
+    };
+    assert(start <= now);
+
+    // The wake grace edge: `wake_ts + min_uptime_s` saturating, so a stale clock or a huge
+    // threshold cannot wrap the comparison into a window that suspends anyway.
+    let grace_until: u64 = if u64::MAX - wake_ts < min_uptime_s {
+        u64::MAX
+    } else {
+        wake_ts + min_uptime_s
+    };
+
+    if now < grace_until {
+        return (false, start);
+    }
+
+    let idle_s: u64 = if now < start { 0u64 } else { now - start };
+    (idle_s >= min_idle_s, start)
+}
+
+/// Rule 1, stated about the spec alone: any active blocker rules out a suspend and puts the idle
+/// clock back to `0`, whatever the clock and the thresholds say.
+pub proof fn lemma_active_blocker_wins(
+    now: u64,
+    idle_since: u64,
+    wake_ts: u64,
+    min_idle_s: u64,
+    min_uptime_s: u64,
+    active_blockers: u32,
+)
+    requires active_blockers > 0u32
+    ensures
+        !should_suspend_spec(now, idle_since, wake_ts, min_idle_s, min_uptime_s, active_blockers),
+        idle_next_since_spec(now, idle_since, active_blockers) == 0u64,
+{}
+
+/// Rule 2, stated about the spec alone: inside `wake_ts + min_uptime_s` there is never a suspend,
+/// so a job that just woke the host with WoL or a resume is not cut off mid-run.
+pub proof fn lemma_wake_grace_never_suspends(
+    now: u64,
+    idle_since: u64,
+    wake_ts: u64,
+    min_idle_s: u64,
+    min_uptime_s: u64,
+    active_blockers: u32,
+)
+    requires now < sat_add(wake_ts, min_uptime_s)
+    ensures !should_suspend_spec(now, idle_since, wake_ts, min_idle_s, min_uptime_s, active_blockers),
+{}
+
+/// The stored idle clock never runs past `now`, and it is a fixed point of the clamp: re-feeding
+/// it to the guard on a later tick keeps the same clock, so an idle host is not restarted by a
+/// caller that persists `next_idle_since` under a clock that only moves forward.
+pub proof fn lemma_idle_clock_never_past_now(
+    now: u64,
+    idle_since: u64,
+)
+    ensures
+        idle_start_spec(now, idle_since) <= now,
+        idle_start_spec(now, idle_start_spec(now, idle_since)) == idle_start_spec(now, idle_since),
+{}
 
 fn main() {}
 
