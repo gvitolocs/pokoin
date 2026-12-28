@@ -104,8 +104,14 @@ cp "$CANONICAL/.vercel/project.json" "$stage/.vercel/project.json"
 say "unit tests"
 # Exclude the TLC exhaustive search-token-triples sweep from the deploy gate —
 # it is a multi-minute combinatorial model, not a regression smoke suite.
-(cd "$stage/market" && npm ci --no-audit --no-fund >/dev/null && cd .. && \
-  node --test --test-force-exit $(ls market/src/*.test.js | grep -v 'search-token-triples\.test\.js$') >"$stage/tests.log" 2>&1) \
+(cd "$stage/market" && npm ci --no-audit --no-fund >/dev/null && cd .. && {
+  market_tests=()
+  for t in market/src/*.test.js; do
+    [[ -f $t && $t != */search-token-triples.test.js ]] || continue
+    market_tests+=("$t")
+  done
+  node --test "${market_tests[@]}"
+} >"$stage/tests.log" 2>&1) \
   || { tail -30 "$stage/tests.log" >&2; die "tests failed"; }
 grep -E "^# (tests|pass|fail)" "$stage/tests.log"
 # The UI guards live with the Solid app.

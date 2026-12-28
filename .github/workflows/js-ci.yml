@@ -28,6 +28,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - run: bash scripts/js-test-inventory.test.sh
+      - name: Test runner tests
+        # scripts/js-run-group.sh on a throwaway repository. It starts a real node process per test file, so it needs
+        # node: the one the runner image ships is enough, and this job installs no dependencies.
+        run: bash scripts/js-run-group.test.sh
       - run: bash scripts/js-wallclock-check.test.sh
       - name: The base commit both lists below are compared against
         id: base
