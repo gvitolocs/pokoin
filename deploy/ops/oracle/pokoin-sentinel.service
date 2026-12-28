@@ -1,0 +1,12 @@
+[Unit]
+Description=Pokoin sentinel (Oracle): expected units, root filesystem, failed system units
+After=network-online.target
+# No OnFailure= here: the sentinel mails its own findings, and its healthchecks ping turns /fail
+# (or stops) when it cannot run. See pokoin-sentinel.service.d/90-alert.conf.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/pokoin-ops sentinel --role oracle
+Nice=5
+MemoryMax=100M
+TimeoutStartSec=3min

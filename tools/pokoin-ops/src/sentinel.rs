@@ -1,6 +1,6 @@
-//! `sentinel --role nezopt|pi`: a 5-minute oneshot on each host. The two watch each other
-//! through Postgres itself: nezopt sees the Pi drop out of pg_stat_replication, the Pi
-//! sees its WAL receiver lose the writer. If a whole host dies, its sentinel's
+//! `sentinel --role nezopt|pi|oracle`: a 5-minute oneshot on each host. The two Postgres hosts
+//! watch each other through Postgres itself: nezopt sees the Pi drop out of pg_stat_replication,
+//! the Pi sees its WAL receiver lose the writer. If a whole host dies, its sentinel's
 //! healthchecks ping stops and healthchecks mails.
 //!
 //! A problem mails once it has been seen `confirm` runs in a row, again every
@@ -10,6 +10,9 @@
 //! On nezopt it also watches what OnFailure= cannot see (`nezopt.rs`), posts the full
 //! snapshot to the Secretary app every run, and pushes each change into crit (and the
 //! recovery) there (`health.rs`).
+//!
+//! The `oracle` role (p2, the mail and bot host) runs no Postgres, so it checks only what it
+//! carries there: its expected system units, the root filesystem, and failed system units.
 //!
 //! A nezopt run ends with the phone-alarm phase (`faults.rs`, `alarm.rs`): the disk checks of
 //! both machines, the pi-health stamp, and the queue written with what that run saw. The phase
@@ -301,6 +304,21 @@ pub enum Role {
     #[value(alias = "nespc", alias = "primary")]
     Nezopt,
     Pi,
+    /// p2: stalwart, caddy, the bots, docker, tailscale. No Postgres, so no writer checks.
+    #[value(alias = "p2")]
+    Oracle,
+}
+
+impl Role {
+    /// The state file name, `sentinel-<slug>.json`. Each host has its own: two roles sharing one
+    /// file would mute each other's findings.
+    pub fn slug(self) -> &'static str {
+        match self {
+            Role::Nezopt => "nezopt",
+            Role::Pi => "pi",
+            Role::Oracle => "oracle",
+        }
+    }
 }
 
 pub struct Cfg {
@@ -312,8 +330,14 @@ pub struct Cfg {
     pub conn_warn: u64,
     pub conn_crit: u64,
     pub lag_max_s: f64,
-    pub disk_min_gb: u64,
+    /// Free space under which a filesystem is Warn, and under which it is Crit. nezopt and the Pi
+    /// keep one threshold (warn == crit, as `POKOIN_SENTINEL_DISK_MIN_GB` has always meant); the
+    /// Oracle is smaller and gets a real warning band before its mail quota runs out.
+    pub disk_warn_gb: u64,
+    pub disk_crit_gb: u64,
     pub disk_paths: Vec<PathBuf>,
+    /// System units this host must have running (`systemctl is-active`); only the Oracle checks them.
+    pub expected_services: Vec<String>,
     pub slot_warn_gb: u64,
     pub metrics_url: String,
     pub health_url: String,
@@ -334,10 +358,20 @@ pub struct Cfg {
 pub const DEFAULT_IGNORE_UNITS: &str =
     r"^(run-|app-|session-|user@)|^(at-spi-dbus-bus|dconf|gpg-agent|pipewire|pipewire-pulse|wireplumber|xdg-.*)\.(service|socket)$";
 
+/// What p2 is for: mail, the web front, the two bots, the container runtime, the tailnet.
+pub const DEFAULT_ORACLE_SERVICES: &str =
+    "stalwart.service,caddy.service,poko-bot.service,hermes-poko.service,docker.service,tailscaled.service";
+
+/// `systemctl is-active` per unit, bounded: the sentinel runs under `TimeoutStartSec=4min` and a
+/// hung bus must not eat the whole run.
+pub const SERVICE_TIMEOUT: Duration = Duration::from_secs(5);
+
 impl Cfg {
     pub fn from_env(role: Role) -> Result<Cfg> {
         let pi = role == Role::Pi;
+        let oracle = role == Role::Oracle;
         let paths = env::get_or("POKOIN_SENTINEL_DISK_PATHS", if pi { "/,/srv/pokoin" } else { "/" });
+        let disk_crit_gb = env::get_num("POKOIN_SENTINEL_DISK_MIN_GB", if oracle { 8 } else if pi { 10 } else { 40 });
         Ok(Cfg {
             role,
             writer: env::get_or("POKOIN_WRITER_CONTAINER", "pokoin-marketplace-postgres-15t"),
@@ -347,8 +381,15 @@ impl Cfg {
             conn_warn: env::get_num("POKOIN_SENTINEL_CONN_WARN", 100),
             conn_crit: env::get_num("POKOIN_SENTINEL_CONN_CRIT", 120),
             lag_max_s: env::get_num("POKOIN_SENTINEL_LAG_MAX_S", 60.0),
-            disk_min_gb: env::get_num("POKOIN_SENTINEL_DISK_MIN_GB", if pi { 10 } else { 40 }),
+            disk_warn_gb: env::get_num("POKOIN_SENTINEL_DISK_WARN_GB", if oracle { 15 } else { disk_crit_gb }),
+            disk_crit_gb,
             disk_paths: paths.split(',').filter(|p| !p.is_empty()).map(PathBuf::from).collect(),
+            expected_services: env::get_or("POKOIN_SENTINEL_EXPECTED_SERVICES", if oracle { DEFAULT_ORACLE_SERVICES } else { "" })
+                .split(',')
+                .map(str::trim)
+                .filter(|u| !u.is_empty())
+                .map(str::to_string)
+                .collect(),
             slot_warn_gb: env::get_num("POKOIN_SENTINEL_SLOT_WARN_GB", 40),
             metrics_url: env::get_or("POKOIN_SENTINEL_METRICS_URL", "http://127.0.0.1:18082/metrics"),
             health_url: env::get_or("POKOIN_SENTINEL_HEALTH_URL", "http://127.0.0.1:18082/health"),
@@ -561,6 +602,42 @@ pub fn eval_units(units: &[String], ignore: &Regex, scope: &str) -> Vec<Finding>
         .collect()
 }
 
+/// One filesystem against its two thresholds. `warn == crit` (nezopt, the Pi) leaves no warning
+/// band: what is left either is enough or it is the mail's business.
+pub fn eval_disk(path: &Path, free: u64, warn_gb: u64, crit_gb: u64) -> Finding {
+    let name = path.display();
+    let gb = free / sys::GB;
+    if free < crit_gb * sys::GB {
+        Finding::new(format!("disk.{name}"), Sev::Crit, format!("{name} has {gb} GB free (min {crit_gb} GB)"), 1)
+    } else if free < warn_gb * sys::GB {
+        Finding::new(
+            format!("disk.{name}"),
+            Sev::Warn,
+            format!("{name} has {gb} GB free (warn under {warn_gb} GB, crit under {crit_gb} GB)"),
+            1,
+        )
+    } else {
+        Finding::new(format!("disk.{name}"), Sev::Ok, format!("{gb} GB free"), 1)
+    }
+}
+
+/// The expected units of this host, each answered by `probe` (a bounded `systemctl is-active`). A
+/// unit that is not active is Crit, and so is one the probe could not answer for: a systemd that
+/// cannot be asked must never read as "everything is running".
+pub fn eval_services(probe: &dyn Fn(&str) -> Result<bool>, units: &[String]) -> Vec<Finding> {
+    units
+        .iter()
+        .map(|unit| {
+            let key = format!("expected.system.{unit}");
+            match probe(unit) {
+                Ok(true) => Finding::new(key, Sev::Ok, "active", 1),
+                Ok(false) => Finding::new(key, Sev::Crit, format!("{unit} is not active (systemctl status {unit})"), 1),
+                Err(err) => Finding::new(key, Sev::Crit, format!("cannot ask whether {unit} is active: {err:#}"), 1),
+            }
+        })
+        .collect()
+}
+
 fn run_checks(cfg: &Cfg, state: &mut State, now: i64) -> Vec<CheckOut> {
     let mut outs = Vec::new();
     let psql_rows = |container: &str, sql: &str| -> Result<Vec<Vec<String>>> {
@@ -668,19 +745,20 @@ fn run_checks(cfg: &Cfg, state: &mut State, now: i64) -> Vec<CheckOut> {
                 state.metrics = sample;
             }
         }
+        Role::Oracle => {
+            // The units p2 exists to run. `is-active` exits non-zero for a unit that is merely
+            // inactive, so the answer and the failure of the probe are told apart (`output_answer`).
+            let units = cfg.expected_services.clone();
+            outs.push(check("expected", 1, move || {
+                Ok(eval_services(&|unit| Ok(sys::output_answer("systemctl", &["is-active", unit], SERVICE_TIMEOUT)?.0), &units))
+            }));
+        }
     }
     outs.push(check("disk", 1, || {
-        let mut out = Vec::new();
-        for p in &cfg.disk_paths {
-            let free = sys::free_bytes(p)?;
-            let key = format!("disk.{}", p.display());
-            out.push(if free < cfg.disk_min_gb * sys::GB {
-                Finding::new(key, Sev::Crit, format!("{} has {} GB free (min {} GB)", p.display(), free / sys::GB, cfg.disk_min_gb), 1)
-            } else {
-                Finding::new(key, Sev::Ok, format!("{} GB free", free / sys::GB), 1)
-            });
-        }
-        Ok(out)
+        cfg.disk_paths
+            .iter()
+            .map(|p| Ok(eval_disk(p, sys::free_bytes(p)?, cfg.disk_warn_gb, cfg.disk_crit_gb)))
+            .collect()
     }));
     outs.push(check("unit", 1, || {
         let include_transient = env::get("POKOIN_SENTINEL_INCLUDE_TRANSIENT").as_deref() == Some("1");
@@ -724,7 +802,7 @@ fn marketplace_probe_ok(outs: &[CheckOut]) -> Option<bool> {
 
 pub fn run(role: Role, dry_run: bool) -> Result<()> {
     let cfg = Cfg::from_env(role)?;
-    let path = env::state_dir().join(format!("sentinel-{}.json", if role == Role::Pi { "pi" } else { "nezopt" }));
+    let path = env::state_dir().join(format!("sentinel-{}.json", role.slug()));
     let mut state: State = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     let prev = state.alerts.clone();
     let now = chrono::Utc::now().timestamp();
@@ -1044,5 +1122,97 @@ mod tests {
     fn spool_age() {
         assert_eq!(eval_spool(&[], 900).sev, Sev::Ok);
         assert_eq!(eval_spool(&[("a".into(), 30), ("b".into(), 901)], 900).sev, Sev::Crit);
+    }
+
+    #[test]
+    fn every_role_owns_one_state_file() {
+        // Two roles in one file would mute each other's findings: nezopt and Oracle differ only here.
+        assert_eq!((Role::Nezopt.slug(), Role::Pi.slug(), Role::Oracle.slug()), ("nezopt", "pi", "oracle"));
+    }
+
+    #[test]
+    fn disk_thresholds_warn_early_only_where_a_band_was_asked_for() {
+        let root = Path::new("/");
+        let gb = sys::GB;
+        assert_eq!(eval_disk(root, 20 * gb, 15, 8).sev, Sev::Ok);
+        assert_eq!(eval_disk(root, 15 * gb, 15, 8).sev, Sev::Ok, "the warn threshold is exclusive");
+        assert_eq!(eval_disk(root, 14 * gb, 15, 8).sev, Sev::Warn);
+        assert_eq!(eval_disk(root, 8 * gb, 15, 8).sev, Sev::Warn, "the crit threshold is exclusive, as ever");
+        assert_eq!(eval_disk(root, 7 * gb, 15, 8).sev, Sev::Crit);
+
+        // nezopt and the Pi pass warn == crit: no band, and the wording they have always used.
+        let crit = eval_disk(root, 9 * gb, 10, 10);
+        assert_eq!((crit.sev, crit.detail.as_str()), (Sev::Crit, "/ has 9 GB free (min 10 GB)"));
+        let ok = eval_disk(Path::new("/srv/pokoin"), 10 * gb, 10, 10);
+        assert_eq!((ok.sev, ok.detail.as_str()), (Sev::Ok, "10 GB free"));
+        assert_eq!(ok.key, "disk./srv/pokoin");
+    }
+
+    #[test]
+    fn an_expected_unit_that_cannot_be_asked_is_not_a_pass() {
+        let units: Vec<String> = ["stalwart.service", "caddy.service"].iter().map(|u| (*u).to_string()).collect();
+        let on = |_: &str| -> Result<bool> { Ok(true) };
+        let off = |_: &str| -> Result<bool> { Ok(false) };
+        let broken = |_: &str| -> Result<bool> { Err(anyhow!("systemctl timed out after 5s")) };
+
+        let got = eval_services(&on, &units);
+        assert!(got.iter().all(|f| f.sev == Sev::Ok));
+        assert_eq!((got[0].key.as_str(), got[0].detail.as_str()), ("expected.system.stalwart.service", "active"));
+        assert_eq!(got[0].confirm, 1, "a unit that exists to run alerts on its first bad run");
+
+        let got = eval_services(&off, &units);
+        assert!(got.iter().all(|f| f.sev == Sev::Crit), "{got:?}");
+        assert!(got[1].detail.contains("caddy.service is not active"), "{}", got[1].detail);
+
+        let got = eval_services(&broken, &units);
+        assert_eq!(got[0].sev, Sev::Crit);
+        assert!(got[0].detail.contains("cannot ask"), "{}", got[0].detail);
+        assert!(got[0].detail.contains("timed out"), "the probe's own reason travels to the mail");
+        assert!(eval_services(&on, &[]).is_empty(), "no expected units is no findings, not a Crit");
+    }
+
+    #[test]
+    fn the_oracle_role_defaults_to_the_mail_and_bot_host() {
+        let guard = crate::env::ENV_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let keys = [
+            "POKOIN_SENTINEL_DISK_PATHS",
+            "POKOIN_SENTINEL_DISK_MIN_GB",
+            "POKOIN_SENTINEL_DISK_WARN_GB",
+            "POKOIN_SENTINEL_EXPECTED_SERVICES",
+            "POKOIN_SENTINEL_PEER_TCP",
+        ];
+        for key in keys {
+            std::env::remove_var(key);
+        }
+
+        let oracle = Cfg::from_env(Role::Oracle).unwrap();
+        assert_eq!(oracle.disk_paths, vec![PathBuf::from("/")]);
+        assert_eq!((oracle.disk_warn_gb, oracle.disk_crit_gb), (15, 8));
+        assert_eq!(
+            oracle.expected_services,
+            DEFAULT_ORACLE_SERVICES.split(',').map(str::to_string).collect::<Vec<_>>()
+        );
+        assert_eq!(oracle.peer_tcp, None, "p2 has no writer to reach over the tailnet");
+
+        // The Postgres hosts are untouched by the new thresholds: one band, the old numbers.
+        let nezopt = Cfg::from_env(Role::Nezopt).unwrap();
+        let pi = Cfg::from_env(Role::Pi).unwrap();
+        assert_eq!((nezopt.disk_warn_gb, nezopt.disk_crit_gb), (40, 40));
+        assert_eq!((pi.disk_warn_gb, pi.disk_crit_gb), (10, 10));
+        assert_eq!(pi.disk_paths, vec![PathBuf::from("/"), PathBuf::from("/srv/pokoin")]);
+        assert!(nezopt.expected_services.is_empty() && pi.expected_services.is_empty());
+
+        // Every knob still wins, and the unit list is trimmed with no holes in it.
+        std::env::set_var("POKOIN_SENTINEL_DISK_WARN_GB", "20");
+        std::env::set_var("POKOIN_SENTINEL_EXPECTED_SERVICES", " stalwart.service , caddy.service ,, ");
+        std::env::set_var("POKOIN_SENTINEL_PEER_TCP", "192.168.178.47:25433");
+        let tuned = Cfg::from_env(Role::Oracle).unwrap();
+        assert_eq!((tuned.disk_warn_gb, tuned.disk_crit_gb), (20, 8));
+        assert_eq!(tuned.expected_services, vec!["stalwart.service".to_string(), "caddy.service".to_string()]);
+        assert_eq!(tuned.peer_tcp.as_deref(), Some("192.168.178.47:25433"));
+        for key in keys {
+            std::env::remove_var(key);
+        }
+        drop(guard);
     }
 }

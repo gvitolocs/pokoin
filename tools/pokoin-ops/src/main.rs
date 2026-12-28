@@ -1,5 +1,5 @@
 //! pokoin-ops: failure mail, dead-man pings, the cross-host sentinel, phone alarms to the
-//! owner, and Postgres backups / restore tests. See docs/BACKUPS_AND_ALERTS.md.
+//! owner, Postgres backups / restore tests, and the idle-suspend guard. See docs/BACKUPS_AND_ALERTS.md.
 
 mod alarm;
 mod backup;
@@ -9,6 +9,7 @@ mod faults;
 mod feeds;
 mod hc;
 mod health;
+mod idle_guard;
 mod mail;
 mod mail_html;
 mod mailcheck;
@@ -84,6 +85,8 @@ enum Cmd {
     },
     /// Sample Redis, the marketplace typeahead and the API journal; append one JSONL row.
     RedisObserve(redis_observe::Opts),
+    /// Suspend this host once it has been idle and unneeded; any doubt keeps it awake (see idle_guard.rs).
+    IdleGuard(idle_guard::Opts),
     /// nezopt: probe the Pi, keep its up/down state, alert once per transition (see pi.rs).
     PiHealth {
         /// Declare planned work on the Pi for this long (e.g. 2h, 90m): alerts are held.
@@ -222,6 +225,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::HcProvision => hc::provision(),
         Cmd::Sentinel { role, dry_run } => sentinel::run(role, dry_run),
         Cmd::RedisObserve(opts) => redis_observe::run(&opts),
+        Cmd::IdleGuard(opts) => idle_guard::run(&opts),
         Cmd::PiHealth { maintenance, reason, end_maintenance } => {
             if maintenance.is_some() || end_maintenance {
                 pi::maintenance(maintenance.as_deref(), &reason, end_maintenance)

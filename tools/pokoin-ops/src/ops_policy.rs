@@ -73,6 +73,36 @@ pub fn prune_drop_count(total: usize, keep: usize) -> usize {
     total.saturating_sub(keep)
 }
 
+/// `(should_suspend, next_idle_since)` of the idle-suspend guard.
+///
+/// Two rules cannot be traded away, and both are proved in `verus/ops_policy_proof.rs`:
+/// an active blocker always wins (and resets the idle clock), and the post-wake grace window is
+/// never suspended inside, so a job that just woke the host with WoL or a resume is not cut off.
+///
+/// `idle_since == 0` means "nothing has started the idle clock yet", so it starts at `now`;
+/// a `idle_since` ahead of `now` (the clock went backwards) is clamped to `now`, never trusted.
+pub fn idle_suspend_decision(
+    now: u64,
+    idle_since: u64,
+    wake_ts: u64,
+    min_idle_s: u64,
+    min_uptime_s: u64,
+    active_blockers: u32,
+) -> (bool, u64) {
+    if active_blockers > 0 {
+        return (false, 0);
+    }
+    let start = if idle_since == 0 {
+        now
+    } else {
+        idle_since.min(now)
+    };
+    if now < wake_ts.saturating_add(min_uptime_s) {
+        return (false, start);
+    }
+    (now.saturating_sub(start) >= min_idle_s, start)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -292,5 +322,170 @@ mod tests {
         assert_eq!(prune_drop_count(3, 4), 0);
         assert_eq!(prune_drop_count(0, 0), 0);
         assert_eq!(prune_drop_count(usize::MAX, 1), usize::MAX - 1);
+    }
+
+    #[test]
+    fn an_active_blocker_always_wins_and_resets_the_idle_clock() {
+        let now = 1_700_000_000;
+        // Idle for a week with the grace long gone: one blocker is still enough to say no.
+        assert_eq!(
+            idle_suspend_decision(now, now - 7 * 24 * HOUR, 0, 1800, 900, 1),
+            (false, 0)
+        );
+        assert_eq!(
+            idle_suspend_decision(now, now - 7 * 24 * HOUR, 0, 1800, 900, u32::MAX),
+            (false, 0)
+        );
+        assert_eq!(idle_suspend_decision(0, 0, 0, 0, 0, 1), (false, 0));
+        // A zero threshold would suspend on the spot; a blocker still holds it off.
+        assert_eq!(idle_suspend_decision(now, now, 0, 0, 0, 3), (false, 0));
+    }
+
+    #[test]
+    fn the_wake_grace_window_never_suspends() {
+        let wake = 1_700_000_000;
+        // A build that woke the host ten minutes ago is not cut off mid-run.
+        assert_eq!(
+            idle_suspend_decision(wake + 899, wake - 10 * HOUR, wake, 1800, 900, 0),
+            (false, wake - 10 * HOUR)
+        );
+        assert_eq!(
+            idle_suspend_decision(wake, wake, wake, 0, 900, 0),
+            (false, wake)
+        );
+        // At the edge the grace is over, and min_idle_s decides.
+        assert_eq!(
+            idle_suspend_decision(wake + 900, wake, wake, 1800, 900, 0),
+            (false, wake)
+        );
+        assert_eq!(
+            idle_suspend_decision(wake + 900, wake, wake, 0, 900, 0),
+            (true, wake)
+        );
+        // A wake stamp in the future (the clock moved back) keeps the grace closed.
+        assert_eq!(
+            idle_suspend_decision(wake, wake + 60, wake + 120, 0, 0, 0),
+            (false, wake)
+        );
+    }
+
+    #[test]
+    fn an_idle_stamp_ahead_of_now_is_clamped_not_trusted() {
+        let now = 1_700_000_000;
+        // The state was written by a clock that ran ahead: the idle clock restarts at `now`.
+        assert_eq!(
+            idle_suspend_decision(now, now + 86_400, 0, 1800, 900, 0),
+            (false, now)
+        );
+        assert_eq!(
+            idle_suspend_decision(now, now + 86_400, 0, 0, 900, 0),
+            (true, now)
+        );
+        assert_eq!(
+            idle_suspend_decision(now, now, 0, 1800, 900, 0),
+            (false, now)
+        );
+    }
+
+    #[test]
+    fn the_idle_boundary_is_inclusive() {
+        let now = 1_700_000_000;
+        assert_eq!(
+            idle_suspend_decision(now, now - 1799, 0, 1800, 0, 0),
+            (false, now - 1799)
+        );
+        assert_eq!(
+            idle_suspend_decision(now, now - 1800, 0, 1800, 0, 0),
+            (true, now - 1800)
+        );
+        assert_eq!(
+            idle_suspend_decision(now, now - 1801, 0, 1800, 0, 0),
+            (true, now - 1801)
+        );
+    }
+
+    #[test]
+    fn a_missing_idle_clock_starts_at_this_tick() {
+        let now = 1_700_000_000;
+        // The first run only sets the stamp the next run measures against.
+        assert_eq!(
+            idle_suspend_decision(now, 0, now - 3600, 1800, 900, 0),
+            (false, now)
+        );
+        assert_eq!(idle_suspend_decision(now, 0, 0, 0, 0, 0), (true, now));
+    }
+
+    #[test]
+    fn idle_decision_never_wraps_at_u64_max() {
+        let now = u64::MAX;
+        // wake_ts + min_uptime_s saturates at the cap, so `now` sitting on the cap is out of grace.
+        assert_eq!(
+            idle_suspend_decision(now, now - 1800, u64::MAX, 1800, 1, 0),
+            (true, now - 1800)
+        );
+        assert_eq!(idle_suspend_decision(now, 0, 0, 1800, 0, 0), (false, now));
+        assert_eq!(
+            idle_suspend_decision(0, u64::MAX, u64::MAX, 0, u64::MAX, 0),
+            (false, 0)
+        );
+        // An idle span of u64::MAX still cannot reach a threshold of u64::MAX + 1 - there is none:
+        // the equal case suspends, and the clock never wraps to make it look shorter or longer.
+        assert_eq!(
+            idle_suspend_decision(u64::MAX, 0, 0, u64::MAX, 0, 0),
+            (false, u64::MAX)
+        );
+        assert_eq!(
+            idle_suspend_decision(u64::MAX, u64::MAX / 2, 0, u64::MAX / 2, 0, 0),
+            (true, u64::MAX / 2)
+        );
+    }
+
+    #[test]
+    fn idle_decision_invariants_hold_for_every_probe() {
+        for &now in &[
+            0u64,
+            1,
+            899,
+            900,
+            1800,
+            1_700_000_000,
+            u64::MAX / 2,
+            u64::MAX,
+        ] {
+            for &idle_since in &[
+                0u64,
+                1,
+                now,
+                now.saturating_sub(HOUR),
+                now.saturating_add(HOUR),
+                u64::MAX,
+            ] {
+                for &wake_ts in &[0u64, now, now.saturating_add(HOUR), u64::MAX] {
+                    for &min_idle in &[0u64, 1, 1800, u64::MAX] {
+                        for &min_uptime in &[0u64, 900, u64::MAX] {
+                            for &blockers in &[0u32, 1, u32::MAX] {
+                                let (suspend, next) = idle_suspend_decision(
+                                    now, idle_since, wake_ts, min_idle, min_uptime, blockers,
+                                );
+                                let start = if idle_since == 0 {
+                                    now
+                                } else {
+                                    idle_since.min(now)
+                                };
+                                let in_grace = now < wake_ts.saturating_add(min_uptime);
+                                assert!(next <= now, "next {next} is past now {now}");
+                                assert_eq!(next, if blockers > 0 { 0 } else { start });
+                                assert_eq!(
+                                    suspend,
+                                    blockers == 0 && !in_grace && now.saturating_sub(start) >= min_idle,
+                                    "now {now} idle_since {idle_since} wake_ts {wake_ts} \
+                                     min_idle {min_idle} min_uptime {min_uptime} blockers {blockers}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

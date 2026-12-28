@@ -1,0 +1,140 @@
+# CI for the pokoin-ops host tooling (tools/pokoin-ops/, deploy/ops/, scripts/backup/install-ops*). docs/CI.md.
+# `pokoin-ops-gate` is the single required check; it always runs and passes at once when none of those paths changed.
+# Nothing here deploys, uses a secret, or runs on a self-hosted runner: Verus is downloaded and checksummed from
+# the release it pins, and the proofs run on the GitHub runner only.
+name: pokoin-ops-ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pokoin-ops-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+  # Smaller test binaries: the debug build of this workspace is very large (docs/RUST_RUNTIME.md, Build disk).
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  # The release Verus verifies against, and the SHA256 of its x86-linux bundle (the asset
+  # verus-<version>-x86-linux.zip of the tag release/<version>). Bump the two together.
+  # scripts/verify-pokoin-ops-proofs.sh finds the unpacked binary below $HOME/tools/verus, which is
+  # also the cache directory.
+  VERUS_VERSION: 0.2026.12.06.d8ac11a
+  VERUS_SHA256: 48b15010f46aa5a8f9bf3452dd8729643db2b99bd536dc74367310e15a156d0e
+
+jobs:
+  changes:
+    # Decides whether the ops jobs run at all, so pokoin-ops-gate can be required on every PR.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      ops: ${{ steps.diff.outputs.ops }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            base=$(git merge-base "origin/$BASE_REF" HEAD)
+          elif [ -n "$PUSH_BEFORE" ] && [ "${PUSH_BEFORE//0/}" != "" ] && git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null; then
+            base="$PUSH_BEFORE"
+          else
+            base=$(git rev-parse HEAD^ 2>/dev/null || git hash-object -t tree /dev/null)
+          fi
+          git diff --name-only "$base" HEAD | tee /tmp/changed.txt
+          if grep -qE '^(tools/pokoin-ops/|deploy/ops/|scripts/verify-pokoin-ops-proofs\.sh$|scripts/backup/install-ops|\.github/workflows/pokoin-ops-ci\.yml$)' /tmp/changed.txt; then
+            echo "ops=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ops=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  test-and-prove:
+    needs: changes
+    if: needs.changes.outputs.ops == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: tools/pokoin-ops
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-${{ runner.os }}-${{ hashFiles('tools/pokoin-ops/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - name: Toolchain
+        run: |
+          if compgen -G 'rust-toolchain*' > /dev/null; then
+            rustup toolchain install --profile minimal --component rustfmt --component clippy --no-self-update
+          else
+            rustup toolchain install stable --profile minimal --component rustfmt --component clippy --no-self-update
+            rustup default stable
+          fi
+          rustc --version
+      - name: cargo test
+        run: cargo test --locked --no-fail-fast
+      - name: cargo clippy, -D warnings
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: installer tests (stubs only, no host is touched)
+        working-directory: .
+        run: bash scripts/backup/install-ops.test.sh
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/tools/verus
+          # The checksum is in the key: a re-pinned bundle under the same version is never restored from
+          # a cache unpacked from the old one.
+          key: verus-${{ runner.os }}-${{ env.VERUS_VERSION }}-${{ env.VERUS_SHA256 }}
+      - name: Verus ${{ env.VERUS_VERSION }}, checksummed
+        run: |
+          bundle="verus-${VERUS_VERSION}-x86-linux"
+          dir="$HOME/tools/verus/$VERUS_VERSION"
+          # The bundle is named for the release; the directory inside it is always verus-x86-linux.
+          verus="$dir/verus-x86-linux/verus"
+          mkdir -p "$dir"
+          if [ -x "$verus" ]; then echo "verus is cached"; exit 0; fi
+          rm -rf "$dir/verus-x86-linux"
+          curl -fsSL --retry 3 -o "$HOME/verus.zip" \
+            "https://github.com/verus-lang/verus/releases/download/release/$VERUS_VERSION/$bundle.zip"
+          echo "$VERUS_SHA256  $HOME/verus.zip" | sha256sum -c -
+          unzip -q "$HOME/verus.zip" -d "$dir"
+          rm -f "$HOME/verus.zip"
+          test -x "$verus"
+          "$verus" --version
+      - name: Verus proofs
+        # No VERUS_BIN and no RATTLE_REPO: the script finds the bundle just unpacked, and runs Verus
+        # alone (the AnTT and Rattle mirrors need the rattle repository, which CI does not have).
+        working-directory: .
+        run: bash scripts/verify-pokoin-ops-proofs.sh
+
+  pokoin-ops-gate:
+    needs: [changes, test-and-prove]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          CHANGES: ${{ needs.changes.result }}
+          OPS: ${{ needs.changes.outputs.ops }}
+          PROVE: ${{ needs.test-and-prove.result }}
+        run: |
+          echo "changes=$CHANGES ops=$OPS test-and-prove=$PROVE"
+          if [ "$CHANGES" != success ]; then echo "::error::the changes job did not succeed"; exit 1; fi
+          if [ "$OPS" = false ]; then echo "pokoin-ops-gate: no pokoin-ops paths changed, nothing to check"; exit 0; fi
+          if [ "$PROVE" != success ]; then echo "::error::cargo test, clippy, the installer tests or the Verus proof failed"; exit 1; fi
+          echo "pokoin-ops-gate: ops paths changed, test-and-prove passed"

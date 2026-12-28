@@ -1,0 +1,22 @@
+[Unit]
+Description=Suspend this host once it has genuinely been idle
+# This host only: it is the on-demand build and GPU machine, not a 24/7 service, and WoL wakes it.
+ConditionHost=nezopt
+# No OnFailure= and no dead-man ping: a guard that could not run left the host awake, which is the
+# safe answer, and a sleeping host cannot answer a check. What it decided goes to the journal.
+
+[Service]
+Type=oneshot
+# Suspend needs the system manager, so this runs as root; HOME is the login account (`ssh nez@nezopt`)
+# because that is where the gpu-lease ledger and the user's own no-sleep flag live. The state file
+# follows the uid (env::state_dir), not HOME, so it stays at /var/lib/pokoin-ops/idle-guard.json.
+Environment=HOME=/home/nez
+# Every probe is bounded at 5 s and the suspend call at 15 s; the budget below is the sum with room.
+# The lease ledger is named by path, not by HOME: a root service must not decide the guard's answer by
+# whether its own environment happened to inherit the login user's home.
+# POKOIN_OPS_DRY_RUN=1 on this unit makes it report its decision without acting on it.
+ExecStart=/usr/local/bin/pokoin-ops idle-guard --min-idle-secs 1800 --min-uptime-secs 900 --lease-dir /home/nez/.local/state/gpu-lease
+MemoryMax=64M
+TimeoutStartSec=60s
+Nice=19
+IOSchedulingClass=idle
