@@ -3,6 +3,7 @@ import { printLangBadge } from './card-versions.js';
 import { isOversizedCard, isSingleSuggestKind, printingIdentity, suggestKind } from './identity.js';
 import { pokedexPartnerNumbers, pokedexSortValue } from './pokedex.js';
 import { tilePricePkn } from './pkn.js';
+import { sortTopMoversFirst } from './tile-quote.js';
 import { expansionSortValue } from './tcg-eras.js';
 import { isFeatureAlbumArt } from './art-layout.js';
 
@@ -82,6 +83,10 @@ export function filterSearchCards(cards, {
     rows.sort((a, b) => (tilePricePkn(b) || 0) - (tilePricePkn(a) || 0));
   } else if (sort === 'name') {
     rows.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+  } else if (sort === 'movers') {
+    // "Biggest price change": the tile badge's own |pct| (tile-quote.js), any
+    // direction; rows the badge would not show keep their order at the end.
+    rows = sortTopMoversFirst(rows);
   } else if (sort === 'pokedex') {
     if (expandPokedexPairs) rows = expandPokedexPairRows(rows);
     rows.sort(comparePokedexAlbumSort);
