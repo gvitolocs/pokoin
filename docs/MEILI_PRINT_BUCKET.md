@@ -15,6 +15,13 @@ Canonical classification lives in:
 Priority: explicit printing nationality → expansion nationality → `unknown`.
 Empty is **never** silently `western`.
 
+A sealed product carries the explicit nationality `product` — the catalogue shelf
+it is filed on (`Mega Evolution Products`, `Pokémon Center`, …), which names no print
+region and paints no flag. The shelf is the English-market product line, so
+`effectivePrintBucket` gives such a row the `western` bucket: it shows under All
+prints and Western print, and never under Japanese or Chinese print. A row that
+only sits on that shelf while stating no nationality of its own is unchanged.
+
 ## Index field
 
 | Field | Meaning |

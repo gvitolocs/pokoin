@@ -51,6 +51,7 @@ import { createPageMemo } from '@market/suggest-page-memo.js';
 import { buildInterestProfile, personalPopup, predictInterest, readInterestEvents } from '@market/interest-profile.js';
 import { fetchSearchRecall } from '@market/search-recall.js';
 import { normalizeSearchTab, printingMatchesSearchTab, searchHref, uniqueSellers } from '@market/search-kind.js';
+import { searchPageCount } from '@market/search-page-count.js';
 import { warmupSearchUniverse } from '@market/search-warmup.js';
 import { createSuggestFlip } from '@market/suggest-flip.js';
 import { SUGGEST_SESSION_CLOSED, nextSuggestSession } from '@market/suggest-hold.js';
@@ -433,9 +434,11 @@ export default function SearchBox(props) {
   const [activeIndex, setActiveIndex] = createSignal(-1);
   const [pointerHoverId, setPointerHoverId] = createSignal(null);
   const [hoverBox, setHoverBox] = createSignal(null);
-  // "View all N": unknown (`null`) until the search page of the committed text
-  // answers it. A real 0 is an answer; a missing total is not (PH-05 §5.3).
-  const [hitCount, setHitCount] = createSignal(null);
+  // "View all N": the search page this footer links to, remembered with the tab,
+  // chip, title language and text it was asked for, so `footerCount` below can
+  // refuse an answer that belongs to another one of those. No page has landed
+  // until the request returns; a page that carries no total is no answer either.
+  const [hitPage, setHitPage] = createSignal(null);
   const [liveTick, setLiveTick] = createSignal(0);
   const [epoch, setEpoch] = createSignal(0);
   const [shadeTick, setShadeTick] = createSignal(0);
@@ -523,7 +526,7 @@ export default function SearchBox(props) {
   }
 
   // fillSuggest (a landing Popular chip): the whole query, term and all, in one
-  // update; the results-page total is applied at once when prewarmSuggest has it.
+  // update; the results page it was prewarmed with is applied at once.
   function fillWhole(value) {
     value = String(value || '').slice(0, SEARCH_MAX_CHARS);
     onIntent();
@@ -534,7 +537,16 @@ export default function SearchBox(props) {
     setActiveIndex(-1);
     setOpen(true);
     const hot = takeHotSearchPage(text, searchLang(), searchTab(), printLang());
-    if (Number.isFinite(hot?.count)) setHitCount(hot.count);
+    if (hot?.data) {
+      setHitPage({
+        payload: hot.data,
+        tab: searchTab(),
+        printLang: printLang(),
+        lang: searchLang(),
+        text,
+        gameId: pokemon() ? 'pokemon' : activeGame().id,
+      });
+    }
   }
 
   function commitTerm(value) {
@@ -662,14 +674,14 @@ export default function SearchBox(props) {
       if (!text) {
         setOtherPending(false);
         setOtherGroups([]);
-        setHitCount(null);
+        setHitPage(null);
         return undefined;
       }
       const ready = liveReady(text);
       if (isPokemon) {
         if (!ready) {
           setOtherGroups([]);
-          setHitCount(null);
+          setHitPage(null);
           return undefined;
         }
         if (!live) return undefined;
@@ -682,7 +694,7 @@ export default function SearchBox(props) {
       if (!ready) {
         setOtherPending(false);
         setOtherGroups([]);
-        setHitCount(null);
+        setHitPage(null);
         return undefined;
       }
       const controller = new AbortController();
@@ -697,9 +709,15 @@ export default function SearchBox(props) {
               .filter((group) => group.printings.length > 0);
             if (controller.signal.aborted) return;
             setOtherGroups(groups);
-            setHitCount(groups.reduce((sum, group) => sum + group.printings.length, 0));
             setActiveIndex(-1);
-            prefetchSearchPage(text, lang, { fetchSearchPage: fetchSearchRecall, signal: controller.signal, tab, printLang: print });
+            // The footer counts the results page, not this popup: these twenty
+            // rows are a cap, never that page's universe (search-page-count.js).
+            prefetchSearchPage(text, lang, { fetchSearchPage: fetchSearchRecall, signal: controller.signal, tab, printLang: print })
+              .then((page) => {
+                if (controller.signal.aborted || !page) return;
+                setHitPage({ payload: page, tab, printLang: print, lang, text, gameId });
+              })
+              .catch(() => {});
           })
           .catch((error) => {
             if (error?.name !== 'AbortError') setActiveIndex(-1);
@@ -748,27 +766,23 @@ export default function SearchBox(props) {
     };
   });
 
-  // "View all N": the search-page total for this exact query + tab + print
-  // family, asked once typing pauses. Each keystroke used to fetch a results
-  // page (and its recall lookups) for a prefix nobody would open; this is the
-  // footer count's ONLY owner — the suggest payload's `count` is an engine
-  // candidate estimate, never a results total (PH-05 §5.2) — and Enter
-  // prefetches on its own (goSearch).
+  // "View all N": the search page for this exact query + tab + print family,
+  // asked once typing pauses, because that page is what the footer links to.
+  // Each keystroke used to fetch a results page (and its recall lookups) for a
+  // prefix nobody would open; this is the footer count's ONLY owner — the suggest
+  // payload's `count` is an engine candidate estimate, never a results total, and
+  // Enter prefetches on its own (goSearch).
   createEffect(() => [open(), searchTerm().trim(), searchTab(), searchLang(), printLang(), pokemon(), namesTick()], ([isOpen, text, tab, lang, print, isPokemon]) => {
     if (!isOpen || !isPokemon || tab === 'users' || !liveReady(text) || text.length < 2) return undefined;
     let cancelled = false;
     const timer = setTimeout(() => {
       prefetchSearchPage(text, lang, { fetchSearchPage: fetchSearchRecall, tab, printLang: print })
         .then((payload) => {
-          if (cancelled) return;
-          // A page that answers other text never writes the count, and only a
-          // number is an answer: a missing total stays unknown, a real 0 is
-          // applied — "no results" is information, not a blank.
-          const pageQuery = String(payload?.query ?? '').trim();
+          if (cancelled || !payload) return;
+          // A page that answers other text never answers this footer.
+          const pageQuery = String(payload.query ?? '').trim();
           if (pageQuery && pageQuery !== text) return;
-          const answered = payload?.total !== null && payload?.total !== undefined;
-          const total = Number(payload?.total);
-          if (answered && Number.isFinite(total)) setHitCount(total);
+          setHitPage({ payload, tab, printLang: print, lang, text, gameId: 'pokemon' });
         })
         .catch(() => {});
     }, RESULTS_COUNT_DELAY_MS);
@@ -859,6 +873,29 @@ export default function SearchBox(props) {
   const shownRows = () => popup().rows;
   const activeOption = () => (activeIndex() >= 0 ? shownRows()[activeIndex()] : null);
   const suggestIds = () => (open() ? shownRows().map((row) => String(row.card.id)).join('|') : '');
+
+  // "View all N": the count the results page headlines for the page this footer
+  // links to, and only while that page still answers what is on screen. Another
+  // tab, chip, title language, site or text is another page, and a number below
+  // the rows the visitor is reading contradicts them (search-page-count.js) —
+  // then the footer says it has no number instead of a wrong one.
+  const footerCount = createMemo(() => {
+    const asked = hitPage();
+    if (!asked
+      || asked.tab !== searchTab()
+      || asked.lang !== searchLang()
+      || asked.printLang !== printLang()
+      || asked.text !== searchTerm().trim()
+      || asked.gameId !== (pokemon() ? 'pokemon' : activeGame().id)) {
+      return null;
+    }
+    return searchPageCount({
+      payload: asked.payload,
+      printLang: asked.printLang,
+      gameId: asked.gameId,
+      shownRows: shownRows().length,
+    });
+  });
 
   // Thumbs + per-card shade buckets for the rows on screen.
   // Rotation may also warm the next tail page; it never preloads the whole pool.
@@ -966,7 +1003,7 @@ export default function SearchBox(props) {
     setQuery('');
     setTerm('');
     setActiveIndex(-1);
-    setHitCount(null);
+    setHitPage(null);
     setOpen(true);
     inputEl?.focus();
   }
@@ -1253,8 +1290,8 @@ export default function SearchBox(props) {
           </Show>
           <Show when={query().trim().length >= 2 && searchTab() !== 'users'}>
             <button class="suggest-all" type="submit">
-              {hitCount() !== null
-                ? `View all ${hitCount().toLocaleString('en-US')} results`
+              {footerCount() !== null
+                ? `View all ${footerCount().toLocaleString('en-US')} results`
                 : `View all results for “${query().trim()}”`}
             </button>
           </Show>
