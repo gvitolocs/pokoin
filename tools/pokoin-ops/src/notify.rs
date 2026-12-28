@@ -101,7 +101,7 @@ fn mail_and_ping(unit: &str, user: bool, pushed: &mut Option<(String, String)>) 
         .find_map(|l| l.strip_prefix("Result="))
         .unwrap_or("unknown")
         .to_string();
-    let regex = env::immediate_regex("POKOIN_NOTIFY_IMMEDIATE");
+    let regex = env::immediate_regex_with_extras("POKOIN_NOTIFY_IMMEDIATE");
     if let Some(re) = &regex {
         let manager = manager_state(user);
         let uptime = std::fs::read_to_string("/proc/uptime").ok()

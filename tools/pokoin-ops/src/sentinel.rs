@@ -735,7 +735,7 @@ pub fn run(role: Role, dry_run: bool) -> Result<()> {
         }
     }
     let (next, events) = plan(&prev, &outs, now, cfg.remind_s);
-    let immediate = env::immediate_regex("POKOIN_SENTINEL_IMMEDIATE");
+    let immediate = env::immediate_regex_with_extras("POKOIN_SENTINEL_IMMEDIATE");
     let (mail_events, digest_events) = split_events(&events, &prev, immediate.as_ref());
     let mail_active = next.iter()
         .filter(|(key, _)| immediate.as_ref().is_none_or(|re| re.is_match(key)))
