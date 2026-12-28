@@ -125,14 +125,21 @@ export function deskLanguageChips({ game, nationality, setName, releaseLanguages
  * EN for western printings, JP for Japanese, ZH/ZHT for Chinese, or the card's
  * exclusive printed language (e.g. a Korean-only promo). Never hijacked by
  * whatever random language happens to have a live listing.
+ *
+ * `preferredLang` is the search page's print chip as a listing code
+ * (print-config.js): a card whose printing exists in that language opens on it,
+ * so an English chip does not drop the visitor into a JP desk of a card that is
+ * also sold here in EN. The printing's own exclusive language still outranks it.
  */
-export function defaultTrendLanguage({ game, nationality, setName, releaseLanguages, printLanguage } = {}) {
+export function defaultTrendLanguage({ game, nationality, setName, releaseLanguages, printLanguage, preferredLang } = {}) {
   const nation = String(nationality || '').trim().toLowerCase();
   const printed = cleanCodes([printLanguage])[0] || '';
   if (nation === 'japanese') return 'JP';
   if (nation === 'chinese') return printed === 'ZHT' ? 'ZHT' : 'ZH';
   const chips = sellLanguages({ game, nationality, setName, releaseLanguages });
   if (printed && chips.includes(printed)) return printed;
+  const want = cleanCodes([preferredLang])[0] || '';
+  if (want && chips.includes(want)) return want;
   if (chips.includes('EN')) return 'EN';
   return chips[0] || 'EN';
 }

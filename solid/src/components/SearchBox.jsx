@@ -43,6 +43,7 @@ import {
 import { clipSuggestCollector, isOversizedCard, printingIdentity, suggestCardName, suggestTranslatedLine } from '@market/identity.js';
 import { sellerHref } from '@market/listing-meta.js';
 import { flagSrc, printFlagFromNationality, rowPrintBucket } from '@market/locale.js';
+import { gamePrintConfig } from '@market/print-config.js';
 import { prefersArtworkDelta, rarityRowTheme } from '@market/rarity-theme.js';
 import { cdnFetchUrl, rasterSiblings } from '@market/image-urls.js';
 import { prefetchSearchPage, takeHotSearchPage } from '@market/search-hot.js';
@@ -66,7 +67,7 @@ import { SUGGEST_THUMB_EAGER, SUGGEST_THUMB_HIGH, collectPrintingThumbUrls, prel
 import { fitSuggestTitles } from '@market/suggest-title-fit.js';
 import { Action, track } from '@market/track.js';
 import { handOffCard } from '../lib/card-handoff.js';
-import { printLang, searchLang } from '../stores/locale.js';
+import { printLang, printLangFor, searchLang } from '../stores/locale.js';
 import CardArt from './CardArt.jsx';
 import ExpansionMark from './ExpansionMark.jsx';
 import SearchTabs from './SearchTabs.jsx';
@@ -413,6 +414,12 @@ export default function SearchBox(props) {
     return game();
   });
   const pokemon = () => isPokemonGame();
+  /** The site's print-edition chip, and nothing for a game whose cards are not
+   * filed by printing (print-config.js). */
+  const printConfig = () => gamePrintConfig(activeGame().id);
+  // The Pokémon chip, whatever site the box sits on: the engine below ranks the
+  // Pokémon universe, and another TCG names its editions differently.
+  const pokemonPrint = () => printLangFor('pokemon');
   const inputId = props.inputId || 'market-search';
   const [intent, setIntent] = createSignal(!props.hero);
   const onIntent = () => {
@@ -545,8 +552,8 @@ export default function SearchBox(props) {
   // The print family the rows are ranked for. It trails the chip by one paint,
   // like `term` trails the input: the click closes the menu and flips the flag
   // in a short task, the old rows stay up, and the re-rank runs after that frame.
-  const [rankPrint, setRankPrint] = createSignal(untrack(printLang));
-  createEffect(printLang, (print) => {
+  const [rankPrint, setRankPrint] = createSignal(untrack(pokemonPrint));
+  createEffect(pokemonPrint, (print) => {
     if (print === untrack(rankPrint)) return undefined;
     let live = true;
     afterPaint(() => {
@@ -650,8 +657,8 @@ export default function SearchBox(props) {
   // Catalog hydration (name / artist / set printings the local resolver points
   // at), and the satellite-game suggest path (no local catalog).
   createEffect(
-    () => [engine(), searchTerm().trim(), searchLang(), searchTab(), pokemon(), activeGame().id],
-    ([live, text, lang, tab, isPokemon, gameId]) => {
+    () => [engine(), searchTerm().trim(), searchLang(), searchTab(), pokemon(), activeGame().id, pokemon() ? 'all' : printLang()],
+    ([live, text, lang, tab, isPokemon, gameId, print]) => {
       if (!text) {
         setOtherPending(false);
         setOtherGroups([]);
@@ -681,8 +688,9 @@ export default function SearchBox(props) {
       const controller = new AbortController();
       const timer = setTimeout(() => {
         setOtherPending(true);
-        // Satellite catalogs have no print nationality: never inherit the Pokémon chip.
-        suggestPage(text, { limit: 20, signal: controller.signal, lang, printLang: 'all', game: gameId })
+        // The site's own chip, and 'all' for a game whose editions are not
+        // recorded on its rows (print-config.js) — never the Pokémon chip.
+        suggestPage(text, { limit: 20, signal: controller.signal, lang, printLang: print, game: gameId })
           .then((data) => {
             const groups = (Array.isArray(data.groups) ? data.groups : [])
               .map((group) => ({ ...group, printings: (group.printings || []).filter((row) => printingMatchesSearchTab(row, tab)) }))
@@ -691,7 +699,7 @@ export default function SearchBox(props) {
             setOtherGroups(groups);
             setHitCount(groups.reduce((sum, group) => sum + group.printings.length, 0));
             setActiveIndex(-1);
-            prefetchSearchPage(text, lang, { fetchSearchPage: fetchSearchRecall, signal: controller.signal, tab, printLang: 'all' });
+            prefetchSearchPage(text, lang, { fetchSearchPage: fetchSearchRecall, signal: controller.signal, tab, printLang: print });
           })
           .catch((error) => {
             if (error?.name !== 'AbortError') setActiveIndex(-1);
@@ -823,7 +831,7 @@ export default function SearchBox(props) {
   });
   // The one frame where `term` trails the input also reads as pending, never as "no match".
   const suggestPending = () => (pokemon() && searchTab() !== 'users'
-    ? progressivePending() || !engine() || term() !== query() || rankPrint() !== printLang()
+    ? progressivePending() || !engine() || term() !== query() || rankPrint() !== pokemonPrint()
     : otherPending() || term() !== query());
   // One typing session (suggest-hold.js): once open, the popup stays up and
   // keeps its last rows while the next keystroke's rows are on their way.
@@ -977,7 +985,7 @@ export default function SearchBox(props) {
       rememberRecentSearch(activeGame().id, next);
       setRecentTick((tick) => tick + 1);
       const expanded = searchTab() === 'users' ? next : expandCommunityQuery(next, activeGame().id).expanded;
-      prefetchSearchPage(expanded, searchLang(), { fetchSearchPage: fetchSearchRecall, tab: searchTab(), printLang: pokemon() ? printLang() : 'all' });
+      prefetchSearchPage(expanded, searchLang(), { fetchSearchPage: fetchSearchRecall, tab: searchTab(), printLang: printLang() });
     }
     navigateAfterPaint(() => navigate(searchHref(next, searchTab())));
   }
@@ -1103,7 +1111,7 @@ export default function SearchBox(props) {
             </button>
           </Show>
         </span>
-        <Show when={pokemon()}><PrintLangToggle /></Show>
+        <Show when={printConfig()}><PrintLangToggle gameId={activeGame().id} /></Show>
         <button class={props.hero ? 'search-go' : 'sr-only'} type="submit" tabindex={props.hero ? undefined : -1} aria-label="Search">Search</button>
       </div>
       <Show when={discoverVisible()}>

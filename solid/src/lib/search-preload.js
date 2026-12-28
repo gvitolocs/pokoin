@@ -1,6 +1,5 @@
 import { createSignal, untrack } from 'solid-js';
 import { fetchSearchRecall } from '@market/search-recall.js';
-import { isPokemonGame } from '@market/game.js';
 import { prefetchSearchPage } from '@market/search-hot.js';
 import { normalizeSearchTab } from '@market/search-kind.js';
 import { printLang, searchLang } from '../stores/locale.js';
@@ -68,7 +67,9 @@ export function searchRequest(search) {
     query: (params.get('q') || params.get('query') || '').trim(),
     tab,
     resolved: (params.get('resolved') || '').trim(),
-    printLang: !isPokemonGame() || tab === 'users' ? 'all' : untrack(printLang),
+    // The chip of the game this URL belongs to. A game with no print editions
+    // has no chip, so its store answers 'all' and nothing is filtered here.
+    printLang: tab === 'users' ? 'all' : untrack(printLang),
     lang: untrack(searchLang),
   };
 }

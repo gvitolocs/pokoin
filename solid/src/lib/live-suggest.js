@@ -13,7 +13,7 @@ import { suggestLiveReady } from '@market/suggest-live.js';
 import { warmupSuggestRankWorkers } from '@market/suggest-rank-runtime.js';
 import { createRepaintGate, SUGGEST_REPAINT_MS } from '@market/suggest-repaint.js';
 import { loadSuggestEngine, suggestPage } from '../components/SearchBox.jsx';
-import { printLang, searchLang } from '../stores/locale.js';
+import { printLangFor, searchLang } from '../stores/locale.js';
 import { filterSatelliteRows } from './live-suggest-filter.js';
 import { flattenPickable } from './live-suggest-rows.js';
 
@@ -83,7 +83,7 @@ export function createLiveSuggest(query, { kind = 'singles', limit = 20, game: g
   let pool = null;
   let clock = null;
   createEffect(
-    () => [engine(), String(query() || '').trim(), searchLang(), printLang(), pokemon(), namesTick()],
+    () => [engine(), String(query() || '').trim(), searchLang(), printLangFor('pokemon'), pokemon(), namesTick()],
     ([live, term, lang, print, isPokemon]) => {
       if (!live || !isPokemon) return undefined;
       pool ||= live.emptyPool();
@@ -270,7 +270,9 @@ export function createLiveSuggest(query, { kind = 'singles', limit = 20, game: g
     epoch();
     namesTick();
     if (!live || !live.suggestLiveReady(term)) return [];
-    const groups = live.paintCatalogGroups(term, { printLang: printLang(), searchLang: searchLang(), kind, limit });
+    // The desk's own Pokémon pool, whatever site it is opened from: the chip it
+    // shows is the Pokémon one.
+    const groups = live.paintCatalogGroups(term, { printLang: printLangFor('pokemon'), searchLang: searchLang(), kind, limit });
     return flattenPickable(groups, live.isLiveStub, 'pokemon', suggestThumbSrc).slice(0, limit);
   });
 }

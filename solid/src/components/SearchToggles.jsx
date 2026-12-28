@@ -4,20 +4,19 @@ import { useGameNavigate } from '../lib/game-navigate.js';
 import { GAMES, game, gameIconSrc, gameSiteHref, gameSitePath, isMarketplaceHomePath, sellerDeskUsesGameOverride, setPreferredGame } from '@market/game.js';
 import { gameThemeStyle } from '@market/game-themes.js';
 import {
-  PRINT_LANGS,
   SEARCH_LANGS,
   flagSrc,
   langMeta,
-  printLangMeta,
   searchLangFromPath,
   searchLanguageNavigationPath,
   setPrintLang,
   setSearchLang,
 } from '@market/locale.js';
+import { printOptionMeta, printOptionsForGame } from '@market/print-config.js';
 import { dismissWhileOpen } from '../lib/dismiss.js';
 import { focusSelectedOption, handleListboxKeyDown } from '../lib/a11y.js';
 import { afterPaint } from '../lib/yield-nav.js';
-import { printLang, searchLang } from '../stores/locale.js';
+import { printLangFor, searchLang } from '../stores/locale.js';
 
 function Caret() {
   return (
@@ -111,8 +110,14 @@ export function LangToggle(props = {}) {
   );
 }
 
-/** Print family chip (market Chrome.jsx PrintLangToggle). */
-export function PrintLangToggle() {
+/**
+ * Print family chip (market Chrome.jsx PrintLangToggle). One stored choice per
+ * game: the header passes the site it sits on, and a caller outside a game
+ * route (the scan desk) passes the game whose catalogue it filters. A game with
+ * no print editions renders nothing, so its callers gate on `props.gameId` or
+ * on `gamePrintConfig` themselves.
+ */
+export function PrintLangToggle(props = {}) {
   const [open, setOpen] = createSignal(false);
   let box;
   let trigger;
@@ -123,7 +128,10 @@ export function PrintLangToggle() {
     const raf = requestAnimationFrame(() => focusSelectedOption(list));
     return () => cancelAnimationFrame(raf);
   });
-  const current = () => printLangMeta(printLang());
+  const gameId = () => props.gameId || game()?.id;
+  const options = () => printOptionsForGame(gameId());
+  const activePrint = () => printLangFor(gameId());
+  const current = () => printOptionMeta(gameId(), activePrint());
   return (
     <div class="print-lang-toggle" ref={(node) => { box = node; }}>
       <button
@@ -156,16 +164,16 @@ export function PrintLangToggle() {
           aria-label="Card print language"
           onKeyDown={(event) => handleListboxKeyDown(event, list, { onClose: () => setOpen(false), triggerEl: trigger })}
         >
-          <For each={PRINT_LANGS}>
+          <For each={options()}>
             {(item) => (
               <li role="presentation">
                 <button
                   type="button"
                   role="option"
-                  aria-selected={(item.code === printLang()) ? 'true' : 'false'}
-                  class={{ 'is-active': item.code === printLang() }}
+                  aria-selected={(item.code === activePrint()) ? 'true' : 'false'}
+                  class={{ 'is-active': item.code === activePrint() }}
                   onClick={() => {
-                    setPrintLang(item.code);
+                    setPrintLang(item.code, gameId());
                     setOpen(false);
                     trigger?.focus();
                   }}

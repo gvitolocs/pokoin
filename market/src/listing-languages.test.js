@@ -289,3 +289,14 @@ test('defaultTrendLanguage always picks EN for western, JP for Japanese, and ZH/
   assert.equal(defaultTrendLanguage({ nationality: 'chinese', printLanguage: 'ZHT' }), 'ZHT');
   assert.equal(defaultTrendLanguage({ game: 'riftbound', printLanguage: 'KO' }), 'KO');
 });
+
+test('a preferred language opens the desk only where the printing is really sold', () => {
+  assert.equal(defaultTrendLanguage({ nationality: 'western', preferredLang: 'DE' }), 'DE');
+  assert.equal(defaultTrendLanguage({ nationality: 'western', preferredLang: 'JP' }), 'EN', 'a western print has no JP chip');
+  assert.equal(defaultTrendLanguage({ nationality: 'western', preferredLang: 'xx' }), 'EN');
+  assert.equal(defaultTrendLanguage({ nationality: 'western' }), 'EN', 'no preference is the old answer');
+  // A Korean Origins of Riftbound is Korean whether or not the chip said English.
+  assert.equal(defaultTrendLanguage({ game: 'riftbound', printLanguage: 'KO', preferredLang: 'EN' }), 'KO');
+  // A set released in one Asian language cannot be steered to a European one.
+  assert.equal(defaultTrendLanguage({ nationality: 'indonesian', preferredLang: 'EN' }), 'ID');
+});

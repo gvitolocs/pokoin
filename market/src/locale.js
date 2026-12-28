@@ -3,9 +3,19 @@ import {
   printBucket as canonicalPrintBucket,
 } from './print-bucket.js';
 import { filterSuggestByPrintLang, rowPrintBucket } from './print-filter.js';
+import {
+  gamePrintConfig,
+  printOptionMeta,
+  printOptionsForGame,
+} from './print-config.js';
+import { game as activeGame } from './game.js';
 
 const KEY = 'pokoin.searchLanguage';
-const PRINT_KEY = 'pokoin.printLanguage';
+
+/** The game the visitor is browsing, without making this module depend on the router. */
+function activeGameId() {
+  return activeGame()?.id || '';
+}
 
 /** TCG search languages. Flags: HatScripts/circle-flags (MIT), vendored in public/flags. */
 /** `native` is how the language names itself; the title-language menu shows it. */
@@ -236,61 +246,82 @@ export function langMeta(code) {
   return SEARCH_LANGS.find((row) => row.code === code) || SEARCH_LANGS[0];
 }
 
-/** Card print filter. Korean is the Japanese print (jpko), not its own option. */
-export const PRINT_LANGS = [
-  { code: 'all', label: 'All prints' },
-  { code: 'western', label: 'Western print', flag: 'euus', tag: 'EN' },
-  { code: 'japanese', label: 'Japanese print', flag: 'jpko', tag: 'JP' },
-  { code: 'chinese', label: 'Chinese print', flag: 'zh', tag: 'ZH' },
-];
+/** Card print filter. Korean is the Japanese print (jpko), not its own option.
+ * Pokémon's options, and the only game that has always had them: every older
+ * page, test and stored value reads through this list. `print-config.js` is the
+ * table of which other games get a chip and under which names. */
+export const PRINT_LANGS = printOptionsForGame('pokemon');
 
-const PRINT_CODES = new Set(PRINT_LANGS.map((row) => row.code));
 const printListeners = new Set();
-let currentPrint = readStoredPrint();
+/** One entry per game that has read or written its chip, so a switch does not
+ * touch localStorage again on every render. */
+const printCache = new Map();
 
-function readStoredPrint() {
+/** Omitted means the game the visitor is browsing: the chip they can see. */
+function printGameId(gameId) {
+  const explicit = String(gameId || '').trim();
+  if (explicit) return explicit;
   try {
-    const stored = localStorage.getItem(PRINT_KEY);
-    if (stored === 'korean') {
-      return 'japanese';
-    }
-    if (PRINT_CODES.has(stored)) {
-      return stored;
-    }
+    return activeGameId() || 'pokemon';
+  } catch {
+    return 'pokemon';
+  }
+}
+
+/** Stored code, or the game's own first option. A game with no chip is 'all'. */
+function readStoredPrint(gameId) {
+  const options = printOptionsForGame(gameId);
+  if (!options.length) return 'all';
+  try {
+    const stored = localStorage.getItem(gamePrintConfig(gameId).storageKey);
+    // Legacy chips wrote `korean`, which sits on the Japanese print (jpko).
+    const alias = String(stored || '').toLowerCase() === 'korean' ? 'japanese' : stored;
+    return options.find((item) => item.code === stored || item.code === alias)?.code || options[0].code;
   } catch {
     /* private mode */
   }
-  return 'all';
+  return options[0].code;
 }
 
 function emitPrint() {
   printListeners.forEach((fn) => fn());
 }
 
-export function getPrintLang() {
-  return currentPrint;
+export function getPrintLang(gameId) {
+  const id = printGameId(gameId);
+  const cached = printCache.get(id);
+  if (cached !== undefined) return cached;
+  const value = readStoredPrint(id);
+  printCache.set(id, value);
+  return value;
 }
 
-export function setPrintLang(code) {
-  const next = PRINT_CODES.has(code) ? code : 'all';
-  if (next === currentPrint) {
-    return currentPrint;
-  }
-  currentPrint = next;
+export function setPrintLang(code, gameId) {
+  const id = printGameId(gameId);
+  const options = printOptionsForGame(id);
+  const want = String(code || '').trim().toLowerCase();
+  const next = options.find((item) => item.code === want)?.code;
+  // A game without a chip has no print to store, and an option it never
+  // offered (a stale Pokémon `chinese` on a Yu-Gi-Oh! chip) is not a choice.
+  if (!next) return getPrintLang(id);
+  if (next === getPrintLang(id)) return next;
+  printCache.set(id, next);
   try {
-    localStorage.setItem(PRINT_KEY, next);
+    localStorage.setItem(gamePrintConfig(id).storageKey, next);
   } catch {
     /* private mode */
   }
   emitPrint();
-  // Print-family selection pre-warms that catalogue universe immediately.
-  import('./search-warmup.js')
-    .then(({ warmupSearchUniverse }) => warmupSearchUniverse({
-      lang: getSearchLang(),
-      printLang: currentPrint,
-    }))
-    .catch(() => {});
-  return currentPrint;
+  if (id === 'pokemon') {
+    // Print-family selection pre-warms that catalogue universe immediately.
+    import('./search-warmup.js')
+      .then(({ warmupSearchUniverse }) => warmupSearchUniverse({
+        lang: getSearchLang(),
+        printLang: next,
+      }))
+      .catch(() => {});
+  }
+  return next;
 }
 
 export function subscribePrintLang(fn) {
@@ -298,8 +329,8 @@ export function subscribePrintLang(fn) {
   return () => printListeners.delete(fn);
 }
 
-export function printLangMeta(code) {
-  return PRINT_LANGS.find((row) => row.code === code) || PRINT_LANGS[0];
+export function printLangMeta(code, gameId) {
+  return printOptionMeta(printGameId(gameId), code);
 }
 
 /** Occidental / Japanese / Korean / Chinese buckets.
