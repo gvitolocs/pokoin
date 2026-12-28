@@ -1,13 +1,13 @@
 /** Delta-encoded base36 manifest of verified AI-healed, pixel-locked RGBA figure cutouts
  * served from `/card-images/figure-cutouts/<ver>.webp?v=<rev>` on both CDN origins.
- * Total verified versions: 3434.
+ * Total verified versions: 3436.
  * Cut-outs withdrawn after review (`scripts/data/figure-cutouts-withdrawn.txt`) are subtracted on
  * every run, so they are never listed even while their files remain in the source directory.
  * A version listed here is still refused for the printings named by
  * `market/src/figure-cutouts-denied.js`: a cut-out is one printing's picture, and the others of the
  * version are being shown something that is not theirs.
  * Regenerate via `node scripts/generate-figure-cutouts-manifest.mjs --dir <figure-cutouts> --rev <heal-N>` (--rev required). */
-export const FIGURE_CUTOUT_REV = 'heal-13';
+export const FIGURE_CUTOUT_REV = 'heal-14';
 
 export const FIGURE_CUTOUT_V_DELTAS_B36 = [
   '4pjq g c a 12 c 54 4 2 2 2 2 2 2 2 2 2 6 16 ug 2 2 2 2 2 2 2 2 2 u gi 2 2 2 2 2 2 2 2 2 2 2 4w 2a 2',
@@ -15,11 +15,11 @@ export const FIGURE_CUTOUT_V_DELTAS_B36 = [
   '1u u 12 1q a i 18 m 4q 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 c 8 2 2 2 2 1e a 1y 1e a 2q 3g 3o 1i 1e 4 q',
   '4y 2 2 2 2 2 2 2 2 2 2 4 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 y a 32 1q 1m u m q e 1q',
   '16 2 2 2 2 4 2 2 2 2 6 c 2 q he 2 2 2 2 2 3a ig s 24 e a e 1u 2 2 2 2 2 4 6 2 bg 3s 2 2 2 2 2 1lw',
-  '3ze b4 2 2 2 2 2 2 rk 4u 2 2 2 2 2 2 2 2 2 10 am 2 2 2 2 2 2 2 u 2g e 3g 1u k a u i 2e 2 2 2 2 2 2 2',
-  '2 2 2 2 2 6 8 6 2 4 2 2 5k as 2 2 2 2 2 2 4 10 2q c 68 a e4 e 1q q 6 12 a 1i 16 q u 1m 1q 2 2 2 2 2',
-  '4 2 2 2 2 2 2 2 6 a 8 8 4 1c a zi a i 6 e 16 i m 6 2e 2 2 3m 2 4 2 2 8 2 4 2 2 a 4 4 4 8 2 8 4 2 2 2',
-  '2 4 4 8 1bq g 1a 12 u u 2u 1a 2i y 6 1s 10 3o 2 2 2 4 2 2 2 2 2 2 4 2 2 2 2 2 2 a i 2 2 2 2 2 4 2',
-  '1x2 2 2 2 2 2 42 bk 2 2 2 pi 2 2 2 2 2 2 4 2 28 8y 2 2 2 2 2 cg 2 2 4 2 2 2 f4 2 2 2 2 v4 8 12 4 e',
+  '3ze u aa 2 2 2 2 2 2 rk 4u 2 2 2 2 2 2 2 2 2 10 am 2 2 2 2 2 2 2 u 2g e 3g 1u k a u i 2e 2 2 2 2 2 2',
+  '2 2 2 2 2 2 6 8 6 2 4 2 2 5k as 2 2 2 2 2 2 4 10 m 24 c 68 a e4 e 1q q 6 12 a 1i 16 q u 1m 1q 2 2 2',
+  '2 2 4 2 2 2 2 2 2 2 6 a 8 8 4 1c a zi a i 6 e 16 i m 6 2e 2 2 3m 2 4 2 2 8 2 4 2 2 a 4 4 4 8 2 8 4 2',
+  '2 2 2 4 4 8 1bq g 1a 12 u u 2u 1a 2i y 6 1s 10 3o 2 2 2 4 2 2 2 2 2 2 4 2 2 2 2 2 2 a i 2 2 2 2 2 4',
+  '2 1x2 2 2 2 2 2 42 bk 2 2 2 pi 2 2 2 2 2 2 4 2 28 8y 2 2 2 2 2 cg 2 2 4 2 2 2 f4 2 2 2 2 v4 8 12 4 e',
   '18 1s 8 o g 1i s 6 6 10 34 2 2 2 4 2 2 2 2 2 4 2 2 2 18 q k 2 16 2 2 2 2 e0 10 16 g 1g o 26 2i 2 2 2',
   '4 2 2 2 2 2 1a s 4 2 14 2 2 2 2 2 2 1c 2 2 2 2 4 2 6 2 2 2 4 14 8 g s 2 2 2 2 2 2 y 8 2 q 2 6 2 2 e',
   '2 1w 2 2 2 6 2 2 2 2 6 q 2 8 2 2 4 2 2 e q 2 2 2 6 2 u 2 2 i 8 6 2 2 c 2 q 2 2 2 2 2 2 2 q gm 1y 12',
