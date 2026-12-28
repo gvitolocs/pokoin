@@ -357,6 +357,16 @@ pub fn react_record(row: &Value) -> Value {
             card[target] = v.clone();
         }
     }
+    // The sold median is the only figure a card with no ask may show ("Last
+    // sold"). Only a positive one travels: a null / zero median must leave the
+    // tile with no sold quote, never a fabricated 0 EUR.
+    if let Some(median) = row
+        .get("medianSoldEur")
+        .or_else(|| row.get("median_sold_eur"))
+        .filter(|v| v.as_f64().is_some_and(|n| n.is_finite() && n > 0.0))
+    {
+        card["medianSoldEur"] = median.clone();
+    }
     card
 }
 #[cfg(test)]
@@ -452,6 +462,24 @@ mod tests {
         ]
         .iter()
         .all(|k| bare.get(*k).is_none()));
+    }
+    #[test]
+    fn sold_median_passes_through_only_when_positive() {
+        // "Last sold" needs the median; a null / zero / negative one must stay
+        // absent so the tile renders "No offers" rather than a fabricated 0 EUR.
+        let snake = react_record(&json!({"card_id":20,"ct_id":10,"median_sold_eur":12.5}));
+        assert_eq!(snake["medianSoldEur"], 12.5);
+        let camel = react_record(&json!({"card_id":20,"ct_id":10,"medianSoldEur":7.25}));
+        assert_eq!(camel["medianSoldEur"], 7.25);
+        for row in [
+            json!({"card_id":20,"ct_id":10,"median_sold_eur":0}),
+            json!({"card_id":20,"ct_id":10,"median_sold_eur":-1.0}),
+            json!({"card_id":20,"ct_id":10,"median_sold_eur":Value::Null}),
+            json!({"card_id":20,"ct_id":10}),
+        ] {
+            let card = react_record(&row);
+            assert!(card.get("medianSoldEur").is_none(), "{row}");
+        }
     }
     #[test]
     fn multigame_ids_are_not_rewritten() {
