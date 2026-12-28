@@ -1,0 +1,13 @@
+# /etc/systemd/system/pokoin-redis-observe.timer
+# Four samples an hour, off the :00 mark the sentinel and the jobs already use. Persistent=false:
+# a missed sample after downtime is worthless, and catching up would read a long journal window.
+[Unit]
+Description=Sample Redis and the marketplace typeahead (pokoin-ops redis-observe)
+
+[Timer]
+OnCalendar=*:05,20,35,50:00
+Persistent=false
+Unit=pokoin-redis-observe.service
+
+[Install]
+WantedBy=timers.target

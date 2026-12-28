@@ -1,0 +1,83 @@
+-- Formal AnTT kernel proofs for `pokoin-ops` policy arithmetic (Rattle proof assistant).
+-- Verified with `antt check --allow-native-ext nat,list,char,string Lib.antt` (0 holes, 0 axioms).
+
+from Prim.Native.Nat use ℕ, max, min, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌≤◌, ◌<◌
+from native.Bool use eqb
+from std.Bool use Bool, true, false, cond, ◌||◌
+from std.Path use ◌≡◌
+
+pub bounded_lookback_since : ℕ → ℕ → ℕ → ℕ
+bounded_lookback_since now prev_ts max_lookback =
+  let floor = now - max_lookback in
+  cond (eqb prev_ts 0) floor (max (min prev_ts now) floor)
+
+pub advance_cursor : ℕ → ℕ → ℕ
+advance_cursor prev now = max prev now
+
+pub bounded_scan_next : ℕ → ℕ → ℕ → ℕ
+bounded_scan_next scanned line_bytes max_bytes = min (scanned + line_bytes) max_bytes
+
+pub percentile_index : ℕ → ℕ → ℕ
+percentile_index len p = min (((len - 1) * min p 100 + 50) / 100) (len - 1)
+
+pub prune_drop_count : ℕ → ℕ → ℕ
+prune_drop_count total keep = total - keep
+
+pub thm_lookback_le_now : (now prev_ts max_lookback : ℕ) → bounded_lookback_since now prev_ts max_lookback ≤ now
+unfolding bounded_lookback_since
+thm_lookback_le_now now prev_ts max_lookback = grind_qf
+
+pub thm_lookback_bounded : (now prev_ts max_lookback : ℕ) → now - bounded_lookback_since now prev_ts max_lookback ≤ max_lookback
+unfolding bounded_lookback_since
+thm_lookback_bounded now prev_ts max_lookback = grind_qf
+
+pub thm_lookback_exact_when_fresh : (now prev_ts max_lookback : ℕ) → 0 < prev_ts → prev_ts ≤ now → now - prev_ts ≤ max_lookback → bounded_lookback_since now prev_ts max_lookback ≡ prev_ts
+unfolding bounded_lookback_since
+thm_lookback_exact_when_fresh now prev_ts max_lookback h1 h2 h3 = grind_qf
+
+pub thm_cursor_monotonic_prev : (prev now : ℕ) → prev ≤ advance_cursor prev now
+unfolding advance_cursor
+thm_cursor_monotonic_prev prev now = omega
+
+pub thm_cursor_monotonic_now : (prev now : ℕ) → now ≤ advance_cursor prev now
+unfolding advance_cursor
+thm_cursor_monotonic_now prev now = omega
+
+pub thm_scan_bounded : (scanned line_bytes max_bytes : ℕ) → bounded_scan_next scanned line_bytes max_bytes ≤ max_bytes
+unfolding bounded_scan_next
+thm_scan_bounded scanned line_bytes max_bytes = omega
+
+pub thm_percentile_in_bounds : (len p : ℕ) → 0 < len → percentile_index len p < len
+unfolding percentile_index
+thm_percentile_in_bounds len p h = omega
+
+pub thm_prune_preserves_keep : (total keep : ℕ) → keep ≤ total → total - prune_drop_count total keep ≡ keep
+unfolding prune_drop_count
+thm_prune_preserves_keep total keep h = omega
+
+pub thm_prune_nonempty : (total keep : ℕ) → 0 < total → 0 < keep → 0 < total - prune_drop_count total keep
+unfolding prune_drop_count
+thm_prune_nonempty total keep ht hk = omega
+
+-- Model of `ops_policy::merge_immediate_patterns`:
+-- `base_set = false` -> None (mail all); `base_empty = true` -> Some("") (match all);
+-- otherwise `base_hit || extra_hit` (whether 1-part unwrapped or multi-part union).
+pub merge_immediate_matches : Bool → Bool → Bool → Bool → Bool
+merge_immediate_matches base_set base_empty base_hit extra_hit =
+  cond base_set (cond base_empty true (base_hit || extra_hit)) true
+
+pub thm_merge_unset_base_never_narrows : (base_empty base_hit extra_hit : Bool) → merge_immediate_matches false base_empty base_hit extra_hit ≡ true
+unfolding merge_immediate_matches
+thm_merge_unset_base_never_narrows base_empty base_hit extra_hit = grind_qf
+
+pub thm_merge_empty_base_matches_all : (base_hit extra_hit : Bool) → merge_immediate_matches true true base_hit extra_hit ≡ true
+unfolding merge_immediate_matches
+thm_merge_empty_base_matches_all base_hit extra_hit = grind_qf
+
+pub thm_merge_preserves_base_match : (base_set base_empty extra_hit : Bool) → merge_immediate_matches base_set base_empty true extra_hit ≡ true
+unfolding merge_immediate_matches
+thm_merge_preserves_base_match base_set base_empty extra_hit = grind_qf
+
+pub thm_merge_includes_extra_match : (base_set base_empty base_hit : Bool) → merge_immediate_matches base_set base_empty base_hit true ≡ true
+unfolding merge_immediate_matches
+thm_merge_includes_extra_match base_set base_empty base_hit = grind_qf

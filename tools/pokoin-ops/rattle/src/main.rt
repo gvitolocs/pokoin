@@ -1,0 +1,58 @@
+#![targets("x86_64-linux")]
+
+//! Rattle reference implementation of `pokoin-ops` policy arithmetic
+//! (paired with `tools/pokoin-ops/rattle/antt/Lib.antt` for AnTT kernel verification).
+
+#[total]
+pub fn bounded_lookback_since(now: u64, prev_ts: u64, max_lookback: u64) -> u64 {
+    let floor = if now >= max_lookback { now - max_lookback } else { 0 };
+    if prev_ts == 0 {
+        return floor;
+    }
+    let clamped = if prev_ts <= now { prev_ts } else { now };
+    if clamped >= floor { clamped } else { floor }
+}
+
+#[total]
+pub fn advance_cursor(prev_ts: u64, now: u64) -> u64 {
+    if prev_ts >= now { prev_ts } else { now }
+}
+
+#[total]
+pub fn bounded_scan_next(scanned_bytes: u64, line_bytes: u64, max_bytes: u64) -> u64 {
+    if scanned_bytes >= max_bytes {
+        return max_bytes;
+    }
+    let added = if 18_446_744_073_709_551_615u64 - scanned_bytes < line_bytes {
+        18_446_744_073_709_551_615u64
+    } else {
+        scanned_bytes + line_bytes
+    };
+    if added <= max_bytes { added } else { max_bytes }
+}
+
+#[total]
+pub fn prune_drop_count(total: u64, keep: u64) -> u64 {
+    if total >= keep { total - keep } else { 0 }
+}
+
+fn main() {
+    // 16-day stale state.json clamped to 1h max lookback
+    let stale = bounded_lookback_since(1_798_447_200, 1_797_069_072, 3600);
+    assert!(stale == 1_798_443_600);
+    // Fresh 15m state.json preserved exactly
+    let fresh = bounded_lookback_since(1_798_447_200, 1_798_446_300, 3600);
+    assert!(fresh == 1_798_446_300);
+    // Future clock skew clamped to now
+    let skew = bounded_lookback_since(1_798_447_200, 1_798_999_999, 3600);
+    assert!(skew == 1_798_447_200);
+    // Monotonic cursor
+    assert!(advance_cursor(100, 200) == 200);
+    assert!(advance_cursor(300, 200) == 300);
+    // Bounded byte scan
+    assert!(bounded_scan_next(0, 1024, 33_554_432) == 1024);
+    assert!(bounded_scan_next(33_554_400, 1024, 33_554_432) == 33_554_432);
+    // Saturating backup retention drop count
+    assert!(prune_drop_count(120, 60) == 60);
+    assert!(prune_drop_count(10, 60) == 0);
+}

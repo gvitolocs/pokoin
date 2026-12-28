@@ -1,0 +1,17 @@
+# /etc/systemd/system/pokoin-redis-observe.service
+# Replaces /usr/local/sbin/pokoin-redis-observe.py. The Python observer collected the whole
+# journal of its window into memory (3.9 GB on a 3.7 GB Pi once its state file went stale) and
+# set off the kernel's global OOM killer every 15 min. This run holds one journal line at a
+# time, reads at most 32 MiB of it, and can never look back further than 1 h: see redis_observe.rs.
+# MemoryMax is room for the JSON of a run, not for a log buffer.
+[Unit]
+Description=Pokoin Redis and marketplace-search observer (Pi): INFO, typeahead recall, API journal, host memory
+After=network-online.target docker.service
+OnFailure=pokoin-notify@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/pokoin-ops redis-observe
+Nice=10
+MemoryMax=128M
+TimeoutStartSec=45s

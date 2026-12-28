@@ -13,8 +13,10 @@ mod mail_html;
 mod mailcheck;
 mod nezopt;
 mod notify;
+mod ops_policy;
 mod pi;
 mod pods;
+mod redis_observe;
 mod secretary;
 mod sentinel;
 mod sys;
@@ -79,6 +81,8 @@ enum Cmd {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Sample Redis, the marketplace typeahead and the API journal; append one JSONL row.
+    RedisObserve(redis_observe::Opts),
     /// nezopt: probe the Pi, keep its up/down state, alert once per transition (see pi.rs).
     PiHealth {
         /// Declare planned work on the Pi for this long (e.g. 2h, 90m): alerts are held.
@@ -216,6 +220,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Digest { dry_run } => digest::run(dry_run),
         Cmd::HcProvision => hc::provision(),
         Cmd::Sentinel { role, dry_run } => sentinel::run(role, dry_run),
+        Cmd::RedisObserve(opts) => redis_observe::run(&opts),
         Cmd::PiHealth { maintenance, reason, end_maintenance } => {
             if maintenance.is_some() || end_maintenance {
                 pi::maintenance(maintenance.as_deref(), &reason, end_maintenance)
