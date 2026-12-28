@@ -1,9 +1,8 @@
-import { createEffect, createSignal, For, onSettled, Show, untrack } from 'solid-js';
+import { createEffect, createSignal, onSettled, Show, untrack } from 'solid-js';
 import { Portal } from '@solidjs/web';
 import { useLocation } from '@solidjs/router';
 import { useGameNavigate } from '../lib/game-navigate.js';
 import { formatPknNumber } from '@market/api.js';
-import { catalogMenuLinks } from '@market/catalog-links.js';
 import { framedByChromeExtension } from '@market/extension-auth-bridge.js';
 import { game, isPokemonGame } from '@market/game.js';
 import { MESSAGES_UNREAD_EVENT, MESSAGES_UNREAD_REFRESH_MS, unreadMessagesCount } from '@market/messages-unread.js';
@@ -11,7 +10,7 @@ import { APP, DASHBOARD_HOME, authFrom, marketUrl } from '@market/punchouts.js';
 import { whenIdle } from '../lib/idle.js';
 import { lazyModule } from '../lib/lazy-module.js';
 import { installSelectBand, selectBand } from '../lib/select-band.js';
-import { accountAdmin, accountProfile, accountSilver, pknAmount } from '../stores/account.js';
+import { accountProfile, accountSilver, pknAmount } from '../stores/account.js';
 import { authUser, getBearer, signedIn } from '../stores/auth.js';
 import { cartCount } from '../stores/cart.js';
 import { desktopItems } from '../stores/desktop.js';
@@ -41,8 +40,6 @@ const MENU_PATHS = {
   cart: APP.cart,
   wallet: APP.wallet,
   buy: APP.buy,
-  admin: APP.admin,
-  forum: APP.forum,
   protection: APP.protection,
   dashboard: DASHBOARD_HOME,
 };
@@ -87,19 +84,6 @@ function NavHover(props) {
         }}
       </Show>
     </span>
-  );
-}
-
-/** Footer Catalog disclosure. */
-function CatalogMenu(props) {
-  return (
-    <details class="foot-catalog">
-      <summary>Catalog</summary>
-      <nav aria-label="Catalog">
-        <For each={catalogMenuLinks(props.lang)}>{(row) => <AppLink to={row.to}>{row.label}</AppLink>}</For>
-        <a href="/news" target="_self">News</a>
-      </nav>
-    </details>
   );
 }
 
@@ -423,7 +407,6 @@ export default function Chrome(props) {
               pokemon={pokemon()}
               competitive={Boolean(site().features?.competitive)}
               signedIn={signedIn()}
-              admin={accountAdmin()}
               profile={profile()}
               user={authUser() || null}
               silver={accountSilver()}
@@ -457,48 +440,27 @@ function Footer(props) {
           <h3>Shop</h3>
           <AppLink to="/marketplace">Marketplace</AppLink>
           <AppLink to="/cardgts">CardGTS</AppLink>
-          <AppLink to="/marketplace/search">Search</AppLink>
-          <AppLink to="/marketplace/competitive">Competitive</AppLink>
-          <AppLink to="/marketplace/explore">Explore</AppLink>
-          <AppLink to="/marketplace/portfolio">Portfolio</AppLink>
           <AppLink to="/marketplace/sets">Sets</AppLink>
-          <AppLink to={`/marketplace/${lang()}/pokemon`}>Pokémon</AppLink>
+          <AppLink to="/marketplace/competitive">Competitive</AppLink>
           <AppLink to={`/marketplace/${lang()}/artists`}>Artists</AppLink>
-          <Show when={isPokemonGame()}><CatalogMenu lang={lang()} /></Show>
-          <AppLink to="/marketplace/watchlist">Watchlist</AppLink>
         </div>
         <div>
           <h3>Account</h3>
-          <AppLink to={APP.messages}>Messages</AppLink>
-          <AppLink to={APP.wallet}>Wallet</AppLink>
-          <AppLink to={APP.buy}>Buy PKN</AppLink>
-          <AppLink to={APP.cart}>Cart</AppLink>
-          <AppLink to="/checkout">Checkout</AppLink>
+          <AppLink to="/mypokoin">MyPokoin</AppLink>
           <AppLink to="/orders">Orders</AppLink>
-          <AppLink to="/mypokoin/collection">Collection</AppLink>
+          <AppLink to={APP.wallet}>Wallet</AppLink>
           <AppLink to="/mypokoin/safe">Trade Safe</AppLink>
-          <AppLink to={APP.profile}>Profile</AppLink>
-          <Show when={accountAdmin()}><AppLink to={APP.admin}>Admin</AppLink></Show>
           <Show when={!signedIn()}><AppLink to={props.signInTo}>Sign in</AppLink></Show>
         </div>
         <div>
           <h3>More</h3>
-          <a href={marketUrl('/')} target="_self">Home</a>
-          <AppLink to={APP.forum}>Forum</AppLink>
-          <AppLink to={DASHBOARD_HOME}>Dashboard</AppLink>
-          <AppLink to={APP.docs}>Docs</AppLink>
           <AppLink to={APP.about}>About</AppLink>
-          <AppLink to="/sitemap">Site map</AppLink>
-          <AppLink to={APP.careers}>Careers</AppLink>
+          <AppLink to={APP.protection}>Buyer protection</AppLink>
+          <AppLink to="/flex">Pokoin Flex</AppLink>
+          <AppLink to="/invite">Invite &amp; Ambassadors</AppLink>
           <AppLink to={APP.privacy}>Privacy</AppLink>
           {/* A choice already made has to be changeable from the page itself. */}
           <button type="button" class="cookie-settings" onClick={() => openCookieSettings()}>Cookie settings</button>
-          <AppLink to={APP.emailPreferences}>Email preferences</AppLink>
-          <AppLink to={APP.protection}>Buyer protection</AppLink>
-          <AppLink to="/flex">Pokoin Flex</AppLink>
-          <AppLink to="/invite">Invite &amp; Earn</AppLink>
-          <AppLink to="/ambassadorprogram">Ambassador program</AppLink>
-          <AppLink to={APP.scan}>Scan</AppLink>
         </div>
       </div>
     </footer>

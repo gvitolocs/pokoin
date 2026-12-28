@@ -48,6 +48,7 @@ const ICON = {
   bought: 'M20 12l-1.41-1.41L13 16.17V4h-2v12.17l-5.58-5.59L4 12l8 8 8-8z',
   invite: 'M15 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm-9-2V7H4v3H1v2h3v3h2v-3h3v-2H6zm9 4c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z',
   ambassador: 'M12 17.27 18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z',
+  mail: 'M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4-8 5-8-5V6l8 5 8-5v2z',
   check: 'M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z',
 };
 
@@ -345,18 +346,16 @@ function ProfileDesk() {
       <DeskPanel title="Quick access" class="profile-quick">
         <nav class="quick-grid" aria-label="Quick access">
           <QuickTile to="/marketplace/watchlist" icon="watchlist" title="Watchlist" meta="Saved on this browser" />
-          <QuickTile to="/stock" icon="stock" title="Stock" meta="Inventory · sold · bought" />
-          <QuickTile to="/mypokoin" icon="store" title="MyPokoin" meta="Your seller listings" />
+          <QuickTile to="/mypokoin" icon="store" title="MyPokoin" meta="Listings · collection · safe" />
           <QuickTile to="/mypokoin/spreadsheet" icon="sheet" title="Sell via spreadsheet" meta="Upload an excel or csv file" />
           <QuickTile href={DASHBOARD_HOME} icon="dashboard" title="Dashboard" meta="Portfolio & sales" />
-          <QuickTile to="/orders" icon="orders" title="Orders" meta="Bought & sold" badge={activity()?.toShip ? `${activity().toShip} to ship` : ''} />
-          <QuickTile to="/wallet" icon="wallet" title="Wallet" meta="Send, swap, WPKN" />
+          <QuickTile to="/orders" icon="orders" title="Orders" meta="Purchases & sales" badge={activity()?.toShip ? `${activity().toShip} to ship` : ''} />
+          <QuickTile to="/wallet" icon="wallet" title="Wallet" meta="Balance, send & top up" />
           <QuickTile to="/buy" icon="buy" title="Buy PKN" meta="Top up site balance" />
           <QuickTile to="/mypokoin/collection" icon="collection" title="Collection" meta="MyPokoin · physical + NFT" />
           <QuickTile to="/messages" icon="messages" title="Messages" meta={`Chats & ${POKO_FULL_NAME}`} />
-          <QuickTile to="/forum" icon="forum" title="Forum" meta="Community" />
-          <QuickTile to="/invite" icon="invite" title="Invite & Earn" meta="20 PKN for you and a friend" />
-          <QuickTile to="/ambassadorprogram" icon="ambassador" title="Ambassador" meta="Missions, tiers, perks" />
+          <QuickTile to="/invite" icon="invite" title="Invite & Ambassadors" meta="20 PKN rewards · missions & perks" />
+          <QuickTile to="/email-preferences" icon="mail" title="Email preferences" meta="Account & order alerts" />
           <Show when={accountAdmin()}><QuickTile to="/admin" icon="admin" title="Admin" meta="Expansion logos" /></Show>
         </nav>
       </DeskPanel>

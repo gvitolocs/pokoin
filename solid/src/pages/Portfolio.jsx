@@ -5,7 +5,6 @@ import { game, gameHref } from '@market/game.js';
 import { bindRailControls, stepRail } from '@market/rail-scroll.js';
 import CardArt from '../components/CardArt.jsx';
 import { Alert, DeskPanel, EmptyDesk, Metric, MetricGrid, PageHead } from '../components/Desk.jsx';
-import DumpNav from '../components/DumpNav.jsx';
 import { rememberView, registerViewWriter, restoreScroll, restoredView } from '../lib/scroll-restore.js';
 
 const PAGE = 40;
@@ -159,14 +158,12 @@ function PortfolioList() {
       <Match when={error()}>
         <div class="page desk">
           <PageHead kicker="Market" title="Portfolio" />
-          <DumpNav />
           <Alert>{error()}</Alert>
         </div>
       </Match>
       <Match when={!catalog()}>
         <div class="page desk">
           <PageHead kicker="Portfolio" title="Live asking" lede="Loading Pokoin catalog…" />
-          <DumpNav />
         </div>
       </Match>
       <Match when={true}>
@@ -176,7 +173,6 @@ function PortfolioList() {
             title={`${site.brand} · live listings`}
             lede="Pokoin catalog in PKN. Art from cdn.pokoin.com. Asking overlays live native listings when they exist."
           />
-          <DumpNav />
           <MetricGrid>
             <Metric value={money(displayed())} label="Asking" hint={money(catalog().totals.pkn)} />
             <Metric value={(catalog().totals.qty || 0).toLocaleString('en-US')} label="Copies" />
@@ -289,7 +285,6 @@ function HoldingDetail(props) {
     <Switch>
       <Match when={error()}>
         <div class="page desk">
-          <DumpNav />
           <Alert>{error()}</Alert>
         </div>
       </Match>

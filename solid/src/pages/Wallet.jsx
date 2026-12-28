@@ -771,7 +771,6 @@ const ACTIONS = [
   { key: 'receive', icon: 'receive', label: 'Receive', sheet: 'receive' },
   { key: 'withdraw', icon: 'withdraw', label: 'Withdraw', sheet: 'withdraw' },
   { key: 'topup', icon: 'topup', label: 'Top up', sheet: 'topup' },
-  { key: 'swap', icon: 'swap', label: 'Exchange', to: '/exchange' },
 ];
 
 // The two sentences the top-up gate owns: a question that never got its

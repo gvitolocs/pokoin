@@ -106,22 +106,13 @@ const WORKSPACE_ITEMS = [
 
 const OPS_ITEMS = [
   {
-    to: '/sales',
-    label: 'Sold history',
+    to: '/orders',
+    label: 'Orders',
+    match: (path) => /^\/(?:orders|sales|bought)(?:\/|$)/.test(path),
     svg: () => (
       <>
         <path d="M5 3.5h14v17l-2.5-1.6-2.5 1.6-2-1.6-2 1.6-2.5-1.6L5 20.5z" class="rail-icon-fill" />
         <path d="m8.8 11.8 2.2 2.2 4.4-4.6" />
-      </>
-    ),
-  },
-  {
-    to: '/bought',
-    label: 'Buy history',
-    svg: () => (
-      <>
-        <path d="M6 8h12l-1.2 11.2a1.8 1.8 0 0 1-1.8 1.6H9a1.8 1.8 0 0 1-1.8-1.6z" class="rail-icon-fill" />
-        <path d="M9 8V6a3 3 0 0 1 6 0v2" />
       </>
     ),
   },
