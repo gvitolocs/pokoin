@@ -1,17 +1,26 @@
-import { createMemo, createSignal, For, Match, onSettled, Repeat, Show, Switch, untrack } from 'solid-js';
-import { useParams } from '@solidjs/router';
+import { createEffect, createMemo, createSignal, For, Match, onSettled, Repeat, Show, Switch, untrack } from 'solid-js';
+import { useLocation, useParams } from '@solidjs/router';
 import { fetchSpeciesCards, peekSpeciesCards } from '@market/api.js';
 import { pokedexNumber } from '@market/pokedex.js';
 import { pokemonGenerations, pokemonHref, speciesFromSlug } from '@market/pokemon-hubs.js';
-import { filterSearchCards } from '@market/search-filters.js';
+import { filterSearchCards, searchRarity, searchSet, uniqueSearchOptions } from '@market/search-filters.js';
 import { pokemonSeoTitle } from '@market/seo.js';
 import CardSelectGrid from '../components/CardSelectGrid.jsx';
 import CardTile from '../components/CardTile.jsx';
 import { SkeletonTile } from '../components/Carousel.jsx';
 import { Alert, EmptyDesk, PageHead } from '../components/Desk.jsx';
 import SeoCrumbs from '../components/desk/SeoCrumbs.jsx';
+import SearchToolbar from '../components/SearchToolbar.jsx';
 import SeoHead from '../components/SeoHead.jsx';
 import { gameHref } from '@market/game.js';
+import { rememberView, restoredView } from '../lib/scroll-restore.js';
+import {
+  SPECIES_DEFAULTS,
+  speciesFiltersOn,
+  speciesOffersMovers,
+  speciesPrintFilter,
+  speciesSortNote,
+} from './species-filters.js';
 
 const dex = (n) => `#${String(n).padStart(4, '0')}`;
 
@@ -56,6 +65,10 @@ function PokemonIndex(props) {
 function SpeciesCards(props) {
   const species = untrack(() => props.species);
   const lang = untrack(() => props.lang);
+  const location = useLocation();
+  const href = untrack(() => `${location.pathname}${location.search}`);
+  const restored = restoredView(href);
+  const restoredHere = restored?.slug === species.slug ? restored : null;
   // Plain rows (one load): the Pokédex sort reads many fields of every card,
   // which a store would track one by one.
   const cachedRows = peekSpeciesCards(species.n, { lang });
@@ -63,6 +76,12 @@ function SpeciesCards(props) {
     cachedRows ? cachedRows.filter((card) => pokedexNumber(card) === species.n) : null,
   );
   const [error, setError] = createSignal('');
+  const [query, setQuery] = createSignal(String(restoredHere?.query || ''));
+  const [type, setType] = createSignal(restoredHere?.type || SPECIES_DEFAULTS.type);
+  const [rarity, setRarity] = createSignal(String(restoredHere?.rarity || ''));
+  const [setName, setSetName] = createSignal(String(restoredHere?.setName || ''));
+  const [sort, setSort] = createSignal(restoredHere?.sort || SPECIES_DEFAULTS.sort);
+  const [print, setPrint] = createSignal(restoredHere?.print || SPECIES_DEFAULTS.print);
   const ready = () => cards() != null;
   let disposed = false;
   if (!cachedRows) {
@@ -79,7 +98,58 @@ function SpeciesCards(props) {
   onSettled(() => () => {
     disposed = true;
   });
-  const shown = createMemo(() => filterSearchCards(cards() || [], { type: 'singles', sort: 'pokedex' }));
+  createEffect(
+    () => ({
+      slug: species.slug,
+      query: query(),
+      type: type(),
+      rarity: rarity(),
+      setName: setName(),
+      sort: sort(),
+      print: print(),
+    }),
+    (view) => {
+      rememberView(href, view);
+    },
+  );
+  // The whole species arrives in one read, so every control filters and sorts
+  // the complete list on this client, exactly like the artist desk.
+  const regionCards = createMemo(() => filterSearchCards(cards() || [], { print: speciesPrintFilter(print()) }));
+  const rarities = createMemo(() => uniqueSearchOptions(regionCards(), searchRarity));
+  const sets = createMemo(() => uniqueSearchOptions(regionCards(), searchSet));
+  const shown = createMemo(() => filterSearchCards(cards() || [], {
+    type: type(),
+    rarity: rarity(),
+    set: setName(),
+    sort: sort(),
+    query: query(),
+    print: speciesPrintFilter(print()),
+  }));
+  const filtersOn = () => speciesFiltersOn({
+    type: type(),
+    rarity: rarity(),
+    setName: setName(),
+    sort: sort(),
+    print: print(),
+    query: query(),
+  });
+  const offersMovers = createMemo(() => speciesOffersMovers(cards()));
+
+  function clearFilters() {
+    setQuery(SPECIES_DEFAULTS.query);
+    setType(SPECIES_DEFAULTS.type);
+    setRarity(SPECIES_DEFAULTS.rarity);
+    setSetName(SPECIES_DEFAULTS.setName);
+    setSort(SPECIES_DEFAULTS.sort);
+    setPrint(SPECIES_DEFAULTS.print);
+  }
+
+  // The print options are picked from this region's rows, like the artist desk.
+  function changePrint(code) {
+    setPrint(code);
+    setRarity('');
+    setSetName('');
+  }
 
   return (
     <div class="page desk hub-page">
@@ -94,23 +164,81 @@ function SpeciesCards(props) {
         { name: species.name },
       ]} />
       <PageHead kicker={dex(species.n)} title={species.name} />
-      <p class="result-count">
-        <Show when={ready()} fallback={<span class="wait-text">Loading…</span>}>
-          <strong>{shown().length}</strong> {species.name} cards
-        </Show>
-      </p>
+      <form
+        class="set-browse"
+        onSubmit={(event) => event.preventDefault()}
+        aria-label="Search and filter this Pokémon"
+      >
+        <div class="set-browse-bar">
+          <label class="set-search">
+            <span class="sr-only">Search this Pokémon</span>
+            <input
+              type="search"
+              value={query()}
+              onInput={(event) => setQuery(event.currentTarget.value)}
+              placeholder="Search this Pokémon…"
+              autocomplete="off"
+              enterkeyhint="search"
+            />
+            <span class="set-search-go" aria-hidden="true">
+              <svg viewBox="0 0 20 20">
+                <circle cx="8.5" cy="8.5" r="5.2" fill="none" stroke="currentColor" stroke-width="1.8" />
+                <path d="M12.4 12.4 17 17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              </svg>
+            </span>
+          </label>
+          <SearchToolbar
+            compact
+            sort={sort()}
+            onSort={setSort}
+            type={type()}
+            onType={setType}
+            rarity={rarity()}
+            onRarity={setRarity}
+            rarities={rarities()}
+            setName={setName()}
+            onSet={setSetName}
+            sets={sets()}
+            filtersOn={filtersOn()}
+            onClear={clearFilters}
+            showPrint
+            printValue={print}
+            onPrint={changePrint}
+            showMovers={offersMovers()}
+          />
+        </div>
+        <p class="result-count">
+          <Switch fallback={<span class="wait-text">Loading…</span>}>
+            <Match when={ready() && filtersOn()}>
+              <strong>{shown().length}</strong> matching{speciesSortNote(sort())}
+            </Match>
+            <Match when={ready()}>
+              <strong>{shown().length}</strong> {species.name} cards{speciesSortNote(sort())}
+            </Match>
+          </Switch>
+        </p>
+      </form>
       <Alert message={error()} />
       <Show
-        when={!(ready() && !shown().length)}
-        fallback={<EmptyDesk title={`No ${species.name} cards yet`} lede="The catalog has not listed leftover printings for this species." />}
+        when={!(ready() && cards().length && !shown().length)}
+        fallback={(
+          <EmptyDesk title="No cards match those filters" lede="Clear a filter or try a shorter name or set.">
+            <button class="btn" type="button" onClick={clearFilters}>Clear filters</button>
+          </EmptyDesk>
+        )}
       >
-        <CardSelectGrid class="grid" cards={ready() ? shown() : []}>
-          <Show when={ready()} fallback={<Repeat count={12}>{() => <SkeletonTile />}</Repeat>}>
-            <For each={shown()} keyed={(card) => card.id}>
-              {(card, index) => <CardTile card={card()} rank={index()} />}
-            </For>
-          </Show>
-        </CardSelectGrid>
+        <Show
+          when={!(ready() && !cards().length)}
+          fallback={<EmptyDesk title={`No ${species.name} cards yet`} lede="The catalog has not listed leftover printings for this species." />}
+        >
+          <CardSelectGrid class="grid" cards={ready() ? shown() : []}>
+            <Show when={ready()} fallback={<Repeat count={12}>{() => <SkeletonTile />}</Repeat>}>
+              <For each={shown()} keyed={(card) => card.id}>
+                {(card, index) => <CardTile card={card()} rank={index()} />}
+              </For>
+            </Show>
+          </CardSelectGrid>
+        </Show>
       </Show>
     </div>
   );
