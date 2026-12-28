@@ -27,6 +27,7 @@ env:
   # also the cache directory.
   VERUS_VERSION: 0.2026.12.06.d8ac11a
   VERUS_SHA256: 48b15010f46aa5a8f9bf3452dd8729643db2b99bd536dc74367310e15a156d0e
+  VERUS_TOOLCHAIN: 1.100.1-x86_64-unknown-linux-gnu
 
 jobs:
   changes:
@@ -107,7 +108,8 @@ jobs:
           # The bundle is named for the release; the directory inside it is always verus-x86-linux.
           verus="$dir/verus-x86-linux/verus"
           mkdir -p "$dir"
-          if [ -x "$verus" ]; then echo "verus is cached"; exit 0; fi
+          rustup toolchain install "$VERUS_TOOLCHAIN" --profile minimal --no-self-update
+          if [ -x "$verus" ]; then echo "verus is cached"; "$verus" --version; exit 0; fi
           rm -rf "$dir/verus-x86-linux"
           curl -fsSL --retry 3 -o "$HOME/verus.zip" \
             "https://github.com/verus-lang/verus/releases/download/release/$VERUS_VERSION/$bundle.zip"
