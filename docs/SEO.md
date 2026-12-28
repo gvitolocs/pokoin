@@ -137,9 +137,22 @@ markup that never clicks still contains the full list. Hub, set and game
 addresses are ordinary follow links; only the sign-in anchor keeps the
 `nofollow` the header already puts on `/auth`.
 
-The HTML served to crawlers on card and hub addresses does not carry this block
-yet — those desks are worker pages with their own related-links markup, not the
-SPA footer.
+The worker pages carry the block too: a card page
+(`workers/marketplace-card-og.js`) and both hub pages
+(`workers/marketplace-hub-og.js`) end their `<body>` with
+`workers/footer-block.js`, which writes the browse, sets, games and marketplace
+groups, the safety row and the legal row of `footerLinks` as plain labelled
+`<nav>` blocks — no account column, no sign-in anchor and no cookie-settings
+action, since a worker answers without a person, and addresses built by the same
+game rule the app uses. Its set rows come from
+`GET /api/marketplace-expansion-page?hero=1&limit=6` with `game=<id>` for a game
+other than Pokémon, cut off at the same timeout the page's own lookups use, and
+kept in the worker's memory for ten minutes per game, so the many pages rendered
+in a minute are answered from those rows instead of from the API. A read that
+fails, times out or answers something other than a list leaves the set column at
+its heading and its way out, is not kept, and sends the next page to the API
+again. A redirect, an unavailable answer and a not-found answer carry no block,
+and neither does a search address, which no worker answers.
 
 ## /sitemap (link graph)
 
