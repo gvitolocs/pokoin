@@ -1,13 +1,13 @@
 /** Delta-encoded base36 manifest of verified AI-healed, pixel-locked RGBA figure cutouts
  * served from `/card-images/figure-cutouts/<ver>.webp?v=<rev>` on both CDN origins.
- * Total verified versions: 3432.
+ * Total verified versions: 3434.
  * Cut-outs withdrawn after review (`scripts/data/figure-cutouts-withdrawn.txt`) are subtracted on
  * every run, so they are never listed even while their files remain in the source directory.
  * A version listed here is still refused for the printings named by
  * `market/src/figure-cutouts-denied.js`: a cut-out is one printing's picture, and the others of the
  * version are being shown something that is not theirs.
  * Regenerate via `node scripts/generate-figure-cutouts-manifest.mjs --dir <figure-cutouts> --rev <heal-N>` (--rev required). */
-export const FIGURE_CUTOUT_REV = 'heal-12';
+export const FIGURE_CUTOUT_REV = 'heal-13';
 
 export const FIGURE_CUTOUT_V_DELTAS_B36 = [
   '4pjq g c a 12 c 54 4 2 2 2 2 2 2 2 2 2 6 16 ug 2 2 2 2 2 2 2 2 2 u gi 2 2 2 2 2 2 2 2 2 2 2 4w 2a 2',
@@ -62,30 +62,30 @@ export const FIGURE_CUTOUT_V_DELTAS_B36 = [
   '6 4 6 6 y k 3fw e 340 q6 a g 2 4 2 2 6 2 2 2 2 2 2 2 4 2 2 4 6 2 2 2 2 2 6 2 2 2 2 3q0 4g 2 c 1u 10',
   '2 2e a 30 a 4 4 c 242 6 m 2 i zk 5e 4 2 2 2 2 2 2 2 2 2 2 2 6 2 2 4 2 2 2 2 2 2 2 2 74 2 4 6 2 4 2 2',
   '2 6 2 2 2 2 4 2 2 2 2 28m e ka 4y 5o0 bo 2 2 2 2 2 2 2 2k 2 2 m k 4 8i 3cg 3i 6 1y e 2 2 8 4 a a 8 6',
-  '4 6 2 6 6 6 6 4 1ga 4 mi 19g 108 2 2 2 2 4 6 2 2 2 2 2 2 2 4 2 2 2 2 2 2 2 2 2 2 2 2 23g 2 e 2g 1o 4',
-  '2 3xq 4 1g 2 2 2 2 2 2 2 2 2 2 2 4 4 2 4 2 4 2 4 8 2 4 6 2 6gu 38 a c s m 4 6 2 62 2 2 2 2 8 8 8 8 4',
-  '4 6 6 2 4 a 2 6 4 2 4 2 6 2 4 4 m 17k 6xq a 2 2 2 2 2 2 2 2 2 4 4y 2 2 4 2 2 2 2 2 6 2 6 6gs 20 2 2',
-  '2 2 2 44 2 2 12o 2 4 8 4 2 ai 2 4 2 6 6 4 4 2 2 4 4 6 ze i 4 4 g 2 c a 2 78u 2 4 2 4q i ec oi 4 2 2',
-  '4 2 2 20o 2 4 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 4 2 2 2 6 3u 4 6 2 2 2 2 2 2 2 1xo ni e 4 6m wm 2 1py o',
-  'u 10 2 8 au 1y 4 2 2 54 2 2 4 4e 2 2 1eu 2 6o j4 2 2 2 2 2 2 2 2 2 4 2 2 2 2 2 2 2 2 da 23a 8 lu 26s',
-  '2 3fi 2 2 2 2 2 po 16 1d6 2 2 2 2 2 2 4 2 2 2 2 2 2 2 4 2 no 8 a 1lm 1k6 2 2 29k 6 1o 6 5w 2 54 24 c',
-  'm 24 e 6 4 2 2 2 2 6 2 2 2 2 2 2 2 4 2 2 4 2 2 2 2 8 2 2m0 4k z4 6 4 6 4 2 2 4 1c 2 2 2 2 2 2 4 2gi',
-  'm 2ww k 2 2 2 um 2 2 2 2 2 2 2 4 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 4 2 2 2 2 2 2 2 2 2 2 2 2 2',
-  '2 2 2 2 6 7y 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 4 2 2 2 4 2 2 2 4 2',
-  '2 2 2 2 2 2 2 4 2 2 2 2 2 2 2 6 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 4 2 2 2 2 2 2 2 2 4 2 4 2 2 2 2 2 2 2',
-  '2 2 2 2 2 2 2 gg s 4 8 10s 54o 1ew p2 1wy 2 1dm 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 6 2 2 2 2 2 2 2 2 2',
-  '46 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 4 2 2 2 2 2 2 90 fi zi 16 ek 2 1b8 i 3b6 e 6 hq 2 2 4 6 6k',
-  '2 e 8a g2 8 co 13g jm 2 2 2 2 2 4 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 jk i 4 2 81u 2',
-  'e 1i 24c 14y 2 2 2 2 6 1jy 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 4 2 2 6 2 2 6 2 4 2 2 2 4 2 2 2 2 2 2 2 2',
-  '1uu 96 3dm 154 7g 2 2 2 2 2 2 2 2 2 2 4 2 2 2 2 2 2 2 2 2 2 6m 3be 8k 1lk 2 2 2 2 2 2 2 2 2 2 2 2 2',
-  '2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 4 2 4 2 2 1ia i xq 4 ha y 6 4 aq e b2 qu 10 12 6 i q 2 2dy yi 5y 1a',
-  '1s 1s 8m 6 96 98 7u 6 c 6 4 c 2 4 c 8 2 e 4 2 a 4 6 4s 2 1a0 2 4r4 4o 4 2 2 2 2 2 2 2 2 2 2 2 2 2 2',
-  '2 2 2 2 2 2 2 2 2 2 2 4 2 2 2 2 2 2 15a 7e 25e 2 2 2 2 2 2 2 2 bz4 2q 86 e e 2fu 2 2 2 2 2 2 2 7g sw',
-  'y r6 44 i4 2 2 2 2 2 2 2 4 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 14e 4zi 2 k 2 e 2 2 2',
-  'e2 2 12 4 2 2 c 2 2 2s8 o 8 4 44 2 2 2ci ds 6 2 2 6 4 4 2lc 2ti 32 3y 2 2 2 4 34 2 2 2 2 2 4 2 2 2 2',
-  '2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 8 2 2 2 2 47k 3w e e 13c 48 2 6 2 2 4 4 2 2 2 2 2 2 2 4 2 2 2 2 4 2 2',
-  '10a 7pm 13m 54 w4 2s 2 2 2 70e 5a 4 4 yc g 31k 6 1fo 364 1ds 2 2 2 2 2 4 2 2 4 2 2 2 2 2 2 2 2 2 2 4',
-  '2 2 8 4 2 2 2',
+  '4 6 2 6 6 6 6 4 1ga 4 mi 19g va 4y 2 2 2 2 4 6 2 2 2 2 2 2 2 4 2 2 2 2 2 2 2 2 2 2 2 2 23g 2 e 2g 1o',
+  '4 2 3xq 4 1g 2 2 2 2 2 2 2 2 2 2 2 4 4 2 4 2 4 2 4 8 2 4 6 2 6gu 38 a c s m 4 6 2 62 2 2 2 2 8 8 8 8',
+  '4 4 6 6 2 4 a 2 6 4 2 4 2 6 2 4 4 m 17k 6xq a 2 2 2 2 2 2 2 2 2 4 4y 2 2 4 2 2 2 2 2 6 2 6 6gs 20 2',
+  '2 2 2 2 44 2 2 12o 2 4 8 4 2 ai 2 4 2 6 6 4 4 2 2 4 4 6 ze i 4 4 g 2 c a 2 78u 2 4 2 4q i ec oi 4 2',
+  '2 4 2 2 20o 2 4 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 4 2 2 2 6 3u 4 6 2 2 2 2 2 2 2 1xo ni e 4 6m wm 2 1py',
+  'o u 10 2 8 au 1y 4 2 2 54 2 2 4 4e 2 2 1eu 2 6o j4 2 2 2 2 2 2 2 2 2 4 2 2 2 2 2 2 2 2 da 23a 8 lu',
+  '26s 2 3fi 2 2 2 2 2 po 16 1d6 2 2 2 2 2 2 4 2 2 2 2 2 2 2 4 2 no 8 a 1lm 1k6 2 2 29k 6 1o 6 5w 2 54',
+  '24 c m 24 e 6 4 2 2 2 2 6 2 2 2 2 2 2 2 4 2 2 4 2 2 2 2 8 2 2m0 4k z4 6 4 6 4 2 2 4 1c 2 2 2 2 2 2 4',
+  '2gi m 2ww k 2 2 2 um 2 2 2 2 2 2 2 4 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 4 2 2 2 2 2 2 2 2 2 2 2',
+  '2 2 2 2 2 2 6 7y 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 4 2 2 2 4 2 2 2',
+  '4 2 2 2 2 2 2 2 2 4 2 2 2 2 2 2 2 6 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 4 2 2 2 2 2 2 2 2 4 2 4 2 2 2 2 2',
+  '2 2 2 2 2 2 2 2 2 gg s 4 8 10s 54o 1ew p2 1wy 2 1co y 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 6 2 2 2 2 2 2',
+  '2 2 2 46 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 4 2 2 2 2 2 2 90 fi zi 16 ek 2 1b8 i 3b6 e 6 hq 2 2 4',
+  '6 6k 2 e 8a g2 8 co 13g jm 2 2 2 2 2 4 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 jk i 4 2',
+  '81u 2 e 1i 24c 14y 2 2 2 2 6 1jy 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 4 2 2 6 2 2 6 2 4 2 2 2 4 2 2 2 2 2',
+  '2 2 2 1uu 96 3dm 154 7g 2 2 2 2 2 2 2 2 2 2 4 2 2 2 2 2 2 2 2 2 2 6m 3be 8k 1lk 2 2 2 2 2 2 2 2 2 2',
+  '2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 4 2 4 2 2 1ia i xq 4 ha y 6 4 aq e b2 qu 10 12 6 i q 2 2dy yi',
+  '5y 1a 1s 1s 8m 6 96 98 7u 6 c 6 4 c 2 4 c 8 2 e 4 2 a 4 6 4s 2 1a0 2 4r4 4o 4 2 2 2 2 2 2 2 2 2 2 2',
+  '2 2 2 2 2 2 2 2 2 2 2 2 2 2 4 2 2 2 2 2 2 15a 7e 25e 2 2 2 2 2 2 2 2 bz4 2q 86 e e 2fu 2 2 2 2 2 2 2',
+  '7g sw y r6 44 i4 2 2 2 2 2 2 2 4 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 14e 4zi 2 k 2 e 2',
+  '2 2 e2 2 12 4 2 2 c 2 2 2s8 o 8 4 44 2 2 2ci ds 6 2 2 6 4 4 2lc 2ti 32 3y 2 2 2 4 34 2 2 2 2 2 4 2 2',
+  '2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 8 2 2 2 2 47k 3w e e 13c 48 2 6 2 2 4 4 2 2 2 2 2 2 2 4 2 2 2 2 4',
+  '2 2 10a 7pm 13m 54 w4 2s 2 2 2 70e 5a 4 4 yc g 31k 6 1fo 364 1ds 2 2 2 2 2 4 2 2 4 2 2 2 2 2 2 2 2 2',
+  '2 4 2 2 8 4 2 2 2',
 ].join(' ');
 
 export const FIGURE_CUTOUT_EXTRA = [];
