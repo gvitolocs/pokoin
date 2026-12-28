@@ -1,15 +1,25 @@
 import { createSignal, For, Show } from 'solid-js';
 import { formatPknNumber } from '@market/api.js';
 import {
+  AMBASSADOR_CONTACT,
+  AMBASSADOR_MISSIONS_TO_UNLOCK,
+  COMPARISON,
+  PERKS,
+  applyMailto,
+} from '@market/ambassador-program.js';
+import { brandSrc } from '@market/brand-assets.js';
+import {
+  COLLECTOR_PROGRESS,
   INVITE_STATUS_LABEL,
   REFERRAL_CLAIM_WINDOW_DAYS,
   REFERRAL_REWARD_PKN,
   inviteLink,
 } from '@market/referral.js';
 import '@market/referral.css';
+import { MissionGrid, TierLadder, TrainerCard } from '../components/AmbassadorProgress.jsx';
+import AuthLink from '../components/AuthLink.jsx';
 import CopyFeedback from '../components/CopyFeedback.jsx';
 import { Alert, DeskPanel } from '../components/Desk.jsx';
-import SignedIn from '../components/SignedIn.jsx';
 import { createReferral } from '../lib/referral.js';
 import { signedIn } from '../stores/auth.js';
 
@@ -56,35 +66,53 @@ function ShareLink(props) {
   );
 }
 
-function InviteDesk() {
+/** /invite: unified Invite & Earn + Ambassador program page. */
+export default function Invite() {
+  document.title = 'Invite & Ambassadors · Pokoin';
   const { data, error, code } = createReferral(signedIn);
   const link = () => inviteLink(code());
   const stats = () => data()?.stats || { invited: 0, pending: 0, activated: 0, earnedPkn: 0 };
+  const progress = () => data()?.ambassador || (signedIn() ? COLLECTOR_PROGRESS : null);
 
   return (
-    <div class="page referral-page">
+    <div class="page referral-page amb-page">
       <section class="referral-hero">
         <div class="referral-hero-copy">
-          <p class="referral-kicker">Invite &amp; Earn</p>
+          <p class="referral-kicker">Invite &amp; Ambassadors</p>
           <h1>Bring a collector. You both get {REFERRAL_REWARD_PKN} PKN.</h1>
           <p class="referral-lede">
-            When someone joins with your link and completes a first purchase or a first sale,
-            Pokoin pays {REFERRAL_REWARD_PKN} PKN to each of you.
+            Share your invite link for {REFERRAL_REWARD_PKN} PKN each after a friend&rsquo;s first purchase or sale —
+            or complete {AMBASSADOR_MISSIONS_TO_UNLOCK} community missions to unlock the Pokoin Ambassador badge and perks.
           </p>
-          <Show when={error() && !data()}><Alert>{error()}</Alert></Show>
-          <Show when={!link() && !data() && !error()}><div class="referral-link is-loading"><div class="skeleton-line" /></div></Show>
-          <Show when={link()}><ShareLink link={link()} /></Show>
-          <Show when={data() && !link()}>
-            <Alert>
-              Your invite link is your Pokoin username. <a href="/profile">Pick a username on your profile</a> to get one.
-            </Alert>
+          <Show
+            when={signedIn()}
+            fallback={(
+              <div class="referral-cta-row">
+                <AuthLink class="btn" to="/auth?from=%2Finvite">Sign in for your invite link</AuthLink>
+                <a class="btn ghost" href={applyMailto('')}>Apply to be an Ambassador</a>
+              </div>
+            )}
+          >
+            <Show when={error() && !data()}><Alert>{error()}</Alert></Show>
+            <Show when={!link() && !data() && !error()}><div class="referral-link is-loading"><div class="skeleton-line" /></div></Show>
+            <Show when={link()}><ShareLink link={link()} /></Show>
+            <Show when={data() && !link()}>
+              <Alert>
+                Your invite link is your Pokoin username. <a href="/profile">Pick a username on your profile</a> to get one.
+              </Alert>
+            </Show>
           </Show>
         </div>
-        <dl class="referral-stats">
-          <div><dt>Invited</dt><dd>{stats().invited}</dd></div>
-          <div><dt>Activated</dt><dd>{stats().activated}</dd></div>
-          <div><dt>Earned</dt><dd>{formatPknNumber(stats().earnedPkn)} <small>PKN</small></dd></div>
-        </dl>
+        <Show
+          when={signedIn()}
+          fallback={<img class="referral-hero-art" src={brandSrc('pokoin-mascot.svg')} alt="" aria-hidden="true" />}
+        >
+          <dl class="referral-stats">
+            <div><dt>Invited</dt><dd>{stats().invited}</dd></div>
+            <div><dt>Activated</dt><dd>{stats().activated}</dd></div>
+            <div><dt>Earned</dt><dd>{formatPknNumber(stats().earnedPkn)} <small>PKN</small></dd></div>
+          </dl>
+        </Show>
       </section>
 
       <Show when={data()?.referredBy}>
@@ -110,37 +138,98 @@ function InviteDesk() {
         </For>
       </ol>
 
-      <DeskPanel flush title={`Your invites${stats().invited ? ` · ${stats().invited}` : ''}`} class="referral-list-panel">
-        <Show
-          when={data()?.invited?.length}
-          fallback={<p class="page-lede referral-empty">No invites yet. Share your link — invites show up here as soon as someone joins.</p>}
-        >
-          <ul class="referral-list">
-            <For each={data().invited}>
-              {(row) => (
-                <li class={`is-${row.status}`}>
-                  <span class="referral-list-who">
-                    <strong>@{row.username || 'collector'}</strong>
-                    <span>
-                      Joined {shortDate(row.claimedAt)}
-                      {row.rewardedAt ? ` · first ${row.kind === 'sale' ? 'sale' : 'purchase'} ${shortDate(row.rewardedAt)}` : ''}
+      <Show when={signedIn()}>
+        <DeskPanel flush title={`Your invites${stats().invited ? ` · ${stats().invited}` : ''}`} class="referral-list-panel">
+          <Show
+            when={data()?.invited?.length}
+            fallback={<p class="page-lede referral-empty">No invites yet. Share your link — invites show up here as soon as someone joins.</p>}
+          >
+            <ul class="referral-list">
+              <For each={data().invited}>
+                {(row) => (
+                  <li class={`is-${row.status}`}>
+                    <span class="referral-list-who">
+                      <strong>@{row.username || 'collector'}</strong>
+                      <span>
+                        Joined {shortDate(row.claimedAt)}
+                        {row.rewardedAt ? ` · first ${row.kind === 'sale' ? 'sale' : 'purchase'} ${shortDate(row.rewardedAt)}` : ''}
+                      </span>
                     </span>
-                  </span>
-                  <span class="referral-list-status">{INVITE_STATUS_LABEL[row.status] || row.status}</span>
-                  <strong class="referral-list-earned">{row.earnedPkn ? `+${formatPknNumber(row.earnedPkn)} PKN` : '—'}</strong>
-                </li>
-              )}
-            </For>
-          </ul>
-        </Show>
-      </DeskPanel>
+                    <span class="referral-list-status">{INVITE_STATUS_LABEL[row.status] || row.status}</span>
+                    <strong class="referral-list-earned">{row.earnedPkn ? `+${formatPknNumber(row.earnedPkn)} PKN` : '—'}</strong>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </Show>
+        </DeskPanel>
+      </Show>
+
+      <Show when={progress()}>{(value) => <TrainerCard progress={value()} username={code()} />}</Show>
+
+      <section class="amb-section">
+        <h2>Three ways to grow with Pokoin</h2>
+        <div class="amb-compare" role="table" aria-label="Referral, Ambassador and Distributor compared">
+          <div class="amb-compare-row is-head" role="row">
+            <span role="columnheader" />
+            <span role="columnheader">Invite &amp; Earn</span>
+            <span role="columnheader" class="is-amb">Ambassador</span>
+            <span role="columnheader">Distributor</span>
+          </div>
+          <For each={COMPARISON}>
+            {(row) => (
+              <div class="amb-compare-row" role="row">
+                <span role="rowheader">{row.label}</span>
+                <span role="cell">{row.referral}</span>
+                <span role="cell" class="is-amb">{row.ambassador}</span>
+                <span role="cell">{row.distributor}</span>
+              </div>
+            )}
+          </For>
+        </div>
+        <p class="referral-fine">
+          Invite &amp; Earn is open to everyone: {REFERRAL_REWARD_PKN} PKN for you and your friend after their first purchase or sale.
+          Distributors are commercial partners by agreement.
+        </p>
+      </section>
+
+      <section class="amb-section">
+        <h2>Ambassador missions</h2>
+        <p class="amb-section-lede">Complete any {AMBASSADOR_MISSIONS_TO_UNLOCK} to become an Ambassador. The Pokoin team verifies each one; referrals count themselves.</p>
+        <MissionGrid
+          completed={progress() ? progress().completed : null}
+          activatedReferrals={progress()?.activatedReferrals || 0}
+          referralTarget={progress()?.referralTarget || 3}
+        />
+      </section>
+
+      <Show when={!progress()}>
+        <section class="amb-section">
+          <h2>Your path</h2>
+          <TierLadder tier="collector" />
+        </section>
+      </Show>
+
+      <section class="amb-section">
+        <h2>Perks</h2>
+        <ul class="amb-perks">
+          <For each={PERKS}>
+            {(perk) => (
+              <li>
+                <strong>{perk.title}</strong>
+                <span>{perk.text}</span>
+              </li>
+            )}
+          </For>
+        </ul>
+      </section>
 
       <section class="referral-ambassador-cta">
         <div>
-          <strong>Want to do more for the community?</strong>
-          <span>Become a Pokoin Ambassador: complete missions, level up, unlock perks.</span>
+          <strong>Ready to apply or verify a mission?</strong>
+          <span>Send your username and details to {AMBASSADOR_CONTACT} and we will update your progress.</span>
         </div>
-        <a class="btn ghost" href="/ambassadorprogram">Ambassador program</a>
+        <a class="btn" href={applyMailto(code())}>Contact {AMBASSADOR_CONTACT}</a>
       </section>
 
       <p class="referral-fine">
@@ -149,15 +238,5 @@ function InviteDesk() {
         from the Pokoin treasury, and appear in your balance and ledger.
       </p>
     </div>
-  );
-}
-
-/** /invite. The session hint paints before Firebase answers. */
-export default function Invite() {
-  document.title = 'Invite & Earn · Pokoin';
-  return (
-    <SignedIn early from="/invite">
-      <InviteDesk />
-    </SignedIn>
   );
 }

@@ -15,7 +15,6 @@ const LanguageHub = lazy(() => import('../pages/LanguageHub.jsx'));
 const Guides = lazy(() => import('../pages/Guides.jsx'));
 const Products = lazy(() => import('../pages/Products.jsx'));
 const Watchlist = lazy(() => import('../pages/Watchlist.jsx'));
-const Explore = lazy(() => import('../pages/Explore.jsx'));
 const Artist = lazy(() => import('../pages/Artist.jsx'));
 const Seller = lazy(() => import('../pages/Seller.jsx'));
 const Site = lazy(() => import('../pages/Site.jsx'));
@@ -29,7 +28,7 @@ const CompetitivePlayers = lazy(() => import('../pages/CompetitivePlayers.jsx'))
 const CompetitiveCards = lazy(() => import('../pages/CompetitiveCards.jsx'));
 
 export default [
-  { path: '/marketplace/explore', component: Explore },
+  { path: '/marketplace/explore', component: RedirectTo, info: { to: '/marketplace/search' } },
   { path: '/marketplace/watchlist', component: Watchlist },
   { path: '/favorites', component: Watchlist },
   { path: '/product', component: RedirectTo, info: { to: '/product/box' } },
@@ -50,13 +49,13 @@ export default [
   { path: '/marketplace/:lang/rarities/:slug?', component: RarityHub },
   { path: '/marketplace/:lang/languages/:slug?', component: LanguageHub },
   { path: '/marketplace/:lang/guides/:slug?', component: Guides },
-  { path: '/docs', component: Site },
+  { path: '/docs', component: RedirectTo, info: { to: '/about' } },
   { path: '/contact', component: Site },
   { path: '/privacy', component: Site },
   // Chrome Web Store privacy-policy URL for the Pokoin Sniper extension.
   { path: '/extension/privacy', component: Site },
-  { path: '/earn', component: Site },
-  { path: '/whitepaper', component: Site },
-  { path: '/health', component: Site },
+  { path: '/earn', component: RedirectTo, info: { to: '/invite' } },
+  { path: '/whitepaper', component: RedirectTo, info: { to: '/about' } },
+  { path: '/health', component: RedirectTo, info: { to: '/about' } },
   { path: '/sitemap', component: SiteMap },
 ];

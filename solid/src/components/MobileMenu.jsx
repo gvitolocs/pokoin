@@ -142,7 +142,6 @@ export default function MobileMenu(props) {
         <ul>
           <Row to="/marketplace" icon={ICO.market} label="Marketplace" onClose={close} />
           <Row to="/cardgts" mark="buysell" label="CardGTS" onClose={close} />
-          <Row to="/marketplace/explore" icon={ICO.explore} label="Explore" onClose={close} />
           <Show when={props.competitive}>
             <Row to="/marketplace/competitive" icon={ICO.trophy} label="Competitive" onClose={close} />
           </Show>
@@ -171,16 +170,12 @@ export default function MobileMenu(props) {
           <Show when={props.signedIn}>
             <Row to={props.paths.profile} icon={ICO.profile} label="Profile" onClose={close} />
           </Show>
-          <Show when={props.admin}>
-            <Row to={props.paths.admin} icon={ICO.admin} label="Admin" onClose={close} />
-          </Show>
         </ul>
       </section>
 
       <footer class="mm-foot">
-        <MenuLink class="mm-foot-link" href={props.homeHref} onClick={close}>Home</MenuLink>
-        <MenuLink class="mm-foot-link" to={props.paths.forum} onClick={close}>Forum</MenuLink>
-        <MenuLink class="mm-foot-link" to="/sitemap" onClick={close}>Site map</MenuLink>
+        <MenuLink class="mm-foot-link" to="/invite" onClick={close}>Invite &amp; Ambassadors</MenuLink>
+        <MenuLink class="mm-foot-link" to="/flex" onClick={close}>Pokoin Flex</MenuLink>
         <MenuLink class="mm-foot-link" to={props.paths.protection} onClick={close}>Buyer protection</MenuLink>
       </footer>
     </nav>

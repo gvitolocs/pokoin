@@ -1,4 +1,4 @@
-import { POKOIN_CHAIN_ID, POKOIN_RPC } from './wallet-chain.js';
+import { POKOIN_RPC } from './wallet-chain.js';
 
 const PRIVACY_EFFECTIVE = 'Effective October 23, 2026';
 
@@ -16,26 +16,13 @@ const EXTENSION_PRIVACY_SECTIONS = [
   ['Pokoin Sniper extension: your choices', 'The on-page panel and scans run only on supported card marketplace pages. Removing the extension from Chrome deletes everything it stored on your device. To access, correct or delete data stored on Pokoin servers, including your watchlist and Cardmarket observations, email contact@pokoin.com.'],
 ];
 
-/** Copy for the static Site pages (/docs, /contact, /privacy, /extension/privacy, /earn, /whitepaper, /health); shared by both UIs. */
+/** Copy for the static Site pages (/contact, /privacy, /extension/privacy). */
 export const SITE_PAGES = {
-  '/docs': {
-    eyebrow: 'Network',
-    title: 'Host a node',
-    lead: 'PokoinPoS is permissioned proof-of-stake. Public RPC and explorer stay off this SPA.',
-    body: [
-      ['Overview', 'Peers vote, marketplace API sits in front of Postgres, PKN is the native gas.'],
-      ['Run a node', 'Docker peer images live in the chain repo. Do not point api.pokoin.com at a new region until restore is verified.'],
-      ['Wallets', `Injected wallets use chain ID ${POKOIN_CHAIN_ID} and ${POKOIN_RPC}.`],
-      ['Health', 'Use /health here or the live RPC. Explorer is Caddy, not Vercel.'],
-      ['Operators', 'Two bootstrap peers are live. Hosting a node is documented; new operators are approved — there is no open intake form.'],
-      ['Security pass', 'The 28 May 2026 security pass is an official PokoinPoS report from Go-native tools (/audit/PokoinPOS_Official_Security_Audit_2026-05-28.pdf). It is not a paid third-party audit.'],
-    ],
-  },
   '/contact': {
     eyebrow: 'Support',
     title: 'Contact',
-    lead: 'Email contact@pokoin.com. Forum is public for collectors.',
-    body: [['Forum', 'Open /forum to read. Posting needs a signed-in account.']],
+    lead: 'Email contact@pokoin.com for account, order, or privacy requests.',
+    body: [['Support', 'Reach us at contact@pokoin.com or via Messages inside your Pokoin account.']],
   },
   '/privacy': {
     eyebrow: PRIVACY_EFFECTIVE,
@@ -67,30 +54,12 @@ export const SITE_PAGES = {
       ['Contact', 'For privacy questions or requests, contact Pokoin at contact@pokoin.com.'],
     ],
   },
-  '/earn': {
-    eyebrow: 'PKN',
-    title: 'Earn PKN',
-    lead: 'List cards for PKN. Host a peer if you are vetted. Do not invent yield numbers.',
-    body: [['Sell', 'Inventory and the card desk List form are the honest path.']],
-  },
-  '/whitepaper': {
-    eyebrow: 'Docs',
-    title: 'Whitepaper',
-    lead: 'Chain ID 26062026. Permissioned PoS. Security PDF is Go-native tooling, not a paid third-party audit.',
-    body: [['Audit', 'See /audit/PokoinPOS_Official_Security_Audit_2026-05-28.pdf on the landing host.']],
-  },
-  '/health': {
-    eyebrow: 'Network',
-    title: 'Health',
-    lead: 'RPC probe from this browser. Explorer stays on explorer.pokoin.com.',
-    body: [],
-  },
 };
 
-/** The page for a pathname; unknown paths read as /docs. */
+/** The page for a pathname; unknown paths read as /privacy. */
 export function sitePage(pathname) {
-  const path = String(pathname || '').replace(/\/$/, '') || '/docs';
-  return { path, page: SITE_PAGES[path] || SITE_PAGES['/docs'] };
+  const path = String(pathname || '').replace(/\/$/, '') || '/privacy';
+  return { path, page: SITE_PAGES[path] || SITE_PAGES['/privacy'] };
 }
 
 /** One eth_chainId probe against the public RPC, as the status line /health shows. */

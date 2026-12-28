@@ -16,6 +16,7 @@ import {
   orderMoneyLabel,
   orderStamp,
   refundedLabel,
+  sortOrdersByDate,
   watchOrders,
 } from '@market/order-rows.js';
 import {
@@ -31,20 +32,25 @@ import { trackJourney } from '@market/ux-journey.js';
 import { Alert, DeskPanel, EmptyDesk, SkeletonThreads } from '../components/Desk.jsx';
 import RequireSignIn from '../components/RequireSignIn.jsx';
 import RowThumb from '../components/inventory/RowThumb.jsx';
+import SalesHistoryPanel from '../components/orders/SalesHistoryPanel.jsx';
 import StockNav from '../components/StockNav.jsx';
 import { authUser, getBearer } from '../stores/auth.js';
 import { settleCheckout } from '../stores/cart-actions.js';
+import { allowMypokoinPreview, MYPOKOIN_PREVIEW_BANNER } from './mypokoin-preview.js';
 
 function OrdersDesk(props) {
   const uid = () => String(authUser()?.uid || '');
   const [bought, setBought] = createSignal(null);
   const [sold, setSold] = createSignal(null);
+  const [salesMetrics, setSalesMetrics] = createSignal([]);
+  const [focusSaleId, setFocusSaleId] = createSignal('');
   const [error, setError] = createSignal('');
   const [busyId, setBusyId] = createSignal('');
   const [addresses, setAddresses] = createSignal({});
   const [trackingDraft, setTrackingDraft] = createSignal({});
   const [now, setNow] = createSignal(Date.now());
   const [archived, setArchived] = createSignal(false);
+  const tab = () => props.tab || 'all';
 
   createEffect(uid, (id) => {
     if (!id) {
@@ -133,8 +139,20 @@ function OrdersDesk(props) {
     },
   );
 
-  const allRows = createMemo(() => visibleOrders(mergeOrders(bought(), sold()), uid()));
+  const allRows = createMemo(() => {
+    if (tab() === 'purchases') return sortOrdersByDate(bought() || []);
+    return visibleOrders(mergeOrders(bought(), sold()), uid());
+  });
   const rows = createMemo(() => filterOrdersByArchive(allRows(), archived()));
+  const navMetrics = () => {
+    if (tab() === 'sales') return salesMetrics();
+    if (bought() == null && sold() == null) return [];
+    return [
+      { value: (bought() || []).length, label: 'Purchases' },
+      { value: (sold() || []).length, label: 'Sales' },
+      { value: allRows().length, label: tab() === 'purchases' ? 'Purchases' : 'Orders' },
+    ];
+  };
 
   async function run(orderId, fn) {
     setBusyId(orderId);
@@ -161,27 +179,39 @@ function OrdersDesk(props) {
 
   return (
     <div class="page desk mypokoin">
+      <Show when={props.preview}>
+        <p class="seller-preview-banner" role="status">{MYPOKOIN_PREVIEW_BANNER}</p>
+      </Show>
       <StockNav
-        title="Orders"
-        lede="Purchases and sales, with escrow still in progress."
-        metrics={bought() != null || sold() != null ? [
-          { value: (bought() || []).length, label: 'Purchases' },
-          { value: (sold() || []).length, label: 'Sales' },
-          { value: allRows().length, label: 'Orders' },
-        ] : []}
+        title={tab() === 'sales' ? 'Sold history' : tab() === 'purchases' ? 'Purchases' : 'Orders'}
+        lede={tab() === 'sales'
+          ? 'Every card that sold on Pokoin and CardTrader, with tracking and refunds.'
+          : 'Purchases and sales, with escrow still in progress.'}
+        metrics={navMetrics()}
       >
+        <div class="order-archive-toggle" role="tablist" aria-label="Order view">
+          <button type="button" role="tab" class={{ on: tab() === 'all' }} aria-selected={tab() === 'all'} onClick={() => props.onTab('all')}>All</button>
+          <button type="button" role="tab" class={{ on: tab() === 'purchases' }} aria-selected={tab() === 'purchases'} onClick={() => props.onTab('purchases')}>Purchases</button>
+          <button type="button" role="tab" class={{ on: tab() === 'sales' }} aria-selected={tab() === 'sales'} onClick={() => props.onTab('sales')}>Sales</button>
+        </div>
         <a class="btn ghost" href="/protection">Buyer protection</a>
-        <a class="btn ghost" href="/bought">Buy history</a>
-        <a class="btn ghost" href="/sales">Sold history</a>
         <a class="btn ghost" href="/cart">Cart</a>
       </StockNav>
+      <Show when={tab() === 'sales'}>
+        <SalesHistoryPanel
+          preview={props.preview}
+          focusSaleId={focusSaleId()}
+          onMetrics={setSalesMetrics}
+        />
+      </Show>
+      <Show when={tab() !== 'sales'}>
       <Alert>{error()}</Alert>
       <Show when={props.notice}><p class="desk-ok">{props.notice}</p></Show>
       <Show when={bought() == null && sold() == null && !error()}>
         <DeskPanel title="History"><SkeletonThreads rows={6} /></DeskPanel>
       </Show>
       <Show when={(bought() != null || sold() != null) && !allRows().length}>
-        <EmptyDesk title="No orders yet" lede="Checkout a native listing with site PKN or Stripe.">
+        <EmptyDesk title={tab() === 'purchases' ? 'No purchases yet' : 'No orders yet'} lede="Checkout a native listing with site PKN or Stripe.">
           <a class="btn" href="/marketplace">Shop</a>
         </EmptyDesk>
       </Show>
@@ -296,7 +326,16 @@ function OrdersDesk(props) {
                         </button>
                       </Show>
                       <Show when={flags().seller && (flags().paid || flags().escrow)}>
-                        <a class="btn ghost" href={`/sales#${row.id}`}>Refund</a>
+                        <button
+                          class="btn ghost"
+                          type="button"
+                          onClick={() => {
+                            setFocusSaleId(row.id);
+                            props.onTab('sales');
+                          }}
+                        >
+                          Refund
+                        </button>
                       </Show>
                       <Show when={flags().buyer && (flags().escrow || (flags().eur && flags().paid))}>
                         <button
@@ -351,22 +390,38 @@ function OrdersDesk(props) {
           </div>
         </DeskPanel>
       </Show>
+      </Show>
     </div>
   );
 }
 
-/** /orders: bought and sold orders, live from Firestore. */
+/** /orders (and /sales): unified purchases, escrow orders, and sold history. */
 export default function Orders() {
   const location = useLocation();
-  const [, setSearchParams] = useSearchParams();
+  const [params, setSearchParams] = useSearchParams();
   const [notice, setNotice] = createSignal('');
   const [focusOrder, setFocusOrder] = createSignal('');
   // Order whose cart rows still need removing once its Firestore doc arrives.
   const [settleOrder, setSettleOrder] = createSignal('');
   let settledSession = '';
 
-  onSettled(() => {
-    document.title = 'Orders · Pokoin';
+  const tab = () => {
+    const raw = String(params.tab || '').toLowerCase();
+    if (raw === 'purchases' || raw === 'bought') return 'purchases';
+    if (raw === 'sales' || raw === 'sold') return 'sales';
+    if (/^\/sales(?:\/|$)/.test(location.pathname)) return 'sales';
+    return 'all';
+  };
+  const setTab = (next) => {
+    setSearchParams({ tab: next === 'all' ? undefined : next }, { replace: true });
+  };
+
+  createEffect(tab, (active) => {
+    document.title = active === 'sales'
+      ? 'Sold history · Pokoin'
+      : active === 'purchases'
+        ? 'Purchases · Pokoin'
+        : 'Orders · Pokoin';
   });
 
   // Back from Stripe (?eur_session=…&order=…): the cards are held for this
@@ -374,8 +429,8 @@ export default function Orders() {
   // Stripe's webhook confirms — the row updates live.
   createEffect(
     () => {
-      const params = new URLSearchParams(location.search);
-      return [String(params.get('eur_session') || '').trim(), String(params.get('order') || '').trim()];
+      const sp = new URLSearchParams(location.search);
+      return [String(sp.get('eur_session') || '').trim(), String(sp.get('order') || '').trim()];
     },
     ([eurSession, returnedOrder]) => {
       if (!eurSession || settledSession === eurSession) return;
@@ -387,14 +442,33 @@ export default function Orders() {
     },
   );
 
+  const preview = () => untrack(() => allowMypokoinPreview(params));
+
   return (
-    <RequireSignIn>
+    <Show
+      when={preview()}
+      fallback={(
+        <RequireSignIn>
+          <OrdersDesk
+            tab={tab()}
+            onTab={setTab}
+            notice={notice()}
+            focusOrder={focusOrder()}
+            settleOrder={settleOrder()}
+            onCartSettled={() => setSettleOrder('')}
+          />
+        </RequireSignIn>
+      )}
+    >
       <OrdersDesk
+        preview
+        tab={tab()}
+        onTab={setTab}
         notice={notice()}
         focusOrder={focusOrder()}
         settleOrder={settleOrder()}
         onCartSettled={() => setSettleOrder('')}
       />
-    </RequireSignIn>
+    </Show>
   );
 }
