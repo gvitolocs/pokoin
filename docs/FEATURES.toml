@@ -128,7 +128,7 @@ status = "proved"
 id = "crypto-pkn-purchase"
 name = "User buys PKN with crypto"
 money = true
-entry = ["solid/src/pages/Exchange.jsx", "solid/src/pages/Wallet.jsx", "market/src/api.js"]
+entry = ["solid/src/pages/Wallet.jsx", "market/src/api.js"]
 proof = ["pokoin-rust/crates/commerce/src/domain/crypto.rs::purchase_quote_applies_asset_specific_fees"]
 status = "partial"
 
@@ -136,7 +136,7 @@ status = "partial"
 id = "crypto-pkn-sale"
 name = "User sells PKN for crypto"
 money = true
-entry = ["solid/src/pages/Exchange.jsx", "market/src/api.js"]
+entry = ["solid/src/pages/Wallet.jsx", "market/src/api.js"]
 proof = ["pokoin-rust/crates/commerce/src/domain/crypto.rs::sale_quote_inverts_the_purchase_math"]
 status = "partial"
 
@@ -144,7 +144,7 @@ status = "partial"
 id = "wpkn-exchange"
 name = "User swaps PKN and wPKN at a quoted price"
 money = true
-entry = ["solid/src/pages/Exchange.jsx", "market/src/api.js"]
+entry = ["solid/src/pages/Wallet.jsx", "market/src/api.js"]
 proof = ["pokoin-rust/crates/commerce/src/domain/wpkn.rs::quote_applies_spread_plus_size_impact"]
 status = "partial"
 
@@ -551,7 +551,7 @@ status = "partial"
 id = "forum-chat-social"
 name = "Users post in the forum, message each other, comment on news"
 money = false
-entry = ["solid/src/pages/Forum.jsx", "solid/src/pages/Messages.jsx"]
+entry = ["solid/src/pages/Messages.jsx"]
 proof = ["pokoin-rust/crates/accounts/tests/router_contract.rs"]
 status = "partial"
 

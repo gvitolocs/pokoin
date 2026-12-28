@@ -7,10 +7,8 @@ import RedirectTo from '../pages/RedirectTo.jsx';
  * Every page is its own chunk. React registered each path with and without a
  * trailing slash; the Solid router matches both.
  */
-const Stock = lazy(() => import('../pages/Stock.jsx'));
 const Join = lazy(() => import('../pages/Join.jsx'));
 const Invite = lazy(() => import('../pages/Invite.jsx'));
-const AmbassadorProgram = lazy(() => import('../pages/AmbassadorProgram.jsx'));
 const EmailPreferences = lazy(() => import('../pages/EmailPreferences.jsx'));
 const ExtensionAuthBridge = lazy(() => import('../pages/ExtensionAuthBridge.jsx'));
 const ExtensionDownload = lazy(() => import('../pages/ExtensionDownload.jsx'));
@@ -36,10 +34,10 @@ const SyncJobs = lazy(async () => { await loadMypokoinPreview(); return import('
 const PurchasesTax = lazy(async () => { await loadMypokoinPreview(); return import('../pages/PurchasesTax.jsx'); });
 
 export default [
-  { path: '/stock', component: Stock },
+  { path: '/stock', component: RedirectTo, info: { to: '/mypokoin' } },
   { path: '/join/:code', component: Join },
   { path: '/invite', component: Invite },
-  { path: '/ambassadorprogram', component: AmbassadorProgram },
+  { path: '/ambassadorprogram', component: RedirectTo, info: { to: '/invite' } },
   { path: '/email-preferences', component: EmailPreferences },
   { path: '/extension/auth-bridge', component: ExtensionAuthBridge },
   // Silver-only Chrome extension download; the zip itself is GET /api/extension-download.
@@ -76,7 +74,7 @@ export default [
   { path: '/sell', component: RedirectTo, info: { to: '/mypokoin' } },
   { path: '/collection', component: RedirectTo, info: { to: '/mypokoin/collection' } },
   { path: '/safe', component: RedirectTo, info: { to: '/mypokoin/safe' } },
-  { path: '/ambassador', component: RedirectTo, info: { to: '/ambassadorprogram' } },
+  { path: '/ambassador', component: RedirectTo, info: { to: '/invite' } },
   // Dev-only fixture layout of the dashboard, as in React.
   ...(import.meta.env.DEV ? [{ path: '/dash-preview', component: SellerHome }] : []),
 ];
