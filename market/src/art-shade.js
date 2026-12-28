@@ -1,5 +1,7 @@
 /** Persisted leftover illustration caption shade (`#rrggbb`). */
 
+import { cdnFetchUrl } from './image-urls.js';
+
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
 export function albumShade(card) {
@@ -425,7 +427,9 @@ function scheduleSamples() {
 /** Sample a suggest thumb into the local 32 once. Later rows read the bucket. */
 export function warmCardBucket(cardId, imageUrl) {
   const id = String(cardId || '').trim();
-  const url = String(imageUrl || '').trim();
+  // Canvas sampling is a CORS-mode fetch, which keeps its own cache entry:
+  // asking the redirecting `/card-images/*` path would load the thumb twice.
+  const url = cdnFetchUrl(imageUrl);
   if (!/^\d+$/.test(id) || !url || peekCardBucket(id) != null || warmingBuckets.has(id)) return;
   if (typeof Image === 'undefined') return;
   warmingBuckets.add(id);
@@ -543,7 +547,7 @@ function marginPixels(img) {
 /** Sample a Full Art's suggest thumb once; rows repaint through the bucket listeners. */
 export function warmFullArtShade(cardId, imageUrl) {
   const id = String(cardId || '').trim();
-  const url = String(imageUrl || '').trim();
+  const url = cdnFetchUrl(imageUrl);
   if (!/^\d+$/.test(id) || !url || peekFullArtShade(id) || warmingFullArt.has(id)) return;
   if (typeof Image === 'undefined') return;
   warmingFullArt.add(id);
