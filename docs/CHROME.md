@@ -99,8 +99,21 @@ Every control is a **same-origin** path on `pokoin.com`. Never
 | Language flag | **Top bar**, right of search. Card **title** language (`pokoin.searchLanguage`). **32px** (the old Poko size). Pokoin logo is **40px**. Same 32px flag on `≤720px`. |
 | Print flag | **Inside the search pill**, gold magnifying glass. Opens the card **print** language filter (`pokoin.printLanguage`). Search submit is Enter. |
 
-Footer and burger also include Explore, Portfolio, **Sets** (era catalog,
-`set-logos.js`, not the 80-row dump), Watchlist, Docs, About, Careers, Privacy, Scan.
+The footer is one module: `market/src/footer-links.js` returns its five groups
+(Browse cards, Latest sets, Trading card games, Marketplace, Account), the three
+safety pills, the legal row and the two profiles, and `Footer` in `Chrome.jsx`
+renders exactly that — folded on a phone, open above it, every link in the DOM.
+The block is per game: titles carry the game's name, only its own hubs and
+features are offered, and the game column is `gameSwitcherGames()`
+(`market/src/game.js`), the same first 11 games the header `GameSelect` lists
+before its expand control. The set column is the live catalogue, not a list in the
+build: `fetchLatestSets` (`market/src/api.js`) reads
+`/api/marketplace-expansion-page?hero=1&limit=6&game=…` once the page is idle, once
+per game, and keeps the room of six rows until it answers. See [SEO.md](SEO.md),
+**Footer links**.
+The burger keeps its own rows (Shop, Account, and a foot with Invite &
+Ambassadors, Pokoin Flex, Buyer protection) and its **Catalog** chips come from
+`market/src/catalog-links.js`.
 Gold era names on Sets and Versions open `/marketplace/eras/:id`.
 
 On viewports `≤720px` the icon row is a **left side drawer** (~86vw) that

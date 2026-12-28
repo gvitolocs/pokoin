@@ -21,6 +21,7 @@ export default function AppLink(props) {
       data-public-path={props.publicPath ? '1' : undefined}
       title={props.title}
       aria-label={props['aria-label']}
+      aria-current={props['aria-current']}
       rel={rel()}
       onClick={(event) => {
         if (!external()) return;

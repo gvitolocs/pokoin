@@ -88,9 +88,58 @@ Human UI stays a desk. Googlebot already gets worker HTML, so the SPA
 must not paint a catalog-hub strip, an “X belongs to Set” lede, or text
 prev/next under the header. Related **tiles** (at most **12**) and one
 “All {Pokémon}” link stay. Extra crumbs and hub links live in **More in
-the catalog** at the page end. Eras / rarities / languages / guides live
-in Chrome **Catalog**. Visible H1 is the name; commercial “Card List &
+the catalog** at the page end. Eras / rarities / languages / guides are not in
+any desktop Chrome tray: they are listed once in
+`market/src/catalog-links.js`, which the phone menu's **Catalog** group and the
+site footer both read (see **Footer links**). Visible H1 is the name; commercial “Card List &
 Prices” copy stays on `<title>` / `SeoHead` only.
+
+## Footer links
+
+The footer is the site-wide link block: it is the one place every page hands a
+crawler the indexable hubs — browse hubs, the newest sets, every game's
+marketplace home, the account and legal rows. `market/src/footer-links.js`
+defines it as data (groups, safety pills, legal row, two profiles);
+`Footer` in `solid/src/components/Chrome.jsx` renders that and writes no address
+of its own. An address appears once in the block, except the two a column exists
+for: the sets index, which the newest sets lead out to and the browse column
+reaches directly, and the marketplace home of the game of the page, which is both
+its own row in the game column and the first row of the Marketplace column.
+
+**The block belongs to the game of the page.** Its titles carry that game's name
+(`Browse One Piece cards`, `Latest One Piece sets`); the game column is the list
+the header switcher shows — `gameSwitcherGames()` in `market/src/game.js`, the
+first 11 of the 54 games, in that order, with the game of the page carrying
+`aria-current="page"`; the Marketplace column offers Competitive only to a game
+whose `features.competitive` is true; and the browse column offers only the hubs
+that game has — Pokémon the seven of `catalogLinks`, every other game the sets
+index alone, since eras, artists, rarities, languages and guides are Pokémon
+lists. News is offered on Pokémon only: the news site builds a hub for each game
+that has stories (`gameNewsBase` in `news/lib/schema.mjs`, emitted by
+`scripts/build-news-site.mjs`), and nothing app-side says which games those are,
+so a satellite link would dead-end more often than land.
+
+**The newest sets come from the live catalogue, not from a list in the build.**
+`fetchLatestSets` in `market/src/api.js` reads
+`GET /api/marketplace-expansion-page?hero=1&limit=6&game=<game>` — newest first,
+for every game — through the local store, so a copy this browser already has
+answers before the network does
+([PAINT_FROM_LAST_ANSWER.md](PAINT_FROM_LAST_ANSWER.md)); the read starts once the
+page is idle, once per game, and repaints only a row whose set differs. The column
+always shows its heading and its way out and keeps the room of six rows, so the
+answer arriving moves nothing, and a failed read changes nothing on the page. A
+game whose sets carry no `expansionId` is ordered by size, so its column reads
+`<game> sets` rather than `Latest <game> sets`.
+
+Every link stands in the DOM at every width and in every state: on a phone a
+folded group is hidden with CSS and its heading carries `aria-expanded`, so
+markup that never clicks still contains the full list. Hub, set and game
+addresses are ordinary follow links; only the sign-in anchor keeps the
+`nofollow` the header already puts on `/auth`.
+
+The HTML served to crawlers on card and hub addresses does not carry this block
+yet — those desks are worker pages with their own related-links markup, not the
+SPA footer.
 
 ## /sitemap (link graph)
 

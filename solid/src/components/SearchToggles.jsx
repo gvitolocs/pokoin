@@ -1,7 +1,7 @@
 import { createEffect, createSignal, For, Show } from 'solid-js';
 import { useLocation } from '@solidjs/router';
 import { useGameNavigate } from '../lib/game-navigate.js';
-import { GAMES, game, gameIconSrc, gameSiteHref, gameSitePath, isMarketplaceHomePath, sellerDeskUsesGameOverride, setPreferredGame } from '@market/game.js';
+import { GAMES, game, gameIconSrc, gameSiteHref, gameSitePath, gameSwitcherGames, isMarketplaceHomePath, sellerDeskUsesGameOverride, setPreferredGame } from '@market/game.js';
 import { gameThemeStyle } from '@market/game-themes.js';
 import {
   PRINT_LANGS,
@@ -200,8 +200,6 @@ export function GameIcon(props) {
   );
 }
 
-const FEATURED_GAME_COUNT = 11;
-
 /** Game switcher (market Chrome.jsx GameSelect): another game is another host or path. */
 export function GameSelect() {
   const navigate = useGameNavigate();
@@ -215,8 +213,8 @@ export function GameSelect() {
   let list;
   let filterInput;
   const allGames = Object.values(GAMES);
-  const featuredGames = allGames.slice(0, FEATURED_GAME_COUNT);
-  const extraGames = allGames.slice(FEATURED_GAME_COUNT);
+  const featuredGames = gameSwitcherGames();
+  const extraGames = allGames.slice(featuredGames.length);
   const close = () => {
     setOpen(false);
     setExpanded(false);
