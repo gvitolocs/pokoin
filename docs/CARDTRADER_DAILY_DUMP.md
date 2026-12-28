@@ -251,6 +251,66 @@ now also stores each CardTrader game's tile medians in
 `marketplace_card_daily_median`; Cardmarket-only games keep the Cardmarket
 trend there.
 
+## Dump completeness
+
+The dump's exit code and `listing-dump-status.json` answer one question: did every book this run
+aimed at arrive. They cannot see a run that stopped early and never aimed at the rest, which is how
+the nights of 2026-11-25 (0 books), 2026-11-26 (Magic 588 of 802), 2026-11-27 to 2026-12-01 (130-240
+books for a whole night), 2026-12-04 (DBS 2 of 177), 2026-12-10 (no folder at all), 2026-12-16 (1
+book) and 2026-12-24 (Magic 2, DBS 1) were logged as a pass. The owner's rule, stated on 2026-12-28:
+the nightly dump is a full import for every game, and a night that is not must be loud.
+
+`pokoin-cardtrader-sold --check-night <YYYY-MM-DD>` asks that question, and it is the same tool that
+already judges nights, so there is one rule and not two. It reads folder listings and status files
+only: never a book, and it writes nothing unless `--out` names a file.
+
+For one night and one game (`src/nights.rs`, `night_verdict`):
+
+- the night **owes** that game a book when the game had one on any of the previous
+  `HISTORY_NIGHTS` (14) nights, or has one that night;
+- what it owes is counted against the dump's own list: that night's `_expansions-all.json` for that
+  game, which is the list the books were made from, and against the earlier nights' distinct
+  expansions when the folder holds no such file;
+- the verdict is `complete` at 95% of that (`DUMP_COMPLETE_SHARE`), `partial` below it, `missing`
+  when the night has no book of its own, or no folder at all;
+- every row carries the expectation it was judged on (`this night's list`, `earlier nights`) and the
+  number it fell short by, so the line can be read without the folder.
+
+95% is not the 90% the replay writes by. `COMPLETE_SHARE` answers whether a night may rewrite a
+whole day; `DUMP_COMPLETE_SHARE` answers whether the dump brought the catalog it set out to bring. A
+night between the two is priced for the blueprints it did observe and still named as a short dump.
+
+The runner asks it as soon as the dump is waited for, before the price stage, prints the answer to
+the journal, and keeps the JSON in the night's folder as `dump-check.json`. A partial or missing
+game exits 1: the run exits non-zero and `OnFailure=pokoin-notify@%n.service` mails. The mail
+quotes the last 80 journal lines, so the summary line is printed again at the very end, because the
+sold and price stages write hundreds of lines after the check. The runner also reports the stage as
+`dump-check=<exit code>`, which puts it in the nightly summary's failed stages. Nothing after it
+changes: a short night is still priced, and the books that did arrive stay.
+
+```bash
+# one night, from the default daily root (or POKOIN_CATALOG_RUN_ROOT, or --root)
+~/services/pokoin-cardtrader/current/pokoin-cardtrader-sold --check-night 2026-12-24
+~/services/pokoin-cardtrader/current/pokoin-cardtrader-sold --check-night 2026-12-24 --json
+~/services/pokoin-cardtrader/current/pokoin-cardtrader-sold --check-night 2026-12-24 \
+  --root ~/data/pokoin-catalog-refresh/daily --out /tmp/dump-check.json
+```
+
+One line per game that is not complete, then a summary line naming the games and their counts:
+
+```
+magic: 588 books, expected 802 (this night's list), partial
+2026-11-26: NOT a full import: magic 588 of 802 (1 partial, 0 missing).
+```
+
+Exit 0 when every owed game is complete, 1 when any game is partial or missing, 2 when the command
+line could not be read or a folder could not be listed.
+
+The sold stage's verdict is no longer invisible either. Each game in `sold-status.json` now carries
+`newestNight`: the verdict, the books found, the number expected, the expectation it was judged on,
+and why it is short. A `missing` newest night fails that game's stage, because a night with no book
+priced nothing, and that used to be written up as a pass with no error.
+
 ## Deploy
 
 ```bash
