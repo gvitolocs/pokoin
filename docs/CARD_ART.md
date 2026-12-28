@@ -249,9 +249,9 @@ CardTrader stays the unsanitized source.
 
 ---
 
-## Type F — explore / portfolio listings
+## Type F — portfolio listings
 
-**Component:** `Explore.jsx` `.explore-card`, `Portfolio.jsx`  
+**Component:** `Portfolio.jsx` (`Explore.jsx` removed in PR #1103)  
 **Image:** `imageSrc(item, 'hero')`  
 **Shape:** full card 63:88. Native listing photos, not suggest crops.
 

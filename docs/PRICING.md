@@ -322,8 +322,8 @@ that fails, is not configured or is stale is left out and named in
 | --- | --- | --- | --- |
 | CardTrader sold | `cardtrader_sold_daily` in each game's database, last 30 days, median of the daily medians. The any-copy entry includes graded sales (as `soldMedianPkn` always did); the others leave them out. | Nightly | condition (other games: or better), language, finish, 1st edition |
 | Pokoin sold | Firestore `marketplace_sales`, last 90 days, voided sales left out; EUR sales at 2 PKN per cent. Cached for 10 minutes per API process. | Live, 10-minute cache | condition, language |
-| Cardmarket | Cardmarket's public price guide (`price_guide_<idGame>.json`) for every game: `pokoin-cardmarket-catalog guides --apply` (nezopt timer `pokoin-cardmarket-guides`, 02:45 UTC) stores the products our catalogs reference (`card_market_ids`) in `pokoin_marketplace.cardmarket_price_guide`, a row only when a product's values change, and one `cardmarket_price_guide_runs` row per game and day. The pricer uses a game's guide while its last run is at most 4 days old. Regular and foil columns; the lowest value when a card has several Cardmarket products. `low` is overridden by TCGNotify's ask when that feed is loaded (below). | Daily | finish |
-| Cardmarket sellers (`cardmarketoffers`) | The offers we capture ourselves by walking Cardmarket through CTCMDeals: `harvest-cm-offers.js` records the cheapest professional and cheapest private offer of each facet it asks, `pokoin-cardmarket-catalog cm-offers --file <minimums.jsonl> --apply` (migration `scripts/sql/141_cardmarket_offer_minimums.sql`) keeps the newest observation of each facet in `pokoin_marketplace.cardmarket_offer_minimums`, euros at 2 PKN per cent. Bases `pro` (professional or powerseller) and `private`. The pricer uses a facet while its own `observed_at` is at most 7 days old. Coverage is only what has been scanned. | Per scan, on demand | condition, language, finish (Pokémon: reverse holo), 1st edition |
+| Cardmarket | Cardmarket's public price guide (`price_guide_<idGame>.json`) for every game: `pokoin-cardmarket-catalog guides --apply` (`nespc` timer `pokoin-cardmarket-guides`, 02:45 UTC) stores the products our catalogs reference (`card_market_ids`) in `pokoin_marketplace.cardmarket_price_guide`, a row only when a product's values change, and one `cardmarket_price_guide_runs` row per game and day. The pricer uses a game's guide while its last run is at most 4 days old. Regular and foil columns; the lowest value when a card has several Cardmarket products. `low` is overridden by TCGNotify's ask when that feed is loaded (below). | Daily | finish |
+| Cardmarket sellers (`cardmarketoffers`) | Live per-facet offers collected by the Rust `cm-fleet` hub + worker fleet (`cm-dump-receiver.service` + `pokoin-cm-worker.service` on `nespc`; [PRICE_DUMPS.md](PRICE_DUMPS.md)): records the cheapest professional (`pro`) and private (`private`) offer per facet, upserts directly into `pokoin_marketplace.cardmarket_offer_minimums` (migration `141`), and merges with the weekly `cm_prices.current_minimums` snapshot in `fetch_cm_floors`, euros at 2 PKN per cent. The pricer uses a facet while its own `observed_at` is at most 7 days old. | Continuous (priority watchlist + seller inventory needs) | condition, language, finish (Pokémon: reverse holo), 1st edition |
 | TCGplayer | The TCGCSV store (docs/TCGCSV_PRICES.md) through `pokoin_product_links`; market, low and mid of each subtype. USD → EUR at the newest ECB rate (`fx_rates_daily`, `pokoin-api job fx-rates-daily`, 16:30 UTC), used while it is at most 10 days old; the comp shows `usdPerEur` and `rateDay`. | Daily | finish (Pokémon: reverse holo), 1st edition |
 
 **TCGNotify over the guide's `low`.** TCGNotify (tcgnotify.com, our own
@@ -348,15 +348,15 @@ global number per product: neither separates professional from private sellers,
 and neither knows a condition or a language. The scanned offers answer the
 question the price check cannot otherwise answer — what does the cheapest
 professional seller want for this NM Italian copy right now, and what does a
-private one want. CTCMDeals (the Cardmarket walking engine,
-`worker/scripts/harvest-cm-offers.js`) opens a product's offer pages through our
-own session, and `worker/lib/offerStore.js` appends, for every facet asked
-(condition × language × finish × 1st edition × seller type), the cheapest offer
-with the number of offers behind it and whether the page walk finished.
-`pokoin-cardmarket-catalog cm-offers --file minimums.jsonl --apply` stores
-those minima in `pokoin_marketplace.cardmarket_offer_minimums`, one row per
-facet and seller type, keyed by the Cardmarket `idProduct` already in
-`card_market_ids`; a facet is rewritten only by a newer `observed_at`.
+private one want. The Rust `cm-fleet` hub + worker fleet (`cm-dump-receiver.service` +
+`pokoin-cm-worker.service` on `nespc`; [PRICE_DUMPS.md](PRICE_DUMPS.md)) opens
+each product's offer page via Chrome CDP using parent-first facet-coverage
+scheduling, extracts the cheapest professional and private offer per facet
+(condition × language × finish × 1st edition × seller type) with offer count
+and `counts_complete`, and upserts directly into
+`pokoin_marketplace.cardmarket_offer_minimums` (keyed by Cardmarket `idProduct`
+in `card_market_ids`, rewritten only by a newer `observed_at`) while appending
+`minimums.jsonl` and `daily-minimums-YYYY-MM-DD.jsonl`.
 
 The comp entry is `sources.cardmarketoffers`: `asOf`, then one map per seller
 type, `pro` and `private`, each keyed like every other source. `""` is the

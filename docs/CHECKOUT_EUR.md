@@ -53,7 +53,7 @@ covers them if it doesn't).
 ## Sold history and partial refunds
 
 - `GET /api/marketplace-orders?action=sold-history` (seller): paid native orders
-  (their lines only) plus linked CardTrader sales. UI: `/sales`.
+  (their lines only) plus linked CardTrader sales. UI: `/orders` (Sales tab; `/sales` redirects to `/orders`).
 - `POST /api/marketplace-orders?action=refund` `{ orderId, amount, reason, clientToken }`:
   seller refunds any whole amount up to what is left of their share (EUR: their
   parcel items + shipping, cents; PKN: their item total). The cap is reserved in a
