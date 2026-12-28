@@ -968,9 +968,12 @@ function acceptCardPage(cardId, data, { lang, persist, gameId }) {
  * `fresh` reads the network (the desk does when it painted from a peek).
  * `prefetch` warms the caches at low cost: a stored copy of any age is kept,
  * nothing goes to localStorage, and `signal` may abort it. `onUpdate` hears a
- * newer page when a stored copy shown first is revalidated. Such a read never
- * waits on a plain one in flight (the route preload, which may not show an old
- * copy): it takes the stored copy, and local-read joins that request.
+ * newer page when a stored copy shown first is revalidated, and adopts a plain
+ * read in flight (the route preload of the same card): that one is already
+ * resolving a fresh network or fresh-store copy, and only this cache knows the
+ * two asks are one card — their URLs may differ by the slug. The reverse never
+ * happens: an `onUpdate` read is never the request others adopt, because it may
+ * answer with a copy far older than FRESH_MS.
  */
 export function fetchCard(cardId, {
   lang = 'en',
@@ -1008,7 +1011,7 @@ export function fetchCard(cardId, {
   if (!fresh && hit && (prefetch || cachedFresh(hit))) {
     return Promise.resolve(hit);
   }
-  if (!fresh && !prefetch && !onUpdate && cardInflight.has(key)) {
+  if (!fresh && !prefetch && cardInflight.has(key)) {
     return cardInflight.get(key);
   }
   const path = `/api/marketplace-card-page?${params}`;

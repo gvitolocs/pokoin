@@ -2,7 +2,12 @@
  * Bounded decode cache for the search popup.
  * Thumbs are `_homepage.webp` (same URL as left mini + right crop).
  * Hover leftover JPEGs are not cached — CardArt loads the one scan on enter.
+ * Keys are the CDN URL `CardArt` paints: the origin's `/card-images/*` is a 301
+ * to `cdn.pokoin.com`, so preloading it would pay a redirect per thumb and keep
+ * a second cache entry for the picture the row then loads again.
  */
+
+import { cdnFetchUrl } from './image-urls.js';
 
 export const SUGGEST_THUMB_CACHE = 128;
 export const SUGGEST_PRELOAD_INFLIGHT = 4;
@@ -91,7 +96,7 @@ export function preloadSuggestThumbs(urls, { first = false } = {}) {
   const incoming = [];
   const seen = new Set();
   for (const raw of urls || []) {
-    const url = String(raw || '').trim();
+    const url = cdnFetchUrl(raw);
     if (!url || seen.has(url)) {
       continue;
     }
@@ -121,7 +126,7 @@ export function preloadSuggestThumbs(urls, { first = false } = {}) {
 }
 
 export function suggestThumbCached(url) {
-  return thumbs.has(String(url || '').trim());
+  return thumbs.has(cdnFetchUrl(url));
 }
 
 export function suggestImageStats() {

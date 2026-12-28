@@ -483,7 +483,11 @@ pub fn redis_info(container: &str) -> (BTreeMap<String, String>, Vec<String>) {
     let mut info = BTreeMap::new();
     let mut errs = Vec::new();
     for section in INFO_SECTIONS {
-        match sys::output("docker", &["exec", container, "redis-cli", "INFO", section]) {
+        match sys::output_timeout(
+            "docker",
+            &["exec", container, "redis-cli", "INFO", section],
+            Duration::from_secs(5),
+        ) {
             Ok(text) => info.extend(parse_info(&text)),
             Err(err) => errs.push(format!("{section}: {err:#}")),
         }
@@ -766,17 +770,20 @@ pub fn run(opts: &Opts) -> Result<()> {
             eprintln!("redis-observe: journal scan unavailable: {err:#}");
             (JournalCounts::default(), false)
         });
-    let delta = sys::output(
+    let delta = sys::output_timeout(
         "journalctl",
         &[
             "-u",
             DELTA_UNIT,
+            "--since",
+            &format!("@{since}"),
             "-n",
             DELTA_LINES,
             "--no-pager",
             "-o",
             "cat",
         ],
+        Duration::from_secs(5),
     )
     .map(|t| delta_status(&t))
     .unwrap_or_else(|err| (false, format!("journalctl {DELTA_UNIT} failed: {err:#}")));

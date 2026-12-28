@@ -15,7 +15,17 @@ use std::time::Duration;
 
 type Props = BTreeMap<String, String>;
 
-const SHOW_PROPS: [&str; 8] = ["Id", "LoadState", "ActiveState", "SubState", "NRestarts", "Result", "ExecStart", "Transient"];
+const SHOW_PROPS: [&str; 9] = [
+    "Id",
+    "LoadState",
+    "ActiveState",
+    "SubState",
+    "UnitFileState",
+    "NRestarts",
+    "Result",
+    "ExecStart",
+    "Transient",
+];
 
 /// Silent degradation: units that exit 0 while a feature is off. `window_s: None` reads
 /// the unit's last invocation; `Some` reads that much of the journal (long-running units).
@@ -115,13 +125,41 @@ fn show(user: bool, units: &[String], props: &[&str]) -> Result<Vec<Props>> {
 }
 
 fn active_detail(p: &Props) -> (Sev, String) {
-    let (a, s) = (p.get("ActiveState").map_or("", String::as_str), p.get("SubState").map_or("", String::as_str));
+    let a = p.get("ActiveState").map_or("", String::as_str);
+    let s = p.get("SubState").map_or("", String::as_str);
+    let ufs = p.get("UnitFileState").map_or("", String::as_str);
+    let res = p.get("Result").map_or("", String::as_str);
     match a {
-        "active" => (Sev::Ok, format!("active ({s})")),
+        "active" => {
+            if matches!(ufs, "disabled" | "masked" | "masked-runtime") {
+                (
+                    Sev::Warn,
+                    format!("active ({s}), but UnitFileState={ufs} — will not start on reboot"),
+                )
+            } else {
+                (Sev::Ok, format!("active ({s})"))
+            }
+        }
         // Auto-restart or a deploy restart in progress; storms are their own check.
         "activating" | "reloading" | "deactivating" => (Sev::Warn, format!("{a} ({s})")),
         "" => (Sev::Crit, "unknown state".into()),
-        _ => (Sev::Crit, format!("{a} ({s}), expected to be running")),
+        _ => {
+            let mut tags = Vec::new();
+            if !res.is_empty() {
+                tags.push(format!("result={res}"));
+            }
+            if !ufs.is_empty() {
+                tags.push(format!("enabled={ufs}"));
+            }
+            if tags.is_empty() {
+                (Sev::Crit, format!("{a} ({s}), expected to be running"))
+            } else {
+                (
+                    Sev::Crit,
+                    format!("{a} ({s}) [{}], expected to be running", tags.join(", ")),
+                )
+            }
+        }
     }
 }
 
@@ -616,5 +654,28 @@ mod marketplace_tests {
         assert_eq!(bad.sev, Sev::Crit);
         assert_eq!(bad.meta.as_ref().expect("meta").kind, "deadman");
         assert!(bad.detail.contains("reading 'effect'"));
+    }
+
+    #[test]
+    fn active_detail_detects_reboot_drift_and_reports_state_metadata() {
+        let mut p = Props::new();
+        p.insert("ActiveState".into(), "active".into());
+        p.insert("SubState".into(), "running".into());
+        p.insert("UnitFileState".into(), "enabled".into());
+        assert_eq!(active_detail(&p), (Sev::Ok, "active (running)".into()));
+
+        p.insert("UnitFileState".into(), "disabled".into());
+        let (sev, msg) = active_detail(&p);
+        assert_eq!(sev, Sev::Warn);
+        assert!(msg.contains("UnitFileState=disabled"), "{msg}");
+        assert!(msg.contains("reboot"), "{msg}");
+
+        p.insert("ActiveState".into(), "inactive".into());
+        p.insert("SubState".into(), "dead".into());
+        p.insert("Result".into(), "success".into());
+        let (sev, msg) = active_detail(&p);
+        assert_eq!(sev, Sev::Crit);
+        assert!(msg.contains("result=success"), "{msg}");
+        assert!(msg.contains("enabled=disabled"), "{msg}");
     }
 }
