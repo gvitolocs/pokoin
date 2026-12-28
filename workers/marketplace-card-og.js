@@ -10,17 +10,27 @@ import {
   productStructuredData,
   purchasableOffers,
 } from '../market/src/google-commerce.js';
-import { publicGamePath, tcgBrandName } from '../market/src/game.js';
+import { publicGamePath, tcgBrandName, knownGameId } from '../market/src/game.js';
 import { currencyFromSearch, moneyFromPkn } from '../market/src/pkn.js';
+import { LATEST_SET_LIMIT } from '../market/src/footer-links.js';
+import { footerBlockHtml } from './footer-block.js';
 
 export { realPublicCardId } from './public-card-id.js';
 
 export const OG_CACHE_TTL_SEC = 3600;
 export const OG_SEARCH_CACHE_TTL_SEC = 120;
-/** Bump when card JSON-LD, canonical URLs, or the crawlable scan URL change. */
-export const OG_CACHE_VERSION = 'v15';
+/** Bump when card JSON-LD, canonical URLs, the crawlable scan URL, or the footer block change. */
+export const OG_CACHE_VERSION = 'v16';
 export const SITE = 'https://pokoin.com';
 export const API_ORIGIN = 'https://api.pokoin.com';
+
+/** The set rows are a bonus: the read carries the same abort timeout the hub
+ * lookups use (`HUB_API_TIMEOUT_MS` in `marketplace-hub-og.js`, which cannot be
+ * imported here because that module imports this one) and fails no page. */
+export const FOOTER_SETS_TIMEOUT_MS = 4000;
+
+/** How long one game's set rows answer for, without asking the API again. */
+export const FOOTER_SETS_TTL_MS = 600_000;
 
 /** UTC YYYY-MM-DD of the crawlable price snapshot (OG cache TTL is 1h). */
 export function utcSnapshotDate(daysAhead = 0) {
@@ -476,6 +486,14 @@ export function renderCardOgHtml(payload) {
   const extra = payload.name
     ? `\n  <h1>${h1}</h1>${figure}\n  <nav>${crumbs}</nav>${descriptionBody}${snapshotLine}${neighborLinks ? `\n  <ul>${neighborLinks}</ul>` : ''}`
     : `\n  <p><a href="${path}">${title}</a></p>${figure}${descriptionBody}${snapshotLine}`;
+  // The block belongs to a card: a body without the card's own name is not one.
+  const block = payload.name
+    ? `\n${footerBlockHtml({
+      lang: payload.language,
+      game: payload.game,
+      latestSets: payload.latestSets,
+    })}`
+    : '';
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -491,7 +509,7 @@ export function renderCardOgHtml(payload) {
   <meta name="twitter:card" content="${image ? 'summary_large_image' : 'summary'}" />
   <meta name="twitter:title" content="${title}" />${jsonLd}
 </head>
-<body>${extra}
+<body>${extra}${block}
 </body>
 </html>`;
 }
@@ -602,6 +620,68 @@ export async function fetchCardPageForOg(cardId, language, game = '', {
     clearTimeout(timer);
     controller.abort();
   }
+}
+
+/**
+ * The newest sets of one game, from the API. The same route the app's set column
+ * reads, the same origin and headers as every other call here, and no answer but a
+ * list ever comes back: a failure, a timeout or a body without `expansions` is an
+ * empty answer, which prints the block without set rows instead of costing the page.
+ */
+async function askFooterLatestSets(id, fetchImpl) {
+  const params = new URLSearchParams({ hero: '1', limit: String(LATEST_SET_LIMIT) });
+  if (id !== 'pokemon') params.set('game', id);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FOOTER_SETS_TIMEOUT_MS);
+  try {
+    const response = await fetchImpl(`${API_ORIGIN}/api/marketplace-expansion-page?${params}`, {
+      headers: { Accept: 'application/json', 'User-Agent': 'pokoin-origin-og/1' },
+      signal: controller.signal,
+    });
+    if (!response?.ok) return [];
+    const data = await response.json();
+    return Array.isArray(data?.expansions) ? data.expansions : [];
+  } catch (_) {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Thousands of card pages are rendered every minute and they all want the same
+ * six rows, so a read answers for `FOOTER_SETS_TTL_MS` out of this isolate's
+ * memory instead of the API. Only a list with a row in it is kept: a failure, a
+ * timeout, a body without a list and an empty list all leave the next render to
+ * ask again, and a newer answer replaces an older one.
+ *
+ * Kept rows are plain data, so a page may read what another page brought. A read
+ * on its way is not shared: in this runtime a request that waits on a fetch
+ * started by another request can be cancelled with it and never get its answer,
+ * so every page that finds nothing to hand over asks on its own.
+ */
+const footerSetsHeld = new Map();
+
+/** Forget the kept set rows of every game. */
+export function clearFooterLatestSets() {
+  footerSetsHeld.clear();
+}
+
+/**
+ * The newest sets of one game, kept in memory between pages. `now` is the clock the
+ * age of a kept answer is measured against; a caller that never injects one gets
+ * the wall clock, which is what the pages want.
+ */
+export async function fetchFooterLatestSets(game = '', {
+  fetchImpl = globalThis.fetch,
+  now = Date.now,
+} = {}) {
+  const id = knownGameId(game) || 'pokemon';
+  const held = footerSetsHeld.get(id);
+  if (held && now() - held.readAt < FOOTER_SETS_TTL_MS) return held.rows;
+  const rows = await askFooterLatestSets(id, fetchImpl);
+  if (rows.length) footerSetsHeld.set(id, { rows, readAt: now() });
+  return rows;
 }
 
 function payloadFor(page, parsed, game, site, { includeDescription, currency, listingId, robots, indexable }) {
@@ -717,6 +797,7 @@ async function handleCardOg(request, env, ctx) {
   } else {
     payload.indexable = search;
   }
+  payload.latestSets = await fetchFooterLatestSets(resolved.game);
   const html = renderCardOgHtml(payload);
   const robotsHeader = payload.robots
     || (search ? 'index, follow, max-image-preview:large' : 'noindex');
