@@ -33,7 +33,7 @@ Read live on `nespc` on `2026-12-28`:
     - Watchlist: `3,000` priority multi-TCG products refreshed every 6 h.
   - **Retired & deleted (2026-12-28)**: the legacy Node collector (`pokoin-cm-price-collector.service`), hourly `pokoin-cm-price-ingest.timer`, `pokoin-cm-rearm.*`, `pokoin-cm-clearance-keep.*`, `pokoin-cm-clearance-recover.*`, transient `cm-rec-*` units, and `/home/nes/cm-clearance-solve/` were stopped and deleted because they competed with `pokoin-cm-worker.service` on the same Chrome session.
 - **Cardmarket pricer merge**: `fetch_cm_floors` (`pokoin-rust/crates/external/src/price_sources.rs`) merges live `pokoin_marketplace.cardmarket_offer_minimums` with weekly `cm_prices.current_minimums` (keeping the newer observation per facet).
-- **TCGplayer**: newest day is `select max(day) from all_daily_prices where category_id = 3` in the `tcgprices` database on `nespc`.
+- **TCGplayer**: newest day is `select max(day) from all_daily_prices where category_id = 3` in the `tcgprices` database on `nespc`; the graph table `tcg_graph_series` is brought up to date in place by the `nespc` user timer `tcg-graph-advance.timer` at 22:05 UTC and `call tcg_graph_series_rebuild()` is only the repair tool ([TCGCSV_PRICES.md](TCGCSV_PRICES.md), "Keeping it current").
 - **CardTrader listings**: running nightly on `nespc` via `pokoin-all-cardtrader-daily.timer` (`POKOIN_AI_PYTHON=/home/nes/.venv-catalog/bin/python`).
 - **Observability**: run `ssh nespc pokoin-logs cm` or `ssh nespc pokoin-logs tunnels` to inspect the hub, worker, offline parser, and Cloudflare/SSH tunnels.
 
@@ -47,6 +47,6 @@ Read live on `nespc` on `2026-12-28`:
 
 ## Gaps
 
-- Alerts differ: TCGplayer reports through Telegram, the others through mail or hc-ping. The TCGplayer notifier (`notify_flareon.py`) has not been able to deliver since about 2026-10-21; 48 notices are queued and undelivered (finding PRICE-10).
+- Alerts differ: TCGplayer reports through Telegram, the others through mail or hc-ping. The TCGplayer notifier (`notify_flareon.py`) has not been able to deliver since about 2026-10-21; 48 notices are queued and undelivered (finding PRICE-10). What every feed here now shares is `pokoin-ops sentinel --role nezopt`, which asks each graph source for its newest day and warns past its allowed age — the TCGplayer snapshot and graph table among them (`tools/pokoin-ops/src/feeds.rs`) — while a stale `tcg_graph_series` also fails the advance's own freshness assert, which mails.
 - Core Cardmarket daemons (`cm-dump-receiver.service`, `pokoin-cm-worker.service`, `pokoin-cm-chrome.service`, `pokoin-relay-tunnel.service`) are monitored in `~/.config/pokoin/expected-active.txt`, while one-shot timers (`pokoin-cm-watchlist.timer`, `pokoin-cm-daily-load.timer`, `pokoin-cm-price-publish.timer`) still rely on `OnFailure` mail rather than dead-man pings.
 - No single dashboard reads all feeds yet.

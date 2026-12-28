@@ -218,11 +218,45 @@ does. Days after `built_through` still come from the view. The
 API keeps `built_through` in process memory for 10 minutes and falls back to
 the view for the whole range — one warning at most per minute — when the state
 row or either table is missing or the series query fails, so a request never
-fails because of the new table. `build_graph_series.py` in the `tcgprices` repo
-rebuilds it whole (built beside, swapped by rename in one transaction); it is
-never updated in place. Every other reader — the full price-history response,
-the authenticated TCGplayer history route and the accounts price reads — keeps
-reading `all_daily_prices`.
+fails because of the new table. Every other reader — the full price-history
+response, the authenticated TCGplayer history route and the accounts price
+reads — keeps reading `all_daily_prices`.
+
+### Keeping it current
+
+The table is kept current every day, in place. `call tcg_graph_series_advance()`
+re-reads the days after `built_through`, the last three built days for late
+corrections, and any month a history import changed. It writes only the series
+whose content changes, checks a sample against the price view before it
+commits, and is one transaction. Its result is defined as equal to what a full
+rebuild through the same day gives, and the price project's test file checks
+that case by case. A history import needs no rebuild by hand afterwards: a
+trigger on the import record (`history_month_imports`) notes the imported month
+in a queue (`tcg_graph_series_dirty`), and the next daily run takes it in. When
+the queue covers more than 62 days — a bulk import of many months — the daily
+run leaves it, says a rebuild is needed, and still brings the newest days up to
+date; the freshness check below then fails until
+`call tcg_graph_series_rebuild()` has been run. That rebuild stays as the repair
+tool. Rebuild and daily run take the same lock, so they never run at once; the
+second one fails at once with a message.
+
+The daily run is the user timer `tcg-graph-advance.timer` on the database host
+(`nespc`), firing daily at 22:05 UTC: after the day's prices have arrived
+(about 20:05 UTC, live about 21:30) and before the 23:00 UTC CardTrader run. The
+service calls the advance and then `call tcg_graph_series_assert_fresh()`, which
+fails the unit, and so mails, when the table is more than 2 days behind its
+source, when a queued month has waited more than 36 hours, or when no run has
+looked at the table within 36 hours.
+`select * from tcg_graph_series_health()` returns one row — `built_through`,
+`source_through`, `days_behind`, `dirty_ranges`, `oldest_dirty_at`, `built_at` —
+from stored values only, so it is cheap to poll.
+
+Measured on production on 2026-12-28: the first run took in 28 November to
+27 December (30 days, 19.2 million rows) in 6 min 43 s, and a daily run of three
+days with nothing changed takes about 2 min 20 s. The table then held 707,449
+series and 508 million points, built through 2026-12-27. The API needed no
+change: it already reads the series up to `built_through` and the days after it
+from the view.
 
 ## History from the dated archives
 
@@ -364,9 +398,13 @@ It has been used. On 2026-12-27 the 1,053 archive days from 2024-02-08 to 2026-1
 read — 491,047,122 price rows over 91 categories — and the import added to the database what
 it did not hold, month by month, under the source `tcgcsv-archive`: 397,835,323 rows.
 
-The graph series table is not updated by an import. An import reaches the readers of
-`all_daily_prices` the moment its transaction commits, because that view is a union over
-`historical_prices`; the card page's "All" graph is the one reader that does not, because it
-reads `tcg_graph_series`, which `build_graph_series.py` rebuilds whole and which no part of
-this run touches. After a history import that rebuild has to be run by hand before the new
-days show on the graph.
+An import reaches the readers of `all_daily_prices` the moment its transaction
+commits, because that view is a union over `historical_prices`. The view decides
+which snapshot days history already covers from a small table,
+`history_day_coverage` — one row per covered day, category and source, kept by a
+trigger on the import record — and not from the import reports; counting three
+days of the view went from 195 s to 15 s on production. The card page's "All"
+graph is the one reader that does not see an imported month at its commit: it
+reads `tcg_graph_series`, which the daily advance takes in from the queue, and a
+month range of more than 62 days needs the rebuild, as said under "Keeping it
+current".
