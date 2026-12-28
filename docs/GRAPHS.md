@@ -3,8 +3,9 @@
 **Last checked: 2026-12-28.** Nine graphs draw a stored series on Pokoin, and they read it through
 five endpoints. This page is the index: which component draws which line, which table
 holds the series, what writes that table and when, and what the line shows when its writer is
-late. Each pipeline has its own page, named in the last section. Two numbers here — a row count
-and two settings of the nightly runner — were read off production on 2026-12-28 and say so.
+late. Each pipeline has its own page, named in the last section. The two settings of the nightly
+runner here were read off production on 2026-12-28 and say so; [docs/PRICE_DUMPS.md](PRICE_DUMPS.md)
+holds the live row counts of the tables this page names.
 
 ## The graphs
 
@@ -13,10 +14,10 @@ and two settings of the nightly runner — were read off production on 2026-12-2
 | Card-page price history, five lines | `solid/src/components/desk/SoldPriceGraph.jsx` | `priceSourceSeries` in `market/src/price-history.js` | `GET /api/marketplace-card-price-history` |
 | The sold days under those lines | `solid/src/components/desk/SoldPriceGraph.jsx` | `market/src/sold-sales.js` on the reply's `series` and `rows` | `GET /api/marketplace-card-sales` |
 | Price-drop sparkline in a Poko chat message | `solid/src/components/PokoPriceDropAlertCard.jsx` | `market/src/price-drop-insights.js` on the same lines | `GET /api/marketplace-card-price-history` |
-| Seller dashboard collection history | `solid/src/components/dashboard/CollectionHistoryPanel.jsx`, mounted by `SellerDashboardView.jsx` | `market/src/portfolio-history-cache.js` | `GET /api/marketplace-portfolio-history` |
+| Seller dashboard collection history | `solid/src/components/dashboard/CollectionHistoryPanel.jsx`, mounted by `solid/src/components/dashboard/SellerDashboardView.jsx` | `market/src/portfolio-history-cache.js` | `GET /api/marketplace-portfolio-history` |
 | One graph per collection segment | `solid/src/components/dashboard/SegmentTable.jsx` | `market/src/portfolio-segments.js` | that same history answer, split in the browser |
 | Top movers tiles | `solid/src/components/dashboard/TopMoversPanel.jsx` | `market/src/portfolio-movers.js` | `GET /api/marketplace-portfolio-movers` |
-| Nav-preview and seller-home sparkline | `solid/src/components/NavPreviews.jsx`, `solid/src/pages/SellerHome.jsx` | `market/src/portfolio-sparkline.js` | `GET /api/marketplace-portfolio-history` |
+| Nav-hover assets sparkline | `solid/src/components/NavPreviews.jsx`, mounted by `solid/src/components/Chrome.jsx` | `market/src/portfolio-sparkline.js` | `GET /api/marketplace-portfolio-history` |
 | News dashboard bars | `news/assets/news-dashboard.js` | the reply's `daily` | `GET /api/news-stats` |
 | News article charts | `news/lib/charts.mjs`, called by `news/lib/blocks.mjs` | the series stored on the article | none |
 
@@ -68,11 +69,11 @@ from `/api/marketplace-price-drop-alerts` (`fetchPriceDropAlerts` in `market/src
 `cache: 'no-store'`). Opening a row issues one history request at the 3m range with the alert's
 condition and language as both facets (`fetchCardPriceHistory`), and the chart is drawn from
 whatever that answer holds: `buildDropChartStats` in `market/src/price-drop-insights.js` ranks
-the five lines, takes the first one with at least two days inside the window, and reports the
-window's low, high and trend. `buildSparklineGeometry` turns those days into a 280×86 curve with
-an area fill and a horizontal line at the old and the new price
-(`solid/src/components/PokoPriceDropAlertCard.jsx`), and the card switches between a 30-day and
-a 90-day window.
+the five lines and takes the first one with at least two days inside the window; when none has
+two, it draws the top-ranked line's own days instead. It reports the window's low, high and trend.
+`buildSparklineGeometry` turns those days into a 280×86 curve with an area fill and a horizontal
+line at the old and the new price (`solid/src/components/PokoPriceDropAlertCard.jsx`), and the card
+switches between a 30-day and a 90-day window.
 
 ### The seller dashboard history, the segments, the movers, the sparkline
 
@@ -97,9 +98,11 @@ mover (`market/src/portfolio-movers.js`,
 `pokoin-rust/crates/accounts/src/handlers/portfolio.rs`,
 `pokoin-rust/crates/accounts/src/domain/portfolio_history.rs`).
 
-`market/src/portfolio-sparkline.js` is the 260×88 total line for the nav preview
-(`solid/src/components/NavPreviews.jsx`) and the seller home (`solid/src/pages/SellerHome.jsx`);
-both read the same one request, and the geometry draws nothing from fewer than two days.
+`market/src/portfolio-sparkline.js` is the nav hover's assets curve
+(`solid/src/components/NavPreviews.jsx`): `sparklineGeometry` takes the last 30 stored days
+(`previewHistoryMonth` in `market/src/portfolio-history.js`) into a 260×92 path and answers nothing
+from fewer than two days. The same panel data is what `solid/src/pages/SellerHome.jsx` shows through
+`solid/src/components/dashboard/SellerDashboardView.jsx`.
 
 ### The news graphs
 
@@ -126,7 +129,7 @@ this is what bounds each read.
 |---|---|---|
 | CT lowest ask | `cardtrader_blueprint_daily_analytics` | the card's blueprint set, `observed_day` between `from − 1` and `to`, `min_price_pkn > 0` and `listing_count > 0` |
 | Cardmarket trend | `cardmarket_price_guide` with `cardmarket_price_guide_runs` | the game's run days between `from` and `to`, and for each one the newest guide row at or before it — a change-only table, so that row can predate `from` |
-| Cardmarket offers | `public.cardmarket_offer_daily` | the product id, `day` between the bounds, one condition and language; a non-reverse printing is read as first edition. 717,000 rows on production, measured 2026-12-28 |
+| Cardmarket offers | `public.cardmarket_offer_daily` | the product id, `day` between the bounds, one condition and language; a non-reverse printing is read as first edition. How many rows the table holds, and how many days, is in [docs/PRICE_DUMPS.md](PRICE_DUMPS.md) |
 | Pokoin | `marketplace_user_listing_events`, joined to `marketplace_user_listings` for the grade, language and rarity the events do not store | the card's own events: the last one before `from` per facet, then every one inside the window |
 | TCGplayer | `tcgprices` (external database): `tcg_graph_series` and `tcg_graph_series_state`, falling back to the view `all_daily_prices` | the series table carries no day bound — the product's whole series is read and cut at `built_through`; only the fallback view is read between the bounds |
 | FX | `fx_rates_daily` | the EUR→USD rates on or before `to`, oldest first, no lower bound |
@@ -227,7 +230,7 @@ an admin gets 401 or 403 (`caller_is_admin`). `news_events` rows are the reader 
 | `cardtrader_blueprint_daily_analytics` | The ask line ends one or more days before the window's end; a hover past its last day quotes the nearest ask as the last known one. If the table does not exist the leg answers `empty`, the line has no days, and no line is drawn; if the query fails the leg answers `unavailable` and the whole response turns `no-store`, so a cached copy is not refreshed either | `pokoin-ops hc-ping` at the start and the end of the nightly runner (`deploy/ops/nezopt-user/pokoin-all-cardtrader-daily.service.d-alerts.conf`), checked as `nezopt-all-cardtrader-daily` — daily period, 13 h of grace (`tools/pokoin-ops/src/hc.rs`) |
 | `cardtrader_sold_daily` | The sold days stop at the last written day, and the newest two days fill in over the following nights (3 complete absences). A read that fails leaves the desk on the browser's copy of the slices, and with no copy to fall back on the graph is empty under "Sold prices unavailable." | the same runner ping, plus `oracle-cardtrader-daily-market-refresh` — daily period, 36 h of grace (`tools/pokoin-ops/src/hc.rs`) |
 | `cardmarket_price_guide` | Nothing changes on the graph: a product whose price did not move has no new row on a good day either, and the trend line carries its last published value across the window. A missing table answers `empty` and drops the line | `pokoin-cardmarket-guides.service` is `OnFailure=pokoin-notify@%n.service`, so a failed run mails; a run that never started does not |
-| `cardmarket_offer_daily` | Days go missing and the line breaks: `gapDays` 2 with no carry means a day the collector did not reach quotes nothing, and a series with no days is not drawn at all | `pokoin-cm-daily-load.service` is `OnFailure=pokoin-notify@%n.service` and the unit itself fails when a file it needs is missing; `Persistent=true` makes a missed timer run late rather than not at all |
+| `cardmarket_offer_daily` | Days go missing and the line breaks: `gapDays` 2 with no carry means a day the table has no rows for quotes nothing, and a series with no days is not drawn at all | `pokoin-cm-daily-load.service` is `OnFailure=pokoin-notify@%n.service` and the unit itself fails when a file it needs is missing; `Persistent=true` makes a missed timer run late rather than not at all |
 | `marketplace_user_listing_events` | Nothing is late: the trigger writes on the listing write itself. A card with no events up to the window's end has no Pokoin line at all, and a listing that was deleted since has an unknown facet, so a faceted pick leaves it out while an un-faceted one still counts it | `tools/pokoin-ops/src/hc.rs` registers no check for it |
 | `fx_rates_daily` | Invisible: the read takes the last rate on or before the window's end with no lower bound, so the conversion carries on at an old rate. The pricer's own rule for the same table is 10 days (`docs/PRICING.md`) | the failed-CronJob push: a k3s Job that fails warns within an hour (`docs/BACKUPS_AND_ALERTS.md`); `pokoin-ops` registers no dead-man ping for it (`tools/pokoin-ops/src/hc.rs`) |
 | `tcgprices` | The series is read up to `built_through` and the days after it come from the view, so a lagging rebuild shows as a tail from another table; a failed series read answers the whole range from the view, with at most one warning a minute | no ping in `tools/pokoin-ops/src/hc.rs` |
