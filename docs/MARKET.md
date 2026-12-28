@@ -54,10 +54,13 @@ affiliate TCGPlayer / eBay). CardTrader is a first-party marketplace: buy box
 + offer table in the first viewport. Pokoin sells and settles in PKN, so this
 desk stays action-first, not analytics-first. Do not clone a portfolio app's
 ungraded/graded SVG history. `sales` on the BFF is empty. Do not invent a
-24h % from listing spread. The gold graph and header 24h come from
-`GET /api/marketplace-card-sales` (`series.days`, `series.change24hPct` as a
-**fraction** — SPA multiplies by 100). Empty `pct` paints `24h —`. That is
-inferred CardTrader sold medians, not a settled Pokoin purchase.
+24h % from listing spread. The gold graph and the header price come from
+`GET /api/marketplace-card-sales` (`market/src/sold-sales.js` rebuilds
+`series.days` and `series.change24hPct`, a **fraction**, from the cached
+`slices` — SPA multiplies by 100). Beside the price the header shows
+`soldMarketNote`, never a bare 24h: a sale older than a week is dated instead of
+given a change. That is inferred CardTrader sold medians, not a settled Pokoin
+purchase.
 
 ## Card page (wide >1100px)
 
@@ -73,9 +76,14 @@ layout does not stretch. **Below 480px** (iPhone 16) the stack is art first,
 then Best Deal.
 
 1. Asset header: two lines — name with watch/share on the right; `set number · artist|type`
-   with last-day sold median PKN (`GET /api/marketplace-card-sales` →
-   `series.lastMedianPkn`) and `24h ±n.n%` from `series.change24hPct` (or
-   `24h —` when that field is empty) on the right. No Pokémon/rarity pills.
+   with last-day sold median PKN (`sold-sales.js` → `series.lastMedianPkn` of the
+   pick the desk opened on) and one note pill on the right. The note is
+   `soldMarketNote` (`card-desk.js`), not a 24h: while the sale the price is from
+   is a week old or newer (`SOLD_PRICE_FRESH_DAYS`) it reads
+   `±n.n% vs the sale N days earlier`, naming the *previous* sale the percent is
+   measured against, and once that sale is older it reads `sold 06/11` — the word
+   and the day in the graph's date style — and shows no percent. A card that sold
+   once, or not at all, gets `—`. No Pokémon/rarity pills.
    Subtitle is set + collector + artist. Do not append a “Card” type label.
 2. Left: ‹ › **above** the scan (not overlaid). JPEG hero in a **fixed
    63:88** `.art-frame` the width of the version select (**no** `--tcg-corner`
@@ -126,6 +134,22 @@ then Best Deal.
    — not EN/IT/FR/…. Card payloads often omit `nationality`; the desk reads
    it from `GET /api/marketplace-expansion-page?slug=`. A JP-only printing
    uses JP from the cached slices, not mixed All.
+   **The opening combination** is Near Mint in the printing's own trend language
+   with the finish chips as `soldGraphView.flags` has them (off, or snapped on for
+   a printing that never sold a standard copy) — until the sold rows say that
+   combination has been dead for a month. `soldOpeningFacet` (`sold-sales.js`) then
+   moves the *chips* to the combination that sold inside `SOLD_RECENT_DAYS` (30) and
+   differs from the usual one in the fewest parts, the toggle before the language
+   before the grade (`firstEdition`/`graded` last), the newest sale day breaking a
+   tie; the graph, the listings and the price pill follow it as if the visitor had
+   picked it. It runs once per card on the first sold data the desk has, never over
+   a pick (`?condition=`, `?language=`, a pressed chip), never to a facet the chip
+   row has no chip for, and never on a card whose usual combination still sells.
+   Without it a printing whose foil facet only started being recorded in November
+   plots the line that stopped before that night, and prices itself from that last
+   dead day. What that pick is worth stays honest the same way: the note pill beside
+   `series.lastMedianPkn` dates a sale older than a week instead of quoting a
+   percent for it (item 1 above).
    **Reverse**, **1st Ed.** and **Graded** are strict two-state switches, off
    by default: off plots the **standard copies only** (flag `false` — reverse
    holos never bleed into the default median), gold plots that variant only.
@@ -578,8 +602,9 @@ gold graph is daily median PKN from CardTrader inferred sold comps
 (`GET /api/marketplace-card-sales` → `series.days`, drawn by
 `market/src/sold-graph.js`). Not a portfolio app's ungraded/graded
 SVG, not a settled Pokoin sale. Header PKN is `series.lastMedianPkn` (last
-day with a median), not a floor. 24h is `series.change24hPct` × 100, or
-honest `24h —` when that field is empty.
+day with a median), not a floor. Beside it `soldMarketNote` gives the change of
+that day against the sale before it — or which day the price sold on when that sale
+is older than a week, never a bare 24h.
 
 Cold `/marketplace/{lang}/cards/{id}/{slug}` has no tile `state`. Paint the
 desk from the URL (`card-stub.js` leftover JPEG + name) and start

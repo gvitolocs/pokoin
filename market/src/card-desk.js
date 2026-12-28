@@ -98,17 +98,69 @@ export function pricedOffers(rows) {
     .sort((a, b) => Number(a.pricePkn || 0) - Number(b.pricePkn || 0));
 }
 
-export function formatChange72h(pct) {
-  if (pct == null || !Number.isFinite(Number(pct))) {
-    return { text: '3 days —', empty: true };
+/**
+ * The card desk's price line.
+ *
+ * "Market price" on this page is a sold day (`sold-sales.js`), and that day can
+ * be months old: a printing's facets shift (a foil label reaching its listings,
+ * a language going out of print) and its line simply ends. The note beside the
+ * price has to say which day the price is from, so an old sale is dated and given
+ * no change at all, and a fresh one names the sale its percent is measured
+ * against. `soldMarketNote`, `sold-sales.js` and `docs/MARKET.md`.
+ */
+
+/** A sold day this old is not this week's market price: the pill dates it. */
+export const SOLD_PRICE_FRESH_DAYS = 7;
+
+const NO_SOLD_PRICE_NOTE = { text: '—', empty: true, stale: false, title: 'No sold price yet' };
+
+function isoDay(value) {
+  return /^\d{4}-\d{2}-\d{2}/.test(String(value || '')) ? String(value).slice(0, 10) : '';
+}
+
+/**
+ * The note pill beside "Market price". `saleDay` is the day the shown price is
+ * the median of, `change` the step of that day against the sale before it
+ * (`soldChangeSpan`), `today` an input so a test can fix it, and `formatDate` the
+ * page's own day formatter, so the date reads like the graph's hover.
+ *
+ * Older than SOLD_PRICE_FRESH_DAYS: the word "sold" and the day itself, no change
+ * — a bare date under "Market price" does not say what it dates, and a percent
+ * beside a months-old price is read as this week's movement. Fresher: the change
+ * with the sale it compares to and how many days before that sale was, so the
+ * count of days cannot be read as the age of the price. A card that sold once has
+ * no earlier sale to compare with.
+ */
+export function soldMarketNote({ saleDay = '', change = null, today = '', formatDate = (iso) => iso } = {}) {
+  const day = isoDay(saleDay);
+  if (!day) return NO_SOLD_PRICE_NOTE;
+  const now = isoDay(today) || isoDay(new Date().toISOString());
+  const age = Math.round((Date.parse(`${now}T00:00:00Z`) - Date.parse(`${day}T00:00:00Z`)) / 86400000);
+  if (!now || !Number.isFinite(age)) return NO_SOLD_PRICE_NOTE;
+  if (age > SOLD_PRICE_FRESH_DAYS) {
+    const shown = String(formatDate(day) || '').trim() || day;
+    return {
+      text: `sold ${shown}`,
+      day: shown,
+      empty: true,
+      stale: true,
+      title: `Last sold ${shown} — the price beside this is that day's sold median`,
+    };
   }
-  const value = Number(pct) * 100;
-  const sign = value > 0 ? '+' : '';
-  return {
-    text: `${sign}${value.toFixed(1)}% · 3 days`,
-    empty: false,
-    up: value >= 0,
-  };
+  const pct = Number(change?.pct);
+  if (change?.fromDay && change?.toDay && Number.isFinite(pct)) {
+    const gap = Math.max(1, Math.trunc(Number(change.gapDays)) || 1);
+    const value = pct * 100;
+    const sign = value > 0 ? '+' : '';
+    return {
+      text: `${sign}${value.toFixed(1)}% vs the sale ${gap} days earlier`,
+      empty: false,
+      stale: false,
+      up: value >= 0,
+      title: `Change against the sale ${gap} days before it, not over the last ${gap} days`,
+    };
+  }
+  return { text: '—', empty: true, stale: false, title: 'No earlier sold day to compare this sale with' };
 }
 
 export function matchDeal(rows, language, condition, card = null) {
