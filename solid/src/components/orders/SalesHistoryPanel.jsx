@@ -1,8 +1,5 @@
-import { createTabCache } from '../lib/tab-cache.js';
-import { authUid } from '../stores/auth.js';
-import { COLLECTION_BATCH_SIZE, nextCollectionBatch } from '../components/inventory/collection-batch.js';
-import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js';
-import { useLocation, useSearchParams } from '@solidjs/router';
+import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js';
+import { useLocation } from '@solidjs/router';
 import { fetchSoldHistory, imageSrc, markMarketplaceShipped, refundMarketplaceOrder } from '@market/api.js';
 import { inventoryListingHref } from '@market/inventory-listings.js';
 import {
@@ -24,12 +21,12 @@ import {
   refundAmountFromInput,
   refundInputFromAmount,
 } from '@market/order-status.js';
-import CardArt from '../components/CardArt.jsx';
-import { Alert, DeskPanel, EmptyDesk, SkeletonThreads } from '../components/Desk.jsx';
-import SignedIn from '../components/SignedIn.jsx';
-import StockNav from '../components/StockNav.jsx';
-import { getBearer } from '../stores/auth.js';
-import { allowMypokoinPreview, MYPOKOIN_PREVIEW_BANNER, previewSales } from './mypokoin-preview.js';
+import CardArt from '../CardArt.jsx';
+import { Alert, DeskPanel, EmptyDesk, SkeletonThreads } from '../Desk.jsx';
+import { COLLECTION_BATCH_SIZE, nextCollectionBatch } from '../inventory/collection-batch.js';
+import { createTabCache } from '../../lib/tab-cache.js';
+import { authUid, getBearer } from '../../stores/auth.js';
+import { previewSales } from '../../pages/mypokoin-preview.js';
 import '@market/sales-row.css';
 
 function SaleThumb(props) {
@@ -123,19 +120,24 @@ function RefundForm(props) {
 
 const salesCache = createTabCache();
 
-function SalesDesk(props) {
+/** Sold history panel (Pokoin + CardTrader sales, refunds, tracking), mounted inside Orders.jsx. */
+export default function SalesHistoryPanel(props) {
   const location = useLocation();
   const [sales, setSales] = createSignal(props.preview ? null : salesCache.get(untrack(authUid)) ?? null);
   const [limit, setLimit] = createSignal(COLLECTION_BATCH_SIZE);
   const [error, setError] = createSignal('');
   const [notice, setNotice] = createSignal('');
   const [source, setSource] = createSignal('all');
-  const [openId, setOpenId] = createSignal(untrack(() => decodeURIComponent(String(location.hash || '').replace(/^#/, ''))));
+  const [openId, setOpenId] = createSignal(untrack(() => props.focusSaleId || decodeURIComponent(String(location.hash || '').replace(/^#/, ''))));
   const [shipId, setShipId] = createSignal('');
   const [trackingDraft, setTrackingDraft] = createSignal({});
   const [shipBusy, setShipBusy] = createSignal('');
 
-  createEffect(() => props.preview ? 'preview' : authUid(), (uid) => {
+  createEffect(() => props.focusSaleId, (id) => {
+    if (id) setOpenId(id);
+  });
+
+  createEffect(() => (props.preview ? 'preview' : authUid()), (uid) => {
     if (uid === 'preview') {
       setSales(previewSales());
       return undefined;
@@ -154,7 +156,6 @@ function SalesDesk(props) {
     };
   });
 
-  // /sales#<orderId> (Refund from Orders): bring that sale into view once listed.
   createEffect(
     () => (openId() && sales() ? openId() : ''),
     (id) => {
@@ -167,6 +168,27 @@ function SalesDesk(props) {
 
   const shown = createMemo(() => (sales() || []).filter((row) => source() === 'all' || row.source === source()));
   const totals = createMemo(() => salesTotals(sales()));
+
+  createEffect(
+    () => (sales() ? totals() : null),
+    (t) => {
+      if (!props.onMetrics) return;
+      if (!t) {
+        props.onMetrics([]);
+        return;
+      }
+      props.onMetrics([
+        { value: t.count, label: 'Sales' },
+        { value: t.units, label: 'Cards sold' },
+        {
+          value: t.eurNet ? formatOrderMoney(t.eurNet, 'EUR') : '—',
+          label: 'EUR after refunds',
+          hint: t.pknNet ? `+ ${formatOrderMoney(t.pknNet, 'PKN')}` : '',
+        },
+        { value: salesRefundedLine(t), label: 'Refunded' },
+      ]);
+    },
+  );
 
   function applyRefund(orderId, result) {
     salesCache.delete(authUid());
@@ -204,26 +226,7 @@ function SalesDesk(props) {
   }
 
   return (
-    <div class="page desk mypokoin">
-      <Show when={props.preview}>
-        <p class="seller-preview-banner" role="status">{MYPOKOIN_PREVIEW_BANNER}</p>
-      </Show>
-      <StockNav
-        title="Sold history"
-        lede="Every card that actually sold, on Pokoin and CardTrader."
-        metrics={sales() ? [
-          { value: totals().count, label: 'Sales' },
-          { value: totals().units, label: 'Cards sold' },
-          {
-            value: totals().eurNet ? formatOrderMoney(totals().eurNet, 'EUR') : '—',
-            label: 'EUR after refunds',
-            hint: totals().pknNet ? `+ ${formatOrderMoney(totals().pknNet, 'PKN')}` : '',
-          },
-          { value: salesRefundedLine(totals()), label: 'Refunded' },
-        ] : []}
-      >
-        <a class="btn ghost" href="/inventory/scan">Scan cards</a>
-      </StockNav>
+    <>
       <Alert>{error()}</Alert>
       <Show when={notice()}><p class="desk-ok">{notice()}</p></Show>
 
@@ -364,26 +367,6 @@ function SalesDesk(props) {
           <Show when={shown().length > limit()}><button class="btn ghost" type="button" onClick={() => setLimit(nextCollectionBatch(limit(), shown().length))}>Show more</button></Show>
         </DeskPanel>
       </Show>
-    </div>
-  );
-}
-
-/** /sales: sold history, partial refunds, tracking. */
-export default function Sales() {
-  const [params] = useSearchParams();
-  onSettled(() => {
-    document.title = 'Sold history · Pokoin';
-  });
-  return (
-    <Show
-      when={untrack(() => allowMypokoinPreview(params))}
-      fallback={(
-        <SignedIn early>
-          <SalesDesk />
-        </SignedIn>
-      )}
-    >
-      <SalesDesk preview />
-    </Show>
+    </>
   );
 }
