@@ -1,9 +1,10 @@
-import { createEffect, createSignal, onSettled, Show, untrack } from 'solid-js';
+import { createEffect, createMemo, createSignal, onCleanup, onSettled, For, Show, untrack } from 'solid-js';
 import { Portal } from '@solidjs/web';
 import { useLocation } from '@solidjs/router';
 import { useGameNavigate } from '../lib/game-navigate.js';
-import { formatPknNumber } from '@market/api.js';
+import { fetchLatestSets, formatPknNumber } from '@market/api.js';
 import { framedByChromeExtension } from '@market/extension-auth-bridge.js';
+import { footerLinks } from '@market/footer-links.js';
 import { game, isPokemonGame } from '@market/game.js';
 import { MESSAGES_UNREAD_EVENT, MESSAGES_UNREAD_REFRESH_MS, unreadMessagesCount } from '@market/messages-unread.js';
 import { APP, DASHBOARD_HOME, authFrom, marketUrl } from '@market/punchouts.js';
@@ -18,6 +19,8 @@ import { searchLang } from '../stores/locale.js';
 import AppLink from './AppLink.jsx';
 import Avatar from './Avatar.jsx';
 import { openCookieSettings } from './CookieBanner.jsx';
+import { ChevronIcon, LockIcon, XIcon, YouTubeIcon } from './footer-icons.jsx';
+import { ArrowRightIcon, ShieldIcon, SparkleIcon } from './pricer/icons.jsx';
 import PokoinWordmark from './PokoinWordmark.jsx';
 import SearchBox from './SearchBox.jsx';
 import BuySellIcon from './buysell/BuySellIcon.jsx';
@@ -427,42 +430,202 @@ export default function Chrome(props) {
   );
 }
 
+/** Below this width a group folds; above it every group stands open. */
+const FOLD_QUERY = '(max-width: 719.98px)';
+
+/** No answer yet for this game: the set column shows the room its rows keep. */
+const NO_SETS = [];
+
+/** The newest sets of each game this page has read, kept while it lives. */
+const footerSets = new Map();
+
+/** Games the set column has already asked the catalogue about. */
+const footerSetsAsked = new Set();
+
+function setTitle(row) {
+  return String(row?.name || row?.expansionName || '');
+}
+
+/** Same sets in the same order: an answer like this one repaints no row. */
+function sameSets(before, rows) {
+  if (!Array.isArray(before) || before.length !== rows.length) return false;
+  return before.every((row, at) => row?.slug === rows[at]?.slug && setTitle(row) === setTitle(rows[at]));
+}
+
+function narrowViewport() {
+  return typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia(FOLD_QUERY).matches;
+}
+
 function Footer(props) {
   const lang = () => searchLang();
+  const gameId = () => game()?.id || 'pokemon';
+  const [sets, setSets] = createSignal(footerSets.get(gameId()) || NO_SETS);
+  const data = createMemo(() => footerLinks({
+    lang: lang(),
+    game: gameId(),
+    signedIn: signedIn(),
+    signInTo: props.signInTo,
+    latestSets: sets(),
+  }));
+  const [folded, setFolded] = createSignal(narrowViewport());
+  const [openIds, setOpenIds] = createSignal({ browse: true });
+  const toggle = (id) => setOpenIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  createEffect(() => FOLD_QUERY, (query) => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia(query);
+    const onChange = () => setFolded(mq.matches);
+    onChange();
+    mq.addEventListener('change', onChange);
+    onCleanup(() => mq.removeEventListener('change', onChange));
+  });
+  /**
+   * The set column of the game of the page, asked once per game after the first
+   * paint: `local-read.js` answers from this browser's copy of the set index
+   * before the network does, and only an answer that differs repaints a row.
+   * A failure leaves the rows that show.
+   */
+  createEffect(gameId, (id) => {
+    setSets(footerSets.get(id) || NO_SETS);
+    if (footerSetsAsked.has(id)) return undefined;
+    footerSetsAsked.add(id);
+    const paint = (payload) => {
+      const rows = Array.isArray(payload?.expansions) ? payload.expansions : [];
+      if (rows.length && !sameSets(footerSets.get(id), rows)) {
+        footerSets.set(id, rows);
+        if (gameId() === id) setSets(rows);
+      }
+      return undefined;
+    };
+    const cancel = whenIdle(() => {
+      fetchLatestSets({ game: id, onUpdate: paint }).then(paint, () => {});
+    });
+    return () => {
+      cancel();
+      // Nothing landed: ask again the next time this game is the page.
+      if (!footerSets.get(id)?.length) footerSetsAsked.delete(id);
+    };
+  });
+
   return (
     <footer class="foot">
-      <div class="foot-grid">
-        <div>
-          <strong>Pokoin</strong>
-          <p>Buy. Sell. Trade with collectors.</p>
+      <div class="foot-inner">
+        <div class="foot-head">
+          <div class="foot-brand">
+            <AppLink class="foot-logo" to="/marketplace" publicPath aria-label="Pokoin marketplace">
+              <PokoinWordmark />
+            </AppLink>
+            <p class="foot-tagline">Buy. Sell. Trade with collectors.</p>
+          </div>
+          <nav class="foot-safety" aria-label="Buyer safety">
+            <For each={data().safety}>{(row) => (
+              <AppLink class="foot-pill" to={row.to}>
+                <FootIcon name={row.icon} size={18} />
+                {row.label}
+              </AppLink>
+            )}</For>
+          </nav>
         </div>
-        <div>
-          <h3>Shop</h3>
-          <AppLink to="/marketplace">Marketplace</AppLink>
-          <AppLink to="/cardgts">CardGTS</AppLink>
-          <AppLink to="/marketplace/sets">Sets</AppLink>
-          <AppLink to="/marketplace/competitive">Competitive</AppLink>
-          <AppLink to={`/marketplace/${lang()}/artists`}>Artists</AppLink>
+
+        <div class="foot-groups">
+          <For each={data().groups}>{(group) => (
+            <FooterGroup group={group} folded={folded()} open={Boolean(openIds()[group.id])} onToggle={toggle} />
+          )}</For>
         </div>
-        <div>
-          <h3>Account</h3>
-          <AppLink to="/mypokoin">MyPokoin</AppLink>
-          <AppLink to="/orders">Orders</AppLink>
-          <AppLink to={APP.wallet}>Wallet</AppLink>
-          <AppLink to="/mypokoin/safe">Trade Safe</AppLink>
-          <Show when={!signedIn()}><AppLink to={props.signInTo}>Sign in</AppLink></Show>
-        </div>
-        <div>
-          <h3>More</h3>
-          <AppLink to={APP.about}>About</AppLink>
-          <AppLink to={APP.protection}>Buyer protection</AppLink>
-          <AppLink to="/flex">Pokoin Flex</AppLink>
-          <AppLink to="/invite">Invite &amp; Ambassadors</AppLink>
-          <AppLink to={APP.privacy}>Privacy</AppLink>
-          {/* A choice already made has to be changeable from the page itself. */}
-          <button type="button" class="cookie-settings" onClick={() => openCookieSettings()}>Cookie settings</button>
+
+        <div class="foot-bottom">
+          <p class="foot-copy">© {new Date().getFullYear()} Pokoin</p>
+          <nav class="foot-legal" aria-label="Legal">
+            <For each={data().legal}>{(row) => (
+              row.action === 'cookie-settings'
+                ? <button type="button" class="foot-link foot-cookie" onClick={() => openCookieSettings()}>{row.label}</button>
+                : <AppLink class="foot-link" to={row.to}>{row.label}</AppLink>
+            )}</For>
+          </nav>
+          <div class="foot-social">
+            <For each={data().social}>{(row) => (
+              <a class="foot-social-btn" href={row.to} target="_blank" rel="noopener" aria-label={row.label} title={row.label}>
+                <FootIcon name={row.icon} size={20} />
+              </a>
+            )}</For>
+          </div>
         </div>
       </div>
     </footer>
   );
+}
+
+/**
+ * One group of the footer. Every link stands in the DOM at every width: below
+ * `FOLD_QUERY` the heading is a button and CSS hides the rows it closes, and above
+ * it the heading is plain text and no group is closed.
+ */
+function FooterGroup(props) {
+  const panelId = () => `foot-group-${props.group.id}`;
+  return (
+    <nav
+      class={['foot-group', `is-${props.group.id}`, { 'is-closed': !props.open }]}
+      aria-label={props.group.title}
+    >
+      <h2 class="foot-title">
+        <span class="foot-dot" aria-hidden="true" />
+        <Show
+          when={props.folded}
+          fallback={<span class="foot-title-text">{props.group.title}</span>}
+        >
+          <button
+            type="button"
+            class="foot-fold"
+            aria-expanded={props.open ? 'true' : 'false'}
+            aria-controls={panelId()}
+            onClick={() => props.onToggle(props.group.id)}
+          >
+            <span class="foot-title-text">{props.group.title}</span>
+            <ChevronIcon size={20} class="foot-chevron" />
+          </button>
+        </Show>
+      </h2>
+      <div class="foot-links" id={panelId()}>
+        <For each={props.group.links}>{(row) => (
+          <FooterRow row={row} public={props.group.id === 'games'} />
+        )}</For>
+      </div>
+    </nav>
+  );
+}
+
+/** A footer address. `public` is a game home: it must not take the active slug again. */
+function FooterRow(props) {
+  if (props.row.slot) {
+    return <span class="foot-slot" aria-hidden="true" />;
+  }
+  if (props.row.reload) {
+    return <a class="foot-link" href={marketUrl(props.row.to)} target="_self">{props.row.label}</a>;
+  }
+  return (
+    <AppLink
+      class={['foot-link', { 'foot-cta': props.row.icon }]}
+      to={props.row.to}
+      publicPath={props.public}
+      aria-current={props.row.current ? 'page' : undefined}
+    >
+      {props.row.label}
+      <Show when={props.row.icon}><FootIcon name={props.row.icon} size={16} /></Show>
+    </AppLink>
+  );
+}
+
+const FOOTER_ICONS = {
+  arrow: ArrowRightIcon,
+  lock: LockIcon,
+  shield: ShieldIcon,
+  sparkle: SparkleIcon,
+  x: XIcon,
+  youtube: YouTubeIcon,
+};
+
+function FootIcon(props) {
+  const Draw = FOOTER_ICONS[props.name];
+  return Draw ? <Draw size={props.size} class={props.class} /> : null;
 }

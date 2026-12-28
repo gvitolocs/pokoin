@@ -1,5 +1,6 @@
 import { createSignal, Show } from 'solid-js';
 import { APP } from '@market/punchouts.js';
+import { SOCIAL_PROFILES } from '@market/social-links.js';
 import SeoHead from '../components/SeoHead.jsx';
 
 const SITE = 'https://pokoin.com';
@@ -26,11 +27,7 @@ const ABOUT_JSON_LD = {
       address: { '@type': 'PostalAddress', addressLocality: 'Aarhus', addressCountry: 'DK' },
       identifier: { '@type': 'PropertyValue', propertyID: 'CVR', value: '46804007' },
       founder: { '@id': FOUNDER_ID },
-      sameAs: [
-        'https://www.linkedin.com/company/pokoin/',
-        'https://www.youtube.com/@pokoinpos',
-        'https://x.com/PokoinPoS',
-      ],
+      sameAs: SOCIAL_PROFILES.map((row) => row.to),
     },
     {
       '@type': 'Person',
