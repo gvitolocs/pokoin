@@ -660,4 +660,17 @@ export function gameIconSrc(gameOrId) {
   return `${base}games/${slug || 'pokemon'}.svg`;
 }
 
+/** Games the header switcher lists before its expand control. */
+export const GAME_SWITCHER_LIMIT = 11;
+
+/**
+ * The games the header game switcher shows, in its order: the first
+ * `GAME_SWITCHER_LIMIT` of `GAMES`. Both the switcher and the footer's game
+ * column read this, so the two lists cannot drift apart.
+ */
+export function gameSwitcherGames(limit = GAME_SWITCHER_LIMIT) {
+  const cap = Number(limit) > 0 ? Number(limit) : GAME_SWITCHER_LIMIT;
+  return Object.values(GAMES).slice(0, cap);
+}
+
 export { GAMES };

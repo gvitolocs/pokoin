@@ -1819,6 +1819,25 @@ export async function fetchExpansions({ limit = 500, onUpdate } = {}) {
   }
 }
 
+/**
+ * The newest sets of one game, for the footer's set column. Same route the set
+ * desk and the promo rail use, capped at six hero rows.
+ *
+ * A stored copy of any age under `MAX_STALE_MS` answers at once and is
+ * revalidated behind it, so the column paints from the last answer and
+ * `onUpdate` only fires when the answer differs. The game travels as a query
+ * parameter (`localUrl`), which keeps the address storable: no `slug`, no
+ * method, no body, no own header.
+ */
+export function fetchLatestSets({ game: gameId, limit = 6, onUpdate } = {}) {
+  const params = new URLSearchParams({ hero: '1', limit: String(Number(limit) || 6) });
+  return getJsonC1(`/api/marketplace-expansion-page?${params}`, {
+    game: gameId,
+    maxStaleMs: MAX_STALE_MS,
+    onUpdate,
+  });
+}
+
 export function clearWatchlist() {
   localStorage.setItem(WATCH_KEY, '[]');
 }

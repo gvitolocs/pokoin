@@ -84,11 +84,6 @@
     padding: 0.2rem 0.75rem 1.2rem;
   }
 
-  .foot-grid {
-    grid-template-columns: 1fr;
-    gap: 1.15rem;
-  }
-
   /* Keep ScanDesk toolbar usable on narrow cover displays */
   .scan-bar,
   .scan-head-actions {
