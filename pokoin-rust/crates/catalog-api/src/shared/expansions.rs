@@ -72,6 +72,29 @@ pub async fn rows_for_expansions(
     values.push(super::sql_json::SqlBind::Int(clean_limit(limit)));
 
     let rep_col = normalized_collector_number_sql("versions.expansion_number");
+    // A satellite game classifies its sets in `pokoin_expansions`; the Pokémon
+    // database has no such relation, and a query that names one logs a Postgres
+    // ERROR, so the join is written only where the table is there. Every column of
+    // this statement is a min/max aggregate, so the extra join can duplicate rows
+    // but never change a value — the Pokémon answer stays exactly as it was.
+    let satellite = super::table_presence::presence(pool, "public.pokoin_expansions").await;
+    let classified = satellite == super::table_presence::Presence::Present;
+    let nationality_col = if classified {
+        "coalesce(
+          nullif(min(expansions.nationality), ''),
+          nullif(min(sat_exp.nationality), ''),
+          ''
+        ) as nationality"
+    } else {
+        "min(expansions.nationality) as nationality"
+    };
+    let satellite_join = if classified {
+        "left join public.pokoin_expansions sat_exp
+        on sat_exp.name = representative_cards.expansion_name
+      "
+    } else {
+        ""
+    };
     let sql = format!(
         "
       with representative_cards as (
@@ -101,11 +124,11 @@ pub async fn rows_for_expansions(
           nullif(min(set_counts.catalog_card_count), 0),
           0
         )::integer as card_count,
-        min(expansions.nationality) as nationality
+        {nationality_col}
       from representative_cards
       left join public.pokoin_pokemon_expansions expansions
         on expansions.name = representative_cards.expansion_name
-      left join public.marketplace_set_card_counts set_counts
+      {satellite_join}left join public.marketplace_set_card_counts set_counts
         on set_counts.set_name = representative_cards.expansion_name
       group by representative_cards.expansion_name
       order by representative_cards.expansion_name asc

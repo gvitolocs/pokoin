@@ -189,6 +189,7 @@ async fn database_work(
             limit,
             offset,
             include_facets,
+            print_language,
         )
         .await;
     }
@@ -667,10 +668,16 @@ pub(crate) async fn sql_search_page(
     limit: i64,
     offset: i64,
     include_facets: bool,
+    print_language: &str,
 ) -> Response {
     let phrase = query.trim().to_lowercase();
     let like = crate::game_search::like_pattern(&phrase);
     let pokemon = game == "pokemon";
+    // A satellite game whose print editions are the same blueprint split by set
+    // filters them here, in a fixed expression over the candidate alias. Pokemon
+    // filters inside its search index and the listing-language games scope only
+    // their sold trends, so both answer no clause at all.
+    let print = crate::game_search::satellite_print_fragment(game, print_language, "c");
     // Satellites have no search engine of their own: every typed word has to be
     // somewhere in the row's own text, hyphen included or not, so `luffy op01`
     // and `romance dawn` find the expansion instead of drowning in it.
@@ -707,14 +714,16 @@ pub(crate) async fn sql_search_page(
             Err(e) => return crate::catalog_api::failure(&e),
         }
     } else if phrase.is_empty() {
-        let sql = r#"select c.card_id from public.marketplace_search_candidates c
- where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null
+        let sql = format!(
+            r#"select c.card_id from public.marketplace_search_candidates c
+ where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null{print}
  and ($1='' or ($1='card' and c.product_type in ('card','jumbo')) or c.product_type=$1)
  and (not $2 or (c.item_kind='product' and coalesce(c.product_type,'')<>'jumbo'))
  and ($1<>'' or $2 or (c.item_kind='single' and c.product_type in ('card','jumbo')))
  order by case when not $2 and $1<>'sealed' and c.item_kind='single' then 0 else 1 end,
- c.search_weight desc,c.imported_at desc nulls last,c.card_id desc limit $3 offset $4"#;
-        match sqlx::query_scalar::<_, i64>(sql)
+ c.search_weight desc,c.imported_at desc nulls last,c.card_id desc limit $3 offset $4"#
+        );
+        match sqlx::query_scalar::<_, i64>(&sql)
             .bind(product_type)
             .bind(product_only)
             .bind(limit + 1)
@@ -767,7 +776,7 @@ pub(crate) async fn sql_search_page(
   select c.card_id,c.item_kind,c.product_type,c.search_weight,c.imported_at,
    replace(lower(c.name),'-','') as nflat,replace(lower(coalesce(c.set_name,'')),'-','') as sflat,replace(lower(c.search_text),'-','') as tflat
   from public.marketplace_search_candidates c
-  where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null
+  where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null{print}
   and ({fast_pred})
   and ($3='' or ($3='card' and c.product_type in ('card','jumbo')) or c.product_type=$3)
   and (not $4 or (c.item_kind='product' and coalesce(c.product_type,'')<>'jumbo')))
@@ -804,7 +813,7 @@ pub(crate) async fn sql_search_page(
   select c.card_id,c.item_kind,c.product_type,c.search_weight,c.imported_at,
    replace(lower(c.name),'-','') as nflat,replace(lower(coalesce(c.set_name,'')),'-','') as sflat,replace(lower(c.search_text),'-','') as tflat
   from public.marketplace_search_candidates c
-  where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null
+  where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null{print}
   and ((c.name_prefix >= ${lo_idx} and c.name_prefix < ${hi_idx})
     or (c.set_prefix >= ${lo_idx} and c.set_prefix < ${hi_idx})
     or lower(c.card_number) = ${lo_idx}
@@ -845,7 +854,7 @@ pub(crate) async fn sql_search_page(
                 let probe_sql = format!(
                     r#"select exists(
  select 1 from public.marketplace_search_candidates c
- where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null
+ where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null{print}
   and ({probe_pred}))"#
                 );
                 let mut probe = sqlx::query_scalar::<_, bool>(&probe_sql).bind(&like);
@@ -865,7 +874,7 @@ pub(crate) async fn sql_search_page(
   select c.card_id,c.item_kind,c.product_type,c.search_weight,c.imported_at,
    replace(lower(c.name),'-','') as nflat,replace(lower(coalesce(c.set_name,'')),'-','') as sflat,replace(lower(c.search_text),'-','') as tflat
   from public.marketplace_search_candidates c
-  where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null) m
+  where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null{print}) m
   where ({predicate})
   and ($3='' or ($3='card' and m.product_type in ('card','jumbo')) or m.product_type=$3)
   and (not $4 or (m.item_kind='product' and coalesce(m.product_type,'')<>'jumbo'))
@@ -892,11 +901,17 @@ pub(crate) async fn sql_search_page(
         }
     };
     let has_more = ids.len() > limit as usize;
-    let mut raw =
-        match crate::catalog_api::cards(pool, &ids[..ids.len().min(limit as usize)], game).await {
-            Ok(r) => r,
-            Err(e) => return crate::catalog_api::failure(&e),
-        };
+    let mut raw = match crate::catalog_api::cards_with_print_lang(
+        pool,
+        &ids[..ids.len().min(limit as usize)],
+        game,
+        print_language,
+    )
+    .await
+    {
+        Ok(r) => r,
+        Err(e) => return crate::catalog_api::failure(&e),
+    };
     if let Err(e) = crate::catalog_api::localize(pool, &mut raw, lang, game).await {
         return crate::catalog_api::failure(&e);
     }
