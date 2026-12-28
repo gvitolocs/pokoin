@@ -18,7 +18,7 @@
 //! owns those faults.
 
 use crate::health::{self, Meta};
-use crate::{digest, env, hc, mail, nezopt, secretary, sys};
+use crate::{digest, env, feeds, hc, mail, nezopt, secretary, sys};
 use anyhow::{anyhow, Context, Result};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -700,6 +700,7 @@ fn run_checks(cfg: &Cfg, state: &mut State, now: i64) -> Vec<CheckOut> {
     }));
     if cfg.role == Role::Nezopt {
         outs.extend(nezopt::checks(cfg, &nezopt::NezCfg::from_env(), state, now));
+        outs.extend(feeds::checks(cfg, &feeds::PriceDb::from_env(), now));
     }
     if let Some(peer) = &cfg.peer_tcp {
         outs.push(check("peer", 2, || {

@@ -6,6 +6,7 @@ mod backup;
 mod digest;
 mod env;
 mod faults;
+mod feeds;
 mod hc;
 mod health;
 mod mail;
