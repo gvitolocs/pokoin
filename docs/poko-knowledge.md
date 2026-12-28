@@ -24,16 +24,15 @@
 - Pokoin combines a crypto-native Pokemon card marketplace with the Pokoin Wallet in one web app at https://pokoin.com.
 - Wallet route: https://pokoin.com/wallet.
 - Scan route: https://pokoin.com/scan.
-- Docs route: https://pokoin.com/docs.
+- Features & tools overview: https://pokoin.com/features.
 - PokoinPoS RPC endpoint: https://rpc.pokoin.com/rpc.
 - Explorer entry point: https://explorer.pokoin.com.
-- Oracle Postgres stores marketplace catalog/search/home/version projections and marketplace analytics.
+- PostgreSQL (`nespc` writer, replicated to `pi-home`) stores marketplace catalog/search/home/version projections, pricing history, and marketplace analytics.
 - Firebase stores auth/profile/account state and seller/listing/cart/order style app data.
-- Supabase is retained for forum tables only.
 
 ## Marketplace
-- The marketplace is based on CardTrader Pokemon blueprint projections stored in Oracle Postgres.
-- Marketplace search uses Oracle-backed candidate pools and autocomplete.
+- The marketplace is based on CardTrader & Cardmarket blueprint projections stored in Pokoin PostgreSQL.
+- Marketplace search uses Meilisearch + Redis Search / PostgreSQL candidate pools and autocomplete.
 - Seller listings are live offers with condition, language, foil/reverse holo, signed, graded, NFT, shipping, price, and quantity metadata.
 - Shopping carts reference exact seller listings and preserve listing snapshots.
 - Hot card analytics use bounded, non-PII events such as views, searches, clicks, cart adds, reserves, and sales signals.
@@ -60,8 +59,8 @@ Poko answers these from live Pokoin data through its market tools. Never tell a 
 - Dedicated chat page: https://pokoin.com/pokontact
 - Wallet: https://pokoin.com/wallet
 - Scan: https://pokoin.com/scan
-- Docs: https://pokoin.com/docs
-- Forum: https://pokoin.com/forum
+- Messages / Poko chat: https://pokoin.com/messages
+- Invite & Ambassador: https://pokoin.com/invite
 - Cart: https://pokoin.com/cart
 - Profile: https://pokoin.com/profile
 - Favorites: https://pokoin.com/favorites
@@ -150,11 +149,9 @@ Base host: https://pokoin.com (also game hosts like onepiece.pokoin.com for that
 17. Cart — https://pokoin.com/cart
 18. Checkout (pay; **buyer shipping / default address** is edited here) — https://pokoin.com/checkout
 19. Change or add shipping address — open https://pokoin.com/checkout → Shipping address → Change / Add (saved addresses live on checkout, not a separate profile page)
-20. Orders (buyer purchases) — https://pokoin.com/orders
-21. Bought history — https://pokoin.com/bought
-22. Sales / sold history (seller) — https://pokoin.com/sales
-23. Seller stock desk — https://pokoin.com/stock
-24. Seller inventory (MyPokoin) — https://pokoin.com/mypokoin
+20. Orders (unified All / Purchases / Sales tabs; /bought and /sales redirect here) — https://pokoin.com/orders
+21. Invite & Earn + Ambassador program (/ambassadorprogram redirects here) — https://pokoin.com/invite
+22. Seller inventory & stock desk (MyPokoin; /stock redirects here) — https://pokoin.com/mypokoin
 25. Import stock CSV / CardTrader tools — https://pokoin.com/mypokoin/import
 26. CardTrader sync review — https://pokoin.com/inventory/sync-review
 27. Seller dashboard home — https://pokoin.com/dashboard
@@ -164,18 +161,15 @@ Base host: https://pokoin.com (also game hosts like onepiece.pokoin.com for that
 31. Messages inbox — https://pokoin.com/messages
 32. Chat with Poko — https://pokoin.com/messages/poko
 33. Chat with a person — https://pokoin.com/messages/{username}
-34. Wallet (balances, send PKN) — https://pokoin.com/wallet
-35. Exchange / swap (wPKN etc.) — https://pokoin.com/exchange (legacy /swap redirects here)
-36. Buy site PKN with Stripe — https://pokoin.com/buy
-37. Email notification preferences — https://pokoin.com/email-preferences
-38. Forum — https://pokoin.com/forum
-39. About Pokoin — https://pokoin.com/about
-40. Docs — https://pokoin.com/docs
-41. Careers — https://pokoin.com/careers
-42. Contact / privacy / protection — https://pokoin.com/contact · /privacy · /protection
-43. Earn / shard-review entry — https://pokoin.com/earn
-44. Competitive / Limitless-style desks — https://pokoin.com/marketplace/competitive
-45. Explore / signal rails — https://pokoin.com/marketplace/explore · /marketplace/signal
+34. Wallet (balances, send PKN, swap; legacy /exchange and /swap redirect here) — https://pokoin.com/wallet
+35. Buy site PKN with Stripe — https://pokoin.com/buy
+36. Email notification preferences — https://pokoin.com/email-preferences
+37. About Pokoin — https://pokoin.com/about
+38. Features & tools overview — https://pokoin.com/features
+39. Trade cards for PKN / Managed selling — https://pokoin.com/features/trade-cards-for-pkn · https://pokoin.com/features/managed-selling
+40. Careers — https://pokoin.com/careers
+41. Contact / privacy / protection — https://pokoin.com/contact · /privacy · /protection
+42. Competitive / Limitless-style desks — https://pokoin.com/marketplace/competitive
 46. Portfolio listings view — https://pokoin.com/marketplace/portfolio
 47. Site map — https://pokoin.com/sitemap
 48. Set seller ship-from country (listings / EUR rates) — https://pokoin.com/profile → Ship-from country

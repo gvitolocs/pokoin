@@ -38,8 +38,10 @@ id is refused and `versions deploy` is never called ([CI.md](CI.md), "Deploy gat
 1. **Integrate on `main`.** Branch or worktree for work, then merge into
    `main` and `git push origin main`. Production only ever runs a commit that is
    on `origin/main`.
-2. **Deploy with `scripts/deploy-web.sh` on nezopt.** Never `vercel --prod`
-   from a branch, a dirty checkout, or a copied directory.
+2. **Publish live with `scripts/publish-web.sh` on nezopt** (and `--promote <version-id>`
+   after verifying the preview URL). Never run `wrangler versions upload` directly on a
+   bare build or `vercel --prod` from a branch, a dirty checkout, or a copied directory.
+   (`scripts/deploy-web.sh` is retained only for the Vercel rollback target / `test.pokoin.com`.)
    A commit ships only when `scripts/require-ci-green.sh` passes for it: its
    required GitHub checks are green, and this checkout's own gate and deploy
    scripts are byte-identical to `origin/main`'s (docs/CI.md, "Deploy gate").

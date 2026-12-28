@@ -47,18 +47,18 @@ CardVault app (Flutter) ──────────┘     api.pokoin.com
 The backend is **not** “the CardVault backend” and **not** website-only.
 Both clients use the same Firebase-bearer contracts on `api.pokoin.com`.
 Deploying the shared API is **not** deploying the CardVault app (and not
-`scripts/deploy-web.sh`).
+`scripts/publish-web.sh`).
 
-Pi hosts the API **runtime**. Writers, dump ingest, and leftover pipelines
-follow [GAMES.md](GAMES.md) (nezopt writer, Oracle GET hop, etc.) — the Pi
-runtime does not imply every database lives on the Pi.
+Pi hosts the primary API **runtime** (with `nespc` k3s as overflow). Writers,
+dump ingest, and leftover pipelines follow [GAMES.md](GAMES.md) (`nespc` writer,
+Oracle GET hop, etc.) — the Pi runtime does not imply every database lives on the Pi.
 
 ## Who owns what (strangler / overlay)
 
 | Layer | Location | Notes |
 | --- | --- | --- |
 | Runtime host | Pi `pokoin-rust-api.service` | Releases under `/srv/pokoin/rust/releases/`, `current` symlink; installer `scripts/install-pokoin-rust.py` |
-| Overflow | nezopt k3s `pokoin-overflow` | Same Rust commit built for x86_64; Cloudflare LB origin (Pi 0.9 / NEZ 0.1). [NEZOPT_OVERFLOW.md](NEZOPT_OVERFLOW.md) |
+| Overflow | `nespc` k3s `pokoin-overflow` (migrated from `nezopt` 2026-12-18) | Same Rust commit built for x86_64; Cloudflare LB origin (Pi 0.9 / overflow 0.1). [NEZOPT_OVERFLOW.md](NEZOPT_OVERFLOW.md) |
 | **Shared Pokoin domain APIs** | **this repo** `pokoin-rust/` (route crates under `crates/`, app and jobs in `apps/api`) | Deployed with `scripts/deploy-pokoin-rust.sh` from the exact `origin/main` commit |
 | Retired | Node `pokoin-oracle-api` (CardVault `pokemon_card_vault/api` base + this repo's former `server/` overlays) | Stopped and disabled on 2026-10-09; sources removed from this repo |
 | CardTrader market dump | Oracle `cardtrader-oracle-api` | Global marketplace snapshots — not seller inventory. Still Node: [rust-migration/NODE_REMAINING.md](rust-migration/NODE_REMAINING.md) |
@@ -164,7 +164,7 @@ only with `POKOIN_EXPOSE_ROUTE_MANIFEST=1`.
 | Contract | `GET/PUT/POST /api/marketplace-recents` with **explicit** `game` (`pokemon` \| `one_piece` \| `riftbound`) |
 | Source | `pokoin-rust/crates/commerce` (`/api/marketplace-recents`) |
 | Deploy | `scripts/deploy-pokoin-rust.sh` |
-| Schema | `scripts/sql/090_marketplace_user_recents_game.sql` on **nezopt writer** only |
+| Schema | `scripts/sql/090_marketplace_user_recents_game.sql` on **`nespc` writer** only |
 | Auth | Firebase bearer → server uid; never client uid |
 | Isolation | SQL `WHERE user_uid AND game`; cards validated in that game’s catalog |
 
@@ -222,4 +222,4 @@ Silver is an unexpired `silverUntil` (365 days from purchase) or an admin; admin
 - `market/src/api.js` — SPA client
 - `vercel.json` — SPA routes + `/api/*` rewrite
 - `pokoin-rust/` — the shared Pokoin API (native Rust: routes, edge, CDN, jobs)
-- `scripts/sql/` — marketplace SQL applied on the **nezopt writer** primary (`pokoin-marketplace-postgres-15t`). The Pi API reads a streaming replica (`127.0.0.1:5432`). Never migrate or dump-write on the replica.
+- `scripts/sql/` — marketplace SQL applied on the **`nespc` writer** primary (`pokoin-marketplace-postgres-15t`, migrated from `nezopt`). The Pi API reads a streaming replica (`127.0.0.1:5432`). Never migrate or dump-write on the replica.

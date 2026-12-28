@@ -136,18 +136,18 @@ Host checks for those names left in code (`game.js`, the recents API,
 - Static root: `/srv/pokoin/web/current` (release `f3aef6a` of `origin/main`)
 - Serves:
   - Landing page (`/`)
-  - The SPA (`/marketplace*`, `/wallet`, `/auth`, `/cart`, `/forum`, `/scan`, `/docs`, …)
+  - The SPA (`/marketplace*`, `/wallet`, `/auth`, `/cart`, `/orders`, `/messages`, `/scan`, …)
   - Numeric shortlinks without slug (e.g. `/239324`)
   - Bot OG HTML (`/marketplace/{lang}/cards/{id}...`)
   - Homepage rails vector (`GET /api/marketplace-home`)
   - Proxies `/api/*` → `http://127.0.0.1:18079` (api.pokoin.com)
   - Proxies `/card-images/*` → `http://127.0.0.1:18081` (cdn.pokoin.com)
 
-> **Note:** This is the **temporary** host. Giuseppe decided the SPA must not stay on the Pi. This architecture is not the desired end state.
+> **Note:** This temporary Pi web host was stopped on `2026-10-04` after cutover to Cloudflare Workers Static Assets (`pokoin-web`).
 
 ---
 
-## Target Preview (Not Yet Cut Over)
+## Live Architecture (Cloudflare Workers Static Assets)
 
 | Project | Preview URL | Version |
 | --- | --- | --- |
@@ -234,7 +234,7 @@ The Cloudflare account is over the 100,000 Worker-script daily cap until **2026-
 
 | Host | Current Target | Notes |
 | --- | --- | --- |
-| `api.pokoin.com` | Cloudflare LB: Pi tunnel → Rust edge `127.0.0.1:18079` (0.9), nezopt k3s (0.1) | Native Rust since 2026-10-09 ([RUST_RUNTIME.md](RUST_RUNTIME.md)) |
+| `api.pokoin.com` | Cloudflare LB: Pi tunnel → Rust edge `127.0.0.1:18079` (0.9), `nespc` k3s (0.1; migrated from `nezopt` 2026-12-18) | Native Rust since 2026-10-09 ([RUST_RUNTIME.md](RUST_RUNTIME.md)) |
 | `api2.pokoin.com` | Same Pi origin as `api.pokoin.com` | Unchanged |
 | `cdn.pokoin.com` | Pi → Rust CDN `127.0.0.1:18081` | Native Rust since 2026-10-09 |
 | `test.pokoin.com` | Vercel A `76.76.21.21` (project `web`) | Unchanged; manual alias, not a project domain |
@@ -257,7 +257,7 @@ The Vercel project `web` (team `giuseppevitolo17s-projects`) and its environment
 ## API runtime (2026-10-09)
 
 - Every `api.pokoin.com` route, the edge, the CDN, ct-deals and the backend jobs are native Rust on the Pi (`pokoin-rust-api.service`). The Node API, edge and CDN are stopped and their sources were removed from this repo. [RUST_RUNTIME.md](RUST_RUNTIME.md)
-- The nezopt k3s overflow runs the same Rust commit (x86_64) as a Cloudflare Load Balancer origin with weight 0.1. [NEZOPT_OVERFLOW.md](NEZOPT_OVERFLOW.md)
+- The `nespc` k3s overflow (migrated from `nezopt` on 2026-12-18) runs the same Rust commit (x86_64) as a Cloudflare Load Balancer origin with weight 0.1. [NEZOPT_OVERFLOW.md](NEZOPT_OVERFLOW.md)
 - The same-origin `/api/*` proxy in `scripts/pokoin-web-origin.mjs` (the stopped Pi web host above) still points at `127.0.0.1:18079`, now the Rust edge.
 
 ---
