@@ -406,7 +406,10 @@ mod tests {
             }
         }
         // Weiss Schwarz has no `chinese` print at all.
-        assert_eq!(satellite_print_sql_clause("weiss_schwarz", "chinese", "c"), None);
+        assert_eq!(
+            satellite_print_sql_clause("weiss_schwarz", "chinese", "c"),
+            None
+        );
     }
 
     #[test]
@@ -419,6 +422,36 @@ mod tests {
         assert_eq!(satellite_print_sql_clause("yugioh", "japanese", "1"), None);
         assert_eq!(satellite_print_sql_clause("yugioh", "japanese", "'"), None);
         assert!(satellite_print_sql_clause("yugioh", "japanese", "c2").is_some());
+    }
+
+    #[test]
+    fn the_fragment_is_a_newline_and_clause_or_nothing() {
+        // Both satellite readers splice this straight after their last predicate,
+        // so a filtered bucket is a newline plus `and (…)` on the alias they passed.
+        assert_eq!(
+            satellite_print_fragment("one_piece", "chinese", "c"),
+            "\n  and (not (coalesce(c.set_name,'') ~* '(asian|japanese|japan|\\yjp\\y)'))"
+        );
+        assert_eq!(
+            satellite_print_fragment("weiss_schwarz", "western", "x"),
+            "\n  and (not (coalesce(x.name,'') ~ '[ぁ-ヿ一-鿿]'))"
+        );
+        // No row filter means the statement is byte-identical to the old one.
+        for (game, bucket) in [
+            ("pokemon", "japanese"),
+            ("dragon_ball_super", "western"),
+            ("riftbound", "chinese"),
+            ("magic", "all"),
+            ("yugioh", "all"),
+            ("one_piece", "korean"),
+        ] {
+            assert_eq!(
+                satellite_print_fragment(game, bucket, "c"),
+                "",
+                "{game}/{bucket}"
+            );
+        }
+        assert_eq!(satellite_print_fragment("yugioh", "japanese", "t t"), "");
     }
 
     #[test]

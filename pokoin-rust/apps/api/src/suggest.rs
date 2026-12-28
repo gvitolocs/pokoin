@@ -880,6 +880,17 @@ async fn multigame_suggest(state: AppState, headers: HeaderMap, uri: axum::http:
         );
     };
     let cap = crate::catalog_api::limit(&p, "limit", 12, 24);
+    // The bucket the caller asked for, in the same spelling the results page uses,
+    // so one `?print_language=jp` means one edition family across suggest, search
+    // and the card desk. Only the games whose editions are separate rows add a
+    // predicate; the rest answer the empty string and their SQL is unchanged.
+    let print_language = clean_print_language(
+        p.get("print_language")
+            .or_else(|| p.get("printLanguage"))
+            .map(String::as_str)
+            .unwrap_or("all"),
+    );
+    let print_and = crate::game_search::satellite_print_fragment(&game, &print_language, "c");
     let like = crate::game_search::like_pattern(&needle);
     let coverage = crate::game_search::Coverage::new(tokens.len(), 4);
     let ranking = coverage.ranking("$1");
@@ -906,7 +917,7 @@ async fn multigame_suggest(state: AppState, headers: HeaderMap, uri: axum::http:
  select c.card_id,c.item_kind,c.search_weight,
   replace(lower(c.name),'-','') as nflat,replace(lower(coalesce(c.set_name,'')),'-','') as sflat,replace(lower(c.search_text),'-','') as tflat
  from public.marketplace_search_candidates c
- where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null
+ where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null{print_and}
   and ({fast_pred}))
  select m.card_id from matched m{outer}
  order by {ranking},case when m.item_kind='single' then 0 else 1 end,m.search_weight desc,m.card_id desc limit $3"#
@@ -934,7 +945,7 @@ async fn multigame_suggest(state: AppState, headers: HeaderMap, uri: axum::http:
  select c.card_id,c.item_kind,c.search_weight,
   replace(lower(c.name),'-','') as nflat,replace(lower(coalesce(c.set_name,'')),'-','') as sflat,replace(lower(c.search_text),'-','') as tflat
  from public.marketplace_search_candidates c
- where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null
+ where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null{print_and}
   and ((c.name_prefix >= ${lo_idx} and c.name_prefix < ${hi_idx}) or (c.set_prefix >= ${lo_idx} and c.set_prefix < ${hi_idx}))
   and c.search_text ilike $2 escape '\')
  select m.card_id from matched m{outer}
@@ -965,7 +976,7 @@ async fn multigame_suggest(state: AppState, headers: HeaderMap, uri: axum::http:
  select c.card_id,c.item_kind,c.search_weight,
   replace(lower(c.name),'-','') as nflat,replace(lower(coalesce(c.set_name,'')),'-','') as sflat,replace(lower(c.search_text),'-','') as tflat
  from public.marketplace_search_candidates c
- where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null) m
+ where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null{print_and}) m
  where ({predicate})
  order by {ranking},case when m.item_kind='single' then 0 else 1 end,m.search_weight desc,m.card_id desc limit $3"#,
             predicate = coverage.predicate("$1", "$2"),
@@ -979,7 +990,10 @@ async fn multigame_suggest(state: AppState, headers: HeaderMap, uri: axum::http:
             }
         };
     }
-    let cards = match crate::catalog_api::cards(&pool, &ids, &game).await {
+    // Language-scoped sold trends and the stamped `nationality` the tile shows.
+    let fetched =
+        crate::catalog_api::cards_with_print_lang(&pool, &ids, &game, &print_language).await;
+    let cards = match fetched {
         Ok(r) => r,
         Err(e) => return crate::catalog_api::failure(&e),
     };

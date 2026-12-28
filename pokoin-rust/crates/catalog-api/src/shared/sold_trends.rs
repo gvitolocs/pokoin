@@ -441,11 +441,7 @@ pub async fn read_sold_trends_for_lang(
     preferred_lang: Option<&str>,
 ) -> Result<HashMap<i64, SoldTrend>, sqlx::Error> {
     let observations = fetch_sold_observations(pool, blueprint_ids).await?;
-    Ok(sold_trend_map_for_lang(
-        &observations,
-        None,
-        preferred_lang,
-    ))
+    Ok(sold_trend_map_for_lang(&observations, None, preferred_lang))
 }
 
 /// The raw observations behind one [`read_sold_trends_for_lang`] call: one

@@ -210,9 +210,9 @@ pub fn infer_satellite_nationality(game: &str, name: &str, set_name: &str) -> Op
         // Weiss Schwarz prints the same card in Japanese and in English; the card
         // name is the only thing on the row that says which.
         "weiss_schwarz" => {
-            let cjk = name
-                .chars()
-                .any(|c| ('\u{3040}'..='\u{30FF}').contains(&c) || ('\u{4E00}'..='\u{9FFF}').contains(&c));
+            let cjk = name.chars().any(|c| {
+                ('\u{3040}'..='\u{30FF}').contains(&c) || ('\u{4E00}'..='\u{9FFF}').contains(&c)
+            });
             Some(if cjk { "japanese" } else { "western" })
         }
         // Yu-Gi-Oh!: an OCG set is the Japanese market, every other set is TCG.
@@ -1817,7 +1817,11 @@ mod print_language_tests {
             Some("western")
         );
         assert_eq!(
-            infer_satellite_nationality("yugioh", "Dark Magician", "OCG Structure Deck: Sinister Force"),
+            infer_satellite_nationality(
+                "yugioh",
+                "Dark Magician",
+                "OCG Structure Deck: Sinister Force"
+            ),
             Some("japanese")
         );
         // `ocg` inside another word is not the Japanese market.
@@ -1944,7 +1948,8 @@ mod print_language_tests {
         // Pokemon reads its own expansion table, and a game with no rule has nothing
         // to infer: neither may overwrite a row the search page is about to show.
         for game in ["pokemon", "magic", ""] {
-            let mut untouched = vec![json!({"card_id": 9, "name": "Pikachu", "set_name": "Base Set"})];
+            let mut untouched =
+                vec![json!({"card_id": 9, "name": "Pikachu", "set_name": "Base Set"})];
             stamp_satellite_nationality(&mut untouched, game);
             assert_eq!(
                 untouched,
