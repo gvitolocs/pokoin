@@ -32,6 +32,12 @@ pub const DEFAULT_MAX_JOURNAL_BYTES: u64 = 33_554_432;
 
 /// The hard ceiling of `--max-lookback-secs`: one hour of journal, never a 16-day window.
 pub const MAX_LOOKBACK_SECS: u64 = 3600;
+/// Hard ceiling of `--max-journal-bytes`: 32 MiB, so an operator flag cannot defeat the scan cap.
+pub const MAX_JOURNAL_BYTES: u64 = DEFAULT_MAX_JOURNAL_BYTES;
+/// Per-probe HTTP timeout and total wall-clock budget for all suggest + burst probes combined,
+/// leaving headroom to flush JSONL + `state.json` well inside systemd's `TimeoutStartSec=45s`.
+pub const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+pub const PROBE_BUDGET: Duration = Duration::from_secs(25);
 /// Bytes read from one suggest response before it is refused (the real payload is ~10 KB).
 pub const MAX_SUGGEST_BODY_BYTES: u64 = 262_144;
 /// Newest JSONL rows kept; older ones are dropped by the run that finds them.
@@ -530,9 +536,35 @@ fn read_json(agent: &ureq::Agent, url: &str) -> Result<Value> {
 }
 
 pub fn run_probes(agent: &ureq::Agent, base: &str, queries: &[(&str, &str)]) -> Vec<Probe> {
+    run_probes_with_budget(agent, base, queries, PROBE_BUDGET)
+}
+
+/// Runs suggest probes sequentially while enforcing a wall-clock budget so a slow local API can
+/// never push the observer past systemd's `TimeoutStartSec` before writing JSONL and `state.json`.
+pub fn run_probes_with_budget(
+    agent: &ureq::Agent,
+    base: &str,
+    queries: &[(&str, &str)],
+    budget: Duration,
+) -> Vec<Probe> {
+    let deadline = Instant::now() + budget;
     queries
         .iter()
-        .map(|(q, needle)| probe_once(agent, base, q, needle))
+        .map(|(q, needle)| {
+            if Instant::now() >= deadline {
+                Probe {
+                    q: (*q).to_string(),
+                    needle: (*needle).to_string(),
+                    ok: false,
+                    recalled: false,
+                    groups: 0,
+                    ms: 0,
+                    err: Some("probe wall-clock budget exhausted".to_string()),
+                }
+            } else {
+                probe_once(agent, base, q, needle)
+            }
+        })
         .collect()
 }
 
@@ -562,12 +594,18 @@ fn write_atomic_with(path: &Path, fill: impl FnOnce(&mut dyn Write) -> Result<()
         std::fs::create_dir_all(dir).with_context(|| format!("create dir {}", dir.display()))?;
     }
     let tmp = tmp_path(path);
-    let mut out = BufWriter::new(
-        std::fs::File::create(&tmp).with_context(|| format!("create {}", tmp.display()))?,
-    );
-    fill(&mut out)?;
-    out.flush()?;
-    drop(out);
+    let write_res = (|| -> Result<()> {
+        let mut out = BufWriter::new(
+            std::fs::File::create(&tmp).with_context(|| format!("create {}", tmp.display()))?,
+        );
+        fill(&mut out)?;
+        out.flush()?;
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
     std::fs::rename(&tmp, path)
         .with_context(|| format!("rename {} -> {}", tmp.display(), path.display()))
 }
@@ -617,6 +655,9 @@ pub fn trim_log(path: &Path) -> Result<usize> {
             let n = reader.read_until(b'\n', &mut buf)?;
             if n == 0 {
                 return Ok(());
+            }
+            if buf.iter().all(|b| b.is_ascii_whitespace()) {
+                continue;
             }
             seen += 1;
             if seen > dropped {
@@ -710,17 +751,18 @@ pub fn run(opts: &Opts) -> Result<()> {
     let now = u64::try_from(now_i64).unwrap_or(0);
     let prev = load_state(&opts.state);
     let lookback = opts.max_lookback_secs.clamp(1, MAX_LOOKBACK_SECS);
+    let max_journal_bytes = opts.max_journal_bytes.clamp(1, MAX_JOURNAL_BYTES);
     let since = scan_since(&prev, now, lookback);
 
-    let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(8))
-        .build();
+    let agent = ureq::AgentBuilder::new().timeout(PROBE_TIMEOUT).build();
+    let probe_start = Instant::now();
     let probes = run_probes(&agent, &opts.suggest_url, &QUERIES);
-    let burst = run_probes(&agent, &opts.suggest_url, &burst_probes());
+    let remaining = PROBE_BUDGET.saturating_sub(probe_start.elapsed());
+    let burst = run_probes_with_budget(&agent, &opts.suggest_url, &burst_probes(), remaining);
 
     let (info, redis_err) = redis_info(&opts.redis_container);
     let journal =
-        count_journal_errors_stream(since, opts.max_journal_bytes).unwrap_or_else(|err| {
+        count_journal_errors_stream(since, max_journal_bytes).unwrap_or_else(|err| {
             eprintln!("redis-observe: journal scan unavailable: {err:#}");
             (JournalCounts::default(), false)
         });
@@ -744,7 +786,7 @@ pub fn run(opts: &Opts) -> Result<()> {
         prev_ts: prev.ts,
         since_ts: since,
         lookback_secs: lookback,
-        max_journal_bytes: opts.max_journal_bytes,
+        max_journal_bytes,
         probes,
         burst,
         redis: redis_fields(&info),

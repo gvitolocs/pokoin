@@ -157,12 +157,25 @@ fn merge_and_compile(base: &str, extras: &[&str]) -> Option<regex::Regex> {
 }
 
 /// `<base_key>_EXTRA` and every `<base_key>_EXTRA_<SUFFIX>`, in key order, empty values dropped.
+/// Uses `vars_os` instead of `vars` so a non-UTF-8 variable anywhere in the process environment
+/// can never panic the alert path (`pokoin-notify` / `pokoin-sentinel`).
 fn extra_values(base_key: &str) -> Vec<(String, String)> {
     let exact = format!("{base_key}_EXTRA");
     let prefix = format!("{base_key}_EXTRA_");
-    let mut out: Vec<(String, String)> = std::env::vars()
-        .filter(|(key, value)| {
-            !value.trim().is_empty() && (key == &exact || key.starts_with(&prefix))
+    let mut out: Vec<(String, String)> = std::env::vars_os()
+        .filter_map(|(raw_k, raw_v)| {
+            let key = raw_k.into_string().ok()?;
+            if key != exact && !key.starts_with(&prefix) {
+                return None;
+            }
+            match raw_v.into_string() {
+                Ok(value) if !value.trim().is_empty() => Some((key, value)),
+                Ok(_) => None,
+                Err(_) => {
+                    eprintln!("{key}: non-UTF-8 value; skipped, the rest of the immediate filter stands");
+                    None
+                }
+            }
         })
         .collect();
     out.sort();
@@ -343,6 +356,29 @@ mod tests {
                 "POKOIN_SENTINEL_IMMEDIATE_EXTRA_Z".to_string(),
             ]
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_env_vars_never_panic_immediate_filter() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let bad_val = OsStr::from_bytes(&[0xff, 0xfe]);
+        std::env::set_var("POKOIN_NON_UTF8_UNRELATED", bad_val);
+        std::env::set_var("POKOIN_SENTINEL_IMMEDIATE_EXTRA_NONUTF8", bad_val);
+        std::env::set_var(BASE, "^disk\\.");
+        std::env::set_var("POKOIN_SENTINEL_IMMEDIATE_EXTRA_PODS", "^pods\\.");
+        let re = immediate_regex_with_extras(BASE).expect("valid base + valid extra survive");
+        assert!(re.is_match("disk./"));
+        assert!(re.is_match("pods.no-ready"));
+        assert!(!re.is_match("api.errors"));
+        std::env::remove_var("POKOIN_NON_UTF8_UNRELATED");
+        std::env::remove_var("POKOIN_SENTINEL_IMMEDIATE_EXTRA_NONUTF8");
+        std::env::remove_var("POKOIN_SENTINEL_IMMEDIATE_EXTRA_PODS");
+        std::env::remove_var(BASE);
     }
 
     #[test]
