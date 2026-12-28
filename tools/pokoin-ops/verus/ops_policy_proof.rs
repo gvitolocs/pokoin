@@ -124,33 +124,154 @@ pub fn prune_drop_count(total: u64, keep: u64) -> (drop: u64)
     if total >= keep { total - keep } else { 0 }
 }
 
-/// Abstract specification of immediate-alert filter semantics (`ops_policy::merge_immediate_patterns`).
-pub open spec fn spec_filter_matches(
-    base_is_set: bool,
-    base_matches: bool,
-    any_extra_matches: bool,
-) -> bool {
-    if !base_is_set {
-        true
-    } else {
-        base_matches || any_extra_matches
+/// Executable model of `ops_policy::merge_immediate_patterns`:
+/// A pattern token is encoded as `0` for empty (`""`, matches every key) and `p > 0` for a
+/// non-empty trimmed regex token.
+///
+/// The result mirrors `Option<String>` with all four branches of `ops_policy.rs:45-69`:
+/// - `MergeResult::Unset` (`None` — mail everything)
+/// - `MergeResult::MatchAll` (`Some("")` — empty base already matches everything)
+/// - `MergeResult::Single(b)` (`Some(b)` — `parts.len() == 1`, unwrapped base pass-through)
+/// - `MergeResult::Union(parts)` (`Some("(?:p1)|(?:p2)|...")` — `parts.len() >= 2`, base first)
+pub enum MergeResult {
+    Unset,
+    MatchAll,
+    Single(u64),
+    Union(Vec<u64>),
+}
+
+/// Semantic matching predicate for a `MergeResult` against any pattern matcher `matches_tok(tok)`.
+pub open spec fn merge_result_matches(r: MergeResult, matches_tok: spec_fn(u64) -> bool) -> bool {
+    match r {
+        MergeResult::Unset => true,
+        MergeResult::MatchAll => true,
+        MergeResult::Single(b) => matches_tok(b),
+        MergeResult::Union(parts) => exists|i: int| 0 <= i < parts@.len() && matches_tok(parts@[i]),
     }
 }
 
-/// Proves the additive union invariant:
-/// 1. Adding extras NEVER narrows an unset base (`!base_is_set` still matches every key).
-/// 2. Adding extras NEVER drops a key already matched by `base` (monotone widening).
-/// 3. Any key matched by a valid extra is matched by the union.
-pub proof fn lemma_additive_immediate_filter_never_narrows(
-    base_is_set: bool,
-    base_matches: bool,
-    any_extra_matches: bool,
-)
+/// Exact executable Verus model of `ops_policy::merge_immediate_patterns` covering every branch:
+/// 1. `base == None` -> `Unset` (never narrowed by extras).
+/// 2. `base == Some(0)` (empty) -> `MatchAll` (match-all preserved).
+/// 3. `base == Some(b)` with 0 non-empty extras -> `Single(b)` (unwrapped pass-through).
+/// 4. `base == Some(b)` with >= 1 non-empty extras -> `Union(parts)` with `parts[0] == b` and
+///    every non-empty `extras[i]` included in `parts`.
+pub fn merge_immediate_patterns(base: Option<u64>, extras: &Vec<u64>) -> (out: MergeResult)
     ensures
-        !base_is_set ==> spec_filter_matches(base_is_set, base_matches, any_extra_matches),
-        (base_is_set && base_matches) ==> spec_filter_matches(base_is_set, base_matches, any_extra_matches),
-        any_extra_matches ==> spec_filter_matches(base_is_set, base_matches, any_extra_matches),
+        base.is_none() ==> out is Unset,
+        base == Some(0u64) ==> out is MatchAll,
+        match base {
+            Some(b) if b != 0 => match out {
+                MergeResult::Single(p) => {
+                    &&& p == b
+                    &&& forall|i: int| 0 <= i < extras@.len() ==> extras@[i] == 0
+                },
+                MergeResult::Union(parts) => {
+                    &&& parts@.len() >= 2
+                    &&& parts@[0] == b
+                    &&& forall|i: int| 0 <= i < extras@.len() && extras@[i] != 0
+                        ==> exists|j: int| 1 <= j < parts@.len() && parts@[j] == extras@[i]
+                },
+                _ => false,
+            },
+            _ => true,
+        },
 {
+    let b = match base {
+        None => return MergeResult::Unset,
+        Some(v) => v,
+    };
+    if b == 0 {
+        return MergeResult::MatchAll;
+    }
+    let mut parts: Vec<u64> = Vec::new();
+    parts.push(b);
+    let mut i: usize = 0;
+    while i < extras.len()
+        invariant
+            0 <= i <= extras@.len(),
+            parts@.len() >= 1,
+            parts@[0] == b,
+            forall|k: int| 0 <= k < i && extras@[k] != 0
+                ==> exists|j: int| 1 <= j < parts@.len() && parts@[j] == extras@[k],
+            (parts@.len() == 1) ==> forall|k: int| 0 <= k < i ==> extras@[k] == 0,
+        decreases extras@.len() - i,
+    {
+        let e = extras[i];
+        if e != 0 {
+            let ghost old_parts = parts@;
+            let idx = parts.len();
+            parts.push(e);
+            assert(parts@[idx as int] == e);
+            assert(1 <= idx < parts@.len());
+            assert forall|k: int| 0 <= k < i && extras@[k] != 0
+                implies exists|j: int| 1 <= j < parts@.len() && parts@[j] == extras@[k] by {
+                let j = choose|j: int| 1 <= j < old_parts.len() && old_parts[j] == extras@[k];
+                assert(parts@[j] == old_parts[j]);
+            };
+        }
+        i = i + 1;
+    }
+    if parts.len() == 1 {
+        MergeResult::Single(b)
+    } else {
+        MergeResult::Union(parts)
+    }
+}
+
+/// Proves directly over the executable `merge_immediate_patterns` output that:
+/// - Unset base (`None`) always matches every key (never narrowed).
+/// - Empty base (`Some(0)`) always matches every key.
+/// - Any key matched by a non-empty base `b` is matched by the merged result.
+/// - Any key matched by any non-empty extra `extras[k]` is matched by the merged result.
+pub proof fn lemma_merge_immediate_never_narrows(
+    base: Option<u64>,
+    extras: &Vec<u64>,
+    out: MergeResult,
+    matches_tok: spec_fn(u64) -> bool,
+)
+    requires
+        base.is_none() ==> out is Unset,
+        base == Some(0u64) ==> out is MatchAll,
+        match base {
+            Some(b) if b != 0 => match out {
+                MergeResult::Single(p) => {
+                    &&& p == b
+                    &&& forall|i: int| 0 <= i < extras@.len() ==> extras@[i] == 0
+                },
+                MergeResult::Union(parts) => {
+                    &&& parts@.len() >= 2
+                    &&& parts@[0] == b
+                    &&& forall|i: int| 0 <= i < extras@.len() && extras@[i] != 0
+                        ==> exists|j: int| 1 <= j < parts@.len() && parts@[j] == extras@[i]
+                },
+                _ => false,
+            },
+            _ => true,
+        },
+    ensures
+        base.is_none() ==> merge_result_matches(out, matches_tok),
+        base == Some(0u64) ==> merge_result_matches(out, matches_tok),
+        forall|b: u64| base == Some(b) && b != 0 && matches_tok(b) ==> merge_result_matches(out, matches_tok),
+        forall|k: int| 0 <= k < extras@.len() && extras@[k] != 0 && matches_tok(extras@[k])
+            ==> merge_result_matches(out, matches_tok),
+{
+    match base {
+        None => {},
+        Some(b) => {
+            if b != 0 {
+                match out {
+                    MergeResult::Single(_) => {},
+                    MergeResult::Union(parts) => {
+                        if matches_tok(b) {
+                            assert(0 <= 0 < parts@.len() && matches_tok(parts@[0]));
+                        }
+                    },
+                    _ => {},
+                }
+            }
+        },
+    }
 }
 
 /// End-to-end streaming scan loop model proving that scanning arbitrarily many positive-sized
