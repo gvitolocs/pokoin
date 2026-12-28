@@ -77,12 +77,12 @@ import {
   CONDITIONS,
   copyText,
   DEAL_CONDS,
-  formatChange72h,
   listedDealConditions,
   listedDealLanguages,
   matchDeal,
   moodCondition,
   pricedOffers,
+  soldMarketNote,
   sortOffers,
 } from '@market/card-desk.js';
 import { cardStubFromRoute, isPublicCardId, mergeDeskCard, routeCardId } from '@market/card-stub.js';
@@ -137,8 +137,15 @@ import {
 import { eraHref, expansionLogoSrc, tcgEra } from '@market/set-logos.js';
 import { listingSelectId, shopDragOffers } from '@market/shop-marquee.js';
 import { peekCardSales, rememberStaleCardSales, saveCardSales } from '@market/sold-sales-cache.js';
-import { sameSoldSlices, soldGraphView, soldTraitsForGraphDay } from '@market/sold-sales.js';
-import { soldGraphRowPrice, soldSeriesColor } from '@market/sold-graph.js';
+import { sameSoldSlices, soldGraphView, soldOpeningFacet, soldTraitsForGraphDay } from '@market/sold-sales.js';
+import {
+  formatSoldDayWithYear,
+  soldDateLocale,
+  soldGraphDayMs,
+  soldGraphRowPrice,
+  soldGraphSpansYears,
+  soldSeriesColor,
+} from '@market/sold-graph.js';
 import { Action, track } from '@market/track.js';
 import CardArt from '../components/CardArt.jsx';
 import CardSelectGrid from '../components/CardSelectGrid.jsx';
@@ -872,6 +879,8 @@ function CardDesk(props) {
   });
   const salesView = createMemo(() => soldGraphView(salesSlices() || [], salesFilterState()));
   const salesSeries = () => (salesSlices() == null ? null : salesView().series);
+  /** UTC calendar day, the same "today" the price windows below are cut from. */
+  const soldToday = () => new Date().toISOString().slice(0, 10);
   const graphFilters = () => ({
     ...salesView().filters,
     languages: languagesForNationality(salesNationality(), salesView().filters.languages),
@@ -1152,7 +1161,18 @@ function CardDesk(props) {
   const lastDayPkn = () => buyerFormat(salesSeries()?.lastMedianPkn, true, pinnedCurrency());
   const [priceHelp, setPriceHelp] = createSignal(false);
   const pricePending = () => !pinnedCurrency() && buyerPending();
-  const change72h = () => formatChange72h(salesSeries()?.change24hPct);
+  // The day the price above is from, said in the graph's own date style, and the
+  // change of that day against the sale before it (`soldMarketNote`).
+  const priceNote = () => soldMarketNote({
+    saleDay: salesSeries()?.lastDay,
+    change: salesSeries()?.change,
+    today: soldToday(),
+    formatDate: (day) => formatSoldDayWithYear(
+      day,
+      soldDateLocale(),
+      soldGraphSpansYears(soldGraphDayMs(day), soldGraphDayMs(soldToday())),
+    ),
+  });
   const canBuy = () => Boolean(dealPick());
   const listedCondSet = createMemo(() => new Set(listedDealConditions(dealRows(), pickedLang(), card()).map((row) => row.value)));
   const listedLangSet = createMemo(() => new Set(listedDealLangs()));
@@ -1504,6 +1524,58 @@ function CardDesk(props) {
     if (remember) writeDealLanguage(code, authUser()?.uid);
   }
 
+  // The desk opens on Near Mint in the printing's own language with the finish
+  // chips as the graph has them. When that combination has not sold in a month
+  // and another one of the same card has — the foil label reaching a game's
+  // listings, a grade nobody stocks any more — the sold line ends weeks ago and
+  // "Market price" is that last dead day. Open on the combination that is still
+  // selling instead, and move the chips to it, so the listings, the graph and the
+  // pill all follow one pick (`soldOpeningFacet`).
+  //
+  // Once per card, spent on the sold data the desk first has — the cache at mount
+  // or the answer of the read — so a visitor's later press is never moved back.
+  let openingFacetApplied = false;
+  const facetPicked = () => condPinned() || langPinned() || condAny() || langAny()
+    || dealReverse() || Boolean(dealCond()) || Boolean(dealLang())
+    || Boolean(canonicalCondition(searchParams.condition))
+    || Boolean(canonicalLanguage(searchParams.language));
+  const deskOpeningFacet = () => ({
+    condition: 'NM',
+    language: defaultTrendLang(),
+    // The flags the graph is already plotting: off, or snapped on by
+    // `soldGraphView.flags` for a printing that never sold a standard copy.
+    reverse: salesReverse(),
+    firstEdition: salesFirstEdition(),
+    graded: salesGraded(),
+  });
+
+  function openOnRecentSoldFacet(slices) {
+    // Nothing to judge until the sold rows are there, so the one shot waits for
+    // them instead of being spent on an empty desk.
+    if (!Array.isArray(slices) || !slices.length) return;
+    if (openingFacetApplied) return;
+    openingFacetApplied = true;
+    const picked = untrack(facetPicked);
+    if (picked) return;
+    const move = untrack(() => soldOpeningFacet(slices, deskOpeningFacet(), soldToday(), {
+      nationality: salesNationality(),
+    }));
+    if (!move) return;
+    // The chips are the desk's one selection: a combination they cannot show is
+    // not switched to, because the graph and the listings would then disagree
+    // with what the row of chips reads.
+    if (!DEAL_CONDS.some((row) => row.value === move.condition)) return;
+    if (move.language !== untrack(defaultTrendLang) && !untrack(allDealLangs).includes(move.language)) return;
+    untrack(() => {
+      if (move.condition !== shownCond()) pickDealCond(move.condition);
+      if (move.language !== shownLang()) pickDealLang(move.language);
+      if (move.reverse !== dealReverse()) setDealReverse(move.reverse);
+      if (move.firstEdition !== salesFirstEdition()) setSalesFirstEdition(move.firstEdition);
+      if (move.graded !== salesGraded()) setSalesGraded(move.graded);
+    });
+  }
+  createEffect(salesSlices, openOnRecentSoldFacet);
+
   /** See all: the Shop panel is the desk's own last row, and it starts closed. */
   function scrollShop() {
     const open = !shopOpen();
@@ -1800,24 +1872,29 @@ function CardDesk(props) {
                   <button
                     type="button"
                     class={pricePending() || lastDayPkn() ? 'quote-pill quote-pkn' : 'quote-pill quote-pkn oos'}
-                    title="Median sold price over the last day"
+                    title="Median sold price on the day this card last sold"
                     aria-expanded={priceHelp() ? 'true' : 'false'}
                     aria-controls="quote-help"
                     onClick={() => setPriceHelp((open) => !open)}
                   >
                     {pricePending() ? ' ' : (salesSeries() == null ? '—' : (lastDayPkn() || '—'))}
                   </button>
+                  {/* More than a week old this reads `sold 13.12`: a percent beside a
+                      price of that age is read as this week's movement, and a bare date
+                      under the label does not say what it is the date of. */}
                   <span
-                    class={change72h().empty ? 'quote-pill oos' : 'quote-pill'}
-                    title="Change versus the sold median from 3 days earlier"
+                    class={priceNote().empty ? 'quote-pill oos' : 'quote-pill'}
+                    title={priceNote().title}
                   >
-                    {change72h().text}
+                    {priceNote().text}
                   </span>
                 </div>
               </div>
               <Show when={priceHelp()}>
                 <p id="quote-help" class="quote-help">
-                  Market price is the median this card sold for over the last day, not a listing. {pknRateLabel(buyerCurrency(pinnedCurrency()) || 'EUR')}.
+                  Market price is the median this card sold for on the day it last sold,
+                  not a listing.{priceNote().stale ? ` That day is ${priceNote().day}.` : ''}{' '}
+                  {pknRateLabel(buyerCurrency(pinnedCurrency()) || 'EUR')}.
                 </p>
               </Show>
             </header>
@@ -2293,7 +2370,7 @@ function CardDesk(props) {
                               <>
                                 <p class="status">No Pokoin listings for this card yet.</p>
                                 <Show when={salesSeries()?.lastMedianPkn}>
-                                  <p class="status muted">The market price above is what it recently sold for, not an offer.</p>
+                                  <p class="status muted">The market price above is what it last sold for, not an offer.</p>
                                 </Show>
                               </>
                             )}

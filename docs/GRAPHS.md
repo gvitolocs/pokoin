@@ -53,6 +53,19 @@ desk has a more specific label, and a sales request that failed falls back to th
 copy of the slices and labels the empty graph "Sold prices unavailable."
 (`solid/src/components/desk/SoldPriceGraph.jsx`, `solid/src/pages/Card.jsx`).
 
+The sold line has one opening rule and one honesty rule. The desk plots what its chips
+pick, and with no pick of the visitor's it opens on Near Mint in the printing's own
+language with the finish chips as `soldGraphView.flags` has them — unless that
+combination has no sold day in the last 30 days while another combination of the same
+card does: `soldOpeningFacet` (`market/src/sold-sales.js`) then moves the chips to the
+one that differs in the fewest parts, the toggle before the language before the grade
+and the newest sale day breaking a tie. It runs once per card, on the slices the desk
+first has, and never over a pick, so a line that ended weeks ago cannot be the whole
+graph. The price next to it says how old it is: `soldMarketNote`
+(`market/src/card-desk.js`) reads `±n.n% vs the sale N days earlier` while the sale
+behind it is a week old or newer, and after that `sold 06/11` — the word and the day
+in the graph's own date style — with no percent beside it.
+
 The window is one of 1m / 3m / 1y / all and defaults to 3m; the first day the desk will read
 back to is 2024-02-08 (`market/src/price-history.js`). The graph is mounted for every visitor and
 the sold days come to it from the cache first, but the five fetched lines, the "now" point and the
