@@ -104,6 +104,8 @@ import { game, gameHref, publicGamePath } from '@market/game.js';
 import { cardDocumentTitle, displayName, isSingleKind, printingIdentity } from '@market/identity.js';
 import { defaultTrendLanguage, deskLanguageChips, deskLanguageChoice } from '@market/listing-languages.js';
 import { exclusivePrintLanguage, exclusivePrintLabel } from '@market/exclusive-print-language.js';
+import { printLangToListingCode } from '@market/print-config.js';
+import { printLangFor } from '../stores/locale.js';
 import { applyListingLive, subscribeListingLive } from '@market/listing-live.js';
 import { conditionChipSrc, publicShopSellerLabel, sellerHref } from '@market/listing-meta.js';
 import { listingsKnown, rememberListingRows } from '@market/listings-cache.js';
@@ -618,12 +620,17 @@ function CardDesk(props) {
   // the window the arrow warmer left on this device.
   const defaultTrendLang = () => {
     const row = page()?.card || stubCard() || {};
+    const printed = row.printLanguage || exclusivePrintLanguage(deskGame, row);
     return defaultTrendLanguage({
       game: deskGame,
       nationality: row.nationality || setNationality(),
       setName: row.set || row.set_name || '',
       releaseLanguages: row.releaseLanguages,
-      printLanguage: row.printLanguage || exclusivePrintLanguage(deskGame, row),
+      printLanguage: printed,
+      // A row that does not state its own printed language follows the chip that
+      // led here: an OCG card from an OCG-filtered list opens on its OCG prices.
+      // A pressed chip (shownLang) still outranks both.
+      preferredLang: printed ? '' : printLangToListingCode(printLangFor(deskGame)),
     });
   };
   const graphFacet = () => pkOfferFacet(

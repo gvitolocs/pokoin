@@ -11,7 +11,8 @@ import { filterSearchCards, searchRarity, searchSet, uniqueSearchOptions } from 
 import { takeHotSearchPage } from '@market/search-hot.js';
 import { marketUrl } from '@market/punchouts.js';
 import { normalizeSearchTab, searchFetchOptions, uniqueSellers } from '@market/search-kind.js';
-import { cardsForPrint, loadSearchPrintPage } from '@market/search-print.js';
+import { cardsForGamePrint, cardsForPrint, loadSearchPrintPage } from '@market/search-print.js';
+import { gamePrintConfig, printOptionsForGame } from '@market/print-config.js';
 import { Action, track } from '@market/track.js';
 import { searchJourney, trackJourney } from '@market/ux-journey.js';
 import CardSelectGrid from '../components/CardSelectGrid.jsx';
@@ -29,6 +30,7 @@ import {
   restoredView,
 } from '../lib/scroll-restore.js';
 import { loadSearchRank, loadSearchResolve, rankModule, resolveModule } from '../lib/search-preload.js';
+import { setPrintLang } from '@market/locale.js';
 import { printLang, searchLang } from '../stores/locale.js';
 
 const PAGE = 48;
@@ -110,10 +112,11 @@ export default function Search() {
     communityMatch()?.didExpand ? communityMatch().expanded : typedQuery()
   ));
   const resolvedParamRaw = createMemo(() => (params().get('resolved') || '').trim());
-  // Print filter is Pokémon-only (expansion nationality catalog). Satellite
-  // rows ship blank nationality, so a stored "Western print" chip wiped every
-  // Yu-Gi-Oh / Magic / … result. Users are people — print never applies.
-  const activePrintLang = createMemo(() => (!pokemon || tab() === 'users' ? 'all' : printLang()));
+  // The print chip of the game this page belongs to (print-config.js). Users are
+  // people, so print never applies; a game with no print editions reports 'all'
+  // through its own store, and this page filters nothing for it.
+  const printCfg = createMemo(() => gamePrintConfig(activeGame().id));
+  const activePrintLang = createMemo(() => (tab() === 'users' ? 'all' : printLang()));
   const href = createMemo(() => `${location.pathname}${location.search}`);
 
   loadSearchRank();
@@ -367,14 +370,25 @@ export default function Search() {
     }
 
     const rank = untrack(rankModule);
+    const site = activeGame().id;
     const fetchOpts = { ...searchFetchOptions(req.tab), printLang: req.print };
     const hot = aware ? null : takeHotSearchPage(req.query, req.lang, req.tab, req.print);
     const printFiltered = Boolean(req.print && req.print !== 'all');
+    // A chip a listing-mode game's server answers (print-config.js) comes back
+    // already counted; a chip this page filters must count the rows it kept, or
+    // the headline would be the all-print total of the window it read.
+    const printCounts = printFiltered && printCfg()?.mode !== 'listing';
+    // Pokémon classifies a row through its expansion-nationality table; a
+    // satellite's editions are named on the row itself, and that table holds no
+    // set of another game.
+    const keepPrint = (rows) => (site === 'pokemon'
+      ? cardsForPrint(rows, req.print)
+      : cardsForGamePrint(rows, req.print, site));
 
     function apply(data, totalHits) {
       if (state.cancelled) return;
       const raw = data?.cards || [];
-      const next = printFiltered ? cardsForPrint(raw, req.print) : raw;
+      const next = printFiltered ? keepPrint(raw) : raw;
       apiOffset = data?.nextOffset != null ? data.nextOffset : raw.length;
       putCards(next);
       putHasMore(aware && req.tab !== 'singles' ? false : Boolean(data?.hasMore));
@@ -384,7 +398,7 @@ export default function Search() {
       // that produced the rows. Never a suggest-side estimate.
       // A print chip is applied here, so the all-print total is the wrong
       // headline. Count the rows this chip kept.
-      if (printFiltered) {
+      if (printCounts) {
         putTotal(next.length);
       } else if (totalHits != null) {
         putTotal(Number(totalHits) || 0);
@@ -418,9 +432,9 @@ export default function Search() {
         return fetchPage(0).then((fresh) => deliver(fresh, payloadTotal(fresh) ?? hot?.count, true));
       }
       const raw = data.cards || [];
-      const kept = printFiltered ? cardsForPrint(raw, req.print) : raw;
+      const kept = printFiltered ? keepPrint(raw) : raw;
       if (printFiltered && !kept.length && data.hasMore && raw.length) {
-        return loadSearchPrintPage({ printLang: req.print, offset: raw.length, fetchPage }).then((more) => {
+        return loadSearchPrintPage({ printLang: req.print, gameId: site, offset: raw.length, fetchPage }).then((more) => {
           if (state.cancelled) return;
           apply({ cards: more.cards, hasMore: more.hasMore, nextOffset: more.nextOffset }, more.cards.length);
         });
@@ -544,7 +558,10 @@ export default function Search() {
     const aware = untrack(setAware);
     if (!state || state.cancelled || busyNow || state.req.tab === 'users' || (aware && state.req.tab !== 'singles')) return;
     const { query, tab: kind, lang, print } = state.req;
+    const site = activeGame().id;
     const printFiltered = Boolean(print && print !== 'all');
+    const printCounts = printFiltered && gamePrintConfig(site)?.mode !== 'listing';
+    const keepPrint = (rows) => (site === 'pokemon' ? cardsForPrint(rows, print) : cardsForGamePrint(rows, print, site));
     const queryParts = untrack(parsed);
     const head = aware ? () => rankModule().fetchSetAwareCards(queryParts, { fetchSearch, lang }) : undefined;
     const page = (offset) => fetchSearchRecall({ query, offset, limit: PAGE, lang, printLang: print, ...searchFetchOptions(kind), head });
@@ -554,10 +571,10 @@ export default function Search() {
       if (state.cancelled) return;
       const raw = data.cards || [];
       apiOffset += raw.length;
-      let extra = printFiltered ? cardsForPrint(raw, print) : raw;
+      let extra = printFiltered ? keepPrint(raw) : raw;
       let more = Boolean(data.hasMore);
       if (printFiltered && !extra.length && more && raw.length) {
-        const rest = await loadSearchPrintPage({ printLang: print, offset: apiOffset, fetchPage: page });
+        const rest = await loadSearchPrintPage({ printLang: print, gameId: site, offset: apiOffset, fetchPage: page });
         if (state.cancelled) return;
         extra = rest.cards;
         apiOffset = rest.nextOffset;
@@ -569,7 +586,7 @@ export default function Search() {
         draft.cards.push(...extra);
       });
       putHasMore(more);
-      if (printFiltered) putTotal((current) => current + extra.length);
+      if (printCounts) putTotal((current) => current + extra.length);
       if (extra[0]) {
         track(Action.loadMore, extra[0], { query, resultCount: before + extra.length });
       }
@@ -650,7 +667,12 @@ export default function Search() {
             sets={sets()}
             filtersOn={filtersOn()}
             onClear={clearFilters}
-            showPrint={pokemon}
+            showPrint={Boolean(printCfg())}
+            printOptions={() => printOptionsForGame(activeGame().id)}
+            printValue={activePrintLang}
+            onPrint={(code) => setPrintLang(code, activeGame().id)}
+            printLabel={printCfg()?.badgeLabel}
+            showPokedex={pokemon}
           />
         </Show>
       </div>
