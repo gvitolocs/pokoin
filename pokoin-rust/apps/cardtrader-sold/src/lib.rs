@@ -9,6 +9,7 @@
 //! cheapest other copy of its facet in the book of the night it vanished, and a night
 //! with no book is not rewritten at all. See `docs/CARDTRADER_DAILY_DUMP.md`.
 
+pub mod check;
 pub mod db;
 pub mod engine;
 pub mod fx;
