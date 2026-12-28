@@ -2,7 +2,7 @@
  * Canonical print-universe classification for search / suggest / flags.
  *
  * Priority:
- *   1. explicit card/printing nationality
+ *   1. explicit card/printing nationality (a sealed `product` row is western)
  *   2. reliable expansion nationality metadata
  *   3. unknown
  *
@@ -32,6 +32,7 @@ export const SEARCH_PRINT_BUCKETS = Object.freeze([
 /**
  * Normalize a raw nationality string into a print bucket.
  * Empty / product / unrecognized → `unknown` (never silently western).
+ * A row whose own nationality is `product` is western: see effectivePrintBucket.
  */
 export function printBucket(nationality) {
   const value = String(nationality || '').trim().toLowerCase();
@@ -73,11 +74,22 @@ export function printBucket(nationality) {
 }
 
 /**
+ * The nationality a sealed product of the western product shelves carries
+ * (`Mega Evolution Products`, `Pokémon Center`, …). It names a catalogue shelf,
+ * not a print region: `printBucket` keeps it bucketless so the raw value paints
+ * no flag, and a row that states it is a western box.
+ */
+const PRODUCT_NATIONALITY = 'product';
+
+/**
  * Effective print bucket for a printing/card row.
  * @param {{ nationality?: string, set?: string, set_name?: string }} row
  * @param {(setName: string) => string} [expansionNationalityLookup]
  */
 export function effectivePrintBucket(row = {}, expansionNationalityLookup) {
+  if (String(row?.nationality || '').trim().toLowerCase() === PRODUCT_NATIONALITY) {
+    return 'western';
+  }
   const explicit = printBucket(row?.nationality);
   if (explicit !== 'unknown') {
     return explicit;
