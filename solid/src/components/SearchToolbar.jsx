@@ -74,6 +74,7 @@ export default function SearchToolbar(props) {
           <Show when={showPokedex()}><option value="pokedex">Pokédex</option></Show>
           <option value="price-asc">Price: low</option>
           <option value="price-desc">Price: high</option>
+          <Show when={props.showMovers}><option value="movers">Biggest price change</option></Show>
           <option value="name">Name</option>
         </select>
       </label>
