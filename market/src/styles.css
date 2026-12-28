@@ -406,19 +406,6 @@ button, input, select { font: inherit; color: inherit; }
   right: 0;
 }
 
-.desktop-drop {
-  /* Sit under the chip, nudged left toward the brand; wide enough for the empty-state line. */
-  left: -4rem;
-  right: auto;
-  width: max-content;
-  min-width: 23rem;
-  max-width: calc(100vw - 1.25rem);
-  min-height: 12.5rem;
-  max-height: min(70vh, 36rem);
-  overflow-x: clip;
-  overflow-y: auto;
-}
-
 .nav-preview::before,
 .cart-drop::before,
 .desktop-drop::before {
@@ -1366,15 +1353,46 @@ button, input, select { font: inherit; color: inherit; }
   /* Two 136px thumbs + gap side by side, even with the scrollbar showing. */
   width: min(20.5rem, calc(100vw - 1.25rem));
   min-height: 0;
-  /* ~200px thumb + header ≈ 340px; allow scroll before eating the Messages dock. */
-  max-height: min(48vh, 22rem);
-  overflow: auto;
-}
-
-/* cart-drop's overflow shorthand must not re-enable a horizontal bar on Desktop. */
-.desktop-drop {
+  /* A single full 279px thumb with its heading and hint line (≈356px) fits without a bar;
+     the cap keeps a bigger tray clear of the Messages dock. */
+  max-height: min(56vh, 25rem);
   overflow-x: clip;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  transition: box-shadow 160ms ease, outline-color 160ms ease;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.22) transparent;
+}
+
+.cart-drop::-webkit-scrollbar {
+  width: 6px;
+}
+
+.cart-drop::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.cart-drop::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.22);
+}
+
+.cart-drop::-webkit-scrollbar-thumb:hover {
+  background: rgb(255 255 255 / 0.36);
+}
+
+/* Desktop is the same popover with a bigger room of its own: it opens under the left of its
+   chip, and the Cart defaults above would otherwise clamp it to one card and force a bar. */
+.cart-drop.desktop-drop {
+  left: -4rem;
+  right: auto;
+  transform-origin: top left;
+  width: min(23rem, calc(100vw - 1.25rem));
+  min-height: 0;
+  max-height: min(72vh, 38rem);
+  overflow-x: clip;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .desktop-drop-actions {
@@ -1413,9 +1431,12 @@ button, input, select { font: inherit; color: inherit; }
 
 .desktop-drop-x {
   position: absolute;
-  top: 0.15rem;
-  right: 0.15rem;
+  top: 0.25rem;
+  right: 0.25rem;
   z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 1.15rem;
   height: 1.15rem;
   padding: 0;
@@ -1424,16 +1445,26 @@ button, input, select { font: inherit; color: inherit; }
   background: rgb(10 10 14 / 0.82);
   color: #fff;
   font-size: 0.85rem;
-  line-height: 1.15rem;
+  line-height: 1;
   cursor: pointer;
+  transition: background-color 140ms ease, transform 140ms ease;
 }
 
 .desktop-drop-x:hover {
-  background: rgb(180 40 40 / 0.95);
+  background: rgb(220 38 38 / 0.95);
+  transform: scale(1.08);
+}
+
+.desktop-drop-x:active {
+  transform: scale(0.92);
 }
 
 .cart-drop.is-over {
   outline: 2px solid var(--yellow);
+  box-shadow: 0 18px 48px rgb(0 0 0 / 0.58),
+    inset 0 1px 0 rgb(255 255 255 / 0.08),
+    0 0 0 2px var(--yellow),
+    0 0 24px rgb(255 211 61 / 0.22);
 }
 
 .cart-drop p {
@@ -1479,6 +1510,17 @@ button, input, select { font: inherit; color: inherit; }
   margin-top: 0.75rem;
 }
 
+/* One card is the tray's headline, not its first row: centre it instead of leaving it
+   against the left edge of a panel sized for a full cart. */
+.cart-drop-grid.is-single {
+  justify-content: center;
+}
+
+/* Desktop's action buttons already carry a bottom margin; the grid needs less air. */
+.desktop-drop .cart-drop-grid {
+  margin-top: 0.55rem;
+}
+
 /* "+N more · Show all" under a tray that holds more than TRAY_VISIBLE cards. */
 .cart-drop-grid .desktop-drop-more {
   flex-basis: 100%;
@@ -1488,9 +1530,21 @@ button, input, select { font: inherit; color: inherit; }
   position: relative;
   display: block;
   overflow: hidden;
-  border-radius: 0;
+  border-radius: 7px;
   background: #07060b;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.42);
   cursor: grab;
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 160ms ease;
+}
+
+.cart-drop-card:hover {
+  box-shadow: 0 8px 22px rgb(0 0 0 / 0.55);
+  transform: translateY(-2px);
+}
+
+.cart-drop-card:active {
+  cursor: grabbing;
+  transform: scale(0.98);
 }
 
 .cart-drop-card > a {
@@ -1578,6 +1632,17 @@ button, input, select { font: inherit; color: inherit; }
   font-weight: 800;
   line-height: 1;
   cursor: pointer;
+  transition: background-color 120ms ease, transform 120ms ease;
+}
+
+.cart-drop-card .chat-qty button:hover:not(:disabled),
+.desktop-drop-card .chat-qty button:hover:not(:disabled) {
+  background: rgb(0 0 0 / 0.08);
+}
+
+.cart-drop-card .chat-qty button:active:not(:disabled),
+.desktop-drop-card .chat-qty button:active:not(:disabled) {
+  transform: scale(0.9);
 }
 
 .cart-drop-card .chat-qty button:disabled,
@@ -1592,6 +1657,31 @@ button, input, select { font: inherit; color: inherit; }
   text-align: center;
   font-size: 0.7rem;
   font-weight: 800;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cart-drop,
+  .desktop-drop {
+    animation: none;
+  }
+
+  .cart-drop,
+  .cart-drop-card,
+  .cart-drop-card .cart-drop-remove,
+  .cart-drop-card .chat-qty button,
+  .desktop-drop-card .chat-qty button,
+  .desktop-drop-x {
+    transition: none;
+  }
+
+  .cart-drop-card:hover,
+  .cart-drop-card:active,
+  .desktop-drop-x:hover,
+  .desktop-drop-x:active,
+  .cart-drop-card .chat-qty button:active:not(:disabled),
+  .desktop-drop-card .chat-qty button:active:not(:disabled) {
+    transform: none;
+  }
 }
 
 .icon-nav .cart-chip em {
