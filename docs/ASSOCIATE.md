@@ -31,7 +31,7 @@ inside their campaign window.
 
 | Piece | Where |
 | --- | --- |
-| Roster + deal terms | `public.marketplace_associates` on the nezopt NVMe writer — `scripts/sql/092_marketplace_associates.sql` (email PK, role, share_pct, royalty_pct, window_start/end, active); `city` from `096_ambassador_program.sql`) |
+| Roster + deal terms | `public.marketplace_associates` on the `nespc` Postgres writer (migrated from `nezopt`) — `scripts/sql/092_marketplace_associates.sql` (email PK, role, share_pct, royalty_pct, window_start/end, active); `city` from `096_ambassador_program.sql`) |
 | API | `pokoin-rust/crates/accounts` (`handlers/associate.rs`, `domain/associate.rs`) — `GET /api/marketplace-associate`, Firebase bearer; 403 for non-associates |
 | Page | `solid/src/pages/Associate.jsx` + `market/src/associate.css`, route `/associate` (`solid/src/router.js`) |
 | Deploy | `scripts/deploy-pokoin-rust.sh` after the commit is on origin/main |

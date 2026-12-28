@@ -2,11 +2,12 @@ import { createSignal, For, Repeat, Show, untrack } from 'solid-js';
 import { setSlug } from '@market/api.js';
 import { bundleReference, writeListingDrag } from '@market/chat-listing.js';
 import { resolveExpansionNationality } from '@market/expansion-print.js';
+import { printBadgeForGame } from '@market/print-config.js';
 import { flagSrc, printFlagFromNationality } from '@market/locale.js';
 import { DEAD_IMAGE, rememberImageFallback, workingImage } from '@market/image-fallback-memo.js';
 import { expansionCode, expansionLogoSrc } from '@market/set-logos.js';
 import ExpansionMark from './ExpansionMark.jsx';
-import { gameHref } from '@market/game.js';
+import { game, gameHref, isPokemonGame } from '@market/game.js';
 
 /** Wordmark, or the circular expansion mark when there is none or it fails to load. */
 function SetGuideLogo(props) {
@@ -49,6 +50,12 @@ function SetGuideCard(props) {
   const code = () => expansionCode(row());
   const count = () => props.row.cardCount || props.row.count || props.row.cards || '';
   const printFlag = () => printFlagFromNationality(resolveExpansionNationality(props.row));
+  // A satellite set rarely carries a nationality, but its title says the edition
+  // it belongs to ("… [OCG]", an One Piece "Chinese Exclusives" box). The flag the
+  // card already paints answers that set, so only the unflagged ones get the word.
+  const printBadge = () => (isPokemonGame() || printFlag()
+    ? null
+    : printBadgeForGame(props.row, game().id));
   return (
     <a
       class="set-guide-card"
@@ -76,6 +83,7 @@ function SetGuideCard(props) {
       </strong>
       <div class="set-guide-meta">
         <Show when={code()}><span class="set-guide-code">{code()}</span></Show>
+        <Show when={printBadge()}>{(badge) => <span class="set-guide-code">{badge().text}</span>}</Show>
         <Show when={count()}><span class="muted">{count()}</span></Show>
       </div>
       <span class="set-guide-cta">

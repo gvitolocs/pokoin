@@ -830,6 +830,11 @@ html.is-card-dragging .zoom::backdrop { display: none; }
   font-size: 0.72rem;
   font-weight: 800;
   letter-spacing: 0.06em;
+  /* A tag column, so `EN` and `TCG` line up instead of ending at random x. */
+  min-width: 2.6em;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .lang-menu img,

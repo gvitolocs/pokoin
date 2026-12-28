@@ -32,26 +32,38 @@ function syncSelect(value, options) {
   };
 }
 
-/** Print / Sort / (Type) / Rarity / Set selects. */
+/**
+ * Print / Sort / (Type) / Rarity / Set selects.
+ *
+ * The print select is the page's game's own: `printOptions`, `printValue`,
+ * `onPrint` and `printLabel` come from print-config.js, so a Yu-Gi-Oh! toolbar
+ * reads "Region: TCG / OCG" and a game with no print editions is passed no
+ * `showPrint` at all. Left alone they are Pokémon's, which is what every page
+ * that never mentions them (the artist desk) wants.
+ */
 export default function SearchToolbar(props) {
   const rarities = () => props.rarities || [];
   const sets = () => props.sets || [];
-  const printRef = syncSelect(printLang);
+  const printOptions = () => (typeof props.printOptions === 'function' ? props.printOptions() : props.printOptions) || PRINT_LANGS;
+  const printValue = () => (typeof props.printValue === 'function' ? props.printValue() : props.printValue) ?? printLang();
+  const printLabel = () => props.printLabel || 'Print';
+  const printRef = syncSelect(printValue, printOptions);
   const sortRef = syncSelect(() => props.sort);
   const typeRef = syncSelect(() => props.type ?? 'all');
   const rarityRef = syncSelect(() => props.rarity, rarities);
   const setRef = syncSelect(() => props.setName, sets);
+  const showPokedex = () => props.showPokedex !== false;
   return (
     <div class="toolbar-right">
       <Show when={props.showPrint}>
         <label class="sort">
-          <FieldLabel compact={props.compact}>Print</FieldLabel>
+          <FieldLabel compact={props.compact}>{printLabel()}</FieldLabel>
           <select
-            aria-label="Card print"
+            aria-label={`Card ${printLabel().toLowerCase()}`}
             ref={printRef}
-            onChange={(event) => setPrintLang(event.target.value)}
+            onChange={(event) => (props.onPrint || setPrintLang)(event.target.value)}
           >
-            <For each={PRINT_LANGS}>{(item) => <option value={item.code}>{item.label}</option>}</For>
+            <For each={printOptions()}>{(item) => <option value={item.code}>{item.label}</option>}</For>
           </select>
         </label>
       </Show>
@@ -59,7 +71,7 @@ export default function SearchToolbar(props) {
         <FieldLabel compact={props.compact}>Sort</FieldLabel>
         <select ref={sortRef} onChange={(event) => props.onSort(event.target.value)}>
           <option value="match">Best match</option>
-          <option value="pokedex">Pokédex</option>
+          <Show when={showPokedex()}><option value="pokedex">Pokédex</option></Show>
           <option value="price-asc">Price: low</option>
           <option value="price-desc">Price: high</option>
           <option value="name">Name</option>

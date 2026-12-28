@@ -207,14 +207,14 @@ Answer:
 - `totals` weight **this page** by each row's quantity; `asOf` is the newest
   observation day among the page's rows, `null` when none has one.
 
-**Coverage.** These prices exist only for the cards the collector walks:
-cm-price-engine walks the products and the languages Pokoin listings need, on a
-7-day cycle published Mondays 03:00 UTC (docs/PRICE_DUMPS.md), and this call
-queues nothing for a read. A card that is in no Pokoin listing is never walked,
-so an `items` row for it always answers `no_offers`. `no_offers` means "no offer
-in the latest published walk, or not walked at all", never proof that Cardmarket
-has none. What is read is the latest weekly publish: `asOf` is the observation
-day of that snapshot, and the numbers age with it.
+**Coverage.** These prices come from the Rust `cm-fleet` hub + worker pipeline
+(`docs/PRICE_DUMPS.md`), which continuously walks priority watchlist and seller
+listing products and upserts `public.cardmarket_offer_minimums` (merged with
+the weekly Monday 03:00 UTC `cm_prices.current_minimums` snapshot). This read
+call queues nothing by itself: a card not yet walked answers `no_offers`.
+`no_offers` means "no matching offer in the latest observation, or not walked
+yet", never proof that Cardmarket has none. `asOf` is the newest observation
+day among the page's rows.
 
 ```bash
 curl -s https://api.pokoin.com/api/seller-api/v1 \
