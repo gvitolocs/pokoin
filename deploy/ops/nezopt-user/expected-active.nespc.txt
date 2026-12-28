@@ -1,0 +1,37 @@
+# Canonical expected-active manifest for `nespc` (source of truth in git).
+# `pokoin-ops sentinel --role nezopt` reports each entry as CRIT when not active/running,
+# and WARN if an active unit has UnitFileState=disabled/masked (reboot drift).
+# Format: `name.service` = user unit, `system:name.service` = system unit, `container:name`.
+
+# Pokoin
+ctcm-p2-tunnel.service
+pokoin-oracle-dump-pg-tunnel.service
+pokoin-pi-cdn-tunnel.service
+tcgcsv-oracle-storage-tunnel.service
+tcgprices-pi-reader-tunnel.service
+container:pokoin-k3s
+container:pokoin-marketplace-postgres-15t
+container:tcgprices-postgres-15t
+container:pokoin-leftover-cdn
+
+# CardRails
+cardrails-api-tunnel.service
+container:cardrails-api
+container:cardrails-postgres
+
+# Core server & remote access
+voxl-desktop.service
+system:cloudflared-harness.service
+system:tailscaled.service
+system:docker.service
+system:smartmontools.service
+system:systemd-oomd.service
+opencode-serve.service
+cm-dump-receiver.service
+pokoin-relay-tunnel.service
+
+# Cardmarket fleet worker (Rust pokoin-cm-worker replaced legacy Node pokoin-cm-price-collector)
+pokoin-cm-worker.service
+pokoin-cm-chrome.service
+pokoin-ctcm-cdp.service
+voxl-xvfb.service
