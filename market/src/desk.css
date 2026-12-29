@@ -2115,10 +2115,6 @@
   max-width: 18rem;
 }
 
-.set-desk .set-filters {
-  flex-wrap: nowrap;
-}
-
 /* Each filter takes what its own label needs, never an equal share of the row:
    an even split clipped "Any language" and "1st Ed.: any" to nonsense. */
 .set-desk .set-filters .sort {
@@ -2130,8 +2126,9 @@
   max-width: 100%;
 }
 
-/* Desktop set desk: search, sort, view and every filter share one line; each
-   button's own value names the filter, so its caption is for phone only. */
+/* Desktop set desk: search, sort and every filter share one line and the view
+   buttons pin to the right edge of the toolbar; each button's own value names
+   the filter, so its caption is for phone only. */
 @media (min-width: 721px) {
   .set-desk .set-browse {
     display: flex;
@@ -2149,10 +2146,17 @@
     min-width: 9rem;
   }
 
+  /* Not `1 1 32rem`: a grown filter row leaves no free space for the pinned view
+     buttons, and `nowrap` made five filters spill past the card grid's edge. */
   .set-desk .set-filters {
-    flex: 1 1 32rem;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
     min-width: 0;
     gap: 0.5rem;
+  }
+
+  .set-desk .set-view {
+    margin-left: auto;
   }
 
   .set-desk .set-filters .set-filter-name {
@@ -2860,15 +2864,6 @@
 
   .set-search { grid-area: search; max-width: none; flex: 1 1 auto; }
 
-  .set-desk .set-search {
-    max-width: none;
-    width: 100%;
-  }
-
-  .set-desk .set-filters {
-    flex-wrap: unset;
-  }
-
   .set-browse-bar > .sort {
     grid-area: sort;
     min-width: 0;
@@ -2880,6 +2875,48 @@
   }
 
   .set-view { grid-area: view; }
+
+  /* Set desk: the view buttons belong to the form, not to the browse bar, so the
+     form is the grid and the bar dissolves into it — search, then sort with the
+     view buttons flush right, then the filters, then the count. */
+  .set-desk .set-browse {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "search search"
+      "sort view"
+      "filters filters"
+      "count count";
+    align-items: center;
+  }
+
+  .set-desk .set-browse-bar {
+    display: contents;
+  }
+
+  .set-desk .set-search {
+    grid-area: search;
+    max-width: none;
+    width: 100%;
+  }
+
+  .set-desk .set-browse-bar > .sort {
+    grid-area: sort;
+    min-width: 0;
+  }
+
+  .set-desk .set-view {
+    grid-area: view;
+    justify-self: end;
+  }
+
+  .set-desk .set-filters {
+    grid-area: filters;
+  }
+
+  .set-desk .set-browse > .result-count {
+    grid-area: count;
+  }
 
   .artist-desk .set-browse-bar {
     width: 100%;

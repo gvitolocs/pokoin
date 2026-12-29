@@ -430,26 +430,6 @@ function SetDesk(props) {
               onChange={setSort}
             />
           </label>
-          <div class="set-view" role="group" aria-label="View">
-            <button
-              type="button"
-              class={view() === 'grid' ? 'on' : ''}
-              aria-pressed={view() === 'grid' ? 'true' : 'false'}
-              aria-label="Grid view"
-              onClick={() => changeView('grid')}
-            >
-              <GridIcon />
-            </button>
-            <button
-              type="button"
-              class={view() === 'list' ? 'on' : ''}
-              aria-pressed={view() === 'list' ? 'true' : 'false'}
-              aria-label="List view"
-              onClick={() => changeView('list')}
-            >
-              <ListIcon />
-            </button>
-          </div>
         </div>
         <div class="set-filters">
           <Show when={langs().length > 1 || Boolean(language())}>
@@ -510,6 +490,27 @@ function SetDesk(props) {
               Clear
             </button>
           </Show>
+        </div>
+        {/* Outside the browse bar: the pinned buttons stay last in Tab order. */}
+        <div class="set-view" role="group" aria-label="View">
+          <button
+            type="button"
+            class={view() === 'grid' ? 'on' : ''}
+            aria-pressed={view() === 'grid' ? 'true' : 'false'}
+            aria-label="Grid view"
+            onClick={() => changeView('grid')}
+          >
+            <GridIcon />
+          </button>
+          <button
+            type="button"
+            class={view() === 'list' ? 'on' : ''}
+            aria-pressed={view() === 'list' ? 'true' : 'false'}
+            aria-label="List view"
+            onClick={() => changeView('list')}
+          >
+            <ListIcon />
+          </button>
         </div>
         <p class="result-count">
           <Show when={!loading()} fallback={<span class="wait-text">Loading…</span>}>
