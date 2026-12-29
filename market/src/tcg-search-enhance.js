@@ -951,9 +951,54 @@ export function tcgSearchPlaceholder(gameId = 'pokemon', gameName = '') {
   return gameName ? `Search ${gameName} cards, sets, numbers…` : DEFAULT_PROFILE.placeholder;
 }
 
-/** Curated popular community searches for the empty-focus panel. */
+/** Curated popular community searches for the empty-focus panel (fallback when daily trending has fewer items). */
 export function tcgPopularChips(gameId = 'pokemon') {
   return tcgSearchProfile(gameId).chips || [];
+}
+
+/**
+ * Merge live daily trending search items with per-game curated fallback chips.
+ * - Live items always come first, deduplicated case-insensitively.
+ * - Remaining slots up to `limit` are padded from `tcgPopularChips(gameId)` so
+ *   all 54 TCGs always show a full, crisp set of trending suggestions.
+ */
+export function resolveTrendingChips(liveItems = [], gameId = 'pokemon', limit = 5) {
+  const cap = Math.max(1, Math.min(10, Number(limit) || 5));
+  const seen = new Set();
+  const chips = [];
+  let hasLive = false;
+  let hasDaily = false;
+
+  if (Array.isArray(liveItems)) {
+    for (const raw of liveItems) {
+      const text = typeof raw === 'string'
+        ? raw.trim()
+        : String(raw?.query || '').trim();
+      if (text.length < 2 || text.length > 36) continue;
+      const key = text.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const win = typeof raw === 'object' && raw !== null && raw.window ? String(raw.window) : '24h';
+      chips.push({ query: text, live: true, window: win });
+      hasLive = true;
+      if (win === '24h') hasDaily = true;
+      if (chips.length >= cap) break;
+    }
+  }
+
+  if (chips.length < cap) {
+    for (const fallback of tcgPopularChips(gameId)) {
+      const text = String(fallback || '').trim();
+      if (!text) continue;
+      const key = text.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      chips.push({ query: text, live: false, window: null });
+      if (chips.length >= cap) break;
+    }
+  }
+
+  return { chips, hasLive, hasDaily };
 }
 
 /** Compact one-line syntax tip for the active TCG. */

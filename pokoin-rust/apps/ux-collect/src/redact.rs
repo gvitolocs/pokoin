@@ -479,6 +479,7 @@ pub const ROUTE_PATTERNS: &[&str] = &[
     "/api/searchbar-cancel",
     "/api/searchbar-cards",
     "/api/searchbar-token-predict",
+    "/api/searchbar-trending",
     "/api/seller-api-grants",
     "/api/seller-api/v1",
     "/api/social-autopost",
