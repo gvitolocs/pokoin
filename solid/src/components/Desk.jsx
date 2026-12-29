@@ -3,6 +3,13 @@ import { flagSrc } from '@market/locale.js';
 import { gameHref } from '@market/game.js';
 
 /**
+ * A resolved children slot is empty when it holds nothing renderable. `children()`
+ * keeps the holes a resolved-empty `<Show>` leaves behind, so a slot that only ever
+ * produced `<Show>`s still counts as empty here.
+ */
+const slotFilled = (slot) => slot.toArray().some((node) => node != null && node !== false && node !== '');
+
+/**
  * Desk building blocks: same markup and
  * classes, so market/src/styles.css applies unchanged. Slots that React took
  * as elements (`leading`, `meta`, `extra`, `actions`) are passed the same way;
@@ -13,11 +20,17 @@ export function PageHead(props) {
   const leading = children(() => props.leading);
   const meta = children(() => props.meta);
   const lede = children(() => props.lede);
+  const titleMark = children(() => props.titleMark);
   const actions = children(() => props.children);
+  const titleClass = () => [
+    'page-title',
+    props.printFlag ? 'has-print-flag' : '',
+    slotFilled(titleMark) ? 'has-title-mark' : '',
+  ].filter(Boolean).join(' ');
   const text = (
     <div>
       <Show when={kicker()}><p class="page-kicker">{kicker()}</p></Show>
-      <h1 class={props.printFlag ? 'page-title has-print-flag' : 'page-title'}>
+      <h1 class={titleClass()}>
         <Show when={props.printFlag}>
           <span class="page-print-flag">
             <img src={flagSrc(props.printFlag.code)} alt="" width="44" height="44" />
@@ -25,6 +38,7 @@ export function PageHead(props) {
           </span>
         </Show>
         {props.title}
+        {titleMark()}
       </h1>
       <Show when={meta()}><div class="page-meta">{meta()}</div></Show>
       <Show when={lede()}><p class="page-lede">{lede()}</p></Show>
@@ -35,7 +49,7 @@ export function PageHead(props) {
       <Show when={leading()} fallback={text}>
         <div class="page-head-identity">{leading()}{text}</div>
       </Show>
-      <Show when={actions()}><div class="page-actions">{actions()}</div></Show>
+      <Show when={slotFilled(actions)}><div class="page-actions">{actions()}</div></Show>
     </header>
   );
 }
