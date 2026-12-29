@@ -1401,6 +1401,13 @@ html.is-card-dragging .zoom::backdrop { display: none; }
   background: rgb(255 211 61 / 0.1);
 }
 
+.suggest-discover-meta {
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: rgb(255 211 61 / 0.78);
+}
+
 .suggest-chips {
   display: flex;
   flex-wrap: wrap;
