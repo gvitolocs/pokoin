@@ -10,6 +10,7 @@ import {
   formatExpansionSummary,
   readRecentSearches,
   rememberRecentSearch,
+  resolveTrendingChips,
   shouldFocusSearchOnSlash,
   tcgPopularChips,
   tcgSearchPlaceholder,
@@ -187,4 +188,37 @@ test('Charizard 151 recalls exact set query first and ranks 151 printings above 
     { name: 'Charizard ex', printings: [obf, set151] },
   ], { lang: 'en' });
   assert.equal(scored.groups[0].printings[0].id, '3');
+});
+
+test('resolveTrendingChips prioritizes real daily items, deduplicates case-insensitively, and pads from fallback', () => {
+  const full = resolveTrendingChips([
+    { query: 'Charizard', window: '24h' },
+    { query: 'charizard', window: '24h' },
+    { query: 'Articuno', window: '24h' },
+    { query: 'Mimikyu', window: '24h' },
+    { query: 'Snorlax', window: '24h' },
+    { query: 'Ultra Ball', window: '24h' },
+    { query: 'Moltres', window: '24h' },
+  ], 'pokemon', 5);
+  assert.equal(full.hasLive, true);
+  assert.equal(full.hasDaily, true);
+  assert.deepEqual(full.chips.map((c) => c.query), ['Charizard', 'Articuno', 'Mimikyu', 'Snorlax', 'Ultra Ball']);
+  assert.equal(full.chips.every((c) => c.live), true);
+
+  const partial = resolveTrendingChips([
+    { query: 'Luffy Manga', window: '7d' },
+    { query: 'OP09', window: '7d' },
+  ], 'one_piece', 5);
+  assert.equal(partial.hasLive, true);
+  assert.equal(partial.hasDaily, false);
+  assert.equal(partial.chips.length, 5);
+  assert.deepEqual(partial.chips.slice(0, 2).map((c) => c.query), ['Luffy Manga', 'OP09']);
+  // Curated fallback must not re-insert "Luffy Manga" twice.
+  assert.equal(partial.chips.filter((c) => c.query.toLowerCase() === 'luffy manga').length, 1);
+  assert.equal(partial.chips[2].live, false);
+
+  const empty = resolveTrendingChips([], 'magic', 5);
+  assert.equal(empty.hasLive, false);
+  assert.equal(empty.hasDaily, false);
+  assert.deepEqual(empty.chips.map((c) => c.query), tcgPopularChips('magic').slice(0, 5));
 });

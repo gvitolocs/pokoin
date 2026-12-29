@@ -861,6 +861,15 @@
   "purpose": "Return lightweight card-name token predictions for active typed fragments."
  },
  {
+  "path": "/api/searchbar-trending",
+  "methods": [
+   "GET",
+   "OPTIONS"
+  ],
+  "file": "searchbar-trending.js",
+  "purpose": "Return daily trending searches and card lookups per TCG from recent human marketplace activity."
+ },
+ {
   "path": "/api/signup-notification",
   "methods": [
    "POST"
