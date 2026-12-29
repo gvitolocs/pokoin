@@ -1263,3 +1263,10 @@ test('the crop outranks the tile rules that box an image', () => {
     'the item and landscape tiles, which box their images to the tile, mount no cut cell',
   );
 });
+
+test('album card grid locks implicit row tracks to one 88x63 cell so piles cannot bloat shared rows', () => {
+  const market = readFileSync(new URL('./styles.css', import.meta.url), 'utf8');
+  assert.match(market, /\.card-select-host:has\(> \.grid\.album-grid\)\s*\{[^}]*container-type:\s*inline-size/);
+  assert.match(market, /\.card-select-host > \.grid\.album-grid\s*\{[^}]*grid-auto-rows:\s*calc\([^;]*63 \/ 88/);
+  assert.match(market, /\.tile-pile-wrap\.tile-pile-tall\s*\{[^}]*min-height:\s*0/);
+});

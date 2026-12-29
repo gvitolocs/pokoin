@@ -137,3 +137,8 @@ test('Pokémon wordmarks still come from the stamped slug tables', () => {
     assert.equal(expansionLogoSrc({}), '');
   });
 });
+
+test('McDonald\'s Collection 2026 carries printed M26 set badge code', async () => {
+  const { default: codes } = await import('./data/set-badge-codes.js');
+  assert.equal(codes['mcdonald-s-collection-2026'], 'M26');
+});
