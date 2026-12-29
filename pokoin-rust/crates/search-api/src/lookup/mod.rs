@@ -8,6 +8,7 @@ pub mod marketplace_cards;
 pub mod search_candidates;
 pub mod searchbar;
 pub mod token_predict;
+pub mod trending;
 
 use axum::routing::any;
 use axum::Router;
@@ -23,4 +24,5 @@ pub fn routes() -> Router<RouteState> {
         .route("/api/extension-card-search", any(extension_card_search::handler))
         .route("/api/marketplace-cards", any(marketplace_cards::handler))
         .route("/api/searchbar-token-predict", any(token_predict::handler))
+        .route("/api/searchbar-trending", any(trending::handler))
 }

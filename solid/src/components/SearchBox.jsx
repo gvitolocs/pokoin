@@ -11,7 +11,9 @@ import {
   fetchSearch,
   fetchSellerSearchWithAssociates,
   fetchSuggest,
+  fetchTrendingSearches,
   imageSrc,
+  peekTrendingSearches,
   warmupCard,
 } from '@market/api.js';
 import { resolveArtLayout } from '@market/art-cut.js';
@@ -36,8 +38,8 @@ import {
   formatExpansionSummary,
   readRecentSearches,
   rememberRecentSearch,
+  resolveTrendingChips,
   shouldFocusSearchOnSlash,
-  tcgPopularChips,
   tcgSearchPlaceholder,
 } from '@market/tcg-search-enhance.js';
 import { clipSuggestCollector, isOversizedCard, printingIdentity, suggestCardName, suggestTranslatedLine } from '@market/identity.js';
@@ -483,7 +485,21 @@ export default function SearchBox(props) {
     recentTick();
     return readRecentSearches(activeGame().id);
   });
-  const popularChips = createMemo(() => tcgPopularChips(activeGame().id));
+  const [trendingLive, setTrendingLive] = createSignal(peekTrendingSearches(untrack(activeGame).id));
+  const refreshTrending = (gameId) => {
+    const cached = peekTrendingSearches(gameId);
+    if (cached) setTrendingLive(cached);
+    fetchTrendingSearches(gameId, { limit: 5 }).then((data) => {
+      if (activeGame().id === gameId && data) setTrendingLive(data);
+    }).catch(() => {});
+  };
+  createEffect(() => activeGame().id, (gameId) => {
+    const cached = peekTrendingSearches(gameId);
+    setTrendingLive(cached || null);
+    if (untrack(open)) refreshTrending(gameId);
+  });
+  const trendingState = createMemo(() => resolveTrendingChips(trendingLive()?.items, activeGame().id, 5));
+  const trendingChips = createMemo(() => trendingState().chips);
   const placeholderText = createMemo(() => (
     props.placeholder
     || (props.extensionDesk ? 'Search cards' : tcgSearchPlaceholder(activeGame().id, activeGame().name))
@@ -493,6 +509,7 @@ export default function SearchBox(props) {
     if (isOpen) {
       setInterestTick((tick) => tick + 1);
       setRecentTick((tick) => tick + 1);
+      refreshTrending(activeGame().id);
     }
   });
 
@@ -868,7 +885,7 @@ export default function SearchBox(props) {
     && !query().trim()
     && !props.extensionDesk
     && (!props.hero || !pokemon())
-    && (recentSearches().length > 0 || popularChips().length > 0)
+    && (recentSearches().length > 0 || trendingChips().length > 0)
   );
   const shownRows = () => popup().rows;
   const activeOption = () => (activeIndex() >= 0 ? shownRows()[activeIndex()] : null);
@@ -1087,7 +1104,10 @@ export default function SearchBox(props) {
         </div>
         <span
           class={['search-input-wrap', { 'has-value': query().length > 0 }]}
-          onPointerEnter={() => loadSuggestEngineOnIntent()}
+          onPointerEnter={() => {
+            loadSuggestEngineOnIntent();
+            refreshTrending(activeGame().id);
+          }}
         >
           <input
             id={inputId}
@@ -1179,16 +1199,19 @@ export default function SearchBox(props) {
               </div>
             </div>
           </Show>
-          <Show when={popularChips().length > 0}>
+          <Show when={trendingChips().length > 0}>
             <div class="suggest-discover-group">
               <div class="suggest-discover-head">
-                <span>Popular in {activeGame().name}</span>
+                <span>Trending in {activeGame().name}</span>
+                <Show when={trendingState().hasLive}>
+                  <span class="suggest-discover-meta">{trendingState().hasDaily ? 'Today' : 'This week'}</span>
+                </Show>
               </div>
               <div class="suggest-chips">
-                <For each={popularChips()}>
+                <For each={trendingChips()}>
                   {(chip) => (
-                    <button type="button" class="suggest-chip" onClick={() => runChip(chip)}>
-                      {chip}
+                    <button type="button" class="suggest-chip" onClick={() => runChip(chip.query)}>
+                      {chip.query}
                     </button>
                   )}
                 </For>

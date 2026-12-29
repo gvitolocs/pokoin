@@ -4072,3 +4072,42 @@ export function fetchPortfolio({ id = '', limit } = {}) {
   }
   return getJson(`/api/marketplace-portfolio?${params}`);
 }
+
+const TRENDING_TTL_MS = 3 * 60 * 1000;
+const trendingCache = new Map();
+const trendingInflight = new Map();
+
+export function peekTrendingSearches(gameId = 'pokemon') {
+  const key = String(gameId || 'pokemon').trim() || 'pokemon';
+  const entry = trendingCache.get(key);
+  if (!entry) return null;
+  return entry.data;
+}
+
+export async function fetchTrendingSearches(gameId = 'pokemon', { limit = 5, signal } = {}) {
+  const key = String(gameId || 'pokemon').trim() || 'pokemon';
+  const cached = trendingCache.get(key);
+  if (cached && Date.now() - cached.at < TRENDING_TTL_MS) {
+    return cached.data;
+  }
+  const existing = trendingInflight.get(key);
+  if (existing) {
+    return existing;
+  }
+  const cap = Math.max(1, Math.min(10, Number(limit) || 5));
+  const params = new URLSearchParams({ game: key, limit: String(cap) });
+  const req = getJson(`/api/searchbar-trending?${params}`, { game: key, signal })
+    .then((data) => {
+      if (data && Array.isArray(data.items)) {
+        trendingCache.set(key, { at: Date.now(), data });
+        return data;
+      }
+      return cached?.data || null;
+    })
+    .catch(() => cached?.data || null)
+    .finally(() => {
+      trendingInflight.delete(key);
+    });
+  trendingInflight.set(key, req);
+  return req;
+}
