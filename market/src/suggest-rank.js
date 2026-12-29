@@ -1330,11 +1330,13 @@ function setShortCodeAliases() {
 /**
  * Era words as typed set evidence (docs/TCG_ERAS.md): `pikachu diamond` means
  * the Diamond & Pearl block, not "pikachu, ignore the rest". Short codes and the
- * distinctive half of a two-name era stand alone; generic halves (`sun`, `moon`,
- * `black`, `white`) only count as the full pair (`sun moon`), so `black kyurem`
- * keeps its name. A word that is a card name never becomes an era.
+ * distinctive half of a two-name era stand alone. A word that is a card name
+ * never becomes an era.
+ *
+ * ERA_WORDS and ERA_HALVES also reach the Rust search: scripts/export-tcg-eras.mjs
+ * writes them, with every era's sets, to pokoin-rust/crates/search/src/data/tcg-eras.json.
  */
-const ERA_WORDS = {
+export const ERA_WORDS = {
   dp: 'Diamond & Pearl',
   diamond: 'Diamond & Pearl',
   pearl: 'Diamond & Pearl',
@@ -1347,10 +1349,27 @@ const ERA_WORDS = {
   sv: 'Scarlet & Violet',
   scarlet: 'Scarlet & Violet',
   violet: 'Scarlet & Violet',
+  neo: 'Neo',
+  original: 'Original',
 };
-const ERA_PHRASES = new Set([
-  'diamondpearl', 'blackwhite', 'sunmoon', 'swordshield', 'scarletviolet', 'heartgoldsoulsilver',
-]);
+
+/**
+ * The generic halves. Alone they are ordinary card and set words (`Black
+ * Kyurem`, `Black Bolt`, `Ultra Sun`), so they read as their era only when no
+ * neighbouring word completes such a title: see eraHalfAt.
+ */
+export const ERA_HALVES = {
+  black: 'Black & White',
+  white: 'Black & White',
+  sun: 'Sun & Moon',
+  moon: 'Sun & Moon',
+};
+
+/** Two-name eras (`Black & White`), from the catalog ids. */
+const ERA_PAIRS = TCG_ERA_CATALOG.flatMap((era) => {
+  const halves = era.id.split(' & ').map(compactAlias);
+  return halves.length === 2 ? [{ eraId: era.id, left: halves[0], right: halves[1] }] : [];
+});
 
 function packedEra(eraId) {
   const era = TCG_ERA_CATALOG.find((row) => row.id === eraId);
@@ -1360,17 +1379,126 @@ function packedEra(eraId) {
 /** Era for one query word (`diamond`, `dp`, `xy`), or null. */
 export function eraWordAlias(word) {
   const compact = compactQuery(word);
-  const eraId = ERA_WORDS[compact];
+  const eraId = Object.hasOwn(ERA_WORDS, compact) ? ERA_WORDS[compact] : '';
   return eraId && !namePoolHasCompact(compact) ? packedEra(eraId) : null;
 }
 
-/** Era for two adjacent query words (`sun moon`, `diamond pearl`), or null. */
-export function eraPhraseAlias(first, second) {
-  const compact = compactQuery(`${first} ${second}`);
-  if (!ERA_PHRASES.has(compact)) {
+/** How many words from `index` spell a two-name era, with or without its `&` / `and`; 0 for none. */
+function eraPairWords(words, index, { left, right }) {
+  const head = compactQuery(words[index]);
+  if (head === `${left}${right}` || head === `${left}and${right}`) {
+    return 1;
+  }
+  if (head !== left) {
+    return 0;
+  }
+  const joined = isPairJoin(words[index + 1]);
+  const at = index + (joined ? 2 : 1);
+  const second = compactQuery(words[at]);
+  if (second === right) {
+    return at + 1 - index;
+  }
+  // Still typing the second name (`black and wh`): only the last word is unfinished.
+  // The typed join already names the pair, so `black and` alone is enough.
+  if (joined && at >= words.length) {
+    return at - index;
+  }
+  return at === words.length - 1 && right.startsWith(second) && second.length >= (joined ? 1 : 2)
+    ? at + 1 - index
+    : 0;
+}
+
+/**
+ * The era spelled out from `index`, as `{ era, count }` words, or null:
+ * `black white`, `black & white`, `black and white`, and any era named with the
+ * word `era` (`neo era`, `ex era` — the only way to type the EX block, since a
+ * bare `ex` is the card mechanic).
+ */
+export function eraPhraseAt(words, index) {
+  const list = words || [];
+  const isEraWord = (at) => compactQuery(list[at]) === 'era';
+  for (const pair of ERA_PAIRS) {
+    const count = eraPairWords(list, index, pair);
+    if (count) {
+      return { era: packedEra(pair.eraId), count: count + (isEraWord(index + count) ? 1 : 0) };
+    }
+  }
+  for (let count = 1; count <= 3 && index + count < list.length; count += 1) {
+    if (!isEraWord(index + count)) {
+      continue;
+    }
+    const compact = compactQuery(list.slice(index, index + count).join(' '));
+    const eraId = TCG_ERA_CATALOG.find((row) => compactAlias(row.id) === compact)?.id
+      || (Object.hasOwn(ERA_WORDS, compact) ? ERA_WORDS[compact] : '');
+    return eraId ? { era: packedEra(eraId), count: count + 1 } : null;
+  }
+  return null;
+}
+
+let eraNeighboursCache = null;
+
+/**
+ * The words printed next to each era word in some other set title: `black` is
+ * followed by `bolt`, `star` …, `sun` is preceded by `ultra`. The era's own
+ * two-name title does not count. Map of era word → `{ before, after }`.
+ */
+export function eraWordNeighbours() {
+  if (eraNeighboursCache) {
+    return eraNeighboursCache;
+  }
+  const partner = new Map(ERA_PAIRS.flatMap(({ left, right }) => [[left, right], [right, left]]));
+  const neighbours = new Map(
+    [...new Set([...Object.keys(ERA_WORDS), ...Object.keys(ERA_HALVES), ...partner.keys()])]
+      .map((word) => [word, { before: new Set(), after: new Set() }]),
+  );
+  for (const { display } of expansionPrefixRows()) {
+    const words = display.split(/[^\p{L}\p{N}]+/u).map(compactQuery).filter(Boolean);
+    words.forEach((word, index) => {
+      const row = neighbours.get(word);
+      if (!row) {
+        return;
+      }
+      const before = words[index - 1];
+      const after = words[index + 1];
+      if (before?.length > 1 && before !== partner.get(word)) {
+        row.before.add(before);
+      }
+      if (after?.length > 1 && after !== partner.get(word)) {
+        row.after.add(after);
+      }
+    });
+  }
+  eraNeighboursCache = neighbours;
+  return neighbours;
+}
+
+/**
+ * Era for a generic half (`n black`, `mew sun`), or null when it stands alone
+ * or a neighbour makes it part of a card name (`black kyurem`, `black belts`)
+ * or of a set title (`black bolt`, `black star promos`, `ultra sun`).
+ */
+export function eraHalfAt(words, index) {
+  const list = words || [];
+  const compact = compactQuery(list[index]);
+  if (list.length < 2 || !Object.hasOwn(ERA_HALVES, compact) || namePoolHasCompact(compact)) {
     return null;
   }
-  const era = TCG_ERA_CATALOG.find((row) => compactAlias(row.id) === compact);
+  const before = compactQuery(list[index - 1] || '');
+  const after = compactQuery(list[index + 1] || '');
+  const titles = eraWordNeighbours().get(compact);
+  if (before && (titles.before.has(before) || poolHasNamePrefix(`${before}${compact}`))) {
+    return null;
+  }
+  if (after && (poolHasNamePrefix(`${compact}${after}`)
+    || [...titles.after].some((word) => word.startsWith(after)))) {
+    return null;
+  }
+  return packedEra(ERA_HALVES[compact]);
+}
+
+/** Era whose title an unfinished last word still opens (`n blac`), or null. */
+function eraTitlePrefix(compact) {
+  const era = TCG_ERA_CATALOG.find((row) => compactAlias(row.id).startsWith(compact));
   return era ? packedEra(era.id) : null;
 }
 
@@ -1540,7 +1668,8 @@ function phraseLooksLikeCardName(token, setHit) {
   return nameHit.distance <= Number(setHit?.distance || 0);
 }
 
-function classifyQueryWord(word, index, hasOtherName) {
+function classifyQueryWord(words, at, index, hasOtherName) {
+  const word = words[at];
   const compact = compactQuery(word);
   if (ART_ALIAS_COMPACT.has(compact)) {
     return {
@@ -1577,21 +1706,28 @@ function classifyQueryWord(word, index, hasOtherName) {
       needles: exact.needles,
     };
   }
-  const number = parseCollectorWord(word);
+  const typedEra = eraWordAlias(word) || eraHalfAt(words, at);
+  const number = typedEra ? null : parseCollectorWord(word);
   if (number) {
     return number;
   }
   const prefix = packedFromExpansionPrefix(compact);
-  if (prefix) {
+  // `black` opens the titles Black Bolt and Black & White, and the second is an
+  // era: the word means that whole block (Noble Victories, Dark Explorers …) as
+  // well as the titles it literally opens.
+  const era = typedEra || (prefix && at === words.length - 1 && !Object.hasOwn(ERA_HALVES, compact)
+    ? eraTitlePrefix(compact)
+    : null);
+  if (prefix || era) {
     return {
       kind: 'set',
       token: word,
       compact,
-      eraId: prefix.eraId,
-      setNames: prefix.setNames,
-      needles: prefix.needles,
-      prefix: true,
-      slug: prefix.slug || '',
+      eraId: era?.eraId || prefix.eraId,
+      setNames: [...new Set([...(prefix?.setNames || []), ...(era?.setNames || [])])],
+      needles: [...new Set([...(prefix?.needles || []), ...(era?.needles || [])])],
+      prefix: Boolean(prefix),
+      slug: prefix?.slug || '',
     };
   }
   if (compact.length < 5) {
@@ -1699,6 +1835,12 @@ function consumeSetPhrase(words, start) {
     if (extraName > 3 && extraQuery === 0 && setHit.distance > 1e-9) {
       continue;
     }
+    // A misspelled title never swallows the start of an era spelled out next to
+    // it: `mew sun & moon` is Mew in Sun & Moon, not a typo of a longer title.
+    if (setHit.distance > 1e-9
+      && words.slice(start + 1, start + n).some((_, offset) => eraPhraseAt(words, start + 1 + offset))) {
+      continue;
+    }
     const packed = packedFromRankedSet(setHit);
     if (!packed) {
       continue;
@@ -1791,6 +1933,20 @@ export function parseTypedQuery(query) {
   const nameTotal = nameFlags.filter(Boolean).length;
   const classified = [];
   for (let i = 0; i < peeled.length; ) {
+    const spelled = eraPhraseAt(peeled, i);
+    if (spelled) {
+      const token = peeled.slice(i, i + spelled.count).join(' ');
+      classified.push({
+        kind: 'set',
+        token,
+        compact: compactAlias(spelled.era.eraId),
+        eraId: spelled.era.eraId,
+        setNames: spelled.era.setNames,
+        needles: spelled.era.needles,
+      });
+      i += spelled.count;
+      continue;
+    }
     const phrase = consumeSetPhrase(peeled, i);
     if (phrase) {
       classified.push(phrase.classified);
@@ -1802,7 +1958,7 @@ export function parseTypedQuery(query) {
       i += 1;
       continue;
     }
-    classified.push(classifyQueryWord(peeled[i], index, nameTotal - (nameFlags[i] ? 1 : 0) > 0));
+    classified.push(classifyQueryWord(peeled, i, index, nameTotal - (nameFlags[i] ? 1 : 0) > 0));
     i += 1;
   }
   const setTokens = classified.filter((row) => row.kind === 'set').map((row) => ({

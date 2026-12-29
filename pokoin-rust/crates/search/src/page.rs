@@ -97,9 +97,11 @@ fn collector_key(value: &str) -> String {
 }
 
 pub fn rank_rows(rows: &mut [SearchRow], query: &str) {
+    // `n black and white` names the card `N`; the era words are not part of it.
+    let typed = crate::redis_query::name_query(query);
     rows.sort_by(|left, right| {
-        local_name_score(&right.name, query, right.search_weight)
-            .cmp(&local_name_score(&left.name, query, left.search_weight))
+        local_name_score(&right.name, &typed, right.search_weight)
+            .cmp(&local_name_score(&left.name, &typed, left.search_weight))
             .then(left.redis_order.cmp(&right.redis_order))
     });
     let wanted = collector_key(query);
@@ -460,6 +462,17 @@ mod tests {
         rank_rows(&mut rows, "snorlax");
         assert_eq!(rows[0].card_id, 646130);
         assert_eq!(rows[1].card_id, 253490);
+    }
+
+    #[test]
+    fn an_era_query_ranks_the_name_without_the_era() {
+        for query in ["n black and white", "n bw", "black n"] {
+            let mut rows = vec![row("N's Plan", "083/086", 4000.0), row("N", "92/101", 10.0)];
+            rows[0].card_id = 1;
+            rows[1].card_id = 2;
+            rank_rows(&mut rows, query);
+            assert_eq!(rows[0].card_id, 2, "{query}");
+        }
     }
 
     #[test]

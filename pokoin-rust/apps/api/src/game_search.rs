@@ -5,13 +5,17 @@
 //!
 //! Two-pass execution keeps both speed and recall:
 //! - Fast pass: hits the existing `gin (search_text gin_trgm_ops)` index directly
-//!   via `c.search_text ilike $n escape '\'` (or the `name_prefix` / `set_prefix`
-//!   btree index for short 1-2 character alphanumeric prefixes), computing
-//!   hyphen-flat ranking only on the small matched candidate set (~5–25 ms even
-//!   on 125k-row Magic).
-//! - Fallback pass (only when the fast pass returns 0 rows): hyphen-flattened
-//!   `tflat` + `word_similarity` for typos and hyphen-stripped set codes whose
-//!   `search_text` only carries the hyphenated form.
+//!   via `c.search_text ilike $n escape '\'` ([`IndexScan`]), or the `name_prefix` /
+//!   `set_prefix` btree index when no word is long enough for a trigram
+//!   ([`PrefixScan`]), and filters and ranks only the small matched candidate set
+//!   (~5–25 ms even on 125k-row Magic).
+//! - Fallback pass (only when the fast pass returns 0 rows): the same filter over
+//!   the whole table plus `word_similarity` for typos and punctuation-stripped set
+//!   codes whose `search_text` only carries the punctuated form.
+//!
+//! Punctuation never decides a match: `dd crow`, `d.d. crow` and `d d crow` are all
+//! `D.D. Crow`. A one-character word is matched as a word, not as a substring: `x` in
+//! `x unstable` is the card `X`, not every name with an x in it.
 
 /// Tokens bound as `LIKE` patterns. One search page is 100 rows of a phrase the
 /// owner typed by hand; anything longer is a paste, and its tail would only add
@@ -81,6 +85,12 @@ pub fn index_tokens(query: &str) -> Vec<String> {
     out
 }
 
+/// [`index_tokens`] with repeats kept: `d.d.` is two segments.
+fn segments(word: &str) -> impl Iterator<Item = &str> {
+    word.split(|ch: char| !ch.is_alphanumeric())
+        .filter(|segment| !segment.is_empty())
+}
+
 /// Only the tokens `pg_trgm` GIN can use: a `LIKE` pattern shorter than three
 /// characters carries no trigram, so binding it would force a lossy full scan.
 pub fn trigram_tokens(tokens: &[String]) -> Vec<String> {
@@ -91,21 +101,23 @@ pub fn trigram_tokens(tokens: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// True when `text` holds a contiguous alphanumeric run of at least `min`
-/// characters, so a `LIKE` pattern built from it has trigrams for `pg_trgm`.
-fn has_alnum_run(text: &str, min: usize) -> bool {
-    let mut run = 0;
-    for ch in text.chars() {
-        if ch.is_alphanumeric() {
-            run += 1;
-            if run >= min {
-                return true;
-            }
-        } else {
-            run = 0;
-        }
-    }
-    false
+/// The punctuation game catalogues print inside names, set titles and codes, as a
+/// Postgres bracket expression. The characters are listed because `[:alnum:]` depends
+/// on the database locale and would drop every Japanese letter under `C`. One regex
+/// pass costs what the `replace` for `-` did; `translate` with this list costs 10x,
+/// which the fallback's statement timeout does not leave room for.
+const PUNCTUATION_SQL: &str =
+    r#"'[]\\(){}<>|&*+=_#%@~^$.,:;!?/"''’‘`“”–—·・…☆★♡♥♪†×〜～「」『』（）【】！？：[-]+'"#;
+
+/// `text` lowercased with its punctuation dropped; spaces stay.
+fn flat_sql(text: &str) -> String {
+    format!("regexp_replace(lower({text}),{PUNCTUATION_SQL},'','g')")
+}
+
+/// A word of one ASCII letter or digit. One CJK character is a word of its own in the
+/// middle of a name, so it keeps matching anywhere.
+fn is_single(token: &str) -> bool {
+    token.len() == 1 && token.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
 /// Exclusive upper bound for a short lowercase ASCII alphanumeric prefix of 1-2
@@ -129,6 +141,175 @@ pub fn prefix_upper_bound(prefix: &str) -> Option<String> {
     }
     bytes.push(last + 1);
     String::from_utf8(bytes).ok()
+}
+
+/// The fast pass over the `gin_trgm_ops` index on `search_text`: one clause per typed
+/// word that has a trigram, each a list of spellings the raw text may carry.
+struct IndexScan {
+    words: Vec<Vec<String>>,
+}
+
+impl IndexScan {
+    fn new(phrase: &str) -> Self {
+        let mut words: Vec<Vec<String>> = Vec::new();
+        for typed in phrase.split_whitespace() {
+            let long = trigram_tokens(&index_tokens(typed));
+            let joined = segments(typed).collect::<String>().to_lowercase();
+            // Initials are printed with separators the index keeps: `B.F.M.`, `D/D/D`.
+            // Either spelling may be typed, so a short word asks for all of them.
+            if joined.len() >= 3
+                && joined.bytes().all(|b| b.is_ascii_lowercase())
+                && may_be_initials(typed)
+            {
+                let spaced = |separator: &str| {
+                    joined
+                        .chars()
+                        .map(String::from)
+                        .collect::<Vec<_>>()
+                        .join(separator)
+                };
+                words.push(vec![
+                    like_pattern(&joined),
+                    like_pattern(&spaced(".")),
+                    like_pattern(&spaced("/")),
+                ]);
+            } else {
+                words.extend(long.iter().map(|token| vec![like_pattern(token)]));
+            }
+        }
+        words.dedup();
+        words.truncate(MAX_TOKENS);
+        Self { words }
+    }
+
+    /// The index condition over `c.search_text`, its patterns numbered from `first`, or
+    /// `None` when no typed word has a trigram and the condition would read the table.
+    fn predicate(&self, first: usize) -> Option<String> {
+        if self.words.is_empty() {
+            return None;
+        }
+        let mut number = first;
+        let clauses = self.words.iter().map(|spellings| {
+            let any = spellings
+                .iter()
+                .map(|_| {
+                    let clause = format!("c.search_text ilike ${number} escape '\\'");
+                    number += 1;
+                    clause
+                })
+                .collect::<Vec<_>>()
+                .join(" or ");
+            if spellings.len() == 1 {
+                any
+            } else {
+                format!("({any})")
+            }
+        });
+        Some(clauses.collect::<Vec<_>>().join(" and "))
+    }
+
+    /// The patterns in placeholder order.
+    fn patterns(&self) -> Vec<String> {
+        self.words.iter().flatten().cloned().collect()
+    }
+}
+
+/// Whether `typed` spells initials (`b.f.m.`), or is a word short enough to be some
+/// typed without their separators (`bfm`, `ben`).
+fn may_be_initials(typed: &str) -> bool {
+    let mut parts = segments(typed).map(|part| part.chars().count());
+    match (parts.next(), parts.next()) {
+        (Some(only), None) => only <= 4,
+        (Some(1), Some(1)) => parts.all(|length| length == 1),
+        _ => false,
+    }
+}
+
+/// The fast pass when no typed word has a trigram: btree ranges on `name_prefix` and
+/// `set_prefix`. One short word reads its own range. Several read the range of the
+/// first, and only when a one-character word is among them (`k bt`): that word is the
+/// card, which the full scan would bury under every text that mentions the rest.
+struct PrefixScan {
+    /// `[low, high)` pairs.
+    ranges: Vec<(String, String)>,
+}
+
+impl PrefixScan {
+    fn new(tokens: &[String]) -> Option<Self> {
+        let head = tokens.first()?;
+        if tokens.len() > 1 && !tokens.iter().any(|token| is_single(token)) {
+            return None;
+        }
+        let mut ranges = vec![(head.clone(), prefix_upper_bound(head)?)];
+        let bytes = head.as_bytes();
+        // `cc` is also `C.C.`, wherever the prefix column keeps the dots.
+        if bytes.len() == 2 && bytes.iter().all(u8::is_ascii_lowercase) {
+            let (first, second) = head.split_at(1);
+            ranges.push((
+                format!("{first}.{second}"),
+                format!("{first}.{}", prefix_upper_bound(second)?),
+            ));
+        }
+        Some(Self { ranges })
+    }
+
+    /// The btree condition, its bounds numbered from `first`.
+    fn predicate(&self, first: usize) -> String {
+        (0..self.ranges.len())
+            .flat_map(|index| {
+                let (low, high) = (first + 2 * index, first + 2 * index + 1);
+                ["name_prefix", "set_prefix"]
+                    .map(|column| format!("(c.{column} >= ${low} and c.{column} < ${high})"))
+            })
+            .collect::<Vec<_>>()
+            .join(" or ")
+    }
+
+    /// The bounds in placeholder order.
+    fn bounds(&self) -> Vec<String> {
+        self.ranges
+            .iter()
+            .flat_map(|(low, high)| [low.clone(), high.clone()])
+            .collect()
+    }
+}
+
+/// The indexed pass of one typed phrase: a condition over the raw candidate row `c`
+/// and the values its placeholders bind, in order.
+pub struct FastScan {
+    pub condition: String,
+    pub values: Vec<String>,
+}
+
+impl FastScan {
+    /// `tokens` are the [`query_tokens`] of `phrase`; placeholders are numbered from
+    /// `first`. `None` when no index can answer and only the fallback pass is left.
+    pub fn new(phrase: &str, tokens: &[String], first: usize) -> Option<Self> {
+        let index = IndexScan::new(phrase);
+        if let Some(condition) = index.predicate(first) {
+            return Some(Self {
+                condition,
+                values: index.patterns(),
+            });
+        }
+        let prefix = PrefixScan::new(tokens)?;
+        Some(Self {
+            condition: prefix.predicate(first),
+            values: prefix.bounds(),
+        })
+    }
+
+    /// The same scan, also reading collector numbers that start with a lone short word
+    /// (`03`). A trigram scan already covers the number through `search_text`.
+    pub fn or_collector_number(mut self, tokens: &[String], first: usize) -> Self {
+        if tokens.len() == 1 && self.values.first() == tokens.first() {
+            self.condition = format!(
+                "{} or lower(c.card_number) = ${first} or lower(c.card_number) like ${first} || '%'",
+                self.condition
+            );
+        }
+        self
+    }
 }
 
 /// A bare SQL identifier: `[A-Za-z_][A-Za-z0-9_]*`. The print clauses below splice
@@ -200,128 +381,228 @@ pub fn satellite_print_fragment(game: &str, print_language: &str, alias: &str) -
     }
 }
 
-/// The satellite candidate columns, flattened once per row by the wrapping
-/// subquery: `nflat` name, `sflat` expansion, `tflat` whole search text.
-pub struct Coverage {
-    /// Placeholder number of the first token parameter.
-    first: usize,
-    count: usize,
+/// A candidate column of the satellite statements, read through `m`.
+#[derive(Clone, Copy)]
+enum Field {
+    Name,
+    Set,
+    Text,
 }
 
-impl Coverage {
-    /// `first` is the `$n` number of the first token, bound in `query_tokens` order.
-    pub fn new(tokens: usize, first: usize) -> Self {
-        Self {
-            first,
-            count: tokens,
+impl Field {
+    /// Punctuation dropped; what a word of two characters or more is matched against.
+    fn flat(self) -> &'static str {
+        match self {
+            Field::Name => "m.nflat",
+            Field::Set => "m.sflat",
+            Field::Text => "m.tflat",
         }
     }
 
-    fn like(&self, index: usize) -> String {
-        format!("${}", self.first + index)
+    /// Punctuation kept, so a one-character word still has its edges (`S-Snake`).
+    fn printed(self) -> &'static str {
+        match self {
+            Field::Name => "m.nprint",
+            Field::Set => "m.sprint",
+            Field::Text => "m.tprint",
+        }
+    }
+}
+
+/// How a one-character word may end.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum End {
+    /// The word is that character.
+    Whole,
+    /// It may be the start of a longer word when it closes the query: `luffy g` on the
+    /// way to `gear`. Anywhere else the owner has already typed a space after it.
+    Open,
+}
+
+/// The typed words against the flattened candidate columns ([`Coverage::columns`]).
+pub struct Coverage {
+    /// Placeholder number of the first token parameter.
+    first: usize,
+    tokens: Vec<String>,
+}
+
+impl Coverage {
+    /// `first` is the `$n` number of the first token, bound in [`Coverage::patterns`]
+    /// order.
+    pub fn new(tokens: &[String], first: usize) -> Self {
+        Self {
+            first,
+            tokens: tokens.to_vec(),
+        }
     }
 
-    /// `column` contains every token.
-    pub fn all(&self, column: &str) -> String {
-        (0..self.count)
-            .map(|index| format!("{column} like {} escape '\\'", self.like(index)))
+    /// The bound pattern of each token: a `like` substring, or a whole-word regex.
+    pub fn patterns(&self) -> impl Iterator<Item = String> + '_ {
+        self.tokens.iter().map(|token| {
+            if is_single(token) {
+                format!(r"\m{token}\M")
+            } else {
+                like_pattern(token)
+            }
+        })
+    }
+
+    /// The candidate columns every clause here reads, computed once per row by the
+    /// wrapping subquery: `nflat` name, `sflat` expansion, `tflat` whole search text,
+    /// and the same three as printed when a one-character word or initials were typed.
+    pub fn columns(&self) -> String {
+        let sources = [
+            ("n", "c.name"),
+            ("s", "coalesce(c.set_name,'')"),
+            ("t", "c.search_text"),
+        ];
+        let mut columns = sources
+            .map(|(name, source)| format!("{} as {name}flat", flat_sql(source)))
+            .to_vec();
+        if self.has_single() || self.has_initials() {
+            columns.extend(sources.map(|(name, source)| format!("lower({source}) as {name}print")));
+        }
+        columns.join(",")
+    }
+
+    fn has_single(&self) -> bool {
+        self.tokens.iter().any(|token| is_single(token))
+    }
+
+    /// The query is one word of two to four letters: `cc` may be `C.C.`.
+    fn has_initials(&self) -> bool {
+        matches!(self.tokens.as_slice(), [word]
+            if (2..=4).contains(&word.len()) && word.bytes().all(|b| b.is_ascii_lowercase()))
+    }
+
+    /// Token `index` is in `field`.
+    fn matches(&self, index: usize, field: Field, end: End) -> String {
+        let pattern = format!("${}", self.first + index);
+        if !is_single(&self.tokens[index]) {
+            return format!("{} like {pattern} escape '\\'", field.flat());
+        }
+        if end == End::Open && index + 1 == self.tokens.len() {
+            // Without its closing `\M`.
+            return format!("{} ~ left({pattern},-2)", field.printed());
+        }
+        format!("{} ~ {pattern}", field.printed())
+    }
+
+    /// `field` contains every token.
+    fn all(&self, field: Field, end: End) -> String {
+        (0..self.tokens.len())
+            .map(|index| self.matches(index, field, end))
             .collect::<Vec<_>>()
             .join(" and ")
     }
 
-    /// How many of the tokens `column` contains.
-    fn hits(&self, column: &str) -> String {
-        (0..self.count)
-            .map(|index| format!("(({column} like {} escape '\\')::int)", self.like(index)))
+    /// How many of the tokens `field` contains.
+    fn hits(&self, field: Field) -> String {
+        (0..self.tokens.len())
+            .map(|index| format!("(({})::int)", self.matches(index, field, End::Whole)))
             .collect::<Vec<_>>()
             .join(" + ")
     }
 
-    /// Every token appears in at least one of `columns`.
-    fn any_of(&self, columns: &[&str]) -> String {
-        (0..self.count)
+    /// Every token appears in at least one of `fields`.
+    fn any_of(&self, fields: &[Field]) -> String {
+        (0..self.tokens.len())
             .map(|index| {
-                let pattern = self.like(index);
-                format!(
-                    "({})",
-                    columns
-                        .iter()
-                        .map(|column| format!("{column} like {pattern} escape '\\'"))
-                        .collect::<Vec<_>>()
-                        .join(" or ")
-                )
+                let any = fields
+                    .iter()
+                    .map(|field| self.matches(index, *field, End::Whole))
+                    .collect::<Vec<_>>()
+                    .join(" or ");
+                format!("({any})")
             })
             .collect::<Vec<_>>()
             .join(" and ")
     }
 
-    /// GIN-indexed fast predicate against raw `c.search_text` (`search_text_trgm_idx`).
-    /// Only the `>= 3`-character tokens of `idx_tokens` are bound, because a
-    /// shorter pattern carries no trigram for the index. Returns `None` when no
-    /// such token exists and `phrase` holds no contiguous alphanumeric run of
-    /// three or more characters either — a wildcard-only phrase (`%%%`) or a
-    /// short broken one (`1/2`, `a_b`) would only force a lossy full scan.
-    pub fn fast_trgm_predicate(
-        phrase: &str,
-        phrase_like: &str,
-        idx_first: usize,
-        idx_tokens: &[String],
-    ) -> Option<String> {
-        let trigrams = trigram_tokens(idx_tokens);
-        if !trigrams.is_empty() {
-            let clause = trigrams
-                .iter()
-                .enumerate()
-                .map(|(i, _)| format!("c.search_text ilike ${} escape '\\'", idx_first + i))
-                .collect::<Vec<_>>()
-                .join(" and ");
-            return Some(clause);
+    /// The exact row filter over the fast pass's candidates: `where …`, or nothing when
+    /// no token was typed. The index only answered for words of three characters.
+    pub fn filter(&self) -> String {
+        if self.tokens.is_empty() {
+            return String::new();
         }
-        if has_alnum_run(phrase, 3) {
-            return Some(format!("c.search_text ilike {phrase_like} escape '\\'"));
-        }
-        None
+        format!(" where {}", self.all(Field::Text, End::Open))
     }
 
-    /// Row filter: the tokens must all be somewhere in the candidate's own text,
-    /// with the trigram similarity fallback that keeps a misspelling working.
-    /// The caller wraps it in its own "no query typed yet" arm.
+    /// Row filter of the fallback pass: the tokens must all be somewhere in the
+    /// candidate's own text, with the trigram similarity fallback that keeps a
+    /// misspelling working. The caller wraps it in its own "no query typed yet" arm.
     pub fn predicate(&self, phrase: &str, like: &str) -> String {
         let similarity = format!(
             "word_similarity({phrase}, m.sflat) > 0.4 or word_similarity({phrase}, m.nflat) > 0.4"
         );
-        if self.count == 0 {
+        if self.tokens.is_empty() {
             return format!("{similarity} or m.tflat like {like} escape '\\'");
         }
-        format!("({}) or {similarity}", self.all("m.tflat"))
+        format!("({}) or {similarity}", self.all(Field::Text, End::Open))
     }
 
     /// Relevance: an exact card name first, then rows whose expansion *and* name
     /// the query covers, then a pure name or pure expansion reading, then a card
     /// name plus expansion code (`luffy op01`), then anything else that mentions
-    /// the tokens. A name or expansion written without its hyphen is the same row.
+    /// the tokens. Names and expansions compare without punctuation or spaces, so
+    /// `d d crow`, `dd crow` and `d.d. crow` are the same exact name.
+    ///
+    /// A one-character word adds three readings: the name opens with the query and
+    /// has that word whole (`v` → `V - Streetkid`, `a wing` → `A-Wing`), the name *is*
+    /// that word and the rest is elsewhere in the text (`x unstable` → `X`), and,
+    /// last of the name readings, a name word that only starts with it (`Viktor`).
+    /// A short word puts names that open with it as initials before names that merely
+    /// contain it (`cc` → `C.C. (Alternate Art)`, then `CCGs Reaper`).
     pub fn ranking(&self, phrase: &str) -> String {
-        let flat = format!("replace({phrase}, '-', '')");
-        let mut arms = vec![
-            format!("when {phrase} <> '' and {flat} = m.nflat then 0"),
-            format!("when {phrase} <> '' and {flat} = m.sflat then 1"),
-        ];
-        if self.count > 0 {
-            let names = self.hits("m.nflat");
-            let sets = self.hits("m.sflat");
-            let total = self.count;
-            arms.extend([
-                format!("when {names} = {total} and {sets} = {total} then 2"),
-                format!("when {names} = {total} then 3"),
-                format!("when {sets} = {total} then 4"),
-                format!(
-                    "when {} and {sets} >= 1 then 5",
-                    self.any_of(&["m.nflat", "m.sflat"])
-                ),
-                format!("when {} then 6", self.all("m.tflat")),
-            ]);
+        let squash = |flat: &str| format!("replace({flat},' ','')");
+        let typed = squash(&flat_sql(phrase));
+        let name = squash("m.nflat");
+        let single = self.has_single();
+        let mut arms = vec![format!("{typed} <> '' and {name} = {typed}")];
+        if self.has_initials() {
+            arms.push(format!(
+                "starts_with({},regexp_replace({typed},'(.)','\\1.','g'))",
+                Field::Name.printed()
+            ));
         }
-        format!("case {} else 7 end", arms.join(" "))
+        if single {
+            let singles = (0..self.tokens.len())
+                .filter(|index| is_single(&self.tokens[*index]))
+                .map(|index| self.matches(index, Field::Name, End::Whole))
+                .collect::<Vec<_>>();
+            arms.push(format!(
+                "starts_with({name},{typed}) and {}",
+                singles.join(" and ")
+            ));
+            arms.push(format!(
+                "length({name}) = 1 and ({}) and {}",
+                singles.join(" or "),
+                self.all(Field::Text, End::Open)
+            ));
+        }
+        arms.push(format!("{typed} <> '' and {} = {typed}", squash("m.sflat")));
+        if !self.tokens.is_empty() {
+            let names = self.hits(Field::Name);
+            let sets = self.hits(Field::Set);
+            let total = self.tokens.len();
+            arms.push(format!("{names} = {total} and {sets} = {total}"));
+            arms.push(format!("{names} = {total}"));
+            if single {
+                arms.push(self.all(Field::Name, End::Open));
+            }
+            arms.push(format!("{sets} = {total}"));
+            arms.push(format!(
+                "{} and {sets} >= 1",
+                self.any_of(&[Field::Name, Field::Set])
+            ));
+            arms.push(self.all(Field::Text, End::Whole));
+        }
+        let ranked = arms
+            .iter()
+            .enumerate()
+            .map(|(rank, arm)| format!("when {arm} then {rank}"))
+            .collect::<Vec<_>>();
+        format!("case {} else {} end", ranked.join(" "), arms.len())
     }
 }
 
@@ -472,47 +753,98 @@ mod tests {
         assert!(trigram_tokens(&index_tokens("%%%")).is_empty());
     }
 
+    /// The index condition of `phrase` from `$6`, and what it binds.
+    fn scan(phrase: &str) -> (Option<String>, Vec<String>) {
+        let index = IndexScan::new(phrase);
+        (index.predicate(6), index.patterns())
+    }
+
     #[test]
-    fn fast_trgm_predicate_binds_only_trigram_tokens_with_escape() {
-        let idx = index_tokens("039 vet");
+    fn index_scan_binds_only_trigram_words_with_escape() {
+        let (condition, patterns) = scan("luffy zoro");
         assert_eq!(
-            Coverage::fast_trgm_predicate("039 vet", "$2", 6, &idx).as_deref(),
-            Some("c.search_text ilike $6 escape '\\' and c.search_text ilike $7 escape '\\'")
+            condition.as_deref(),
+            Some("c.search_text ilike $6 escape '\\' and (c.search_text ilike $7 escape '\\' or c.search_text ilike $8 escape '\\' or c.search_text ilike $9 escape '\\')")
         );
-        // The 1-character token `v` is not bound: only `039` gets a placeholder.
-        let mixed = index_tokens("039 v");
+        assert_eq!(patterns, ["%luffy%", "%zoro%", "%z.o.r.o%", "%z/o/r/o%"]);
+        // The 1-character word `v` is not bound: only `039` gets a placeholder.
+        let (condition, patterns) = scan("039 v");
         assert_eq!(
-            Coverage::fast_trgm_predicate("039 v", "$2", 6, &mixed).as_deref(),
+            condition.as_deref(),
             Some("c.search_text ilike $6 escape '\\'")
         );
+        assert_eq!(patterns, ["%039%"]);
         assert_eq!(
-            Coverage::fast_trgm_predicate("vet", "$2", 6, &[]).as_deref(),
-            Some("c.search_text ilike $2 escape '\\'")
+            scan("039/264 dawn-treader").1,
+            ["%039%", "%264%", "%dawn%", "%treader%"]
         );
     }
 
     #[test]
-    fn fast_trgm_predicate_rejects_wildcard_only_and_short_phrases() {
+    fn index_scan_reads_initials_in_every_spelling() {
+        let spellings = ["%bfm%", "%b.f.m%", "%b/f/m%"];
+        for typed in ["bfm", "b.f.m.", "b.f.m", "b/f/m"] {
+            assert_eq!(scan(typed).1, spellings, "{typed}");
+        }
+        assert_eq!(scan("p.j. crowley").1, ["%crowley%"]);
+        assert_eq!(scan("d d crow").1, ["%crow%", "%c.r.o.w%", "%c/r/o/w%"]);
+    }
+
+    #[test]
+    fn index_scan_rejects_phrases_without_a_trigram() {
+        // `op-01` has no alphanumeric run of three characters: no trigram index can
+        // serve the phrase, so the fast pass declines it.
+        for phrase in ["%%%", "___", "1/2", "a_b", "op-01", "x", "k bt", "c.c."] {
+            assert_eq!(scan(phrase), (None, Vec::new()), "{phrase}");
+        }
+    }
+
+    fn fast(phrase: &str) -> Option<FastScan> {
+        FastScan::new(phrase, &query_tokens(phrase), 6)
+    }
+
+    #[test]
+    fn short_words_read_the_prefix_index() {
+        let one = fast("V").unwrap();
         assert_eq!(
-            Coverage::fast_trgm_predicate("%%%", "$2", 4, &index_tokens("%%%")),
-            None
+            one.condition,
+            "(c.name_prefix >= $6 and c.name_prefix < $7) or (c.set_prefix >= $6 and c.set_prefix < $7)"
         );
-        assert_eq!(
-            Coverage::fast_trgm_predicate("___", "$2", 4, &index_tokens("___")),
-            None
-        );
-        assert_eq!(
-            Coverage::fast_trgm_predicate("1/2", "$2", 4, &index_tokens("1/2")),
-            None
-        );
-        assert_eq!(
-            Coverage::fast_trgm_predicate("a_b", "$2", 4, &index_tokens("a_b")),
-            None
-        );
-        // `op-01` has no alphanumeric run of three characters: no trigram index
-        // can serve the phrase, so the fast pass declines it.
-        let op01 = index_tokens("op-01");
-        assert_eq!(Coverage::fast_trgm_predicate("op-01", "$2", 4, &op01), None);
+        assert_eq!(one.values, ["v", "w"]);
+        // Two letters may be initials, and the prefix column may keep their dots.
+        for typed in ["cc", "c.c.", "C.C."] {
+            let two = fast(typed).unwrap();
+            assert_eq!(two.values, ["cc", "cd", "c.c", "c.d"], "{typed}");
+            assert!(two.condition.contains("c.name_prefix >= $8"), "{typed}");
+        }
+        assert_eq!(fast("03").unwrap().values, ["03", "04"]);
+    }
+
+    #[test]
+    fn a_lone_letter_next_to_a_short_word_never_scans_the_table_first() {
+        assert_eq!(fast("k bt").unwrap().values, ["k", "l"]);
+        assert_eq!(fast("d d d").unwrap().values, ["d", "e"]);
+        // A trigram word keeps the GIN index; the letter is left to the row filter.
+        assert_eq!(fast("a wingman").unwrap().values, ["%wingman%"]);
+        // Two short words without a letter keep the complete scan.
+        assert!(fast("op 01").is_none());
+        assert!(fast("炎").is_none());
+    }
+
+    #[test]
+    fn only_a_lone_short_word_reads_collector_numbers() {
+        let number = |phrase: &str| {
+            let tokens = query_tokens(phrase);
+            FastScan::new(phrase, &tokens, 6)
+                .unwrap()
+                .or_collector_number(&tokens, 6)
+                .condition
+                .contains("lower(c.card_number) like $6 || '%'")
+        };
+        assert!(number("03"));
+        assert!(number("v"));
+        assert!(!number("k bt"));
+        assert!(!number("luffy"));
     }
 
     #[test]
@@ -528,15 +860,20 @@ mod tests {
         assert_eq!(prefix_upper_bound("V3"), None);
     }
 
+    fn coverage(phrase: &str) -> Coverage {
+        Coverage::new(&query_tokens(phrase), 4)
+    }
+
     #[test]
     fn coverage_numbers_placeholders_in_token_order() {
-        let coverage = Coverage::new(2, 4);
+        let coverage = coverage("luffy op01");
+        let both = "m.tflat like $4 escape '\\' and m.tflat like $5 escape '\\'";
+        assert_eq!(coverage.filter(), format!(" where {both}"));
         assert_eq!(
-            coverage.all("m.tflat"),
-            "m.tflat like $4 escape '\\' and m.tflat like $5 escape '\\'"
+            coverage.patterns().collect::<Vec<_>>(),
+            ["%luffy%", "%op01%"]
         );
         let predicate = coverage.predicate("$1", "$2");
-        let both = "m.tflat like $4 escape '\\' and m.tflat like $5 escape '\\'";
         assert!(predicate.contains(&format!("({both})")));
         assert!(predicate.contains("word_similarity($1, m.sflat) > 0.4"));
         assert!(predicate.contains("word_similarity($1, m.nflat) > 0.4"));
@@ -546,22 +883,108 @@ mod tests {
         assert!(ranking.contains(&format!("{one} + {two}")));
         assert!(ranking.contains("((m.sflat like $4 escape '\\')::int)"));
         assert!(ranking.contains(&format!("when {both} then 6")));
-        assert!(ranking.starts_with("case when $1 <> '' and replace($1, '-', '') = m.nflat"));
+        assert!(ranking.ends_with("else 7 end"), "{ranking}");
+        assert!(ranking.starts_with("case when replace(regexp_replace(lower($1),"));
+        // Only a letter or initials read the printed text.
+        assert!(!coverage.columns().contains("print"));
+        assert!(!ranking.contains("print"));
+    }
+
+    #[test]
+    fn a_letter_is_a_word_and_only_the_last_one_may_be_unfinished() {
+        let sword = coverage("s snake");
+        assert_eq!(sword.patterns().collect::<Vec<_>>(), [r"\ms\M", "%snake%"]);
+        assert_eq!(
+            sword.filter(),
+            " where m.tprint ~ $4 and m.tflat like $5 escape '\\'"
+        );
+        assert_eq!(
+            coverage("luffy g").filter(),
+            " where m.tflat like $4 escape '\\' and m.tprint ~ left($5,-2)"
+        );
+        assert_eq!(coverage("V").filter(), " where m.tprint ~ left($4,-2)");
+        assert!(sword.columns().contains("lower(c.name) as nprint"));
+        // One CJK character is a whole word inside a longer name.
+        assert_eq!(
+            coverage("炎").filter(),
+            " where m.tflat like $4 escape '\\'"
+        );
+    }
+
+    #[test]
+    fn a_letter_ranks_the_card_it_names_before_words_that_start_with_it() {
+        let ranking = coverage("v").ranking("$1");
+        let order = [
+            // `V`
+            " <> '' and replace(m.nflat,' ','') = ",
+            // `V - Streetkid`
+            "starts_with(replace(m.nflat,' ',''),",
+            // `X` for `x unstable`
+            "length(replace(m.nflat,' ','')) = 1 and (m.nprint ~ $4)",
+            // `Agent V`
+            "((m.nprint ~ $4)::int) = 1 then",
+            // `Viktor Vektor`
+            "when m.nprint ~ left($4,-2) then",
+        ];
+        let at = order.map(|arm| {
+            ranking
+                .find(arm)
+                .unwrap_or_else(|| panic!("{arm}: {ranking}"))
+        });
+        assert!(at.is_sorted(), "{at:?} {ranking}");
+    }
+
+    #[test]
+    fn short_words_rank_names_spelled_as_initials_next_to_the_exact_name() {
+        for typed in ["cc", "c.c.", "ben", "B.F.M."] {
+            let coverage = coverage(typed);
+            assert!(coverage.columns().contains("as nprint"), "{typed}");
+            let ranking = coverage.ranking("$1");
+            let at = ranking.find("when starts_with(m.nprint,").expect(typed);
+            assert!(
+                ranking[at..].contains(r"'(.)','\1.','g')) then 1 "),
+                "{typed}"
+            );
+        }
+        for typed in ["luffy", "op01", "bf sword"] {
+            assert!(
+                !coverage(typed).ranking("$1").contains("starts_with"),
+                "{typed}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_punctuation_class_is_one_valid_bracket_expression() {
+        let class = PUNCTUATION_SQL
+            .strip_prefix("'[]")
+            .and_then(|rest| rest.strip_suffix("-]+'"))
+            .expect("`]` first and `-` last are literal");
+        // `[.`, `[:` and `[=` open a named class inside brackets.
+        assert!(class.ends_with('['));
+        assert!(
+            class.contains(r"\\"),
+            "a backslash is an escape in brackets"
+        );
+        assert!(class.contains("''"), "a quote is doubled in a SQL literal");
+        assert!(class.chars().all(|ch| !ch.is_alphanumeric() && ch != ' '));
     }
 
     #[test]
     fn coverage_without_tokens_falls_back_to_similarity_only() {
-        let coverage = Coverage::new(0, 4);
+        let coverage = Coverage::new(&[], 4);
         let similarity = "word_similarity($1, m.sflat) > 0.4 or word_similarity($1, m.nflat) > 0.4";
         assert_eq!(
             coverage.predicate("$1", "$2"),
             format!("{similarity} or m.tflat like $2 escape '\\'")
         );
-        let name_arm = "when $1 <> '' and replace($1, '-', '') = m.nflat then 0";
-        let set_arm = "when $1 <> '' and replace($1, '-', '') = m.sflat then 1";
+        assert_eq!(coverage.filter(), "");
+        let typed = format!("replace({},' ','')", flat_sql("$1"));
+        let name_arm = format!("when {typed} <> '' and replace(m.nflat,' ','') = {typed} then 0");
+        let set_arm = format!("when {typed} <> '' and replace(m.sflat,' ','') = {typed} then 1");
         assert_eq!(
             coverage.ranking("$1"),
-            format!("case {name_arm} {set_arm} else 7 end")
+            format!("case {name_arm} {set_arm} else 2 end")
         );
     }
 }

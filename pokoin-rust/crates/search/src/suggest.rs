@@ -6,6 +6,9 @@ use serde_json::{json, Map, Value};
 use std::sync::LazyLock;
 use unicode_normalization::UnicodeNormalization;
 
+use crate::eras::{EraSet, Reading};
+use crate::redis_query::{is_lone_letter, name_query, query_eras};
+
 const VARIANT_WORDS: &[&str] = &[
     "ex", "v", "vmax", "vstar", "gx", "lvx", "lv", "mega", "break", "radiant", "shining", "shiny",
     "prime", "tagteam",
@@ -521,7 +524,9 @@ pub fn group_suggest_hits(
             .and_then(|v| v.as_array())
             .is_some_and(|rows| !rows.is_empty())
     });
-    groups.sort_by(|left, right| group_order(query, left, right));
+    let typed = TypedNames::new(query);
+    let eras = query_eras(query);
+    groups.sort_by(|left, right| group_order(&typed, left, right));
     groups.truncate(group_cap);
     groups
         .into_iter()
@@ -536,7 +541,7 @@ pub fn group_suggest_hits(
                 .and_then(|v| v.as_array())
                 .cloned()
                 .unwrap_or_default();
-            printings.sort_by(|left, right| printing_order(query, &name, left, right));
+            printings.sort_by(|left, right| printing_order(query, &eras, &name, left, right));
             printings.truncate(cap);
             let mut out = Map::new();
             out.insert("name".into(), json!(name));
@@ -560,7 +565,42 @@ fn locale_cmp(left: &str, right: &str) -> std::cmp::Ordering {
     COLLATOR.compare(left, right)
 }
 
-fn group_order(query: &str, left: &Value, right: &Value) -> std::cmp::Ordering {
+/// The part of a query that names a card.
+struct TypedNames {
+    /// The query without its era words.
+    text: String,
+    /// Its one-letter words. A bare `s` is what every possessive leaves behind
+    /// (`Blaine's`), so it names nothing.
+    letters: Vec<String>,
+}
+
+impl TypedNames {
+    fn new(query: &str) -> Self {
+        let text = name_query(query);
+        let letters = name_words(&text)
+            .into_iter()
+            .filter(|word| is_lone_letter(word) && word != "s")
+            .collect();
+        Self { text, letters }
+    }
+
+    /// How many typed letters `name` does not carry as a word of its own. Letters
+    /// match nothing by prefix, so `N's Plan` answers `black bolt n` and the
+    /// `Klink` of the same set does not.
+    fn letters_missing(&self, name: &str) -> usize {
+        if self.letters.is_empty() {
+            return 0;
+        }
+        let words = name_words(name);
+        self.letters
+            .iter()
+            .filter(|letter| !words.contains(letter))
+            .count()
+    }
+}
+
+fn group_order(typed: &TypedNames, left: &Value, right: &Value) -> std::cmp::Ordering {
+    let query = typed.text.as_str();
     if query.trim().is_empty() {
         return std::cmp::Ordering::Equal;
     }
@@ -576,10 +616,13 @@ fn group_order(query: &str, left: &Value, right: &Value) -> std::cmp::Ordering {
     let right_weight = -right.get("_weight").and_then(|v| v.as_f64()).unwrap_or(0.0);
     left_tier
         .cmp(&right_tier)
+        .then_with(|| {
+            typed
+                .letters_missing(left_name)
+                .cmp(&typed.letters_missing(right_name))
+        })
         .then(left_len.cmp(&right_len))
-        .then(
-            pokoin_sort::cmp_f64(left_weight, right_weight),
-        )
+        .then(pokoin_sort::cmp_f64(left_weight, right_weight))
         .then(locale_cmp(left_name, right_name))
 }
 
@@ -594,7 +637,20 @@ fn string_list(value: Option<&Value>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn printing_score(query: &str, group_name: &str, printing: &Value) -> i32 {
+/// A printing of a typed era sorts after one whose set title spells the typed words
+/// (-40) and before one that only mentions them (-10); official expansions go before
+/// the decks and promo lines filed under the same era.
+fn era_score(eras: &[Reading], set_text: &str) -> i32 {
+    eras.iter()
+        .filter_map(|reading| reading.era.holds(set_text))
+        .map(|set| match set {
+            EraSet::Expansion => -30,
+            EraSet::Product => -20,
+        })
+        .sum()
+}
+
+fn printing_score(query: &str, eras: &[Reading], group_name: &str, printing: &Value) -> i32 {
     let leftover = leftover_query_tokens(query, group_name);
     if leftover.is_empty() {
         return 0;
@@ -650,11 +706,12 @@ fn printing_score(query: &str, group_name: &str, printing: &Value) -> i32 {
             score -= 10;
         }
     }
-    score
+    score.min(era_score(eras, set_text))
 }
 
 fn printing_order(
     query: &str,
+    eras: &[Reading],
     group_name: &str,
     left: &Value,
     right: &Value,
@@ -664,8 +721,8 @@ fn printing_order(
     }
     let left_number = left.get("number").and_then(|v| v.as_str()).unwrap_or("");
     let right_number = right.get("number").and_then(|v| v.as_str()).unwrap_or("");
-    printing_score(query, group_name, left)
-        .cmp(&printing_score(query, group_name, right))
+    printing_score(query, eras, group_name, left)
+        .cmp(&printing_score(query, eras, group_name, right))
         .then(locale_cmp(left_number, right_number))
 }
 
@@ -774,25 +831,43 @@ fn filter_groups(groups: Vec<Value>, print_language: &str) -> Vec<Value> {
         .collect()
 }
 
-fn cap_rows(groups: Vec<Value>, max_rows: usize) -> Vec<Value> {
+/// Rows each group shows. `share` is the most one group takes while others still
+/// wait; rows nobody else needs go back to the groups in order.
+fn group_rows(groups: &[Value], max_rows: usize, share: usize) -> Vec<usize> {
+    let sizes = groups.iter().map(|group| {
+        group
+            .get("printings")
+            .and_then(|v| v.as_array())
+            .map_or(0, Vec::len)
+    });
+    let sizes = sizes.collect::<Vec<_>>();
     let mut left = max_rows.max(1);
-    let mut out = Vec::new();
-    for group in groups {
-        if left == 0 {
-            break;
+    let mut rows = vec![0; sizes.len()];
+    for cap in [share.max(1), usize::MAX] {
+        for (row, size) in rows.iter_mut().zip(&sizes) {
+            let more = (*size).min(cap).saturating_sub(*row).min(left);
+            *row += more;
+            left -= more;
         }
+    }
+    rows
+}
+
+fn cap_rows(groups: Vec<Value>, max_rows: usize, share: usize) -> Vec<Value> {
+    let rows = group_rows(&groups, max_rows, share);
+    let mut out = Vec::new();
+    for (group, rows) in groups.into_iter().zip(rows) {
         let printings: Vec<Value> = group
             .get("printings")
             .and_then(|v| v.as_array())
             .cloned()
             .unwrap_or_default()
             .into_iter()
-            .take(left)
+            .take(rows)
             .collect();
         if printings.is_empty() {
             continue;
         }
-        left -= printings.len();
         let mut next = Map::new();
         next.insert(
             "name".into(),
@@ -810,13 +885,25 @@ fn cap_rows(groups: Vec<Value>, max_rows: usize) -> Vec<Value> {
     out
 }
 
-fn apply_priority(groups: Vec<Value>, print_language: &str, max_rows: usize) -> Vec<Value> {
+fn apply_priority(
+    groups: Vec<Value>,
+    query: &str,
+    print_language: &str,
+    max_rows: usize,
+) -> Vec<Value> {
     let next = if clean_print_language(print_language) == "all" {
         prefer_western(groups)
     } else {
         filter_groups(groups, print_language)
     };
-    cap_rows(next, max_rows)
+    // An era holds a dozen sets, so one name's printings can fill the popup and hide
+    // the other cards of that name (`N` in Black & White, then `N's Plan`).
+    let share = if query_eras(query).is_empty() {
+        max_rows
+    } else {
+        max_rows / 2
+    };
+    cap_rows(next, max_rows, share)
 }
 
 pub fn catalog_sql_needed(groups: &[Value], language: &str) -> (bool, bool) {
@@ -875,7 +962,12 @@ pub fn assemble_pokemon_suggest(parts: &SuggestParts, groups: Vec<Value>) -> Val
                 .unwrap_or(0)
         })
         .sum();
-    let shown_groups = apply_priority(groups, &print_language, parts.row_limit.max(1) as usize);
+    let shown_groups = apply_priority(
+        groups,
+        &parts.query,
+        &print_language,
+        parts.row_limit.max(1) as usize,
+    );
     let shown: usize = shown_groups
         .iter()
         .map(|group| {
@@ -915,4 +1007,163 @@ pub fn empty_suggest(query: &str, game: &str, reason: &str) -> Value {
         "reason": reason,
         "game": game,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hit(id: u32, name: &str, set: &str, number: &str) -> Value {
+        json!({
+            "card_id": id.to_string(),
+            "name": name,
+            "name_group": name,
+            "set_name": set,
+            "card_number": number,
+            "nationality": "western",
+        })
+    }
+
+    /// Group names of `query` over `hits`, in the order the popup shows them.
+    fn names(query: &str, hits: &[Value]) -> Vec<String> {
+        group_suggest_hits(hits, 24, 96, query)
+            .iter()
+            .map(|group| group["name"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    fn sets(query: &str, hits: &[Value]) -> Vec<String> {
+        group_suggest_hits(hits, 24, 96, query)[0]["printings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["set"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    fn popup(query: &str, hits: Vec<Value>) -> Vec<(String, usize)> {
+        let groups = group_suggest_hits(&hits, 24, 96, query);
+        let parts = SuggestParts {
+            query: query.into(),
+            game: "pokemon".into(),
+            search_language: "en".into(),
+            print_language: "all".into(),
+            hydrate: false,
+            group_limit: 20,
+            row_limit: 20,
+            hit_limit: 96,
+            page: SuggestHitPage {
+                estimated_total: hits.len() as u64,
+                hits,
+                print_filter_applied: false,
+            },
+        };
+        assemble_pokemon_suggest(&parts, groups)["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|group| {
+                (
+                    group["name"].as_str().unwrap().to_string(),
+                    group["printings"].as_array().unwrap().len(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_closing_letter_leads_with_the_card_that_carries_it() {
+        let hits = [
+            hit(2, "Axew", "Black Bolt", "Common | 067/086"),
+            hit(4, "Klang", "Black Bolt", "Uncommon | 061/086"),
+            hit(6, "Klink", "Black Bolt", "Common | 060/086"),
+            hit(8, "N's Plan", "Black Bolt", "Uncommon | 083/086"),
+        ];
+        assert_eq!(names("black bolt n", &hits)[0], "N's Plan");
+        // A closing `s` is every possessive, not a card.
+        assert_eq!(names("black bolt s", &hits)[0], "Axew");
+    }
+
+    #[test]
+    fn an_exact_name_still_leads_a_letter_match() {
+        let hits = [
+            hit(2, "Mega Charizard X ex", "Phantasmal Flames", "013/094"),
+            hit(4, "Charizard", "Base Set", "4/102"),
+            hit(6, "Charizard V", "Champion's Path", "079/073"),
+        ];
+        assert_eq!(names("charizard v", &hits)[0], "Charizard V");
+        assert_eq!(names("charizard x", &hits)[0], "Charizard");
+    }
+
+    #[test]
+    fn an_era_ranks_the_card_by_its_name_alone() {
+        let hits = [
+            hit(2, "N's Plan", "Black Bolt", "083/086"),
+            hit(4, "N", "Noble Victories", "92/101"),
+        ];
+        for query in ["n black", "n black and white", "n bw", "black n", "bw n"] {
+            assert_eq!(names(query, &hits), ["N", "N's Plan"], "{query}");
+        }
+    }
+
+    #[test]
+    fn era_expansions_come_before_other_printings() {
+        let hits = [
+            hit(2, "N", "Fates Collide", "105/124"),
+            hit(4, "N", "World Championship Decks 2012", "092/101"),
+            hit(6, "N", "Dark Explorers", "096/108"),
+            hit(8, "N", "Black & White", "101/114"),
+        ];
+        assert_eq!(
+            sets("n black and white", &hits),
+            [
+                "Black & White",
+                "Dark Explorers",
+                "World Championship Decks 2012",
+                "Fates Collide"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_literal_number_match_keeps_its_place_next_to_an_era_word() {
+        let hits = [
+            hit(2, "Charizard", "Obsidian Flames", "125/197"),
+            hit(4, "Charizard", "Hidden Fates", "SV49/SV94"),
+        ];
+        assert_eq!(
+            sets("charizard sv", &hits),
+            ["Hidden Fates", "Obsidian Flames"]
+        );
+    }
+
+    #[test]
+    fn one_name_does_not_fill_an_era_popup() {
+        let mut hits = (0..22)
+            .map(|at| hit(at * 2 + 2, "N", "Noble Victories", &format!("{at}/101")))
+            .collect::<Vec<_>>();
+        hits.push(hit(100, "N's Plan", "Black Bolt", "083/086"));
+        let rows = |names: &[(&str, usize)]| {
+            names
+                .iter()
+                .map(|(name, rows)| (name.to_string(), *rows))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            popup("n black", hits.clone()),
+            rows(&[("N", 19), ("N's Plan", 1)])
+        );
+        // Any other query fills the popup in order, as before.
+        assert_eq!(popup("n", hits), rows(&[("N", 20)]));
+    }
+
+    #[test]
+    fn group_rows_hands_unused_rows_back_in_order() {
+        let group = |rows: usize| json!({ "printings": vec![0; rows] });
+        let groups = [group(22), group(3), group(30)];
+        assert_eq!(group_rows(&groups, 20, 20), [20, 0, 0]);
+        assert_eq!(group_rows(&groups, 20, 10), [10, 3, 7]);
+        assert_eq!(group_rows(&groups[..2], 20, 10), [17, 3]);
+        assert_eq!(group_rows(&[], 20, 10), Vec::<usize>::new());
+    }
 }

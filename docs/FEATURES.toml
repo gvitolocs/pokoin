@@ -423,16 +423,16 @@ status = "partial"
 id = "search-page"
 name = "Visitor searches the marketplace"
 money = false
-entry = ["solid/src/pages/Search.jsx", "solid/src/routes/browse.js", "market/src/api.js", "pokoin-rust/crates/search/src/redis_query.rs"]
-proof = ["pokoin-rust/apps/api/src/search_page.rs", "pokoin-rust/crates/search/src/page.rs", "pokoin-rust/crates/search/src/redis_query.rs::a_letter_keeps_its_neighbour_word"]
+entry = ["solid/src/pages/Search.jsx", "solid/src/routes/browse.js", "market/src/api.js", "pokoin-rust/crates/search/src/redis_query.rs", "pokoin-rust/crates/search/src/eras.rs", "pokoin-rust/apps/api/src/game_search.rs"]
+proof = ["pokoin-rust/apps/api/src/search_page.rs", "pokoin-rust/crates/search/src/page.rs", "pokoin-rust/crates/search/src/redis_query.rs::a_letter_keeps_its_neighbour_word", "pokoin-rust/crates/search/src/redis_query.rs::an_era_next_to_a_card_names_its_sets", "pokoin-rust/apps/api/src/game_search.rs::a_letter_ranks_the_card_it_names_before_words_that_start_with_it", "market/src/tcg-eras-export.test.js"]
 status = "partial"
 
 [[flow]]
 id = "typeahead"
 name = "Header search popup suggests ranked printings"
 money = false
-entry = ["solid/src/components/Chrome.jsx", "solid/src/components/SearchBox.jsx", "market/src/suggest-rank.js", "market/src/suggest-live.js", "market/src/suggest-pool.js", "market/src/suggest-catalog.js", "market/src/search-score.js"]
-proof = ["market/src/suggest-single-char.test.js"]
+entry = ["solid/src/components/Chrome.jsx", "solid/src/components/SearchBox.jsx", "market/src/suggest-rank.js", "market/src/suggest-live.js", "market/src/suggest-pool.js", "market/src/suggest-catalog.js", "market/src/search-score.js", "pokoin-rust/apps/api/src/suggest.rs", "pokoin-rust/crates/search/src/suggest.rs"]
+proof = ["market/src/suggest-single-char.test.js", "pokoin-rust/crates/search/src/suggest.rs::a_closing_letter_leads_with_the_card_that_carries_it"]
 status = "partial"
 
 [[flow]]
