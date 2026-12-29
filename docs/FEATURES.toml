@@ -463,9 +463,9 @@ status = "unproved"
 id = "browse-pages"
 name = "Visitor browses sets, eras, expansions, artists and Pokémon species"
 money = false
-entry = ["solid/src/pages/Sets.jsx", "solid/src/pages/Era.jsx", "solid/src/pages/Expansion.jsx", "solid/src/components/FilterMenu.jsx", "solid/src/pages/Artist.jsx", "solid/src/pages/PokemonHub.jsx", "solid/src/pages/species-filters.js", "market/src/filter-icons.js", "market/src/api.js"]
-proof = []
-status = "unproved"
+entry = ["solid/src/pages/Sets.jsx", "solid/src/pages/Era.jsx", "solid/src/pages/Expansion.jsx", "solid/src/components/FilterMenu.jsx", "solid/src/pages/Artist.jsx", "solid/src/pages/PokemonHub.jsx", "solid/src/pages/species-filters.js", "market/src/filter-icons.js", "market/src/pokedex.js", "market/src/api.js"]
+proof = ["market/src/pokedex.test.js"]
+status = "partial"
 
 [[flow]]
 id = "sold-prices"

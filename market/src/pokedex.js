@@ -12,13 +12,23 @@ function compactToken(part) {
     .replace(/[^a-z0-9]+/g, '');
 }
 
+/** Upstream catalogue typos that miss SPECIES by a single letter. */
+const SPECIES_TYPO_ALIASES = {
+  oriocorio: 741,
+};
+
 export function pokedexTokens(name) {
   // Fold accents before splitting: otherwise é is a separator and Flabébé never reaches flabebe.
+  // Split glued CamelCase Mega prefixes (`MScizor ex`, `MAerodactyl EX`) and glued uppercase
+  // mechanic suffixes (`Alolan NinetalesGX`, `Ho-OhEX`) before lowercasing so they resolve to
+  // their National Dex number instead of falling into the trainer/energy bucket (10000).
   return String(name || '')
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/♀/g, ' f ')
     .replace(/♂/g, ' m ')
+    .replace(/(^|[^a-zA-Z0-9])(Mega|M)([A-Z][a-z]{2,})/g, '$1$2 $3')
+    .replace(/([a-z])(EX|GX|VMAX|VSTAR)\b/g, '$1 $2')
     .split(/[^a-zA-Z0-9]+/)
     .map(compactToken)
     .filter(Boolean);
@@ -66,7 +76,7 @@ function firstSpeciesNumber(name) {
       if (i + span > tokens.length) continue;
       const key = tokens.slice(i, i + span).join('');
       if (key.length < 3) continue;
-      const n = SPECIES[key];
+      const n = SPECIES[key] || SPECIES_TYPO_ALIASES[key];
       if (!n) continue;
       if (!best || i < best.pos || (i === best.pos && span > best.span)) {
         best = { n, pos: i, span };
