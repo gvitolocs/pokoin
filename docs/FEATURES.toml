@@ -423,17 +423,17 @@ status = "partial"
 id = "search-page"
 name = "Visitor searches the marketplace"
 money = false
-entry = ["solid/src/pages/Search.jsx", "solid/src/routes/browse.js", "market/src/api.js"]
-proof = ["pokoin-rust/apps/api/src/search_page.rs", "pokoin-rust/crates/search/src/page.rs"]
+entry = ["solid/src/pages/Search.jsx", "solid/src/routes/browse.js", "market/src/api.js", "pokoin-rust/crates/search/src/redis_query.rs"]
+proof = ["pokoin-rust/apps/api/src/search_page.rs", "pokoin-rust/crates/search/src/page.rs", "pokoin-rust/crates/search/src/redis_query.rs::a_letter_keeps_its_neighbour_word"]
 status = "partial"
 
 [[flow]]
 id = "typeahead"
 name = "Header search popup suggests ranked printings"
 money = false
-entry = ["solid/src/components/Chrome.jsx", "solid/src/components/SearchBox.jsx", "market/src/suggest-rank.js", "market/src/suggest-live.js", "market/src/suggest-pool.js", "market/src/suggest-catalog.js"]
-proof = []
-status = "unproved"
+entry = ["solid/src/components/Chrome.jsx", "solid/src/components/SearchBox.jsx", "market/src/suggest-rank.js", "market/src/suggest-live.js", "market/src/suggest-pool.js", "market/src/suggest-catalog.js", "market/src/search-score.js"]
+proof = ["market/src/suggest-single-char.test.js"]
+status = "partial"
 
 [[flow]]
 id = "card-page"

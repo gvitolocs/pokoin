@@ -1631,6 +1631,48 @@ function classifyQueryWord(word, index, hasOtherName) {
   return { kind: 'name', token: word };
 }
 
+/** A word typed for its own sake: a one-letter card name (`N`), a mechanic (`v`), a full blueprint name. */
+function isOwnTokenWord(word) {
+  const compact = compactQuery(word);
+  if (!compact) {
+    return false;
+  }
+  return compact.length === 1 || isModifierWord(word) || namePoolHasCompact(compact);
+}
+
+/**
+ * Did a fuzzy phrase reading spend an adjacent token as a typo? `n black` reaches
+ * Black Bolt at distance 1 only by eating the typed card name `N`, while `black`
+ * alone matches the same title exactly — so an edge word that raises the distance
+ * contributed nothing to it and stays on the card (D00005N for whole words, here
+ * for the 2–4 word phrase). A mid-typing tail (`call of legendsd`) is no own
+ * token, so the genuine set typo still peels.
+ */
+function fuzzyPhraseEatsAToken(words, start, n, setHit) {
+  if (!(setHit.distance > 0)) {
+    return false;
+  }
+  const pool = [setHit];
+  const edges = [
+    [words[start], words.slice(start + 1, start + n).join(' ')],
+    [words[start + n - 1], words.slice(start, start + n - 1).join(' ')],
+  ];
+  for (const [edge, rest] of edges) {
+    const edgeCompact = compactQuery(edge);
+    // An edge word that is already a 3+ char part of the set title (`partner` in
+    // `Battle Partners`) is a truncated/misspelled set word, not a separate card name.
+    if (edgeCompact.length >= 3 && setHit.compact.includes(edgeCompact)) {
+      continue;
+    }
+    const trimmed = rankNames(rest, pool)[0];
+    // Cheaper test last: the name-pool scan only runs on a real improvement.
+    if (trimmed && trimmed.distance < setHit.distance && isOwnTokenWord(edge)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Longest 2–4 word set title (`call of legendsd`). Set-alias pool only — not NAME_POOL. */
 function consumeSetPhrase(words, start) {
   const maxN = Math.min(4, words.length - start);
@@ -1661,7 +1703,8 @@ function consumeSetPhrase(words, start) {
     if (!packed) {
       continue;
     }
-    if (isCardMechanicPhrase(words, start, n) || phraseLooksLikeCardName(token, setHit)) {
+    if (isCardMechanicPhrase(words, start, n) || phraseLooksLikeCardName(token, setHit)
+      || fuzzyPhraseEatsAToken(words, start, n, setHit)) {
       continue;
     }
     return {
