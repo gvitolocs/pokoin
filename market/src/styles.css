@@ -3511,6 +3511,8 @@ html.is-card-banding * {
 }
 
 .card-select-host:has(> .grid.album-grid) {
+  display: block;
+  width: 100%;
   container-type: inline-size;
 }
 
