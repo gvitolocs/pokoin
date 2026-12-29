@@ -1,0 +1,1163 @@
+{
+ "eras": [
+  {
+   "id": "Mega Evolution",
+   "title": [
+    "mega",
+    "evolution"
+   ],
+   "pair": false,
+   "words": [],
+   "sets": [
+    "30th celebration",
+    "abyss eye",
+    "ascended heroes",
+    "aura seeker",
+    "chaos rising",
+    "delta reign",
+    "inferno x",
+    "m p promos",
+    "mega brave",
+    "mega dream ex",
+    "mega evolution",
+    "mega symphonia",
+    "nihil zero",
+    "ninja spinner",
+    "perfect order",
+    "phantasmal flames",
+    "pitch black",
+    "storm emeralda"
+   ],
+   "products": [
+    "30th anniversary celebration",
+    "mega start deck 100 battle collection",
+    "mega starter set",
+    "mega x mega parade",
+    "mep black star promos",
+    "premium trainer box mega",
+    "starter set mega"
+   ],
+   "not": []
+  },
+  {
+   "id": "Scarlet & Violet",
+   "title": [
+    "scarlet",
+    "violet"
+   ],
+   "pair": true,
+   "words": [
+    "scarlet",
+    "sv",
+    "violet"
+   ],
+   "sets": [
+    "151",
+    "ancient roar",
+    "ancient times future progress",
+    "arcane truth",
+    "ardent obsidian",
+    "battle partners",
+    "black bolt",
+    "blade awakening",
+    "bonus round",
+    "clay burst",
+    "crimson haze",
+    "cyber judge",
+    "destined rivals",
+    "fearless terastal",
+    "future flash",
+    "gem pack vol 1",
+    "gem pack vol 2",
+    "gem pack vol 3",
+    "gem pack vol 4",
+    "gem pack vol 5",
+    "gem pack vol 6",
+    "glory of the rocket gang",
+    "hot wind arena",
+    "journey theme pack",
+    "journey together",
+    "kitakami theme pack",
+    "miracle journey",
+    "night wanderer",
+    "obsidian flames",
+    "paldea evolved",
+    "paldean fates",
+    "paradise dragona",
+    "paradox rift",
+    "prismatic evolutions",
+    "raging surf",
+    "ruler of the black flame",
+    "scarlet ex",
+    "scarlet violet",
+    "shiny treasure ex",
+    "shrouded fable",
+    "snow hazard",
+    "sparkling fable",
+    "stellar crown",
+    "stellar crystal",
+    "stellar miracle",
+    "super electric breaker",
+    "surging sparks",
+    "temporal forces",
+    "terastal fest ex",
+    "terastal gathering",
+    "together in pursuit of glory",
+    "transformation mask",
+    "travel theme pack",
+    "triplet beat",
+    "twilight masquerade",
+    "violet ex",
+    "white flare",
+    "wild force"
+   ],
+   "products": [
+    "battle academy 2024",
+    "battle master deck",
+    "battle party dream together",
+    "brilliant fantasy",
+    "brilliant illusions",
+    "chasing glory",
+    "collection sheet journey partners",
+    "csv8 master ball reverse",
+    "csv8 poké ball reverse",
+    "csv9 5 master ball reverse",
+    "csv9 5 poké ball reverse",
+    "csv9 master ball reverse",
+    "csv9 poké ball reverse",
+    "csvh1 happy combination pikachu clefairy transformation pack",
+    "csvh2 happy combination lucario greninja zamazenta mabosstiff",
+    "csvh4a happy set modification pack",
+    "csvh4ec happy pack",
+    "csvh4pc reward pack",
+    "csvh5c happy set mewtwo dragonite camerupt sinistcha",
+    "csvl1 adventure special pack",
+    "csvl2 travel special pack",
+    "csvm2ac master strategy deck building set raging bolt ex",
+    "csvm2bc master strategy deck building set dragapult ex",
+    "csvm2cc master strategy deck building set gholdengo ex",
+    "dark crystal blaze",
+    "eternal birth",
+    "ex start decks",
+    "ex starter set",
+    "generations start decks",
+    "heat wave arena",
+    "land of kitakami special pack",
+    "mask of change",
+    "mcdonald s dragon discovery",
+    "mcdonald s match battle 2023",
+    "my first battle",
+    "pokémon card game classic",
+    "pokémon tcg classic",
+    "southeast asia gym promos",
+    "starter deck build set",
+    "starter set ex",
+    "stellar tera type starter set",
+    "sv black star promos",
+    "terastal festival",
+    "terastal starter set",
+    "trick or trade 2023",
+    "trick or trade 2024",
+    "true mystery",
+    "venusaur charizard blastoise special deck set ex",
+    "world championship decks 2024",
+    "world championship decks 2025",
+    "world championships 2023 yokohama deck pikachu"
+   ],
+   "not": []
+  },
+  {
+   "id": "Sword & Shield",
+   "title": [
+    "sword",
+    "shield"
+   ],
+   "pair": true,
+   "words": [
+    "shield",
+    "sword",
+    "swsh"
+   ],
+   "sets": [
+    "25th anniversary collection",
+    "amazing volt tackle",
+    "astral radiance",
+    "battle region",
+    "battle styles",
+    "blue sky stream",
+    "brilliant counterattack",
+    "brilliant stars",
+    "celebrations",
+    "champion s path",
+    "chilling reign",
+    "crown zenith",
+    "dark phantasma",
+    "darkness ablaze",
+    "dynamax clash",
+    "dynamax tactics",
+    "eevee heroes",
+    "evolving skies",
+    "explosive walker",
+    "flame dance of the end",
+    "fusion arts",
+    "fusion strike",
+    "gallant galaxy",
+    "incandescent arcana",
+    "infinity zone",
+    "jet black spirit",
+    "legendary heartbeat",
+    "lost abyss",
+    "lost origin",
+    "marine shadow",
+    "overshadowed radiance",
+    "paradigm trigger",
+    "peerless fighters",
+    "pokémon go",
+    "polychromatic gathering",
+    "primordial arts",
+    "rapid strike master",
+    "rebel clash",
+    "rebellion crash",
+    "scorching skies",
+    "shield",
+    "shining fates",
+    "shiny star v",
+    "silver lance",
+    "silver tempest",
+    "single strike master",
+    "skyscraping perfection",
+    "space juggler",
+    "star birth",
+    "sword",
+    "time gazer",
+    "victory lodestar",
+    "vivid portrayals",
+    "vivid voltage",
+    "vmax climax",
+    "vmax rising",
+    "vstar universe"
+   ],
+   "products": [
+    "25th anniversary edition",
+    "25th anniversary golden box",
+    "azure shadow",
+    "battle academy 2020",
+    "battle academy 2022",
+    "brave enchanting stars",
+    "cs4 1 brilliant energy promo pack",
+    "csdc pikachu legendary celebration",
+    "csgc display set gift box eevee",
+    "csh eevee gx gift box",
+    "csuc display set gift box gengar",
+    "dragon resurgence",
+    "explosive flame walker",
+    "fighting starter set v",
+    "final flame dance",
+    "fire starter set v",
+    "first partner pack",
+    "futsal promos",
+    "gengar vmax high class deck",
+    "grass starter set v",
+    "inteleon vmax high class deck",
+    "lightning starter set v",
+    "matchless fighters",
+    "mcdonald s collection 25th anniversary",
+    "mcdonald s match battle 2022",
+    "nine colors gathering",
+    "pokémon trainers off shot",
+    "premium trainer box vstar",
+    "primordial martial arts",
+    "return of the dragon",
+    "shadow of glory",
+    "shadow of the blue sea",
+    "shocking volt tackle",
+    "single strike rapid strike premium trainer boxes",
+    "special battle set charizard vstar vs rayquaza vmax",
+    "special deck set zacian zamazenta vs eternatus",
+    "start deck 100",
+    "swsh black star promos",
+    "towering perfection",
+    "trick or trade",
+    "v starter decks",
+    "v union special card sets",
+    "v union special collection",
+    "victory star guide",
+    "vmax special set",
+    "vmax starter deck blastoise vmax",
+    "vmax starter deck charizard vmax",
+    "vmax starter deck grimmsnarl vmax",
+    "vmax starter deck venusaur vmax",
+    "vmax starter decks 2 charizard vmax",
+    "vstar special set",
+    "vstar vmax high class deck deoxys",
+    "vstar vmax high class deck zeraora",
+    "water starter set v",
+    "world championship decks 2022",
+    "world championship decks 2023",
+    "zacian zamazenta box"
+   ],
+   "not": [
+    "mega start deck 100 battle collection",
+    "pokémon go enhanced expansion pack",
+    "trick or trade 2023",
+    "trick or trade 2024"
+   ]
+  },
+  {
+   "id": "Sun & Moon",
+   "title": [
+    "sun",
+    "moon"
+   ],
+   "pair": true,
+   "words": [
+    "moon",
+    "sm",
+    "sun"
+   ],
+   "sets": [
+    "alolan moonlight",
+    "alter genesis",
+    "awakened heroes",
+    "battle elite",
+    "burning shadows",
+    "celestial storm",
+    "champion road",
+    "collection moon",
+    "collection sun",
+    "cosmic eclipse",
+    "crimson invasion",
+    "dark order",
+    "darkness that consumes light",
+    "detective pikachu",
+    "double blaze",
+    "dragon majesty",
+    "dragon storm",
+    "dream league",
+    "facing a new trial",
+    "fairy rise",
+    "forbidden light",
+    "full metal wall",
+    "gg end",
+    "golden energy",
+    "guardians rising",
+    "gx battle boost",
+    "gx ultra shiny",
+    "hidden fates",
+    "islands await you",
+    "lost thunder",
+    "miracle twin",
+    "night unison",
+    "remix bout",
+    "shining legends",
+    "shining synergy",
+    "sky legend",
+    "sky splitting charisma",
+    "storming emergence",
+    "striking competition",
+    "sun moon",
+    "super burst impact",
+    "tag bolt",
+    "tag team gx tag all stars",
+    "team up",
+    "thunderclap spark",
+    "to have seen the battle rainbow",
+    "ultra force",
+    "ultra moon",
+    "ultra prism",
+    "ultra sun",
+    "ultradimensional beasts",
+    "unbroken bonds",
+    "unified minds"
+   ],
+   "products": [
+    "arceus dialga palkia gx",
+    "csm brave stars promo pack",
+    "csmj shining pokémon poké ball gift box",
+    "csml lillie s support box",
+    "csmpac battle party combo grass deck",
+    "csmpbc battle party combo fire deck",
+    "csmpdc battle party combo lightning deck",
+    "csmpec battle party combo psychic deck",
+    "csmpec battle party combo water deck",
+    "csmpfc battle party combo fighting deck",
+    "csmpgc battle party combo darkness deck",
+    "csmphc battle party combo metal deck",
+    "csmpic battle party set reward pack",
+    "csmpjc grass modification pack",
+    "csmpkc fire modification pack",
+    "csmplc water modification pack",
+    "csmpmc lightning modification pack",
+    "csmpnc psychic modification pack",
+    "csmpoc fighting modification pack",
+    "csmppc darkness modification pack",
+    "csmpqc metal modification pack",
+    "csmyc eevee gx box sets",
+    "eevee gx starter sets",
+    "extra regulation box",
+    "gx starter decks",
+    "mcdonald s collection 2017",
+    "mcdonald s collection 2018",
+    "mcdonald s collection 2019",
+    "rockruff full power deck",
+    "sm black star promos",
+    "sm trainer kit alolan sandslash alolan ninetales",
+    "sm trainer kit lycanroc alolan raichu",
+    "solgaleo gx lunala gx legendary starter set",
+    "tag team gx deck build box",
+    "tag team gx premium trainer box",
+    "tag team gx starter sets",
+    "thailand indonesia products",
+    "trainer battle decks",
+    "world championship decks 2017",
+    "world championship decks 2018",
+    "world championship decks 2019"
+   ],
+   "not": []
+  },
+  {
+   "id": "XY",
+   "title": [
+    "xy"
+   ],
+   "pair": false,
+   "words": [
+    "xy"
+   ],
+   "sets": [
+    "ancient origins",
+    "awakening psychic king",
+    "bandit ring",
+    "blue shock",
+    "breakpoint",
+    "breakthrough",
+    "collection x",
+    "collection y",
+    "cruel traitor",
+    "double crisis",
+    "emerald break",
+    "evolutions",
+    "expansion pack 20th anniversary",
+    "fates collide",
+    "fever burst fighter",
+    "flashfire",
+    "furious fists",
+    "gaia volcano",
+    "generations",
+    "kalos starter set",
+    "legendary shine collection",
+    "mythical legendary dream shine collection",
+    "phantom forces",
+    "phantom gate",
+    "pokékyun collection",
+    "primal clash",
+    "rage of the broken heavens",
+    "red flash",
+    "rising fist",
+    "roaring skies",
+    "steam siege",
+    "tidal storm",
+    "wild blaze",
+    "xy"
+   ],
+   "products": [
+    "emboar ex vs togekiss ex deck kit",
+    "golduck break",
+    "hyper metal chain deck",
+    "m master deck build box power style",
+    "m master deck build box speed style",
+    "mcdonald s collection 2014",
+    "mcdonald s collection 2015",
+    "mcdonald s collection 2016",
+    "mega battle deck",
+    "noivern break evolution pack",
+    "premium champion pack",
+    "radiant collection generation",
+    "starter pack",
+    "super legend set xerneas ex yveltal ex",
+    "world championship decks 2014",
+    "world championship decks 2015",
+    "world championship decks 2016",
+    "xerneas half deck",
+    "yveltal half deck",
+    "zygarde ex perfect battle deck"
+   ],
+   "not": [
+    "generations start decks",
+    "prismatic evolutions",
+    "xy beginning set"
+   ]
+  },
+  {
+   "id": "Black & White",
+   "title": [
+    "black",
+    "white"
+   ],
+   "pair": true,
+   "words": [
+    "black",
+    "bw",
+    "white"
+   ],
+   "sets": [
+    "black collection",
+    "black white",
+    "boundaries crossed",
+    "cold flare",
+    "dark explorers",
+    "dark rush",
+    "dragon blade",
+    "dragon blast",
+    "dragon selection",
+    "dragon vault",
+    "dragons exalted",
+    "emerging powers",
+    "ex battle boost",
+    "freeze bolt",
+    "hail blizzard",
+    "legendary treasures",
+    "megalo cannon",
+    "next destinies",
+    "noble victories",
+    "plasma blast",
+    "plasma freeze",
+    "plasma gale",
+    "plasma storm",
+    "psycho drive",
+    "red collection",
+    "shiny collection",
+    "spiral force",
+    "thunder knuckle",
+    "white collection"
+   ],
+   "products": [
+    "battle gift set thundurus vs tornadus",
+    "battle strength deck",
+    "battle strength decks",
+    "battle theme deck victini",
+    "beginning set",
+    "blastoise kyurem ex combo deck",
+    "bw black star promos",
+    "bw promos",
+    "bw trainer kit",
+    "everyone s exciting battle",
+    "garchomp half deck",
+    "hydreigon half deck",
+    "master deck build box ex",
+    "mcdonald s collection 2011",
+    "mcdonald s collection 2012",
+    "mcdonald s collection 2013 french",
+    "mewtwo vs genesect deck kit",
+    "radiant collection legendary treasure",
+    "team plasma battle gift set",
+    "team plasma s powered half deck",
+    "world championship decks 2011",
+    "world championship decks 2012",
+    "world championship decks 2013"
+   ],
+   "not": []
+  },
+  {
+   "id": "Call of Legends",
+   "title": [
+    "call",
+    "of",
+    "legends"
+   ],
+   "pair": false,
+   "words": [
+    "col",
+    "sl"
+   ],
+   "sets": [
+    "call of legends"
+   ],
+   "products": [],
+   "not": []
+  },
+  {
+   "id": "HeartGold & SoulSilver",
+   "title": [
+    "heartgold",
+    "soulsilver"
+   ],
+   "pair": true,
+   "words": [
+    "heartgold",
+    "hgs",
+    "hgss",
+    "soulsilver"
+   ],
+   "sets": [
+    "clash at the summit",
+    "heartgold collection",
+    "heartgold soulsilver",
+    "lost link",
+    "reviving legends",
+    "soulsilver collection",
+    "triumphant",
+    "undaunted",
+    "unleashed"
+   ],
+   "products": [
+    "blastoise battle starter deck",
+    "hgss black star promos",
+    "hs trainer kit",
+    "l p promo",
+    "leafeon expert deck",
+    "magmortar battle starter deck",
+    "metagross expert deck",
+    "pikachu world collection",
+    "raichu battle starter deck",
+    "steelix constructed standard deck",
+    "torterra battle starter deck",
+    "tyranitar constructed standard deck",
+    "world championship decks 2009",
+    "world championship decks 2010"
+   ],
+   "not": []
+  },
+  {
+   "id": "Platinum",
+   "title": [
+    "platinum"
+   ],
+   "pair": false,
+   "words": [
+    "platinum"
+   ],
+   "sets": [
+    "arceus",
+    "beat of the frontier",
+    "bonds to the end of time",
+    "galactic s conquest",
+    "platinum",
+    "rising rivals",
+    "supreme victors"
+   ],
+   "products": [
+    "charizard sp half deck",
+    "gallade sp half deck",
+    "garchomp vs charizard sp deck kit",
+    "infernape sp half deck",
+    "melee pokémon scramble",
+    "mewtwo lv x collection pack",
+    "movie commemoration random",
+    "pokémon rumble",
+    "pop series 9",
+    "regigigas lv x collection",
+    "shaymin lv x collection pack"
+   ],
+   "not": [
+    "arceus dialga palkia gx"
+   ]
+  },
+  {
+   "id": "Diamond & Pearl",
+   "title": [
+    "diamond",
+    "pearl"
+   ],
+   "pair": true,
+   "words": [
+    "diamond",
+    "dp",
+    "pearl"
+   ],
+   "sets": [
+    "cry from the mysterious",
+    "dawn dash",
+    "diamond pearl",
+    "great encounters",
+    "intense fight in the destroyed sky",
+    "legends awakened",
+    "majestic dawn",
+    "moonlit pursuit",
+    "mysterious treasures",
+    "pearl collection",
+    "secret of the lakes",
+    "secret wonders",
+    "shining darkness",
+    "space time creation diamond collection",
+    "stormfront",
+    "temple of anger"
+   ],
+   "products": [
+    "10th movie commemoration set",
+    "11th movie commemoration set",
+    "bastiodon the defender",
+    "chimchar dpt half deck",
+    "dialga dpt half deck",
+    "dialga half deck",
+    "dialga lv x constructed standard deck",
+    "dp black star promos",
+    "dp promos",
+    "dp trainer kit",
+    "dpt promos",
+    "entry pack",
+    "giratina dpt half deck",
+    "giratina half deck",
+    "heatran vs regigigas deck kit",
+    "magmortar vs electivire deck kit",
+    "palkia dpt half deck",
+    "palkia lv x constructed standard deck",
+    "pikachu dpt half deck",
+    "piplup dpt half deck",
+    "pop series 6",
+    "pop series 7",
+    "pop series 8",
+    "ppp promos",
+    "rampardos the attacker",
+    "space time creation",
+    "turtwig dpt half deck",
+    "world championship decks 2008"
+   ],
+   "not": []
+  },
+  {
+   "id": "EX",
+   "title": [
+    "ex"
+   ],
+   "pair": false,
+   "words": [],
+   "sets": [
+    "adv expansion pack",
+    "clash of the blue sky",
+    "ex crystal guardians",
+    "ex delta species",
+    "ex deoxys",
+    "ex dragon",
+    "ex emerald",
+    "ex firered leafgreen",
+    "ex hidden legends",
+    "ex holon phantoms",
+    "ex legend maker",
+    "ex power keepers",
+    "ex ruby sapphire",
+    "ex sandstorm",
+    "ex team magma vs team aqua",
+    "ex team rocket returns",
+    "ex unseen forces",
+    "flight of legends",
+    "golden sky silvery ocean",
+    "holon phantom",
+    "holon research tower",
+    "magma vs aqua two ambitions",
+    "miracle crystal",
+    "miracle of the desert",
+    "mirage forest",
+    "offense and defense of the furthest ends",
+    "rocket gang strikes back",
+    "rulers of the heavens",
+    "undone seal",
+    "world champions pack"
+   ],
+   "products": [
+    "adv promos",
+    "aqua deck kit",
+    "black deck kit",
+    "deoxys constructed starter deck",
+    "earth s groudon ex constructed starter deck",
+    "ex battle stadium",
+    "ex trainer kit",
+    "feraligatr constructed starter deck",
+    "fighting quick construction pack",
+    "fire quick construction pack",
+    "flygon constructed starter deck",
+    "gift box emerald rayquaza half deck",
+    "gift box mew lucario",
+    "grass quick construction pack",
+    "holon phantoms",
+    "imprison gardevoir ex constructed standard deck",
+    "latias ex half deck",
+    "latios ex half deck",
+    "lightning quick construction pack",
+    "magma deck kit",
+    "master kit",
+    "meganium constructed starter deck",
+    "metagross constructed starter deck",
+    "mirage s mew constructed starter deck",
+    "movie commemoration vs pack",
+    "mudkip constructed starter deck",
+    "ocean s kyogre ex constructed starter deck",
+    "pcg promos",
+    "play promos",
+    "poképark blue",
+    "poképark forest",
+    "pop series 1",
+    "pop series 2",
+    "pop series 3",
+    "pop series 4",
+    "pop series 5",
+    "psychic quick construction pack",
+    "rayquaza constructed starter deck",
+    "salamence constructed starter deck",
+    "shockwave tyranitar ex constructed standard deck",
+    "silver deck kit",
+    "torchic constructed starter deck",
+    "treecko constructed starter deck",
+    "typhlosion constructed starter deck",
+    "unown sub set unseen forces",
+    "venusaur charizard blastoise random constructed starter decks",
+    "water quick construction pack",
+    "world championship decks 2004",
+    "world championship decks 2005",
+    "world championship decks 2006",
+    "world championship decks 2007"
+   ],
+   "not": []
+  },
+  {
+   "id": "e-Card",
+   "title": [
+    "e",
+    "card"
+   ],
+   "pair": false,
+   "words": [],
+   "sets": [
+    "aquapolis",
+    "base expansion pack",
+    "expedition base set",
+    "mysterious mountains",
+    "skyridge",
+    "split earth",
+    "the town on no map",
+    "wind from the sea"
+   ],
+   "products": [
+    "best of game",
+    "box topper",
+    "for position only",
+    "mcdonald s pokémon e minimum pack",
+    "p promos",
+    "poké card creator pack",
+    "pokémon e starter deck",
+    "t promos"
+   ],
+   "not": [
+    "m p promos"
+   ]
+  },
+  {
+   "id": "Legendary Collection",
+   "title": [
+    "legendary",
+    "collection"
+   ],
+   "pair": false,
+   "words": [],
+   "sets": [
+    "legendary collection"
+   ],
+   "products": [],
+   "not": []
+  },
+  {
+   "id": "VS / web",
+   "title": [
+    "vs",
+    "web"
+   ],
+   "pair": false,
+   "words": [],
+   "sets": [
+    "pokémon card vs",
+    "pokémon card web"
+   ],
+   "products": [
+    "pokémon vs",
+    "pokémon web",
+    "theater limited vs pack"
+   ],
+   "not": []
+  },
+  {
+   "id": "Neo",
+   "title": [
+    "neo"
+   ],
+   "pair": false,
+   "words": [
+    "neo"
+   ],
+   "sets": [
+    "awakening legends",
+    "crossing the ruins",
+    "darkness and to light",
+    "gold silver to a new world",
+    "neo destiny",
+    "neo discovery",
+    "neo genesis",
+    "neo revelation",
+    "southern islands"
+   ],
+   "products": [
+    "intro pack neo chikorita",
+    "intro pack neo totodile"
+   ],
+   "not": []
+  },
+  {
+   "id": "Original",
+   "title": [
+    "original"
+   ],
+   "pair": false,
+   "words": [
+    "original"
+   ],
+   "sets": [
+    "base set",
+    "challenge from the darkness",
+    "expansion pack",
+    "fossil",
+    "gym challenge",
+    "gym heroes",
+    "jungle",
+    "leaders stadium",
+    "mystery of the fossils",
+    "rocket gang",
+    "team rocket"
+   ],
+   "products": [
+    "expansion sheet",
+    "guren town gym",
+    "hanada city gym",
+    "intro pack bulbasaur",
+    "intro pack squirtle",
+    "kuchiba city gym",
+    "nintendo black star promos",
+    "nivi city gym",
+    "pokémon misprints",
+    "quick starter gift set 1998",
+    "tamamushi city gym",
+    "wizards black star promos",
+    "wizards of the coast era promos",
+    "yamabuki city gym"
+   ],
+   "not": [
+    "adv expansion pack",
+    "base expansion pack",
+    "ex team rocket returns",
+    "expansion pack 20th anniversary",
+    "expansion pack starter pack",
+    "expedition base set",
+    "glory of the rocket gang",
+    "rocket gang strikes back",
+    "strength expansion pack shining legends",
+    "strength expansion pack sun moon"
+   ]
+  }
+ ],
+ "joins": {
+  "black": {
+   "before": [
+    "bw",
+    "dp",
+    "hgss",
+    "jet",
+    "mep",
+    "nintendo",
+    "pitch",
+    "sm",
+    "sv",
+    "swsh",
+    "the",
+    "wizards",
+    "xy"
+   ],
+   "after": [
+    "bolt",
+    "collection",
+    "deck",
+    "flame",
+    "kyurem",
+    "spirit",
+    "star"
+   ]
+  },
+  "bw": {
+   "before": [],
+   "after": [
+    "black",
+    "promos",
+    "trainer"
+   ]
+  },
+  "col": {
+   "before": [],
+   "after": []
+  },
+  "diamond": {
+   "before": [
+    "creation"
+   ],
+   "after": [
+    "collection"
+   ]
+  },
+  "dp": {
+   "before": [
+    "king"
+   ],
+   "after": [
+    "black",
+    "promos",
+    "trainer"
+   ]
+  },
+  "heartgold": {
+   "before": [],
+   "after": [
+    "collection"
+   ]
+  },
+  "hgs": {
+   "before": [],
+   "after": []
+  },
+  "hgss": {
+   "before": [],
+   "after": []
+  },
+  "moon": {
+   "before": [
+    "collection",
+    "ultra"
+   ],
+   "after": [
+    "family",
+    "merchandise",
+    "promos",
+    "starter",
+    "trainer"
+   ]
+  },
+  "neo": {
+   "before": [
+    "pack"
+   ],
+   "after": [
+    "chikorita",
+    "destiny",
+    "discovery",
+    "genesis",
+    "revelation",
+    "totodile"
+   ]
+  },
+  "original": {
+   "before": [],
+   "after": []
+  },
+  "pearl": {
+   "before": [],
+   "after": [
+    "collection"
+   ]
+  },
+  "platinum": {
+   "before": [],
+   "after": []
+  },
+  "scarlet": {
+   "before": [],
+   "after": [
+    "ex"
+   ]
+  },
+  "shield": {
+   "before": [],
+   "after": [
+    "family",
+    "merchandise",
+    "premium",
+    "promos",
+    "starter",
+    "trainer",
+    "ultra"
+   ]
+  },
+  "sl": {
+   "before": [],
+   "after": []
+  },
+  "sm": {
+   "before": [],
+   "after": [
+    "black",
+    "trainer"
+   ]
+  },
+  "soulsilver": {
+   "before": [],
+   "after": [
+    "collection",
+    "promos"
+   ]
+  },
+  "sun": {
+   "before": [
+    "collection",
+    "pack",
+    "ultra"
+   ],
+   "after": []
+  },
+  "sv": {
+   "before": [],
+   "after": [
+    "black"
+   ]
+  },
+  "sword": {
+   "before": [
+    "csi"
+   ],
+   "after": []
+  },
+  "swsh": {
+   "before": [],
+   "after": [
+    "black"
+   ]
+  },
+  "violet": {
+   "before": [],
+   "after": [
+    "battle",
+    "energies",
+    "ex",
+    "indonesian",
+    "jp",
+    "korean",
+    "products",
+    "promos",
+    "simplified"
+   ]
+  },
+  "white": {
+   "before": [],
+   "after": [
+    "collection",
+    "flare",
+    "kyurem"
+   ]
+  },
+  "xy": {
+   "before": [
+    "of"
+   ],
+   "after": [
+    "beginning",
+    "black",
+    "kalos",
+    "promos",
+    "trainer"
+   ]
+  }
+ }
+}

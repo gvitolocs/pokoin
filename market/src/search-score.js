@@ -34,7 +34,8 @@ import {
   RARITY_ALIAS_COMPACT,
   RARITY_PHRASE_COMPACT,
   compactQuery,
-  eraPhraseAlias,
+  eraHalfAt,
+  eraPhraseAt,
   eraWordAlias,
   exactSetAlias,
   isModifierWord,
@@ -85,6 +86,8 @@ export const Q_ARTIST_PREFIX = 0.42;
 // printings of the name alone.
 export const Q_ARTIST_TYPO = 0.35;
 export const Q_SET_EXACT = 0.5; // literal set-name word, or a set/era alias (hgss, sl)
+export const Q_SET_ERA = 0.42; // an official expansion of the typed era
+export const Q_SET_ERA_PRODUCT = 0.36; // that era's decks, kits and stamped reprints
 export const Q_SET_PREFIX = 0.32;
 export const Q_SET_TYPO = 0.18;
 export const Q_NUMBER = 0.4; // lexical number-field match (weaker than a parsed collector)
@@ -194,6 +197,16 @@ function setInterp(raw, compact, alias, kind = 'alias') {
   };
 }
 
+/** True when a compact set title carries one of the era's official expansion names. */
+function isEraExpansion(compactSet, needles) {
+  for (const needle of needles || []) {
+    if (compactSet === needle || (needle.length >= 4 && compactSet.includes(needle))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Typed interpretations for one token, beyond its always-present name reading. */
 function tokenInterps(raw, compact) {
   const interps = [];
@@ -242,16 +255,26 @@ export function tokenizeQuery(raw) {
       tokens[i].interps.push({ field, kind: 'phrase', canonical: canon });
       tokens[i + 1].interps.push({ field, kind: 'phrase', canonical: canon });
     }
-    // Two-word era names (`sun moon`, `diamond pearl`): each word is evidence for the block.
-    const era = eraPhraseAlias(tokens[i].raw, tokens[i + 1].raw);
-    if (era) {
-      const compact = compactQuery(`${tokens[i].raw} ${tokens[i + 1].raw}`);
-      for (const token of [tokens[i], tokens[i + 1]]) {
-        if (!token.interps.some((interp) => interp.field === 'set' && interp.setToken?.eraId === era.eraId)) {
-          token.interps.push(setInterp(`${tokens[i].raw} ${tokens[i + 1].raw}`, compact, era, 'phrase'));
-        }
+  }
+  // Era names: every word of a spelled-out era (`sun moon`, `black and white`)
+  // is evidence for the block, its `and` included; a generic half (`n black`)
+  // is too when no neighbour claims it for a card name or another set title.
+  const words = tokens.map((token) => token.raw);
+  for (let i = 0; i < tokens.length; i += 1) {
+    const phrase = eraPhraseAt(words, i);
+    const era = phrase?.era || eraHalfAt(words, i);
+    if (!era) {
+      continue;
+    }
+    const count = phrase?.count || 1;
+    for (const token of tokens.slice(i, i + count)) {
+      if (!token.interps.some((interp) => interp.field === 'set' && interp.setToken?.eraId === era.eraId)) {
+        token.interps.push(setInterp(
+          words.slice(i, i + count).join(' '), compactQuery(era.eraId), era, phrase ? 'phrase' : 'half',
+        ));
       }
     }
+    i += count - 1;
   }
   return { raw: text, tokens };
 }
@@ -534,7 +557,8 @@ export function tokenEvidence(token, doc, langs = ['en'], {
     if (!best || best.quality < Q_SET_EXACT) {
       consider(fieldEvidence(compact, text.set, SET_TIERS, { allowShortPrefix: allowShortSetPrefix }), lang);
     }
-    if (!best || best.quality < Q_ARTIST_EXACT) {
+    // A lone letter is a card name (`N`), never an illustrator's initial (`N-DESIGN Inc.`).
+    if (compact.length > 1 && (!best || best.quality < Q_ARTIST_EXACT)) {
       // One edit only. Two edits still fits the 0.34 cover ratio on a short
       // token (`switch` → Saitou) and would mark the wrong illustrator.
       consider(fieldEvidence(compact, text.artist, ARTIST_TIERS, { maxTypoDistance: 1 }), lang);
@@ -588,8 +612,12 @@ export function tokenEvidence(token, doc, langs = ['en'], {
         // Era-wide alias hits (e.g. `151` matching sibling Scarlet & Violet sets like
         // Obsidian Flames or TCG Classic) stay below a literal `set-exact` hit on the
         // named set itself so `Charizard 151` always puts actual 151 printings first.
-        const exactSet = compactQuery(doc.raw.set || doc.raw.set_name) === interp.setToken.compact;
-        const quality = exactSet || !interp.setToken.eraId ? Q_SET_EXACT : Q_SET_EXACT - 0.08;
+        // An era's own expansions then stay above its reprint products (World
+        // Championship decks, half decks), which would otherwise fill `n bw`.
+        const compactSet = compactQuery(doc.raw.set || doc.raw.set_name);
+        const exactSet = compactSet === interp.setToken.compact;
+        const quality = exactSet || !interp.setToken.eraId ? Q_SET_EXACT
+          : isEraExpansion(compactSet, interp.setToken.needles) ? Q_SET_ERA : Q_SET_ERA_PRODUCT;
         consider({ quality, distance: 0, via: 'set-alias', canonical: interp.canonical }, 'en');
       }
       if (interp.field === 'number' && (!best || best.quality < Q_COLLECTOR)

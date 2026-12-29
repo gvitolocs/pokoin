@@ -288,3 +288,8 @@ Japanese **Expansion Pack** is this era; **Base Expansion Pack** is e-Card;
 | Chinese catch-up | `CSV*` / `CS1`–`CS6` / `CSF`… in `tcg-eras.js`. Code before translated title. |
 
 Related: [VERSIONS.md](VERSIONS.md), [MARKET.md](MARKET.md), [PRINT_FLAGS.md](PRINT_FLAGS.md).
+
+The API search reads the same eras from `pokoin-rust/crates/search/src/data/tcg-eras.json`
+(`n black and white` finds Noble Victories without a reindex). After editing an era here
+and in `market/src/tcg-eras.js`, run `node scripts/export-tcg-eras.mjs`;
+`market/src/tcg-eras-export.test.js` fails until you do.
