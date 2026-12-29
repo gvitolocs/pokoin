@@ -47,9 +47,13 @@
   color: var(--yellow);
 }
 
-.page-title.has-print-flag {
+/* The flag and the set mark are title-row items: one baseline with the name, and
+   a long set title wraps onto its own lines instead of pushing the mark out. */
+.page-title.has-print-flag,
+.page-title.has-title-mark {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 0.55rem;
 }
 
