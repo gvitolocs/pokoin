@@ -304,6 +304,7 @@ export default {
   "mcdonald-s-collection-2018": "M2",
   "mcdonald-s-collection-2018-french": "M2F",
   "mcdonald-s-collection-2019": "M2",
+  "mcdonald-s-collection-2026": "M26",
   "mcdonald-s-collection-25th-anniversary": "M2A",
   "mcdonald-s-dragon-discovery": "MDD",
   "mcdonald-s-match-battle-2022": "MMB2",

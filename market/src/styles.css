@@ -3510,16 +3510,33 @@ html.is-card-banding * {
   width: 100%;
 }
 
+.card-select-host:has(> .grid.album-grid) {
+  container-type: inline-size;
+}
+
 .grid.album-grid {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  --album-cols: 4;
+  --album-gap: 1rem;
+  grid-template-columns: repeat(var(--album-cols), minmax(0, 1fr));
   grid-auto-flow: dense;
   align-items: start;
-  gap: 1rem;
+  gap: var(--album-gap);
   min-width: 0;
   width: 100%;
   /* Tall tiles change the row tracks as pages append. Anchoring fights an
    * upward scroll and the grid yanks. */
   overflow-anchor: none;
+}
+
+/* Lock every implicit row track in an album card grid to one 88x63 cell height.
+ * Without an explicit row track, CSS Grid intrinsic sizing runs overflow:visible
+ * .tile-pile-wrap.tile-pile-tall (min-content = 421px) before overflow:hidden
+ * .tile-album.tile-tall (min-content = 0), inflating shared rows by 1.5x and
+ * letterboxing every tall tile touching that row. */
+.card-select-host > .grid.album-grid {
+  grid-auto-rows: calc(
+    (100cqw - (var(--album-cols) - 1) * var(--album-gap)) / var(--album-cols) * 63 / 88
+  );
 }
 
 .tile-album {
@@ -13609,8 +13626,10 @@ dialog.zoom:not([open]) {
   }
 
   .grid.album-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.7rem;
+    --album-cols: 2;
+    --album-gap: 0.7rem;
+    grid-template-columns: repeat(var(--album-cols), minmax(0, 1fr));
+    gap: var(--album-gap);
   }
   .tile-meta {
     padding: 0.45rem 0.45rem 0.6rem;
@@ -16854,6 +16873,7 @@ html:has(.wallet-page) .brand span {
   grid-row: span 2;
   width: 100%;
   max-width: 100%;
+  min-height: 0;
   height: 100%;
   justify-self: stretch;
   align-self: stretch;

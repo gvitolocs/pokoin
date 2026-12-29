@@ -628,3 +628,22 @@ test('loadFigureBox keeps its cache bounded across a long Artist scroll', async 
     assert.equal(fetches, settled + 3, 'only the evicted oldest loads re-fetch');
   });
 });
+
+test('SV and Mega Evolution in-set Ultra Rare ex stay window while n>m and XY end-of-set EX bleed', () => {
+  const windowCases = [
+    { name: 'Terapagos ex', set: 'Stellar Crown', number: 'Ultra Rare | 128/142', art_layout: 'window' },
+    { name: 'Terapagos ex', set: 'Stellar Miracle', number: 'Ultra Rare | 088/102', art_layout: 'window' },
+    { name: 'Terapagos ex', set: 'MEGA Start Deck 100 Battle Collection', number: 'Ultra Rare | 630/742', art_layout: 'window' },
+  ];
+  for (const card of windowCases) {
+    assert.equal(resolveArtLayout(card), 'window', `${card.name} (${card.set} ${card.number}) should stay window`);
+  }
+  const bleedCases = [
+    { name: 'Toxtricity ex', set: 'Paradox Rift', number: 'Ultra Rare | 227/182', art_layout: 'window' },
+    { name: 'M Venusaur-EX', set: 'Evolutions', number: 'Ultra Rare | 100/108', art_layout: 'window' },
+    { name: 'M Mewtwo-EX', set: 'BREAKthrough', number: 'Ultra Rare | 159/162', art_layout: 'window' },
+  ];
+  for (const card of bleedCases) {
+    assert.equal(resolveArtLayout(card), 'bleed', `${card.name} (${card.set} ${card.number}) should resolve to bleed`);
+  }
+});

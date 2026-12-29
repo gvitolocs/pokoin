@@ -388,3 +388,6 @@
 419162	# Rayquaza GX
 419171	# Pikachu V-UNION
 424130	# Riolu
+295029	# Terapagos ex (Stellar Miracle 133/102 Gold vs v590040 Full-Art cutout)
+299061	# Terapagos ex (Stellar Crown 173/142 Gold vs v590040 Full-Art cutout)
+390606	# Terapagos ex (CSV9 262/208 Gold vs v590040 Full-Art cutout)
