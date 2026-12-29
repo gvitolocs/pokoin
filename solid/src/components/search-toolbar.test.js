@@ -10,7 +10,7 @@ const search = readFileSync(new URL('../pages/Search.jsx', import.meta.url), 'ut
 test('the sort menu offers "Biggest price change" only to pages that pass showMovers', () => {
   assert.match(
     toolbar,
-    /<Show when=\{props\.showMovers\}><option value="movers">Biggest price change<\/option><\/Show>/,
+    /\.\.\.\(props\.showMovers \? \[\{ value: 'movers', label: 'Biggest price change', icon: 'movers' \}\] : \[\]\)/,
   );
 });
 

@@ -2056,12 +2056,10 @@
   white-space: nowrap;
 }
 
-.search-toolbar .sort select {
+.search-toolbar .sort .filter-menu-btn {
   margin-left: 0;
   min-width: 7.25rem;
   max-width: 16rem;
-  padding: 0.45rem 0.65rem;
-  background: var(--g2);
 }
 
 .search-toolbar .linkish {
@@ -2117,17 +2115,19 @@
   flex-wrap: nowrap;
 }
 
+/* Each filter takes what its own label needs, never an equal share of the row:
+   an even split clipped "Any language" and "1st Ed.: any" to nonsense. */
 .set-desk .set-filters .sort {
-  flex: 1 1 0;
+  flex: 0 1 auto;
   min-width: 0;
 }
 
-.set-desk .set-filters .sort select {
-  width: 100%;
-  max-width: none;
+.set-desk .set-filters .sort .filter-menu-btn {
+  max-width: 100%;
 }
 
-/* Desktop set desk: search, sort, view and every filter share one line; the select's first option names the filter. */
+/* Desktop set desk: search, sort, view and every filter share one line; each
+   button's own value names the filter, so its caption is for phone only. */
 @media (min-width: 721px) {
   .set-desk .set-browse {
     display: flex;
@@ -2162,12 +2162,6 @@
 
   .set-desk .set-filters .sort {
     gap: 0;
-  }
-
-  .set-desk .set-filters .sort select {
-    height: 2.45rem;
-    border-radius: 10px;
-    text-overflow: ellipsis;
   }
 
   .set-desk .set-browse .result-count {
@@ -2224,14 +2218,10 @@
   white-space: nowrap;
 }
 
-.set-browse-bar > .sort select {
+.set-browse-bar > .sort .filter-menu-btn {
   margin-left: 0;
   min-width: 8.5rem;
-  height: 2.45rem;
-  padding: 0 0.65rem;
-  background: var(--g2);
-  border: 1px solid var(--g5);
-  border-radius: 10px;
+  max-width: 100%;
 }
 
 .set-view {
@@ -2285,15 +2275,208 @@
   white-space: nowrap;
 }
 
-.set-filters .sort select {
-  margin-left: 0;
+.set-filters .sort .filter-menu-btn {
   min-width: 0;
   max-width: 11rem;
-  height: 2.15rem;
-  padding: 0 0.55rem;
+}
+
+/* Filter menus (solid/src/components/FilterMenu.jsx). A native <option> cannot
+   hold an image, so every desk filter that has a mark — a print flag, a rarity
+   finish, an expansion symbol — is this listbox instead. The popover is portaled
+   onto <body> and placed from the trigger's rect, so its rules stay outside any
+   one desk's selector. */
+.filter-menu-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+  height: 2.45rem;
+  padding: 0 0.7rem;
+  white-space: nowrap;
   background: var(--g2);
   border: 1px solid var(--g5);
+  border-radius: 10px;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 650;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.filter-menu-btn:hover,
+.filter-menu-btn.is-open {
+  border-color: rgb(255 211 61 / 0.5);
+  background: #191622;
+}
+
+.filter-menu-btn:focus-visible {
+  outline: 2px solid rgb(255 211 61 / 0.55);
+  outline-offset: 1px;
+}
+
+.filter-menu-btn.is-open {
+  border-color: var(--yellow);
+  box-shadow: 0 0 0 3px rgb(255 211 61 / 0.14);
+}
+
+/* A filter that is actually holding: the same gold the clear link and the chips use. */
+.filter-menu-btn.is-active {
+  border-color: rgb(255 211 61 / 0.45);
+  background: rgb(255 211 61 / 0.07);
+  color: #f4e6bd;
+}
+
+.filter-menu-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.filter-menu-img {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  object-fit: contain;
+}
+
+/* The vendored flags are square circular cuts, so a cover fit loses no flag. */
+.filter-menu-img.is-flag {
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--g4);
+}
+
+.filter-menu-img.is-muted {
+  opacity: 0.55;
+  filter: saturate(0.4);
+}
+
+.filter-menu-glyph {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.filter-menu-glyph.is-muted {
+  opacity: 0.55;
+}
+
+.filter-menu-caret {
+  margin-left: auto;
+  flex: none;
+  opacity: 0.72;
+  transition: transform 140ms ease, color 120ms ease;
+}
+
+.filter-menu-btn.is-open .filter-menu-caret {
+  transform: rotate(180deg);
+  color: var(--yellow);
+  opacity: 1;
+}
+
+.filter-menu-pop {
+  position: fixed;
+  z-index: 1600;
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  padding: 0.32rem;
+  overflow-y: auto;
+  border: 1px solid rgb(255 211 61 / 0.42);
+  border-radius: 11px;
+  background: #131119;
+  box-shadow:
+    0 18px 42px rgb(0 0 0 / 0.68),
+    0 0 0 1px rgb(255 255 255 / 0.05) inset;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 211 61 / 0.4) transparent;
+}
+
+.filter-menu-pop::-webkit-scrollbar {
+  width: 8px;
+}
+
+.filter-menu-pop::-webkit-scrollbar-thumb {
   border-radius: 8px;
+  background: rgb(255 211 61 / 0.32);
+}
+
+.filter-menu-opt {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.38rem 0.5rem;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #f4f1ea;
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 650;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 100ms ease, color 100ms ease;
+}
+
+.filter-menu-opt:hover {
+  background: rgb(255 211 61 / 0.13);
+}
+
+.filter-menu-opt:focus-visible {
+  outline: 2px solid rgb(255 211 61 / 0.6);
+  outline-offset: -2px;
+}
+
+.filter-menu-opt.on {
+  background: rgb(255 211 61 / 0.18);
+  color: #fff;
+}
+
+/* Grows, so the tag and the tick always land on the right edge. */
+.filter-menu-opt-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.filter-menu-tag {
+  flex: none;
+  font-style: normal;
+  font-size: 0.7rem;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.filter-menu-check {
+  flex: none;
+  margin-left: 0.35rem;
+  color: var(--yellow);
+  font-size: 0.82rem;
+  font-weight: 800;
+}
+
+/* The expansion symbol inside an Expansion row: one compact mark, never the
+   2.15rem circle the set shortcuts use. */
+.filter-menu-exp-mark {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.filter-menu-exp-mark .set-shortcut-code {
+  font-size: 0.58rem;
+  font-weight: 800;
+  line-height: 1;
 }
 
 .set-browse .result-count {
@@ -2427,15 +2610,10 @@
   white-space: nowrap;
 }
 
-.artist-desk .toolbar-right .sort select {
+.artist-desk .toolbar-right .sort .filter-menu-btn {
   min-width: 6.5rem;
   max-width: 11rem;
-  height: 2.45rem;
   margin-left: 0;
-  padding: 0 0.55rem;
-  background: var(--g2);
-  border: 1px solid var(--g5);
-  border-radius: 10px;
 }
 
 .set-preview-sentinel {
@@ -2656,7 +2834,7 @@
     white-space: normal;
   }
 
-  .search-toolbar .sort select {
+  .search-toolbar .sort .filter-menu-btn {
     width: 100%;
     min-width: 0;
     max-width: none;
@@ -2692,7 +2870,7 @@
     min-width: 0;
   }
 
-  .set-browse-bar > .sort select {
+  .set-browse-bar > .sort .filter-menu-btn {
     width: 100%;
     min-width: 0;
   }
@@ -2728,7 +2906,7 @@
     white-space: normal;
   }
 
-  .artist-desk .toolbar-right .sort select {
+  .artist-desk .toolbar-right .sort .filter-menu-btn {
     width: 100%;
     min-width: 0;
     max-width: none;
@@ -2751,7 +2929,7 @@
     color: var(--muted);
   }
 
-  .set-filters .sort select {
+  .set-filters .sort .filter-menu-btn {
     width: 100%;
     max-width: none;
     height: 2.35rem;
@@ -2763,8 +2941,8 @@
   }
 
   .set-search input,
-  .set-browse-bar > .sort select,
-  .set-filters .sort select {
+  .set-browse-bar > .sort .filter-menu-btn,
+  .set-filters .sort .filter-menu-btn {
     font-size: 16px;
   }
 }
