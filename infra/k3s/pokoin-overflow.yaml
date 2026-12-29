@@ -1616,3 +1616,95 @@ spec:
   schedule: '30 16 * * *'
   successfulJobsHistoryLimit: 1
   suspend: false
+---
+# CardTrader facet price store refill (public.cardtrader_facet_prices): twice
+# daily at 04:30 and 18:30 UTC, one hour after each CardRails PKP3 build and
+# 45 minutes ahead of pricing-groups-daily (05:15 UTC). The Pi timer is held;
+# this CronJob is the writer.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cardtrader-facet-prices
+  namespace: pokoin-overflow
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 1800
+      backoffLimit: 1
+      template:
+        spec:
+          automountServiceAccountToken: false
+          containers:
+          - command:
+            - /app/pokoin-api
+            - job
+            - cardtrader-facet-prices
+            env:
+            - name: MARKETPLACE_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  key: MARKETPLACE_OVERFLOW_DATABASE_URL
+                  name: pokoin-jobs-env
+            - name: MARKETPLACE_WRITER_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  key: MARKETPLACE_OVERFLOW_DATABASE_URL
+                  name: pokoin-jobs-env
+            - name: RUST_LOG
+              value: info
+            envFrom:
+            - secretRef:
+                name: pokoin-jobs-env
+            image: gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
+            name: cardtrader-facet-prices
+            resources:
+              limits:
+                cpu: '1'
+                memory: 1536Mi
+              requests:
+                cpu: 100m
+                memory: 256Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                - ALL
+              readOnlyRootFilesystem: true
+              runAsGroup: 1000
+              runAsNonRoot: true
+              runAsUser: 1000
+            volumeMounts:
+            - mountPath: /etc/pokoin/pg-ca
+              name: pg-ca
+              readOnly: true
+            - mountPath: /app
+              name: app
+              readOnly: true
+            - mountPath: /tmp
+              name: tmp
+            workingDir: /app
+          restartPolicy: Never
+          securityContext:
+            runAsGroup: 1000
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+          - name: pg-ca
+            secret:
+              defaultMode: 292
+              secretName: pokoin-pg-ca
+          - hostPath:
+              path: /srv/pokoin-overflow/rust/current
+              type: Directory
+            name: app
+          - emptyDir:
+              sizeLimit: 64Mi
+            name: tmp
+  schedule: '30 4,18 * * *'
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 2
+  suspend: false
