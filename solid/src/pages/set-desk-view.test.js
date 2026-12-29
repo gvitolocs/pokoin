@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFileSync } from 'node:fs';
+
+const jsx = readFileSync(new URL('./Expansion.jsx', import.meta.url), 'utf8');
+const css = readFileSync(new URL('../../../market/src/desk.css', import.meta.url), 'utf8');
+const artist = readFileSync(new URL('./Artist.jsx', import.meta.url), 'utf8');
+const hub = readFileSync(new URL('./PokemonHub.jsx', import.meta.url), 'utf8');
+
+/** The text inside every `@media (condition) { … }` block of desk.css. */
+function mediaBodies(condition) {
+  const needle = `@media ${condition}`;
+  const out = [];
+  let from = 0;
+  for (;;) {
+    const at = css.indexOf(needle, from);
+    if (at < 0) return out.join('\n');
+    const open = css.indexOf('{', at);
+    let depth = 0;
+    let i = open;
+    for (; i < css.length; i += 1) {
+      if (css[i] === '{') depth += 1;
+      else if (css[i] === '}' && (depth -= 1) === 0) break;
+    }
+    out.push(css.slice(open + 1, i));
+    from = i + 1;
+  }
+}
+
+function ruleBody(selector, condition) {
+  const where = condition ? mediaBodies(condition) : css;
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = where.match(new RegExp(`(^|\\n)\\s*${escaped}\\s*\\{([^}]*)\\}`));
+  assert.ok(match, `no rule for ${selector} in ${condition || 'desk.css'}`);
+  return match[2];
+}
+
+test('the set desk view buttons are the form’s own child, after the filters', () => {
+  assert.match(jsx, /\n {8}<div class="set-view" role="group" aria-label="View">/);
+  const bar = jsx.slice(jsx.indexOf('<div class="set-browse-bar">'), jsx.indexOf('<div class="set-filters">'));
+  assert.doesNotMatch(bar, /set-view/);
+  const view = jsx.indexOf('<div class="set-view"');
+  assert.ok(
+    view > jsx.indexOf('<div class="set-filters">') && view < jsx.indexOf('<p class="result-count">'),
+    'the view buttons must sit between the filters and the count',
+  );
+});
+
+test('the desktop set desk pins the view buttons right and lets the filters wrap', () => {
+  assert.match(ruleBody('.set-desk .set-view', '(min-width: 721px)'), /margin-left:\s*auto/);
+  const filters = ruleBody('.set-desk .set-filters', '(min-width: 721px)');
+  assert.match(filters, /flex:\s*0 1 auto/);
+  assert.match(filters, /flex-wrap:\s*wrap/);
+  assert.doesNotMatch(css, /\.set-desk \.set-filters\s*\{[^}]*flex-wrap:\s*nowrap/);
+});
+
+test('the phone set desk puts the view buttons beside the sort on the form grid', () => {
+  const browse = ruleBody('.set-desk .set-browse', '(max-width: 720px)');
+  assert.match(browse, /grid-template-columns:\s*minmax\(0,\s*1fr\) auto/);
+  assert.match(browse, /"search search"\s*"sort view"\s*"filters filters"\s*"count count"/);
+  assert.match(ruleBody('.set-desk .set-browse-bar', '(max-width: 720px)'), /display:\s*contents/);
+  assert.match(ruleBody('.set-desk .set-view', '(max-width: 720px)'), /grid-area:\s*view/);
+  assert.match(ruleBody('.set-desk .set-view', '(max-width: 720px)'), /justify-self:\s*end/);
+  assert.match(ruleBody('.set-desk .set-filters', '(max-width: 720px)'), /grid-area:\s*filters/);
+  assert.match(ruleBody('.set-desk .set-browse > .result-count', '(max-width: 720px)'), /grid-area:\s*count/);
+});
+
+test('the artist and species desks keep the shared browse bar grid', () => {
+  assert.match(ruleBody('.set-browse-bar', '(max-width: 720px)'), /display:\s*grid/);
+  assert.doesNotMatch(artist, /\bset-desk\b/);
+  assert.doesNotMatch(hub, /\bset-desk\b/);
+});
