@@ -30,3 +30,11 @@ test('the species bar filters and counts on the whole snapshot, like the artist 
   assert.match(species, /const shown = createMemo\(\(\) => filterSearchCards\(cards\(\) \|\| \[\], \{/);
   assert.match(species, /No cards match those filters[\s\S]*?onClick=\{clearFilters\}>Clear filters/);
 });
+
+test('the Pokédex sort option uses the high-contrast Pokédex mark, not the black game mask', () => {
+  assert.match(
+    toolbar,
+    /\{ value: 'pokedex', label: 'Pokédex', iconSrc: publicAssetSrc\('brand\/pokedex\.svg'\) \}/,
+  );
+  assert.doesNotMatch(toolbar, /games\/pokemon\.svg/);
+});

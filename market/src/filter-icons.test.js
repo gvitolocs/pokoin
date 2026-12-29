@@ -100,6 +100,7 @@ test('every flag and rarity mark the mapper returns is a real asset', () => {
     ...['western', 'japanese', 'chinese', 'korean', 'indonesian', 'thai', 'EN', 'CN', 'zht'].map(languageFlagSrc),
     ...['Reverse', 'Promo', '1st Edition', 'Ultra Rare', 'Common', 'Rare'].map(rarityAssetForName),
     publicAssetSrc('games/pokemon.svg'),
+    publicAssetSrc('brand/pokedex.svg'),
     publicAssetSrc('brand/flex/flex-box.svg'),
   ];
   for (const url of urls) {

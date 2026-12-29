@@ -49,7 +49,7 @@ export default function SearchToolbar(props) {
   }));
   const sortMenu = () => [
     { value: 'match', label: 'Best match', icon: 'sparkle' },
-    ...(showPokedex() ? [{ value: 'pokedex', label: 'Pokédex', iconSrc: publicAssetSrc('games/pokemon.svg') }] : []),
+    ...(showPokedex() ? [{ value: 'pokedex', label: 'Pokédex', iconSrc: publicAssetSrc('brand/pokedex.svg') }] : []),
     { value: 'price-asc', label: 'Price: low', icon: 'price-asc' },
     { value: 'price-desc', label: 'Price: high', icon: 'price-desc' },
     ...(props.showMovers ? [{ value: 'movers', label: 'Biggest price change', icon: 'movers' }] : []),
