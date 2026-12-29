@@ -5,13 +5,16 @@ import { bundleReference, writeListingDrag } from '@market/chat-listing.js';
 import { resolveExpansionNationality } from '@market/expansion-print.js';
 import { printFlagFromNationality } from '@market/locale.js';
 import { isSetDeskCard, searchPrintLang, searchRarity, uniqueSearchOptions } from '@market/search-filters.js';
-import { filterExpansionCards } from '@market/expansion-filters.js';
+import { cardIsFirstEdition, cardIsReverse, filterExpansionCards } from '@market/expansion-filters.js';
+import { languageFlagSrc, rarityAssetForName } from '@market/filter-icons.js';
+import { rarityIconSrc } from '@market/listing-meta.js';
 import { setSeoTitle } from '@market/seo.js';
 import { setDeskSkeletonCount } from '@market/set-desk-preview.js';
 import { expansionLogoSrc, eraHref, tcgEra } from '@market/set-logos.js';
 import { defaultExpansionSort, expansionTilesReady, hasOfficialSetList } from '@market/set-official-lists.js';
 import { Action, track } from '@market/track.js';
 import ExpansionMark from '../components/ExpansionMark.jsx';
+import FilterMenu from '../components/FilterMenu.jsx';
 import CardSelectGrid from '../components/CardSelectGrid.jsx';
 import CardTile from '../components/CardTile.jsx';
 import { SkeletonTile } from '../components/Carousel.jsx';
@@ -19,9 +22,27 @@ import { Alert, EmptyDesk, PageHead } from '../components/Desk.jsx';
 import SeoCrumbs from '../components/desk/SeoCrumbs.jsx';
 import SeoHead from '../components/SeoHead.jsx';
 import { rememberView, restoreScroll, restoredView } from '../lib/scroll-restore.js';
-import { syncSelect } from '../lib/select-sync.js';
 
 const VIEW_KEY = 'pokoin.expansionView';
+
+/** The three-state menus: their rows are fixed, only the value moves. */
+const REVERSE_OPTIONS = [
+  { value: 'any', label: 'Reverse: any', iconSrc: rarityIconSrc('reverse'), iconMuted: true },
+  { value: 'yes', label: 'Reverse', iconSrc: rarityIconSrc('reverse') },
+  { value: 'no', label: 'Not reverse', iconSrc: rarityIconSrc('standard') },
+];
+
+const FIRST_EDITION_OPTIONS = [
+  { value: 'any', label: '1st Ed.: any', iconSrc: rarityIconSrc('stamped'), iconMuted: true },
+  { value: 'yes', label: '1st Ed.', iconSrc: rarityIconSrc('stamped') },
+  { value: 'no', label: 'Unlimited', iconSrc: rarityIconSrc('standard') },
+];
+
+const LISTED_OPTIONS = [
+  { value: 'any', label: 'Listed: any', icon: 'coin', iconMuted: true },
+  { value: 'yes', label: 'Has PKN', icon: 'coin' },
+  { value: 'no', label: 'No price', icon: 'no-price' },
+];
 
 function readView() {
   try {
@@ -234,6 +255,10 @@ function SetDesk(props) {
     const fromCards = uniqueSearchOptions(deskCards(), searchPrintLang);
     return fromCards.length ? fromCards : (fallbackLang() ? [fallbackLang()] : []);
   });
+  // A filter a set cannot answer is not offered at all: an EB-05 with no reverse
+  // or 1st Edition print would only waste a place in the row.
+  const hasReverse = createMemo(() => deskCards().some((card) => cardIsReverse(card)));
+  const hasFirstEdition = createMemo(() => deskCards().some((card) => cardIsFirstEdition(card)));
   const shown = createMemo(() => filterExpansionCards(deskCards(), {
     query: query(),
     sort: sort(),
@@ -306,9 +331,28 @@ function SetDesk(props) {
     { name: name() },
   ], { equals: sameCrumbs });
 
-  const sortRef = syncSelect(sort, officialSort);
-  const languageRef = syncSelect(language, langs);
-  const rarityRef = syncSelect(rarity, rarities);
+  const sortOptions = () => [
+    ...(officialSort() ? [{ value: 'official', label: 'Official', icon: 'official' }] : []),
+    { value: 'number', label: 'Number', icon: 'number' },
+    { value: 'name', label: 'Name (A → Z)', icon: 'alpha' },
+    { value: 'price-asc', label: 'Price: low', icon: 'price-asc' },
+    { value: 'price-desc', label: 'Price: high', icon: 'price-desc' },
+  ];
+
+  const languageOptions = () => [
+    { value: '', label: 'Any language', icon: 'globe' },
+    ...langs().map((value) => {
+      const flag = languageFlagSrc(value);
+      return flag
+        ? { value, label: value, iconSrc: flag, iconClass: 'is-flag' }
+        : { value, label: value, icon: 'globe' };
+    }),
+  ];
+
+  const rarityOptions = () => [
+    { value: '', label: 'Any rarity', icon: 'sparkle' },
+    ...rarities().map((value) => ({ value, label: value, iconSrc: rarityAssetForName(value) })),
+  ];
 
   return (
     <div class="page desk set-desk" aria-busy={loading() ? 'true' : undefined}>
@@ -365,13 +409,12 @@ function SetDesk(props) {
           </label>
           <label class="sort">
             Sort by
-            <select ref={sortRef} onChange={(event) => setSort(event.currentTarget.value)}>
-              <Show when={officialSort()}><option value="official">Official</option></Show>
-              <option value="number">Number</option>
-              <option value="name">Name (A → Z)</option>
-              <option value="price-asc">Price: low</option>
-              <option value="price-desc">Price: high</option>
-            </select>
+            <FilterMenu
+              name="Sort by"
+              value={sort()}
+              options={sortOptions()}
+              onChange={setSort}
+            />
           </label>
           <div class="set-view" role="group" aria-label="View">
             <button
@@ -395,45 +438,58 @@ function SetDesk(props) {
           </div>
         </div>
         <div class="set-filters">
-          <Show when={langs().length}>
+          <Show when={langs().length > 1 || Boolean(language())}>
             <label class="sort">
               <span class="set-filter-name">Language</span>
-              <select ref={languageRef} onChange={(event) => setLanguage(event.currentTarget.value)}>
-                <option value="">Any language</option>
-                <For each={langs()}>{(value) => <option value={value}>{value}</option>}</For>
-              </select>
+              <FilterMenu
+                name="Language"
+                value={language()}
+                options={languageOptions()}
+                onChange={setLanguage}
+              />
+            </label>
+          </Show>
+          <Show when={rarities().length > 1 || Boolean(rarity())}>
+            <label class="sort">
+              <span class="set-filter-name">Rarity</span>
+              <FilterMenu
+                name="Rarity"
+                value={rarity()}
+                options={rarityOptions()}
+                onChange={setRarity}
+              />
+            </label>
+          </Show>
+          <Show when={hasReverse() || reverse() !== 'any'}>
+            <label class="sort">
+              <span class="set-filter-name">Reverse</span>
+              <FilterMenu
+                name="Reverse"
+                value={reverse()}
+                options={REVERSE_OPTIONS}
+                onChange={setReverse}
+              />
+            </label>
+          </Show>
+          <Show when={hasFirstEdition() || firstEdition() !== 'any'}>
+            <label class="sort">
+              <span class="set-filter-name">First edition</span>
+              <FilterMenu
+                name="1st Ed."
+                value={firstEdition()}
+                options={FIRST_EDITION_OPTIONS}
+                onChange={setFirstEdition}
+              />
             </label>
           </Show>
           <label class="sort">
-            <span class="set-filter-name">Rarity</span>
-            <select ref={rarityRef} onChange={(event) => setRarity(event.currentTarget.value)}>
-              <option value="">Any rarity</option>
-              <For each={rarities()}>{(value) => <option value={value}>{value}</option>}</For>
-            </select>
-          </label>
-          <label class="sort">
-            <span class="set-filter-name">Reverse</span>
-            <select value={reverse()} onChange={(event) => setReverse(event.currentTarget.value)}>
-              <option value="any">Reverse: any</option>
-              <option value="yes">Reverse</option>
-              <option value="no">Not reverse</option>
-            </select>
-          </label>
-          <label class="sort">
-            <span class="set-filter-name">First edition</span>
-            <select value={firstEdition()} onChange={(event) => setFirstEdition(event.currentTarget.value)}>
-              <option value="any">1st Ed.: any</option>
-              <option value="yes">1st Ed.</option>
-              <option value="no">Unlimited</option>
-            </select>
-          </label>
-          <label class="sort">
             <span class="set-filter-name">Listed</span>
-            <select value={listed()} onChange={(event) => setListed(event.currentTarget.value)}>
-              <option value="any">Listed: any</option>
-              <option value="yes">Has PKN</option>
-              <option value="no">No price</option>
-            </select>
+            <FilterMenu
+              name="Listed"
+              value={listed()}
+              options={LISTED_OPTIONS}
+              onChange={setListed}
+            />
           </label>
           <Show when={filtersOn()}>
             <button class="linkish" type="button" onClick={clearFilters}>
