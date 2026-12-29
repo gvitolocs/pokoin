@@ -10,7 +10,7 @@ use pokoin_api_common::compact::{
 };
 use pokoin_search::{
     assemble_pokemon_suggest, catalog_sql_needed, clean_print_language, clean_text, empty_suggest,
-    group_suggest_hits, parse_limit, redis_search_query, suggest_meili_hit_limit, SuggestHitPage,
+    group_suggest_hits, parse_limit, redis_suggest_query, suggest_meili_hit_limit, SuggestHitPage,
     SuggestParts,
 };
 use serde_json::{json, Value};
@@ -291,7 +291,7 @@ async fn redis_hits(
             "redis is not configured",
         )));
     };
-    let text = redis_search_query(query, print_language);
+    let text = redis_suggest_query(query, print_language);
     if text.is_empty() {
         return Ok(SuggestHitPage {
             hits: Vec::new(),
@@ -810,6 +810,44 @@ fn fallback_scan_wanted(needle: &str) -> bool {
     needle.trim().chars().count() >= FALLBACK_MIN_NEEDLE_CHARS
 }
 
+/// The indexed pass: `condition` picks the candidates, the tokens filter them exactly.
+/// `$1` is the typed phrase, `$2` its literal pattern, `$3` the row limit, then the tokens.
+fn fast_suggest_sql(
+    coverage: &crate::game_search::Coverage,
+    condition: &str,
+    print: &str,
+) -> String {
+    format!(
+        r#"with matched as materialized (
+ select c.card_id,c.item_kind,c.search_weight,
+  {columns}
+ from public.marketplace_search_candidates c
+ where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null{print}
+  and ({condition}))
+ select m.card_id from matched m{filter}
+ order by {ranking},case when m.item_kind='single' then 0 else 1 end,m.search_weight desc,m.card_id desc limit $3"#,
+        columns = coverage.columns(),
+        filter = coverage.filter(),
+        ranking = coverage.ranking("$1"),
+    )
+}
+
+/// The zero-row fallback over the whole table, with the same parameters.
+fn fallback_suggest_sql(coverage: &crate::game_search::Coverage, print: &str) -> String {
+    format!(
+        r#"select m.card_id from (
+ select c.card_id,c.item_kind,c.search_weight,
+  {columns}
+ from public.marketplace_search_candidates c
+ where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null{print}) m
+ where ({predicate})
+ order by {ranking},case when m.item_kind='single' then 0 else 1 end,m.search_weight desc,m.card_id desc limit $3"#,
+        columns = coverage.columns(),
+        predicate = coverage.predicate("$1", "$2"),
+        ranking = coverage.ranking("$1"),
+    )
+}
+
 /// The fallback pass, in a transaction of its own under `SET LOCAL
 /// statement_timeout`: a scan that outlives the budget is cancelled by the server
 /// instead of running to completion and holding a Postgres worker.
@@ -819,7 +857,7 @@ async fn fallback_ids(
     needle: &str,
     like: &str,
     row_limit: i64,
-    tokens: &[String],
+    coverage: &crate::game_search::Coverage,
 ) -> Result<Vec<i64>, sqlx::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query("set local statement_timeout='1500ms'")
@@ -829,8 +867,8 @@ async fn fallback_ids(
         .bind(needle)
         .bind(like)
         .bind(row_limit);
-    for token in tokens {
-        statement = statement.bind(crate::game_search::like_pattern(token));
+    for pattern in coverage.patterns() {
+        statement = statement.bind(pattern);
     }
     let ids = statement.fetch_all(&mut *tx).await?;
     tx.commit().await?;
@@ -863,10 +901,9 @@ async fn multigame_suggest(state: AppState, headers: HeaderMap, uri: axum::http:
     // find that expansion, not the rows whose name happens to resemble the phrase.
     let needle = query.to_lowercase();
     let tokens = crate::game_search::query_tokens(&needle);
-    let idx_tokens = crate::game_search::index_tokens(&needle);
     // A phrase with no alphanumeric characters at all (`%%%`, `___`, `///`) can
     // never match a candidate row: answer empty without dialing the pool.
-    if tokens.is_empty() && idx_tokens.is_empty() {
+    if tokens.is_empty() {
         return json_ok(
             &json!({"query": query, "game": game, "groups": [], "count": 0, "shown": 0}),
             "public, max-age=5, s-maxage=30",
@@ -890,98 +927,40 @@ async fn multigame_suggest(state: AppState, headers: HeaderMap, uri: axum::http:
             .map(String::as_str)
             .unwrap_or("all"),
     );
-    let print_and = crate::game_search::satellite_print_fragment(&game, &print_language, "c");
+    let print = crate::game_search::satellite_print_fragment(&game, &print_language, "c");
     let like = crate::game_search::like_pattern(&needle);
-    let coverage = crate::game_search::Coverage::new(tokens.len(), 4);
-    let ranking = coverage.ranking("$1");
+    let coverage = crate::game_search::Coverage::new(&tokens, 4);
     let row_limit = (cap * 8).max(48);
-    let idx_first = 4 + tokens.len();
-    let trigrams = crate::game_search::trigram_tokens(&idx_tokens);
-    // Short tokens (`v` in `039 v`) are filtered exactly inside the small
-    // materialized CTE instead of leaving the trigram pass to match them lossily.
-    let outer = if tokens.is_empty() {
-        String::new()
-    } else {
-        format!(" where {}", coverage.all("m.tflat"))
-    };
 
     // Fast indexed pass: hits `marketplace_search_candidates_search_text_trgm_idx`
     // (GIN) or `name_prefix`/`set_prefix` (btree) in ~5-25 ms instead of a full
     // sequential scan with `word_similarity` (~1.3-3.3 s on 125k-row Magic).
     let mut ids: Vec<i64> = Vec::new();
-    if let Some(fast_pred) =
-        crate::game_search::Coverage::fast_trgm_predicate(&needle, "$2", idx_first, &idx_tokens)
-    {
-        let fast_sql = format!(
-            r#"with matched as materialized (
- select c.card_id,c.item_kind,c.search_weight,
-  replace(lower(c.name),'-','') as nflat,replace(lower(coalesce(c.set_name,'')),'-','') as sflat,replace(lower(c.search_text),'-','') as tflat
- from public.marketplace_search_candidates c
- where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null{print_and}
-  and ({fast_pred}))
- select m.card_id from matched m{outer}
- order by {ranking},case when m.item_kind='single' then 0 else 1 end,m.search_weight desc,m.card_id desc limit $3"#
-        );
-        let mut statement = sqlx::query_scalar::<_, i64>(&fast_sql)
+    if let Some(scan) = crate::game_search::FastScan::new(&needle, &tokens, 4 + tokens.len()) {
+        let sql = fast_suggest_sql(&coverage, &scan.condition, &print);
+        let mut statement = sqlx::query_scalar::<_, i64>(&sql)
             .bind(&needle)
             .bind(&like)
             .bind(row_limit);
-        for token in &tokens {
-            statement = statement.bind(crate::game_search::like_pattern(token));
+        for pattern in coverage.patterns() {
+            statement = statement.bind(pattern);
         }
-        for token in &trigrams {
-            statement = statement.bind(crate::game_search::like_pattern(token));
+        for value in &scan.values {
+            statement = statement.bind(value);
         }
         ids = match statement.fetch_all(&pool).await {
             Ok(r) => r,
             Err(e) => return crate::catalog_api::failure(&e),
         };
-    } else if tokens.len() == 1 {
-        if let Some(hi) = crate::game_search::prefix_upper_bound(&tokens[0]) {
-            let lo_idx = idx_first;
-            let hi_idx = idx_first + 1;
-            let prefix_sql = format!(
-                r#"with matched as materialized (
- select c.card_id,c.item_kind,c.search_weight,
-  replace(lower(c.name),'-','') as nflat,replace(lower(coalesce(c.set_name,'')),'-','') as sflat,replace(lower(c.search_text),'-','') as tflat
- from public.marketplace_search_candidates c
- where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null{print_and}
-  and ((c.name_prefix >= ${lo_idx} and c.name_prefix < ${hi_idx}) or (c.set_prefix >= ${lo_idx} and c.set_prefix < ${hi_idx}))
-  and c.search_text ilike $2 escape '\')
- select m.card_id from matched m{outer}
- order by {ranking},case when m.item_kind='single' then 0 else 1 end,m.search_weight desc,m.card_id desc limit $3"#
-            );
-            let mut statement = sqlx::query_scalar::<_, i64>(&prefix_sql)
-                .bind(&needle)
-                .bind(&like)
-                .bind(row_limit);
-            for token in &tokens {
-                statement = statement.bind(crate::game_search::like_pattern(token));
-            }
-            statement = statement.bind(&tokens[0]).bind(&hi);
-            ids = match statement.fetch_all(&pool).await {
-                Ok(r) => r,
-                Err(e) => return crate::catalog_api::failure(&e),
-            };
-        }
     }
 
     // Fallback pass only when the fast indexed pass returned 0 rows (typos or
-    // hyphen-stripped set codes whose search_text only stores the hyphenated form).
+    // punctuation-stripped set codes whose search_text only stores the hyphenated form).
     // Gated on needle length, and a scan that times out answers no suggestions
     // rather than failing the request or leaving a worker holding the catalogue.
     if ids.is_empty() && fallback_scan_wanted(&needle) {
-        let sql = format!(
-            r#"select m.card_id from (
- select c.card_id,c.item_kind,c.search_weight,
-  replace(lower(c.name),'-','') as nflat,replace(lower(coalesce(c.set_name,'')),'-','') as sflat,replace(lower(c.search_text),'-','') as tflat
- from public.marketplace_search_candidates c
- where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null{print_and}) m
- where ({predicate})
- order by {ranking},case when m.item_kind='single' then 0 else 1 end,m.search_weight desc,m.card_id desc limit $3"#,
-            predicate = coverage.predicate("$1", "$2"),
-        );
-        ids = match fallback_ids(&pool, &sql, &needle, &like, row_limit, &tokens).await {
+        let sql = fallback_suggest_sql(&coverage, &print);
+        ids = match fallback_ids(&pool, &sql, &needle, &like, row_limit, &coverage).await {
             Ok(ids) => ids,
             Err(error) => {
                 tracing::warn!(%error, game = %game, needle = %needle,
@@ -1049,5 +1028,58 @@ mod fallback_tests {
         assert!(fallback_scan_wanted("op0"));
         assert!(fallback_scan_wanted("luffy"));
         assert!(fallback_scan_wanted("  charizard "));
+    }
+}
+
+#[cfg(test)]
+mod satellite_sql_tests {
+    use super::{fallback_suggest_sql, fast_suggest_sql};
+    use crate::game_search::{query_tokens, Coverage, FastScan};
+
+    /// The highest `$n` in `sql`: what the caller has to bind.
+    fn placeholders(sql: &str) -> usize {
+        sql.split('$')
+            .skip(1)
+            .filter_map(|rest| {
+                let digits = rest.find(|ch: char| !ch.is_ascii_digit())?;
+                rest[..digits].parse::<usize>().ok()
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn every_placeholder_is_bound_in_both_passes() {
+        for typed in [
+            "v",
+            "cc",
+            "bfm",
+            "d.d. crow",
+            "s snake",
+            "k bt",
+            "x unstable",
+            "luffy op01",
+            "03",
+        ] {
+            let tokens = query_tokens(typed);
+            let first = 4 + tokens.len();
+            let coverage = Coverage::new(&tokens, 4);
+            let scan = FastScan::new(typed, &tokens, first)
+                .unwrap_or_else(|| panic!("{typed} has no indexed pass"));
+            let fast = fast_suggest_sql(&coverage, &scan.condition, "\n  and (c.set_name <> '')");
+            assert_eq!(
+                placeholders(&fast),
+                first + scan.values.len() - 1,
+                "{typed}: {fast}"
+            );
+            assert!(fast.contains(&coverage.filter()), "{typed}");
+            assert!(fast.contains("\n  and (c.set_name <> '')"), "{typed}");
+            assert_eq!(coverage.patterns().count(), tokens.len());
+            assert_eq!(
+                placeholders(&fallback_suggest_sql(&coverage, "")),
+                first - 1,
+                "{typed}"
+            );
+        }
     }
 }

@@ -5,7 +5,8 @@ use axum::extract::State;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use pokoin_search::{
-    clean_print_language, clean_text, page_body, rank_rows, redis_search_query, SearchRow,
+    clean_print_language, clean_text, page_body, rank_rows, redis_required_query,
+    redis_search_query, SearchRow,
 };
 use serde_json::json;
 
@@ -321,10 +322,20 @@ struct Hit {
     weight: f64,
 }
 
+/// The readings of one search, in the order they are asked: a closing letter as the
+/// card it names (`black bolt n`), then as an unfinished word (`charizard e`). The
+/// first reading that finds a card answers every page, so paging never mixes the two.
+fn query_readings(query: &str, print_language: &str) -> Vec<String> {
+    redis_required_query(query, print_language)
+        .into_iter()
+        .chain([redis_search_query(query, print_language)])
+        .filter(|text| !text.is_empty())
+        .collect()
+}
+
 async fn redis_candidates(
     state: &AppState,
-    query: &str,
-    print_language: &str,
+    text: &str,
     limit: i64,
     offset: i64,
 ) -> Result<Found, redis::RedisError> {
@@ -334,13 +345,6 @@ async fn redis_candidates(
             "redis is not configured",
         )));
     };
-    let text = redis_search_query(query, print_language);
-    if text.is_empty() {
-        return Ok(Found {
-            hits: Vec::new(),
-            total: Some(0),
-        });
-    }
     let reply: redis::Value = redis::cmd("FT.SEARCH")
         .arg(&state.config.redis_index)
         .arg(text)
@@ -387,11 +391,10 @@ async fn redis_candidates(
 /// Candidate cap for a product-filtered page: one Redis call, then SQL.
 const PRODUCT_CANDIDATES: i64 = 5000;
 
-/// Every candidate for `query` with its relevance score, in one FT.SEARCH.
+/// Every candidate for `text` with its relevance score, in one FT.SEARCH.
 async fn redis_scored_candidates(
     state: &AppState,
-    query: &str,
-    print_language: &str,
+    text: &str,
     cap: i64,
 ) -> Result<(Vec<(Hit, f64)>, i64), redis::RedisError> {
     let Some(mut conn) = state.redis.read().await.clone() else {
@@ -400,10 +403,6 @@ async fn redis_scored_candidates(
             "redis is not configured",
         )));
     };
-    let text = redis_search_query(query, print_language);
-    if text.is_empty() {
-        return Ok((Vec::new(), 0));
-    }
     let reply: redis::Value = redis::cmd("FT.SEARCH")
         .arg(&state.config.redis_index)
         .arg(text)
@@ -458,8 +457,7 @@ fn stable_candidate_order(hits: &mut [(Hit, f64)]) {
     hits.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.card_id.cmp(&b.0.card_id)));
 }
 
-// Product constraints apply before pagination. The current Redis schema has
-// no product TAG, so read every candidate once, filter the ids in SQL, then page.
+/// Candidates of the first reading of `query` that finds any.
 async fn filtered_candidates(
     state: &AppState,
     pool: &sqlx::PgPool,
@@ -469,11 +467,36 @@ async fn filtered_candidates(
     limit: i64,
     offset: i64,
 ) -> Result<Found, redis::RedisError> {
-    if product.is_empty() {
-        return redis_candidates(state, query, print_language, limit, offset).await;
+    let mut found = Found {
+        hits: Vec::new(),
+        total: Some(0),
+    };
+    for text in query_readings(query, print_language) {
+        found = if product.is_empty() {
+            redis_candidates(state, &text, limit, offset).await?
+        } else {
+            product_candidates(state, pool, &text, product, limit, offset).await?
+        };
+        // The total, not this page: a page past the end is empty in every reading.
+        if found.total != Some(0) {
+            break;
+        }
     }
+    Ok(found)
+}
+
+// Product constraints apply before pagination. The current Redis schema has
+// no product TAG, so read every candidate once, filter the ids in SQL, then page.
+async fn product_candidates(
+    state: &AppState,
+    pool: &sqlx::PgPool,
+    text: &str,
+    product: &str,
+    limit: i64,
+    offset: i64,
+) -> Result<Found, redis::RedisError> {
     let (mut scored, redis_total) =
-        redis_scored_candidates(state, query, print_language, PRODUCT_CANDIDATES).await?;
+        redis_scored_candidates(state, text, PRODUCT_CANDIDATES).await?;
     let ids = scored
         .iter()
         .map(|(hit, _)| hit.card_id)
@@ -656,6 +679,47 @@ fn redis_pairs(value: &redis::Value) -> HashMap<String, String> {
     out
 }
 
+/// The indexed pass of a satellite page: `condition` picks the candidates, the tokens
+/// filter them exactly. `$1` phrase, `$2` its literal pattern, `$3` product type, `$4`
+/// products only, `$5` limit, `$6` offset, then the tokens.
+fn fast_page_sql(coverage: &crate::game_search::Coverage, condition: &str, print: &str) -> String {
+    format!(
+        r#"with matched as materialized (
+  select c.card_id,c.item_kind,c.product_type,c.search_weight,c.imported_at,
+   {columns}
+  from public.marketplace_search_candidates c
+  where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null{print}
+  and ({condition})
+  and ($3='' or ($3='card' and c.product_type in ('card','jumbo')) or c.product_type=$3)
+  and (not $4 or (c.item_kind='product' and coalesce(c.product_type,'')<>'jumbo')))
+  select m.card_id from matched m{filter}
+  order by {ranking},
+  case when not $4 and $3<>'sealed' and m.item_kind='single' then 0 else 1 end,m.search_weight desc,m.imported_at desc nulls last,m.card_id desc limit $5 offset $6"#,
+        columns = coverage.columns(),
+        filter = coverage.filter(),
+        ranking = coverage.ranking("$1"),
+    )
+}
+
+/// The zero-row fallback over the whole table, with the same parameters.
+fn fallback_page_sql(coverage: &crate::game_search::Coverage, print: &str) -> String {
+    format!(
+        r#"select m.card_id from (
+  select c.card_id,c.item_kind,c.product_type,c.search_weight,c.imported_at,
+   {columns}
+  from public.marketplace_search_candidates c
+  where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null{print}) m
+  where ({predicate})
+  and ($3='' or ($3='card' and m.product_type in ('card','jumbo')) or m.product_type=$3)
+  and (not $4 or (m.item_kind='product' and coalesce(m.product_type,'')<>'jumbo'))
+  order by {ranking},
+  case when not $4 and $3<>'sealed' and m.item_kind='single' then 0 else 1 end,m.search_weight desc,m.imported_at desc nulls last,m.card_id desc limit $5 offset $6"#,
+        columns = coverage.columns(),
+        predicate = coverage.predicate("$1", "$2"),
+        ranking = coverage.ranking("$1"),
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn sql_search_page(
     wanted: pokoin_api_common::compact::Wanted,
@@ -686,12 +750,7 @@ pub(crate) async fn sql_search_page(
     } else {
         crate::game_search::query_tokens(&phrase)
     };
-    let idx_tokens = if pokemon {
-        Vec::new()
-    } else {
-        crate::game_search::index_tokens(&phrase)
-    };
-    let coverage = crate::game_search::Coverage::new(tokens.len(), 7);
+    let coverage = crate::game_search::Coverage::new(&tokens, 7);
     let ids = if pokemon {
         let sql = r#"select c.card_id from public.marketplace_search_candidates c
  where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null
@@ -734,7 +793,7 @@ pub(crate) async fn sql_search_page(
             Ok(r) => r,
             Err(e) => return crate::catalog_api::failure(&e),
         }
-    } else if tokens.is_empty() && idx_tokens.is_empty() {
+    } else if tokens.is_empty() {
         // A phrase with no alphanumeric characters at all (`%%%`, `___`, `///`)
         // matches nothing: answer with an empty page without issuing a query.
         let body = page_body(
@@ -755,133 +814,13 @@ pub(crate) async fn sql_search_page(
             "public, max-age=15, s-maxage=60, stale-while-revalidate=120",
         );
     } else {
-        let ranking = coverage.ranking("$1");
-        let idx_first = 7 + tokens.len();
-        let trigrams = crate::game_search::trigram_tokens(&idx_tokens);
-        // Short tokens (`v` in `039 v`) are filtered exactly inside the small
-        // materialized CTE instead of leaving the trigram pass to match them lossily.
-        let outer = if tokens.is_empty() {
-            String::new()
-        } else {
-            format!(" where {}", coverage.all("m.tflat"))
-        };
+        let first = 7 + tokens.len();
+        let scan = crate::game_search::FastScan::new(&phrase, &tokens, first)
+            .map(|scan| scan.or_collector_number(&tokens, first));
         let mut fast_ids: Vec<i64> = Vec::new();
-        let mut ran_fast = false;
-        if let Some(fast_pred) =
-            crate::game_search::Coverage::fast_trgm_predicate(&phrase, "$2", idx_first, &idx_tokens)
-        {
-            ran_fast = true;
-            let fast_sql = format!(
-                r#"with matched as materialized (
-  select c.card_id,c.item_kind,c.product_type,c.search_weight,c.imported_at,
-   replace(lower(c.name),'-','') as nflat,replace(lower(coalesce(c.set_name,'')),'-','') as sflat,replace(lower(c.search_text),'-','') as tflat
-  from public.marketplace_search_candidates c
-  where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null{print}
-  and ({fast_pred})
-  and ($3='' or ($3='card' and c.product_type in ('card','jumbo')) or c.product_type=$3)
-  and (not $4 or (c.item_kind='product' and coalesce(c.product_type,'')<>'jumbo')))
-  select m.card_id from matched m{outer}
-  order by {ranking},
-  case when not $4 and $3<>'sealed' and m.item_kind='single' then 0 else 1 end,m.search_weight desc,m.imported_at desc nulls last,m.card_id desc limit $5 offset $6"#
-            );
-            let mut statement = sqlx::query_scalar::<_, i64>(&fast_sql)
-                .bind(&phrase)
-                .bind(&like)
-                .bind(product_type)
-                .bind(product_only)
-                .bind(limit + 1)
-                .bind(offset);
-            for token in &tokens {
-                statement = statement.bind(crate::game_search::like_pattern(token));
-            }
-            for token in &trigrams {
-                statement = statement.bind(crate::game_search::like_pattern(token));
-            }
-            fast_ids = match statement.fetch_all(pool).await {
-                Ok(r) => r,
-                Err(e) => return crate::catalog_api::failure(&e),
-            };
-        } else if tokens.len() == 1 {
-            // A 1-2 character alphanumeric prefix (`ve`, `03`): btree ranges on
-            // `name_prefix` / `set_prefix` plus an exact or prefix match on the
-            // collector number, where `pg_trgm` has nothing to offer.
-            if let Some(hi) = crate::game_search::prefix_upper_bound(&tokens[0]) {
-                let lo_idx = idx_first;
-                let hi_idx = idx_first + 1;
-                let prefix_sql = format!(
-                    r#"with matched as materialized (
-  select c.card_id,c.item_kind,c.product_type,c.search_weight,c.imported_at,
-   replace(lower(c.name),'-','') as nflat,replace(lower(coalesce(c.set_name,'')),'-','') as sflat,replace(lower(c.search_text),'-','') as tflat
-  from public.marketplace_search_candidates c
-  where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null{print}
-  and ((c.name_prefix >= ${lo_idx} and c.name_prefix < ${hi_idx})
-    or (c.set_prefix >= ${lo_idx} and c.set_prefix < ${hi_idx})
-    or lower(c.card_number) = ${lo_idx}
-    or lower(c.card_number) like ${lo_idx} || '%')
-  and ($3='' or ($3='card' and c.product_type in ('card','jumbo')) or c.product_type=$3)
-  and (not $4 or (c.item_kind='product' and coalesce(c.product_type,'')<>'jumbo')))
-  select m.card_id from matched m{outer}
-  order by {ranking},
-  case when not $4 and $3<>'sealed' and m.item_kind='single' then 0 else 1 end,m.search_weight desc,m.imported_at desc nulls last,m.card_id desc limit $5 offset $6"#
-                );
-                let mut statement = sqlx::query_scalar::<_, i64>(&prefix_sql)
-                    .bind(&phrase)
-                    .bind(&like)
-                    .bind(product_type)
-                    .bind(product_only)
-                    .bind(limit + 1)
-                    .bind(offset);
-                for token in &tokens {
-                    statement = statement.bind(crate::game_search::like_pattern(token));
-                }
-                statement = statement.bind(&tokens[0]).bind(&hi);
-                fast_ids = match statement.fetch_all(pool).await {
-                    Ok(r) => r,
-                    Err(e) => return crate::catalog_api::failure(&e),
-                };
-            }
-        }
-        let mut use_fallback = fast_ids.is_empty();
-        if use_fallback && ran_fast && offset > 0 {
-            // Page 2+ with an empty fast pass: page 1 either ran the fast pass
-            // and simply did not reach this page — then the empty page is right —
-            // or the fast pass matched nothing and page 1 used the fallback —
-            // then page 2 must use it too. Probe the fast candidate set to tell
-            // the two apart instead of guessing from the offset.
-            if let Some(probe_pred) =
-                crate::game_search::Coverage::fast_trgm_predicate(&phrase, "$1", 2, &idx_tokens)
-            {
-                let probe_sql = format!(
-                    r#"select exists(
- select 1 from public.marketplace_search_candidates c
- where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null{print}
-  and ({probe_pred}))"#
-                );
-                let mut probe = sqlx::query_scalar::<_, bool>(&probe_sql).bind(&like);
-                for token in &trigrams {
-                    probe = probe.bind(crate::game_search::like_pattern(token));
-                }
-                let fast_has_rows: bool = match probe.fetch_one(pool).await {
-                    Ok(v) => v,
-                    Err(e) => return crate::catalog_api::failure(&e),
-                };
-                use_fallback = !fast_has_rows;
-            }
-        }
-        if use_fallback {
-            let sql = format!(
-                r#"select m.card_id from (
-  select c.card_id,c.item_kind,c.product_type,c.search_weight,c.imported_at,
-   replace(lower(c.name),'-','') as nflat,replace(lower(coalesce(c.set_name,'')),'-','') as sflat,replace(lower(c.search_text),'-','') as tflat
-  from public.marketplace_search_candidates c
-  where coalesce(c.cdn_image_url,c.preview_image_url,c.image_url) is not null{print}) m
-  where ({predicate})
-  and ($3='' or ($3='card' and m.product_type in ('card','jumbo')) or m.product_type=$3)
-  and (not $4 or (m.item_kind='product' and coalesce(m.product_type,'')<>'jumbo'))
-  order by {ranking},
-  case when not $4 and $3<>'sealed' and m.item_kind='single' then 0 else 1 end,m.search_weight desc,m.imported_at desc nulls last,m.card_id desc limit $5 offset $6"#,
-                predicate = coverage.predicate("$1", "$2"),
-            );
+        let mut use_fallback = true;
+        if let Some(scan) = &scan {
+            let sql = fast_page_sql(&coverage, &scan.condition, &print);
             let mut statement = sqlx::query_scalar::<_, i64>(&sql)
                 .bind(&phrase)
                 .bind(&like)
@@ -889,8 +828,53 @@ pub(crate) async fn sql_search_page(
                 .bind(product_only)
                 .bind(limit + 1)
                 .bind(offset);
-            for token in &tokens {
-                statement = statement.bind(crate::game_search::like_pattern(token));
+            for pattern in coverage.patterns() {
+                statement = statement.bind(pattern);
+            }
+            for value in &scan.values {
+                statement = statement.bind(value);
+            }
+            fast_ids = match statement.fetch_all(pool).await {
+                Ok(r) => r,
+                Err(e) => return crate::catalog_api::failure(&e),
+            };
+            use_fallback = fast_ids.is_empty();
+            if use_fallback && offset > 0 {
+                // Page 2+ with an empty fast pass: page 1 either ran the fast pass
+                // and simply did not reach this page — then the empty page is right —
+                // or the fast pass matched nothing and page 1 used the fallback —
+                // then page 2 must use it too. Ask the fast pass for its first row to
+                // tell the two apart instead of guessing from the offset.
+                let mut probe = sqlx::query_scalar::<_, i64>(&sql)
+                    .bind(&phrase)
+                    .bind(&like)
+                    .bind(product_type)
+                    .bind(product_only)
+                    .bind(1_i64)
+                    .bind(0_i64);
+                for pattern in coverage.patterns() {
+                    probe = probe.bind(pattern);
+                }
+                for value in &scan.values {
+                    probe = probe.bind(value);
+                }
+                use_fallback = match probe.fetch_optional(pool).await {
+                    Ok(row) => row.is_none(),
+                    Err(e) => return crate::catalog_api::failure(&e),
+                };
+            }
+        }
+        if use_fallback {
+            let sql = fallback_page_sql(&coverage, &print);
+            let mut statement = sqlx::query_scalar::<_, i64>(&sql)
+                .bind(&phrase)
+                .bind(&like)
+                .bind(product_type)
+                .bind(product_only)
+                .bind(limit + 1)
+                .bind(offset);
+            for pattern in coverage.patterns() {
+                statement = statement.bind(pattern);
             }
             match statement.fetch_all(pool).await {
                 Ok(r) => r,
@@ -1070,6 +1054,23 @@ mod facet_tests {
     }
 
     #[test]
+    fn a_closing_letter_is_asked_as_a_card_first() {
+        let readings = query_readings("black bolt n", "all");
+        assert_eq!(readings.len(), 2);
+        assert!(!readings[0].contains('~'), "{}", readings[0]);
+        assert!(readings[0].contains("@name:n"), "{}", readings[0]);
+        assert!(readings[1].contains("~(@name:n"), "{}", readings[1]);
+        for query in ["n black", "charizard ex", "charizard s", "n"] {
+            assert_eq!(
+                query_readings(query, "all"),
+                [redis_search_query(query, "all")],
+                "{query}"
+            );
+        }
+        assert!(query_readings("...", "all").is_empty());
+    }
+
+    #[test]
     fn oversized_product_type_normalizes_for_singles_and_jumbo() {
         assert_eq!(normalize_product_type("single"), "card");
         assert_eq!(normalize_product_type("oversized"), "jumbo");
@@ -1080,5 +1081,59 @@ mod facet_tests {
         assert!(!matches_product_type("booster_box", "card"));
         assert!(matches_product_type("jumbo", "jumbo"));
         assert!(!matches_product_type("card", "jumbo"));
+    }
+}
+
+#[cfg(test)]
+mod satellite_sql_tests {
+    use super::{fallback_page_sql, fast_page_sql};
+    use crate::game_search::{query_tokens, Coverage, FastScan};
+
+    /// The highest `$n` in `sql`: what the caller has to bind.
+    fn placeholders(sql: &str) -> usize {
+        sql.split('$')
+            .skip(1)
+            .filter_map(|rest| {
+                let digits = rest.find(|ch: char| !ch.is_ascii_digit())?;
+                rest[..digits].parse::<usize>().ok()
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn every_placeholder_is_bound_in_both_passes() {
+        for typed in [
+            "v",
+            "cc",
+            "bfm",
+            "d.d. crow",
+            "s snake",
+            "k bt",
+            "x unstable",
+            "luffy op01",
+            "03",
+        ] {
+            let tokens = query_tokens(typed);
+            let first = 7 + tokens.len();
+            let coverage = Coverage::new(&tokens, 7);
+            let scan = FastScan::new(typed, &tokens, first)
+                .map(|scan| scan.or_collector_number(&tokens, first))
+                .unwrap_or_else(|| panic!("{typed} has no indexed pass"));
+            let fast = fast_page_sql(&coverage, &scan.condition, "\n  and (c.set_name <> '')");
+            assert_eq!(
+                placeholders(&fast),
+                first + scan.values.len() - 1,
+                "{typed}: {fast}"
+            );
+            assert!(fast.contains(&coverage.filter()), "{typed}");
+            assert!(fast.contains("\n  and (c.set_name <> '')"), "{typed}");
+            assert_eq!(coverage.patterns().count(), tokens.len());
+            assert_eq!(
+                placeholders(&fallback_page_sql(&coverage, "")),
+                first - 1,
+                "{typed}"
+            );
+        }
     }
 }
