@@ -493,11 +493,10 @@ export default function SearchBox(props) {
       if (activeGame().id === gameId && data) setTrendingLive(data);
     }).catch(() => {});
   };
-  createEffect(() => {
-    const gameId = activeGame().id;
+  createEffect(() => activeGame().id, (gameId) => {
     const cached = peekTrendingSearches(gameId);
     setTrendingLive(cached || null);
-    if (open()) refreshTrending(gameId);
+    if (untrack(open)) refreshTrending(gameId);
   });
   const trendingState = createMemo(() => resolveTrendingChips(trendingLive()?.items, activeGame().id, 5));
   const trendingChips = createMemo(() => trendingState().chips);
