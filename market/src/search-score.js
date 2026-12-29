@@ -144,7 +144,14 @@ export function nameTokens(display) {
   const merged = [];
   for (const word of words) {
     if (word === 's' && merged.length) {
-      merged[merged.length - 1] += 's';
+      const head = merged.pop();
+      // A one-letter head is reachable only as its own word: short tokens stay
+      // exact-only below, so `N's Plan` must also expose `n` or the card never
+      // answers `n black`. Longer heads keep their prefix reading.
+      if (head.length === 1) {
+        merged.push(head);
+      }
+      merged.push(`${head}s`);
       continue;
     }
     merged.push(word);
