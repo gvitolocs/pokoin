@@ -7813,20 +7813,22 @@ span.shop-flag {
   flex: 1 1 12rem;
   min-width: 0;
   justify-content: flex-end;
-  /* The set wordmark arrives with the set info, after the symbol is already
-     painted. `align-items: flex-end` on .page-head pins the box's bottom, so the
-     growth moved its top and jolted the browse bar and grid below (CLS 0.129 at
-     t=300ms on the set desks). Reserving the mark's own height keeps the box, and
-     therefore the desk, still. `align-content` holds the line to the bottom so a
-     set with no wordmark looks exactly as it did: the symbol was, and stays,
-     flush with the head's baseline rather than centred in the reserved strip. */
-  min-height: 5.25rem;
   align-content: flex-end;
+}
+
+/* The set mark sits in the title row now, so this box only ever holds the
+   wordmark — and only sets that have one reserve its strip. The wordmark arrives
+   with the set info, after the name is already painted: `align-items: flex-end` on
+   .page-head pins the box's bottom, so its growth moved the top and jolted the
+   browse bar and grid below (CLS 0.129 at t=300ms on the set desks). Reserving the
+   mark's own height from the frame that mounts it keeps the desk still. */
+.set-desk .page-actions:has(.set-wordmark) {
+  min-height: 5.25rem;
 }
 
 @media (max-width: 480px) {
   /* .set-wordmark drops to 4.25rem in the stacked head (desk.css). */
-  .set-desk .page-actions { min-height: 4.25rem; }
+  .set-desk .page-actions:has(.set-wordmark) { min-height: 4.25rem; }
 }
 
 .set-wordmark {
@@ -7839,20 +7841,39 @@ span.shop-flag {
   cursor: grab;
 }
 
-.set-sym-wrap {
-  width: 3rem;
-  height: 3rem;
+/* The set mark beside the H1: a quiet badge, not the glowing filter toggle. Its
+   own frame so it pairs with the circular print flag on the other side. Scoped to
+   the title row because a bare `.set-shortcut` is resized at every breakpoint
+   elsewhere, and this mark should hold still with the type. */
+.page-title .set-title-mark {
+  flex: none;
+  width: 2.35rem;
+  height: 2.35rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  border-color: var(--g5);
+  background: var(--g2);
 }
 
-.set-sym {
-  width: 48px;
-  height: 48px;
+.page-title .set-title-mark .set-sym {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
   object-fit: contain;
 }
 
-.set-sym-wrap .set-sym {
-  width: 100%;
-  height: 100%;
+/* A satellite set with no symbol art (EB-05 → EHEV) keeps the dark code plate,
+   sized up so it reads as a badge next to the title rather than a list-row chip. */
+.page-title .set-title-mark:has(.set-shortcut-code) {
+  border-radius: 0.5rem;
+}
+
+.page-title .set-title-mark .set-shortcut-code {
+  font-size: 0.72rem;
+  letter-spacing: 0.03em;
 }
 
 dialog.zoom:not([open]) {

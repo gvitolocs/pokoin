@@ -25,6 +25,10 @@ import { rememberView, restoreScroll, restoredView } from '../lib/scroll-restore
 
 const VIEW_KEY = 'pokoin.expansionView';
 
+/** Sets whose printed symbol is the franchise logo itself, so its wordmark is that
+    same artwork: painting both would show two identical logos on the head. */
+const NO_DISTINCT_SYMBOL_SLUGS = new Set(['base-set']);
+
 /** The three-state menus: their rows are fixed, only the value moves. */
 const REVERSE_OPTIONS = [
   { value: 'any', label: 'Reverse: any', iconSrc: rarityIconSrc('reverse'), iconMuted: true },
@@ -243,6 +247,9 @@ function SetDesk(props) {
   const tilesReady = () => expansionTilesReady(info(), slug, name());
   const loading = () => !error() && !tilesReady();
   const wordmark = () => expansionLogoSrc(info()?.expansion || { slug, name: name() });
+  // The set mark belongs beside the set name; a set whose mark only repeats its
+  // wordmark keeps the wordmark alone.
+  const showTitleMark = () => !(wordmark() && NO_DISTINCT_SYMBOL_SLUGS.has(slug));
   const printFlag = () => printFlagFromNationality(resolveExpansionNationality({
     ...(info()?.expansion || {}),
     slug,
@@ -358,7 +365,23 @@ function SetDesk(props) {
     <div class="page desk set-desk" aria-busy={loading() ? 'true' : undefined}>
       <SeoHead title={setSeoTitle(name())} description={ledeText()} canonical={`/marketplace/sets/${slug}`} />
       <SeoCrumbs items={crumbs()} />
-      <PageHead kicker="Set" title={name()} lede={lede()} printFlag={printFlag()}>
+      <PageHead
+        kicker="Set"
+        title={name()}
+        lede={lede()}
+        printFlag={printFlag()}
+        titleMark={showTitleMark() ? (
+          /* Trainer Kit halves: the mascot stamp is the set mark (ExpansionMark). */
+          <span class="set-shortcut set-title-mark" aria-hidden="true">
+            <ExpansionMark
+              class="set-sym"
+              slug={slug}
+              setName={name()}
+              symbolUrl={info()?.expansion?.defaultSymbolUrl || info()?.expansion?.symbolImageUrl}
+            />
+          </span>
+        ) : null}
+      >
         <Show when={wordmark()}>
           <img
             class="set-wordmark"
@@ -374,15 +397,6 @@ function SetDesk(props) {
             }))}
           />
         </Show>
-        {/* Trainer Kit halves: the mascot stamp is the set mark (ExpansionMark). */}
-        <span class="set-shortcut is-on set-sym-wrap" aria-hidden="true">
-          <ExpansionMark
-            class="set-sym"
-            slug={slug}
-            setName={name()}
-            symbolUrl={info()?.expansion?.defaultSymbolUrl || info()?.expansion?.symbolImageUrl}
-          />
-        </span>
       </PageHead>
       <form
         class="set-browse"
