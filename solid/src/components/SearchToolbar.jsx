@@ -1,5 +1,8 @@
-import { createEffect, For, Show } from 'solid-js';
-import { PRINT_LANGS, setPrintLang } from '@market/locale.js';
+import { Show } from 'solid-js';
+import { PRINT_LANGS, flagSrc, setPrintLang } from '@market/locale.js';
+import { publicAssetSrc, rarityAssetForName } from '@market/filter-icons.js';
+import ExpansionMark from './ExpansionMark.jsx';
+import FilterMenu from './FilterMenu.jsx';
 import { printLang } from '../stores/locale.js';
 
 function FieldLabel(props) {
@@ -10,32 +13,20 @@ function FieldLabel(props) {
   );
 }
 
-/**
- * Keeps a select on its value after its options change. A rarity or set
- * restored on back arrives before the results that list it; React re-applies
- * `value` on every render, so do the same — and like React DOM, a value with
- * no option shows the first one. Call in the component body; bind the
- * returned callback as the select's ref.
- */
-function syncSelect(value, options) {
-  let el;
-  const apply = (next) => {
-    if (!el) return;
-    el.value = next;
-    if (el.selectedIndex < 0 && el.options.length) el.selectedIndex = 0;
-  };
-  createEffect(() => [value(), options ? options() : null], ([next]) => {
-    apply(next);
-  });
-  return (node) => {
-    el = node;
-  };
-}
+const TYPE_OPTIONS = [
+  { value: 'all', label: 'All types', icon: 'layers' },
+  { value: 'singles', label: 'Singles', icon: 'card' },
+  { value: 'sealed', label: 'Sealed', iconSrc: publicAssetSrc('brand/flex/flex-box.svg') },
+];
 
 /**
- * Print / Sort / (Type) / Rarity / Set selects.
+ * Print / Sort / (Type) / Rarity / Set menus.
  *
- * The print select is the page's game's own: `printOptions`, `printValue`,
+ * Each leads with the mark of what it picks — a region flag, a rarity finish, an
+ * expansion symbol — which a native `<select>` cannot show, so these are
+ * `FilterMenu` listboxes.
+ *
+ * The print menu is the page's game's own: `printOptions`, `printValue`,
  * `onPrint` and `printLabel` come from print-config.js, so a Yu-Gi-Oh! toolbar
  * reads "Region: TCG / OCG" and a game with no print editions is passed no
  * `showPrint` at all. Left alone they are Pokémon's, which is what every page
@@ -47,60 +38,84 @@ export default function SearchToolbar(props) {
   const printOptions = () => (typeof props.printOptions === 'function' ? props.printOptions() : props.printOptions) || PRINT_LANGS;
   const printValue = () => (typeof props.printValue === 'function' ? props.printValue() : props.printValue) ?? printLang();
   const printLabel = () => props.printLabel || 'Print';
-  const printRef = syncSelect(printValue, printOptions);
-  const sortRef = syncSelect(() => props.sort);
-  const typeRef = syncSelect(() => props.type ?? 'all');
-  const rarityRef = syncSelect(() => props.rarity, rarities);
-  const setRef = syncSelect(() => props.setName, sets);
   const showPokedex = () => props.showPokedex !== false;
+  const printMenu = () => printOptions().map((item) => ({
+    value: item.code,
+    label: item.label,
+    tag: item.tag || (item.flag ? item.flag.toUpperCase() : 'ALL'),
+    ...(item.flag
+      ? { iconSrc: flagSrc(item.flag), iconClass: 'is-flag' }
+      : { icon: 'globe' }),
+  }));
+  const sortMenu = () => [
+    { value: 'match', label: 'Best match', icon: 'sparkle' },
+    ...(showPokedex() ? [{ value: 'pokedex', label: 'Pokédex', iconSrc: publicAssetSrc('games/pokemon.svg') }] : []),
+    { value: 'price-asc', label: 'Price: low', icon: 'price-asc' },
+    { value: 'price-desc', label: 'Price: high', icon: 'price-desc' },
+    ...(props.showMovers ? [{ value: 'movers', label: 'Biggest price change', icon: 'movers' }] : []),
+    { value: 'name', label: 'Name', icon: 'alpha' },
+  ];
+  const rarityMenu = () => [
+    { value: '', label: 'All rarities', icon: 'sparkle' },
+    ...rarities().map((name) => ({ value: name, label: name, iconSrc: rarityAssetForName(name) })),
+  ];
+  const setMenu = () => [
+    { value: '', label: 'All expansions', icon: 'layers' },
+    ...sets().map((name) => ({
+      value: name,
+      label: name,
+      renderIcon: () => <span class="filter-menu-exp-mark"><ExpansionMark setName={name} /></span>,
+    })),
+  ];
   return (
     <div class="toolbar-right">
       <Show when={props.showPrint}>
         <label class="sort">
           <FieldLabel compact={props.compact}>{printLabel()}</FieldLabel>
-          <select
-            aria-label={`Card ${printLabel().toLowerCase()}`}
-            ref={printRef}
-            onChange={(event) => (props.onPrint || setPrintLang)(event.target.value)}
-          >
-            <For each={printOptions()}>{(item) => <option value={item.code}>{item.label}</option>}</For>
-          </select>
+          <FilterMenu
+            name={`Card ${printLabel().toLowerCase()}`}
+            value={printValue()}
+            options={printMenu()}
+            onChange={(code) => (props.onPrint || setPrintLang)(code)}
+            active={printValue() !== 'all'}
+          />
         </label>
       </Show>
       <label class="sort">
         <FieldLabel compact={props.compact}>Sort</FieldLabel>
-        <select ref={sortRef} onChange={(event) => props.onSort(event.target.value)}>
-          <option value="match">Best match</option>
-          <Show when={showPokedex()}><option value="pokedex">Pokédex</option></Show>
-          <option value="price-asc">Price: low</option>
-          <option value="price-desc">Price: high</option>
-          <Show when={props.showMovers}><option value="movers">Biggest price change</option></Show>
-          <option value="name">Name</option>
-        </select>
+        <FilterMenu name="Sort" value={props.sort} options={sortMenu()} onChange={props.onSort} />
       </label>
       <Show when={typeof props.onType === 'function'}>
         <label class="sort">
           <FieldLabel compact={props.compact}>Type</FieldLabel>
-          <select ref={typeRef} onChange={(event) => props.onType(event.target.value)}>
-            <option value="all">All types</option>
-            <option value="singles">Singles</option>
-            <option value="sealed">Sealed</option>
-          </select>
+          <FilterMenu
+            name="Type"
+            value={(props.type ?? 'all')}
+            options={TYPE_OPTIONS}
+            onChange={props.onType}
+            active={(props.type ?? 'all') !== 'all'}
+          />
         </label>
       </Show>
       <label class="sort">
         <FieldLabel compact={props.compact}>Rarity</FieldLabel>
-        <select ref={rarityRef} onChange={(event) => props.onRarity(event.target.value)}>
-          <option value="">All rarities</option>
-          <For each={rarities()}>{(value) => <option value={value}>{value}</option>}</For>
-        </select>
+        <FilterMenu
+          name="Rarity"
+          value={props.rarity}
+          options={rarityMenu()}
+          onChange={props.onRarity}
+          active={Boolean(props.rarity)}
+        />
       </label>
       <label class="sort">
         <FieldLabel compact={props.compact}>Expansion</FieldLabel>
-        <select ref={setRef} onChange={(event) => props.onSet(event.target.value)}>
-          <option value="">All expansions</option>
-          <For each={sets()}>{(value) => <option value={value}>{value}</option>}</For>
-        </select>
+        <FilterMenu
+          name="Expansion"
+          value={props.setName}
+          options={setMenu()}
+          onChange={props.onSet}
+          active={Boolean(props.setName)}
+        />
       </label>
       <Show when={props.filtersOn}>
         <button class="linkish" type="button" onClick={() => props.onClear()}>
