@@ -35,8 +35,18 @@ export const BLEED_CATALOG_RE = /illustration\s*rare|full\s*art|full-art|fullart
 /** SM Alternate Art Promo (Sightseer 189a) keeps the illustration window — not FA bleed. */
 export const ALTERNATE_ART_PROMO_WINDOW_RE = /alternate\s*art\s*promo/i;
 
-/** XY-era Full Art EX often catalog as Ultra Rare n/m near set end (no Full-Art token). */
-export function isUltraRareFaEx(name, number) {
+const POST_XY_EX_ERAS = new Set([
+  'Sun & Moon',
+  'Sword & Shield',
+  'Scarlet & Violet',
+  'Mega Evolution',
+]);
+
+/** XY/BW-era Full Art EX often catalog as Ultra Rare n/m near set end (no Full-Art token).
+ * Post-XY eras (Scarlet & Violet, Mega Evolution) print regular framed ex inside n<=m
+ * (e.g. Stellar Crown Terapagos ex 128/142, MEGA Start Deck 100 630/742); Full Art ex
+ * in those eras are always secret-numbered (n > m). */
+export function isUltraRareFaEx(name, number, card = null) {
   const nameS = String(name || "");
   if (!/\bex\b/i.test(nameS)) return false;
   const hay = String(number || "");
@@ -47,6 +57,11 @@ export function isUltraRareFaEx(name, number) {
   const m = Number(matches.at(-1)[2]);
   if (!m) return false;
   if (n > m) return true;
+  if (card) {
+    const eraHay = `${card?.slug || ''} ${card?.set || card?.set_name || card?.expansion_name || ''}`;
+    const era = matchTcgEra(eraHay);
+    if (era && POST_XY_EX_ERAS.has(era)) return false;
+  }
   // Full-art Mega EX is the Ultra Rare near the end of the set (Evolutions
   // M Venusaur-EX 100/108, BREAKthrough M Mewtwo-EX 159/162). The framed
   // Mega EX is the low collector (2/108, 63/162) and stays a window.
@@ -459,7 +474,7 @@ export function catalogArtLayout(card) {
   if (isExSecretBleed(card)) {
     return 'bleed';
   }
-  if (isUltraRareFaEx(card?.name || card?.english_name, catalogHay(card))) {
+  if (isUltraRareFaEx(card?.name || card?.english_name, catalogHay(card), card)) {
     return 'bleed';
   }
   const hay = catalogHay(card);
@@ -534,7 +549,7 @@ export function resolveArtLayout(card) {
   if (isExSecretBleed(card)) {
     return 'bleed';
   }
-  if (isUltraRareFaEx(card?.name || card?.english_name, catalogHay(card))) {
+  if (isUltraRareFaEx(card?.name || card?.english_name, catalogHay(card), card)) {
     return 'bleed';
   }
   const stored = storedLayout(card);
