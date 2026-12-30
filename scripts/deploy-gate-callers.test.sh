@@ -61,6 +61,12 @@ STUB
 chmod +x "$t/clone/scripts/build-web.sh"
 echo 'process.exit(0)' > "$t/clone/scripts/carry-web-release-chunks.mjs"
 echo 'process.exit(0)' > "$t/clone/scripts/write-cloudflare-web-routing.mjs"
+# The pair check reads the live site, which this test has no stand-in for: it answers that the build
+# needs no files version, so the upload and the promote both stay on the one-step path they had before.
+cat > "$t/clone/scripts/two-step-web-release.mjs" << 'STUB'
+console.log('two-step: files-version no (stub)');
+process.exit(0);
+STUB
 echo x > "$t/clone/README.md"
 gitq -C "$t/clone" add -A
 gitq -C "$t/clone" commit -q -m c0

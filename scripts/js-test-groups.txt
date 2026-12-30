@@ -8,5 +8,5 @@
 # scripts/js-test-inventory.sh reads the same globs, so a job and the check that every test file is run cannot drift
 # apart. In a glob, * stops at a slash, ** crosses slashes, and a leading ! excludes. Several globs are separated by a
 # space. The gate job `js-gate` needs one job per line here.
-market	.	node --test	market/src/*.test.js scripts/sql/*.test.js scripts/catalogue-import-check.test.cjs scripts/carry-web-release-chunks.test.mjs workers/*.test.js
+market	.	node --test	market/src/*.test.js scripts/sql/*.test.js scripts/catalogue-import-check.test.cjs scripts/carry-web-release-chunks.test.mjs scripts/two-step-web-release.test.mjs workers/*.test.js
 solid	solid	node --test	solid/src/**/*.test.js

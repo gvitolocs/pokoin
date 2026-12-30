@@ -48,9 +48,14 @@ One run does four steps, in this order. `log/results.log` gets one line per step
    read-only). A deploy must never move them. A difference is `failed settings` and the run stops there: the website and the
    job get nothing.
 9. **Website**: when the files the website build reads changed since the sha of the last promoted version, run
-   `scripts/publish-web.sh <sha>`, read the version id and its preview URL back from its output, and ask the preview for `/`
+   `scripts/publish-web.sh <sha>`, read the version id and its preview URL back from its output — the **first** ones it
+   prints, which are the final version's, since the same run then uploads that build's files version too
+   (`WEB_HOST.md`, "The two steps") — and ask the preview for `/`
    and for `/marketplace`. Only when both answer 200 with HTML: `scripts/publish-web.sh --promote <id>`, then check
-   `WEB_LIVE_URL` answers 200. A failed preview is never promoted, so a bad build never gets traffic.
+   `WEB_LIVE_URL` answers 200. That promote deploys the files version, waits about a minute for the new chunks to answer
+   from the live site, and only then gives the version traffic, so the step is slower than one deploy by design; a
+   promote that stops in the middle leaves the files version live and counts as `failed website`, never as a silent pass.
+   A failed preview is never promoted, so a bad build never gets traffic.
 10. **Nightly job**: when `scripts/run-all-cardtrader-daily.sh`, or one of the `scripts/` files it sources or calls, changed
     since the checkout in `~/pokoin-deploy/cardtrader-daily` last moved, run `scripts/deploy-cardtrader-daily-checkout.sh <sha>`
     — but only when that job's own lock file is free. If the job is running, the step is `skipped job` with that reason: this
