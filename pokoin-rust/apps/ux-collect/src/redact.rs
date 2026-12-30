@@ -461,6 +461,7 @@ pub const ROUTE_PATTERNS: &[&str] = &[
     "/api/money-request",
     "/api/news-event",
     "/api/news-stats",
+    "/api/ops/pokoin-overview",
     "/api/poko-market",
     "/api/poko/news",
     "/api/powertools-connect",
