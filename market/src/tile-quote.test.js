@@ -5,6 +5,7 @@ import { createAskFlow } from './cart-add.js';
 import {
   askFromCard, bidFromCard, trendFromCard, sortTopMoversFirst, facetLabel,
   quoteAmount, askHalf, sellQuery, buyQuery, medianSoldPkn, TREND_MIN_DAYS,
+  compareTileShownPrice, tileShownPricePkn,
 } from './tile-quote.js';
 
 const listing = (id, pricePkn, condition, language, extra = {}) => ({
@@ -378,4 +379,37 @@ test('sortTopMoversFirst ranks evidenced movers by |pct| descending and preserve
   // Original array is never mutated.
   assert.equal(input[0].id, 'flat');
   assert.deepEqual(sortTopMoversFirst(null), []);
+});
+
+// ------------------------------------------- the figure the tile shows, and its order
+
+test('tileShownPricePkn is the ask the tile paints, else the median it labels "Last sold"', () => {
+  assert.equal(tileShownPricePkn({ offers: [listing('nm-en', 400, 'NM', 'EN'), listing('ex-de', 900, 'EX', 'DE')] }), 400);
+  assert.equal(tileShownPricePkn({ askListingId: 'l1', askPricePkn: 700, offers: 3 }), 700);
+  // A cheaper CardTrader figure is on the tile too — as a link or as labelled text.
+  assert.equal(tileShownPricePkn({ offers: [liveCt('cardtrader:live:c1', 350, 'NM', 'EN')] }), 350);
+  assert.equal(tileShownPricePkn({ askLinkPricePkn: 300 }), 300);
+  assert.equal(tileShownPricePkn({ medianSoldEur: 2 }), 400);
+  // The ask outranks the median, exactly as askHalf paints the button not "Last sold".
+  assert.equal(tileShownPricePkn({ askListingId: 'l1', askPricePkn: 700, medianSoldEur: 2 }), 700);
+});
+
+test('tileShownPricePkn is null where the tile shows no amount, never a market figure', () => {
+  // A combined `price` with no listing behind it reads "No offers" on the tile, so
+  // there is nothing there to order by. This is the figure the price sort used to take.
+  assert.equal(tileShownPricePkn({ price: 5000, lowest_price_pkn: 5000 }), null);
+  assert.equal(tileShownPricePkn({ askListingId: '', askPricePkn: 0, medianSoldEur: 0 }), null);
+  assert.equal(tileShownPricePkn({}), null);
+  assert.equal(tileShownPricePkn(null), null);
+});
+
+test('compareTileShownPrice sends an unpriced row last in both directions, ties equal prices', () => {
+  const ask = { askListingId: 'l1', askPricePkn: 700 };
+  const sold = { medianSoldEur: 2 }; // 400 PKN
+  const none = { price: 5000 };
+  assert.ok(compareTileShownPrice(sold, ask) < 0, 'low: 400 before 700');
+  assert.ok(compareTileShownPrice(ask, sold) > 0, 'high: 700 before 400');
+  assert.equal(compareTileShownPrice(sold, { medianSoldEur: 2 }), 0, 'an equal figure stays a tie');
+  assert.ok(compareTileShownPrice(none, ask) > 0, 'low: a tile without a price goes last');
+  assert.ok(compareTileShownPrice(none, ask, { desc: true }) > 0, 'high: it goes last as well');
 });

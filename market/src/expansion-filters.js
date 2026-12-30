@@ -1,11 +1,12 @@
 import { tilePricePkn } from './pkn.js';
+import { compareTileShownPrice } from './tile-quote.js';
 import {
   collectorSortValue,
   compareSetDeskNumber,
   expansionBlob,
-  isSetDeskCard,
   searchPrintLang,
   searchRarity,
+  setDeskRows,
 } from './search-filters.js';
 import { assignOfficialIndexes, officialListFor } from './set-official-lists.js';
 
@@ -40,7 +41,7 @@ export function filterExpansionCards(cards, {
   expansionName = '',
 } = {}) {
   const needle = String(query || '').trim().toLowerCase();
-  let rows = (cards || []).filter(isSetDeskCard);
+  let rows = setDeskRows(cards);
   if (needle) {
     rows = rows.filter((card) => expansionBlob(card).includes(needle));
   }
@@ -65,10 +66,14 @@ export function filterExpansionCards(cards, {
   } else if (listed === 'no') {
     rows = rows.filter((card) => !((tilePricePkn(card) || 0) > 0 || card.isMarketAvailable || card.inStock));
   }
+  // Price order is the figure the tile paints (`tileShownPricePkn`), so "Price:
+  // high" never puts a card above another whose tile shows a bigger number. Two
+  // tiles that show the same price, or neither shows one, fall back to the set's
+  // number order instead of the payload's `card_id desc` arrival order.
   if (sort === 'price-asc') {
-    rows.sort((a, b) => (tilePricePkn(a) || Infinity) - (tilePricePkn(b) || Infinity));
+    rows.sort((a, b) => compareTileShownPrice(a, b) || compareSetDeskNumber(a, b));
   } else if (sort === 'price-desc') {
-    rows.sort((a, b) => (tilePricePkn(b) || 0) - (tilePricePkn(a) || 0));
+    rows.sort((a, b) => compareTileShownPrice(a, b, { desc: true }) || compareSetDeskNumber(a, b));
   } else if (sort === 'name') {
     rows.sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''))
       || collectorSortValue(a) - collectorSortValue(b));
