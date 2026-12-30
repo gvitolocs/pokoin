@@ -61,7 +61,7 @@
     { "comp": "beforeToggles", "strategy": { "match": { "condition": false, "language": false, "finish": false, "firstEdition": false } }, "compPkn": 13.5, "target": 13.5 },
     { "comp": "beforeToggles", "strategy": { "match": { "condition": true, "language": false, "finish": false, "firstEdition": false } }, "compPkn": null, "target": null },
     { "comp": "spiderling", "strategy": { "action": "undercut", "amountPct": 90, "minPkn": 5, "rounding": "down" }, "compPkn": 25.56, "target": 5 },
-    { "comp": "spiderling", "strategy": { "action": "undercut", "amountPkn": 30 }, "compPkn": 25.56, "target": null },
+    { "comp": "spiderling", "strategy": { "action": "undercut", "amountPkn": 30 }, "compPkn": 25.56, "target": 4 },
     { "comp": "spiderling", "strategy": { "rounding": "none", "action": "premium", "amountPct": 3.3 }, "compPkn": 25.56, "target": 26.4 },
     { "comp": "empty", "strategy": {}, "compPkn": null, "target": null },
     { "comp": "allSources", "strategy": { "basis": "sold", "rounding": "integer", "minPkn": 1 }, "compPkn": 40.04, "target": 40 },

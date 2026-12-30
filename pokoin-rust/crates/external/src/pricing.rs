@@ -6,7 +6,8 @@
 //!   to price: a market number (`source`, `basis`, `feeExclusive`, and on
 //!   CardTrader offers the `zeroOnly` CardTrader Zero restriction), an
 //!   `action` (match, undercut, premium by `amountPct` % and `amountPkn`),
-//!   `rounding`, a floor (`minPkn`) and `activatePaused`. Names are unique per
+//!   `rounding`, a floor (`minPkn`, which never acts under 4 PKN) and
+//!   `activatePaused`. Names are unique per
 //!   seller, ignoring case. Strategies have no scope any more: the seller
 //!   picks the listings by putting them in a group.
 //! - A **pricing group** (`seller_pricing_groups`, scripts/sql/138) is a named
@@ -784,15 +785,48 @@ fn rounding_of(strategy: &Value) -> Rounding {
     }
 }
 
-/// Target PKN for a comp under this strategy: undercut or premium, then the
-/// rounding and the floor in the verified integer core
-/// (`ct_fees::floor_price_rounded`), then cents. `None` for no comp, a comp
-/// beyond the proofs' range, or a target of 0 or less.
 /// Minimum undercut step: 1 euro cent (2 PKN) so an `undercut` strategy
 /// always lands strictly below the competitor's ask regardless of rounding
 /// or small percentage calculations (unless `minPkn` floor overrides).
 const MIN_UNDERCUT_PKN: f64 = 2.0;
 
+/// The lowest price anything automatic writes: 4 PKN, two euro cents. 1 PKN is
+/// half a cent, so a cheaper price cannot even be shown in money. A strategy's
+/// stored `minPkn` below it keeps its value and behaves as this, a new strategy
+/// starts here, and every other writer of a price nobody typed floors at it
+/// (`lowest_auto_price`, `lowest_auto_price_cents`). The same number in
+/// `pricer.js` (`LOWEST_AUTO_PRICE_PKN`).
+pub const LOWEST_AUTO_PRICE_PKN: f64 = 4.0;
+
+/// The floor a strategy respects: its own `minPkn`, never under
+/// [`LOWEST_AUTO_PRICE_PKN`] (`pricer.js` `strategyFloor`).
+fn strategy_floor(strategy: &Value) -> f64 {
+    number_or(f64_field(strategy, &["minPkn"]), 0.0, 0.0, 1_000_000.0).max(LOWEST_AUTO_PRICE_PKN)
+}
+
+/// One automatic Pokoin price, whole PKN and never below
+/// [`LOWEST_AUTO_PRICE_PKN`]: the CardTrader import and link price net of the
+/// fee (`cardtrader::sync::net_product_prices`, `jobs::net_prices::target_pkn`),
+/// the price store's listing reference the two nightly jobs read
+/// (`facet_store::listing_price`) and the pro-floor reprice
+/// (`jobs::reprice::plan_row_for`). A price a person typed never comes here, and
+/// neither does an ask Pokoin writes to CardTrader itself.
+pub fn lowest_auto_price(pkn: f64) -> f64 {
+    pkn.round().max(LOWEST_AUTO_PRICE_PKN)
+}
+
+/// [`lowest_auto_price`] for a quote answered in euro cents (2 PKN = 1 cent),
+/// the same two cents: `seller_api::facet_quote` and the Card Rails floors.
+pub fn lowest_auto_price_cents(cents: f64) -> i64 {
+    let floor = (LOWEST_AUTO_PRICE_PKN / crate::ct_fees::PKN_PER_CENT as f64) as i64;
+    (cents.round() as i64).max(floor)
+}
+
+/// Target PKN for a comp under this strategy: undercut or premium, then the
+/// rounding and the floor in the verified integer core
+/// (`ct_fees::floor_price_rounded`), then cents. The floor is the strategy's
+/// `minPkn` and never less than [`LOWEST_AUTO_PRICE_PKN`], so a comp that exists
+/// always gives a price: `None` for no comp or a comp beyond the proofs' range.
 pub fn evaluate_strategy_target(comp_pkn: Option<f64>, strategy: &Value) -> Option<f64> {
     let comp =
         comp_pkn.filter(|comp| comp.is_finite() && *comp > 0.0 && *comp <= MAX_ASK_PKN as f64)?;
@@ -804,7 +838,7 @@ pub fn evaluate_strategy_target(comp_pkn: Option<f64>, strategy: &Value) -> Opti
         Some("premium") => comp * (1.0 + pct / 100.0) + flat,
         _ => comp,
     };
-    let floor = number_or(f64_field(strategy, &["minPkn"]), 0.0, 0.0, 1_000_000.0);
+    let floor = strategy_floor(strategy);
     let scaled = |pkn: f64| (pkn * SCALE as f64).round() as i128;
     let floor_scaled = scaled(floor);
     let mut result = floor_price_rounded(scaled(target), rounding_of(strategy), floor_scaled);
@@ -814,9 +848,8 @@ pub fn evaluate_strategy_target(comp_pkn: Option<f64>, strategy: &Value) -> Opti
             result = max_undercut_scaled.max(floor_scaled);
         }
     }
-    if result <= 0 {
-        return None;
-    }
+    // `floor_scaled` is at least 4 PKN, so a comp always lands on a price; the
+    // undercut step above never goes under it either.
     Some(round2(result as f64 / SCALE as f64))
 }
 
@@ -2174,8 +2207,8 @@ mod tests {
         );
         assert_eq!(
             t(3.4, json!({"rounding": "down", "minPkn": 3.5})),
-            Some(3.5),
-            "the floor wins over rounding"
+            Some(4.0),
+            "the lowest automatic price wins over rounding and the stored floor"
         );
         assert_eq!(
             t(
@@ -2186,8 +2219,8 @@ mod tests {
         );
         assert_eq!(
             t(1.0, json!({"action": "undercut", "amountPkn": 5})),
-            None,
-            "never 0 or below"
+            Some(4.0),
+            "a target at 0 or below lands on the lowest automatic price"
         );
         assert_eq!(t(638.0, json!({"action": "undercut"})), Some(636.0));
         assert_eq!(
@@ -2206,8 +2239,8 @@ mod tests {
         );
         assert_eq!(
             t(2.0, json!({"action": "undercut"})),
-            None,
-            "cannot undercut a 1-cent ask"
+            Some(4.0),
+            "a 1-cent ask cannot be undercut, so the answer is the lowest automatic price"
         );
         assert_eq!(
             t(25.56789, json!({"rounding": "none"})),
@@ -2217,6 +2250,112 @@ mod tests {
         assert_eq!(t(1e13, json!({})), None, "beyond the proofs' range");
         assert_eq!(evaluate_strategy_target(None, &json!({})), None);
         assert_eq!(evaluate_strategy_target(Some(0.0), &json!({})), None);
+    }
+
+    /// The cases of the lowest automatic price, the same table as
+    /// `market/src/pricer-floor.test.js`: comps 1, 3, 4, 5, 6 and 22 with match,
+    /// undercut and above; the stored minimum 0, 1, 4 and 10; each rounding.
+    /// `{comp, strategy, target}` — `target` is what the rule answers.
+    fn lowest_price_cases() -> Vec<(f64, Value, Option<f64>)> {
+        // The three actions on one comp: match it, 2 PKN under it, 2 PKN above it.
+        let under = || json!({"action": "undercut", "amountPkn": 2});
+        let above = || json!({"action": "premium", "amountPkn": 2});
+        let under_pct = || json!({"action": "undercut", "amountPct": 10});
+        vec![
+            // Match, undercut and above: a comp always gives a price.
+            (1.0, json!({}), Some(4.0)),
+            (1.0, under(), Some(4.0)),
+            (1.0, above(), Some(4.0)),
+            (3.0, json!({}), Some(4.0)),
+            (3.0, under(), Some(4.0)),
+            (3.0, above(), Some(5.0)),
+            (4.0, json!({}), Some(4.0)),
+            (4.0, under(), Some(4.0)),
+            (4.0, above(), Some(6.0)),
+            (5.0, json!({}), Some(5.0)),
+            // The case the rule is named for: 5 undercut by 2 is 4, not 3.
+            (5.0, under(), Some(4.0)),
+            (5.0, above(), Some(7.0)),
+            (6.0, json!({}), Some(6.0)),
+            (6.0, under(), Some(4.0)),
+            (6.0, above(), Some(8.0)),
+            (22.0, json!({}), Some(22.0)),
+            (22.0, under(), Some(20.0)),
+            (22.0, above(), Some(24.0)),
+            // The stored minimum: under 4 it behaves as 4, over 4 it holds.
+            (3.0, json!({"minPkn": 0}), Some(4.0)),
+            (3.0, json!({"minPkn": 1}), Some(4.0)),
+            (3.0, json!({"minPkn": 4}), Some(4.0)),
+            (3.0, json!({"minPkn": 10}), Some(10.0)),
+            (6.0, json!({"minPkn": 10}), Some(10.0)),
+            (12.0, json!({"minPkn": 10}), Some(12.0)),
+            // Each rounding, with the floor free and with the floor binding.
+            (5.6, json!({"rounding": "none"}), Some(5.6)),
+            (5.6, json!({"rounding": "integer"}), Some(6.0)),
+            (5.6, json!({"rounding": "down"}), Some(5.0)),
+            (5.6, json!({"rounding": "up"}), Some(6.0)),
+            (3.6, json!({"rounding": "none"}), Some(4.0)),
+            (3.6, json!({"rounding": "integer"}), Some(4.0)),
+            (3.6, json!({"rounding": "down"}), Some(4.0)),
+            (3.6, json!({"rounding": "up"}), Some(4.0)),
+            (3.6, json!({"rounding": "down", "minPkn": 10}), Some(10.0)),
+            // An undercut still undercuts whenever the floor lets it.
+            (22.0, under_pct(), Some(19.8)),
+            (
+                22.0,
+                json!({"action": "undercut", "amountPkn": 2, "minPkn": 20}),
+                Some(20.0),
+            ),
+            (
+                6.5,
+                json!({"action": "undercut", "amountPct": 0.05, "rounding": "integer"}),
+                Some(4.5),
+            ),
+        ]
+    }
+
+    #[test]
+    fn the_lowest_automatic_price_holds_on_every_case() {
+        for (comp, strategy, want) in lowest_price_cases() {
+            assert_eq!(
+                evaluate_strategy_target(Some(comp), &strategy),
+                want,
+                "comp {comp} under {strategy}"
+            );
+        }
+        // A comp that exists always gives a price; one that does not still gives none.
+        assert_eq!(evaluate_strategy_target(None, &json!({"minPkn": 1})), None);
+        assert_eq!(
+            evaluate_strategy_target(Some(0.0), &json!({"minPkn": 1})),
+            None
+        );
+        // The writer's clamp: whole PKN, never below the constant (2 cents).
+        assert_eq!(lowest_auto_price(1.0), 4.0);
+        assert_eq!(lowest_auto_price(3.4), 4.0);
+        assert_eq!(lowest_auto_price(4.5), 5.0);
+        assert_eq!(lowest_auto_price(10.4), 10.0);
+        assert_eq!(lowest_auto_price_cents(0.4), 2);
+        assert_eq!(lowest_auto_price_cents(1.0), 2);
+        assert_eq!(lowest_auto_price_cents(2.4), 2);
+        assert_eq!(lowest_auto_price_cents(13.5), 14);
+    }
+
+    #[test]
+    fn a_listing_at_one_pkn_moves_to_the_floor_on_the_next_run() {
+        // No migration: the plan of a listing sitting at 1 PKN answers 4 PKN.
+        assert_eq!(
+            plan_row(
+                &json!({"status": "active", "price_pkn": 1.0}),
+                Some(&json!({"ctMatchedPkn": 1.0})),
+                &json!({"rounding": "integer"})
+            ),
+            PlanOutcome::Change {
+                current: 1.0,
+                comp_pkn: 1.0,
+                target: 4.0,
+                activate: false,
+            }
+        );
     }
 
     #[test]
