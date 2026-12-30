@@ -3,6 +3,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 
 const jsx = readFileSync(new URL('./Expansion.jsx', import.meta.url), 'utf8');
+const cover = readFileSync(new URL('../components/SetCoverTile.jsx', import.meta.url), 'utf8');
 const badge = readFileSync(new URL('../components/SetOwnershipBadge.jsx', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../../../market/src/desk.css', import.meta.url), 'utf8');
 const styles = readFileSync(new URL('../../../market/src/styles.css', import.meta.url), 'utf8');
@@ -73,25 +74,27 @@ test('the artist and species desks keep the shared browse bar grid', () => {
   assert.doesNotMatch(hub, /\bset-desk\b/);
 });
 
-test('the set desk header omits the card-count lede and renders the title icon without a background box', () => {
-  const head = jsx.slice(jsx.indexOf('<PageHead'), jsx.indexOf('</PageHead>'));
-  assert.doesNotMatch(head, /\blede=/);
+test('the set desk header renders the title icon without a background box and keeps SEO description', () => {
+  assert.doesNotMatch(jsx, /<PageHead\b/);
   assert.match(jsx, /<SeoHead[^>]*description=\{ledeText\(\)\}/);
-  const markMatch = styles.match(/\.page-title \.set-title-mark\s*\{([^}]*)\}/);
-  assert.ok(markMatch, 'no rule for .page-title .set-title-mark in styles.css');
+  const markMatch = styles.match(/\.set-cover-mark,\s*\n\.set-cover-stage-mark\s*\{([^}]*)\}/);
+  assert.ok(markMatch, 'no rule for .set-cover-mark in styles.css');
   assert.match(markMatch[1], /background:\s*transparent/);
   assert.match(markMatch[1], /border:\s*0/);
   assert.doesNotMatch(markMatch[1], /var\(--g2\)/);
 });
 
-test('the set desk shows animated SetOwnershipBadge in PageHead meta and hides the unfiltered total below search', () => {
-  const head = jsx.slice(jsx.indexOf('<PageHead'), jsx.indexOf('</PageHead>'));
-  assert.match(head, /class="set-hero-head"/);
-  assert.match(head, /<SetOwnershipBadge[\s\S]*stats=\{ownership\(\)\}/);
+test('the set desk puts SetCoverTile (Tile 0) with animated SetOwnershipBadge before the first card', () => {
+  assert.match(jsx, /<CardSelectGrid[\s\S]*<SetCoverTile[\s\S]*<For each=\{shown\(\)\}/);
   assert.match(jsx, /computeSetOwnership\(deskList\(\),\s*ownedCardIndex\(\)\)/);
   assert.match(jsx, /<Show when=\{!loading\(\) && filtersOn\(\)\}>\s*<p class="result-count">/);
   assert.doesNotMatch(jsx, /of \$\{deskTotal\(\)\.toLocaleString\(\)\}/);
-  // Solid 2.0 safety checks on SetOwnershipBadge:
+  assert.match(cover, /<h1 class="set-cover-title">/);
+  assert.match(cover, /<SetOwnershipBadge[\s\S]*variant="tile"/);
+  assert.doesNotMatch(cover, /\bclassList=/);
+  const tileMatch = styles.match(/\.set-cover-tile\s*\{([^}]*)\}/);
+  assert.ok(tileMatch, 'no rule for .set-cover-tile in styles.css');
+  assert.match(tileMatch[1], /aspect-ratio:\s*63\s*\/\s*88/);
   assert.match(badge, /untrack\(source\)/);
   assert.match(badge, /untrack\(shown\)/);
   assert.match(badge, /createEffect\(source,\s*\(rawTarget\)/);

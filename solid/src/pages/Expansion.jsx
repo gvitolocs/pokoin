@@ -16,13 +16,12 @@ import { computeSetOwnership } from '@market/set-ownership.js';
 import { Action, track } from '@market/track.js';
 import { signedIn } from '../stores/auth.js';
 import { ownedCardIndex } from '../stores/owned-cards.js';
-import ExpansionMark from '../components/ExpansionMark.jsx';
 import FilterMenu from '../components/FilterMenu.jsx';
-import SetOwnershipBadge from '../components/SetOwnershipBadge.jsx';
+import SetCoverTile from '../components/SetCoverTile.jsx';
 import CardSelectGrid from '../components/CardSelectGrid.jsx';
 import CardTile from '../components/CardTile.jsx';
 import { SkeletonTile } from '../components/Carousel.jsx';
-import { Alert, EmptyDesk, PageHead } from '../components/Desk.jsx';
+import { Alert, EmptyDesk } from '../components/Desk.jsx';
 import SeoCrumbs from '../components/desk/SeoCrumbs.jsx';
 import SeoHead from '../components/SeoHead.jsx';
 import { rememberView, restoreScroll, restoredView } from '../lib/scroll-restore.js';
@@ -377,71 +376,20 @@ function SetDesk(props) {
     ...rarities().map((value) => ({ value, label: value, iconSrc: rarityAssetForName(value) })),
   ];
 
-  function trackHeroSpotlight(event) {
-    const el = event.currentTarget;
-    if (!el || typeof el.getBoundingClientRect !== 'function') return;
-    const rect = el.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const x = Math.round(((event.clientX - rect.left) / rect.width) * 100);
-    const y = Math.round(((event.clientY - rect.top) / rect.height) * 100);
-    el.style.setProperty('--mx', `${Math.max(0, Math.min(100, x))}%`);
-    el.style.setProperty('--my', `${Math.max(0, Math.min(100, y))}%`);
-  }
-
-  function clearHeroSpotlight(event) {
-    const el = event.currentTarget;
-    if (!el) return;
-    el.style.removeProperty('--mx');
-    el.style.removeProperty('--my');
+  function onWordmarkDragStart(event) {
+    writeListingDrag(event, bundleReference({
+      kind: 'expansion',
+      slug,
+      name: name(),
+      imageUrl: wordmark(),
+      path: `/marketplace/sets/${slug}`,
+    }));
   }
 
   return (
     <div class="page desk set-desk" aria-busy={loading() ? 'true' : undefined}>
       <SeoHead title={setSeoTitle(name())} description={ledeText()} canonical={`/marketplace/sets/${slug}`} />
       <SeoCrumbs items={crumbs()} />
-      <PageHead
-        class="set-hero-head"
-        kicker="Set"
-        title={name()}
-        printFlag={printFlag()}
-        onPointerMove={trackHeroSpotlight}
-        onPointerLeave={clearHeroSpotlight}
-        meta={
-          <SetOwnershipBadge
-            loading={loading()}
-            stats={ownership()}
-            signedIn={signedIn()}
-            title={ownershipTitle()}
-          />
-        }
-        titleMark={showTitleMark() ? (
-          /* Trainer Kit halves: the mascot stamp is the set mark (ExpansionMark). */
-          <span class="set-shortcut set-title-mark" aria-hidden="true">
-            <ExpansionMark
-              class="set-sym"
-              slug={slug}
-              setName={name()}
-              symbolUrl={info()?.expansion?.defaultSymbolUrl || info()?.expansion?.symbolImageUrl}
-            />
-          </span>
-        ) : null}
-      >
-        <Show when={wordmark()}>
-          <img
-            class="set-wordmark"
-            src={wordmark()}
-            alt=""
-            draggable="true"
-            onDragStart={(event) => writeListingDrag(event, bundleReference({
-              kind: 'expansion',
-              slug,
-              name: name(),
-              imageUrl: wordmark(),
-              path: `/marketplace/sets/${slug}`,
-            }))}
-          />
-        </Show>
-      </PageHead>
       <form
         class="set-browse"
         onSubmit={(event) => event.preventDefault()}
@@ -566,18 +514,48 @@ function SetDesk(props) {
       <Show
         when={!(!loading() && deskCards().length && !shown().length)}
         fallback={(
-          <EmptyDesk title="No cards match" lede="Clear a filter or try a shorter name or collector number.">
-            <button class="btn" type="button" onClick={clearFilters}>Clear filters</button>
-          </EmptyDesk>
+          <>
+            <SetCoverTile
+              layout="list"
+              slug={slug}
+              name={name()}
+              printFlag={printFlag()}
+              showTitleMark={showTitleMark()}
+              symbolUrl={info()?.expansion?.defaultSymbolUrl || info()?.expansion?.symbolImageUrl}
+              wordmark={wordmark()}
+              loading={loading()}
+              ownership={ownership()}
+              signedIn={signedIn()}
+              ownershipTitle={ownershipTitle()}
+              onWordmarkDragStart={onWordmarkDragStart}
+            />
+            <EmptyDesk title="No cards match" lede="Clear a filter or try a shorter name or collector number.">
+              <button class="btn" type="button" onClick={clearFilters}>Clear filters</button>
+            </EmptyDesk>
+          </>
         )}
       >
         <CardSelectGrid class={view() === 'list' ? 'grid is-list' : 'grid'} cards={loading() ? [] : shown()}>
+          <SetCoverTile
+            layout={view()}
+            slug={slug}
+            name={name()}
+            printFlag={printFlag()}
+            showTitleMark={showTitleMark()}
+            symbolUrl={info()?.expansion?.defaultSymbolUrl || info()?.expansion?.symbolImageUrl}
+            wordmark={wordmark()}
+            loading={loading()}
+            ownership={ownership()}
+            signedIn={signedIn()}
+            ownershipTitle={ownershipTitle()}
+            onWordmarkDragStart={onWordmarkDragStart}
+          />
           <Show
             when={!loading()}
             fallback={<Repeat count={walkSkeletons()}>{() => <SkeletonTile layout={view()} quote={view() !== 'list'} />}</Repeat>}
           >
             <For each={shown()} keyed={(card) => card.id}>
-              {(card, index) => <CardTile card={card()} rank={index()} layout={view()} eagerLimit={14} />}
+              {(card, index) => <CardTile card={card()} rank={index()} layout={view()} eagerLimit={13} />}
             </For>
           </Show>
         </CardSelectGrid>
