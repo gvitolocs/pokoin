@@ -319,9 +319,9 @@ function hasPrintedCollectorNumber(card) {
   return COLLECTOR_FRACTION.test(printingIdentity(card).number || '');
 }
 
-/** Set desk / home tiles: TCG singles. Drop merch, jumbos, and metal replicas. */
+/** Set desk / home tiles: standard TCG singles only. Drop merch, jumbos/oversized, and metal replicas. */
 export function isSetDeskCard(card) {
-  if (!isSingleSuggestKind(suggestKind(card))) {
+  if (suggestKind(card) !== 'Singles') {
     return false;
   }
   if (NOT_SET_SINGLE.test(expansionBlob(card))) {

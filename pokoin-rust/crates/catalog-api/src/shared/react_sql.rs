@@ -432,6 +432,31 @@ pub async fn read_candidates_by_card_ids(
     .await
 }
 
+/// SQL for `read_cards_for_set`. Standard singles only (`product_type = 'card'`):
+/// oversized/jumbo cards are excluded from set desks to match
+/// `marketplace_set_card_counts`, card-desk `neighbors`, artist desks, and
+/// species/version hubs (jumbos remain searchable as Oversized singles).
+fn read_cards_for_set_sql(is_pokemon: bool) -> String {
+    // set_order (scripts/sql/113_set_order.sql) rides along so the set desk
+    // and its list snapshots sort by the stored position, like the card-desk
+    // arrows, instead of re-parsing collector numbers in the browser.
+    format!(
+        "
+      select {},
+        c.set_order
+      from public.marketplace_search_candidates c
+      where c.item_kind = 'single'
+        and c.product_type = 'card'
+        and c.set_name = $1
+        and coalesce(c.cdn_image_url, c.image_url) is not null
+      order by c.card_id desc
+      limit $2
+      offset $3
+    ",
+        candidate_columns(is_pokemon)
+    )
+}
+
 /// `readCardsForSet(setName, limit, offset)`.
 pub async fn read_cards_for_set(
     pool: &PgPool,
@@ -450,24 +475,7 @@ pub async fn read_cards_for_set(
     if name.is_empty() {
         return Ok(Vec::new());
     }
-    // set_order (scripts/sql/113_set_order.sql) rides along so the set desk
-    // and its list snapshots sort by the stored position, like the card-desk
-    // arrows, instead of re-parsing collector numbers in the browser.
-    let sql = format!(
-        "
-      select {},
-        c.set_order
-      from public.marketplace_search_candidates c
-      where c.item_kind = 'single'
-        and c.product_type in ('card', 'jumbo')
-        and c.set_name = $1
-        and coalesce(c.cdn_image_url, c.image_url) is not null
-      order by c.card_id desc
-      limit $2
-      offset $3
-    ",
-        candidate_columns(is_pokemon)
-    );
+    let sql = read_cards_for_set_sql(is_pokemon);
     super::sql_json::rows_json(
         pool,
         &sql,
@@ -1741,6 +1749,18 @@ fn unique_positive(ids: impl Iterator<Item = i64>) -> Vec<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_cards_for_set_sql_excludes_jumbo_cards() {
+        for is_pokemon in [true, false] {
+            let sql = read_cards_for_set_sql(is_pokemon);
+            assert!(sql.contains("and c.product_type = 'card'"), "{sql}");
+            assert!(
+                !sql.contains("'jumbo'"),
+                "jumbos must not leak into set desks: {sql}"
+            );
+        }
+    }
 
     #[test]
     fn a_set_row_carries_the_nationality_its_query_answered() {
