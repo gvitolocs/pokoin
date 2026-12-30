@@ -102,7 +102,8 @@ test('oversized cards classify as Singles with Oversized label, excluded from Pr
   assert.equal(suggestKind(oversized), 'Oversized');
   assert.equal(isOversizedCard(oversized), true);
   assert.equal(isSingleKind(oversized), true);
-  assert.equal(isSetDeskCard(oversized), true);
+  assert.equal(isSetDeskCard(oversized), false);
+  assert.equal(isSetDeskCard(normal), true);
   assert.equal(printingMatchesSearchTab(oversized, 'singles'), true);
   assert.equal(printingMatchesSearchTab(oversized, 'product'), false);
   assert.equal(normalizeSearchTab('jumbo'), 'singles');
@@ -113,6 +114,7 @@ test('oversized cards classify as Singles with Oversized label, excluded from Pr
   // Jumbo Ice Cream is a normal Trainer card, not Oversized.
   assert.equal(suggestKind(jumboIceCream), 'Singles');
   assert.equal(isOversizedCard(jumboIceCream), false);
+  assert.equal(isSetDeskCard(jumboIceCream), true);
 
   // Oversized cards do not appear on artist artwork piles.
   const groups = groupArtworkRows([normal, oversized]);
