@@ -7,13 +7,14 @@ Live `pokoin.com` is Cloudflare Workers Static Assets (`pokoin-web`, version `81
 Publish an exact `origin/main` commit on nezopt with `scripts/publish-web.sh`:
 
 ```bash
-scripts/publish-web.sh                         # origin/main: build + upload a version (no traffic)
+scripts/publish-web.sh                         # origin/main: build + upload both versions (no traffic)
 scripts/publish-web.sh --promote <version-id>  # after checking the printed Version Preview URL
 ```
 
 A shell on nezopt does not carry the Cloudflare variables; `scripts/with-cf-env <command>`
 loads `~/.config/pokoin/cloudflare.env` for the one command. `scripts/publish-web.sh` loads
-that file itself, so steps 5–6 below need no wrapper — a `wrangler` command typed by hand does.
+that file itself, so the `wrangler` steps below need no wrapper — a `wrangler` command typed
+by hand does.
 
 `WRANGLER=~/.npm/_npx/32026684e21afda6/node_modules/.bin/wrangler` picks the cached
 wrangler (default: `wrangler` on PATH, else `npx wrangler@4`). `--build-only [<sha>]` builds
@@ -37,14 +38,27 @@ for a local check. The script does these steps, in this order:
    `/market/app` and the chunks it imports instead. A 404 for a listed file is skipped; any
    other error fails the deploy.
 4. `node scripts/write-cloudflare-web-routing.mjs dist-web`: `_redirects`, `_headers`.
-5. `wrangler versions upload -c wrangler.pokoin-web.jsonc --message "main <sha>"`.
-6. `--promote` runs `wrangler versions deploy <id>@100% --name pokoin-web -y`.
+5. `node scripts/two-step-web-release.mjs check --dist dist-web --release <sha>`: which HTML files
+   of the build name `/market/s/*` files, whether the release adds a file the live site lacks, and
+   whether the live copy of each of those shells can be served under the new files. A shell that
+   cannot be fetched, or that names a file the upload does not hold, stops the upload. The next
+   section explains what it decides.
+6. `wrangler versions upload -c wrangler.pokoin-web.jsonc --message "main <sha>"`, then — when step 5
+   answered `files-version yes` — `swap --to live`, a second `versions upload --message "main <sha>
+   files"`, and `swap --to build`. The final version is uploaded first on purpose:
+   `scripts/auto-deploy-rust.sh` reads the first `Version ID:` and the first Version Preview URL of
+   this output, and those have to be the version that takes traffic.
+7. `--promote <final id>` runs `wrangler versions deploy <id>@100% --name pokoin-web -y`: for a build
+   with a files version, that deploy of the files version, then `wait`, then this deploy of the final
+   one; for a build without one, and for any older version, the single deploy it was before.
 
 Rollback: `scripts/publish-web.sh --promote <previous version>` (`scripts/with-cf-env wrangler
-deployments list --name pokoin-web` shows the history). The older version does not have the newer
-release's chunks, so tabs opened on the newer release reload through `chunk-reload.js` (below). The
-one exception to the carry rule follows from that: after a rollback, the next publish carries the
-files of the version that is live then, so the release that was rolled back from is not carried.
+deployments list --name pokoin-web` shows the history). One deploy, no wait: the older version has no
+files version of its own, and needs none — it is what the edges already serve. The older version does
+not have the newer release's chunks, so tabs opened on the newer release reload through
+`chunk-reload.js` (below). The one exception to the carry rule follows from that: after a rollback,
+the next publish carries the files of the version that is live then, so the release that was rolled
+back from is not carried.
 
 ### Why the old chunks ship again
 
@@ -96,6 +110,152 @@ imported module"). Tabs left open on the old release hit the same 404 on their n
   curl -sS -X DELETE -H "X-Auth-Email: $CLOUDFLARE_API_EMAIL" -H "X-Auth-Key: $CLOUDFLARE_API_KEY" \
     "https://api.cloudflare.com/client/v4/zones/$CLOUDFLARE_ZONE_ID/rulesets/2dc275a24e9e4dc0b53a66235667ea89/rules/e66a3507f0c14555bcdb19cdcb8cb2ae"
   ```
+
+### The two steps (2026-12-30)
+
+A promote moves every visitor to the new version at once, and for about a minute some edges are on it
+while others are not. The carry and `chunk-reload.js` cover the direction the site used to break in:
+an **old** shell asking for files the new version dropped. The other direction is not covered by
+them: a **new** shell naming files that the version answering the second request of the same page
+does not have. Over the missing files seen in that minute, almost all of them belong to the NEW
+release — files that have never been live anywhere — so carrying old chunks forward cannot help.
+
+One build is therefore uploaded as two versions (`scripts/two-step-web-release.mjs`, called by
+`scripts/publish-web.sh`; the unit tests are `scripts/two-step-web-release.test.mjs`, the order tests
+`scripts/publish-web-two-step.test.sh`):
+
+| version | what it holds |
+| --- | --- |
+| final | the whole new build, exactly as before this change — the version the site ends on |
+| files | the same files, but every HTML shell that names `/market/s/*` files is the shell live now |
+
+`--promote <final id>` deploys the files version, waits, then deploys the final one. While the files
+version is at 100% a visitor gets the pages they already had, with the new release's files answerable
+under them, so no request can name a file no version serves. The files version adds no page and
+changes no behaviour, which is what makes it safe to leave live for as long as the wait needs. Every
+file that is not a chunk-naming shell — images, `_headers`, a new page that names no chunk — is the
+new build's in both versions.
+
+**Which shells.** No file name is hard-coded: `check` reads every `.html`/`.htm` file of `dist-web`
+and keeps the ones that reference `/market/s/*` (four today: `index.html`, `landing.html`,
+`market/index.html`, `market/app.html`; most generated set and product pages reference none). Each is
+fetched from the live site at the public path Static Assets serves it at (`x/y.html` → `/x/y`,
+`x/index.html` → `/x/`, `index.html` → `/`), with a `?cb=` so the answer is the live version's own.
+Cloudflare's beacon — the inline script the edge adds before `</body>` of every HTML answer, [below](#the-window__cfcvparams-csp-violation-cloudflare-rum-beacon) — is removed from that answer before
+anything is compared or stored (so a shell identical but for it counts as already served), and a live
+shell still naming `/cdn-cgi/` or `__CF$` afterwards stops the upload. The upload is refused when
+
+- a live shell cannot be fetched, or returns a body that names no `/market/s/*` file — that body is
+  not the shell this site serves for the path, and swapping it in would ship a page that is not the
+  site;
+- a live shell names a `/market/s/*` file this upload does not hold. The files version is one of the
+  new version ids, so it has to hold every file the shells it serves name; without this check a
+  release that was only partly carried would move the 404s from the new files onto the old ones.
+  (`scripts/carry-web-release-chunks.mjs` normally makes the check true by construction: it copies
+  every file the live manifest lists, and a live shell can only name listed files.)
+- this release **adds** a shell the live site has no answer for (a 404 at its public path): there is
+  no live copy to reuse, so the publish stops rather than half-pair the build. A page this release
+  genuinely adds is the one case where that is expected; `POKOIN_WEB_ALLOW_NEW_SHELL=1` keeps that
+  page's build shell in the files version too and swaps every other one, which costs the new page the
+  first-minute 404 this site had before the two steps and nothing else.
+
+`swap --to live` moves the fetched shells into the build and stores the build's own copies in
+`<dist>-build-shells` — outside `dist-web`, so neither version ships them; `swap --to build` puts them
+back for the temp dir's cleanup. The two uploads then differ by the shells and nothing else.
+
+**When a pair is not needed.** When no `/market/s/*` file this build owns is missing from the live
+release list — a rebuild of the same commit, a change that renames no chunk — a files version would
+add no file, so `check` answers `files-version no`, one version is uploaded and `--promote` is one
+deploy, as before. A version uploaded before this change simply has no pair recorded and promotes the
+same way.
+
+**`market/release-chunks.json` of the files version.** The files version ships the build's manifest
+byte-identical to the final version's, even though its shells name the release before. That is the
+choice that keeps the *next* publish correct when a promote stops half-way:
+
+- the row for main `<sha>` lists files the files version really holds, which is the invariant every
+  carry step since 2026-10-14 depends on (a listed file must be answerable by the version that lists
+  it);
+- the next publish reads the live manifest and carries by the recorded time, not by which shell is
+  live, so a release left at the files version is carried on by the next build exactly as a completed
+  promote would carry it: `--keep 2` carries the two newest rows whatever their age, so the release
+  before this one keeps its chunks even if the site sits on a files version for a day;
+- the alternative — a manifest without the new row for the files version — would hide the files that
+  are live at that moment, so the next carry would treat this release as never uploaded and drop its
+  chunks while visitors' pages still load them.
+
+Because `wait` reads that same live manifest, a row for the release is also the proof the files
+version is being served; a promote whose manifest never appears says so as the reason it stopped.
+
+**The wait.** `wait --release <sha>` takes the files main `<sha>` owns that no other listed release
+owns, and asks the live site for each:
+
+- 16 requests at a time, every round under a `?cb=` value no earlier round used (the zone cache key
+  includes the query string, and `/market/s/*` is `immutable`, so a reused query could answer from
+  the cache of a round that already saw the file);
+- it ends when all of them answered 200 in three full rounds in a row **and** at least 60 s passed
+  since the files version was promoted. One missing file resets the streak to zero;
+- 5 minutes without that stops the promote: the files version stays live, the final one is never
+  deployed, the script says so and exits non-zero;
+- a second `--promote` of the same id continues from there — it re-deploys the files version (a no-op
+  when already live) and runs the wait again, measuring the 60 s floor and the 5 min cap from that
+  moment. Nothing is remembered between the two runs, so a promote interrupted by a dropped ssh
+  connection needs no cleanup.
+
+`POKOIN_WEB_ORIGIN` (with `file://<dir>` as an offline stand-in of the live site, the same seam as
+`POKOIN_API_HEALTH_URL=file://`), `POKOIN_WEB_WAIT_MIN_S`, `POKOIN_WEB_WAIT_ROUNDS`,
+`POKOIN_WEB_TIMEOUT_S` and `POKOIN_WEB_CONCURRENCY` are those numbers; the script's defaults are the
+ones above.
+
+**The log.** `$HOME/pokoin-deploy/web-versions.tsv` keeps its `<UTC>\t<version-id>\t<sha>\t<kind>`
+columns. The two versions of one build share the `<sha>` column, and that is how `--promote <final
+id>` finds its files version. The kinds are `green`/`override` for the final version and
+`files-green`/`files-override` for its files version, `files-none` (id column `-`) for a build that
+needed no pair, `promoted-files` / `promoted` for the two steps that happened, and
+`promoted-unrecorded` for the rollback path. `--promote <files id>` on its own is refused, printing
+the pair's id: a files version serves the old shells on purpose, so promoting it alone would leave the
+build's own pages off the site forever. In the `N of M retained versions were uploaded through the
+gate` line both kinds count, because both versions went through the gate.
+
+**The gate does not move.** `scripts/require-ci-green.sh` and the live API skew check run once, on the
+upload path, before either version is uploaded, and `--promote` re-runs its skew check and self-check
+exactly as before. Both versions come from the same `git archive <sha>` build directory and the same
+gate result, so there is no path where one is uploaded ungated. `--promote` still does not take the
+publish lock, which is what keeps a rollback one fast command; a publish and a promote can overlap as
+they did before, and a pair is joined by the `<sha>` column rather than by the lock.
+
+**What it costs.** One more uploaded version per build. The tree is the same size, so the
+20,000-files-per-version limit is unaffected, but Cloudflare retains twice as many versions for the
+same span of releases, and the promote takes ~1 minute longer.
+
+### When a promote stops half-way
+
+`--promote` exits non-zero and leaves the files version at 100%. Nothing is broken: the site serves
+the pages visitors had, with the new release's files under them, and the output names the version
+that is live and why the wait stopped. `promoted-files` without a later `promoted` for the same
+`<sha>` is the same state in the log:
+
+```bash
+grep -P '\t(promoted|promoted-files|promoted-unrecorded)$' "$HOME/pokoin-deploy/web-versions.tsv" | tail
+```
+
+Then either
+
+1. **finish it**: `scripts/publish-web.sh --promote <final id>` again. It re-deploys the files version,
+   waits again from that moment, and promotes the final one when the wait passes. Read what the wait
+   printed first — `the live market/release-chunks.json never listed main <sha>` means the files
+   version is not being served at all, so check `scripts/with-cf-env wrangler deployments list --name
+   pokoin-web` before repeating it; `N files of the release never answered 200` names the files, and
+   those answers were cache-busted, so a miss is real. A stop that repeats with the same files named
+   is a carry or build problem, not a propagation one: publish the next commit instead, which carries
+   them again.
+2. **go back**: `scripts/publish-web.sh --promote <older id>` — one deploy, no wait.
+
+Do not delete the `promoted-files` line, and do not hand-deploy the final version with `wrangler
+versions deploy` to "save the minute": that is the one-step promote this change exists to avoid, and
+it skips the `promoted` line the next publish's gate count reads. The stopped release's chunks stay
+live (the files version serves them) and stay listed in the live manifest, so the next publish carries
+them whether or not the final version was ever promoted.
 
 ### Client fallback
 

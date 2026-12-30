@@ -8,8 +8,16 @@
 # tabs and edges still on the old shell keep finding their chunks. Nothing gets traffic
 # until --promote.
 #
+# One build is uploaded as two versions (scripts/two-step-web-release.mjs), because a
+# promote moves every visitor to the new version at once and for about a minute some
+# edges still serve the old one: the final version is what is uploaded today, and the
+# files version holds the same files with the shells that are live now under them, so it
+# can take traffic without naming a file nobody has yet. --promote of such a build goes
+# files version -> wait -> final version; a build that adds no file, and every older
+# version, still promotes in one step.
+#
 # Usage (nezopt):
-#   scripts/publish-web.sh [<sha>]                  # build + upload a version (no traffic)
+#   scripts/publish-web.sh [<sha>]                  # build + upload both versions (no traffic)
 #   scripts/publish-web.sh --build-only [<sha>]     # build any commit into a temp dir, print it, stop
 #   scripts/publish-web.sh --promote <version-id>   # deploy an uploaded version at 100%
 #
@@ -20,6 +28,13 @@
 # for origin/main when the id carries no recorded commit; a promote is never allowed past undeployed pokoin-rust/.
 #
 # WRANGLER=<path> picks the wrangler binary (default: wrangler on PATH, else npx wrangler@4).
+# The live site both versions are read from and waited on is https://pokoin.com:
+#   POKOIN_WEB_ORIGIN        another origin, or file://<dir> as a stand-in of the live site
+#   POKOIN_WEB_WAIT_MIN_S    how long after the files promote the wait may end (default 60)
+#   POKOIN_WEB_WAIT_ROUNDS   rounds in a row that must all answer 200 (default 3)
+#   POKOIN_WEB_TIMEOUT_S     stop the promote after this long waiting (default 300)
+#   POKOIN_WEB_CONCURRENCY   file requests of one round in flight (default 16)
+#   POKOIN_WEB_ALLOW_NEW_SHELL=1  let the files version serve a shell the live site lacks
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -35,12 +50,28 @@ else
   WRANGLER_CMD=(npx --yes wrangler@4)
 fi
 
-# Every version this script uploads or promotes: <UTC>\t<version-id>\t<sha>\t<green|override|promoted|promoted-unrecorded>.
+# Every version this script uploads or promotes: <UTC>\t<version-id>\t<sha>\t<kind>, where kind is
+# green|override for the final version, files-green|files-override for its files version, files-none
+# for a build that needs none (its id column is "-"), and promoted|promoted-files|promoted-unrecorded
+# for a deploy that happened.
 VERSIONS_LOG="${POKOIN_WEB_VERSIONS_LOG:-$HOME/pokoin-deploy/web-versions.tsv}"
 record_version() { # version-id sha kind: a log problem warns, it never stops a publish
   { mkdir -p "$(dirname "$VERSIONS_LOG")" \
     && printf '%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" "$3" >> "$VERSIONS_LOG"; } 2> /dev/null \
     || echo "publish-web: WARNING cannot write $VERSIONS_LOG" >&2
+}
+
+# The site both versions are read from and waited on. file://<dir> stands in for it offline, the
+# same seam as POKOIN_API_HEALTH_URL of scripts/lib/require-api-synced.sh.
+WEB_ORIGIN="${POKOIN_WEB_ORIGIN:-https://pokoin.com}"
+TWO_STEP="$ROOT/scripts/two-step-web-release.mjs"
+WAIT_MIN_S="${POKOIN_WEB_WAIT_MIN_S:-60}"
+WAIT_ROUNDS="${POKOIN_WEB_WAIT_ROUNDS:-3}"
+WAIT_TIMEOUT_S="${POKOIN_WEB_TIMEOUT_S:-300}"
+WAIT_CONCURRENCY="${POKOIN_WEB_CONCURRENCY:-16}"
+
+version_id_of() { # wrangler's upload output -> the version id it printed first
+  printf '%s' "$1" | grep -oE 'Version ID: [0-9a-f-]{36}' | head -1 | awk '{print $3}'
 }
 
 mode=upload
@@ -68,7 +99,9 @@ case "${1:-}" in
       while IFS= read -r id; do
         case "$id" in "" | null) continue ;; esac
         retained=$((retained + 1))
-        if awk -F'\t' -v id="$id" '$2 == id && ($4 == "green" || $4 == "override") { found = 1; exit } END { exit !found }' \
+        # Both versions of a build were uploaded through the gate, so both kinds count here: the
+        # exception below has to end once every retained version did.
+        if awk -F'\t' -v id="$id" '$2 == id && $4 ~ /^(files-)?(green|override)$/ { found = 1; exit } END { exit !found }' \
           "$VERSIONS_LOG" 2> /dev/null; then
           gated=$((gated + 1))
         fi
@@ -108,6 +141,23 @@ case "${1:-}" in
       PROMOTE_SHA=-
       PROMOTE_KIND=promoted-unrecorded
     fi
+    # The two versions one build was uploaded as share the commit column, so a promote finds its
+    # pair there. An id recorded as a files version is never promoted on its own: it serves the old
+    # shells on purpose, so promoting it alone would leave the build's pages never taking traffic.
+    FILES_ID=
+    if [ -n "$PROMOTE_SHA" ] && [ "$PROMOTE_SHA" != "-" ]; then
+      if awk -F'\t' -v id="$VERSION_ID" '$2 == id && $4 ~ /^files-(green|override)$/ { found = 1; exit } END { exit !found }' \
+        "$VERSIONS_LOG" 2> /dev/null; then
+        FINAL_ID="$(awk -F'\t' -v sha="$PROMOTE_SHA" '$3 == sha && ($4 == "green" || $4 == "override") { print $2 }' \
+          "$VERSIONS_LOG" 2> /dev/null | tail -1)"
+        echo "publish-web: REFUSED $VERSION_ID is the files version of main ${PROMOTE_SHA:0:12}: it serves the shells that were" >&2
+        echo "  live when it was built, so it is the first step of a promote and never the whole of one. Promote its pair:" >&2
+        echo "  scripts/publish-web.sh --promote ${FINAL_ID:-<the final version id of that build>}" >&2
+        exit 1
+      fi
+      FILES_ID="$(awk -F'\t' -v sha="$PROMOTE_SHA" '$3 == sha && $4 ~ /^files-(green|override)$/ { print $2 }' \
+        "$VERSIONS_LOG" 2> /dev/null | tail -1)"
+    fi
     # The live API skew check runs on every promote, including the rollback path: skipping it for an id this host
     # did not upload is what would let a web release that is ahead of undeployed pokoin-rust/ changes take traffic.
     # Such an id has no commit of its own, so the newest thing this host could be asked to serve — origin/main — is
@@ -119,8 +169,38 @@ case "${1:-}" in
       skew_target=origin/main
     fi
     bash "$ROOT/scripts/lib/require-api-synced.sh" --repo-dir "$ROOT" "$skew_target"
-    "${WRANGLER_CMD[@]}" versions deploy "$VERSION_ID@100%" --name pokoin-web -y
-    record_version "$VERSION_ID" "$PROMOTE_SHA" "$PROMOTE_KIND"
+    if [ -n "$FILES_ID" ]; then
+      echo "publish-web: main ${PROMOTE_SHA:0:12} adds files $WEB_ORIGIN does not answer yet, so the files version $FILES_ID goes first"
+      "${WRANGLER_CMD[@]}" versions deploy "$FILES_ID@100%" --name pokoin-web -y
+      record_version "$FILES_ID" "$PROMOTE_SHA" promoted-files
+      if node "$TWO_STEP" wait --release "${PROMOTE_SHA:0:12}" --origin "$WEB_ORIGIN" \
+        --started-at "$(date -u +%s)" --min-wait-s "$WAIT_MIN_S" --rounds "$WAIT_ROUNDS" \
+        --timeout-s "$WAIT_TIMEOUT_S" --concurrency "$WAIT_CONCURRENCY"; then
+        "${WRANGLER_CMD[@]}" versions deploy "$VERSION_ID@100%" --name pokoin-web -y
+        record_version "$VERSION_ID" "$PROMOTE_SHA" "$PROMOTE_KIND"
+        echo "publish-web: promoted $VERSION_ID (main ${PROMOTE_SHA:0:12}) after its files version $FILES_ID"
+      else
+        echo "publish-web: STOPPED: the files version $FILES_ID is live and $VERSION_ID was not promoted." >&2
+        echo "  $WEB_ORIGIN did not answer every new file of main ${PROMOTE_SHA:0:12} in $WAIT_ROUNDS rounds in a row within" >&2
+        echo "  $WAIT_TIMEOUT_S s of promoting it. Nothing is broken: the site serves the shells it served before, now with" >&2
+        echo "  the new files under them. Now either" >&2
+        echo "    scripts/publish-web.sh --promote $VERSION_ID   # runs the wait again, then this promote" >&2
+        echo "    scripts/publish-web.sh --promote <older id>    # or back to the release before it" >&2
+        echo "  (docs/WEB_HOST.md, \"When a promote stops half-way\")." >&2
+        exit 1
+      fi
+    else
+      if [ -n "$PROMOTE_SHA" ] && [ "$PROMOTE_SHA" != "-" ] \
+        && awk -F'\t' -v sha="$PROMOTE_SHA" '$3 == sha && $4 == "files-none" { found = 1; exit } END { exit !found }' \
+          "$VERSIONS_LOG" 2> /dev/null; then
+        echo "publish-web: main ${PROMOTE_SHA:0:12} added no file $WEB_ORIGIN lacked, so $VERSION_ID is promoted in one step"
+      else
+        echo "publish-web: no files version is recorded for this build, so $VERSION_ID is promoted in one step (an older" \
+          "version, or one uploaded before the two steps)"
+      fi
+      "${WRANGLER_CMD[@]}" versions deploy "$VERSION_ID@100%" --name pokoin-web -y
+      record_version "$VERSION_ID" "$PROMOTE_SHA" "$PROMOTE_KIND"
+    fi
     exit 0
     ;;
   --build-only)
@@ -165,16 +245,56 @@ node "$WORK/scripts/write-cloudflare-web-routing.mjs" "$WORK/dist-web"
 if [ "$mode" = build ]; then
   echo "built $SHORT in $WORK/dist-web"
   echo "preview: node $WORK/solid/scripts/preview.mjs --dist-web $WORK/dist-web --port <port>"
+  echo "two-step: node $WORK/scripts/two-step-web-release.mjs check --dist $WORK/dist-web --release $SHORT --origin $WEB_ORIGIN"
   exit 0
 fi
 
+# Which HTML shells name /market/s/* files, and whether the live ones can be reused for a version
+# that only adds files. A shell that cannot be read stops the upload: the files version is the only
+# thing standing between a promote and the 404s of its first minute, and half a pair is worse than none.
+if ! CHECK_OUT="$(node "$WORK/scripts/two-step-web-release.mjs" check --dist "$WORK/dist-web" \
+  --release "$SHORT" --origin "$WEB_ORIGIN")"; then
+  echo "publish-web: REFUSED the upload of main $SHORT: no files version could be prepared for it (docs/WEB_HOST.md)." >&2
+  exit 1
+fi
+printf '%s\n' "$CHECK_OUT"
+FILES_VERSION="$(printf '%s\n' "$CHECK_OUT" | grep -oE 'files-version (yes|no)' | tail -1 | awk '{print $2}')"
+if [ -z "$FILES_VERSION" ]; then
+  echo "publish-web: REFUSED the upload of main $SHORT: the check printed no files-version answer" >&2
+  exit 1
+fi
+
+# The final version is uploaded first, so the first "Version ID:" and the first Version Preview URL
+# of the output — what scripts/auto-deploy-rust.sh reads — are the version that will take traffic.
 UPLOAD_OUT="$(cd "$WORK" && "${WRANGLER_CMD[@]}" versions upload -c wrangler.pokoin-web.jsonc --message "main $SHORT")"
 printf '%s\n' "$UPLOAD_OUT"
-VERSION_ID="$(printf '%s' "$UPLOAD_OUT" | grep -oE 'Version ID: [0-9a-f-]{36}' | head -1 | awk '{print $3}')"
-if [ -n "$VERSION_ID" ]; then
-  record_version "$VERSION_ID" "$SHA" "$CI_RESULT"
-  echo "pokoin-web version $VERSION_ID (main $SHORT). Check the Version Preview URL above, then:"
-  echo "  scripts/publish-web.sh --promote $VERSION_ID"
-else
+VERSION_ID="$(version_id_of "$UPLOAD_OUT")"
+if [ -z "$VERSION_ID" ]; then
   echo "pokoin-web: could not parse the version id from the upload output" >&2
+  exit 1
+fi
+record_version "$VERSION_ID" "$SHA" "$CI_RESULT"
+
+FILES_ID=
+if [ "$FILES_VERSION" = yes ]; then
+  node "$WORK/scripts/two-step-web-release.mjs" swap --dist "$WORK/dist-web" --to live
+  FILES_OUT="$(cd "$WORK" && "${WRANGLER_CMD[@]}" versions upload -c wrangler.pokoin-web.jsonc --message "main $SHORT files")"
+  printf '%s\n' "$FILES_OUT"
+  node "$WORK/scripts/two-step-web-release.mjs" swap --dist "$WORK/dist-web" --to build
+  FILES_ID="$(version_id_of "$FILES_OUT")"
+  if [ -z "$FILES_ID" ]; then
+    echo "publish-web: WARNING could not parse the files version id; --promote $VERSION_ID takes traffic in one step" >&2
+  else
+    record_version "$FILES_ID" "$SHA" "files-$CI_RESULT"
+  fi
+else
+  # The line that tells a later promote this build needed no pair, as opposed to a version made before it.
+  record_version - "$SHA" files-none
+fi
+
+echo "pokoin-web version $VERSION_ID (main $SHORT). Check the Version Preview URL above, then:"
+echo "  scripts/publish-web.sh --promote $VERSION_ID"
+if [ -n "$FILES_ID" ]; then
+  echo "  that promotes the files version $FILES_ID first, waits until $WEB_ORIGIN answers every new file of"
+  echo "  main $SHORT in three rounds in a row, then this one (docs/WEB_HOST.md, \"The two steps\")."
 fi

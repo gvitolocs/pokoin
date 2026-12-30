@@ -189,9 +189,10 @@ export function planCarry(own, previous, {
  * Null when the file is not a version 1 list at all. Names that cannot be a file
  * under market/s are refused and repeated names inside a release are dropped, so
  * the bounds count distinct real files; rows past MAX_MANIFEST_ROWS are ignored,
- * and only the rows read can be counted as dropped.
+ * and only the rows read can be counted as dropped. Exported for
+ * scripts/two-step-web-release.mjs, which reads the same file off the live site.
  */
-function validReleases(manifest) {
+export function validReleases(manifest) {
   if (!manifest || manifest.version !== 1 || !Array.isArray(manifest.releases)) return null;
   const out = [];
   for (const row of manifest.releases.slice(0, MAX_MANIFEST_ROWS)) {
@@ -205,7 +206,7 @@ function validReleases(manifest) {
   return out;
 }
 
-async function mapLimit(items, limit, fn) {
+export async function mapLimit(items, limit, fn) {
   const results = new Array(items.length);
   let next = 0;
   const worker = async () => {

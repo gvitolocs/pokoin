@@ -7,15 +7,23 @@ rollout: [SCAN_CONNECT.md](SCAN_CONNECT.md#production-deployment).
 **Live host since 2026-10-04: Cloudflare Workers Static Assets** (`pokoin-web`,
 assets-only, see [WEB_HOST.md](WEB_HOST.md)). `scripts/deploy-web.sh` is the
 **Vercel rollback path only** — it does not publish the live site. Publish an exact
-`origin/main` commit on nezopt with `scripts/publish-web.sh` (each step, and why the
-upload carries the previous releases' chunks:
+`origin/main` commit on nezopt with `scripts/publish-web.sh` (each step, why the
+upload carries the previous releases' chunks, and why one build becomes two versions:
 [WEB_HOST.md#deploying-2026-10-14](WEB_HOST.md#deploying-2026-10-14)):
 
 ```bash
-scripts/publish-web.sh                         # git archive origin/main, build, carry chunks, upload (no traffic)
+scripts/publish-web.sh                         # git archive origin/main, build, carry chunks, upload both versions (no traffic)
 # check the printed Version Preview URL (short links, /, /marketplace, app assets), then:
-scripts/publish-web.sh --promote <version-id>  # wrangler versions deploy <id>@100%
+scripts/publish-web.sh --promote <version-id>  # files version, the wait, then wrangler versions deploy <id>@100%
 ```
+
+A promote of a build that added any `/market/s/*` file deploys that build's *files version*
+first (the same files under the shells that are live now), waits until the live site answers
+every new file in three rounds in a row at least 60 s after that, and only then deploys the
+version given. A promote that stops in the middle leaves the files version live — the old site
+plus the new files, nothing missing — and re-running the same command finishes it
+([WEB_HOST.md](WEB_HOST.md#the-two-steps-2026-12-30)). A build that added no file, and every
+older version, still promotes in one deploy.
 
 A shell on nezopt does not carry the Cloudflare variables any more, so every `wrangler`
 command a person runs goes through `scripts/with-cf-env`, which loads
@@ -24,7 +32,9 @@ itself, so the steps it runs need no wrapper).
 
 Do not run `scripts/with-cf-env wrangler versions upload` on a bare `build-web.sh`
 output: without `scripts/carry-web-release-chunks.mjs` the upload lacks the previous
-release's chunks, and pages blank for a minute or two after the deploy.
+release's chunks, and pages blank for a minute or two after the deploy. A hand-run upload is
+also a single version with no files version beside it, so its promote takes traffic in one
+step — the thing the two steps exist to avoid.
 
 Rollback: `scripts/publish-web.sh --promote <previous version>`
 (`scripts/with-cf-env wrangler deployments list --name pokoin-web` shows the history).
