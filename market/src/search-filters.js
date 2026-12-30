@@ -2,8 +2,7 @@ import { artistPrintRegion } from './locale.js';
 import { printLangBadge } from './card-versions.js';
 import { isOversizedCard, isSingleSuggestKind, printingIdentity, suggestKind } from './identity.js';
 import { pokedexPartnerNumbers, pokedexSortValue } from './pokedex.js';
-import { tilePricePkn } from './pkn.js';
-import { sortTopMoversFirst } from './tile-quote.js';
+import { compareTileShownPrice, sortTopMoversFirst } from './tile-quote.js';
 import { expansionSortValue } from './tcg-eras.js';
 import { isFeatureAlbumArt } from './art-layout.js';
 
@@ -78,9 +77,9 @@ export function filterSearchCards(cards, {
     rows = rows.filter((card) => searchSet(card) === set);
   }
   if (sort === 'price-asc') {
-    rows.sort((a, b) => (tilePricePkn(a) || Infinity) - (tilePricePkn(b) || Infinity));
+    rows.sort((a, b) => compareTileShownPrice(a, b));
   } else if (sort === 'price-desc') {
-    rows.sort((a, b) => (tilePricePkn(b) || 0) - (tilePricePkn(a) || 0));
+    rows.sort((a, b) => compareTileShownPrice(a, b, { desc: true }));
   } else if (sort === 'name') {
     rows.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
   } else if (sort === 'movers') {
@@ -319,8 +318,8 @@ function hasPrintedCollectorNumber(card) {
   return COLLECTOR_FRACTION.test(printingIdentity(card).number || '');
 }
 
-/** Set desk / home tiles: TCG singles. Drop merch, jumbos, and metal replicas. */
-export function isSetDeskCard(card) {
+/** Everything a set desk or a rail shows, before the oversized rule. */
+function isSetDeskSingle(card) {
   if (!isSingleSuggestKind(suggestKind(card))) {
     return false;
   }
@@ -344,6 +343,34 @@ export function isSetDeskCard(card) {
     return false;
   }
   return true;
+}
+
+/**
+ * Set desk / home tiles: TCG singles. Drop merch, jumbos, and metal replicas.
+ * An oversized printing is a single with its own page, price and label, but it is
+ * not part of a set's grid, its rails or its lists — a set whose cards are ALL
+ * oversized keeps them through `setDeskRows`, never through this predicate.
+ */
+export function isSetDeskCard(card) {
+  return !isOversizedCard(card) && isSetDeskSingle(card);
+}
+
+/**
+ * One set page's rows: `isSetDeskCard`, plus the exception only the set desk has
+ * — a set that carries nothing but oversized printings shows them, so its page is
+ * never empty. Search, the card page and the shops keep oversized cards through
+ * their own paths, where the tile's "Oversized" label is the whole story.
+ */
+export function setDeskRows(cards) {
+  const singles = [];
+  const oversized = [];
+  for (const card of cards || []) {
+    if (!isSetDeskSingle(card)) {
+      continue;
+    }
+    (isOversizedCard(card) ? oversized : singles).push(card);
+  }
+  return singles.length ? singles : oversized;
 }
 
 /** Stored position inside the expansion (`set_order`, scripts/sql/113_set_order.sql); 0 = not ranked yet. */

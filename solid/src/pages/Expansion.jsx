@@ -4,7 +4,7 @@ import { EXPANSION_PAGE, fetchExpansion, fetchExpansionCards, peekExpansion, pre
 import { bundleReference, writeListingDrag } from '@market/chat-listing.js';
 import { resolveExpansionNationality } from '@market/expansion-print.js';
 import { printFlagFromNationality } from '@market/locale.js';
-import { isSetDeskCard, searchPrintLang, searchRarity, uniqueSearchOptions } from '@market/search-filters.js';
+import { searchPrintLang, searchRarity, setDeskRows, uniqueSearchOptions } from '@market/search-filters.js';
 import { cardIsFirstEdition, cardIsReverse, filterExpansionCards } from '@market/expansion-filters.js';
 import { languageFlagSrc, rarityAssetForName } from '@market/filter-icons.js';
 import { rarityIconSrc } from '@market/listing-meta.js';
@@ -255,7 +255,11 @@ function SetDesk(props) {
     name: name(),
   }));
   const fallbackLang = () => searchPrintLang({ nationality: info()?.expansion?.nationality });
-  const deskCards = createMemo(() => cards().filter(isSetDeskCard));
+  // One pass over the loaded rows, oversized printings left out (a set of nothing
+  // but oversized keeps them). Prices arrive with a replaced payload — a rail
+  // without asks, then the walked set with them — so every count and order below
+  // settles once, when the tiles change price, and never while the viewer scrolls.
+  const deskCards = createMemo(() => setDeskRows(cards()));
   const rarities = createMemo(() => uniqueSearchOptions(deskCards(), searchRarity));
   const langs = createMemo(() => {
     const fromCards = uniqueSearchOptions(deskCards(), searchPrintLang);
