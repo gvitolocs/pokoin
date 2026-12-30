@@ -1,0 +1,16 @@
+[package]
+name = "am-relay"
+version = "0.1.0"
+edition = "2021"
+description = "Ultra-lightweight Alertmanager webhook relay to Secretary/Lucina and Healthchecks.io Watchdog"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2", default-features = false, features = ["tls", "json"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true

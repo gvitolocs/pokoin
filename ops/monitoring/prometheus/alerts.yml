@@ -1,0 +1,162 @@
+groups:
+  - name: deadmansswitch
+    rules:
+      - alert: Watchdog
+        expr: vector(1)
+        labels:
+          severity: none
+        annotations:
+          summary: "Prometheus alerting pipeline heartbeat"
+          description: "Always-firing heartbeat routed to Healthchecks.io every 5 minutes."
+
+  - name: availability
+    rules:
+      - alert: InstanceDown
+        expr: up{job=~"node|postgres"} == 0
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.host }} ({{ $labels.job }}) unreachable"
+          description: "Scrape target {{ $labels.instance }} on {{ $labels.host }} has been down for 3 minutes."
+
+      - alert: EndpointDown
+        expr: probe_success{job="blackbox_http"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Endpoint down: {{ $labels.instance }}"
+          description: "Blackbox HTTP probe for {{ $labels.instance }} has failed for 2 consecutive minutes."
+
+      - alert: TLSCertExpiringSoon
+        expr: (probe_ssl_earliest_cert_expiry{job="blackbox_http"} - time()) / 86400 < 14
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "TLS cert expiring soon on {{ $labels.instance }}"
+          description: "Certificate for {{ $labels.instance }} expires in {{ $value | printf \"%.1f\" }} days."
+
+  - name: hosts
+    rules:
+      - alert: HostFilesystemReadOnly
+        expr: node_filesystem_readonly{fstype!~"tmpfs|fuse.*|squashfs|overlay|ramfs",mountpoint!~"/boot.*"} == 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Read-only filesystem on {{ $labels.host }}:{{ $labels.mountpoint }}"
+          description: "Kernel remounted {{ $labels.mountpoint }} read-only on {{ $labels.host }}."
+
+      - alert: HostDiskSpaceCritical
+        expr: (node_filesystem_avail_bytes{fstype!~"tmpfs|fuse.*|squashfs|overlay|ramfs",mountpoint!~"/boot.*"} / node_filesystem_size_bytes) < 0.08
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Disk critically low on {{ $labels.host }}:{{ $labels.mountpoint }}"
+          description: "Only {{ $value | humanizePercentage }} free on {{ $labels.host }}:{{ $labels.mountpoint }}."
+
+      - alert: HostDiskSpaceLow
+        expr: (node_filesystem_avail_bytes{fstype!~"tmpfs|fuse.*|squashfs|overlay|ramfs",mountpoint!~"/boot.*"} / node_filesystem_size_bytes) < 0.15
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Disk below 15% free on {{ $labels.host }}:{{ $labels.mountpoint }}"
+          description: "{{ $value | humanizePercentage }} free on {{ $labels.host }}:{{ $labels.mountpoint }}."
+
+      - alert: HostMemoryCritical
+        expr: (node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) < 0.06
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Memory pressure on {{ $labels.host }}"
+          description: "Available RAM on {{ $labels.host }} has been below 6% for 10 minutes."
+
+      - alert: HostHighCPU
+        expr: (100 - (avg by (host, instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)) > 92
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Sustained high CPU on {{ $labels.host }}"
+          description: "CPU usage on {{ $labels.host }} has exceeded 92% for 15 minutes ({{ $value | printf \"%.1f\" }}%)."
+
+  - name: systemd
+    rules:
+      - alert: CoreSystemdServiceDown
+        expr: node_systemd_unit_state{name=~"pokoin-rust-api\\.service|pokoin-api-edge\\.service|pokoin-card-images\\.service|docker\\.service|tailscaled\\.service|cloudflared\\.service",state="active"} == 0
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Core service down: {{ $labels.name }} on {{ $labels.host }}"
+          description: "{{ $labels.name }} on {{ $labels.host }} has not been active for 3 minutes."
+
+      - alert: SystemdUnitFailed
+        expr: node_systemd_unit_state{state="failed",name!~"fwupd-refresh.*|apt-daily.*|dpkg-db-backup.*|man-db.*"} == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Systemd unit failed: {{ $labels.name }} on {{ $labels.host }}"
+          description: "{{ $labels.name }} on {{ $labels.host }} has been in failed state for 5 minutes."
+
+      - alert: UserSystemdUnitFailed
+        expr: node_user_systemd_unit_state{state="failed"} == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "User systemd unit failed: {{ $labels.name }} on {{ $labels.host }}"
+          description: "User unit {{ $labels.name }} on {{ $labels.host }} has been in failed state for 5 minutes."
+
+  - name: database_and_containers
+    rules:
+      - alert: PostgresDown
+        expr: pg_up == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "PostgreSQL down on {{ $labels.host }}"
+          description: "pokoin-marketplace-postgres-15t is unreachable by postgres_exporter for 2 minutes."
+
+      - alert: PostgresHighConnections
+        expr: sum by (host) (pg_stat_activity_count) / max by (host) (pg_settings_max_connections) > 0.8
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "PostgreSQL connections > 80% on {{ $labels.host }}"
+          description: "Active connections are at {{ $value | humanizePercentage }} of max_connections."
+
+      - alert: PostgresReplicationSlotInactive
+        expr: pg_replication_slots_active == 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "PostgreSQL replication slot inactive: {{ $labels.slot_name }}"
+          description: "Replication slot {{ $labels.slot_name }} on {{ $labels.host }} has been inactive for 10 minutes."
+
+      - alert: PokoinBackupStale
+        expr: (time() - pokoin_backup_last_success_timestamp_seconds) > 36 * 3600
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Pokoin database backup stale ({{ $labels.backup }})"
+          description: "Last successful {{ $labels.backup }} backup is older than 36 hours."
+
+      - alert: CoreContainerDown
+        expr: pokoin_docker_container_running{name=~"pokoin-marketplace-postgres-15t|cardrails-api|cardrails-postgres|pokoin-leftover-cdn|pokoin-k3s"} == 0
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Core container down: {{ $labels.name }} on {{ $labels.host }}"
+          description: "Docker container {{ $labels.name }} on {{ $labels.host }} is not running for 3 minutes."
