@@ -104,6 +104,16 @@ test('the set desk puts SetCoverTile (Tile 0) with animated SetOwnershipBadge be
   assert.match(styles, /@media \(prefers-reduced-motion: reduce\)/);
 });
 
+test('the set desk takes its rows through setDeskRows, oversized printings included only as a rescue', () => {
+  assert.match(jsx, /const deskCards = createMemo\(\(\) => setDeskRows\(cards\(\)\)\);/);
+  assert.match(jsx, /import \{[^}]*setDeskRows[^}]*\} from '@market\/search-filters\.js';/);
+  // The page no longer filters the payload itself, so nothing can hand an oversized
+  // card back to the grid, the "matching" count, the ownership gauge or the sort.
+  assert.doesNotMatch(jsx, /isSetDeskCard/);
+  assert.match(jsx, /filterExpansionCards\(deskCards\(\)/);
+  assert.match(jsx, /uniqueSearchOptions\(deskCards\(\)/);
+});
+
 test('the set desk removes the visual breadcrumb trail while preserving SeoHead', () => {
   assert.doesNotMatch(jsx, /<SeoCrumbs\b/);
   assert.doesNotMatch(jsx, /SeoCrumbs/);

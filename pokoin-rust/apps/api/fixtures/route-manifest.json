@@ -1452,5 +1452,13 @@
   ],
   "file": "new (native Rust: pokoin-rust/crates/commerce/src/handlers/buy_orders.rs::sell_house; no Node origin)",
   "purpose": "Sell into Pokoin's starting offer: create a normal listing at 1 PKN (same validation as POST /api/marketplace-listings) for the card, condition and language in the body, and email Pokoin. Accepts an optional buyer_message (plain text, at most 240 characters, 400 invalid_buyer_message otherwise): it goes into Pokoin's notification email only, never into the listing. There is no order row and no fill. Moves no money; Pokoin buys the listing through the cart."
+ },
+ {
+  "path": "/api/ops/pokoin-overview",
+  "methods": [
+   "GET"
+  ],
+  "file": "new (native Rust: pokoin-rust/crates/admin-api/src/ops.rs; no Node origin)",
+  "purpose": "Read-only operator telemetry aggregate for Secretary and ops dashboards: dump & auto-pricer SLO freshness, 24h/7d visitor/search/UI-error signals, marketplace listings/orders, and Postgres pool health. Service bearer (POKOIN_OPS_TOKEN / POKOIN_CM_PROBE_TOKEN) or Firebase Admin, 30s cached."
  }
 ]
