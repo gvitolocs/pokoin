@@ -103,3 +103,35 @@ test('the set desk puts SetCoverTile (Tile 0) with animated SetOwnershipBadge be
   assert.match(badge, /owned of \$\{total\(\)\.toLocaleString\(\)\}/);
   assert.match(styles, /@media \(prefers-reduced-motion: reduce\)/);
 });
+
+test('the set desk removes the visual breadcrumb trail while preserving SeoHead', () => {
+  assert.doesNotMatch(jsx, /<SeoCrumbs\b/);
+  assert.doesNotMatch(jsx, /SeoCrumbs/);
+  assert.match(jsx, /<SeoHead[^>]*canonical=/);
+});
+
+test('SetCoverTile drives 3D holographic tilt and foil glow purely via CSS custom properties', () => {
+  assert.match(cover, /setProperty\('--rx'/);
+  assert.match(cover, /setProperty\('--ry'/);
+  assert.match(cover, /setProperty\('--holo-angle'/);
+  assert.match(cover, /class="set-cover-aura"/);
+  assert.match(cover, /class="set-cover-sheen"/);
+  assert.match(styles, /@property --cover-angle/);
+  assert.match(styles, /@keyframes set-cover-orbit/);
+  assert.match(styles, /@keyframes set-cover-breathe/);
+  assert.match(styles, /@keyframes set-cover-sweep/);
+});
+
+test('card tile hover zoom is GPU-composited without filter transitions or nested backdrop-filter', () => {
+  const tileArt = styles.match(/\n\.tile-art\s*\{([^}]*transform-origin:[^}]*)\}/);
+  assert.ok(tileArt, 'no .tile-art rule in styles.css');
+  assert.doesNotMatch(tileArt[1], /transition:[^;]*\bfilter\b/);
+  assert.match(tileArt[1], /cubic-bezier/);
+  const tileRule = styles.match(/(^|\n)\.tile\s*\{([^}]*)\}/);
+  assert.ok(tileRule, 'no .tile rule in styles.css');
+  assert.match(tileRule[2], /transition:\s*z-index/);
+  const quoteArt = styles.match(/(^|\n)\.tile-quote > \.tile-art\s*\{([^}]*)\}/);
+  assert.ok(quoteArt, 'no .tile-quote > .tile-art rule in styles.css');
+  assert.match(quoteArt[2], /overflow:\s*visible/);
+  assert.doesNotMatch(styles, /\.tile-quote \.quote-bid,[\s\S]{0,160}backdrop-filter:/);
+});
