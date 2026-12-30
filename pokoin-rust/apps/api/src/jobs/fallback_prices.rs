@@ -11,7 +11,8 @@
 //!
 //! The new price is Pokoin's CardTrader reference price of the listing's own
 //! facets from the price store (`facet_store::listing_price`), net of the
-//! seller's own CardTrader commission when they are connected (`ct_fees`). A
+//! seller's own CardTrader commission when they are connected (`ct_fees`) and
+//! never below the lowest automatic price (`pricing::lowest_auto_price`). A
 //! listing with no matching offer keeps the fallback and is counted in
 //! `noOffer`; a game whose store cannot answer is listed in `noStore` and its
 //! listings keep the fallback too.
