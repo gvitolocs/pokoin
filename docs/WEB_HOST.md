@@ -23,12 +23,16 @@ for a local check. The script does these steps, in this order:
 1. `git archive <sha>` into a temp dir (uploads require the commit to be on `origin/main`).
 2. `scripts/build-web.sh` → `dist-web/`.
 3. `node scripts/carry-web-release-chunks.mjs dist-web --release <sha>`: copies the
-   `/market/s/*` chunks of the **last two releases** from `https://pokoin.com` into the
-   upload. `/market/release-chunks.json` lists the files each release owns, newest first,
-   and the next deploy reads it from the live site. If the live site has no manifest
-   (the first deploy with this step, or one published without it), the step crawls the
-   live shell `/market/app` and the chunks it imports instead. A 404 for a listed file is
-   skipped; any other error fails the deploy.
+   `/market/s/*` chunks of every release that **stopped being the newest less than 24 hours
+   ago** from `https://pokoin.com` into the upload, and never fewer than the last two however
+   old they are (`--hours`, `--keep`; at most 60 releases and 8,000 carried files, oldest
+   dropped first, and the step says what it dropped). `/market/release-chunks.json` lists the
+   files each release owns and when it was uploaded, newest first, and the next deploy reads it
+   from the live site; a release listed without an upload time — a manifest written before the
+   time was recorded — counts as uploaded now, so nothing is dropped early. If the live site
+   has no manifest (the first deploy with this step, or one published without it), the step
+   crawls the live shell `/market/app` and the chunks it imports instead. A 404 for a listed
+   file is skipped; any other error fails the deploy.
 4. `node scripts/write-cloudflare-web-routing.mjs dist-web`: `_redirects`, `_headers`.
 5. `wrangler versions upload -c wrangler.pokoin-web.jsonc --message "main <sha>"`.
 6. `--promote` runs `wrangler versions deploy <id>@100% --name pokoin-web -y`.
@@ -53,9 +57,14 @@ imported module"). Tabs left open on the old release hit the same 404 on their n
   versions. `Cache-Control` cannot shorten that, so `no-store` or `s-maxage=0` on HTML
   would not help, and `no-store` would cost the back/forward cache. HTML stays
   `public, max-age=0, must-revalidate`.
-- **Carrying the previous chunks** fixes the old-shell case and open tabs, for two releases.
-  One release is ~165 chunks / 4.8 MB, so an upload holds ~500 chunk files. The Static
-  Assets limit is 20,000 files per version.
+- **Carrying the previous chunks** fixes the old-shell case and open tabs, for every release
+  of the last 24 hours and at least the last two. A release is ~224 `/market/s/*` files today, so
+  22 publishes in one day carry at most ~5,000 files, fewer where consecutive releases share
+  chunks; the step bounds one upload at 60 releases and 8,000 carried files and drops the oldest
+  past that, both far under the 20,000-files-per-version Static Assets limit the carry shares
+  with every other file of the site. The time the manifest records is the **upload**, and a
+  version takes traffic only at the promote step, so a version promoted long after its upload
+  shortens the window of the release before it by that wait.
 - **A missing chunk's 404 is cached for a year.** The `_headers` rule `/market/s/*` matches
   by path, not by status, so a 404 there also gets `max-age=31536000, immutable`, and
   browsers keep it. This can still happen when a new shell reaches an edge that is still

@@ -1,7 +1,8 @@
 // Recover from a missing /market/s/* chunk after a release.
 //
-// Every build renames the hashed chunks. Deploys carry the last two releases'
-// chunks (scripts/carry-web-release-chunks.mjs), so open tabs and the old shell
+// Every build renames the hashed chunks. Deploys carry the chunks of every release
+// that stopped being the newest one less than 24 hours ago, and never fewer than the
+// last two (scripts/carry-web-release-chunks.mjs), so open tabs and the old shell
 // some edges serve for a minute after a deploy keep working. This covers what
 // is still missing: a dynamic import, the entry module, or a stylesheet fails,
 // and the page would stay blank. Refetch the failed file, and every
