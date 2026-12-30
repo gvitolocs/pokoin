@@ -1,15 +1,18 @@
 global:
-  resolve_timeout: 5m
+  resolve_timeout: 10m
   smtp_smarthost: '${SMTP_HOST}:${SMTP_PORT}'
   smtp_from: '${SMTP_FROM}'
   smtp_auth_username: '${SMTP_USER}'
   smtp_auth_password_file: '/run/secrets/smtp_password'
   smtp_require_tls: true
 
+templates:
+  - '/etc/alertmanager/templates/*.tmpl'
+
 route:
-  group_by: ['alertname', 'host', 'severity']
-  group_wait: 30s
-  group_interval: 5m
+  group_by: ['alertname', 'host', 'name', 'severity']
+  group_wait: 45s
+  group_interval: 10m
   repeat_interval: 12h
   receiver: 'email-and-lucina'
   routes:
@@ -56,7 +59,9 @@ receivers:
       - to: '${SMTP_TO}'
         send_resolved: true
         headers:
-          Subject: '{{ if eq .Status "firing" }}🔴{{ else }}✅{{ end }} [pokoin] {{ .CommonLabels.severity | toUpper }} {{ .CommonLabels.alertname }}{{ with .CommonLabels.host }} ({{ . }}){{ end }}'
+          Subject: '{{ template "pokoin.email.subject" . }}'
+        html: '{{ template "pokoin.email.html" . }}'
+        text: '{{ template "pokoin.email.text" . }}'
     webhook_configs:
       - url: 'http://127.0.0.1:9095/lucina'
         send_resolved: true
@@ -66,4 +71,6 @@ receivers:
       - to: '${SMTP_TO}'
         send_resolved: true
         headers:
-          Subject: '{{ if eq .Status "firing" }}🟡{{ else }}✅{{ end }} [pokoin] {{ .CommonLabels.severity | toUpper }} {{ .CommonLabels.alertname }}{{ with .CommonLabels.host }} ({{ . }}){{ end }}'
+          Subject: '{{ template "pokoin.email.subject" . }}'
+        html: '{{ template "pokoin.email.html" . }}'
+        text: '{{ template "pokoin.email.text" . }}'
