@@ -2,8 +2,9 @@
 //!
 //! Reference: the live Node handlers snapshot in ~/.local/share/rust-port-ref/live-node-ref/api.
 
-pub mod debug;
 pub mod analytics;
+pub mod debug;
+pub mod ops;
 
 use pokoin_api_common::RouteState;
 
@@ -12,5 +13,6 @@ pub fn router(state: RouteState) -> axum::Router {
     axum::Router::new()
         .merge(debug::routes())
         .merge(analytics::routes())
+        .merge(ops::routes())
         .with_state(state)
 }
