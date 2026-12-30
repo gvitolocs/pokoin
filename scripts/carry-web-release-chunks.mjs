@@ -15,18 +15,22 @@
  * being the newest one less than `--hours` ago, and never fewer than the last
  * `--keep` releases however old they are: a site published twenty times a day
  * carries a day of releases, a site published once a week still carries its
- * predecessor. market/release-chunks.json records which files each release owns
- * and when it was uploaded, newest first; the next deploy reads it from the live
- * site. A release listed without an upload time (a manifest written before times
- * were recorded) counts as uploaded now, so the change cannot drop anything
- * early. The time recorded is the upload, and a version takes traffic only at
- * the promote step, so a promote that waits after its upload spends part of the
- * window of the release before it. When the live site has no manifest at all,
- * the chunk list is crawled from the live shell (/market/app) and the chunks it
- * imports.
+ * predecessor. The `--keep` releases are carried even past the bounds below; past
+ * them the oldest go first. market/release-chunks.json records which files each
+ * release owns and when it was uploaded, newest first; the next deploy reads it
+ * from the live site, and reads at most MAX_MANIFEST_ROWS releases of it. A
+ * release listed without an upload time (a manifest written before times were
+ * recorded) counts as uploaded now, so the change cannot drop anything early. That
+ * time is taken when this step starts, a few minutes before `wrangler versions
+ * upload`, and a version takes traffic only at the promote step, so a promote that
+ * waits after that time shortens the window of the release before it by the wait.
+ * When the live site has no usable manifest (no file, an unreadable one, or one
+ * that lists no release), the chunk list is crawled from the live shell
+ * (/market/app) and the chunks it imports.
  *
- * MAX_RELEASES and MAX_CARRY_FILES bound one upload; a bound drops the oldest
- * carried releases first and the run prints how many releases and files went.
+ * MAX_RELEASES and MAX_CARRY_FILES bound the carry of the releases beyond the
+ * `--keep` minimum; a bound drops the oldest of them first, and the run prints
+ * how many releases and files went and what it carried past a bound.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -36,15 +40,18 @@ export const MANIFEST = 'market/release-chunks.json';
 const CHUNK_DIR = 'market/s';
 const CONCURRENCY = 8;
 const HOUR_MS = 3600000;
-/** How many releases are always carried, and how long one is carried after it stops being newest. */
+/** The newest releases, carried whatever their age and whatever the two bounds say (`--keep`). */
 const DEFAULT_KEEP = 2;
+/** How long a release is carried after it stopped being the newest one (`--hours`). */
 const DEFAULT_HOURS = 24;
 // Cloudflare caps a Workers Static Assets version at 20,000 files (docs/WEB_HOST.md), a budget
 // the carry shares with every other file of the site. A release is ~224 files today, so 22
 // publishes in one day carry at most ~5,000 of them: the file bound bites first, at about 35
-// releases, and both bounds stay far under the 20,000.
+// releases, and both bounds stay far under the 20,000. Neither one drops a `--keep` release.
 export const MAX_RELEASES = 60;
 export const MAX_CARRY_FILES = 8000;
+/** What is read of a live manifest: a longer list is a corrupt one, not a carry of thousands. */
+const MAX_MANIFEST_ROWS = 500;
 
 /** Files under <dist>/market/s, as paths relative to that directory. */
 export function listChunks(dist) {
@@ -82,19 +89,36 @@ function timeMs(value, fallback) {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+const CONTROL_CHAR = /[\u0000-\u001f\u007f-\u009f]/;
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/g;
+
+/** A manifest file name this step may write under <dist>/market/s. */
+function carriable(file) {
+  return typeof file === 'string' && file.length > 0 && !CONTROL_CHAR.test(file)
+    && !file.includes('/') && !file.includes('\\') && !file.includes('..');
+}
+
+/** A release name with its control characters removed, for a log line. */
+function printable(value) {
+  return String(value ?? '').replace(CONTROL_CHARS, '');
+}
+
 /**
  * Which files to carry. `previous` is the live manifest's release list (newest
  * first), each row `{release, files, uploadedAt}`.
  *
  * A release is carried until `hours` after it stopped being the newest release. It
- * stopped when the release that superseded it was uploaded, so the row above it
- * gives the time, and the newest row — superseded by the release being planned —
- * counts as superseded at `now`. A row with no usable `uploadedAt` counts as
- * uploaded at `now`, so a manifest written without times drops nothing early; the
- * resolved time is what the next manifest records. The first `keep` rows are
- * carried whatever their age, and `maxReleases` / `maxCarryFiles` bound the upload:
- * hitting one stops the carry there, so the oldest go first, and `dropped` says how
- * many releases and files went and which bound did it.
+ * stopped when the release above it was uploaded — never before its own upload and
+ * never after `now` — and the newest of them is superseded by the release being
+ * planned, at `now`. A row with no usable `uploadedAt`, or one later than `now`,
+ * counts as uploaded at `now`: a manifest written before times were recorded, or
+ * one whose clock ran ahead, drops nothing early, and the time used is what the
+ * next manifest records. The first `keep` rows are carried whatever their age and
+ * whatever the bounds say. Beyond them `maxReleases` and `maxCarryFiles` stop the
+ * carry at the first row that would pass one, so the oldest of them go first:
+ * `dropped` counts them and names the bound, `aged` lists the rows left out by
+ * their time and how far past they are, and `over` says the `keep` rows needed
+ * more files than the file bound allows and were carried anyway.
  */
 export function planCarry(own, previous, {
   keep = DEFAULT_KEEP,
@@ -105,28 +129,38 @@ export function planCarry(own, previous, {
 } = {}) {
   const at = timeMs(now, Date.now());
   const rows = previous || [];
-  const uploaded = rows.map((row) => timeMs(row.uploadedAt, at));
+  const uploaded = rows.map((row) => Math.min(timeMs(row.uploadedAt, at), at));
   const ownSet = new Set(own);
   const windowMs = Math.max(0, hours) * HOUR_MS;
-  const minimum = Math.max(0, Math.trunc(keep));
-  // A row stopped being the newest when the row that superseded it was uploaded; the
-  // newest of them is superseded by the release being planned, at `now`.
-  const wanted = rows
-    .map((row, i) => ({ row, uploadedAt: uploaded[i], retiredAt: i ? uploaded[i - 1] : at }))
-    .filter(({ retiredAt }, i) => i < minimum || retiredAt + windowMs > at);
+  const minimum = Math.min(rows.length, Math.max(0, Math.trunc(keep)));
+  const entries = rows.map((row, i) => ({
+    row,
+    uploadedAt: uploaded[i],
+    retiredAt: Math.max(uploaded[i], i ? Math.min(at, uploaded[i - 1]) : at),
+  }));
+
+  const wanted = [];
+  const aged = [];
+  entries.forEach((entry, i) => {
+    if (i < minimum || entry.retiredAt + windowMs > at) wanted.push(entry);
+    else aged.push({ release: entry.row.release, hours: Math.round((at - entry.retiredAt) / HOUR_MS) });
+  });
 
   const kept = [];
   const carry = new Set();
+  let minimumFiles = 0;
   let why = '';
-  for (const entry of wanted) {
-    if (kept.length >= maxReleases) {
-      why = `at most ${maxReleases} carried releases`;
-      break;
-    }
+  for (const [i, entry] of wanted.entries()) {
     const fresh = (entry.row.files || []).filter((file) => !ownSet.has(file) && !carry.has(file));
-    if (carry.size + fresh.length > maxCarryFiles) {
-      why = `at most ${maxCarryFiles} carried files`;
-      break;
+    if (i >= minimum) {
+      if (kept.length >= maxReleases) {
+        why = `at most ${maxReleases} carried releases`;
+        break;
+      }
+      if (carry.size + fresh.length > maxCarryFiles) {
+        why = `at most ${maxCarryFiles} carried files`;
+        break;
+      }
     }
     kept.push({
       release: entry.row.release,
@@ -134,6 +168,7 @@ export function planCarry(own, previous, {
       uploadedAt: new Date(entry.uploadedAt).toISOString(),
     });
     for (const file of fresh) carry.add(file);
+    if (i < minimum) minimumFiles += fresh.length;
   }
 
   const droppedFiles = new Set();
@@ -144,18 +179,30 @@ export function planCarry(own, previous, {
     kept,
     carry: [...carry].sort(),
     dropped: { releases: wanted.length - kept.length, files: droppedFiles.size, why },
+    aged,
+    over: minimumFiles > maxCarryFiles ? { releases: minimum, files: minimumFiles, maxCarryFiles } : null,
   };
 }
 
+/**
+ * The live manifest's release list, newest first, in the shape planCarry reads.
+ * Null when the file is not a version 1 list at all. Names that cannot be a file
+ * under market/s are refused and repeated names inside a release are dropped, so
+ * the bounds count distinct real files; rows past MAX_MANIFEST_ROWS are ignored,
+ * and only the rows read can be counted as dropped.
+ */
 function validReleases(manifest) {
   if (!manifest || manifest.version !== 1 || !Array.isArray(manifest.releases)) return null;
-  return manifest.releases
-    .filter((row) => row && typeof row.release === 'string' && Array.isArray(row.files))
-    .map((row) => ({
+  const out = [];
+  for (const row of manifest.releases.slice(0, MAX_MANIFEST_ROWS)) {
+    if (!row || typeof row.release !== 'string' || !Array.isArray(row.files)) continue;
+    out.push({
       release: row.release,
-      files: row.files.filter((file) => typeof file === 'string' && !file.includes('..')),
+      files: [...new Set(row.files.filter(carriable))],
       uploadedAt: typeof row.uploadedAt === 'string' ? row.uploadedAt : null,
-    }));
+    });
+  }
+  return out;
 }
 
 async function mapLimit(items, limit, fn) {
@@ -206,6 +253,7 @@ async function crawlLive(fetchImpl, from) {
 
 export async function carryReleaseChunks({
   dist, release, from = 'https://pokoin.com', keep = DEFAULT_KEEP, hours = DEFAULT_HOURS,
+  maxReleases = MAX_RELEASES, maxCarryFiles = MAX_CARRY_FILES,
   now = new Date(), fetchImpl = fetch, log = console.log,
 }) {
   if (!release) throw new Error('--release <id> is required (the origin/main sha being deployed)');
@@ -216,22 +264,32 @@ export async function carryReleaseChunks({
 
   let previous = null;
   let bodies = new Map();
+  let unusable = 'the live site did not answer it';
   const live = await fetchLive(fetchImpl, `${base}/${MANIFEST}?t=${Date.now()}`);
   if (live) {
     try {
-      previous = validReleases(JSON.parse(live.toString('utf8')));
+      const listed = JSON.parse(live.toString('utf8'));
+      unusable = 'it is not a version 1 release list';
+      const rows = validReleases(listed);
+      if (rows) {
+        unusable = rows.length ? '' : (listed.releases.length ? 'every row of it is unusable' : 'it lists no release');
+        previous = rows.length ? rows : null;
+      }
     } catch (_) {
       previous = null;
+      unusable = 'it is not JSON';
     }
   }
   if (!previous) {
-    log(`carry: no usable ${MANIFEST} on ${base}; crawling the live shell`);
+    log(`carry: no usable ${MANIFEST} on ${base} (${unusable}); crawling the live shell`);
     ({ releases: previous, bodies } = await crawlLive(fetchImpl, base));
   }
 
   // A redeploy of the same release must not push an older one out.
   previous = previous.filter((row) => row.release !== release);
-  const { kept, carry, dropped } = planCarry(own, previous, { keep, hours, now: at });
+  const { kept, carry, dropped, aged, over } = planCarry(own, previous, {
+    keep, hours, now: at, maxReleases, maxCarryFiles,
+  });
   const missing = new Set();
   await mapLimit(carry, CONCURRENCY, async (file) => {
     const body = bodies.get(file) || await fetchLive(fetchImpl, `${base}/${CHUNK_DIR}/${file}`);
@@ -257,10 +315,20 @@ export async function carryReleaseChunks({
   fs.writeFileSync(path.join(dist, MANIFEST), `${JSON.stringify(manifest, null, 1)}\n`);
 
   const carried = carry.length - missing.size;
-  log(`carry: ${own.length} own chunks, ${carried} carried from ${kept.map((row) => row.release).join(', ') || 'nothing'}`
+  log(`carry: ${own.length} own chunks, ${carried} carried from ${kept.map((row) => printable(row.release)).join(', ') || 'nothing'}`
     + (missing.size ? `, ${missing.size} no longer live (skipped)` : ''));
+  if (aged.length) {
+    log(`carry: ${aged.length} release${aged.length === 1 ? '' : 's'} past the ${hours} h window: `
+      + aged.slice(0, 5).map((entry) => `${printable(entry.release)} (${entry.hours} h)`).join(', ')
+      + (aged.length > 5 ? `, +${aged.length - 5} older` : ''));
+  }
   if (dropped.releases || dropped.files) {
-    log(`carry: dropped ${dropped.releases} releases and ${dropped.files} files, oldest first (${dropped.why})`);
+    log(`carry: dropped ${dropped.releases} releases and ${dropped.files} files older than the `
+      + `${kept.length} carried ones, oldest first (${dropped.why})`);
+  }
+  if (over) {
+    log(`carry: the ${over.releases} releases carried whatever their age need ${over.files} files, `
+      + `over the ${over.maxCarryFiles} bound; carried anyway`);
   }
   return {
     own: own.length,
@@ -268,32 +336,61 @@ export async function carryReleaseChunks({
     missing: [...missing].sort(),
     releases: releases.map((row) => row.release),
     dropped,
+    aged,
+    over,
   };
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
+  const OPTIONS = ['release', 'from', 'keep', 'hours'];
   const args = process.argv.slice(2);
-  const arg = (name, fallback) => {
+  /** The value of `--name value` or `--name=value`, or undefined when the flag is absent. */
+  const option = (name) => {
+    const eq = args.findIndex((value) => value.startsWith(`--${name}=`));
+    if (eq >= 0) return args[eq].slice(name.length + 3);
     const at = args.indexOf(`--${name}`);
-    return at >= 0 ? args[at + 1] : fallback;
+    if (at < 0) return undefined;
+    return at + 1 < args.length ? args[at + 1] : '';
   };
-  const numberArg = (name, fallback) => {
-    const raw = arg(name, fallback);
-    const value = Number(raw);
-    if (!Number.isFinite(value) || value < 0) {
-      console.error(`carry: --${name} is a number of releases or hours: ${raw}`);
-      process.exit(1);
+  // A count of releases or hours, and nothing else: four digits at most, in either form.
+  const countOption = (name, fallback) => {
+    const raw = option(name);
+    if (raw === undefined) return fallback;
+    if (!/^[0-9]{1,4}$/.test(String(raw))) {
+      console.error(`carry: --${name} is 1 to 4 digits, e.g. --${name} ${fallback} (got --${name}=${printable(String(raw))})`);
+      process.exit(2);
     }
-    return value;
+    return Number(raw);
   };
-  const dist = path.resolve(args.find((value, i) => !value.startsWith('--') && !String(args[i - 1] || '').startsWith('--')) || 'dist-web');
+  // The build folder is the one word that is not an option. `--name=value` carries its own
+  // value, so the word after it is a folder; the word after `--name value` is that value.
+  const folders = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const word = args[i];
+    if (!word.startsWith('--')) {
+      folders.push(word);
+      continue;
+    }
+    const name = word.slice(2, word.includes('=') ? word.indexOf('=') : undefined);
+    if (!OPTIONS.includes(name)) {
+      console.error(`carry: unknown option ${printable(word)}; the options are `
+        + OPTIONS.map((one) => `--${one} <${one === 'release' ? 'sha' : 'n'}>`).join(', '));
+      process.exit(2);
+    }
+    if (!word.includes('=')) i += 1;
+  }
+  if (folders.length > 1) {
+    console.error(`carry: one build folder at most, got ${folders.map((one) => printable(one)).join(' ')}`);
+    process.exit(2);
+  }
+  const dist = path.resolve(folders[0] || 'dist-web');
   carryReleaseChunks({
     dist,
-    release: arg('release', ''),
-    from: arg('from', 'https://pokoin.com'),
-    keep: numberArg('keep', DEFAULT_KEEP),
-    hours: numberArg('hours', DEFAULT_HOURS),
+    release: option('release') ?? '',
+    from: option('from') ?? 'https://pokoin.com',
+    keep: countOption('keep', DEFAULT_KEEP),
+    hours: countOption('hours', DEFAULT_HOURS),
   }).catch((err) => {
     console.error(`carry: ${err.message}`);
     process.exit(1);
