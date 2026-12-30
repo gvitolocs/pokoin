@@ -532,6 +532,21 @@ else
 fi
 (( prices_result == 0 )) || result=1
 stage_args+=(--stage-result "prices=$prices_result")
+# Build compact CTIX seller-inverted index (~10s across all 16 games) and bulk-load
+# into PostgreSQL 19 partitioned cardtrader_seller_stock_daily via COPY (~250ms).
+CTBOOK_BIN="${POKOIN_CTBOOK_BIN:-$(dirname "$PRICE_BIN")/ctbook}"
+if [[ "${POKOIN_DAILY_SELLER_INDEX:-on}" == on && -f "$CTBOOK_BIN" && -x "$CTBOOK_BIN" && -d "$POKOIN_CATALOG_RUN_ROOT/listing-books" ]]; then
+  seller_ix_rc=0
+  run_stage seller-index "${POKOIN_DAILY_MEM_SELLER_INDEX:-2G}" --     "$CTBOOK_BIN" index "$POKOIN_CATALOG_RUN_ROOT/listing-books" --jobs "${POKOIN_CT_INDEX_JOBS:-4}" || seller_ix_rc=$?
+  if (( seller_ix_rc == 0 )); then
+    seller_day="$(basename "$POKOIN_CATALOG_RUN_ROOT")"
+    if [[ "$seller_day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && [[ -x scripts/load-cardtrader-seller-stock.sh ]]; then
+      POKOIN_CTBOOK_BIN="$CTBOOK_BIN" scripts/load-cardtrader-seller-stock.sh         "$POKOIN_CATALOG_RUN_ROOT/listing-books" "$seller_day" ||         echo "run-all-cardtrader-daily: seller-index pg-copy load failed (non-fatal)" >&2
+    fi
+  else
+    echo "run-all-cardtrader-daily: seller-index exited $seller_ix_rc (non-fatal)" >&2
+  fi
+fi
 # Sold graph of the other games, replayed from the stored books (docs/CARDTRADER_DAILY_DUMP.md
 # "Sold graph"). Pokémon has its own Oracle job, which writes the days it owns; this runner joins
 # it only when POKOIN_CT_SOLD_POKEMON_FROM names the first day this stage may write, and then it
@@ -634,6 +649,9 @@ fi
 # naming the games and their counts, is what the night is remembered by.
 if (( dump_check_result != 0 )); then
   echo "run-all-cardtrader-daily: $dump_check_summary" >&2
+fi
+if [[ "${POKOIN_DAILY_PRUNE:-on}" == on && -x scripts/prune-cardtrader-daily.sh ]]; then
+  scripts/prune-cardtrader-daily.sh "$(dirname "$POKOIN_CATALOG_RUN_ROOT")" ||     echo "run-all-cardtrader-daily: prune-cardtrader-daily failed (non-fatal)" >&2
 fi
 notify "$result"
 exit "$result"
