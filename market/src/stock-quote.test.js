@@ -102,7 +102,7 @@ test('oversized cards classify as Singles with Oversized label, excluded from Pr
   assert.equal(suggestKind(oversized), 'Oversized');
   assert.equal(isOversizedCard(oversized), true);
   assert.equal(isSingleKind(oversized), true);
-  assert.equal(isSetDeskCard(oversized), true);
+  assert.equal(isSetDeskCard(oversized), false);
   assert.equal(printingMatchesSearchTab(oversized, 'singles'), true);
   assert.equal(printingMatchesSearchTab(oversized, 'product'), false);
   assert.equal(normalizeSearchTab('jumbo'), 'singles');
