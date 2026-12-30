@@ -20,7 +20,7 @@ import {
   previewHistoryMonth,
 } from '@market/portfolio-history.js';
 import { APP, DASHBOARD_HOME, DASHBOARD_SCAN } from '@market/punchouts.js';
-import Avatar from './Avatar.jsx';
+import { OnlineAvatar } from './ChatPresence.jsx';
 import { formatAssetsValue } from '@market/seller-currency.js';
 import BuySellIcon from './buysell/BuySellIcon.jsx';
 import { GameIcon } from './SearchToggles.jsx';
@@ -222,11 +222,12 @@ export function MessagesPreview() {
                       chatDock.warm();
                     }}
                   >
-                    <Avatar
-                      src={chatPersonPhoto(row)}
+                    <OnlineAvatar
+                      photoUrl={chatPersonPhoto(row)}
                       seed={row.peerUid}
                       name={chatPersonName(row)}
                       size={36}
+                      presence={row.presence}
                     />
                     <span class="nav-msg-copy">
                       <span class="nav-msg-name">{chatPersonName(row)}</span>

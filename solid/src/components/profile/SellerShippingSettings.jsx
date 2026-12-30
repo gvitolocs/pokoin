@@ -208,3 +208,44 @@ export function PknPayoutToggle(props) {
     </button>
   );
 }
+
+/**
+ * "Show when I'm online" switch, next to the other personal ones. Off means
+ * nobody sees a time for you and you see nobody's either, in messages only.
+ */
+export function ShowOnlineToggle(props) {
+  const [busy, setBusy] = createSignal(false);
+  const loading = () => props.showOnline == null;
+
+  async function flip() {
+    const next = !props.showOnline;
+    setBusy(true);
+    props.onError?.('');
+    props.onChange?.({ showOnline: next });
+    try {
+      const token = await getBearer();
+      const saved = await saveSellerSettings({ showOnline: next }, token);
+      props.onChange?.(saved);
+    } catch (err) {
+      props.onChange?.({ showOnline: !next });
+      props.onError?.(err.message || 'Could not save your online status choice.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={String(Boolean(props.showOnline))}
+      aria-label="Show when I'm online"
+      class={['setup-switch', { 'is-on': Boolean(props.showOnline) }]}
+      disabled={busy() || loading()}
+      onClick={flip}
+    >
+      <span class="setup-switch-track" aria-hidden="true"><span class="setup-switch-thumb" /></span>
+      <span class="setup-switch-label">{loading() ? '…' : props.showOnline ? 'On' : 'Off'}</span>
+    </button>
+  );
+}

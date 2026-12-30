@@ -226,6 +226,11 @@
 
 .chat-dock-head strong a:hover { color: var(--yellow); }
 
+/* The name and the line under it: two centred rows, each clipped on its own, so
+   a long handle cannot push the presence line out of the head. */
+.chat-dock-person-copy { display: grid; gap: 0.06rem; justify-items: center; min-width: 0; }
+.chat-dock-person-copy > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .chat-dock-icon-btn,
 .chat-dock-head button {
   display: grid;

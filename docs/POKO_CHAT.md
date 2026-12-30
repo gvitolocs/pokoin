@@ -131,6 +131,12 @@ ssh oracle-peer1 'systemctl restart hermes-poko.service'
 - Dock and `/messages/poko` use the **same composer** as people chats
   (↑ send, + photos, drag-drop card tags, mascot avatar).
 - Conversation title stays pinned at the top; Poko is otherwise a normal peer thread.
+- Under a person's name, the thread header says whether they are online or when they were last
+  seen; **Poko never does** — the assistant has no presence of its own, and its header branches
+  (dock and `/messages/poko`) render no presence line. The line's height is reserved while a
+  thread loads, so the header does not jump when the answer arrives.
+- In a list of conversations only the avatar carries it: a green dot for someone online, nothing
+  else to show or to miss.
 - Attached cards → `cards[]`; photos → `images[]` (https URLs only).
 - Photo search (YOLO + Milo multi-card) reads the sender's own chat photos (`https://api.pokoin.com/api/user-photos/chat/<uid>/…`) straight from the R2 user-photos bucket; another user's photo or a listing photo is never read. Legacy public `*.r2.dev/user-photos/…` URLs are still fetched over HTTPS.
 

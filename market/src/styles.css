@@ -36,6 +36,9 @@
   --text: #fff;
   --muted: #9d9aa4;
   --yellow: #ffd33d;
+  /* The one green that means "this person is here"; the nav preview's Poko dot
+     and every presence mark take it from here. */
+  --online: #34d399;
   --ct-blue: #5bbad5;
   --cm-blue: #1a4f9c;
   --vt-green: #007782;
@@ -17475,6 +17478,18 @@ html:has(.wallet-page) .brand span {
 .conversation-person strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .conversation-person > span:last-child > span { color: var(--muted); font-size: 0.75rem; }
 .conversation-person:hover strong { color: var(--yellow); }
+/* Presence: "online" and "last seen", in the two shapes the design has for it.
+   The line under a name keeps its height whatever the answer is, including no
+   answer, so a header cannot move when a thread loads. The green and its glow
+   are the ones the nav preview already used; the words are on the muted token,
+   and the dot is never alone — it carries the same word for a screen reader. */
+.chat-presence-avatar { position: relative; display: inline-flex; flex: none; }
+.chat-presence-line { display: inline-flex; align-items: center; gap: 0.32rem; min-height: 1.05rem; color: var(--muted); font-size: 0.75rem; }
+.chat-presence-text { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.chat-presence-dot,
+.chat-presence-badge { background: var(--online); border-radius: 999px; }
+.chat-presence-dot { flex: none; width: 0.42rem; height: 0.42rem; box-shadow: 0 0 8px rgb(52 211 153 / 0.5); }
+.chat-presence-badge { position: absolute; right: 0; bottom: 0; width: 0.56rem; height: 0.56rem; border: 2px solid var(--g2); box-shadow: 0 0 8px rgb(52 211 153 / 0.55); }
 .chat-timeline { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 0.65rem; padding: 1.2rem 0.2rem; scrollbar-width: thin; }
 .chat-bubble { align-self: flex-start; max-width: min(76%, 520px); padding: 0.65rem 0.8rem 0.4rem; border-radius: 16px 16px 16px 4px; background: var(--g3); overflow-wrap: anywhere; }
 .chat-bubble.mine { align-self: flex-end; border-radius: 16px 16px 4px 16px; background: #f1c40f; color: #18150c; }
