@@ -95,6 +95,8 @@ export default function SetOwnershipBadge(props) {
   const displayOwned = createAnimatedInt(animatedOwned, 540);
   const displayPercent = createAnimatedInt(animatedPercent, 540);
 
+  const variant = () => (props.variant === 'tile' ? 'tile' : 'bar');
+  const isTile = () => variant() === 'tile';
   const breakdown = () => {
     if (!props.signedIn || !hasOwned()) return '';
     const parts = [];
@@ -107,7 +109,7 @@ export default function SetOwnershipBadge(props) {
     <Show
       when={!props.loading}
       fallback={
-        <div class="set-owned is-loading" aria-hidden="true">
+        <div class={['set-owned is-loading', { 'is-tile': isTile() }]} aria-hidden="true">
           <span class="set-owned-skel-ring" />
           <span class="set-owned-skel-text" />
           <span class="set-owned-skel-bar" />
@@ -119,6 +121,7 @@ export default function SetOwnershipBadge(props) {
           class={[
             'set-owned',
             {
+              'is-tile': isTile(),
               'is-active': hasOwned(),
               'is-complete': complete(),
               'is-guest': !props.signedIn,
@@ -127,46 +130,51 @@ export default function SetOwnershipBadge(props) {
           role="status"
           title={props.title}
         >
-          <span class="set-owned-ring" aria-hidden="true">
-            <svg viewBox="0 0 26 26" width="26" height="26">
-              <circle
-                class="set-owned-ring-track"
-                cx="13"
-                cy="13"
-                r={RING_RADIUS}
-                fill="none"
-                stroke-width="2.5"
-              />
-              <circle
-                class="set-owned-ring-arc"
-                cx="13"
-                cy="13"
-                r={RING_RADIUS}
-                fill="none"
-                stroke-width="2.5"
-                stroke-linecap="round"
-                stroke-dasharray={RING_CIRCUMFERENCE}
-                stroke-dashoffset={ringOffset()}
-              />
-              <Show
-                when={complete()}
-                fallback={<circle class="set-owned-ring-core" cx="13" cy="13" r="2.1" />}
-              >
-                <path
-                  class="set-owned-ring-check"
-                  d="M9.4 13.2 11.9 15.6 16.8 10.6"
+          <div class="set-owned-row">
+            <span class="set-owned-ring" aria-hidden="true">
+              <svg viewBox="0 0 26 26" width={isTile() ? '20' : '26'} height={isTile() ? '20' : '26'}>
+                <circle
+                  class="set-owned-ring-track"
+                  cx="13"
+                  cy="13"
+                  r={RING_RADIUS}
                   fill="none"
-                  stroke-width="2.1"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
+                  stroke-width="2.5"
                 />
-              </Show>
-            </svg>
-          </span>
-          <span class="set-owned-text">
-            <strong>{displayOwned().toLocaleString()}</strong>
-            {` owned of ${total().toLocaleString()}`}
-          </span>
+                <circle
+                  class="set-owned-ring-arc"
+                  cx="13"
+                  cy="13"
+                  r={RING_RADIUS}
+                  fill="none"
+                  stroke-width="2.5"
+                  stroke-linecap="round"
+                  stroke-dasharray={RING_CIRCUMFERENCE}
+                  stroke-dashoffset={ringOffset()}
+                />
+                <Show
+                  when={complete()}
+                  fallback={<circle class="set-owned-ring-core" cx="13" cy="13" r="2.1" />}
+                >
+                  <path
+                    class="set-owned-ring-check"
+                    d="M9.4 13.2 11.9 15.6 16.8 10.6"
+                    fill="none"
+                    stroke-width="2.1"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </Show>
+              </svg>
+            </span>
+            <span class="set-owned-text">
+              <strong>{displayOwned().toLocaleString()}</strong>
+              {` owned of ${total().toLocaleString()}`}
+            </span>
+            <Show when={isTile()}>
+              <span class="set-owned-pct">{`${displayPercent()}%`}</span>
+            </Show>
+          </div>
           <span
             class="set-owned-track"
             role="progressbar"
@@ -180,7 +188,9 @@ export default function SetOwnershipBadge(props) {
               style={{ transform: `scaleX(${animatedRatio()})` }}
             />
           </span>
-          <span class="set-owned-pct">{`${displayPercent()}%`}</span>
+          <Show when={!isTile()}>
+            <span class="set-owned-pct">{`${displayPercent()}%`}</span>
+          </Show>
           <Show when={breakdown()}>
             <span class="set-owned-split">{breakdown()}</span>
           </Show>
