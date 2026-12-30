@@ -79,8 +79,8 @@ Header `Authorization: Bearer pkn_…`, JSON body `{ "action": … }`:
 | `list` | `item`, `idempotencyKey`, `channel?`, `pricingGroupId?` / `pricingStrategyId?` (also per item) | `{ confirmed: true, listingId, stockMode: "absolute", created, matched? }`, plus `pricingGroupId` / `pricingStrategyId`, `priced`, `pricePkn`, `status`, `pricingError?` when the call named pricing — none of those pricing fields when `matched` is set |
 | `update` | `listingId`, `item` (any of `pricePkn` (exact, wins over cents), `priceEurCents`, `condition`, `language`, `printing`, `firstEdition`, `signed`, `altered`, `location`), `channel?` | `{ confirmed: true, listingId, changed, listing }` — `listing` is one `listings[]` entry, after the change |
 | `unlist` | `listingId`, `channel?` | `{ confirmed: true, listingId, changed }` |
-| `sales` | `cursor?` | `{ orders: [order], sales: [{ channel, externalId, quantity, orderRef, lineId, occurredAt }], cursor, more }` — order events only; `sales` are the paid orders' lines, `externalId` being the listing id |
-| `events` | `cursor?` | `{ events: [envelope], cursor, more }` — everything |
+| `sales` | `cursor?`, `limit?` (100, ≤ 500) | `{ orders: [order], sales: [{ channel, externalId, quantity, orderRef, lineId, occurredAt }], cursor, more, oldest, truncated, eventsBeforeGrant }` — order events only; `sales` are the paid orders' lines, `externalId` being the listing id |
+| `events` | `cursor?`, `limit?` (100, ≤ 500) | `{ events: [envelope], cursor, more, oldest, truncated, eventsBeforeGrant }` — everything |
 
 Rules worth knowing:
 
@@ -189,12 +189,70 @@ over the **raw** body; re-serialized JSON does not match.
 
 | cause | When | `data` |
 | --- | --- | --- |
-| `listing.create` | A listing is created | `listing_id`, `card_id`, `game`, `quantity`, `status`, `price_pkn`, `condition`, `language`, `name`, `set_name`, `collector_number`, `mutation` |
-| `listing.update` | Quantity, price or status changed, sold out included | same |
-| `listing.destroy` | The listing was removed | same |
+| `listing.create` | A listing is created, a row created already `inactive` included: it is a new listing, not a removal | the after-image of the row: `listing_id`, `revision`, `transaction`, `occurred_at`, `card_id`, `game`, `name`, `set_name`, `collector_number`, `quantity`, `status`, `price_pkn`, `price_eur_cents`, `condition`, `language`, `reverse`, `first_edition`, `signed`, `altered`, `foil_state`, `variant_state`, `sealed`, `graded`, `location`, `ct_product_id`, `source_listing_id`, `deleted`, `mutation`, `cause_detail` |
+| `listing.update` | A column the log watches changed — quantity, price, status, condition, language, location, a flag, the card it names, the source id; sold out included | same, after the change |
+| `listing.destroy` | The listing was removed, or switched to `inactive` | same, the row as it stood; `deleted` is `true` only when the row is gone, so an `inactive` listing is a destroy with `deleted: false` |
 | `order.create` | An order is paid | `id`, `code`, `state: "paid"`, `paid_at`, `currency`, `order_items: [{ id, listing_id, card_id, name, quantity, unit_price_pkn, condition, language }]` — this seller's lines only, never the buyer |
 | `order.destroy` | The seller refunded the order | `id`, `code`, `state: "canceled"`, `cancelled_at` |
 | `webhook.test` | The seller pressed **Send test** | `grant_id` |
+
+A listing event's `id` is `listing:<listing id>:<revision>`, so the same change
+delivered twice is one event. `revision` is the listing's change number: a write
+that moves a watched column takes a higher one, a delete takes one of its own, and
+an event at or below the number a tool already applied changes nothing — so
+reordering needs no rule beyond keeping the higher number. The cursor is made of
+another pair: `transaction` and the id of the log row that holds the event, never
+`revision`. `quantity`, `price_pkn`, `price_eur_cents` and `revision` are numbers,
+the rest is text, and a price that is no number at all reads `0`. `ct_product_id`
+is the CardTrader product the listing stands on — the `ct:` half of
+`source_listing_id`, else the seller's product link — and `null` when neither names
+one; a link written after the change is not in that event, so the field is not
+final until the change that follows the link.
+`cause_detail` is empty for a listing event.
+
+For one release the log also holds listing events written by the queue worker rather than by the
+database rule: their `id` names the queue row (`listing:<queue row>`) and their `data` is the shorter
+set, with no `revision`, no `deleted` and no facets. Treat one as a hint that the listing changed and
+read `listings`; the numbered events are the ones a tool can apply without asking.
+
+### The cursor of `events` and `sales`
+
+`cursor` is the pair `["<transaction>", "<id>"]`: the position of the last event the
+read gave. Send that pair back for the next page. Nothing, `0`, or `["0","0"]`
+starts at the beginning of the log, and a bare whole number is still taken — it
+means the id of the last event read and is resolved to that row's position. Both
+halves are the database's, not a timestamp and not comparable across databases, so
+store what came back and send it back unchanged. An array that is no pair — not two
+parts, a first half that is not the digits of a transaction, a second that is no whole
+number — answers `400`; a bare value that is text and no number is none of those and
+starts at the beginning, as it did before the pair existed.
+
+- `more` is `true` when the log holds rows past this page; ask again until it is
+  `false`, then wait for the webhook or the next timer. It says nothing else.
+- `truncated: true` means this answer is not the whole story: read `listings` in
+  full, then go on from the `cursor` of this answer. A first read of a log that holds
+  events says it, and that is normal — the log may hold rows this reader never saw.
+  `oldest` names the first position the log still holds; it is information, not
+  somewhere to resume from, since the cursor already stands past every row the answer
+  read. A cursor from another cluster is `truncated` too, which is what a restore of
+  our database answers: every tool starts over and reads `listings` once. Such an
+  answer brings no rows and gives `["0","0"]` as its cursor — `more` is `true` when
+  this log holds anything — so the read after it starts at the beginning here. When the
+  retention (90 days) has taken every event of this seller, `oldest` is `null`: the
+  answer is empty and `truncated` is `false`, and a tool that was away that long reads
+  `listings` in full anyway. For `sales` the flag says orders are missing, and
+  `listings` brings no order back: a tool that reads only `sales` checks its orders in
+  Pokoin for the time it was away.
+- A row whose body cannot be read is passed, not held at: the answer gives the good
+  rows around it, its cursor stands past the broken one, and it says `truncated`, so
+  the full read of `listings` covers the event that was not delivered.
+- `eventsBeforeGrant` is `true` on a first read of a log that holds events. The log
+  holds nothing from before the seller's first grant, so read `listings` once to
+  start.
+- An event whose writing transaction has not finished is held back to a later page
+  rather than half-read, so nothing is skipped and no page has to be taken back: a
+  long import cannot strand its own rows behind a small edit that commits first.
+- `limit` is rows per read, 1 to 500, 100 by default.
 
 Delivery: answer `2xx` within 10 seconds. Anything else is retried with
 backoff (30 s, 2 min, 8 min, … up to 8 attempts over about two days).
