@@ -266,6 +266,38 @@ export function askHalf(card, opts) {
   return { kind: 'none', isButton: false };
 }
 
+/**
+ * The PKN figure `askHalf` paints on the tile: the cheapest listing a buyer can
+ * act on, else the sold median it labels "Last sold", else nothing (a tile that
+ * reads "No offers" or carries no amount shows no price). Nothing here is a second
+ * copy of that rule — it is the same two halves `askHalf` renders, taken in the
+ * same order, so a price sort can only order rows by a figure the tile shows.
+ * A combined market `price` is deliberately not read: the tile never shows it.
+ */
+export function tileShownPricePkn(card) {
+  const ask = askFromCard(card);
+  if (ask && ask.pricePkn > 0) {
+    return ask.pricePkn;
+  }
+  const median = medianSoldPkn(card);
+  return median != null && median > 0 ? median : null;
+}
+
+/**
+ * "Price: low" and "Price: high" over `tileShownPricePkn`. A row the tile gives no
+ * price to is last in BOTH directions. Ties are left as ties (0) so the caller's
+ * order decides: the set desk hands them back to the printed number order.
+ */
+export function compareTileShownPrice(a, b, { desc = false } = {}) {
+  const ap = tileShownPricePkn(a);
+  const bp = tileShownPricePkn(b);
+  if (ap == null || bp == null) {
+    if ((ap == null) === (bp == null)) return 0;
+    return ap == null ? 1 : -1;
+  }
+  return desc ? bp - ap : ap - bp;
+}
+
 /** Query string the Bid link carries so the desk opens the sell flow on the bid's own facet (D9). */
 export function sellQuery({ condition = '', language = '' } = {}) {
   const params = new URLSearchParams({ sell: '1' });
