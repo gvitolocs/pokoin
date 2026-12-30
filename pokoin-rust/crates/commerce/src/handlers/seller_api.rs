@@ -855,9 +855,9 @@ pub fn quote_item(item: &Value, game: &str) -> PriceItem {
 
 /// The CardTrader reference price of one quote item from the price store, in
 /// EUR cents: the cheapest professional (Pokémon) or CardTrader Zero (other
-/// games) copy of its facets. The item's game when it names one; otherwise
-/// the only game the store has that card id in (CardTrader blueprint ids are
-/// unique across games), never a guess between two.
+/// games) copy of its facets, never below the lowest automatic price. The item's
+/// game when it names one; otherwise the only game the store has that card id in
+/// (CardTrader blueprint ids are unique across games), never a guess between two.
 pub fn facet_quote(rows: &[(String, FacetPrice)], game: &str, item: &Value, seller: Option<pokoin_external::ct_fees::Channel>) -> Option<i64> {
     let card_id: i64 = live::first(&item["identity"], &["publicId", "pokoinId", "cardId"], 80).parse().ok()?;
     let of_card: Vec<&(String, FacetPrice)> = rows.iter().filter(|(_, row)| row.card_id == card_id).collect();
@@ -881,7 +881,7 @@ pub fn facet_quote(rows: &[(String, FacetPrice)], game: &str, item: &Value, sell
     let channel = seller.unwrap_or(prices.first()?.basis.channel());
     matched
         .and_then(|pkn| pokoin_external::ct_fees::rule().net_pkn(pkn, channel))
-        .map(|pkn| ((pkn / PKN_PER_EUR_CENT as f64).round() as i64).max(1))
+        .map(|pkn| pokoin_external::pricing::lowest_auto_price_cents(pkn / PKN_PER_EUR_CENT as f64))
 }
 
 /// The grant's seller's own CardTrader channel (Zero or direct), when they
@@ -922,8 +922,9 @@ async fn sold_prices(state:&DomainState,grant:&Grant,body:&Value)->Result<Value,
     let prices:Vec<Value>=items.iter().zip(&rows).map(|(item,row)| {
       let game=live::first(item,&["game"],40);
       let game=if game.is_empty(){live::field(&item["identity"],"game",40)}else{game}.to_lowercase();
-      // Every CardTrader figure is what a seller nets there, after CardTrader's commission.
-      let net_cents=|cents:i64|pokoin_external::ct_fees::rule().net_cents(cents as f64,pokoin_external::ct_fees::Channel::Direct).map(|c|(c.round() as i64).max(1));
+      // Every CardTrader figure is what a seller nets there, after CardTrader's
+      // commission, and never below the lowest automatic price (two cents).
+      let net_cents=|cents:i64|pokoin_external::ct_fees::rule().net_cents(cents as f64,pokoin_external::ct_fees::Channel::Direct).map(pokoin_external::pricing::lowest_auto_price_cents);
       let price=blueprint_id_of(&row["card_id"]).and_then(|id| sold.get(&(id,live::field(row,"condition",20),live::field(row,"language",10),row["reverse"]==true,row["first_edition"]==true))).copied();
       let facet=facet_quote(&facets,&game,item,seller);
       let tile=blueprint_id_of(&row["card_id"]).and_then(|id|fallback.get(&id)).filter(|v|v.is_finite()&&**v>0.0).map(|v|(v/PKN_PER_EUR_CENT as f64).round()as i64).and_then(net_cents);

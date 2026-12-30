@@ -55,9 +55,12 @@ pub const SET_PRICE_SQL: &str = r#"
 "#;
 
 /// The price a linked listing should have: its product's ask net of the
-/// commission, whole PKN. `None`: no product or no price in the export.
+/// commission, whole PKN and never below the lowest automatic price. `None`: no
+/// product or no price in the export.
 pub fn target_pkn(gross: Option<f64>, rule: ct_fees::FeeRule, channel: ct_fees::Channel) -> Option<f64> {
-    gross.and_then(|pkn| rule.net_pkn(pkn, channel)).map(|net| net.round().max(1.0))
+    gross
+        .and_then(|pkn| rule.net_pkn(pkn, channel))
+        .map(pokoin_external::pricing::lowest_auto_price)
 }
 
 /// Which products' listings are netted: the seller's own (`import`, `match`)

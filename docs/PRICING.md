@@ -222,8 +222,15 @@ by one **named strategy**.
     prices from the CardTrader ask. Only CardTrader numbers have fees.
   - **Action**: match, undercut or above, by % and by a fixed PKN amount.
   - **Rounding**: exact (cents), nearest, down or up to whole PKN.
-  - **Never below**: a minimum that rounding never goes under. A target at or
-    below 0 is skipped.
+  - **Never below**: a minimum that rounding never goes under. Automatic prices
+    never go below **4 PKN — two euro cents** (`LOWEST_AUTO_PRICE_PKN`, same
+    number in `pricing.rs` and `pricer.js`): a stored minimum under 4 keeps its
+    value in Firestore and behaves as 4, a new strategy starts at 4, and a target
+    that falls to 0 or less — an undercut of a cheap comp — lands on 4 instead of
+    giving no price. Only a card with no market number gets no price. The same
+    floor holds the other automatic writers (the CardTrader import and link price,
+    the batch and connector quotes, and the four nightly jobs) through
+    `pricing::lowest_auto_price`; a price a seller typed is never touched.
   - **Put paused listings on sale** when they get a price.
   - **Visuals (icon & color)**: optional `icon` (`auto`, `bolt`, `tag`, `trend`, `shield`, `crown`, `flame`, `sparkle`) and `color` (8 Night Space accents: `gold`, `cyan`, `emerald`, `violet`, `coral`, `amber`, `indigo`, `teal`) shown on strategy chips across the Pricer, Inventory board, and ScanDesk.
   - **Display currency**: money is stored in PKN (`1 PKN = €0.005`), while every seller-facing UI renders and accepts the seller's chosen currency (14 ECB-covered currencies: `EUR, USD, GBP, DKK, SEK, NOK, PLN, CZK, CHF, HUF, RON, BGN, CAD, AUD`). Bumping a strategy's `updatedAt` busts ScanDesk's client-side strategy price cache.

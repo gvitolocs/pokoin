@@ -551,7 +551,8 @@ pub fn import_lock_key(seller_uid: &str, source_listing_id: &str) -> String {
 }
 
 /// A product's Pokoin price: its CardTrader ask net of the commission the
-/// seller pays on it, whole PKN (prices are digits only).
+/// seller pays on it, whole PKN (prices are digits only) and never below the
+/// lowest automatic price.
 pub fn net_product_prices(
     products: &mut [NormalizedProduct],
     rule: crate::ct_fees::FeeRule,
@@ -561,7 +562,7 @@ pub fn net_product_prices(
         product.price_pkn = product
             .price_pkn
             .and_then(|gross| rule.net_pkn(gross, channel))
-            .map(|net| net.round().max(1.0));
+            .map(crate::pricing::lowest_auto_price);
     }
 }
 
