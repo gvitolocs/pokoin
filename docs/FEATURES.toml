@@ -463,7 +463,7 @@ status = "unproved"
 id = "browse-pages"
 name = "Visitor browses sets, eras, expansions, artists and Pokémon species"
 money = false
-entry = ["solid/src/pages/Sets.jsx", "solid/src/pages/Era.jsx", "solid/src/pages/Expansion.jsx", "solid/src/components/FilterMenu.jsx", "solid/src/pages/Artist.jsx", "solid/src/pages/PokemonHub.jsx", "solid/src/pages/species-filters.js", "solid/src/stores/owned-cards.js", "market/src/filter-icons.js", "market/src/pokedex.js", "market/src/set-ownership.js", "market/src/api.js", "market/src/desk.css"]
+entry = ["solid/src/pages/Sets.jsx", "solid/src/pages/Era.jsx", "solid/src/pages/Expansion.jsx", "solid/src/components/FilterMenu.jsx", "solid/src/components/SetOwnershipBadge.jsx", "solid/src/pages/Artist.jsx", "solid/src/pages/PokemonHub.jsx", "solid/src/pages/species-filters.js", "solid/src/stores/owned-cards.js", "market/src/filter-icons.js", "market/src/pokedex.js", "market/src/set-ownership.js", "market/src/api.js", "market/src/desk.css"]
 proof = ["market/src/pokedex.test.js", "market/src/set-ownership.test.js", "solid/src/pages/set-desk-view.test.js"]
 status = "partial"
 

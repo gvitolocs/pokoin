@@ -3,6 +3,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 
 const jsx = readFileSync(new URL('./Expansion.jsx', import.meta.url), 'utf8');
+const badge = readFileSync(new URL('../components/SetOwnershipBadge.jsx', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../../../market/src/desk.css', import.meta.url), 'utf8');
 const styles = readFileSync(new URL('../../../market/src/styles.css', import.meta.url), 'utf8');
 const artist = readFileSync(new URL('./Artist.jsx', import.meta.url), 'utf8');
@@ -83,12 +84,19 @@ test('the set desk header omits the card-count lede and renders the title icon w
   assert.doesNotMatch(markMatch[1], /var\(--g2\)/);
 });
 
-test('the set desk shows owned progress in PageHead meta and hides the unfiltered total below search', () => {
+test('the set desk shows animated SetOwnershipBadge in PageHead meta and hides the unfiltered total below search', () => {
   const head = jsx.slice(jsx.indexOf('<PageHead'), jsx.indexOf('</PageHead>'));
-  assert.match(head, /class=\{\['set-owned'/);
-  assert.match(head, /owned of \$\{ownership\(\)\.total\.toLocaleString\(\)\}/);
-  assert.match(head, /role="progressbar"/);
+  assert.match(head, /class="set-hero-head"/);
+  assert.match(head, /<SetOwnershipBadge[\s\S]*stats=\{ownership\(\)\}/);
   assert.match(jsx, /computeSetOwnership\(deskList\(\),\s*ownedCardIndex\(\)\)/);
   assert.match(jsx, /<Show when=\{!loading\(\) && filtersOn\(\)\}>\s*<p class="result-count">/);
   assert.doesNotMatch(jsx, /of \$\{deskTotal\(\)\.toLocaleString\(\)\}/);
+  // Solid 2.0 safety checks on SetOwnershipBadge:
+  assert.match(badge, /untrack\(source\)/);
+  assert.match(badge, /untrack\(shown\)/);
+  assert.match(badge, /createEffect\(source,\s*\(rawTarget\)/);
+  assert.doesNotMatch(badge, /\bclassList=/);
+  assert.match(badge, /role="progressbar"/);
+  assert.match(badge, /owned of \$\{total\(\)\.toLocaleString\(\)\}/);
+  assert.match(styles, /@media \(prefers-reduced-motion: reduce\)/);
 });
