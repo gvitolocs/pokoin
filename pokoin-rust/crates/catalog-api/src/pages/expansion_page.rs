@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use super::support;
 use crate::shared::{
     card_versions, expansions, hero_expansions, js, page_snapshot, react_card, react_sql,
+    tile_quote,
 };
 
 /// `slugify(value)` of the reference handler (NFKD fold, `&` -> ` and `,
@@ -267,7 +268,7 @@ async fn handle(state: RouteState, headers: HeaderMap, uri: Uri) -> Response {
     };
 
     let from_set_sql = product_type == "card";
-    let page: Vec<Value> = if from_set_sql {
+    let mut page: Vec<Value> = if from_set_sql {
         fetched.iter().take(limit as usize).cloned().collect()
     } else {
         fetched
@@ -277,6 +278,13 @@ async fn handle(state: RouteState, headers: HeaderMap, uri: Uri) -> Response {
             .cloned()
             .collect()
     };
+    // PH-C051: stamp live asks & bids from the primary marketplace database
+    // (cross-game) so every set desk and its `build-lists` snapshot carry
+    // buyable asks instead of falling back to "Last sold".
+    let quote_ids = tile_quote::collect_card_ids(&page);
+    if let Some(quotes) = tile_quote::read_tile_quotes(state.api.read(), &quote_ids).await {
+        tile_quote::apply_tile_quotes_snake(&mut page, &quotes);
+    }
     let print = js::string_or_empty(js::get(&expansion, "nationality"))
         .trim()
         .to_string();

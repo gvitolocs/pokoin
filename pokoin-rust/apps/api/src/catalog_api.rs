@@ -84,6 +84,19 @@ pub async fn cards_with_print_lang(
     game: &str,
     print_language: &str,
 ) -> Result<Vec<Value>, sqlx::Error> {
+    cards_with_print_lang_and_quotes(pool, None, ids, game, print_language).await
+}
+
+/// [`cards_with_print_lang`] with an explicit primary marketplace pool for
+/// cross-game `public.marketplace_tile_quote` reads (so satellite TCGs also
+/// receive active asks and buy-order bids).
+pub async fn cards_with_print_lang_and_quotes(
+    pool: &PgPool,
+    quotes_pool: Option<&PgPool>,
+    ids: &[i64],
+    game: &str,
+    print_language: &str,
+) -> Result<Vec<Value>, sqlx::Error> {
     if ids.is_empty() {
         return Ok(vec![]);
     }
@@ -158,14 +171,26 @@ pub async fn cards_with_print_lang(
         }
         (prices?, trends.unwrap_or_default())
     } else {
-        let (prices, trends) = tokio::join!(
+        let (prices, trends, quotes) = tokio::join!(
             cache_prices(pool, &ct_ids, &public_ids),
             pokoin_catalog_api::shared::sold_trends::read_sold_trends_for_lang(
                 pool,
                 &ct_ids,
                 preferred_trend_lang(game, print_language),
             ),
+            async {
+                match quotes_pool {
+                    Some(qp) => tile_quote(qp, &public_ids).await,
+                    None => None,
+                }
+            },
         );
+        if let Some(quotes) = quotes {
+            apply_tile_quote(&mut rows, &quotes);
+            for row in &mut rows {
+                row[TILE_QUOTE_READ] = json!(true);
+            }
+        }
         (prices?, trends.unwrap_or_default())
     };
     pokoin_catalog_api::shared::sold_trends::apply_sold_trends_snake(&mut rows, &trends);

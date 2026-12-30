@@ -55,4 +55,5 @@ pub mod slug;
 pub mod sold_trends;
 pub mod sql_json;
 pub mod table_presence;
+pub mod tile_quote;
 pub mod timing;
