@@ -3,9 +3,10 @@
 # exact origin/main commit. docs/WEB_HOST.md#deploying explains each step.
 #
 # The build runs from `git archive <sha>`, never the working tree. The upload
-# carries the last two releases' /market/s/* chunks from the live site
-# (scripts/carry-web-release-chunks.mjs), so tabs and edges still on the old
-# shell keep finding their chunks. Nothing gets traffic until --promote.
+# carries the /market/s/* chunks of every release less than 24 hours past being the
+# newest, and never fewer than the last two (scripts/carry-web-release-chunks.mjs), so
+# tabs and edges still on the old shell keep finding their chunks. Nothing gets traffic
+# until --promote.
 #
 # Usage (nezopt):
 #   scripts/publish-web.sh [<sha>]                  # build + upload a version (no traffic)
