@@ -45,7 +45,11 @@ export function PageHead(props) {
     </div>
   );
   return (
-    <header class="page-head">
+    <header
+      class={['page-head', props.class]}
+      onPointerMove={props.onPointerMove}
+      onPointerLeave={props.onPointerLeave}
+    >
       <Show when={leading()} fallback={text}>
         <div class="page-head-identity">{leading()}{text}</div>
       </Show>

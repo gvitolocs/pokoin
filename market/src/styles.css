@@ -7828,26 +7828,171 @@ span.shop-flag {
   margin-bottom: 1.25rem;
 }
 
+/* ── Modern Set Hero Header (.set-desk .set-hero-head) ── */
+@keyframes set-hero-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes set-kicker-pulse {
+  0%, 100% {
+    opacity: 0.72;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.22);
+  }
+}
+
+@keyframes set-owned-sheen {
+  0% {
+    transform: translateX(-140%);
+  }
+  100% {
+    transform: translateX(240%);
+  }
+}
+
+@keyframes set-skel-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.set-desk .page-head.set-hero-head {
+  position: relative;
+  overflow: hidden;
+  align-items: center;
+  margin: 0 0 1.15rem;
+  padding: 1.25rem 1.5rem;
+  border-radius: 18px;
+  border: 1px solid rgb(255 255 255 / 0.085);
+  background:
+    radial-gradient(64% 120% at 92% 50%, rgb(255 211 61 / 0.09) 0%, transparent 68%),
+    linear-gradient(135deg, rgb(255 211 61 / 0.055) 0%, rgb(255 255 255 / 0.022) 48%, rgb(255 211 61 / 0.025) 100%),
+    var(--g1);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.08),
+    0 18px 40px -28px rgb(0 0 0 / 0.9);
+  transition: border-color 260ms ease, box-shadow 260ms ease;
+  animation: set-hero-enter 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.set-desk .page-head.set-hero-head:hover {
+  border-color: rgb(255 211 61 / 0.22);
+}
+
+/* Pointer-tracking radial gold sheen (pure CSS custom properties, zero re-renders). */
+.set-desk .page-head.set-hero-head::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    420px circle at var(--mx, 78%) var(--my, 45%),
+    rgb(255 211 61 / 0.11),
+    transparent 65%
+  );
+  transition: opacity 280ms ease;
+}
+
+.set-desk .page-head.set-hero-head:hover::before {
+  opacity: 1;
+}
+
+/* Specular gold hairline along the top edge. */
+.set-desk .page-head.set-hero-head::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 1.5rem;
+  right: 1.5rem;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgb(255 211 61 / 0.45) 28%,
+    rgb(255 240 166 / 0.6) 52%,
+    rgb(255 211 61 / 0.35) 76%,
+    transparent 100%
+  );
+  opacity: 0.7;
+}
+
+.set-desk .set-hero-head > div,
+.set-desk .set-hero-head > .page-actions {
+  position: relative;
+  z-index: 1;
+}
+
+.set-desk .set-hero-head .page-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-bottom: 0.3rem;
+}
+
+.set-desk .set-hero-head .page-kicker::before {
+  content: '';
+  width: 0.42rem;
+  height: 0.42rem;
+  border-radius: 50%;
+  background: var(--yellow);
+  box-shadow: 0 0 10px rgb(255 211 61 / 0.75);
+  animation: set-kicker-pulse 2.8s ease-in-out infinite;
+}
+
+.set-desk .set-hero-head .page-print-flag img {
+  box-shadow:
+    0 0 0 1.5px rgb(255 255 255 / 0.14),
+    0 6px 18px rgb(0 0 0 / 0.45);
+}
+
 .set-desk .page-actions {
   flex: 1 1 12rem;
   min-width: 0;
   justify-content: flex-end;
-  align-content: flex-end;
+  align-content: center;
 }
 
 /* The set mark sits in the title row now, so this box only ever holds the
-   wordmark — and only sets that have one reserve its strip. The wordmark arrives
-   with the set info, after the name is already painted: `align-items: flex-end` on
-   .page-head pins the box's bottom, so its growth moved the top and jolted the
-   browse bar and grid below (CLS 0.129 at t=300ms on the set desks). Reserving the
-   mark's own height from the frame that mounts it keeps the desk still. */
+   wordmark — and only sets that have one reserve its strip. Reserving the
+   mark's own height from the frame that mounts it keeps the desk still (zero CLS). */
 .set-desk .page-actions:has(.set-wordmark) {
   min-height: 5.25rem;
 }
 
 @media (max-width: 480px) {
+  .set-desk .page-head.set-hero-head {
+    padding: 1rem 1.05rem;
+    border-radius: 15px;
+    gap: 0.85rem;
+  }
+
+  /* In column flex layout on mobile, flex-basis: 12rem would become 192px of
+     empty vertical space above the wordmark; collapse cleanly to content height. */
+  .set-desk .page-actions {
+    flex: 0 0 auto;
+    width: 100%;
+    justify-content: flex-start;
+  }
+
   /* .set-wordmark drops to 4.25rem in the stacked head (desk.css). */
-  .set-desk .page-actions:has(.set-wordmark) { min-height: 4.25rem; }
+  .set-desk .page-actions:has(.set-wordmark) {
+    min-height: 4.25rem;
+  }
 }
 
 .set-wordmark {
@@ -7858,6 +8003,20 @@ span.shop-flag {
   object-fit: contain;
   object-position: right center;
   cursor: grab;
+  filter: drop-shadow(0 8px 20px rgb(0 0 0 / 0.48));
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), filter 280ms ease;
+}
+
+.set-desk .set-hero-head:hover .set-wordmark {
+  transform: translateY(-2px) scale(1.025);
+  filter:
+    drop-shadow(0 10px 24px rgb(0 0 0 / 0.55))
+    drop-shadow(0 0 18px rgb(255 211 61 / 0.24));
+}
+
+.set-wordmark:active {
+  cursor: grabbing;
+  transform: scale(0.99);
 }
 
 /* The set mark beside the H1: bare symbol with no background box or glow.
@@ -7902,47 +8061,145 @@ span.shop-flag {
   letter-spacing: 0.03em;
 }
 
-/* Set completion progress under the H1: "0 owned of 209" + slim progress bar. */
+/* ── Modern Animated Set Ownership Capsule (.set-owned) ── */
 .set-owned {
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0.65rem;
-  margin-top: 0.35rem;
+  gap: 0.6rem;
+  margin-top: 0.55rem;
+  min-height: 2.35rem;
+  padding: 0.34rem 0.78rem 0.34rem 0.4rem;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 0.095);
+  background: rgb(255 255 255 / 0.032);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06);
   color: var(--muted);
-  font-size: 0.88rem;
-  line-height: 1.3;
+  font-size: 0.86rem;
+  line-height: 1.25;
   font-variant-numeric: tabular-nums;
+  transition: border-color 240ms ease, background-color 240ms ease, box-shadow 240ms ease;
+}
+
+.set-owned:hover {
+  border-color: rgb(255 211 61 / 0.32);
+  background: rgb(255 255 255 / 0.048);
+}
+
+.set-owned.is-active {
+  border-color: rgb(255 211 61 / 0.26);
+  background: linear-gradient(90deg, rgb(255 211 61 / 0.07) 0%, rgb(255 255 255 / 0.03) 65%);
+}
+
+.set-owned.is-complete {
+  border-color: rgb(74 222 128 / 0.38);
+  background: linear-gradient(90deg, rgb(34 197 94 / 0.12) 0%, rgb(255 255 255 / 0.03) 70%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.08),
+    0 0 20px -6px rgb(74 222 128 / 0.35);
+}
+
+.set-owned-ring {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: inline-grid;
+  place-items: center;
+}
+
+.set-owned-ring svg {
+  display: block;
+  overflow: visible;
+}
+
+.set-owned-ring-track {
+  stroke: rgb(255 255 255 / 0.12);
+}
+
+.set-owned-ring-arc {
+  stroke: var(--yellow);
+  transform: rotate(-90deg);
+  transform-origin: 13px 13px;
+  transition: stroke-dashoffset 620ms cubic-bezier(0.22, 1, 0.36, 1), stroke 260ms ease;
+}
+
+.set-owned.is-active .set-owned-ring-arc {
+  filter: drop-shadow(0 0 5px rgb(255 211 61 / 0.55));
+}
+
+.set-owned-ring-core {
+  fill: rgb(255 211 61 / 0.45);
+  transition: fill 260ms ease, transform 260ms ease;
+}
+
+.set-owned.is-active .set-owned-ring-core {
+  fill: var(--yellow);
+}
+
+.set-owned-ring-check {
+  stroke: #4ade80;
 }
 
 .set-owned-text strong {
   color: var(--text);
-  font-weight: 700;
+  font-weight: 750;
 }
 
 .set-owned-track {
   position: relative;
   display: inline-block;
-  width: 7.5rem;
-  height: 0.35rem;
+  width: 8.25rem;
+  height: 0.38rem;
   border-radius: 999px;
-  background: var(--g4);
+  background: rgb(255 255 255 / 0.085);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.45);
   overflow: hidden;
   flex: none;
 }
 
 .set-owned-fill {
+  position: relative;
   display: block;
+  width: 100%;
   height: 100%;
-  min-width: 0;
   border-radius: inherit;
-  background: linear-gradient(90deg, var(--yellow), #f5b800);
-  transition: width 260ms ease;
+  transform-origin: left center;
+  background: linear-gradient(90deg, #e5a000 0%, var(--yellow) 62%, #fff0a6 100%);
+  transition: transform 620ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.set-owned.is-active .set-owned-fill::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.55), transparent);
+  animation: set-owned-sheen 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
 .set-owned-pct {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.48rem;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.065);
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--muted);
+  transition: background-color 240ms ease, color 240ms ease;
+}
+
+.set-owned.is-active .set-owned-pct {
+  background: rgb(255 211 61 / 0.15);
+  color: var(--yellow);
+}
+
+.set-owned-split {
+  padding-left: 0.55rem;
+  border-left: 1px solid rgb(255 255 255 / 0.11);
   font-size: 0.78rem;
-  font-weight: 600;
   color: var(--muted);
 }
 
@@ -7951,13 +8208,84 @@ span.shop-flag {
   color: #4ade80;
 }
 
+.set-owned.is-complete .set-owned-pct {
+  background: rgb(34 197 94 / 0.16);
+}
+
+.set-owned.is-complete .set-owned-ring-arc {
+  stroke: #4ade80;
+  filter: drop-shadow(0 0 6px rgb(74 222 128 / 0.65));
+}
+
 .set-owned.is-complete .set-owned-fill {
-  background: linear-gradient(90deg, #22c55e, #4ade80);
+  background: linear-gradient(90deg, #16a34a 0%, #22c55e 55%, #86efac 100%);
+}
+
+/* Zero-CLS loading capsule */
+.set-owned.is-loading {
+  pointer-events: none;
+}
+
+.set-owned-skel-ring,
+.set-owned-skel-text,
+.set-owned-skel-bar {
+  display: inline-block;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgb(255 255 255 / 0.06) 25%, rgb(255 255 255 / 0.13) 50%, rgb(255 255 255 / 0.06) 75%);
+  background-size: 200% 100%;
+  animation: set-skel-shimmer 1.4s ease-in-out infinite;
+}
+
+.set-owned-skel-ring {
+  width: 22px;
+  height: 22px;
+}
+
+.set-owned-skel-text {
+  width: 6.4rem;
+  height: 0.72rem;
+}
+
+.set-owned-skel-bar {
+  width: 7rem;
+  height: 0.38rem;
 }
 
 @media (max-width: 480px) {
+  .set-owned {
+    border-radius: 14px;
+    padding: 0.42rem 0.68rem 0.42rem 0.45rem;
+    gap: 0.48rem;
+  }
+
   .set-owned-track {
-    width: 5.5rem;
+    width: 5.25rem;
+  }
+
+  .set-owned-split {
+    padding-left: 0;
+    border-left: 0;
+    flex-basis: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .set-desk .page-head.set-hero-head,
+  .set-desk .set-hero-head .page-kicker::before,
+  .set-owned.is-active .set-owned-fill::after,
+  .set-owned-skel-ring,
+  .set-owned-skel-text,
+  .set-owned-skel-bar {
+    animation: none;
+  }
+
+  .set-desk .page-head.set-hero-head,
+  .set-desk .page-head.set-hero-head::before,
+  .set-wordmark,
+  .set-owned,
+  .set-owned-ring-arc,
+  .set-owned-fill {
+    transition: none;
   }
 }
 
