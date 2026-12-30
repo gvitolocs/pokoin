@@ -56,6 +56,7 @@ import AppLink from './AppLink.jsx';
 import Avatar from './Avatar.jsx';
 import ChatListingTag from './ChatListingTag.jsx';
 import ChatPhotos from './ChatPhotos.jsx';
+import { OnlineAvatar, PresenceLine } from './ChatPresence.jsx';
 import ChatRankedList from './ChatRankedList.jsx';
 import ChatText from './ChatText.jsx';
 import PokoPriceDropAlertCard from './PokoPriceDropAlertCard.jsx';
@@ -88,29 +89,50 @@ function ConversationList(props) {
   const syncPending = () => Number(props.pokoPendingDecisions?.() || 0);
   const dropPending = () => Number(props.pokoPendingDropAlerts?.() || 0);
 
-  createEffect(signedIn, (on) => {
-    if (!on) return undefined;
-    let live = true;
-    (async () => {
-      try {
-        const token = await getBearer();
-        const result = await listConversations(token);
-        if (!live) return;
-        const next = mergeChatPreviewRows(readChatPreviews(), result.conversations || []);
-        writeChatPreviews(next);
-        setRows((current) => (chatPreviewsLookSame(current, next) ? current : next));
-        setDrafts(getChatDrafts());
-        setError('');
-      } catch (err) {
-        if (live) setError(err.message || 'Could not load conversations.');
-      } finally {
-        if (live) setSeen(true);
-      }
-    })();
-    return () => {
-      live = false;
-    };
-  });
+  // The rows this list paints: what the store holds, plus the answer that just
+  // came back. Comparing on the online bit is what keeps a "last seen" minute
+  // moving on its own from re-rendering the whole inbox.
+  const paint = (result) => {
+    const next = mergeChatPreviewRows(readChatPreviews(), result?.conversations || []);
+    writeChatPreviews(next);
+    setRows((current) => (chatPreviewsLookSame(current, next) ? current : next));
+    setDrafts(getChatDrafts());
+    setError('');
+  };
+
+  // Once when this member signs in.
+  createEffect(
+    signedIn,
+    (on) => {
+      if (!on) return undefined;
+      let live = true;
+      (async () => {
+        try {
+          const token = await getBearer();
+          const result = await listConversations(token);
+          if (!live) return;
+          paint(result);
+        } catch (err) {
+          if (live) setError(err.message || 'Could not load conversations.');
+        } finally {
+          if (live) setSeen(true);
+        }
+      })();
+      return () => {
+        live = false;
+      };
+    },
+  );
+
+  // And again on the answer the dock's own 60-second poll brings back: while this
+  // list is on screen its presence dots are 150 seconds wide, so they are repainted
+  // from a call the badge was already making — no request of the list's own.
+  createEffect(
+    () => props.answer?.(),
+    (result) => {
+      if (result) paint(result);
+    },
+  );
 
   // Dropping a card on a conversation drafts it there.
   function dragOver(event, uid) {
@@ -197,7 +219,13 @@ function ConversationList(props) {
                 onDrop={(event) => dropOn(event, row().peerUid, row().peerUsername)}
               >
                 <button type="button" onClick={() => props.onOpen(row())}>
-                  <Avatar src={chatPersonPhoto(row())} seed={row().peerUid} name={chatPersonName(row())} size={36} />
+                  <OnlineAvatar
+                    photoUrl={chatPersonPhoto(row())}
+                    seed={row().peerUid}
+                    name={chatPersonName(row())}
+                    size={36}
+                    presence={row().presence}
+                  />
                   <span class="chat-dock-row-copy">
                     <strong>{chatPersonName(row())}</strong>
                     <em class={draftLine(row(), drafts()).draft ? 'is-draft' : undefined}>{draftLine(row(), drafts()).text}</em>
@@ -229,6 +257,10 @@ export default function ChatDock() {
   const [over, setOver] = createSignal(false);
   const [showDropHint, setShowDropHint] = createSignal(chatDropHintVisible());
   const [unread, setUnread] = createSignal(0);
+  // The conversation list from the unread poll the dock already runs. The list of
+  // conversations is drawn from the same answer, and its green dots are only good
+  // for 150 seconds, so an open list is handed the answer as it comes back.
+  const [listAnswer, setListAnswer] = createSignal(null);
   // CardTrader listings waiting on the seller's sync decision, inside Poko.
   const [pokoPendingDecisions, setPokoPendingDecisions] = createSignal(0);
   const [pokoPendingDropAlerts, setPokoPendingDropAlerts] = createSignal(0);
@@ -346,11 +378,14 @@ export default function ChatDock() {
     },
   );
 
-  // The unread badge: polled while the dock is closed (and on every route), pushed by the Messages page.
+  // The unread badge: polled while the dock is closed (and on every route), pushed
+  // by the Messages page. An open dock keeps the same poll while it shows its list
+  // of conversations, because that list is where the online dots are drawn; a
+  // thread is the exception, and it is silent here because it polls on its own.
   createEffect(
-    () => [signedIn(), dock().open, location.pathname],
-    ([on, open]) => {
-      if (!on || open) {
+    () => [signedIn(), dock().open, dock().view, location.pathname],
+    ([on, open, view]) => {
+      if (!on || (open && view === 'thread')) {
         if (!on) {
           setUnread(0);
           setPokoPendingDecisions(0);
@@ -366,6 +401,7 @@ export default function ChatDock() {
           const result = await listConversations(token);
           if (!live) return;
           setUnread(unreadMessagesCount(result?.conversations || []));
+          setListAnswer(result);
         } catch (_) {
           /* badge is best-effort */
         }
@@ -648,7 +684,10 @@ export default function ChatDock() {
                   >
                     <AppLink to={`/marketplace/${searchLang()}/users/${encodeURIComponent(handle())}`}>
                       <Avatar src={personPhoto()} seed={dock().peer} name={label()} size={28} />
-                      <span>{label()}</span>
+                      <span class="chat-dock-person-copy">
+                        <span>{label()}</span>
+                        <PresenceLine presence={thread.presence()} />
+                      </span>
                     </AppLink>
                   </Show>
                 )}
@@ -672,6 +711,7 @@ export default function ChatDock() {
               <ConversationList
                 pokoPendingDecisions={pokoPendingDecisions}
                 pokoPendingDropAlerts={pokoPendingDropAlerts}
+                answer={listAnswer}
                 onPoko={() => openThread(POKO_PEER, POKO_DISPLAY, text())}
                 onOpen={(row) => openThread(row.peerUid, row.peerUsername, text(), {
                   displayName: row.peerDisplayName,

@@ -30,7 +30,8 @@
  *                 CardTrader numbers have fees
  *   action        'match' | 'undercut' | 'premium', by amountPct % and amountPkn PKN
  *   rounding      'none' (cents) | 'integer' (nearest) | 'down' | 'up'  (whole PKN)
- *   minPkn        never price below this (after rounding)
+ *   minPkn        never price below this (after rounding); a value under
+ *                 LOWEST_AUTO_PRICE_PKN is kept and behaves as that floor
  *   activatePaused  a paused listing that gets a price goes on sale
  *
  * A pricing group (`seller_pricing_groups`) is a named set of listings the
@@ -40,6 +41,15 @@
  * Money is stored in PKN; the user surface shows and accepts the seller's
  * currency only (`currencyContext`, `pknToLocal`, `localToPkn`).
  */
+
+/**
+ * The lowest price anything automatic writes: 4 PKN, two euro cents. 1 PKN is
+ * half a cent, so a cheaper price cannot even be shown in money. A stored
+ * `minPkn` under it keeps its value and behaves as this floor, a new strategy
+ * starts here, and every other writer of a price nobody typed floors at it
+ * (server: `pricing::LOWEST_AUTO_PRICE_PKN`, docs/PRICING.md "The Pricer").
+ */
+export const LOWEST_AUTO_PRICE_PKN = 4;
 
 export const PRICER_SOURCES = [
   { id: 'cardtrader', label: 'CardTrader', hint: 'Offers and sales on CardTrader' },
@@ -345,7 +355,7 @@ export function localizeStrategyName(name, ctx = EUR_CONTEXT) {
   return spaced === amounts ? spaced.replace(/PKN\b/gi, '') : spaced;
 }
 
-/** A new strategy's starting point. */
+/** A new strategy's starting point: "Never below" begins at the lowest automatic price. */
 export const DEFAULT_STRATEGY = {
   id: '',
   name: '',
@@ -359,7 +369,7 @@ export const DEFAULT_STRATEGY = {
   amountPct: 0,
   amountPkn: 0,
   rounding: 'integer',
-  minPkn: 1,
+  minPkn: LOWEST_AUTO_PRICE_PKN,
   activatePaused: true,
 };
 
@@ -521,14 +531,20 @@ export function floorPriceRounded(targetScaled, rounding, floorScaled) {
   return (rounded < floorScaled ? floorScaled : rounded) + 0;
 }
 
-/**
- * The new price for a comp: undercut or premium, then rounding and the
- * floor (the floor always wins), then cents. Null for no comp or a target
- * of 0 or less (server: `pricing::evaluate_strategy_target`).
- */
 /** Minimum undercut step: 1 euro cent (2 PKN) strictly below the competitor's ask. */
 const MIN_UNDERCUT_PKN = 2;
 
+/** A strategy's floor: its stored `minPkn`, never below LOWEST_AUTO_PRICE_PKN. */
+export function strategyFloor(input) {
+  return Math.max(normalizeStrategy(input).minPkn, LOWEST_AUTO_PRICE_PKN);
+}
+
+/**
+ * The new price for a comp: undercut or premium, then rounding and the floor
+ * (the floor always wins), then cents. Null only for no comp or a comp beyond
+ * the server's proofs: the floor is never under LOWEST_AUTO_PRICE_PKN, so a comp
+ * that exists always gives a price (server: `pricing::evaluate_strategy_target`).
+ */
 export function strategyTarget(compPkn, input) {
   const comp = positive(compPkn);
   if (comp == null || comp > MAX_COMP_PKN) return null;
@@ -539,13 +555,13 @@ export function strategyTarget(compPkn, input) {
   } else if (strategy.action === 'premium') {
     target = comp * (1 + strategy.amountPct / 100) + strategy.amountPkn;
   }
-  const floorScaled = Math.round(strategy.minPkn * SCALE);
+  const floorScaled = Math.round(strategyFloor(strategy) * SCALE);
   let result = floorPriceRounded(Math.round(target * SCALE), strategy.rounding, floorScaled);
   if (strategy.action === 'undercut' && result > floorScaled) {
     const maxUndercutScaled = Math.round((comp - MIN_UNDERCUT_PKN) * SCALE);
     if (result > maxUndercutScaled) result = Math.max(maxUndercutScaled, floorScaled);
   }
-  if (!(result > 0)) return null;
+  // The floor is at least 4 PKN, so a comp that exists always lands on a price.
   return cents(result / SCALE);
 }
 

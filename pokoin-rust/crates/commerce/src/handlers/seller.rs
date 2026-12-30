@@ -1237,6 +1237,12 @@ async fn seller_freshness(
 // /api/marketplace-seller-settings
 // ---------------------------------------------------------------------------
 
+/// The presence store, over the writer pool: the switch is stored with the
+/// presence it governs, and it must read back the value just saved.
+fn presence_db(state: &DomainState) -> pokoin_accounts::sql::MarketplaceDb {
+    pokoin_accounts::sql::MarketplaceDb::from_pool(state.write_db().clone())
+}
+
 /// Seller ship-from country, PKN policy and Stripe Connect readiness on the
 /// Firestore `users/{uid}` document — the same fields the Node writer used.
 async fn read_settings(state: &DomainState, uid: &str) -> Result<Value, ApiError> {
@@ -1259,6 +1265,12 @@ async fn read_settings(state: &DomainState, uid: &str) -> Result<Value, ApiError
     } else {
         "user".into()
     };
+    // Whether this member shares being here in messages.
+    // ignored: no presence table yet, or a read that failed, is the switch's own
+    // default — on. The settings page still opens, and still saves.
+    let show_online = pokoin_accounts::presence_store::visibility(&presence_db(state), uid)
+        .await
+        .unwrap_or(true);
     Ok(json!({
         "shipFromCountry": country,
         "shipFromCountrySource": source,
@@ -1271,6 +1283,7 @@ async fn read_settings(state: &DomainState, uid: &str) -> Result<Value, ApiError
             .and_then(Value::as_str)
             .unwrap_or("not_started"),
         "acceptsPkn": user.get("acceptsPkn").and_then(Value::as_bool).unwrap_or(true),
+        "showOnline": show_online,
     }))
 }
 
@@ -1402,6 +1415,19 @@ pub async fn marketplace_seller_settings_post(
     }
     if let Some(accepts) = body.get("acceptsPkn").and_then(Value::as_bool) {
         store::write_user(firestore, &claims.uid, json!({ "acceptsPkn": accepts })).await?;
+    }
+    // The presence switch is stored with the presence it governs, so it is saved
+    // to the presence store rather than to the profile document. Its own error
+    // type is not this crate's, and both are only a status and a message.
+    if let Some(show_online) = body.get("showOnline").and_then(Value::as_bool) {
+        pokoin_accounts::presence_store::set_visibility(
+            &presence_db(&state),
+            &claims.uid,
+            show_online,
+            state.now_ms(),
+        )
+        .await
+        .map_err(|error| ApiError::internal(error.to_string()))?;
     }
     // Server-side writes that touch cached public fields invalidate them
     // (`_seller_profile_cache.js`); the TTL is the bound for client-side renames.

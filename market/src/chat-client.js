@@ -1,4 +1,5 @@
 import { newClientToken } from './money-requests.js';
+import { activeFlag, watchActivity } from './chat-active.js';
 
 const getJson = async (path, options) => {
   const { getJson: request } = await import('./api.js');
@@ -10,6 +11,16 @@ const jsonHeaders = (token) => ({ ...authHeaders(token), 'Content-Type': 'applic
 
 export { newClientToken };
 
+/**
+ * `1` when a chat call made right now means "the person is here", empty when it
+ * does not. Asking is also what starts the listeners that know: they are set up
+ * once, passively, and cost nothing between calls.
+ */
+function activeParam() {
+  watchActivity();
+  return activeFlag();
+}
+
 // The header badge, the nav preview and the dock each ask for the list when a
 // page mounts: one request answers all of them for a few seconds.
 const LIST_SHARE_MS = 10_000;
@@ -20,7 +31,10 @@ export function listConversations(token, { fresh = false } = {}) {
   if (!fresh && listShared && listShared.token === token && now - listShared.at < LIST_SHARE_MS) {
     return listShared.promise;
   }
-  const promise = getJson('/api/chat?action=list', { headers: authHeaders(token) });
+  const active = activeParam();
+  const promise = getJson(`/api/chat?action=list${active ? `&active=${active}` : ''}`, {
+    headers: authHeaders(token),
+  });
   const shared = { token, at: now, promise };
   listShared = shared;
   promise.catch(() => {
@@ -34,6 +48,8 @@ export function getConversation(peer, token, { peerUid = '', before = '' } = {})
   if (peerUid) params.set('peerUid', peerUid);
   else params.set('peer', peer);
   if (before) params.set('before', before);
+  const active = activeParam();
+  if (active) params.set('active', active);
   return getJson(`/api/chat?${params}`, { headers: authHeaders(token) });
 }
 

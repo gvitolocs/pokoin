@@ -1,0 +1,653 @@
+# Listing event sync — specification
+
+Status: decided and normative, and public. It states the contract and the design as they will be, as wanted behaviour. The
+write-path inventory, the live numbers and every path in the first consumer's repository live in that consumer's private
+notes, which are not public and carry no contract.
+
+Terms: **listing** = a row of `public.marketplace_user_listings`. **Event** = a row of `public.seller_api_events`.
+**Grant** = a seller-approved connector credential (`seller_api_grants`, `scripts/sql/115_seller_api_grants.sql:7-20`).
+**Consumer** = the tool holding a grant. **Position** = an event row's `(transaction, id)`. **Push** = a webhook post from
+Pokoin; **read** = a connector call to it. Kept from `docs/SELLER_API.md:205-208`: a push is a hint, the cursor read is
+the record, and nothing below lets a push be the only copy of a change.
+
+---
+
+## 1. The event
+
+### 1.1 Shape
+
+One event per listing change, carrying the after-image. `cause` has three values and no per-field causes: a consumer
+applies by `revision`, never by field.
+
+```
+cause: listing.create | listing.update | listing.destroy
+envelope: { id, time, cause, object_class: "Listing", object_id, mode, data }
+data: {
+  listing_id, revision, transaction, occurred_at,
+  card_id, game, name, set_name, collector_number,
+  quantity, status, price_pkn, price_eur_cents,
+  condition, language, reverse, first_edition, signed, altered, foil_state, variant_state,
+  sealed, graded, location, ct_product_id, source_listing_id, deleted,
+  mutation, cause_detail
+}
+```
+
+- `listing_id`: the lower-case 36-character uuid text (hex, hyphens at 8-4-4-4-12), stored verbatim — section 4's
+  fingerprint is defined on exactly that text.
+- `transaction`: the writing transaction's `xid8` as text, from `pg_current_xact_id()`; needed to order events across two
+  listings, where one listing needs `revision` alone.
+- `occurred_at`: `now()` — the **start of the writing transaction**, not its commit, so a transaction that waited on a row
+  lock reports the instant it began. No rule below orders anything by wall clock.
+- `deleted`: which kind of `listing.destroy` it is — `true` when the row no longer exists, `false` when it is sold out or
+  inactive and still on the books; `false` on a create or update. Set by 5.2's branch alone; it decides 4.1's digest
+  membership and 4.2's outcome.
+- `price_pkn`: the price — `numeric`, holds fractions, so the body is built in SQL with `jsonb_build_object` and never
+  passes through a float: the emitted `pricePkn` equals the stored decimal. `price_eur_cents`
+  (`round(price_pkn / <pkn-per-eur-cent>)::bigint`) is display only.
+- `name`, `set_name`, `collector_number`, `card_id`: catalog text **as of the write** — a later correction produces no
+  event and invalidates none, and 4.3's weekly read refreshes them.
+- `ct_product_id`: the CardTrader product the copy sits on, or null — the `ct:` prefix of `source_listing_id`, else its row
+  in `marketplace_cardtrader_product_links`, the fallback `listing_ct_product` uses
+  (`handlers/seller_api.rs:506-515`). 5.2's trigger therefore reads the link table, so an event never names a product
+  different from `listings`. Several listings may share one product id by design
+  (`crates/external/src/cardtrader/group.rs`; uniqueness dropped at `scripts/sql/133_cardtrader_grouped_products.sql:13`),
+  so no consumer may assume one row per product.
+- `mutation`, `cause_detail`: the outbox vocabulary (`listing_sync.rs:117-143`) repeated for logging only.
+
+### 1.2 revision
+
+`marketplace_user_listings.revision bigint not null`, from `create sequence marketplace_listing_revision_seq`, set
+by a `before insert or update` trigger.
+
+- **An insert always takes a number:** a new listing is a change and no guard applies.
+- **An update takes one only when a synced column changed**, tested with `is distinct from` over the set below;
+  otherwise `revision` is left alone and nothing is emitted, so a bulk `updated_at` bump produces no event per row.
+- **A revision the statement raised is kept; a statement that lowers it is an error.** With `NEW.revision >
+  OLD.revision` the `before` trigger accepts that number instead of drawing a second — how 5.3's link trigger buys an
+  event. With `NEW.revision < OLD.revision` it **raises**, failing the statement: a writer holding an old number is a bug
+  to be found, not quietly corrected. Equal is left alone.
+- **A delete takes a new number:** the `after delete` branch draws `nextval` itself and uses it in the event key and in
+  `data.revision`, so a delete never collides with the update before it nor is swallowed by 1.3's key.
+- Higher `revision` always wins; per listing it is never reused, and a relist is a new `listing_id` and so new. 5.2's
+  event follows a number that **moved**, whoever moved it.
+
+Synced set — 17 columns:
+
+```
+quantity_available, status, price_pkn, location, card_id, marketplace_game, condition, language,
+reverse, first_edition, signed, altered, foil_state, variant_state, sealed, graded, source_listing_id
+```
+
+Widening the set needs a renumber of every row and a new fingerprint baseline (4.5).
+
+**The number follows commit order for one listing.** A `before update` row trigger runs after the row lock is taken —
+`GetTupleForTrigger` locks the tuple before firing the trigger — so two sessions on one listing are serialised before
+either draws `nextval`, and the later commit cannot hold a lower `revision`. Every rule in section 2 rests on this; P1's
+first test proves it.
+
+### 1.3 Keys and idempotency
+
+- Event key `listing:{listing_id}:{revision}`, unique per seller (`seller_api_events_event_key`,
+  `115_seller_api_grants.sql:41-42`): no two writes to one listing share a key, and a replayed write that changed
+  nothing produces none.
+- Delivery dedupe `(grant_id, event_pk)`, unique (`seller_webhook_deliveries_event_key`, `115:62-63`).
+
+### 1.4 Delivery headers
+
+```
+content-type: application/json
+user-agent: Pokoin-Webhooks/1
+signature: base64 HMAC-SHA256 over the exact raw body, keyed with the grant's shared secret
+x-pokoin-event: <cause>
+x-pokoin-delivery: <delivery row id>
+X-Pokoin-Timestamp: <unix seconds of this attempt>
+X-Pokoin-Signature: base64 HMAC-SHA256 over "<timestamp>.<raw body>", same key
+```
+
+`signature` is the existing header and format (`seller_api.rs:232-238`, sent at `:540`), unchanged, so a receiver built
+to `docs/SELLER_API.md:178,186` verifies it as it stands. A consumer accepts a push when `X-Pokoin-Signature` verifies,
+`abs(now − X-Pokoin-Timestamp) ≤ 300` seconds, and `signature` verifies. It accepts its two most recent secrets during a
+rotation, one otherwise; rotation is a second grant at the same endpoint (`MAX_GRANTS = 10`, `seller_api.rs:33`), both
+receiving the same events, then a revoke of the first. The timestamp is the **attempt**'s: a retry re-signs the stored body
+at send time (verbatim, `seller_api.rs:574`), so an old event can carry a fresh timestamp.
+
+### 1.5 Not in an event
+
+`photo_urls`, `seller_country`, `card_image_url`, `seller_name`, `seller_reputation_label`, `seller_comment`,
+`shipping_available`, `reserve_available`, `nft_available`, `grading_company`, `grade`, `certification_id` (excluded
+from 1.2's set on purpose); `externalKey` (grant-scoped while the log is seller-scoped, `115:71-77`: read it from
+`listings`); `lastSoldMinEurCents` and the pricing-group fields (read-time joins), refreshed by the consumer itself.
+
+---
+
+## 2. Consumer rules
+
+Per copy a consumer holds `listing_id`, `revision` and the mirrored fields of 1.1; per grant, one cursor; and one
+`seen` row for every listing it has ever been told about (4.2).
+
+### 2.1 Apply
+
+```
+apply only if event.revision > stored.revision
+```
+
+`quantity` is absolute, not a delta, so one apply recovers any number of missed states; never apply a delta.
+
+- **Copy not on an external product** (`ct_product_id` null): write the after-image.
+- **Copy on an external product whose quantity that platform owns**: keep that platform's ownership rule — write the
+  non-quantity fields from the event and turn the quantity difference into a local stock ledger entry instead of
+  overwriting a number the other storefront holds. Ownership is the consumer's rule for that product, not the event's.
+
+Never route an apply through a snapshot-mapping function: it discards exactly the interesting rows (quantity below one,
+statuses outside a small set). A sold-out listing is applied and recorded in `seen` even when no live row is kept.
+
+### 2.2 Duplicate and reordering
+
+A duplicate, or an event at or below the stored `revision`: answer `2xx`, change nothing. Reordering needs no rule
+beyond "higher revision wins" — a consumer back from an outage applies the newest event without collecting the
+intervening ones. No chaining, no "previous revision must match". A gap shows as a stalled cursor, not as a comparison
+of batch positions.
+
+### 2.3 Batched push
+
+One push carries up to 100 due events for one grant; `signature` covers the whole batch body.
+
+```
+{ "events": [ <envelope>, … up to 100 ], "settledThrough": ["<transaction>","<id>"], "batch": true }
+```
+
+- **Batch per grant:** each has its own cursor, secret and endpoint, so three grants mean three pushes.
+- **Never wait to fill a batch:** the claim takes what is already due, so one pending event is a one-event push and a
+  sale pays no batching delay.
+- **All or nothing per push:** rows are marked delivered only on a `2xx`; otherwise each keeps its own attempt count and
+  backoff, so a batch retries as a batch — safe because an apply is idempotent.
+- **Opt-in per grant**, `batch_delivery`, set at creation (`seller_api.rs:202`) or through the `webhook` action
+  (`handlers/seller_api.rs:1952-1955`). Off, the grant gets a single-event body.
+- **Events within a batch are in position order.** Nothing else depends on order across events.
+
+### 2.4 settledThrough, and the cursor
+
+`settledThrough` is the highest position for which, once this batch is accepted, every event at or below it for this
+grant has been accepted by this grant **and** is below the visible horizon:
+
+```
+settledThrough = greatest p with p.transaction < pg_snapshot_xmin(pg_current_snapshot())
+                 and no delivery row of this grant at or below p still awaiting acceptance
+                 — pending, backed off, or exhausted — and not accepted by read (3.3)
+```
+
+- **A push takes due events at once and never consults the horizon:** the horizon decides only what the cursor *read* may
+  promise.
+- **The cursor never goes down.** An apply moves it forward only; a batch whose `settledThrough` is behind the stored
+  cursor is applied and answered `2xx` with the cursor left where it was.
+- **A cursor read closes what it covers, so a delivery that gave up cannot stall a grant for ever.** A read at cursor C
+  asserts that the consumer holds every event up to C, so Pokoin marks that grant's open or exhausted deliveries at or
+  below C `accepted by read` (3.3, 5.4): they stop counting as awaiting acceptance, and the next batch's
+  `settledThrough` moves past them.
+- The consumer applies by `revision` and stores `settledThrough` as its cursor, never a batch's last position.
+- It issues a cursor read at exactly three moments: at start, after an outage, and when `settledThrough` has not moved
+  for 10 minutes while batches keep arriving. Never per batch.
+
+### 2.5 Order of pushing
+
+- **Grants take turns, one batch each**, so a grant with thousands of queued price changes never holds the worker while a
+  grant with one sale waits behind it.
+- **Within a grant, stock and status events first** — decided by `data.quantity` and `data.status` — then the rest.
+- **A failing endpoint is skipped until its next attempt** and never blocks another grant.
+- **The idle wait is 250 ms**, the listing outbox worker's value (`listing_sync.rs:1125`), taken over by
+  `seller_api.rs:629`.
+
+Target (measured and alerted in section 8): a sale applied in under 5 s p99, including while 12,000 price changes wait
+behind it.
+
+### 2.6 Tombstones, relist
+
+`listing.destroy` means the listing is no longer buyable, and `data.deleted` says which kind (1.1). A `false` destroy —
+`sold_out` or `inactive` — sets quantity 0, marks the copy unlisted and **keeps the row**, so it stays in both digests
+(4.1). A `true` destroy means the row is gone: the consumer moves its `seen` row to outcome `deleted`, and **both sides
+leave the digest at once**, in the same cycle (4.1, 4.2).
+
+The consumer never deletes its own copy of a customer's listing, and keeps the `seen` row: its final `revision` refuses a
+late event for a listing that no longer exists (2.2). A delete plus a re-create gives a new `listing_id`, so the consumer
+matches `externalKey` (from `listings`) and reunites the two rows; no key matches → a new copy.
+
+### 2.7 Unlink, relink, group join and leave
+
+`source_listing_id` is synced, so a link or unlink written through that column moves `revision` and arrives as an
+ordinary event. `ct_product_id` is the other half of 1.1's fallback and is not a listing column, so it cannot move the
+number by itself: 5.3's trigger raises it when the link row changes and 5.2's trigger writes the one event that follows.
+A group leave rewrites **only the leaving copy** (`LEAVE_GROUP_SQL`, `listing_sync.rs:624`), touches no remaining member,
+and moves or drops the product-link row (`HAND_OVER_LINK_SQL`, `listing_sync.rs:627-629`; `DROP_LEFT_LINK_SQL`, `:630`)
+— which is what 5.3 turns into events for the leaver and the new primary. Membership is derived per listing, so an event
+for one member says nothing about its siblings: a consumer recomputes grouping from the events it holds.
+
+### 2.8 A local change that has not been pushed
+
+A copy with an unsent local edit that receives an event: store the event's `revision` as the new base, keep the local
+edit, push it with `ifRevision` (6.2). Never overwrite an unsent change with an incoming event, and never drop it
+silently. A quantity above what a listing accepts is refused and shown to the person, never cut to the limit
+(`0..=99`, `handlers/seller_api.rs:693-694`).
+
+### 2.9 Sold on Pokoin and on the other storefront
+
+When both sides sell the last copy before either hears, the outcome is a person's decision, not a machine's:
+
+- the CardTrader order is kept as a channel order (`channel_orders`, `channel = 'cardtrader'`; that table is read
+  channel-scoped only — `channel_sync.rs:913,1111,1559,1562` — so a CardTrader row is inert for the TCGplayer box),
+- the copy is marked `oversold`,
+- while the mark is open the reconcile must not put the copy back on sale, and no order is cancelled or refunded
+  automatically,
+- the seller sees both orders and picks which to cancel; clearing the mark is a seller action that unmarks and
+  renumbers.
+
+### 2.10 Receiver and snapshot reader
+
+While events are live for an account, the consumer's periodic full read is **compare-only**: it reports differences and
+writes nothing. Receiver and reader take the same per-account lock, so an event and a snapshot cannot interleave into one
+copy's row. Normative for every consumer.
+
+---
+
+## 3. Cursor and gap repair
+
+### 3.1 A position, not an id
+
+`seller_api_events.id` is a global `bigserial` (`115:34`): one sequence for all sellers, drawn at insert, before the
+writing transaction commits. Ids are not in commit order and have holes for one seller by construction, so a per-seller id stream can neither order nor
+prove completeness; each row also carries `transaction xid8`, and the cursor is the pair.
+
+```
+alter table public.seller_api_events
+  add column transaction xid8 not null default pg_current_xact_id();
+create index if not exists seller_api_events_seller_tx_idx
+  on public.seller_api_events (seller_uid, transaction, id);
+```
+
+### 3.2 The read
+
+```
+select transaction, id, cause, body
+from public.seller_api_events
+where seller_uid = $1
+  and (transaction, id) > ($2, $3)
+  and transaction < pg_snapshot_xmin(pg_current_snapshot())
+order by transaction, id limit 100
+```
+
+`pg_snapshot_xmin(pg_current_snapshot())` is the lowest transaction id that might still be in progress, so every
+`xid8` below it is finished.
+
+- **The horizon filter is a prefix in sort order:** every returned row has a `transaction` below it, so a row held back
+  sorts *after* everything returned and the cursor may advance to the last returned pair without stranding anything.
+  Ordering by `id` alone leaves that false.
+- **`id` is a tiebreaker, not an ordering.** One transaction can log several events — the windowed group take updates
+  several listings in one statement (`crates/external/src/cardtrader/group.rs:150-178`) — sharing one `transaction`;
+  `(transaction, id)` is total and matches write order inside it.
+- The read runs on the write pool, as `events` does now (`handlers/seller_api.rs:1903`), so replica lag never causes a
+  hole.
+
+### 3.3 The `events` action
+
+```
+{"action":"events","cursor":["<transaction>","<id>"],"limit?":100}
+→ { "events":[envelope], "cursor":["<transaction>","<id>"], "more":bool,
+    "oldest":["<transaction>","<id>"], "truncated":bool, "eventsBeforeGrant":bool }
+```
+
+- `cursor` is the pair. A bare integer cursor is resolved through
+  `select transaction from seller_api_events where id = $n`; a pruned one answers `truncated: true`.
+- `more` comes from a `limit + 1` fetch, never a full-page test (`:1926`).
+- `truncated` is true when the cursor is below `oldest`, which distinguishes the end of retention from "nothing changed":
+  one full read, then resume from `oldest`.
+- `eventsBeforeGrant` is true when the cursor is the initial `0` and the seller has events: a consumer that connected
+  after the changes pulls first, because the log holds nothing from before the grant.
+- **A read is an acceptance for that grant** (2.4): Pokoin stores the cursor an `events` read asked from and closes this
+  grant's open and exhausted deliveries at or below it as `accepted by read` (`delivered_via`, 5.4); events above keep
+  their state and backoff.
+- A row whose body fails to parse is **not** skipped past: the cursor is set from the last row actually emitted
+  (`:1908`), and skipped rows are counted and alerted (`:1909-1911`).
+- The same rules apply to `sales`, which shares the function (`handlers/seller_api.rs:1963`).
+
+### 3.4 Retention, prune, and the horizon's cost
+
+- Events are deleted only when **terminal**: delivered, or exhausted past a grace period. An undelivered event is
+  never deleted; `seller_webhook_deliveries.event_pk` cascades from the event row (`115:52`), so the delete checks
+  delivery state first.
+- Prune runs from the worker loop unconditionally, not only when a claim found nothing (`seller_api.rs:628`, hourly
+  gate at `:637-640`): a busy queue must not postpone it.
+- The delivery queue gets its own retention job: processed rows older than a configured window are deleted.
+- A long **write** transaction in any database of the server holds `pg_snapshot_xmin` back and can delay what the cursor
+  read may promise; a long read does not. Pushing is unaffected: a push never consults the horizon.
+
+---
+
+## 4. Reconciliation
+
+`events` is a log, not state; `listings` returns one full row per listing and must stop being the detection mechanism.
+One new action does the comparison, in two forms, on the existing endpoint and dispatch (`handlers/seller_api.rs:155`,
+arms at `:1944-1964`). No new route.
+
+### 4.1 Action `reconcile`
+
+```
+{"action":"reconcile","bucketBits":8}
+→ { "buckets":[ {"b":0,"n":<count>,"fp":-4523177…}, … 256 entries ], "total":<count>,
+    "horizon":["<transaction>","<id>"] }
+{"action":"reconcile","bucketBits":8,"bucket":197}
+→ { "bucket":197, "members":[ {"listingId":"<uuid>","revision":<n>}, … ] }
+```
+
+Form one is the comparison; form two names a bucket's contents — it must exist because a consumer missing a listing
+**entirely** has no id to ask for. `n` and `fp` cover the same set, so a count difference with equal `fp` is still a
+mismatch. `horizon` is the position the aggregate was computed at; a mismatch whose members all sit above it is movement
+rather than divergence and is re-checked next cycle.
+
+Bucket and fingerprint, defined once, identical on both sides, from the lower-case 36-character uuid text:
+
+```
+-- both sides: Pokoin id::text over marketplace_user_listings; consumer listing_id over pokoin_seen (4.2), outcome ≠ 'deleted'
+select (('x' || substr(id::text, 1, 2))::bit(8))::int as bucket,   -- bucketBits = 8 → 256 buckets
+       bit_xor(('x' || left(md5(id::text || ':' || revision::text), 16))::bit(64)::bigint) as fp,
+       count(*) as n
+from public.marketplace_user_listings where seller_uid = $1 group by 1;
+-- any bucketBits b in 1..16: the leading b bits of the first 16 bits of that text
+substring(('x' || substr(id::text, 1, 4))::bit(16) from 1 for b)::int
+```
+
+The marker is `'x'` in **single** quotes: double-quoted `"x"` is an identifier, so `("x" || substr(…))` fails as
+`column "x" does not exist`. `bucketBits` defaults to 8 (256 buckets — the two-hex-char form above), may be lowered, and
+is part of the contract: one value per cycle on both sides. `count(*)` is a separate column because a `bit` cannot be
+concatenated with text (`":" is not a valid binary digit`), so no joined digest is attempted.
+
+Inputs: `id::text` and `revision::text` of every listing row of the seller, with **no status filter** — a `sold_out` or
+`inactive` listing stays in on both sides (2.6). **A listing that no longer exists leaves both digests at once** (4.2's
+outcome exclusion), with no grace window.
+
+### 4.2 The consumer's `seen` table
+
+The consumer digests a table of what it has been told, never its live rows: a mirror keeps no usable row for a skipped
+listing, and a sold-out listing is precisely what Pokoin holds a `revision` for.
+
+```
+create table pokoin_seen (
+  account_id <key type> not null, -- the consumer's own account key; its type is not fixed here
+  listing_id text   not null,     -- the 36-character lower-case uuid text, verbatim
+  revision   bigint not null,
+  outcome    text   not null,     -- applied | sold_out | inactive | game | language | deleted | unreadable
+  reason     text   not null default '',
+  seen_at    timestamptz not null default now(),
+  primary key (account_id, listing_id)
+);
+```
+
+- One row per listing ever reported, written whether the event was applied or skipped: the only place a skip is
+  remembered. `account_id` is whatever the consumer calls an account, not Pokoin's `seller_uid`.
+- **Digest membership is decided by outcome, and outcome alone.** Every row with an outcome other than `deleted`
+  contributes to `fp` and `n` at its stored `revision` — `sold_out`, `inactive`, `game`, `language`, `unreadable`
+  included; a `deleted` row contributes nothing, on either side (2.6).
+- `unreadable` means the row could not be read or interpreted, with the reason filled in; it keeps its place in the
+  fingerprint at the last known `revision`, so a read failure shows as a stall rather than silence.
+- A `deleted` row is kept, not pruned: the tombstone refuses a late event (2.2). It leaves the digest the moment it is set.
+- Apply and the `seen` update are one transaction: a `seen` revision written without the apply is a permanent false
+  match, a missing `seen` row a permanent one-row mismatch.
+
+### 4.3 What the fingerprint proves
+
+The fingerprint proves **which revisions the consumer holds**, not that the values behind them are right: a path neither
+side renumbered can move a field. Two mechanisms, two jobs:
+
+- `reconcile`, hourly — revision completeness, repaired bucket by bucket: (1) `reconcile` the bucket, (2) diff against
+  `seen`, (3) absent locally or below Pokoin's `revision` → `listings` with those ids (4.4), applied by `revision`;
+  present locally and absent upstream → a deletion (2.6).
+- the weekly full read, per seller, off-peak — **values**, field by field, reporting differences: the only mechanism that
+  sees a change reverted inside the retention window and the only one refreshing catalog text (1.1).
+
+### 4.4 The listing read
+
+```
+{"action":"listings","ids":["<uuid>", …],"includeInactive":true}   -- up to 200 ids
+→ { "listings": [ … ], "missing": ["<uuid>", …] }
+```
+
+`missing` lists every id this seller does not have — never another seller's listing, never one hidden from this read. A
+consumer treats an id in `missing` as **deleted**; a short page is never evidence of anything. The `ids` filter joins the
+existing `where` of the listing read (`handlers/seller_api.rs:627-634`) under the existing limit clamp (`:2013`), and the
+shape, its joins, `tool_listing` and `ctProductId` already fit a bucket repair — so no second read endpoint.
+`includeInactive` defaults to off, so no existing consumer changes; `reconcile` counts inactive rows because an inactive
+listing can come back.
+
+### 4.5 Cadence, and vectors
+
+Hourly per seller, plus one cycle after 10 consecutive failed pushes, plus one on connect.
+`docs/sync/reconcile-vectors.json` is committed here and mirrored in the consumer's
+repository; both sides test against the file, not against each other's database.
+
+```
+{ "vectors": [ { "ids": ["<uuid>", …], "revisions": [n, …], "bucketBits": 8,
+                 "expect": { "<uuid>": {"bucket": 0-255, "term": <signed 64-bit>} },
+                 "fp": <signed 64-bit xor>, "n": <count> } ] }
+```
+
+Four required cases: one listing; two in one bucket; an empty bucket (absent from the response, `n = 0` never appears);
+and **one listing `deleted`** — the file carries the tombstoned id with its final `revision` and expects it in neither
+`fp` nor `n`, which is 4.2's exclusion made testable. No vector carries a price: only the `(id, revision)` pair of a
+surviving row enters the fingerprint, so a fraction-bearing `price_pkn` is proved by section 7's decimal test. A change to
+the synced set (1.2) or to `bucketBits` adds vectors and a new baseline and never edits old ones; 4.1's general form is
+tested at 8 and at one other value.
+
+---
+
+## 5. Database objects
+
+### 5.1 Migration 171 — revision
+
+```
+create sequence if not exists public.marketplace_listing_revision_seq;
+set lock_timeout = '3s';
+alter table public.marketplace_user_listings
+  add column revision bigint not null default nextval('public.marketplace_listing_revision_seq');
+```
+
+No backfill `update`: a volatile default numbers every row by rewriting the table once, firing no trigger and writing no
+history; a retry loop wraps the statement so it never queues behind a long job (8). The same migration adds the `before
+insert or update` trigger with 1.2's rules and the 17-column guard.
+
+### 5.2 Migration 172 — the event trigger
+
+An `after insert or update or delete` trigger on `marketplace_user_listings` that, when the revision moved, inserts one
+`seller_api_events` row — `event_id`, `cause`, the whole body of 1.1 built with `jsonb_build_object`,
+`transaction = pg_current_xact_id()`, `occurred_at = now()` (the transaction's start, 1.1) — plus the delivery fan-out for
+every unrevoked grant of the seller with a webhook URL, in the statement shape of `LOG_SQL` (`seller_api.rs:45-52`). The
+body reads the link table behind `ct_product_id` (1.1). The delete branch takes its own `nextval` (1.2) and sets
+`deleted: true`; the insert and update branches set `false`. 3.1's index comes with this migration.
+
+**This trigger is the only writer of a listing's `seller_api_events` row**; 5.3 emits nothing, so one body builder, one key
+(1.3) and one shape serve every change.
+
+The existing audit trigger (`marketplace_user_listings_audit_trg`, bound at `scripts/sql/listing-pipeline.sql:247-251`,
+live body `scripts/sql/128_channel_synced_audit.sql:13`) is **not** extended: it classifies sale reasons for sold-price
+statistics, and as a later `after … for each row` trigger reading a stamped `revision`, order does not matter.
+
+### 5.3 Migration 173 — product-link changes
+
+A trigger on `public.marketplace_cardtrader_product_links`
+(`scripts/sql/089_cardtrader_seller_inventory_sync.sql:17-31`), on insert, update and delete, skipping rows where
+neither `listing_id` nor `ct_product_id` changed. Its entire job is to raise the listing's number:
+
+```
+update public.marketplace_user_listings
+   set revision = nextval('public.marketplace_listing_revision_seq')
+ where id = <affected listing id>;
+```
+
+- Affected listings: insert → `NEW.listing_id`; delete → `OLD.listing_id`; update → both when `listing_id` moved (a
+  hand-over, `listing_sync.rs:627-629`), only the new one when only `ct_product_id` changed.
+- **It writes no event.** 5.2's `after update` trigger sees the revision move and writes the one event, so a link change
+  takes the same body builder, key and fan-out as any other change. 1.2's `before` trigger keeps the number this statement
+  raised instead of drawing a second one, and would have failed the statement had it gone down.
+- **Lock order: listing rows first, in ascending `id`, then the link row**, stated in the migration header: every
+  statement writing this table takes the listing row lock before the link write, and the trigger follows that order. On
+  `40P01` the statement is retried up to three times with jitter, and a retry that still fails returns the conflict rather
+  than partially applying a change.
+
+### 5.4 Migration 174 — delivery state
+
+`seller_api_grants.batch_delivery boolean not null default false` (2.3), and on `seller_webhook_deliveries`
+`delivered_via text not null default 'push'` — `push` for a `2xx`, `read` for a row closed by a cursor read at or below its
+event (2.4, 3.3) — with `delivered_at` set by both and 3.4's retention treating them alike. Plus the batching claim's
+indexes: pending-by-grant `(grant_id, available_at, id) where delivered_at is null`, and one on the earliest not-accepted
+position per grant (2.4).
+
+### 5.5 Migration 175 — prune
+
+3.4's event prune and delivery-queue retention, as constants beside the existing ones in `seller_api.rs:35-41`.
+
+---
+
+## 6. Outbound contract (consumer → Pokoin)
+
+### 6.1 Every write reply carries `revision`
+
+`list`, `stock`, `update` and `unlist` return `revision` beside the fields they already return and the consumer stores it
+with the push result, so it always holds a base (8).
+
+### 6.2 `ifRevision` on `stock` and `update`
+
+```
+{"action":"stock","listingId":"…","targetQuantity":4,"ifRevision":<revision>}
+```
+
+- The predicate joins the existing write's `where` (`handlers/listings.rs:1707-1710`), so it is checked under the same
+  row lock that takes the next revision.
+- On mismatch **nothing changes**; the answer is `409` carrying the **current row** in the read shape, `revision`
+  included.
+- The consumer rebases onto that row and retries: quantity as a **difference** from the value it thought it was changing,
+  every other field as the person set it. Three attempts, then the copy is shown as "needs a look"; it is never silently
+  overwritten in either direction.
+
+All of it is additive on existing actions — `listings`, `events`, `sales` keep their shapes plus 3.3's and 4.4's fields,
+`reconcile` is 4.1, the quantity limit stays `0..=99`, refused not clamped (2.8) — so no consumer is forced to change.
+
+---
+
+## 7. Conflicts and their tests
+
+Each conflict has one deterministic outcome in 1–6, cited below, and one test that proves it. Names are under
+`crates/commerce/tests/` unless prefixed. Assertions that appear only here:
+the oversold test covers the refused decrement recording the order and setting the mark, both quantity writes skipping a
+marked row, and a seller cancel clearing it; the reprice test that 2,000 repriced listings yield ≤2,000 events, none for
+unchanged prices, one batch of 100, and a sale inside 2.5's target with the storm still queued.
+
+| Conflict | Test |
+|---|---|
+| Both sides sold the last copy (2.1); quantity authority on a platform-owned copy | `seller_api_flow.rs`: two grants, interleaved events; consumer-side, plus `cardtrader_zero_flow.rs` |
+| Oversold double sale (2.9) | new `crates/external/tests/cardtrader_oversell_flow.rs` |
+| Delete against update (1.2, 1.3) | new `listing_event_order.rs`: either order leaves quantity 0; a hard delete leaves `fp` and `n` in the cycle it lands (2.6, 4.2) |
+| Group join or leave (2.7, 5.3) | group tests: leave → exactly two events, leaver and new primary, numbered by 5.3 and written by 5.2 |
+| Two writers, one row, same instant (1.2); two writes in one transaction (3.2) | P1's first test; `listing_event_order.rs`: a statement lowering `revision` fails with the trigger's error and the row keeps its number |
+| Other games and variants (1.2); a seller connecting late (3.3) | `seller_api_flow.rs`: multi-game fixtures, grant lifecycle |
+| A push lost, repeated or out of order (2.2, 2.4) | new `seller_event_delivery.rs`: drop a batch → stall, read, converge; [51-100] then [1-50] → same state, one cursor |
+| Every attempt failed, then one read (2.4, 3.3, 5.4) | `seller_event_delivery.rs`: exhaust one delivery → one `events` read marks it `delivered_via = 'read'` → the **next** batch's `settledThrough` is past it, and the stored cursor never moved backwards |
+| A sale that also queues a channel job (9 step 8) | new `sale_reaches_channels.rs`: one CardTrader decrement, one pending `set_qty`; a retry of the same order adds neither |
+| Consumer down past retention (3.4) | new `seller_event_prune.rs` |
+| A push hours late; clock skew; a replay; secret rotation (1.2, 1.4) | `seller_api_flow.rs` retry cases; unit-assert `event_id` holds no date; replay after 400 s refused; two grants, one event to both, revoke one → deliveries stop |
+| Old and new versions side by side (6.2) | no-`revision` event over a row that has one → full read; unknown action cached briefly |
+| Zero picks and their undo | pick in one transaction with its events, undo a compensating write → `zero_picks_flow.rs`, `zero_only_floor_flow.rs` |
+| A reprice of thousands (1.2, 2.3, 2.5); a decimal price (1.1) | new `reprice_storm_events.rs`; three decimals → exact string in the event, echoed through `update` |
+| An unsent local edit meets an event (2.8); reader/receiver race (2.10) | consumer-side rebase and concurrent read/push, plus 6.2's 409 test |
+
+---
+
+## 8. Measurements and alert limits
+
+Per seller, labelled `{seller_uid, grant_id}`.
+
+| Metric | Source | Limit → action |
+|---|---|---|
+| `sync_lag_seconds` | event `created_at` → `delivered_at` (`115:39,55`), p50/p95/p99 per grant | p95 > 30 s → page |
+| `apply_lag_seconds` | highest applied `revision` and when, in `reconcile` as `appliedThrough` — the SLA number | p95 > 5 s → page (2.5); > 30 s → outage |
+| `settled_stall_seconds`, `batch_size` | time since `settledThrough` last moved per grant while batches arrive; events per push p50/p99 | stall > 600 with `batch_size` > 0 → page: a gap the 10-minute read did not close (2.4); a stall clearing at the read is that path working |
+| `push_queue_depth`, `push_oldest_seconds`, `push_dead`, `accepted_by_read` | undelivered rows per grant; deliveries out of attempts; rows a cursor read closed, by `delivered_via` (5.4) | ticket at rising p99; `push_dead` > 0 → ticket naming the seller, force their `reconcile`; `accepted_by_read` rising with `push_dead` quiet means pushes are failing |
+| `events_per_hour`, `price_storm_events_per_hour` | per seller; the storm detector | > 10× the seller's trailing p95 → info, suppress `push_dead` paging while it holds |
+| `reconcile_ms`, `reconcile_response_bytes`, `seller_requests_per_day` | per seller per cycle; reads per rolling 24 h | ticket if the aggregate exceeds its budget, or reads exceed the agreed daily budget |
+| `mismatch_buckets`, `mismatch_repair_seconds` | from `reconcile` | > 0 for 3 cycles → ticket; one cycle is repair |
+| `unreadable_rows`, `skipped_per_seller` | counts by `outcome` from `seen`, in the `reconcile` request | > 0 → ticket: an unreadable row is a hole in the fingerprint |
+| `value_diffs_per_full_read` | the weekly read (4.3) | > 0 → ticket: matching fingerprint, differing values |
+| `horizon_pin_seconds` | `now() − min(xact_start)` over `pg_stat_activity` **where `backend_xid is not null`**, every database, plus events the horizon held back (3.4) | > 30 s → ticket, with `apply_lag_seconds`: a pinned writer, not a slow receiver. Never swap the horizon filter for a wall-clock heuristic — that reintroduces stranding; fix the long writer |
+| `revision_retries` | `lock_timeout` retries (5.1), `40P01` retries (5.3) | growing → a bulk job fighting the retry or the lock order |
+| `legacy_log_inserts` | `log_listing_event` inserts the trigger had not made (9 step 2) | > 0 in the cutover window → the trigger misses a write path; keep the legacy call |
+| `ifrevision_conflicts` | 409s per grant, how many resolved within three retries | rising unresolved → rebase logic wrong, not a conflict rate |
+
+---
+
+## 9. Rollout
+
+Per seller behind a flag; nothing writes a live seller's stock before it has been compared in shadow; every step ships and
+reverts alone. **Additive Pokoin steps go live as soon as their tests pass, batched where they can be** — a step nothing
+reads cannot affect a seller. **Exactly two waits: steps 6 and 7**, each **at least one full day on a seller account
+created for this purpose, then three days on the first real seller**; the two windows may overlap once the test account is
+clean.
+
+1. **5.1** — nothing reads `revision`. Gate: 1.2's two-session test green, `lock_timeout` retries logged, bulk write
+   latency unchanged. Undo: drop trigger and column.
+2. **5.2, with the cutover count** — for one release `log_listing_event` uses the **same key**, so its insert does nothing
+   when the trigger already wrote the event; `legacy_log_inserts` must be **0** before this step removes the call.
+3. **5.3–5.5**. Gate: a hand-over produces events for both listings; a forced deadlock retries and reports.
+4. **Reads** — 3.3, 4.1, 4.4, the vectors file, 6.1, 6.2; no consumer is bound to them before step 6. Undo: revert; an
+   unknown action is a cached no-op.
+5. **Push** — 2.3–2.5 and the `X-Pokoin-*` headers, per grant. Gate: `settled_stall_seconds` quiet, one sale inside the
+   target while a batch of 100 flows. Undo: clear the flag.
+6. **WAIT — the consumer writes to a copy.** Events go to a **scratch copy, never live stock**; the snapshot reader stays
+   authoritative and compares. **Day one, the test account:** every kind of change is triggered there — external-platform
+   sale, bulk import and its undo, catalog re-stamp, hard delete, link, group leave, conflicting quantity push — each
+   producing one event and one matching apply; a kind that did not happen is triggered **before that day ends**, never
+   deferred to the next window, since a silent category is not a passing test. **Then three days on the first real
+   seller.** Both windows pass on one assertion, for every listing: the event-applied copy equals the reader-applied copy
+   on quantity, status, price to the exact decimal, location and facets, including rows recorded as skipped, `unreadable`
+   or outcome `deleted` — zero divergences.
+7. **WAIT — live beside the comparing reader.** Behind the account flag events write live stock; the reader keeps running,
+   compare-only (2.10), reporting instead of correcting. Same shape as step 6 — one day on the test account, three on the
+   first real seller — and it may begin while step 6's real-seller days run, once the test account is clean. Both close on
+   **zero** `mismatch_buckets`, **zero** `value_diffs_per_full_read`, `apply_lag_seconds` p95 under 5 s,
+   `settled_stall_seconds` quiet. Undo: flip the flag; the reader's next cycle is the repair.
+8. **Sale reaches every channel** — the take and its rollbacks enqueue the outbox event so a connected channel gets its
+   `set_qty` job (P7). Gate: `sale_reaches_channels.rs` — a test sale produces the job and exactly one CardTrader
+   decrement; a retry of the same order neither.
+9. **Oversold** — migration 176, the mark, the reconcile skips, the both-orders read (P8, P9).
+10. **The reader becomes a repair tool** — hourly `reconcile`, bucket repair, the weekly value read of 4.3, on the same
+    test account before any real one.
+11. **Remove the snapshot poller** — delete the full-read loop and its snapshot apply path; keep the targeted writes,
+    tombstones, `seen`, `reconcile` and the weekly read: a removal, not a switch-off. Gate: step 7's closed days, test
+    account and first real seller, at zero mismatch buckets, zero value differences, 2.5's latency target met. Undo:
+    restore the previous commit; step 10's weekly read makes a restore cheap.
+
+---
+
+## 10. Work items (Pokoin)
+
+One item is one worker. **No file appears in two items that run together**; hence `seller_api.rs`,
+`handlers/seller_api.rs` and `listing_sync.rs` each have one owner.
+
+| Item | Does | Files it owns | Needs |
+|---|---|---|---|
+| P1 | 1.2 in full; **first test: two sessions on one listing — the second waits, then takes the higher number and sees the first's value** | new `scripts/sql/171_listing_revision.sql`, new `crates/commerce/tests/listing_revision_order.rs` | — |
+| P2 | 1.1 in full: the delete branch's own number and `deleted: true`, the link-table read behind `ct_product_id`, the fan-out | new `scripts/sql/172_seller_event_trigger.sql`, new `crates/commerce/tests/listing_event_order.rs` | P1 |
+| P3 | 5.3 in full: revision bump only, no event from this trigger | new `scripts/sql/173_cardtrader_link_trigger.sql`, new `crates/commerce/tests/listing_link_trigger_flow.rs` | P2 |
+| P4 | 2.3–2.5 push side; `batch_delivery`; `delivered_via` with 2.4's read-acceptance rule; `X-Pokoin-*`; `log_listing_event` on the trigger's key with the cutover count; terminal-only prune from the busy branch; delivery metrics | `crates/commerce/src/seller_api.rs` (`:45-52`, `:392-435`, `:530-640`), `crates/commerce/src/listing_sync.rs` (`:1007-1010`, `:1067-1102`), new `scripts/sql/174_seller_batch_delivery.sql` | P2 |
+| P5 | 3.3 incl. the read's acceptance of deliveries at or below its cursor; `reconcile` in both forms; `listings` with `ids[]`/`includeInactive`/`missing[]` | `crates/commerce/src/handlers/seller_api.rs` (`:45-50`, `:133-181`, `:569-660`, `:1890-1964`, `:2010-2014`) | P2, P4 |
+| P6 | 6.1, 6.2; `insert_import_listing` taking a transaction | `crates/commerce/src/handlers/listings.rs` (`:1707-1710`, `:2699-2808`) | P1, P5 |
+| P7 | a sale enqueues the outbox event (9 step 8) **without becoming a second CardTrader stock write**: the order path stays the only one, and the channel job stores no number, coalesces, and is read at execution | `crates/commerce/src/handlers/orders.rs` (`:127`, `:271-297`, `:318`, `:1448-1462`), new `crates/commerce/tests/sale_reaches_channels.rs` | P4 |
+| P8 | 2.9: the mark on a refused mirror decrement, the channel order recorded, `REACTIVATE_HIDDEN_SQL` and `APPLY_CT_QUANTITY_SQL` skipping an open mark, nothing cancelled automatically | new `scripts/sql/176_listing_oversold.sql`, `crates/external/src/cardtrader/webhook.rs`, `crates/external/src/cardtrader/sync.rs`, new `crates/external/tests/cardtrader_oversell_flow.rs` | P2 |
+| P9 | the seller's both-orders surface for an open mark | new `crates/commerce/src/handlers/oversold.rs`, `crates/commerce/src/lib.rs` (one route line) | P8 |
+| P10 | section 8's metrics, alert rules, prune jobs | `apps/api/src/jobs/outbox_prune.rs`, `apps/api/src/jobs/mod.rs`, `ops/monitoring/prometheus/alerts.yml`, `apps/api/src/jobs/reprice.rs` | P4, P5 |
+| P11 | contract text for 1.4, 2.3, 2.4, 3.2, 3.3, 4.1–4.4, 6.1, 6.2 | `docs/SELLER_API.md`, `docs/CARDTRADER_SELLER_SYNC.md` | P4, P5, P6 |
+| P12 | 7's cross-cutting tests except P1's, P2's and P8's; the vectors file | `crates/commerce/tests/`'s `seller_event_cursor.rs`, `seller_event_delivery.rs`, `seller_event_prune.rs`, `reprice_storm_events.rs`, `seller_api_flow.rs`; `specs/tla/listing-outbox/Model.tla`, `docs/sync/reconcile-vectors.json` | P4, P5, P6 |
+
+Waves, file-disjoint by construction: **1** P1 · **2** P2, P3, P8's SQL, P12's TLA and vectors · **3** P4 first, then P5
+(3.3's acceptance writes 5.4's column), with P6, P8's webhook and sync halves and P9 · **4** P7, P10, P11 · **5** P12's
+remaining tests. P4 and P5 are the long poles: no shadow comparison starts before both are in. Every test file section 7
+names has exactly one owner here.
+
+`channel_orders` and `channel_sync_jobs` stay their own box's (`docs/TCGPLAYER_SYNC_BOX.md`): this design adds rows to the
+first under a channel that box never queries (2.9) and none to the second, since the box claims by channel
+(`channel_sync.rs:72`) and `require_channel` accepts only its own (`:499-505`).

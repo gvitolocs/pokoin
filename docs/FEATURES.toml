@@ -301,7 +301,7 @@ id = "pricer"
 name = "Seller bulk-reprices listings by pricing group and strategy"
 money = true
 entry = ["solid/src/pages/Inventory.jsx", "solid/src/components/pricer/PricerTab.jsx", "solid/src/pages/ScanDesk.jsx", "solid/src/pages/scan-desk/strategy-price.js", "pokoin-rust/crates/external/src/price_check.rs", "market/src/api.js"]
-proof = ["pokoin-rust/crates/commerce/tests/price_ownership_flow.rs::po2_manual_price_kept_a_run_never_writes_a_listing_that_left", "pokoin-rust/crates/external/tests/pricer_sources_flow.rs::read_prices_attaches_every_source_from_the_real_tables", "pokoin-rust/crates/external/tests/pricer_cardmarket_guide_flow.rs::a_guide_strategy_prices_until_the_guide_run_is_too_old", "pokoin-rust/crates/external/tests/pricing_store_flow.rs::groups_hold_one_sellers_listings_one_group_each", "pokoin-rust/crates/external/tests/zero_only_floor_flow.rs::a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero", "pokoin-rust/crates/external/src/pricing.rs::only_a_cardtrader_offers_rule_keeps_the_zero_setting", "pokoin-rust/crates/external/src/pricing.rs::a_zero_only_strategy_prices_from_the_zero_offers_only", "pokoin-rust/crates/external/src/pricing.rs::a_cardmarket_rule_says_why_the_card_got_no_price", "market/src/pricer-zero-only.test.js", "solid/src/pages/scan-desk/pricing-apply.test.js", "solid/src/pages/scan-desk/strategy-price.test.js", "pokoin-rust/crates/external/src/price_check.rs::zero_only_query_param_reads_one_and_true"]
+proof = ["pokoin-rust/crates/commerce/tests/price_ownership_flow.rs::po2_manual_price_kept_a_run_never_writes_a_listing_that_left", "pokoin-rust/crates/external/tests/pricer_sources_flow.rs::read_prices_attaches_every_source_from_the_real_tables", "pokoin-rust/crates/external/tests/pricer_cardmarket_guide_flow.rs::a_guide_strategy_prices_until_the_guide_run_is_too_old", "pokoin-rust/crates/external/tests/pricing_store_flow.rs::groups_hold_one_sellers_listings_one_group_each", "pokoin-rust/crates/external/tests/zero_only_floor_flow.rs::a_zero_only_price_check_reads_only_the_offers_that_ship_through_zero", "pokoin-rust/crates/external/src/pricing.rs::only_a_cardtrader_offers_rule_keeps_the_zero_setting", "pokoin-rust/crates/external/src/pricing.rs::a_zero_only_strategy_prices_from_the_zero_offers_only", "pokoin-rust/crates/external/src/pricing.rs::a_cardmarket_rule_says_why_the_card_got_no_price", "pokoin-rust/crates/external/src/pricing.rs::the_lowest_automatic_price_holds_on_every_case", "pokoin-rust/crates/external/src/pricing.rs::a_listing_at_one_pkn_moves_to_the_floor_on_the_next_run", "market/src/pricer-zero-only.test.js", "market/src/pricer-floor.test.js", "solid/src/pages/scan-desk/pricing-apply.test.js", "solid/src/pages/scan-desk/strategy-price.test.js", "pokoin-rust/crates/external/src/price_check.rs::zero_only_query_param_reads_one_and_true"]
 status = "proved"
 
 [[flow]]
@@ -551,8 +551,12 @@ status = "partial"
 id = "forum-chat-social"
 name = "Users post in the forum, message each other, comment on news"
 money = false
-entry = ["solid/src/pages/Messages.jsx"]
-proof = ["pokoin-rust/crates/accounts/tests/router_contract.rs"]
+entry = ["solid/src/pages/Messages.jsx", "solid/src/components/ChatDock.jsx", "solid/src/components/ChatPresence.jsx", "solid/src/lib/chat-thread.js", "market/src/chat-presence.js", "market/src/chat-active.js", "market/src/chat-client.js", "pokoin-rust/crates/accounts/src/handlers/chat.rs", "pokoin-rust/crates/accounts/src/domain/presence.rs", "pokoin-rust/crates/accounts/src/presence_store.rs", "solid/src/components/profile/SellerShippingSettings.jsx"]
+proof = ["pokoin-rust/crates/accounts/tests/router_contract.rs", "market/src/chat-presence.test.js::the day is the reader's, so a zone can move an instant to today", "market/src/chat-active.test.js::the listeners remember input, and the flag needs a visible page with it", "pokoin-rust/crates/accounts/src/domain/presence.rs::the_online_window_closes_after_150_seconds", "pokoin-rust/crates/accounts/src/domain/presence.rs::hidden_on_either_side_answers_nothing", "pokoin-rust/crates/accounts/tests/member_presence_flow.rs::one_write_per_member_per_minute", "pokoin-rust/crates/accounts/tests/member_presence_flow.rs::the_switch_hides_both_ways"]
+# "online" and "last seen" answer on the chat call itself, so the flow adds no request, no timer and no
+# socket. Only a conversation is a window on it: never a profile, a listing or a public answer, and the
+# member's own switch (profile, on by default) hides it in both directions. A missing table, a slow read
+# or a refused write leaves the conversation exactly as it was.
 status = "partial"
 
 [[flow]]
