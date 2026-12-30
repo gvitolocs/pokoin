@@ -297,7 +297,6 @@ function SetDesk(props) {
   const ledeText = () => (loading()
     ? 'Loading cards…'
     : `${(deskTotal() || shown().length).toLocaleString()} cards${eraName() ? ` in ${eraName()}` : ''}.`);
-  const lede = () => (loading() ? <span class="wait-text">Loading cards…</span> : ledeText());
   // Skeletons only while the set is really loading, at most three rows. Loaded
   // cards always render (images are loading="lazy"); off-screen tiles skip
   // layout via content-visibility (.set-desk .grid > .tile).
@@ -368,7 +367,6 @@ function SetDesk(props) {
       <PageHead
         kicker="Set"
         title={name()}
-        lede={lede()}
         printFlag={printFlag()}
         titleMark={showTitleMark() ? (
           /* Trainer Kit halves: the mascot stamp is the set mark (ExpansionMark). */
