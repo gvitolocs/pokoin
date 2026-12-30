@@ -94,14 +94,10 @@ pub fn iso_timestamp(value: &Value) -> Option<String> {
                     .with_timezone(&chrono::Utc)
                     .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
             }),
-        Value::Integer(millis) => chrono::DateTime::from_timestamp_millis(*millis).map(|parsed| {
-            parsed.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-        }),
-        Value::Double(millis) => {
-            chrono::DateTime::from_timestamp_millis(*millis as i64).map(|parsed| {
-                parsed.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-            })
-        }
+        Value::Integer(millis) => chrono::DateTime::from_timestamp_millis(*millis)
+            .map(|parsed| parsed.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+        Value::Double(millis) => chrono::DateTime::from_timestamp_millis(*millis as i64)
+            .map(|parsed| parsed.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
         _ => None,
     }
 }
@@ -312,7 +308,12 @@ impl OwnedCollection {
     /// Summary when live listings are unknown: the collection sum, plus
     /// `collectionOwned` and `"listed": null`.
     pub fn to_summary_json(&self) -> Json {
-        self.summary_json(self.cards_owned, self.physical_owned, self.nft_owned, Json::Null)
+        self.summary_json(
+            self.cards_owned,
+            self.physical_owned,
+            self.nft_owned,
+            Json::Null,
+        )
     }
 
     /// Listing ids named on collection docs. Empty when the linked-id query can be skipped.
@@ -345,7 +346,13 @@ impl OwnedCollection {
         ids.into_iter().collect()
     }
 
-    fn summary_json(&self, cards_owned: i64, physical_owned: i64, nft_owned: i64, listed: Json) -> Json {
+    fn summary_json(
+        &self,
+        cards_owned: i64,
+        physical_owned: i64,
+        nft_owned: i64,
+        listed: Json,
+    ) -> Json {
         json!({
             "uid": self.uid,
             "cardsOwned": cards_owned,
@@ -517,7 +524,11 @@ fn json_i64(value: Option<&Json>) -> i64 {
     if let Some(number) = value.as_f64() {
         return floor_f64(number);
     }
-    let Some(text) = value.as_str().map(str::trim).filter(|text| !text.is_empty()) else {
+    let Some(text) = value
+        .as_str()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    else {
         return 0;
     };
     if let Ok(number) = text.parse::<i64>() {
@@ -603,7 +614,12 @@ pub async fn list_owned_collection(firestore: &Firestore, uid: &str) -> Result<O
         if an != bn {
             return an.cmp(&bn);
         }
-        let id = |item: &Json| item.get("id").and_then(Json::as_str).unwrap_or("").to_string();
+        let id = |item: &Json| {
+            item.get("id")
+                .and_then(Json::as_str)
+                .unwrap_or("")
+                .to_string()
+        };
         id(a).cmp(&id(b))
     });
 
@@ -831,8 +847,8 @@ pub fn physical_payload_from_scan_row(
     let doc_id = scan_ownership_doc_id(&row_id)?;
     let foil_state = raw_string(row, "foil_state").to_ascii_lowercase();
     let holo = foil_state == "holo";
-    let reverse = foil_state == "reverse"
-        || row.get("reverse").and_then(Json::as_bool).unwrap_or(false);
+    let reverse =
+        foil_state == "reverse" || row.get("reverse").and_then(Json::as_bool).unwrap_or(false);
 
     let quantity = raw_number(row, "quantity").max(1.0) as i64;
     let row_game_raw = [
@@ -864,15 +880,20 @@ pub fn physical_payload_from_scan_row(
         .string("cardId", raw_string(row, "card_id"))
         .string("blueprintId", raw_string(row, "card_id"))
         .int("quantity", quantity)
-        .string(
-            "condition",
-            non_empty(&raw_string(row, "condition"), "NM"),
-        )
+        .string("condition", non_empty(&raw_string(row, "condition"), "NM"))
         .string("language", non_empty(&raw_string(row, "language"), "EN"))
-        .bool("firstEdition", row.get("first_edition").and_then(Json::as_bool).unwrap_or(false))
+        .bool(
+            "firstEdition",
+            row.get("first_edition")
+                .and_then(Json::as_bool)
+                .unwrap_or(false),
+        )
         .bool("holo", holo)
         .bool("reverse", reverse)
-        .bool("graded", row.get("graded").and_then(Json::as_bool).unwrap_or(false))
+        .bool(
+            "graded",
+            row.get("graded").and_then(Json::as_bool).unwrap_or(false),
+        )
         .optional_string("gradingCompany", nullable(row, "grading_company"))
         .optional_string("grade", nullable(row, "grade"))
         .optional_string("certificationId", nullable(row, "certification_id"))
@@ -909,7 +930,10 @@ pub fn physical_payload_from_scan_row(
 }
 
 fn raw_string(row: &Map<String, Json>, key: &str) -> String {
-    row.get(key).and_then(Json::as_str).unwrap_or("").to_string()
+    row.get(key)
+        .and_then(Json::as_str)
+        .unwrap_or("")
+        .to_string()
 }
 
 fn raw_number(row: &Map<String, Json>, key: &str) -> f64 {

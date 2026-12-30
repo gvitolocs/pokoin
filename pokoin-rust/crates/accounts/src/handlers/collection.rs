@@ -224,6 +224,7 @@ pub async fn marketplace_collection_summary(
     }
 }
 
+#[allow(clippy::result_large_err)]
 async fn collection_summary_inner(
     state: &DomainState,
     query: &std::collections::HashMap<String, String>,
