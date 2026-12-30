@@ -55,6 +55,8 @@
 //! flags can change during the night), so this stays lossless. A `user` that
 //! is not an object stays an ordinary leaf.
 
+pub mod seller_index;
+
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs::{File, OpenOptions};
