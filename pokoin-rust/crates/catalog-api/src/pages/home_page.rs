@@ -15,7 +15,7 @@ use serde_json::{json, Map, Value};
 
 use super::support;
 use crate::shared::{
-    cache, home_recent, js, page_snapshot, rails, react_card, react_sql, sold_trends,
+    cache, home_recent, js, page_snapshot, rails, react_card, react_sql, sold_trends, tile_quote,
 };
 
 const SNAPSHOT_TTL_SEC: i64 = 600; // Matches HTTP s-maxage=300 with a long stale tail
@@ -126,6 +126,7 @@ fn pick_distinct_spotlight(
 /// `buildHomeSnapshot({ limit })`.
 async fn build_home_snapshot(
     pool: &sqlx::PgPool,
+    quotes_pool: &sqlx::PgPool,
     is_pokemon: bool,
     game: &str,
     limit: i64,
@@ -138,7 +139,7 @@ async fn build_home_snapshot(
             return Ok(snapshot);
         }
     }
-    live_home_snapshot(pool, is_pokemon, game, limit).await
+    live_home_snapshot(pool, quotes_pool, is_pokemon, game, limit).await
 }
 
 /// The body of one stored home snapshot: the rows are the cards, the head
@@ -179,16 +180,18 @@ async fn stored_home_snapshot(pool: &sqlx::PgPool) -> Option<Value> {
 /// live build, never the prebuilt one this route answers from.
 pub async fn build_home_snapshot_for_storage(
     pool: &sqlx::PgPool,
+    quotes_pool: &sqlx::PgPool,
     game: &str,
     limit: i64,
 ) -> Result<Value, sqlx::Error> {
-    live_home_snapshot(pool, false, game, limit).await
+    live_home_snapshot(pool, quotes_pool, false, game, limit).await
 }
 
 /// The live build: the Pokémon rails, or for every satellite the newest /
 /// best-seller / spotlight queries.
 async fn live_home_snapshot(
     pool: &sqlx::PgPool,
+    quotes_pool: &sqlx::PgPool,
     is_pokemon: bool,
     game: &str,
     limit: i64,
@@ -343,7 +346,18 @@ async fn live_home_snapshot(
     let paths = paths?;
     let trends = trends.unwrap_or_default();
     let enriched = react_sql::apply_canonical_and_cheapest(&by_id, &paths, &cheapest);
-    let trended = sold_trends::apply_sold_trends(&enriched, &trends);
+    let mut trended = sold_trends::apply_sold_trends(&enriched, &trends);
+    let quote_ids = tile_quote::collect_card_ids(&trended);
+    if let Some(quotes) = react_card::with_timeout(
+        1000,
+        "marketplace-home-page tile_quote",
+        tile_quote::read_tile_quotes(quotes_pool, &quote_ids),
+        None,
+    )
+    .await
+    {
+        tile_quote::apply_tile_quotes_snake(&mut trended, &quotes);
+    }
     let mut cards = react_card::to_react_cards(&trended);
     // Preserve Best-seller salesDay metadata just like Pokémon's rails.rs.
     let sales_meta: std::collections::HashMap<String, (&Value, &Value, &Value)> = best_rows
@@ -430,6 +444,7 @@ async fn live_home_snapshot(
 /// with coalescing.
 async fn default_load_home_snapshot(
     pool: &sqlx::PgPool,
+    quotes_pool: &sqlx::PgPool,
     is_pokemon: bool,
     game: &str,
     limit: i64,
@@ -453,7 +468,7 @@ async fn default_load_home_snapshot(
                 return Ok(js::spread_with(&cached, "cacheSource", json!("redis")));
             }
         }
-        let snapshot = build_home_snapshot(pool, is_pokemon, game, limit)
+        let snapshot = build_home_snapshot(pool, quotes_pool, is_pokemon, game, limit)
             .await
             .map_err(|error| error.to_string())?;
         // A valid empty snapshot is cached too: it keeps a catalog hiccup
@@ -482,6 +497,7 @@ fn sanitize_load_error(message: String) -> String {
 /// cheapest, mapped to react cards.
 async fn load_by_ids(
     pool: &sqlx::PgPool,
+    quotes_pool: &sqlx::PgPool,
     is_pokemon: bool,
     ids: &[String],
 ) -> Result<Vec<Value>, sqlx::Error> {
@@ -503,7 +519,11 @@ async fn load_by_ids(
     let trends = sold_trends::read_sold_trends(pool, &blueprint_ids).await;
     let paths = paths?;
     let enriched = react_sql::apply_canonical_and_cheapest(&rows, &paths, &cheapest);
-    let trended = sold_trends::apply_sold_trends(&enriched, &trends.unwrap_or_default());
+    let mut trended = sold_trends::apply_sold_trends(&enriched, &trends.unwrap_or_default());
+    let quote_ids = tile_quote::collect_card_ids(&trended);
+    if let Some(quotes) = tile_quote::read_tile_quotes(quotes_pool, &quote_ids).await {
+        tile_quote::apply_tile_quotes_snake(&mut trended, &quotes);
+    }
     Ok(react_card::to_react_cards(&trended))
 }
 
@@ -539,7 +559,10 @@ async fn handle(state: RouteState, headers: HeaderMap, uri: Uri) -> Response {
     let recent_ids = home_recent::recent_ids_from_url(&q);
     let limit = react_card::parse_limit(q.search_param("limit"), 36, 48);
     let redis = state.api.redis().await;
-    let snapshot = match default_load_home_snapshot(&pool, is_pokemon, &game, limit, redis).await {
+    let quotes_pool = state.api.read();
+    let snapshot =
+        match default_load_home_snapshot(&pool, quotes_pool, is_pokemon, &game, limit, redis).await
+        {
         Ok(snapshot) => snapshot,
         Err(message) => {
             let status = if pokoin_api_common::public_error::is_pipeline_failure(&message) {
@@ -572,7 +595,7 @@ async fn handle(state: RouteState, headers: HeaderMap, uri: Uri) -> Response {
             extra = match react_card::with_timeout(
                 2000,
                 "marketplace-home-page recent",
-                load_by_ids(&pool, is_pokemon, &missing),
+                load_by_ids(&pool, quotes_pool, is_pokemon, &missing),
                 Ok(Vec::new()),
             )
             .await

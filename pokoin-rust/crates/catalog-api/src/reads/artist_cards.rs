@@ -8,7 +8,10 @@ use pokoin_api_common::{http, RouteState};
 use serde_json::{json, Value};
 
 use super::util;
-use crate::shared::{artist_display, artist_summary, card_emoji, card_rarity, js, page_snapshot, react_sql};
+use crate::shared::{
+    artist_display, artist_summary, card_emoji, card_rarity, js, page_snapshot, react_sql,
+    tile_quote,
+};
 
 fn slug_sql(column: &str) -> String {
     format!("trim(both '-' from regexp_replace(lower(coalesce({column}, '')), '[^a-z0-9]+', '-', 'g'))")
@@ -482,7 +485,11 @@ async fn artist_cards_for_slug(state: &RouteState, artist_slug: Option<&str>, ar
         .map(|row| if tiles { row.clone() } else { artist_display::apply_artist_display_name_to_row(row) })
         .map(|row| card_emoji::with_card_emoji_fields(&row))
         .collect();
-    let cards = react_sql::overlay_cheapest_on_rows(state.api.read(), true, &cards).await;
+    let mut cards = react_sql::overlay_cheapest_on_rows(state.api.read(), true, &cards).await;
+    let quote_ids = tile_quote::collect_card_ids(&cards);
+    if let Some(quotes) = tile_quote::read_tile_quotes(state.api.read(), &quote_ids).await {
+        tile_quote::apply_tile_quotes_camel(&mut cards, &quotes);
+    }
     Ok(json!({ "artist": artist_json, "profile": profile, "cards": cards }))
 }
 
