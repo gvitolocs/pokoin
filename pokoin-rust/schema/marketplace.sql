@@ -508,6 +508,55 @@ $$;
 
 
 --
+-- Name: marketplace_listing_revision_bump(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.marketplace_listing_revision_bump() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+begin
+  if tg_op = 'INSERT' then
+    new.revision := nextval('public.marketplace_listing_revision_seq');
+    return new;
+  end if;
+
+  -- The statement moved the number itself: that is the value it wanted, as
+  -- long as it does not unwind what the row already carries.
+  if new.revision is distinct from old.revision then
+    if new.revision < old.revision then
+      raise exception using
+        errcode = '22023',
+        message = 'listing_revision_lowered',
+        detail = format('revision %s is below the stored %s', new.revision, old.revision);
+    end if;
+    return new;
+  end if;
+
+  if new.quantity_available is distinct from old.quantity_available
+     or new.status is distinct from old.status
+     or new.price_pkn is distinct from old.price_pkn
+     or new.location is distinct from old.location
+     or new.card_id is distinct from old.card_id
+     or new.marketplace_game is distinct from old.marketplace_game
+     or new.condition is distinct from old.condition
+     or new.language is distinct from old.language
+     or new.reverse is distinct from old.reverse
+     or new.first_edition is distinct from old.first_edition
+     or new.signed is distinct from old.signed
+     or new.altered is distinct from old.altered
+     or new.foil_state is distinct from old.foil_state
+     or new.variant_state is distinct from old.variant_state
+     or new.sealed is distinct from old.sealed
+     or new.graded is distinct from old.graded
+     or new.source_listing_id is distinct from old.source_listing_id then
+    new.revision := nextval('public.marketplace_listing_revision_seq');
+  end if;
+  return new;
+end;
+$$;
+
+
+--
 -- Name: marketplace_overnumbered_search_labels(text, text, text, text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -3255,6 +3304,18 @@ CREATE TABLE public.marketplace_list_snapshots (
 
 
 --
+-- Name: marketplace_listing_revision_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.marketplace_listing_revision_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
 -- Name: marketplace_listing_stats_daily; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -3657,6 +3718,7 @@ CREATE TABLE public.marketplace_user_listings (
     altered boolean DEFAULT false NOT NULL,
     photo_urls text[] DEFAULT '{}'::text[] NOT NULL,
     marketplace_game text DEFAULT 'pokemon'::text NOT NULL,
+    revision bigint DEFAULT nextval('public.marketplace_listing_revision_seq'::regclass) NOT NULL,
     CONSTRAINT marketplace_user_listings_price_pkn_check CHECK (((price_pkn >= (0)::numeric) AND ((price_pkn > (0)::numeric) OR (status <> 'active'::text)))),
     CONSTRAINT marketplace_user_listings_quantity_available_check CHECK (((quantity_available >= 0) AND (quantity_available <= 999999))),
     CONSTRAINT marketplace_user_listings_status_check CHECK ((status = ANY (ARRAY['active'::text, 'paused'::text, 'inactive'::text, 'sold_out'::text])))
@@ -7550,6 +7612,13 @@ CREATE TRIGGER marketplace_user_listings_audit_trg AFTER INSERT OR DELETE OR UPD
 --
 
 CREATE TRIGGER marketplace_user_listings_ct_identity_trg BEFORE INSERT OR UPDATE OF source_listing_id, source, status, seller_uid ON public.marketplace_user_listings FOR EACH ROW EXECUTE FUNCTION public.marketplace_listing_ct_identity_guard();
+
+
+--
+-- Name: marketplace_user_listings marketplace_user_listings_revision_trg; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER marketplace_user_listings_revision_trg BEFORE INSERT OR UPDATE ON public.marketplace_user_listings FOR EACH ROW EXECUTE FUNCTION public.marketplace_listing_revision_bump();
 
 
 --
