@@ -17,7 +17,7 @@ import CardTraderConnectPanel, { CT_TOKEN_DOCS } from '../components/profile/Car
 import { ctLinkDirection, ctLinkOption } from '../components/profile/cardtrader-link.js';
 import DisplayNameEditor from '../components/profile/DisplayNameEditor.jsx';
 import SellerApiPanel from '../components/profile/SellerApiPanel.jsx';
-import { PknPayoutToggle, ShipFromCountrySelect, StripeConnectButton } from '../components/profile/SellerShippingSettings.jsx';
+import { PknPayoutToggle, ShipFromCountrySelect, ShowOnlineToggle, StripeConnectButton } from '../components/profile/SellerShippingSettings.jsx';
 import TelegramConnectPanel from '../components/profile/TelegramConnectPanel.jsx';
 import UsernameEditor from '../components/profile/UsernameEditor.jsx';
 import WipeAllInventory from '../components/profile/WipeAllInventory.jsx';
@@ -254,7 +254,7 @@ function ProfileDesk() {
   const sellerSettings = () => (loadedSellerSettings() || sellerSettingsPatch()
     ? { ...(loadedSellerSettings() || {}), ...(sellerSettingsPatch() || {}) }
     : null);
-  function onPknChoice(patch) {
+  function onSettingChoice(patch) {
     const merged = { ...(sellerSettings() || {}), ...patch };
     setSellerSettingsPatch((current) => ({ ...(current || {}), ...patch }));
     publishSellerSettings(merged);
@@ -274,6 +274,13 @@ function ProfileDesk() {
     : acceptsPkn()
       ? 'Buyers can pay you with site PKN or by card.'
       : `Card payments only — your prices show in ${localCurrency()}.${stripeStatus()?.ready ? '' : ' Connect Stripe to get paid.'}`);
+  // Unknown after a failed load = the default (shared); the switch still saves.
+  const showOnline = () => (sellerSettings() ? sellerSettings().showOnline !== false : (sellerSettingsFailed() ? true : null));
+  const presenceMeta = () => (showOnline() == null
+    ? 'Checking…'
+    : showOnline()
+      ? 'Traders you have a conversation with see when you are online and when you were last here.'
+      : 'Hidden in messages — nobody sees your last time, and you see nobody else\'s.');
   const stripeMeta = () => (stripeStatus()?.ready
     ? 'Payouts ready for card sales.'
     : step().stripe.started
@@ -419,7 +426,13 @@ function ProfileDesk() {
               step={{ done: acceptsPkn() != null, loading: acceptsPkn() == null }}
               title="Get paid in PKN"
               meta={pknMeta()}
-              action={<PknPayoutToggle acceptsPkn={acceptsPkn()} onChange={onPknChoice} onError={setSetupError} />}
+              action={<PknPayoutToggle acceptsPkn={acceptsPkn()} onChange={onSettingChoice} onError={setSetupError} />}
+            />
+            <SetupRow
+              step={{ done: showOnline() != null, loading: showOnline() == null }}
+              title="Show when I'm online"
+              meta={presenceMeta()}
+              action={<ShowOnlineToggle showOnline={showOnline()} onChange={onSettingChoice} onError={setSetupError} />}
             />
             <SetupRow
               step={step().cardtrader}

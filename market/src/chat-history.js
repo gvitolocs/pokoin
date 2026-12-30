@@ -138,7 +138,11 @@ export function readChatPreviews() {
   }
 }
 
-/** True when a fresh download would paint the same people, photos, and previews. */
+/**
+ * True when a fresh download would paint the same people, photos, previews and
+ * online dots. Only the online answer is compared, because that is all a list
+ * shows: a "last seen" minute moving on its own is not a change to repaint.
+ */
 export function chatPreviewsLookSame(left, right) {
   const a = left || [];
   const b = right || [];
@@ -152,6 +156,7 @@ export function chatPreviewsLookSame(left, right) {
       && mine.peerPhotoUrl === theirs.peerPhotoUrl
       && String(row?.preview || '') === String(other?.preview || '')
       && (Number(row?.unread) || 0) === (Number(other?.unread) || 0)
+      && Boolean(row?.presence?.online) === Boolean(other?.presence?.online)
       && timestampMs(row?.updatedAt) === timestampMs(other?.updatedAt);
   });
 }
