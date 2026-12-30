@@ -17,6 +17,7 @@ pub mod portfolio_catalog;
 pub mod portfolio_collections;
 pub mod portfolio_history;
 pub mod portfolio_segments;
+pub mod presence;
 pub mod referral;
 pub mod scan_chat_context;
 pub mod silver;
