@@ -259,9 +259,10 @@ show
 deploy_files_line="$(line_of "Version $FAKE_FILES_ID is now deployed")"
 wait_line="$(line_of 'wait: every new file')"
 deploy_final_line="$(line_of "Version $FAKE_FINAL_ID is now deployed")"
-[ -n "$deploy_files_line" ] && [ -n "$wait_line" ] && [ -n "$deploy_final_line" ] \
-  && [ "$deploy_files_line" -lt "$wait_line" ] && [ "$wait_line" -lt "$deploy_final_line" ] \
-  || fail "promote: the order is not files ($deploy_files_line) -> wait ($wait_line) -> final ($deploy_final_line)"
+if ! { [ -n "$deploy_files_line" ] && [ -n "$wait_line" ] && [ -n "$deploy_final_line" ] \
+  && [ "$deploy_files_line" -lt "$wait_line" ] && [ "$wait_line" -lt "$deploy_final_line" ]; }; then
+  fail "promote: the order is not files ($deploy_files_line) -> wait ($wait_line) -> final ($deploy_final_line)"
+fi
 [ "$(row_kind "$FAKE_FILES_ID")" = promoted-files ] || fail "promote: no promoted-files line for the files version"
 [ "$(row_kind "$FAKE_FINAL_ID")" = promoted ] || fail "promote: no promoted line for the final version"
 grep -qF 'new-a.js' "$LIVE/index.html" || fail "promote: the live site does not serve the final version's shells"
