@@ -21,7 +21,6 @@ const DOCS: &str = "/databases/(default)/documents";
 /// binary must not race on env mutation.
 static SERVICE_TOKEN_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-
 async fn call(
     app: &axum::Router,
     method: &str,
@@ -102,7 +101,10 @@ async fn auth_login_requires_a_bearer_token() {
     let app = router(test_state(&transport));
     let (status, body, _) = call(&app, "POST", "/api/auth-login", None, None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert_eq!(body, serde_json::json!({ "error": "Missing Pokoin bearer token." }));
+    assert_eq!(
+        body,
+        serde_json::json!({ "error": "Missing Pokoin bearer token." })
+    );
 }
 
 #[tokio::test]
@@ -312,7 +314,10 @@ async fn auth_login_rejects_an_expired_token() {
     let token = sign_id_token(claims);
     let (status, body, _) = call(&app, "POST", "/api/auth-login", Some(&token), None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert!(body["error"].as_str().unwrap().contains("Invalid or expired sign-in token."));
+    assert!(body["error"]
+        .as_str()
+        .unwrap()
+        .contains("Invalid or expired sign-in token."));
 }
 
 #[tokio::test]
@@ -339,7 +344,10 @@ async fn register_email_validates_the_address_before_any_network_call() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body, serde_json::json!({ "error": "Enter a valid email address." }));
+    assert_eq!(
+        body,
+        serde_json::json!({ "error": "Enter a valid email address." })
+    );
     assert_eq!(transport.request_count(), 0, "no outbound call is made");
 }
 
@@ -389,7 +397,10 @@ async fn register_email_rejects_a_taken_username() {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert_eq!(body, serde_json::json!({ "error": "Username is already taken." }));
+    assert_eq!(
+        body,
+        serde_json::json!({ "error": "Username is already taken." })
+    );
 }
 
 #[tokio::test]
@@ -494,7 +505,10 @@ async fn ensure_username_requires_a_bearer_token() {
     )
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert_eq!(body, serde_json::json!({ "error": "Missing Pokoin bearer token." }));
+    assert_eq!(
+        body,
+        serde_json::json!({ "error": "Missing Pokoin bearer token." })
+    );
 }
 
 #[tokio::test]
@@ -599,7 +613,10 @@ async fn wallet_auth_verify_rejects_a_non_hex_signature() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body, serde_json::json!({ "error": "Missing wallet signature." }));
+    assert_eq!(
+        body,
+        serde_json::json!({ "error": "Missing wallet signature." })
+    );
 }
 
 #[tokio::test]
@@ -644,7 +661,10 @@ async fn wallet_link_requires_a_bearer_token() {
     )
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert_eq!(body, serde_json::json!({ "error": "Missing Pokoin bearer token." }));
+    assert_eq!(
+        body,
+        serde_json::json!({ "error": "Missing Pokoin bearer token." })
+    );
 }
 
 #[tokio::test]
@@ -661,7 +681,10 @@ async fn wallet_link_complete_validates_address_signature_then_session() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body, serde_json::json!({ "error": "Enter a valid wallet address." }));
+    assert_eq!(
+        body,
+        serde_json::json!({ "error": "Enter a valid wallet address." })
+    );
     let (status, body, _) = call(
         &app,
         "POST",
@@ -761,8 +784,14 @@ async fn marketplace_collection_returns_the_owners_holdings() {
     let app = router(test_state(&transport));
     let now = chrono::Utc::now().timestamp();
     let token = sign_id_token(id_token_claims("user-1", "a@b.co", now));
-    let (status, body, headers) =
-        call(&app, "GET", "/api/marketplace-collection", Some(&token), None).await;
+    let (status, body, headers) = call(
+        &app,
+        "GET",
+        "/api/marketplace-collection",
+        Some(&token),
+        None,
+    )
+    .await;
 
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["uid"], serde_json::json!("user-1"));
@@ -771,7 +800,10 @@ async fn marketplace_collection_returns_the_owners_holdings() {
     assert_eq!(body["physicalItems"], serde_json::json!(1));
     assert_eq!(body["items"][0]["id"], serde_json::json!("scan:1"));
     assert_eq!(body["items"][0]["quantity"], serde_json::json!(3));
-    assert_eq!(body["items"][0]["createdAt"], serde_json::json!("2026-01-02T03:04:05.000Z"));
+    assert_eq!(
+        body["items"][0]["createdAt"],
+        serde_json::json!("2026-01-02T03:04:05.000Z")
+    );
     // Another owner's document must never be returned.
     assert_eq!(body["items"].as_array().unwrap().len(), 1);
     assert_eq!(headers["cache-control"], "private, no-store");
@@ -810,14 +842,28 @@ async fn marketplace_collection_limit_sends_the_first_page_with_whole_totals() {
     let app = router(test_state(&transport));
     let now = chrono::Utc::now().timestamp();
     let token = sign_id_token(id_token_claims("user-1", "a@b.co", now));
-    let (status, body, headers) =
-        call(&app, "GET", "/api/marketplace-collection?limit=2", Some(&token), None).await;
+    let (status, body, headers) = call(
+        &app,
+        "GET",
+        "/api/marketplace-collection?limit=2",
+        Some(&token),
+        None,
+    )
+    .await;
 
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["uid"], serde_json::json!("user-1"));
     // Collection order (case-insensitive name), cut to the limit.
-    let names: Vec<_> = body["items"].as_array().unwrap().iter().map(|item| item["cardName"].clone()).collect();
-    assert_eq!(names, vec![serde_json::json!("abra"), serde_json::json!("Pikachu")]);
+    let names: Vec<_> = body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["cardName"].clone())
+        .collect();
+    assert_eq!(
+        names,
+        vec![serde_json::json!("abra"), serde_json::json!("Pikachu")]
+    );
     // Totals stay the whole collection's.
     assert_eq!(body["itemCount"], serde_json::json!(3));
     assert_eq!(body["cardsOwned"], serde_json::json!(7));
@@ -826,8 +872,14 @@ async fn marketplace_collection_limit_sends_the_first_page_with_whole_totals() {
     assert!(headers.contains_key("etag"));
 
     // Without a limit the full body and its no-store policy are unchanged.
-    let (_, full, headers) =
-        call(&app, "GET", "/api/marketplace-collection", Some(&token), None).await;
+    let (_, full, headers) = call(
+        &app,
+        "GET",
+        "/api/marketplace-collection",
+        Some(&token),
+        None,
+    )
+    .await;
     assert_eq!(full["items"].as_array().unwrap().len(), 3);
     assert!(full.get("limit").is_none());
     assert_eq!(headers["cache-control"], "private, no-store");
@@ -878,6 +930,90 @@ async fn marketplace_collection_summary_returns_the_dashboard_shape() {
     assert_eq!(body["nftOwned"], serde_json::json!(1));
     assert_eq!(body["collectionOwned"], serde_json::json!(3));
     assert!(body["listed"].is_null());
+    assert!(body.get("ownedCardIds").is_none());
+}
+
+#[tokio::test]
+async fn marketplace_collection_summary_ids_returns_owned_card_ids_and_supports_304() {
+    let transport = ScriptedTransport::new();
+    let docs_response = serde_json::json!([
+        { "document": document(
+            &format!("projects/{TEST_PROJECT}{DOCS}/user_card_collections/scan:1"),
+            serde_json::json!({
+                "uid": { "stringValue": "user-1" },
+                "cardId": { "stringValue": "665868" },
+                "quantity": { "integerValue": "2" }
+            })
+        ) },
+        { "document": document(
+            &format!("projects/{TEST_PROJECT}{DOCS}/user_card_collections/zero:1"),
+            serde_json::json!({
+                "uid": { "stringValue": "user-1" },
+                "cardId": { "stringValue": "999999" },
+                "quantity": { "integerValue": "0" }
+            })
+        ) },
+        { "document": document(
+            &format!("projects/{TEST_PROJECT}{DOCS}/user_card_collections/nft:1"),
+            serde_json::json!({
+                "uid": { "stringValue": "user-1" },
+                "cardId": { "stringValue": "548832" },
+                "quantity": { "integerValue": "1" },
+                "ownershipType": { "stringValue": "nft" }
+            })
+        ) }
+    ]);
+    script_run_query(&transport, docs_response.clone());
+    script_run_query(&transport, docs_response);
+    let app = router(test_state(&transport));
+    let now = chrono::Utc::now().timestamp();
+    let token = sign_id_token(id_token_claims("user-1", "a@b.co", now));
+
+    let (status, body, headers) = call(
+        &app,
+        "GET",
+        "/api/marketplace-collection-summary?ids=1",
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body["ownedCardIds"],
+        serde_json::json!(["548832", "665868"])
+    );
+    assert_eq!(
+        body["collectionCardIds"],
+        serde_json::json!(["548832", "665868"])
+    );
+    assert_eq!(body["listedCardIds"], serde_json::json!([]));
+    assert_eq!(
+        headers
+            .get(axum::http::header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
+        Some("private, no-cache")
+    );
+    let etag = headers
+        .get(axum::http::header::ETAG)
+        .and_then(|v| v.to_str().ok())
+        .expect("etag header")
+        .to_string();
+
+    let req = axum::http::Request::builder()
+        .method("GET")
+        .uri("/api/marketplace-collection-summary?ids=1")
+        .header(axum::http::header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(axum::http::header::IF_NONE_MATCH, etag.as_str())
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let resp = tower::ServiceExt::oneshot(app, req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(
+        resp.headers()
+            .get(axum::http::header::ETAG)
+            .and_then(|v| v.to_str().ok()),
+        Some(etag.as_str())
+    );
 }
 
 #[tokio::test]
@@ -1311,9 +1447,13 @@ async fn marketplace_collection_update_needs_a_field_and_an_item_id() {
 async fn news_comments_get_requires_a_valid_article_id() {
     let transport = ScriptedTransport::new();
     let app = router(test_state(&transport));
-    let (status, body, _) = call(&app, "GET", "/api/news-comments?articleId=nope", None, None).await;
+    let (status, body, _) =
+        call(&app, "GET", "/api/news-comments?articleId=nope", None, None).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body, serde_json::json!({ "error": "articleId is required." }));
+    assert_eq!(
+        body,
+        serde_json::json!({ "error": "articleId is required." })
+    );
 }
 
 #[tokio::test]
@@ -1470,7 +1610,10 @@ async fn news_comments_post_validates_the_article_and_body() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body, serde_json::json!({ "error": "Comments are 2–1500 characters." }));
+    assert_eq!(
+        body,
+        serde_json::json!({ "error": "Comments are 2–1500 characters." })
+    );
 }
 
 #[tokio::test]
@@ -1516,9 +1659,15 @@ async fn news_comments_post_stores_a_pending_comment_and_answers_202() {
     let commit: serde_json::Value =
         serde_json::from_slice(&transport.requests_to(":commit")[0].body).unwrap();
     let fields = &commit["writes"][0]["update"]["fields"];
-    assert_eq!(fields["status"]["stringValue"], serde_json::json!("pending"));
+    assert_eq!(
+        fields["status"]["stringValue"],
+        serde_json::json!("pending")
+    );
     assert_eq!(fields["uid"]["stringValue"], serde_json::json!("user-1"));
-    assert_eq!(fields["articleId"]["stringValue"], serde_json::json!("art_abcd"));
+    assert_eq!(
+        fields["articleId"]["stringValue"],
+        serde_json::json!("art_abcd")
+    );
     assert_eq!(fields["moderation"]["nullValue"], serde_json::Value::Null);
 }
 
@@ -1547,7 +1696,10 @@ async fn forum_create_topic_requires_a_bearer_token_before_validating_the_body()
     )
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert_eq!(body, serde_json::json!({ "error": "Missing Pokoin bearer token." }));
+    assert_eq!(
+        body,
+        serde_json::json!({ "error": "Missing Pokoin bearer token." })
+    );
 }
 
 #[tokio::test]
@@ -1663,7 +1815,10 @@ impl pokoin_accounts::rate_limit::RateLimiter for CountingLimiter {
 #[tokio::test]
 async fn forum_upload_media_is_rate_limited_per_uid() {
     let transport = ScriptedTransport::new();
-    let limiter = Arc::new(CountingLimiter { allow: 2, seen: Default::default() });
+    let limiter = Arc::new(CountingLimiter {
+        allow: 2,
+        seen: Default::default(),
+    });
     let app = router(test_state(&transport).with_limiter(limiter.clone()));
     let now = chrono::Utc::now().timestamp();
     let token = sign_id_token(id_token_claims("user-1", "a@b.co", now));
@@ -1672,16 +1827,30 @@ async fn forum_upload_media_is_rate_limited_per_uid() {
         "imageBase64": png_base64(2, 2),
     });
     for _ in 0..2 {
-        let (status, _, _) =
-            call(&app, "POST", "/api/forum-upload-media", Some(&token), Some(upload.clone())).await;
+        let (status, _, _) = call(
+            &app,
+            "POST",
+            "/api/forum-upload-media",
+            Some(&token),
+            Some(upload.clone()),
+        )
+        .await;
         assert_ne!(status, StatusCode::TOO_MANY_REQUESTS);
     }
-    let (status, body, _) =
-        call(&app, "POST", "/api/forum-upload-media", Some(&token), Some(upload)).await;
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/forum-upload-media",
+        Some(&token),
+        Some(upload),
+    )
+    .await;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(body["retryAfterSec"], 600);
     let seen = limiter.seen.lock().unwrap().clone();
-    assert!(seen.iter().all(|(scope, uid)| scope == "forum-media" && uid == "user-1"));
+    assert!(seen
+        .iter()
+        .all(|(scope, uid)| scope == "forum-media" && uid == "user-1"));
 }
 
 #[tokio::test]
@@ -1922,7 +2091,10 @@ async fn search_recipient_emails_requires_a_bearer_token() {
         )
         .await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{method}");
-        assert_eq!(body, serde_json::json!({ "error": "Missing Pokoin bearer token." }));
+        assert_eq!(
+            body,
+            serde_json::json!({ "error": "Missing Pokoin bearer token." })
+        );
     }
 }
 
@@ -2007,12 +2179,18 @@ async fn search_recipient_emails_scans_both_indexes_and_filters_in_code() {
     .await;
     assert_eq!(status, StatusCode::OK);
     let usernames = body["usernames"].as_array().unwrap().clone();
-    assert!(usernames.contains(&serde_json::json!("rafa")), "{usernames:?}");
+    assert!(
+        usernames.contains(&serde_json::json!("rafa")),
+        "{usernames:?}"
+    );
     assert!(
         usernames.contains(&serde_json::json!("waterflower")),
         "{usernames:?}"
     );
-    assert!(!usernames.contains(&serde_json::json!("rafself")), "{usernames:?}");
+    assert!(
+        !usernames.contains(&serde_json::json!("rafself")),
+        "{usernames:?}"
+    );
     // The first result's displayName is dropped when it duplicates the handle.
     let rafa = body["results"]
         .as_array()
@@ -2144,7 +2322,10 @@ async fn marketplace_referral_requires_a_bearer_token() {
         )
         .await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{method}");
-        assert_eq!(body, serde_json::json!({ "error": "Missing Pokoin bearer token." }));
+        assert_eq!(
+            body,
+            serde_json::json!({ "error": "Missing Pokoin bearer token." })
+        );
         assert_eq!(headers["cache-control"], "private, no-store");
     }
 }
@@ -2153,9 +2334,13 @@ async fn marketplace_referral_requires_a_bearer_token() {
 async fn marketplace_referral_preflight_allows_get_post_options() {
     let transport = ScriptedTransport::new();
     let app = router(test_state(&transport));
-    let (status, _body, headers) = call(&app, "OPTIONS", "/api/marketplace-referral", None, None).await;
+    let (status, _body, headers) =
+        call(&app, "OPTIONS", "/api/marketplace-referral", None, None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    assert_eq!(headers["access-control-allow-methods"], "GET, POST, OPTIONS");
+    assert_eq!(
+        headers["access-control-allow-methods"],
+        "GET, POST, OPTIONS"
+    );
     assert_eq!(
         headers["access-control-allow-headers"],
         "Authorization, Content-Type"
@@ -2177,7 +2362,10 @@ async fn marketplace_referral_rejects_an_unknown_action() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body, serde_json::json!({ "error": "Unknown action.", "code": "" }));
+    assert_eq!(
+        body,
+        serde_json::json!({ "error": "Unknown action.", "code": "" })
+    );
 }
 
 #[tokio::test]
@@ -2226,14 +2414,17 @@ async fn marketplace_referral_get_returns_the_invite_summary() {
             ),
         )
     });
-    transport.on(":runQuery", |_| HttpResponse::json(200, serde_json::json!([])));
+    transport.on(":runQuery", |_| {
+        HttpResponse::json(200, serde_json::json!([]))
+    });
     transport.on("referrals/user-1", |_| {
         HttpResponse::json(404, serde_json::json!({ "error": { "code": 5 } }))
     });
     let app = router(test_state(&transport));
     let now = chrono::Utc::now().timestamp();
     let token = sign_id_token(id_token_claims("user-1", "a@b.co", now));
-    let (status, body, _) = call(&app, "GET", "/api/marketplace-referral", Some(&token), None).await;
+    let (status, body, _) =
+        call(&app, "GET", "/api/marketplace-referral", Some(&token), None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["ok"], serde_json::json!(true));
     // The invite code is the account's own handle.
@@ -2248,15 +2439,24 @@ async fn marketplace_referral_get_returns_the_invite_summary() {
     // No roster database configured and no contributions: a collector.
     assert_eq!(body["ambassador"]["tier"], serde_json::json!("collector"));
     assert_eq!(body["ambassador"]["contributions"], serde_json::json!([]));
-    assert_eq!(body["ambassador"]["next"]["missionsLeft"], serde_json::json!(3));
+    assert_eq!(
+        body["ambassador"]["next"]["missionsLeft"],
+        serde_json::json!(3)
+    );
 }
 
 #[tokio::test]
 async fn marketplace_associate_suggest_short_query_skips_the_roster() {
     let transport = ScriptedTransport::new();
     let app = router(test_state(&transport));
-    let (status, body, headers) =
-        call(&app, "GET", "/api/marketplace-associate-suggest?q=a", None, None).await;
+    let (status, body, headers) = call(
+        &app,
+        "GET",
+        "/api/marketplace-associate-suggest?q=a",
+        None,
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, serde_json::json!({ "query": "a", "associates": [] }));
     assert_eq!(headers["cache-control"], "public, max-age=60");
@@ -2327,7 +2527,11 @@ async fn poko_connect_firebase_actions_need_a_bearer() {
         .await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{action}");
         // The Node handler answered the generic authErrorResponse body.
-        assert_eq!(body, serde_json::json!({ "error": "unauthorized" }), "{action}");
+        assert_eq!(
+            body,
+            serde_json::json!({ "error": "unauthorized" }),
+            "{action}"
+        );
     }
 }
 
@@ -2410,7 +2614,10 @@ async fn chat_requires_a_bearer_token() {
     for method in ["GET", "POST"] {
         let (status, body, _) = call(&app, method, "/api/chat", None, None).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{method}");
-        assert_eq!(body, serde_json::json!({ "error": "Missing Pokoin bearer token." }));
+        assert_eq!(
+            body,
+            serde_json::json!({ "error": "Missing Pokoin bearer token." })
+        );
     }
 }
 
@@ -2473,7 +2680,10 @@ async fn chat_list_returns_the_callers_conversations() {
     assert_eq!(conversations[0]["peerUsername"], serde_json::json!("misty"));
     assert_eq!(conversations[0]["preview"], serde_json::json!("see you"));
     assert_eq!(conversations[0]["unread"], serde_json::json!(2));
-    assert_eq!(conversations[0]["peerDisplayName"], serde_json::json!("Misty"));
+    assert_eq!(
+        conversations[0]["peerDisplayName"],
+        serde_json::json!("Misty")
+    );
     assert_eq!(
         conversations[0]["peerPhotoUrl"],
         serde_json::json!("https://cdn.pokoin.com/m.jpg")
@@ -2743,7 +2953,13 @@ async fn pokoin_partner_unknown_action_lists_the_surface() {
     assert_eq!(
         body["actions"],
         serde_json::json!([
-            "directory", "contract", "intake", "bag", "receive-hub", "handoff", "pending"
+            "directory",
+            "contract",
+            "intake",
+            "bag",
+            "receive-hub",
+            "handoff",
+            "pending"
         ])
     );
 }
@@ -2803,14 +3019,7 @@ async fn pokoin_partner_defaults_the_action_to_directory() {
 async fn poko_personal_context_is_post_only() {
     let transport = ScriptedTransport::new();
     let app = router(test_state(&transport));
-    let (status, body, headers) = call(
-        &app,
-        "GET",
-        "/api/poko-personal-context",
-        None,
-        None,
-    )
-    .await;
+    let (status, body, headers) = call(&app, "GET", "/api/poko-personal-context", None, None).await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(body, serde_json::json!({ "error": "POST only" }));
     assert_eq!(headers["allow"], "POST");
@@ -2914,15 +3123,20 @@ async fn poko_personal_context_reports_a_missing_database_as_a_build_failure() {
 async fn marketplace_associate_is_get_only_with_cors() {
     let transport = ScriptedTransport::new();
     let app = router(test_state(&transport));
-    let (status, body, headers) = call(&app, "POST", "/api/marketplace-associate", None, None).await;
+    let (status, body, headers) =
+        call(&app, "POST", "/api/marketplace-associate", None, None).await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(body, serde_json::json!({ "error": "GET only." }));
     assert_eq!(headers["allow"], "GET, OPTIONS");
     assert_eq!(headers["access-control-allow-methods"], "GET, OPTIONS");
-    assert_eq!(headers["access-control-allow-headers"], "Authorization, Content-Type");
+    assert_eq!(
+        headers["access-control-allow-headers"],
+        "Authorization, Content-Type"
+    );
     assert_eq!(headers["access-control-allow-origin"], "*");
 
-    let (status, _body, headers) = call(&app, "OPTIONS", "/api/marketplace-associate", None, None).await;
+    let (status, _body, headers) =
+        call(&app, "OPTIONS", "/api/marketplace-associate", None, None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert_eq!(headers["access-control-allow-methods"], "GET, OPTIONS");
 }
@@ -2947,7 +3161,14 @@ async fn marketplace_associate_refuses_a_non_associate_with_the_404_body_shape()
     let app = router(test_state(&transport));
     let now = chrono::Utc::now().timestamp();
     let token = sign_id_token(id_token_claims("user-1", "nobody@pokoin.com", now));
-    let (status, body, _) = call(&app, "GET", "/api/marketplace-associate", Some(&token), None).await;
+    let (status, body, _) = call(
+        &app,
+        "GET",
+        "/api/marketplace-associate",
+        Some(&token),
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(
         body,
@@ -2966,14 +3187,31 @@ async fn marketplace_associate_ignores_an_unverified_email() {
     claims["email_verified"] = serde_json::json!(false);
     claims["firebase"]["sign_in_provider"] = serde_json::json!("google.com");
     let token = sign_id_token(claims.clone());
-    let (status, body, _) = call(&app, "GET", "/api/marketplace-associate", Some(&token), None).await;
+    let (status, body, _) = call(
+        &app,
+        "GET",
+        "/api/marketplace-associate",
+        Some(&token),
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "body={body}");
-    assert_eq!(body, serde_json::json!({ "error": "Not a Pokoin associate.", "associate": null }));
+    assert_eq!(
+        body,
+        serde_json::json!({ "error": "Not a Pokoin associate.", "associate": null })
+    );
 
     // The same address, verified, does reach the roster lookup.
     claims["email_verified"] = serde_json::json!(true);
     let token = sign_id_token(claims);
-    let (status, body, _) = call(&app, "GET", "/api/marketplace-associate", Some(&token), None).await;
+    let (status, body, _) = call(
+        &app,
+        "GET",
+        "/api/marketplace-associate",
+        Some(&token),
+        None,
+    )
+    .await;
     assert_ne!(status, StatusCode::FORBIDDEN, "body={body}");
 }
 
@@ -2985,7 +3223,14 @@ async fn marketplace_associate_admin_claim_skips_the_profile_lookup() {
     let mut claims = id_token_claims("admin-1", "admin@pokoin.com", now);
     claims["admin"] = serde_json::json!(true);
     let token = sign_id_token(claims);
-    let (status, body, _) = call(&app, "GET", "/api/marketplace-associate", Some(&token), None).await;
+    let (status, body, _) = call(
+        &app,
+        "GET",
+        "/api/marketplace-associate",
+        Some(&token),
+        None,
+    )
+    .await;
     // Still needs the roster database, but the admin claim was honoured: the
     // failure is the missing pool, not a 403.
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "body={body}");
@@ -3203,7 +3448,12 @@ async fn poko_bets_settle_pays_the_pot_exactly_and_is_idempotent() {
     let writes = commit["writes"].as_array().unwrap();
     let balance_write = writes
         .iter()
-        .find(|write| write["update"]["name"].as_str().unwrap_or("").ends_with("/balances/uidA"))
+        .find(|write| {
+            write["update"]["name"]
+                .as_str()
+                .unwrap_or("")
+                .ends_with("/balances/uidA")
+        })
         .expect("the winner balance is written");
     assert_eq!(
         balance_write["update"]["fields"]["availablePkn"]["integerValue"],
@@ -3211,7 +3461,12 @@ async fn poko_bets_settle_pays_the_pot_exactly_and_is_idempotent() {
     );
     let round_write = writes
         .iter()
-        .find(|write| write["update"]["name"].as_str().unwrap_or("").ends_with("/poko_bet_rounds/12345_67890"))
+        .find(|write| {
+            write["update"]["name"]
+                .as_str()
+                .unwrap_or("")
+                .ends_with("/poko_bet_rounds/12345_67890")
+        })
         .expect("the round is written");
     assert_eq!(
         round_write["update"]["fields"]["status"]["stringValue"],
@@ -3224,9 +3479,10 @@ async fn poko_bets_settle_pays_the_pot_exactly_and_is_idempotent() {
     );
     // The loser is untouched: the escrow never touches a non-winning balance.
     assert!(
-        !writes
-            .iter()
-            .any(|write| write["update"]["name"].as_str().unwrap_or("").ends_with("/balances/uidB")),
+        !writes.iter().any(|write| write["update"]["name"]
+            .as_str()
+            .unwrap_or("")
+            .ends_with("/balances/uidB")),
         "a losing stake must not be credited"
     );
     // A paired ledger entry lands in the account ledger.
@@ -3283,10 +3539,19 @@ async fn portfolio_history_is_get_only_and_requires_a_bearer() {
     // The Node handler set no-store before doing anything.
     assert_eq!(headers["cache-control"], "no-store");
 
-    let (status, body, headers) =
-        call(&app, "GET", "/api/marketplace-portfolio-history", None, None).await;
+    let (status, body, headers) = call(
+        &app,
+        "GET",
+        "/api/marketplace-portfolio-history",
+        None,
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert_eq!(body, serde_json::json!({ "error": "Missing Pokoin bearer token." }));
+    assert_eq!(
+        body,
+        serde_json::json!({ "error": "Missing Pokoin bearer token." })
+    );
     assert_eq!(headers["cache-control"], "no-store");
 }
 
@@ -3407,7 +3672,11 @@ async fn portfolio_history_serves_the_last_good_series_when_the_market_is_down()
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["ok"], serde_json::json!(true));
     let days = body["days"].as_array().unwrap();
-    assert_eq!(days.len(), 1, "the stored series is served as the last good one");
+    assert_eq!(
+        days.len(),
+        1,
+        "the stored series is served as the last good one"
+    );
     assert_eq!(days[0]["currencyPkn"], serde_json::json!(77));
     assert_eq!(days[0]["cardsValuePkn"], serde_json::json!(11));
 
@@ -3458,7 +3727,10 @@ async fn poko_chat_is_get_post_only_and_requires_a_bearer() {
 
     let (status, body, _) = call(&app, "GET", "/api/poko-chat", None, None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert_eq!(body, serde_json::json!({ "error": "Missing Pokoin bearer token." }));
+    assert_eq!(
+        body,
+        serde_json::json!({ "error": "Missing Pokoin bearer token." })
+    );
 
     let (status, body, _) = call(
         &app,
@@ -3469,7 +3741,10 @@ async fn poko_chat_is_get_post_only_and_requires_a_bearer() {
     )
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert_eq!(body, serde_json::json!({ "error": "Missing Pokoin bearer token." }));
+    assert_eq!(
+        body,
+        serde_json::json!({ "error": "Missing Pokoin bearer token." })
+    );
 }
 
 #[tokio::test]
@@ -3602,9 +3877,19 @@ async fn poko_chat_post_needs_a_message_card_or_image() {
     let app = router(test_state(&transport));
     let now = chrono::Utc::now().timestamp();
     let token = sign_id_token(id_token_claims("user-1", "a@b.co", now));
-    let (status, body, _) = call(&app, "POST", "/api/poko-chat", Some(&token), Some(serde_json::json!({}))).await;
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/poko-chat",
+        Some(&token),
+        Some(serde_json::json!({})),
+    )
+    .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body, serde_json::json!({ "error": "message, cards, or images required" }));
+    assert_eq!(
+        body,
+        serde_json::json!({ "error": "message, cards, or images required" })
+    );
     // Nothing was sent to the assistant or the photo scanner (only the auth
     // key fetch the verifier does on first use).
     assert!(transport.requests_to("chat").is_empty());
@@ -3656,8 +3941,14 @@ async fn poko_chat_falls_back_truthfully_when_the_assistant_is_unreachable() {
     assert_eq!(body["assistant"], serde_json::json!("poko"));
     assert_eq!(body["persona"], serde_json::json!("Poko"));
     assert_eq!(body["source"], serde_json::json!("unavailable"));
-    assert_eq!(body["error"], serde_json::json!(pokoin_accounts::domain::poko_chat::HERMES_UNAVAILABLE_ERROR));
-    assert_eq!(body["reply"], serde_json::json!(pokoin_accounts::domain::poko_chat::HERMES_UNAVAILABLE));
+    assert_eq!(
+        body["error"],
+        serde_json::json!(pokoin_accounts::domain::poko_chat::HERMES_UNAVAILABLE_ERROR)
+    );
+    assert_eq!(
+        body["reply"],
+        serde_json::json!(pokoin_accounts::domain::poko_chat::HERMES_UNAVAILABLE)
+    );
 
     // Both transcript rows were written: the user's turn and the fallback.
     let commit: serde_json::Value =
@@ -4038,7 +4329,8 @@ async fn poko_bot_chat_requires_the_service_token_and_a_valid_turn() {
         "userKey": "telegram:1",
         "message": "hi",
     });
-    let (status, body, _) = call(&app, "POST", "/api/poko-bot-chat", None, Some(turn.clone())).await;
+    let (status, body, _) =
+        call(&app, "POST", "/api/poko-bot-chat", None, Some(turn.clone())).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         body,
@@ -4049,10 +4341,19 @@ async fn poko_bot_chat_requires_the_service_token_and_a_valid_turn() {
     );
 
     std::env::set_var("POKO_MARKET_SERVICE_TOKEN", "s3cret");
-    let (status, body, _) =
-        call(&app, "POST", "/api/poko-bot-chat", Some("wrong-token"), Some(turn.clone())).await;
+    let (status, body, _) = call(
+        &app,
+        "POST",
+        "/api/poko-bot-chat",
+        Some("wrong-token"),
+        Some(turn.clone()),
+    )
+    .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert_eq!(body, serde_json::json!({ "ok": false, "error": "unauthorized" }));
+    assert_eq!(
+        body,
+        serde_json::json!({ "ok": false, "error": "unauthorized" })
+    );
 
     let (status, body, _) = call(
         &app,
@@ -4111,7 +4412,10 @@ async fn poko_bot_chat_requires_the_service_token_and_a_valid_turn() {
     assert_eq!(body["ok"], serde_json::json!(false));
     assert_eq!(body["error"], serde_json::json!("brain_failed"));
     assert!(
-        matches!(body["detail"].as_str(), Some("providers") | Some("budget") | Some("empty")),
+        matches!(
+            body["detail"].as_str(),
+            Some("providers") | Some("budget") | Some("empty")
+        ),
         "body={body}"
     );
     assert!(
@@ -4136,14 +4440,19 @@ async fn portfolio_is_get_only_with_a_day_long_preflight() {
     let transport = ScriptedTransport::new();
     let app = router(test_state(&transport));
 
-    let (status, _body, headers) = call(&app, "OPTIONS", "/api/marketplace-portfolio", None, None).await;
+    let (status, _body, headers) =
+        call(&app, "OPTIONS", "/api/marketplace-portfolio", None, None).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert_eq!(headers["access-control-allow-origin"], "*");
     assert_eq!(headers["access-control-allow-methods"], "GET, OPTIONS");
-    assert_eq!(headers["access-control-allow-headers"], "Content-Type, Authorization");
+    assert_eq!(
+        headers["access-control-allow-headers"],
+        "Content-Type, Authorization"
+    );
     assert_eq!(headers["access-control-max-age"], "86400");
 
-    let (status, body, headers) = call(&app, "POST", "/api/marketplace-portfolio", None, None).await;
+    let (status, body, headers) =
+        call(&app, "POST", "/api/marketplace-portfolio", None, None).await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(body, serde_json::json!({ "error": "Method not allowed." }));
     assert_eq!(headers["allow"], "GET, OPTIONS");
@@ -4204,7 +4513,14 @@ async fn portfolio_resolves_a_per_game_catalog_url() {
     );
 
     // A game with no configured URL and no base to derive from stays unset.
-    let (status, body, _) = call(&app, "GET", "/api/marketplace-portfolio?game=magic", None, None).await;
+    let (status, body, _) = call(
+        &app,
+        "GET",
+        "/api/marketplace-portfolio?game=magic",
+        None,
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(
         body,

@@ -15,7 +15,7 @@
 //! * NFT rows are never removed here and never decremented for a paid sale.
 //! * A doc owned by someone else answers 404, so item ids never leak.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde_json::{json, Map, Value as Json};
 
@@ -40,6 +40,17 @@ select id::text as id, quantity_available::bigint as quantity \
 from public.marketplace_user_listings \
 where seller_uid = $1 and status in ('active', 'paused') and quantity_available > 0 \
   and id::text = any($2)";
+
+/// Distinct card ids with at least one active or paused listing copy for one seller.
+pub const LIVE_LISTING_CARD_IDS_SQL: &str = "\
+select card_id, \
+       coalesce(sum(quantity_available), 0)::bigint as copies \
+from public.marketplace_user_listings \
+where seller_uid = $1 \
+  and status in ('active', 'paused') \
+  and quantity_available > 0 \
+  and coalesce(btrim(card_id), '') <> '' \
+group by card_id";
 
 /// `scanOwnershipDocId`: `{id}` or `scan:{id}`.
 pub fn scan_ownership_doc_id(scan_item_id: &str) -> Result<String> {
@@ -83,14 +94,10 @@ pub fn iso_timestamp(value: &Value) -> Option<String> {
                     .with_timezone(&chrono::Utc)
                     .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
             }),
-        Value::Integer(millis) => chrono::DateTime::from_timestamp_millis(*millis).map(|parsed| {
-            parsed.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-        }),
-        Value::Double(millis) => {
-            chrono::DateTime::from_timestamp_millis(*millis as i64).map(|parsed| {
-                parsed.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-            })
-        }
+        Value::Integer(millis) => chrono::DateTime::from_timestamp_millis(*millis)
+            .map(|parsed| parsed.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+        Value::Double(millis) => chrono::DateTime::from_timestamp_millis(*millis as i64)
+            .map(|parsed| parsed.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
         _ => None,
     }
 }
@@ -236,12 +243,14 @@ pub fn public_collection_item(id: &str, document: &Document) -> Json {
     })
 }
 
-/// One collection doc, kept so the summary can avoid counting a live listing twice.
+/// One collection doc, kept so the summary can avoid counting a live listing twice
+/// and expose the canonical owned card-id index.
 #[derive(Debug, Clone)]
 struct OwnedDoc {
     quantity: i64,
     nft: bool,
     listing_ids: Vec<String>,
+    card_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -299,7 +308,12 @@ impl OwnedCollection {
     /// Summary when live listings are unknown: the collection sum, plus
     /// `collectionOwned` and `"listed": null`.
     pub fn to_summary_json(&self) -> Json {
-        self.summary_json(self.cards_owned, self.physical_owned, self.nft_owned, Json::Null)
+        self.summary_json(
+            self.cards_owned,
+            self.physical_owned,
+            self.nft_owned,
+            Json::Null,
+        )
     }
 
     /// Listing ids named on collection docs. Empty when the linked-id query can be skipped.
@@ -316,7 +330,29 @@ impl OwnedCollection {
         ids
     }
 
-    fn summary_json(&self, cards_owned: i64, physical_owned: i64, nft_owned: i64, listed: Json) -> Json {
+    /// Sorted, deduplicated card ids held in `user_card_collections` with positive quantity.
+    pub fn collection_card_ids(&self) -> Vec<String> {
+        let mut ids = BTreeSet::new();
+        for doc in &self.docs {
+            if doc.quantity <= 0 {
+                continue;
+            }
+            for id in &doc.card_ids {
+                if !id.is_empty() {
+                    ids.insert(id.clone());
+                }
+            }
+        }
+        ids.into_iter().collect()
+    }
+
+    fn summary_json(
+        &self,
+        cards_owned: i64,
+        physical_owned: i64,
+        nft_owned: i64,
+        listed: Json,
+    ) -> Json {
         json!({
             "uid": self.uid,
             "cardsOwned": cards_owned,
@@ -342,6 +378,67 @@ fn linked_listing_ids(document: &Document) -> Vec<String> {
         ids.push(id);
     }
     ids
+}
+
+/// `cardId` and `blueprintId`, trimmed, with empties dropped.
+fn doc_card_ids(document: &Document) -> Vec<String> {
+    let mut ids = Vec::new();
+    for key in ["cardId", "blueprintId"] {
+        let id = doc_string(document, key).trim().to_string();
+        if id.is_empty() || ids.iter().any(|existing| existing == &id) {
+            continue;
+        }
+        ids.push(id);
+    }
+    ids
+}
+
+/// Distinct card ids from `LIVE_LISTING_CARD_IDS_SQL` rows with positive copies.
+pub fn listed_card_ids_from_rows(rows: &[Json]) -> Vec<String> {
+    let mut ids = BTreeSet::new();
+    for row in rows {
+        if json_i64(row.get("copies")) <= 0 {
+            continue;
+        }
+        let id = json_id(row.get("card_id"));
+        if !id.is_empty() {
+            ids.insert(id);
+        }
+    }
+    ids.into_iter().collect()
+}
+
+/// Attach `ownedCardIds` (union), `collectionCardIds`, and `listedCardIds` to a
+/// summary response body when the caller asks for `?ids=1`.
+pub fn attach_owned_card_ids(
+    body: &mut Json,
+    collection: &OwnedCollection,
+    listed_card_ids: &[String],
+) {
+    let collection_ids = collection.collection_card_ids();
+    let mut owned = BTreeSet::new();
+    for id in &collection_ids {
+        owned.insert(id.clone());
+    }
+    let mut listed = BTreeSet::new();
+    for id in listed_card_ids {
+        let trimmed = id.trim();
+        if !trimmed.is_empty() {
+            listed.insert(trimmed.to_string());
+            owned.insert(trimmed.to_string());
+        }
+    }
+    if let Some(map) = body.as_object_mut() {
+        map.insert(
+            "ownedCardIds".to_string(),
+            json!(owned.into_iter().collect::<Vec<_>>()),
+        );
+        map.insert("collectionCardIds".to_string(), json!(collection_ids));
+        map.insert(
+            "listedCardIds".to_string(),
+            json!(listed.into_iter().collect::<Vec<_>>()),
+        );
+    }
 }
 
 /// Summary body once live listings are known.
@@ -427,7 +524,11 @@ fn json_i64(value: Option<&Json>) -> i64 {
     if let Some(number) = value.as_f64() {
         return floor_f64(number);
     }
-    let Some(text) = value.as_str().map(str::trim).filter(|text| !text.is_empty()) else {
+    let Some(text) = value
+        .as_str()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    else {
         return 0;
     };
     if let Ok(number) = text.parse::<i64>() {
@@ -490,6 +591,7 @@ pub async fn list_owned_collection(firestore: &Firestore, uid: &str) -> Result<O
             quantity,
             nft,
             listing_ids: linked_listing_ids(&document),
+            card_ids: doc_card_ids(&document),
         });
         result.items.push(item);
     }
@@ -512,7 +614,12 @@ pub async fn list_owned_collection(firestore: &Firestore, uid: &str) -> Result<O
         if an != bn {
             return an.cmp(&bn);
         }
-        let id = |item: &Json| item.get("id").and_then(Json::as_str).unwrap_or("").to_string();
+        let id = |item: &Json| {
+            item.get("id")
+                .and_then(Json::as_str)
+                .unwrap_or("")
+                .to_string()
+        };
         id(a).cmp(&id(b))
     });
 
@@ -740,8 +847,8 @@ pub fn physical_payload_from_scan_row(
     let doc_id = scan_ownership_doc_id(&row_id)?;
     let foil_state = raw_string(row, "foil_state").to_ascii_lowercase();
     let holo = foil_state == "holo";
-    let reverse = foil_state == "reverse"
-        || row.get("reverse").and_then(Json::as_bool).unwrap_or(false);
+    let reverse =
+        foil_state == "reverse" || row.get("reverse").and_then(Json::as_bool).unwrap_or(false);
 
     let quantity = raw_number(row, "quantity").max(1.0) as i64;
     let row_game_raw = [
@@ -773,15 +880,20 @@ pub fn physical_payload_from_scan_row(
         .string("cardId", raw_string(row, "card_id"))
         .string("blueprintId", raw_string(row, "card_id"))
         .int("quantity", quantity)
-        .string(
-            "condition",
-            non_empty(&raw_string(row, "condition"), "NM"),
-        )
+        .string("condition", non_empty(&raw_string(row, "condition"), "NM"))
         .string("language", non_empty(&raw_string(row, "language"), "EN"))
-        .bool("firstEdition", row.get("first_edition").and_then(Json::as_bool).unwrap_or(false))
+        .bool(
+            "firstEdition",
+            row.get("first_edition")
+                .and_then(Json::as_bool)
+                .unwrap_or(false),
+        )
         .bool("holo", holo)
         .bool("reverse", reverse)
-        .bool("graded", row.get("graded").and_then(Json::as_bool).unwrap_or(false))
+        .bool(
+            "graded",
+            row.get("graded").and_then(Json::as_bool).unwrap_or(false),
+        )
         .optional_string("gradingCompany", nullable(row, "grading_company"))
         .optional_string("grade", nullable(row, "grade"))
         .optional_string("certificationId", nullable(row, "certification_id"))
@@ -818,7 +930,10 @@ pub fn physical_payload_from_scan_row(
 }
 
 fn raw_string(row: &Map<String, Json>, key: &str) -> String {
-    row.get(key).and_then(Json::as_str).unwrap_or("").to_string()
+    row.get(key)
+        .and_then(Json::as_str)
+        .unwrap_or("")
+        .to_string()
 }
 
 fn raw_number(row: &Map<String, Json>, key: &str) -> f64 {
@@ -962,5 +1077,51 @@ mod tests {
             assert_eq!(error.status(), axum::http::StatusCode::BAD_REQUEST);
             assert_eq!(error.message(), "Trade price must be a positive amount.");
         }
+    }
+
+    #[test]
+    fn owned_card_ids_unions_collection_and_listings_and_skips_zero_quantity() {
+        let mut owned = OwnedCollection {
+            uid: "user-1".to_string(),
+            ..Default::default()
+        };
+        owned.docs.push(OwnedDoc {
+            quantity: 2,
+            nft: false,
+            listing_ids: Vec::new(),
+            card_ids: vec!["665868".to_string(), "332934".to_string()],
+        });
+        owned.docs.push(OwnedDoc {
+            quantity: 0,
+            nft: false,
+            listing_ids: Vec::new(),
+            card_ids: vec!["999999".to_string()],
+        });
+        owned.docs.push(OwnedDoc {
+            quantity: 1,
+            nft: true,
+            listing_ids: Vec::new(),
+            card_ids: vec!["548832".to_string()],
+        });
+
+        let listed = listed_card_ids_from_rows(&[
+            json!({ "card_id": "548832", "copies": 1 }),
+            json!({ "card_id": "703382", "copies": 3 }),
+            json!({ "card_id": "888888", "copies": 0 }),
+            json!({ "card_id": "   ", "copies": 2 }),
+        ]);
+        assert_eq!(listed, vec!["548832".to_string(), "703382".to_string()]);
+
+        let mut summary = owned.to_summary_json();
+        attach_owned_card_ids(&mut summary, &owned, &listed);
+        assert_eq!(
+            summary["collectionCardIds"],
+            json!(["332934", "548832", "665868"])
+        );
+        assert_eq!(summary["listedCardIds"], json!(["548832", "703382"]));
+        assert_eq!(
+            summary["ownedCardIds"],
+            json!(["332934", "548832", "665868", "703382"])
+        );
     }
 }

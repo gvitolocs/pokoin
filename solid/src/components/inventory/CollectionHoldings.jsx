@@ -22,6 +22,7 @@ import { accountProfile } from '../../stores/account.js';
 import { authUid, authUser, getBearer, signedIn } from '../../stores/auth.js';
 import { sellerCurrency, sellerSettings } from '../../stores/buyer.js';
 import { seedVaultOwned } from '../../stores/vault-owned.js';
+import { seedOwnedCollection, seedOwnedListings } from '../../stores/owned-cards.js';
 import { previewCollection } from '../../pages/mypokoin-preview.js';
 import { createTabCache } from '../../lib/tab-cache.js';
 import { memoizeByRows, memoizePair } from '../../lib/derived-cache.js';
@@ -270,12 +271,18 @@ export default function CollectionHoldings(props) {
       const [owned] = await Promise.all([
         fetchOwnedCollection(token),
         seller
-          ? loadOwnerBook(seller, 'all', (next, complete = true) => { if (complete) setListings(next); }).catch(() => null)
+          ? loadOwnerBook(seller, 'all', (next, complete = true) => {
+            if (complete) {
+              setListings(next);
+              seedOwnedListings(seller, next);
+            }
+          }).catch(() => null)
           : null,
       ]);
       const items = Array.isArray(owned.items) ? owned.items : [];
       holdingsCache.set(seller, items);
       seedVaultOwned(seller, items);
+      seedOwnedCollection(seller, items);
       setRows(items);
     } catch (err) {
       console.error('collection load failed', err);

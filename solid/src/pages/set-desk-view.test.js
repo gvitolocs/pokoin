@@ -82,3 +82,13 @@ test('the set desk header omits the card-count lede and renders the title icon w
   assert.match(markMatch[1], /border:\s*0/);
   assert.doesNotMatch(markMatch[1], /var\(--g2\)/);
 });
+
+test('the set desk shows owned progress in PageHead meta and hides the unfiltered total below search', () => {
+  const head = jsx.slice(jsx.indexOf('<PageHead'), jsx.indexOf('</PageHead>'));
+  assert.match(head, /class=\{\['set-owned'/);
+  assert.match(head, /owned of \$\{ownership\(\)\.total\.toLocaleString\(\)\}/);
+  assert.match(head, /role="progressbar"/);
+  assert.match(jsx, /computeSetOwnership\(deskList\(\),\s*ownedCardIndex\(\)\)/);
+  assert.match(jsx, /<Show when=\{!loading\(\) && filtersOn\(\)\}>\s*<p class="result-count">/);
+  assert.doesNotMatch(jsx, /of \$\{deskTotal\(\)\.toLocaleString\(\)\}/);
+});
