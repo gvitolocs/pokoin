@@ -28,6 +28,7 @@ services:
       - '--cluster.listen-address='
     volumes:
       - ./runtime/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./alertmanager/templates:/etc/alertmanager/templates:ro
       - ./runtime/secrets:/run/secrets:ro
       - alertmanager_data:/alertmanager
 
