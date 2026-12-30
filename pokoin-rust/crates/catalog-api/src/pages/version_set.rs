@@ -11,7 +11,7 @@ use pokoin_api_common::RouteState;
 use serde_json::{json, Value};
 
 use super::support;
-use crate::shared::{js, page_snapshot, react_card, react_sql, sql_json};
+use crate::shared::{js, page_snapshot, react_card, react_sql, sql_json, tile_quote};
 
 /// `PRINTING_SQL` — verbatim.
 pub const PRINTING_SQL: &str = "
@@ -189,7 +189,11 @@ async fn handle(state: RouteState, headers: axum::http::HeaderMap, uri: Uri) -> 
             return support::node_error_response(&error, "Version set failed.");
         }
     };
-    let rows = react_sql::overlay_cheapest_on_rows(&pool, is_pokemon, &rows).await;
+    let mut rows = react_sql::overlay_cheapest_on_rows(&pool, is_pokemon, &rows).await;
+    let quote_ids = tile_quote::collect_card_ids(&rows);
+    if let Some(quotes) = tile_quote::read_tile_quotes(state.api.read(), &quote_ids).await {
+        tile_quote::apply_tile_quotes_snake(&mut rows, &quotes);
+    }
     if rows.is_empty() {
         // No artwork set yet: cached briefly so a desk reload does not ask again
         // (sets are rebuilt hourly).

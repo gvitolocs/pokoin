@@ -970,8 +970,15 @@ async fn multigame_suggest(state: AppState, headers: HeaderMap, uri: axum::http:
         };
     }
     // Language-scoped sold trends and the stamped `nationality` the tile shows.
-    let fetched =
-        crate::catalog_api::cards_with_print_lang(&pool, &ids, &game, &print_language).await;
+    let quotes_pool = state.db.read().await.clone();
+    let fetched = crate::catalog_api::cards_with_print_lang_and_quotes(
+        &pool,
+        quotes_pool.as_ref(),
+        &ids,
+        &game,
+        &print_language,
+    )
+    .await;
     let cards = match fetched {
         Ok(r) => r,
         Err(e) => return crate::catalog_api::failure(&e),

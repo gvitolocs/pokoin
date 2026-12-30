@@ -480,7 +480,8 @@ async fn build_game(app: &Router, state: &AppState, o: &Options, game: &str) -> 
         // (2.5–5.0 s on Magic, 1.16 s on Yu-Gi-Oh!); storing it turns every
         // `/api/marketplace-home-page` request into one indexed read.
         if o.kinds.iter().any(|k| k == "home") && game != "pokemon" {
-            match build_home(&pool, game).await {
+            let quotes_pool = state.db.read().await.clone();
+            match build_home(&pool, quotes_pool.as_ref().unwrap_or(&pool), game).await {
                 Ok(n) => tracing::info!(%game, home = n, "build-lists home"),
                 Err(error) => kind_failed(game, "home", &error),
             }
@@ -1055,8 +1056,9 @@ fn home_snapshot_page(game: &str, snapshot: &Value) -> Option<Page> {
 
 /// The prebuilt home a satellite answers from: the live build the route would
 /// run, stored so `/api/marketplace-home-page` reads it back in one statement.
-async fn build_home(pool: &PgPool, game: &str) -> anyhow::Result<usize> {
-    let snapshot = home_page::build_home_snapshot_for_storage(pool, game, HOME_LIMIT).await?;
+async fn build_home(pool: &PgPool, quotes_pool: &PgPool, game: &str) -> anyhow::Result<usize> {
+    let snapshot =
+        home_page::build_home_snapshot_for_storage(pool, quotes_pool, game, HOME_LIMIT).await?;
     let Some(page) = home_snapshot_page(game, &snapshot) else {
         return Ok(0);
     };

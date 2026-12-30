@@ -179,9 +179,11 @@ async fn database_work(
         print_language,
     } = *params;
     if game != "pokemon" || product_only || product_type == "jumbo" || query.is_empty() {
+        let quotes_pool = state.db.read().await.clone();
         return sql_search_page(
             wanted,
             pool,
+            quotes_pool.as_ref(),
             query,
             game,
             product_type,
@@ -724,6 +726,7 @@ fn fallback_page_sql(coverage: &crate::game_search::Coverage, print: &str) -> St
 pub(crate) async fn sql_search_page(
     wanted: pokoin_api_common::compact::Wanted,
     pool: &sqlx::PgPool,
+    quotes_pool: Option<&sqlx::PgPool>,
     query: &str,
     game: &str,
     product_type: &str,
@@ -885,8 +888,9 @@ pub(crate) async fn sql_search_page(
         }
     };
     let has_more = ids.len() > limit as usize;
-    let mut raw = match crate::catalog_api::cards_with_print_lang(
+    let mut raw = match crate::catalog_api::cards_with_print_lang_and_quotes(
         pool,
+        quotes_pool,
         &ids[..ids.len().min(limit as usize)],
         game,
         print_language,
