@@ -2,7 +2,7 @@
 # scripts/pg-role-reverts.test.sh — proves that migrations 120-125 and 154 and their reverts in
 # scripts/sql-reverts/ round-trip a database, on a throwaway Postgres and against nothing else.
 #
-# What it does: starts one postgres:17-alpine container with no network and a memory and CPU cap,
+# What it does: starts one postgres:19-alpine container with no network and a memory and CPU cap,
 # builds a small stand-in of the catalog in it (these migrations reference tables that only
 # production's long history has), applies 120 to 123 and snapshots the privileges, then applies 124,
 # 125 and 154 and every revert, and requires the privilege snapshot to be the one taken before. The
@@ -26,7 +26,7 @@ set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd "$here/.." && pwd)
-image=postgres:17-alpine
+image=postgres:19-alpine
 ctr=pk-c075-pg-reverts-$$
 tmpbase=${TMPDIR:-$HOME/scratch/tmp}
 mkdir -p "$tmpbase"
@@ -157,7 +157,7 @@ if [ -z "$ready" ]; then
     docker logs "$ctr" >&2 || true
     exit 1
 fi
-ok 'postgres:17-alpine is up, no network, 1g memory, 1 cpu'
+ok 'postgres:19-alpine is up, no network, 1g memory, 1 cpu'
 
 for db in pokoin_magic pokoin_yugioh pokoin_scan_language; do
     q postgres "create database $db owner pokoin_marketplace" >/dev/null
@@ -836,4 +836,4 @@ printf '\n== %s checks passed, %s failed\n' "$pass" "$fail"
 if [ "$fail" -ne 0 ]; then
     exit 1
 fi
-printf 'PASS migrations 120-125 and 154 round-trip against a scratch Postgres 17\n'
+printf 'PASS migrations 120-125 and 154 round-trip against a scratch Postgres 19\n'
