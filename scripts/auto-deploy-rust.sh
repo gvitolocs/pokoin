@@ -430,7 +430,8 @@ WEB_INPUTS=(
   home market solid content workers audit explorer download wrangler.pokoin-web.jsonc
   scripts/build-web.sh scripts/build-product-pages.mjs scripts/build-catalog-discovery.mjs
   scripts/build-seo-sitemaps.mjs scripts/carry-web-release-chunks.mjs
-  scripts/write-cloudflare-web-routing.mjs scripts/publish-web.sh scripts/lib)
+  scripts/write-cloudflare-web-routing.mjs scripts/two-step-web-release.mjs
+  scripts/publish-web.sh scripts/lib)
 
 web_baseline() { # the newest sha publish-web.sh promoted, empty when there is none this repo knows
   [[ -f "$WEB_VERSIONS" ]] || return 0
