@@ -25,9 +25,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, RwLock};
 use std::time::Instant;
 
-use ctbook::seller_index::{
-    self, SellerIndexFile, SELLER_INDEX_FILE,
-};
+use ctbook::seller_index::{self, SellerIndexFile, SELLER_INDEX_FILE};
 use ctbook::{Sellers, SELLERS_FILE};
 
 fn take_option(args: &mut Vec<String>, name: &str) -> Option<String> {
@@ -161,7 +159,8 @@ fn cmd_index(dir: &Path, jobs: usize, quality: u32, out: Option<&str>) -> Result
     let target = out
         .map(PathBuf::from)
         .unwrap_or_else(|| dir.join(SELLER_INDEX_FILE));
-    let bytes = seller_index::write_index_file(&target, &index, quality).map_err(|e| e.to_string())?;
+    let bytes =
+        seller_index::write_index_file(&target, &index, quality).map_err(|e| e.to_string())?;
     let total_listings: u64 = index.books.iter().map(|b| b.listings).sum();
     println!(
         "{}\tbooks {}\tlistings {}\tsellers {}\tindex {} B\t{:.2} s",
@@ -272,7 +271,7 @@ fn cmd_seller(
                 .filter(|g| game_filter.is_none_or(|id| g.game_id == id))
                 .flat_map(|g| g.top_items.iter())
                 .collect();
-            top_all.sort_by(|a, b| b.line_cents.cmp(&a.line_cents));
+            top_all.sort_by_key(|a| std::cmp::Reverse(a.line_cents));
             println!("\nTop {} items:", top_n.min(top_all.len()));
             for it in top_all.into_iter().take(top_n) {
                 println!(
@@ -414,22 +413,10 @@ fn cmd_sellers(
         .collect();
 
     match sort_by {
-        "floor" => matched.sort_by(|a, b| {
-            b.total_floor_cents(game_filter)
-                .cmp(&a.total_floor_cents(game_filter))
-        }),
-        "qty" => matched.sort_by(|a, b| {
-            b.total_qty(game_filter)
-                .cmp(&a.total_qty(game_filter))
-        }),
-        "listings" => matched.sort_by(|a, b| {
-            b.total_listings(game_filter)
-                .cmp(&a.total_listings(game_filter))
-        }),
-        _ => matched.sort_by(|a, b| {
-            b.total_asking_cents(game_filter)
-                .cmp(&a.total_asking_cents(game_filter))
-        }),
+        "floor" => matched.sort_by_key(|a| std::cmp::Reverse(a.total_floor_cents(game_filter))),
+        "qty" => matched.sort_by_key(|a| std::cmp::Reverse(a.total_qty(game_filter))),
+        "listings" => matched.sort_by_key(|a| std::cmp::Reverse(a.total_listings(game_filter))),
+        _ => matched.sort_by_key(|a| std::cmp::Reverse(a.total_asking_cents(game_filter))),
     }
 
     let shown: Vec<_> = matched.into_iter().take(top_n).collect();
@@ -468,8 +455,8 @@ fn cmd_blueprint(
     json_out: bool,
 ) -> Result<(), String> {
     let started = Instant::now();
-    let listings =
-        seller_index::query_blueprint(dir, blueprint_id, game_filter, jobs).map_err(|e| e.to_string())?;
+    let listings = seller_index::query_blueprint(dir, blueprint_id, game_filter, jobs)
+        .map_err(|e| e.to_string())?;
     if json_out {
         let mut out = std::io::stdout().lock();
         serde_json::to_writer_pretty(&mut out, &listings).map_err(|e| e.to_string())?;
@@ -502,8 +489,7 @@ fn cmd_pg_copy(dir: &Path, snapshot_date: &str) -> Result<(), String> {
         .map_err(|e| format!("{e} (run `ctbook index {}` first)", dir.display()))?;
     let stdout = std::io::stdout();
     let mut writer = BufWriter::new(stdout.lock());
-    seller_index::write_pg_copy_tsv(&idx, snapshot_date, &mut writer)
-        .map_err(|e| e.to_string())?;
+    seller_index::write_pg_copy_tsv(&idx, snapshot_date, &mut writer).map_err(|e| e.to_string())?;
     writer.flush().map_err(|e| e.to_string())
 }
 
@@ -631,7 +617,9 @@ fn convert_one(
         return Err(format!("{name}: expected .json.gz"));
     };
     let ctb = gz.with_file_name(format!("{stem}.ctb"));
-    let gz_len = std::fs::metadata(gz).map_err(|e| format!("{name}: {e}"))?.len();
+    let gz_len = std::fs::metadata(gz)
+        .map_err(|e| format!("{name}: {e}"))?
+        .len();
     let book = ctbook::read_json_book(gz).map_err(|e| format!("unreadable: {e}"))?;
     let expected = serde_json::to_vec(&book).map_err(|e| e.to_string())?;
     let verify = |path: &Path| -> Result<u64, String> {
@@ -678,7 +666,10 @@ fn convert(paths: &[String], quality: u32, jobs: usize, delete: bool) -> Result<
     let mut folders: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
     for path in paths {
         let path = PathBuf::from(path);
-        let folder = path.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
+        let folder = path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf();
         folders.entry(folder).or_default().push(path);
     }
     let mut any_failed = false;

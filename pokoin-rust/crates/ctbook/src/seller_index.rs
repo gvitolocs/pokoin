@@ -335,8 +335,7 @@ impl ShapePlan {
                 plan.user_inline = InlineSellerCols {
                     id: col_of(umap, "id"),
                     username: col_of(umap, "username").or_else(|| col_of(umap, "name")),
-                    country_code: col_of(umap, "country_code")
-                        .or_else(|| col_of(umap, "country")),
+                    country_code: col_of(umap, "country_code").or_else(|| col_of(umap, "country")),
                     user_type: col_of(umap, "user_type"),
                     can_sell_via_hub: col_of(umap, "can_sell_via_hub"),
                     can_sell_sealed: col_of(umap, "can_sell_sealed_with_ct_zero"),
@@ -542,8 +541,8 @@ fn scan_blueprint_listings<F>(
 
                     if let Some(seller_id) = seller_id {
                         let condition = col_str(&book.columns, &cursors, plan.condition);
-                        let language = col_str(&book.columns, &cursors, plan.language)
-                            .to_ascii_lowercase();
+                        let language =
+                            col_str(&book.columns, &cursors, plan.language).to_ascii_lowercase();
                         let foil = col_bool(&book.columns, &cursors, plan.foil);
                         let first_edition = col_bool(&book.columns, &cursors, plan.first_edition);
                         let graded = col_bool(&book.columns, &cursors, plan.graded);
@@ -809,7 +808,10 @@ pub fn build_index(books_dir: &Path, jobs: usize) -> Result<SellerIndexFile, Err
         let meta = seller_meta_map.remove(&sid);
         sellers.push(SellerRecord {
             seller_id: sid,
-            username: meta.as_ref().map(|m| m.username.clone()).unwrap_or_default(),
+            username: meta
+                .as_ref()
+                .map(|m| m.username.clone())
+                .unwrap_or_default(),
             country_code: meta
                 .as_ref()
                 .map(|m| m.country_code.clone())
@@ -1220,7 +1222,7 @@ pub fn query_seller_items(
 
     let sort_buckets = |m: BTreeMap<String, BucketSummary>| -> Vec<BucketSummary> {
         let mut v: Vec<_> = m.into_values().collect();
-        v.sort_by(|a, b| b.asking_cents.cmp(&a.asking_cents));
+        v.sort_by_key(|a| std::cmp::Reverse(a.asking_cents));
         v
     };
 
@@ -1395,10 +1397,8 @@ mod tests {
 
     #[test]
     fn round_trip_index_and_exact_facet_floor() {
-        let dir = std::env::temp_dir().join(format!(
-            "ctbook-seller-index-test-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("ctbook-seller-index-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 

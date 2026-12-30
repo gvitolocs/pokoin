@@ -1,109 +1,106 @@
--- Migration 170: PostgreSQL 19 partitioned CardTrader daily seller stock table,
--- instant seller-lookup functions, and missing seller_account_name index on
--- cardtrader_market_listing_snapshots.
+-- scripts/sql/170_cardtrader_seller_stock_pg19.sql
+-- db: writer
+-- phase: expand
 --
--- PostgreSQL 19 best practices applied:
--- 1. Declarative RANGE partitioning on snapshot_date (monthly partitions via
---    ensure_cardtrader_seller_stock_partition) for instant partition pruning
---    and zero-bloat DROP TABLE retention.
--- 2. Composite PK (snapshot_date, seller_id, game_id) leveraging PG 18/19
---    B-Tree Skip Scan for flexible seller/game filtering without redundant indexes.
--- 3. Case-insensitive lower(username) B-Tree + pg_trgm GIN index for <2ms exact
---    and substring seller discovery across all 16 games.
--- 4. LZ4 TOAST compression on top_items jsonb (PG 19 default) and tuned
---    autovacuum_vacuum_scale_factor = 0.05 to keep heap bloat bounded.
+-- PostgreSQL 19 partitioned CardTrader daily seller stock table, instant
+-- seller-lookup view/functions, and autovacuum tuning on legacy snapshots.
+-- Expand-only: adds a new partitioned table, view, and functions, and tunes
+-- storage parameters on cardtrader_market_listing_snapshots.
 
-CREATE TABLE IF NOT EXISTS public.cardtrader_seller_stock_daily (
-    snapshot_date               date        NOT NULL,
-    seller_id                   bigint      NOT NULL,
-    username                    text        NOT NULL,
-    country_code                text        NOT NULL DEFAULT '',
-    user_type                   text        NOT NULL DEFAULT '',
-    can_sell_via_hub            boolean     NOT NULL DEFAULT false,
-    can_sell_sealed_with_ct_zero boolean    NOT NULL DEFAULT false,
-    game_id                     smallint    NOT NULL,
-    listing_count               integer     NOT NULL CHECK (listing_count >= 0),
-    total_quantity              bigint      NOT NULL CHECK (total_quantity >= 0),
-    unique_blueprints           integer     NOT NULL CHECK (unique_blueprints >= 0),
-    asking_total_cents          bigint      NOT NULL CHECK (asking_total_cents >= 0),
-    market_floor_cents          bigint      NOT NULL CHECK (market_floor_cents >= 0),
-    sole_seller_listings        integer     NOT NULL DEFAULT 0 CHECK (sole_seller_listings >= 0),
-    sole_seller_asking_cents    bigint      NOT NULL DEFAULT 0 CHECK (sole_seller_asking_cents >= 0),
-    top_items                   jsonb       NOT NULL DEFAULT '[]'::jsonb,
-    refreshed_at                timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (snapshot_date, seller_id, game_id)
-) PARTITION BY RANGE (snapshot_date);
+begin;
+set local lock_timeout = '3s';
 
--- Per-partition local indexes (automatically inherited by every monthly child partition).
-CREATE INDEX IF NOT EXISTS cardtrader_seller_stock_daily_uname_lower_idx
-    ON public.cardtrader_seller_stock_daily (lower(username), snapshot_date DESC);
+do $$ begin
+  if pg_is_in_recovery() then raise exception 'refusing to run on a replica'; end if;
+end $$;
 
-CREATE INDEX IF NOT EXISTS cardtrader_seller_stock_daily_uname_trgm_idx
-    ON public.cardtrader_seller_stock_daily USING gin (username gin_trgm_ops);
+create table if not exists public.cardtrader_seller_stock_daily (
+    snapshot_date                date        not null,
+    seller_id                    bigint      not null,
+    username                     text        not null,
+    country_code                 text        not null default '',
+    user_type                    text        not null default '',
+    can_sell_via_hub             boolean     not null default false,
+    can_sell_sealed_with_ct_zero boolean     not null default false,
+    game_id                      smallint    not null,
+    listing_count                integer     not null check (listing_count >= 0),
+    total_quantity               bigint      not null check (total_quantity >= 0),
+    unique_blueprints            integer     not null check (unique_blueprints >= 0),
+    asking_total_cents           bigint      not null check (asking_total_cents >= 0),
+    market_floor_cents           bigint      not null check (market_floor_cents >= 0),
+    sole_seller_listings         integer     not null default 0 check (sole_seller_listings >= 0),
+    sole_seller_asking_cents     bigint      not null default 0 check (sole_seller_asking_cents >= 0),
+    top_items                    jsonb       not null default '[]'::jsonb,
+    refreshed_at                 timestamptz not null default now(),
+    primary key (snapshot_date, seller_id, game_id)
+) partition by range (snapshot_date);
 
-CREATE INDEX IF NOT EXISTS cardtrader_seller_stock_daily_game_ask_idx
-    ON public.cardtrader_seller_stock_daily (game_id, asking_total_cents DESC);
+create index if not exists cardtrader_seller_stock_daily_uname_lower_idx
+    on public.cardtrader_seller_stock_daily (lower(username), snapshot_date desc);
 
-CREATE INDEX IF NOT EXISTS cardtrader_seller_stock_daily_country_game_idx
-    ON public.cardtrader_seller_stock_daily (country_code, game_id, asking_total_cents DESC);
+create index if not exists cardtrader_seller_stock_daily_uname_trgm_idx
+    on public.cardtrader_seller_stock_daily using gin (username gin_trgm_ops);
 
--- Helper: idempotently create the monthly child partition for any snapshot_date.
-CREATE OR REPLACE FUNCTION public.ensure_cardtrader_seller_stock_partition(p_date date)
-RETURNS text
-LANGUAGE plpgsql
-AS $$
-DECLARE
+create index if not exists cardtrader_seller_stock_daily_game_ask_idx
+    on public.cardtrader_seller_stock_daily (game_id, asking_total_cents desc);
+
+create index if not exists cardtrader_seller_stock_daily_country_game_idx
+    on public.cardtrader_seller_stock_daily (country_code, game_id, asking_total_cents desc);
+
+create or replace function public.ensure_cardtrader_seller_stock_partition(p_date date)
+returns text
+language plpgsql
+as $$
+declare
     month_start date := date_trunc('month', p_date)::date;
     month_end   date := (date_trunc('month', p_date) + interval '1 month')::date;
     part_name   text := format('cardtrader_seller_stock_daily_%s', to_char(month_start, 'YYYY_MM'));
-BEGIN
-    IF to_regclass(format('public.%I', part_name)) IS NULL THEN
-        EXECUTE format(
-            'CREATE TABLE public.%I PARTITION OF public.cardtrader_seller_stock_daily
-             FOR VALUES FROM (%L) TO (%L)
-             WITH (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.02)',
+begin
+    if to_regclass(format('public.%I', part_name)) is null then
+        execute format(
+            'create table public.%I partition of public.cardtrader_seller_stock_daily
+             for values from (%L) to (%L)
+             with (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.02)',
             part_name, month_start, month_end
         );
-    END IF;
-    RETURN part_name;
-END;
+    end if;
+    return part_name;
+end;
 $$;
 
--- Latest-day view (uses partition pruning on the single latest snapshot_date).
-CREATE OR REPLACE VIEW public.cardtrader_seller_stock_latest AS
-WITH latest AS (
-    SELECT max(snapshot_date) AS d FROM public.cardtrader_seller_stock_daily
+create or replace view public.cardtrader_seller_stock_latest as
+with latest as (
+    select max(snapshot_date) as d from public.cardtrader_seller_stock_daily
 )
-SELECT s.*
-FROM public.cardtrader_seller_stock_daily s
-JOIN latest l ON s.snapshot_date = l.d;
+select s.*
+from public.cardtrader_seller_stock_daily s
+join latest l on s.snapshot_date = l.d;
 
--- Fast lookup function by numeric seller_id OR case-insensitive username.
-CREATE OR REPLACE FUNCTION public.lookup_cardtrader_seller(p_query text)
-RETURNS TABLE (
-    snapshot_date            date,
-    seller_id                bigint,
-    username                 text,
-    country_code             text,
-    user_type                text,
-    can_sell_via_hub         boolean,
-    game_id                  smallint,
-    listing_count            integer,
-    total_quantity           bigint,
-    unique_blueprints        integer,
-    asking_eur               numeric(14,2),
-    market_floor_eur         numeric(14,2),
-    sole_seller_listings     integer,
-    sole_seller_asking_eur   numeric(14,2),
-    top_items                jsonb
+create or replace function public.lookup_cardtrader_seller(p_query text)
+returns table (
+    snapshot_date          date,
+    seller_id              bigint,
+    username               text,
+    country_code           text,
+    user_type              text,
+    can_sell_via_hub       boolean,
+    game_id                smallint,
+    listing_count          integer,
+    total_quantity         bigint,
+    unique_blueprints      integer,
+    asking_eur             numeric(14,2),
+    market_floor_eur       numeric(14,2),
+    sole_seller_listings   integer,
+    sole_seller_asking_eur numeric(14,2),
+    top_items              jsonb
 )
-LANGUAGE sql
-STABLE
-AS $$
-    WITH latest AS (
-        SELECT max(snapshot_date) AS d FROM public.cardtrader_seller_stock_daily
+language sql
+stable
+as $$
+    with latest as (
+        select max(snapshot_date) as d from public.cardtrader_seller_stock_daily
     )
-    SELECT
+    select
         s.snapshot_date,
         s.seller_id,
         s.username,
@@ -114,22 +111,23 @@ AS $$
         s.listing_count,
         s.total_quantity,
         s.unique_blueprints,
-        round(s.asking_total_cents::numeric / 100.0, 2) AS asking_eur,
-        round(s.market_floor_cents::numeric / 100.0, 2) AS market_floor_eur,
+        round(s.asking_total_cents::numeric / 100.0, 2) as asking_eur,
+        round(s.market_floor_cents::numeric / 100.0, 2) as market_floor_eur,
         s.sole_seller_listings,
-        round(s.sole_seller_asking_cents::numeric / 100.0, 2) AS sole_seller_asking_eur,
+        round(s.sole_seller_asking_cents::numeric / 100.0, 2) as sole_seller_asking_eur,
         s.top_items
-    FROM public.cardtrader_seller_stock_daily s
-    JOIN latest l ON s.snapshot_date = l.d
-    WHERE (p_query ~ '^[0-9]+$' AND s.seller_id = p_query::bigint)
-       OR lower(s.username) = lower(trim(p_query))
-    ORDER BY s.asking_total_cents DESC;
+    from public.cardtrader_seller_stock_daily s
+    join latest l on s.snapshot_date = l.d
+    where (p_query ~ '^[0-9]+$' and s.seller_id = p_query::bigint)
+       or lower(s.username) = lower(trim(p_query))
+    order by s.asking_total_cents desc;
 $$;
 
--- Tune autovacuum on high-churn legacy listing snapshots table so dead tuples don't bloat it.
-ALTER TABLE public.cardtrader_market_listing_snapshots
-    SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.02);
+alter table public.cardtrader_market_listing_snapshots
+    set (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.02);
 
--- Note: create the seller_account_name index online (outside a transaction block):
---   CREATE INDEX CONCURRENTLY IF NOT EXISTS cardtrader_market_listing_snapshots_seller_name_lc_idx
---     ON public.cardtrader_market_listing_snapshots (lower(seller_account_name), last_seen_at DESC);
+commit;
+
+-- Online index (run outside a transaction block):
+--   create index concurrently if not exists cardtrader_market_listing_snapshots_seller_name_lc_idx
+--     on public.cardtrader_market_listing_snapshots (lower(seller_account_name), last_seen_at desc);
