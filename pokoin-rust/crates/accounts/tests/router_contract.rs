@@ -878,6 +878,87 @@ async fn marketplace_collection_summary_returns_the_dashboard_shape() {
     assert_eq!(body["nftOwned"], serde_json::json!(1));
     assert_eq!(body["collectionOwned"], serde_json::json!(3));
     assert!(body["listed"].is_null());
+    assert!(body.get("ownedCardIds").is_none());
+}
+
+#[tokio::test]
+async fn marketplace_collection_summary_ids_returns_owned_card_ids_and_supports_304() {
+    let transport = ScriptedTransport::new();
+    let docs_response = serde_json::json!([
+        { "document": document(
+            &format!("projects/{TEST_PROJECT}{DOCS}/user_card_collections/scan:1"),
+            serde_json::json!({
+                "uid": { "stringValue": "user-1" },
+                "cardId": { "stringValue": "665868" },
+                "quantity": { "integerValue": "2" }
+            })
+        ) },
+        { "document": document(
+            &format!("projects/{TEST_PROJECT}{DOCS}/user_card_collections/zero:1"),
+            serde_json::json!({
+                "uid": { "stringValue": "user-1" },
+                "cardId": { "stringValue": "999999" },
+                "quantity": { "integerValue": "0" }
+            })
+        ) },
+        { "document": document(
+            &format!("projects/{TEST_PROJECT}{DOCS}/user_card_collections/nft:1"),
+            serde_json::json!({
+                "uid": { "stringValue": "user-1" },
+                "cardId": { "stringValue": "548832" },
+                "quantity": { "integerValue": "1" },
+                "ownershipType": { "stringValue": "nft" }
+            })
+        ) }
+    ]);
+    script_run_query(&transport, docs_response.clone());
+    script_run_query(&transport, docs_response);
+    let app = router(test_state(&transport));
+    let now = chrono::Utc::now().timestamp();
+    let token = sign_id_token(id_token_claims("user-1", "a@b.co", now));
+
+    let (status, body, headers) = call(
+        &app,
+        "GET",
+        "/api/marketplace-collection-summary?ids=1",
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["ownedCardIds"], serde_json::json!(["548832", "665868"]));
+    assert_eq!(
+        body["collectionCardIds"],
+        serde_json::json!(["548832", "665868"])
+    );
+    assert_eq!(body["listedCardIds"], serde_json::json!([]));
+    assert_eq!(
+        headers
+            .get(axum::http::header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
+        Some("private, no-cache")
+    );
+    let etag = headers
+        .get(axum::http::header::ETAG)
+        .and_then(|v| v.to_str().ok())
+        .expect("etag header")
+        .to_string();
+
+    let req = axum::http::Request::builder()
+        .method("GET")
+        .uri("/api/marketplace-collection-summary?ids=1")
+        .header(axum::http::header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(axum::http::header::IF_NONE_MATCH, etag.as_str())
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let resp = tower::ServiceExt::oneshot(app, req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(
+        resp.headers()
+            .get(axum::http::header::ETAG)
+            .and_then(|v| v.to_str().ok()),
+        Some(etag.as_str())
+    );
 }
 
 #[tokio::test]

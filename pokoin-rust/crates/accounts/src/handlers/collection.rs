@@ -12,9 +12,10 @@ use axum::response::Response;
 use serde_json::{json, Value as Json};
 
 use crate::domain::collection::{
-    list_owned_collection, live_listings_from_rows, merge_live_listings,
-    remove_owned_collection_item, update_owned_collection_item, LiveListings, OwnedCollection,
-    LIVE_LISTINGS_LINKED_SQL, LIVE_LISTINGS_SQL,
+    attach_owned_card_ids, list_owned_collection, listed_card_ids_from_rows,
+    live_listings_from_rows, merge_live_listings, remove_owned_collection_item,
+    update_owned_collection_item, LiveListings, OwnedCollection, LIVE_LISTINGS_LINKED_SQL,
+    LIVE_LISTINGS_SQL, LIVE_LISTING_CARD_IDS_SQL,
 };
 use crate::error::{ApiError, Result};
 use crate::sql::{MarketplaceDb, SqlError, SqlParam};
@@ -155,44 +156,130 @@ fn body_etag(body: &Json) -> String {
     format!("\"{hash:016x}-{:x}\"", bytes.len())
 }
 
+/// `?ids=1`: include the deduplicated `ownedCardIds` index (collection + live listings)
+/// with `ETag` revalidation so set desks can paint ownership counts without paginating inventory.
+fn wants_owned_ids(query: &std::collections::HashMap<String, String>) -> bool {
+    matches!(
+        query
+            .get("ids")
+            .map(|value| value.trim().to_ascii_lowercase())
+            .as_deref(),
+        Some("1" | "true" | "yes")
+    )
+}
+
+fn normalize_etag(tag: &str) -> &str {
+    let trimmed = tag.trim();
+    trimmed.strip_prefix("W/").unwrap_or(trimmed)
+}
+
+/// True when `If-None-Match` names `etag` (exact, weak `W/` prefix, or `*`).
+fn if_none_match_matches(headers: &HeaderMap, etag: &str) -> bool {
+    let Some(raw) = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|value| value.to_str().ok())
+    else {
+        return false;
+    };
+    let target = normalize_etag(etag);
+    raw.split(',').any(|candidate| {
+        let trimmed = candidate.trim();
+        trimmed == "*" || normalize_etag(trimmed) == target
+    })
+}
+
+fn etag_json_response(headers: &HeaderMap, body: Json) -> Response {
+    let etag = body_etag(&body);
+    if if_none_match_matches(headers, &etag) {
+        let mut response = Response::new(axum::body::Body::empty());
+        *response.status_mut() = StatusCode::NOT_MODIFIED;
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-cache"),
+        );
+        if let Ok(value) = HeaderValue::from_str(&etag) {
+            response.headers_mut().insert(header::ETAG, value);
+        }
+        return response;
+    }
+    let mut response = json_cached(StatusCode::OK, body, "private, no-cache");
+    if let Ok(value) = HeaderValue::from_str(&etag) {
+        response.headers_mut().insert(header::ETAG, value);
+    }
+    response
+}
+
 /// `GET /api/marketplace-collection-summary`.
+///
+/// `?ids=1` also returns `ownedCardIds`, `collectionCardIds`, and `listedCardIds`
+/// (with `ETag` + `304 Not Modified` support).
 pub async fn marketplace_collection_summary(
     State(state): State<DomainState>,
+    Query(query): Query<std::collections::HashMap<String, String>>,
     headers: HeaderMap,
 ) -> Response {
-    match collection_summary_inner(&state, &headers).await {
+    match collection_summary_inner(&state, &query, &headers).await {
         Ok(response) => response,
         Err(error) => collection_error(error, false),
     }
 }
 
-async fn collection_summary_inner(state: &DomainState, headers: &HeaderMap) -> Result<Response> {
+async fn collection_summary_inner(
+    state: &DomainState,
+    query: &std::collections::HashMap<String, String>,
+    headers: &HeaderMap,
+) -> Result<Response> {
     let claims = require_claims(state, headers).await?;
     let firestore = state.firestore()?;
     let uid = claims.uid;
+    let include_ids = wants_owned_ids(query);
+
     // No read pool: the summary stays the collection sum, with `listed: null`.
     let Ok(db) = state.marketplace_db() else {
         let owned = list_owned_collection(&firestore, &uid).await?;
-        return Ok(json_cached(
-            StatusCode::OK,
-            owned.to_summary_json(),
-            "private, no-store",
-        ));
+        let mut body = owned.to_summary_json();
+        if include_ids {
+            attach_owned_card_ids(&mut body, &owned, &[]);
+            return Ok(etag_json_response(headers, body));
+        }
+        return Ok(json_cached(StatusCode::OK, body, "private, no-store"));
     };
 
     let params = [SqlParam::Text(uid.clone())];
-    let (owned, totals) = tokio::join!(
-        list_owned_collection(&firestore, &uid),
-        db.query_json(LIVE_LISTINGS_SQL, &params),
-    );
+    let (owned, totals, listed_rows) = if include_ids {
+        let (owned, totals, listed_rows) = tokio::join!(
+            list_owned_collection(&firestore, &uid),
+            db.query_json(LIVE_LISTINGS_SQL, &params),
+            db.query_json(LIVE_LISTING_CARD_IDS_SQL, &params),
+        );
+        (owned, totals, Some(listed_rows))
+    } else {
+        let (owned, totals) = tokio::join!(
+            list_owned_collection(&firestore, &uid),
+            db.query_json(LIVE_LISTINGS_SQL, &params),
+        );
+        (owned, totals, None)
+    };
     let owned = owned?;
-    let body = match read_live_listings(&db, &uid, &owned, totals).await {
+    let mut body = match read_live_listings(&db, &uid, &owned, totals).await {
         Ok(live) => merge_live_listings(&owned, &live),
         Err(error) => {
             tracing::warn!(%error, "collection summary live listings failed");
             owned.to_summary_json()
         }
     };
+    if include_ids {
+        let listed_card_ids = match listed_rows {
+            Some(Ok(rows)) => listed_card_ids_from_rows(&rows),
+            Some(Err(error)) => {
+                tracing::warn!(%error, "collection summary listed card ids failed");
+                Vec::new()
+            }
+            None => Vec::new(),
+        };
+        attach_owned_card_ids(&mut body, &owned, &listed_card_ids);
+        return Ok(etag_json_response(headers, body));
+    }
     Ok(json_cached(StatusCode::OK, body, "private, no-store"))
 }
 

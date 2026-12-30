@@ -12,7 +12,10 @@ import { setSeoTitle } from '@market/seo.js';
 import { setDeskSkeletonCount } from '@market/set-desk-preview.js';
 import { expansionLogoSrc, eraHref, tcgEra } from '@market/set-logos.js';
 import { defaultExpansionSort, expansionTilesReady, hasOfficialSetList } from '@market/set-official-lists.js';
+import { computeSetOwnership } from '@market/set-ownership.js';
 import { Action, track } from '@market/track.js';
+import { signedIn } from '../stores/auth.js';
+import { ownedCardIndex } from '../stores/owned-cards.js';
 import ExpansionMark from '../components/ExpansionMark.jsx';
 import FilterMenu from '../components/FilterMenu.jsx';
 import CardSelectGrid from '../components/CardSelectGrid.jsx';
@@ -280,11 +283,24 @@ function SetDesk(props) {
   }));
   const defaultSort = () => defaultExpansionSort(slug, name());
   const officialSort = () => hasOfficialSetList(slug, name());
-  const deskTotal = createMemo(() => filterExpansionCards(deskCards(), {
+  const deskList = createMemo(() => filterExpansionCards(deskCards(), {
     sort: defaultSort(),
     expansionSlug: slug,
     expansionName: name(),
-  }).length);
+  }));
+  const deskTotal = () => deskList().length;
+  const ownership = createMemo(() => computeSetOwnership(deskList(), ownedCardIndex()));
+  const ownershipTitle = () => {
+    const stats = ownership();
+    if (!signedIn()) return 'Sign in to track cards from your collection and listings';
+    if (!stats.owned) return '0 cards owned in your collection or active listings';
+    const parts = [];
+    if (stats.inCollection) parts.push(`${stats.inCollection.toLocaleString()} in collection`);
+    if (stats.inListings) parts.push(`${stats.inListings.toLocaleString()} listed`);
+    return parts.length
+      ? `${stats.owned.toLocaleString()} owned of ${stats.total.toLocaleString()} · ${parts.join(', ')}`
+      : `${stats.owned.toLocaleString()} owned of ${stats.total.toLocaleString()}`;
+  };
   const filtersOn = () => Boolean(query().trim())
     || Boolean(rarity())
     || Boolean(language())
@@ -368,6 +384,31 @@ function SetDesk(props) {
         kicker="Set"
         title={name()}
         printFlag={printFlag()}
+        meta={
+          <Show when={!loading() && ownership().total > 0}>
+            <div
+              class={['set-owned', { 'is-complete': ownership().complete }]}
+              role="status"
+              title={ownershipTitle()}
+            >
+              <span class="set-owned-text">
+                <strong>{ownership().owned.toLocaleString()}</strong>
+                {` owned of ${ownership().total.toLocaleString()}`}
+              </span>
+              <span
+                class="set-owned-track"
+                role="progressbar"
+                aria-label="Set completion"
+                aria-valuemin={0}
+                aria-valuemax={ownership().total}
+                aria-valuenow={ownership().owned}
+              >
+                <span class="set-owned-fill" style={{ width: `${ownership().percent}%` }} />
+              </span>
+              <span class="set-owned-pct">{`${ownership().percent}%`}</span>
+            </div>
+          </Show>
+        }
         titleMark={showTitleMark() ? (
           /* Trainer Kit halves: the mascot stamp is the set mark (ExpansionMark). */
           <span class="set-shortcut set-title-mark" aria-hidden="true">
@@ -510,12 +551,11 @@ function SetDesk(props) {
             <ListIcon />
           </button>
         </div>
-        <p class="result-count">
-          <Show when={!loading()} fallback={<span class="wait-text">Loading…</span>}>
-            <strong>{shown().length.toLocaleString()}</strong>
-            {filtersOn() ? ' matching' : ` of ${deskTotal().toLocaleString()}`}
-          </Show>
-        </p>
+        <Show when={!loading() && filtersOn()}>
+          <p class="result-count">
+            <strong>{shown().length.toLocaleString()}</strong> matching
+          </p>
+        </Show>
       </form>
       <Alert message={error()} />
       <Show
