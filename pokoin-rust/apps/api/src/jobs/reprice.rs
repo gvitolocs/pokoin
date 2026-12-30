@@ -71,7 +71,8 @@ impl Repricing {
 }
 
 /// The new price of one listing row against its blueprint's pro-floor groups:
-/// whole PKN (prices are shown as digits only), at least 1.
+/// whole PKN (prices are shown as digits only), never below the lowest
+/// automatic price.
 pub fn plan_row(row: &Value, groups: &[Value]) -> Repricing {
     plan_row_for(row, groups, pokoin_external::ct_fees::Channel::Direct)
 }
@@ -93,7 +94,9 @@ pub fn plan_row_for(row: &Value, groups: &[Value], channel: pokoin_external::ct_
         old_pkn: row["price_pkn"].as_f64().unwrap_or(0.0),
         new_pkn: matched
             .and_then(|pkn| rule.net_pkn(pkn, channel))
-            .map(|pkn| pkn.round().max(1.0)),
+            .map(pokoin_external::pricing::lowest_auto_price),
+        // The ask Pokoin writes to CardTrader: not this rule's business, so it
+        // keeps its own whole-PKN floor of 1 PKN.
         ct_pkn: matched.map(|pkn| pkn.round().max(1.0)),
     }
 }

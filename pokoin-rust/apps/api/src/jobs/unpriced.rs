@@ -3,8 +3,9 @@
 //! Prices one seller's listings that are paused only because they have no
 //! price (Card Rails lists a copy it could not quote as `paused` at 0 PKN) at
 //! Pokoin's CardTrader reference price from the price store
-//! (`facet_store::listing_price`), and puts them on sale. A listing with no
-//! matching CardTrader offer stays paused at 0.
+//! (`facet_store::listing_price`, never below the lowest automatic price), and
+//! puts them on sale. A listing with no matching CardTrader offer stays paused
+//! at 0.
 //!
 //! A dry run unless `--apply`: it prints how many listings get a price and
 //! the stock value, and `--csv` lists every listing with its new price. With

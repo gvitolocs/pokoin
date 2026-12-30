@@ -321,8 +321,8 @@ pub fn item_from_listing(row: &Value) -> PriceItem {
 
 /// The CardTrader reference price of a listing row in whole PKN (prices are
 /// digits only, D000014): the matching ask net of CardTrader's commission
-/// (`ct_fees`), or `None` without a matching offer or for a graded, signed or
-/// altered copy.
+/// (`ct_fees`), never below the lowest automatic price, or `None` without a
+/// matching offer or for a graded, signed or altered copy.
 pub fn listing_price(hit: &StoreHit, row: &Value, seller: Option<crate::ct_fees::Channel>) -> Option<f64> {
     let item = item_from_listing(row);
     if item.one_of_a_kind() {
@@ -333,7 +333,7 @@ pub fn listing_price(hit: &StoreHit, row: &Value, seller: Option<crate::ct_fees:
     let channel = seller.or_else(|| hit.basis_of(&item).map(Basis::channel))?;
     matched
         .and_then(|pkn| crate::ct_fees::rule().net_pkn(pkn, channel))
-        .map(|pkn| pkn.round().max(1.0))
+        .map(crate::pricing::lowest_auto_price)
 }
 
 /// One query: the game's last run and the store rows of these cards. A left

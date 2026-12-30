@@ -1,7 +1,9 @@
 import { createMemo, createSignal, For, Show } from 'solid-js';
 import {
+  formatLocal,
   localizeStrategyName,
   localToPkn,
+  LOWEST_AUTO_PRICE_PKN,
   nameProblem,
   pknToLocal,
   PRICER_ACTIONS,
@@ -116,6 +118,9 @@ export function createStrategyEditor(options = {}) {
     if (source === 'pokoin' && basis === 'sold') return 'Sales on Pokoin in the last 90 days.';
     return '';
   };
+  // The line under "Never below": nothing automatic goes under 4 PKN, which is
+  // two euro cents — in the currency this seller reads.
+  const floorNote = () => formatLocal(pknToLocal(LOWEST_AUTO_PRICE_PKN, ctx()), ctx());
 
   function edit(patch) {
     setDraft({ ...draft(), ...patch });
@@ -247,6 +252,7 @@ export function createStrategyEditor(options = {}) {
     togglesTitle,
     allExactOn,
     basisHint,
+    floorNote,
     edit,
     setAllExact,
     open,
@@ -624,6 +630,7 @@ export default function StrategyEditor(props) {
           <label class="ps-field">
             <span>Never below ({ctx().code})</span>
             <MoneyInput value={editor.draft().minPkn} ctx={ctx()} onValue={(minPkn) => editor.edit({ minPkn })} />
+            <span class="pricer-hint">Automatic prices never go below {editor.floorNote()}.</span>
           </label>
         </div>
         <label class="ps-field ps-check">
