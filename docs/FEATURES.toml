@@ -551,8 +551,12 @@ status = "partial"
 id = "forum-chat-social"
 name = "Users post in the forum, message each other, comment on news"
 money = false
-entry = ["solid/src/pages/Messages.jsx"]
-proof = ["pokoin-rust/crates/accounts/tests/router_contract.rs"]
+entry = ["solid/src/pages/Messages.jsx", "solid/src/components/ChatDock.jsx", "solid/src/components/ChatPresence.jsx", "solid/src/lib/chat-thread.js", "market/src/chat-presence.js", "market/src/chat-active.js", "market/src/chat-client.js", "pokoin-rust/crates/accounts/src/handlers/chat.rs", "pokoin-rust/crates/accounts/src/domain/presence.rs", "pokoin-rust/crates/accounts/src/presence_store.rs", "solid/src/components/profile/SellerShippingSettings.jsx"]
+proof = ["pokoin-rust/crates/accounts/tests/router_contract.rs", "market/src/chat-presence.test.js::the day is the reader's, so a zone can move an instant to today", "market/src/chat-active.test.js::the listeners remember input, and the flag needs a visible page with it", "pokoin-rust/crates/accounts/src/domain/presence.rs::the_online_window_closes_after_150_seconds", "pokoin-rust/crates/accounts/src/domain/presence.rs::hidden_on_either_side_answers_nothing", "pokoin-rust/crates/accounts/tests/member_presence_flow.rs::one_write_per_member_per_minute", "pokoin-rust/crates/accounts/tests/member_presence_flow.rs::the_switch_hides_both_ways"]
+# "online" and "last seen" answer on the chat call itself, so the flow adds no request, no timer and no
+# socket. Only a conversation is a window on it: never a profile, a listing or a public answer, and the
+# member's own switch (profile, on by default) hides it in both directions. A missing table, a slow read
+# or a refused write leaves the conversation exactly as it was.
 status = "partial"
 
 [[flow]]

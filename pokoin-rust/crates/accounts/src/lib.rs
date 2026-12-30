@@ -47,6 +47,7 @@ pub mod handlers;
 pub mod http;
 pub mod identity;
 pub mod poko_brain;
+pub mod presence_store;
 pub mod r2;
 pub mod rate_limit;
 pub mod sql;

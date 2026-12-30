@@ -259,7 +259,7 @@ SPA and `/api/marketplace-home?v=rising-month` (Worker strips `?v=`).
 | --- | --- | --- |
 | Top bar | Search | Autocomplete → card page; submit → `/marketplace/search`. Popup and search page split **Singles / Product / Users**. Rows match CardTrader **density** (set mark, thumb, bold `Name - number`, expansion `#n`) on the dark gold chrome. Spec: [CHROME.md](CHROME.md#header-search-cardtrader-style-rows). |
 | Top bar | Logo | Marketplace home |
-| Top bar | Messages | `/messages` (Poko chat + buyer/seller threads) |
+| Top bar | Messages | `/messages` (Poko chat + buyer/seller threads). A person thread says **online** with a green dot, or **last seen …** (the viewer's own zone, 24-hour clock): it rides on `GET /api/chat` (`action=list`, `action=get`) as `presence`, never a request, timer or socket of its own. `active=1` marks a page a person is actually using and sending a message marks it too; one write per member per minute lands in `public.member_presence` (177, writer). Nothing is said for Poko, for a member who hides their own, or by a member who hides theirs. Spec: [POKO_CHAT.md](POKO_CHAT.md). |
 | Top bar | Dashboard | `/dashboard` (seller overview) |
 | Top bar | Competitive | `/marketplace/competitive` (live Limitless backend + Pokoin CDN assets) |
 | Top bar | PKN chip | `/wallet` (MetaMask + PokoinPoS `26062026`) |

@@ -34,6 +34,9 @@ export function createChatThread({ peerUid, peer = () => '', signedIn, getBearer
   const [settled, setSettled] = createSignal(() => cachedFor(key()).events.length > 0);
   const [error, setError] = createSignal(() => (key(), ''));
   const [person, setPerson] = createSignal(() => (key(), null));
+  // Who is here, as the thread's own answer says it: null until a page arrives
+  // that knows, and null again for a peer whose presence is not shared.
+  const [presence, setPresence] = createSignal(() => (key(), null));
   let log = null;
   let pinBottom = true;
   let olderLock = false;
@@ -66,6 +69,7 @@ export function createChatThread({ peerUid, peer = () => '', signedIn, getBearer
           setHasMore(more);
           setEvents(mergeChatEvents(current, page));
           if (result.peer) setPerson(() => result.peer);
+          setPresence(() => (result.presence && typeof result.presence === 'object' ? result.presence : null));
           remember(result, page, more, peerName);
           setError('');
         } catch (err) {
@@ -124,6 +128,7 @@ export function createChatThread({ peerUid, peer = () => '', signedIn, getBearer
   return {
     events,
     person,
+    presence,
     hasMore,
     settled,
     error,

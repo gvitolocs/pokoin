@@ -23,6 +23,7 @@ import AuthLink from '../components/AuthLink.jsx';
 import Avatar from '../components/Avatar.jsx';
 import ChatListingTag from '../components/ChatListingTag.jsx';
 import ChatPhotos from '../components/ChatPhotos.jsx';
+import { OnlineAvatar, PresenceLine } from '../components/ChatPresence.jsx';
 import ChatRankedList from '../components/ChatRankedList.jsx';
 import ChatText from '../components/ChatText.jsx';
 import PokoPriceDropAlertCard from '../components/PokoPriceDropAlertCard.jsx';
@@ -177,7 +178,13 @@ export default function Messages() {
               <For each={rows()} keyed={(row) => row.pairKey}>
                 {(row) => (
                   <a class="messages-row" href={`/messages/${encodeURIComponent(row().peerUsername)}`}>
-                    <Avatar src={chatPersonPhoto(row())} seed={row().peerUid} name={chatPersonName(row())} size={42} />
+                    <OnlineAvatar
+                      photoUrl={chatPersonPhoto(row())}
+                      seed={row().peerUid}
+                      name={chatPersonName(row())}
+                      size={42}
+                      presence={row().presence}
+                    />
                     <span class="messages-row-copy"><strong>{chatPersonName(row())}</strong><span>{row().preview || 'Start the conversation'}</span></span>
                     <span class="messages-row-meta">
                       <time>{chatTime(row().updatedAt)}</time>
@@ -719,7 +726,7 @@ function HumanConversation(props) {
               <Avatar src={chatPersonPhoto(person())} seed={person()?.uid} name={name()} size={38} />
               <span>
                 <strong>{name()}</strong>
-                <span>Pokoin conversation</span>
+                <PresenceLine presence={thread.presence()} />
               </span>
             </a>
           </header>

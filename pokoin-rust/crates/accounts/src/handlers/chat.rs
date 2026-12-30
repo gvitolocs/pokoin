@@ -23,11 +23,13 @@ use crate::domain::chat::{
     pair_key_for, preview_for_event, profile_from_user, serialize_event, unread_for,
     validate_amount_pkn, EVENT_PAGE, EVENT_PAYMENT, EVENT_TEXT,
 };
+use crate::domain::presence;
 use crate::error::{ApiError, Result};
 use crate::firestore::{
     new_document_id, Direction, DocData, Document, DocumentRef, Firestore, Query as FirestoreQuery,
     Value,
 };
+use crate::presence_store;
 use crate::state::DomainState;
 
 use super::{json_with_cors, method_not_allowed, parse_body, require_claims, string_field};
@@ -238,6 +240,12 @@ async fn chat_inner(
         .unwrap_or("list")
         .to_string();
 
+    // `active=1` is the page saying that a person is using it right now, which
+    // is the only thing that counts as being seen: the call itself does not.
+    if presence::marks_active(query.get("active").map(|value| value.as_str())) {
+        presence_store::mark_active(state, &claims.uid);
+    }
+
     let mut my_username = String::new();
     if method == Method::POST {
         my_username = username_for(&firestore, &claims.uid, "").await?;
@@ -320,11 +328,17 @@ async fn chat_inner(
         rows.sort_by_key(|row| std::cmp::Reverse(row.updated_at_ms));
 
         let peer_uids: Vec<String> = rows.iter().map(|row| row.peer_uid.clone()).collect();
-        let profiles = profiles_for(&firestore, &peer_uids).await;
+        let (profiles, seen_rows) = tokio::join!(
+            profiles_for(&firestore, &peer_uids),
+            presence_store::for_members(state, &claims.uid, &peer_uids)
+        );
+        let now_ms = state.clock().now().timestamp_millis();
+        let my_seen = seen_rows.get(&claims.uid).copied().flatten();
         let conversations: Vec<Json> = rows
             .into_iter()
             .map(|row| {
                 let profile = profiles.get(&row.peer_uid);
+                let peer_seen = seen_rows.get(&row.peer_uid).copied().flatten();
                 json!({
                     "pairKey": row.pair_key,
                     "peerUid": row.peer_uid,
@@ -340,6 +354,7 @@ async fn chat_inner(
                         .and_then(|profile| profile.get("photoUrl"))
                         .and_then(Json::as_str)
                         .unwrap_or(""),
+                    "presence": presence::answer(my_seen.as_ref(), peer_seen.as_ref(), now_ms),
                 })
             })
             .collect();
@@ -465,8 +480,16 @@ async fn chat_inner(
             .and_then(|fields| fields.get(&peer_uid).cloned())
             .and_then(|value| value.as_str().map(str::to_string))
             .unwrap_or_default();
-        let profiles = profiles_for(&firestore, std::slice::from_ref(&peer_uid)).await;
+        let (profiles, seen_rows) = tokio::join!(
+            profiles_for(&firestore, std::slice::from_ref(&peer_uid)),
+            presence_store::for_members(state, &claims.uid, std::slice::from_ref(&peer_uid))
+        );
         let profile = profiles.get(&peer_uid);
+        let peer_presence = presence::answer(
+            seen_rows.get(&claims.uid).copied().flatten().as_ref(),
+            seen_rows.get(&peer_uid).copied().flatten().as_ref(),
+            state.clock().now().timestamp_millis(),
+        );
 
         return Ok(json_with_cors(
             StatusCode::OK,
@@ -478,6 +501,7 @@ async fn chat_inner(
                     "displayName": profile.and_then(|p| p.get("displayName")).and_then(Json::as_str).unwrap_or(""),
                     "photoUrl": profile.and_then(|p| p.get("photoUrl")).and_then(Json::as_str).unwrap_or(""),
                 },
+                "presence": peer_presence,
                 "unread": unread,
                 "hasMore": has_more,
                 "events": documents
@@ -685,6 +709,8 @@ async fn chat_inner(
                 })
             })
             .await?;
+        // Sending a message is being here, whatever the page sent with it.
+        presence_store::mark_active(state, &claims.uid);
         return Ok(json_with_cors(StatusCode::OK, json!({ "ok": true })));
     }
 
