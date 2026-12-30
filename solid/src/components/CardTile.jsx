@@ -150,21 +150,33 @@ export default function CardTile(props) {
   // CardTrader-cheapest Ask: a link into the desk buy flow, facet preselected when known.
   const askHref = () => `${deskUrl()}${buyQuery(askView())}`;
 
-  createEffect(() => card(), () => { setAskOverride(null); setNote(''); });
+  createEffect(() => card(), () => { cancelWarm(); warmed = false; setAskOverride(null); setNote(''); });
 
   const askFlow = createAskFlow({ onAdd: addCartItem });
 
   let warmed = false;
+  let warmTimer = 0;
+  function cancelWarm() {
+    if (warmTimer) {
+      clearTimeout(warmTimer);
+      warmTimer = 0;
+    }
+  }
   function prepare() {
     handOffCard(card());
-    if (warmed) return;
-    warmed = true;
-    // The exact URL the desk scan asks for, so the desk reuses this download.
+    if (warmed || warmTimer) return;
+    // Defer the full-res desk scan preload past the hover-zoom window so sweeping
+    // across a grid never stalls the zoom animation with synchronous image decodes.
     const url = deskArtUrl(card());
-    if (url) {
+    if (!url) return;
+    warmTimer = setTimeout(() => {
+      warmTimer = 0;
+      if (warmed) return;
+      warmed = true;
       const img = new Image();
+      img.decoding = 'async';
       img.src = url;
-    }
+    }, 150);
   }
 
   // `currency` pins the label to one local fiat (the public landing shows the visitor's currency).
@@ -299,6 +311,7 @@ export default function CardTile(props) {
               onDragStart={(event) => writeListingDrag(event, select?.dragPayload(card()) || cardReference(card()))}
               onClick={openDesk}
               onPointerEnter={prepare}
+              onPointerLeave={cancelWarm}
               onFocus={prepare}
             >
               <span class="sr-only">{hiddenIdentity()}</span>

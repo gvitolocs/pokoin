@@ -10,7 +10,7 @@ import { languageFlagSrc, rarityAssetForName } from '@market/filter-icons.js';
 import { rarityIconSrc } from '@market/listing-meta.js';
 import { setSeoTitle } from '@market/seo.js';
 import { setDeskSkeletonCount } from '@market/set-desk-preview.js';
-import { expansionLogoSrc, eraHref, tcgEra } from '@market/set-logos.js';
+import { expansionLogoSrc, tcgEra } from '@market/set-logos.js';
 import { defaultExpansionSort, expansionTilesReady, hasOfficialSetList } from '@market/set-official-lists.js';
 import { computeSetOwnership } from '@market/set-ownership.js';
 import { Action, track } from '@market/track.js';
@@ -22,7 +22,6 @@ import CardSelectGrid from '../components/CardSelectGrid.jsx';
 import CardTile from '../components/CardTile.jsx';
 import { SkeletonTile } from '../components/Carousel.jsx';
 import { Alert, EmptyDesk } from '../components/Desk.jsx';
-import SeoCrumbs from '../components/desk/SeoCrumbs.jsx';
 import SeoHead from '../components/SeoHead.jsx';
 import { rememberView, restoreScroll, restoredView } from '../lib/scroll-restore.js';
 
@@ -87,9 +86,6 @@ function ListIcon() {
   );
 }
 
-function sameCrumbs(a, b) {
-  return JSON.stringify(a) === JSON.stringify(b);
-}
 
 /** The payload without its card list (the cards are their own signal). */
 function infoOf(payload) {
@@ -309,7 +305,6 @@ function SetDesk(props) {
     || listed() !== 'any'
     || sort() !== defaultSort();
   const eraName = () => tcgEra(info()?.expansion || { slug, name: name(), set: name() });
-  const eraPath = () => (eraName() ? eraHref(eraName()) : '');
   const ledeText = () => (loading()
     ? 'Loading cards…'
     : `${(deskTotal() || shown().length).toLocaleString()} cards${eraName() ? ` in ${eraName()}` : ''}.`);
@@ -344,14 +339,6 @@ function SetDesk(props) {
       rememberView(href, state);
     },
   );
-
-  // One list per distinct trail: SeoCrumbs keys its links by object identity.
-  const crumbs = createMemo(() => [
-    { name: 'Marketplace', href: '/marketplace' },
-    { name: 'Sets', href: '/marketplace/sets' },
-    eraName() && eraPath() ? { name: eraName(), href: eraPath() } : null,
-    { name: name() },
-  ], { equals: sameCrumbs });
 
   const sortOptions = () => [
     ...(officialSort() ? [{ value: 'official', label: 'Official', icon: 'official' }] : []),
@@ -389,7 +376,6 @@ function SetDesk(props) {
   return (
     <div class="page desk set-desk" aria-busy={loading() ? 'true' : undefined}>
       <SeoHead title={setSeoTitle(name())} description={ledeText()} canonical={`/marketplace/sets/${slug}`} />
-      <SeoCrumbs items={crumbs()} />
       <form
         class="set-browse"
         onSubmit={(event) => event.preventDefault()}
