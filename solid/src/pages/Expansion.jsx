@@ -18,6 +18,7 @@ import { signedIn } from '../stores/auth.js';
 import { ownedCardIndex } from '../stores/owned-cards.js';
 import ExpansionMark from '../components/ExpansionMark.jsx';
 import FilterMenu from '../components/FilterMenu.jsx';
+import SetOwnershipBadge from '../components/SetOwnershipBadge.jsx';
 import CardSelectGrid from '../components/CardSelectGrid.jsx';
 import CardTile from '../components/CardTile.jsx';
 import { SkeletonTile } from '../components/Carousel.jsx';
@@ -376,38 +377,42 @@ function SetDesk(props) {
     ...rarities().map((value) => ({ value, label: value, iconSrc: rarityAssetForName(value) })),
   ];
 
+  function trackHeroSpotlight(event) {
+    const el = event.currentTarget;
+    if (!el || typeof el.getBoundingClientRect !== 'function') return;
+    const rect = el.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const x = Math.round(((event.clientX - rect.left) / rect.width) * 100);
+    const y = Math.round(((event.clientY - rect.top) / rect.height) * 100);
+    el.style.setProperty('--mx', `${Math.max(0, Math.min(100, x))}%`);
+    el.style.setProperty('--my', `${Math.max(0, Math.min(100, y))}%`);
+  }
+
+  function clearHeroSpotlight(event) {
+    const el = event.currentTarget;
+    if (!el) return;
+    el.style.removeProperty('--mx');
+    el.style.removeProperty('--my');
+  }
+
   return (
     <div class="page desk set-desk" aria-busy={loading() ? 'true' : undefined}>
       <SeoHead title={setSeoTitle(name())} description={ledeText()} canonical={`/marketplace/sets/${slug}`} />
       <SeoCrumbs items={crumbs()} />
       <PageHead
+        class="set-hero-head"
         kicker="Set"
         title={name()}
         printFlag={printFlag()}
+        onPointerMove={trackHeroSpotlight}
+        onPointerLeave={clearHeroSpotlight}
         meta={
-          <Show when={!loading() && ownership().total > 0}>
-            <div
-              class={['set-owned', { 'is-complete': ownership().complete }]}
-              role="status"
-              title={ownershipTitle()}
-            >
-              <span class="set-owned-text">
-                <strong>{ownership().owned.toLocaleString()}</strong>
-                {` owned of ${ownership().total.toLocaleString()}`}
-              </span>
-              <span
-                class="set-owned-track"
-                role="progressbar"
-                aria-label="Set completion"
-                aria-valuemin={0}
-                aria-valuemax={ownership().total}
-                aria-valuenow={ownership().owned}
-              >
-                <span class="set-owned-fill" style={{ width: `${ownership().percent}%` }} />
-              </span>
-              <span class="set-owned-pct">{`${ownership().percent}%`}</span>
-            </div>
-          </Show>
+          <SetOwnershipBadge
+            loading={loading()}
+            stats={ownership()}
+            signedIn={signedIn()}
+            title={ownershipTitle()}
+          />
         }
         titleMark={showTitleMark() ? (
           /* Trainer Kit halves: the mascot stamp is the set mark (ExpansionMark). */
