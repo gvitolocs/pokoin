@@ -7860,34 +7860,41 @@ span.shop-flag {
   cursor: grab;
 }
 
-/* The set mark beside the H1: a quiet badge, not the glowing filter toggle. Its
-   own frame so it pairs with the circular print flag on the other side. Scoped to
-   the title row because a bare `.set-shortcut` is resized at every breakpoint
-   elsewhere, and this mark should hold still with the type. */
+/* The set mark beside the H1: bare symbol with no background box or glow.
+   Scoped to the title row because a bare `.set-shortcut` is resized at every
+   breakpoint elsewhere, and this mark should hold still with the type. */
 .page-title .set-title-mark {
   flex: none;
-  width: 2.35rem;
-  height: 2.35rem;
+  width: auto;
+  height: 2.1rem;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 10px;
-  border-color: var(--g5);
-  background: var(--g2);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .page-title .set-title-mark .set-sym {
   width: auto;
-  height: auto;
-  max-width: 100%;
-  max-height: 100%;
+  height: 100%;
+  max-width: 3.2rem;
   object-fit: contain;
 }
 
-/* A satellite set with no symbol art (EB-05 → EHEV) keeps the dark code plate,
-   sized up so it reads as a badge next to the title rather than a list-row chip. */
+.page-title .set-title-mark:hover .set-shortcut-sym {
+  filter: none;
+}
+
+/* A satellite set with no symbol art (EB-05 → EHEV) renders as a hollow code
+   tag beside the title with no filled background box. */
 .page-title .set-title-mark:has(.set-shortcut-code) {
-  border-radius: 0.5rem;
+  width: auto;
+  height: auto;
+  padding: 0.2rem 0.45rem;
+  border: 1px solid var(--g5);
+  border-radius: 0.45rem;
+  background: transparent;
 }
 
 .page-title .set-title-mark .set-shortcut-code {
