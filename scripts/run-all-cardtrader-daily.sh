@@ -540,8 +540,8 @@ if [[ "${POKOIN_DAILY_SELLER_INDEX:-on}" == on && -f "$CTBOOK_BIN" && -x "$CTBOO
   run_stage seller-index "${POKOIN_DAILY_MEM_SELLER_INDEX:-2G}" --     "$CTBOOK_BIN" index "$POKOIN_CATALOG_RUN_ROOT/listing-books" --jobs "${POKOIN_CT_INDEX_JOBS:-4}" || seller_ix_rc=$?
   if (( seller_ix_rc == 0 )); then
     seller_day="$(basename "$POKOIN_CATALOG_RUN_ROOT")"
-    if [[ "$seller_day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && [[ -x scripts/load-cardtrader-seller-stock.sh ]]; then
-      POKOIN_CTBOOK_BIN="$CTBOOK_BIN" scripts/load-cardtrader-seller-stock.sh         "$POKOIN_CATALOG_RUN_ROOT/listing-books" "$seller_day" ||         echo "run-all-cardtrader-daily: seller-index pg-copy load failed (non-fatal)" >&2
+    if [[ "$seller_day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && [[ -f scripts/load-cardtrader-seller-stock.sh ]]; then
+      POKOIN_CTBOOK_BIN="$CTBOOK_BIN" bash scripts/load-cardtrader-seller-stock.sh         "$POKOIN_CATALOG_RUN_ROOT/listing-books" "$seller_day" ||         echo "run-all-cardtrader-daily: seller-index pg-copy load failed (non-fatal)" >&2
     fi
   else
     echo "run-all-cardtrader-daily: seller-index exited $seller_ix_rc (non-fatal)" >&2
@@ -650,8 +650,8 @@ fi
 if (( dump_check_result != 0 )); then
   echo "run-all-cardtrader-daily: $dump_check_summary" >&2
 fi
-if [[ "${POKOIN_DAILY_PRUNE:-on}" == on && -x scripts/prune-cardtrader-daily.sh ]]; then
-  scripts/prune-cardtrader-daily.sh "$(dirname "$POKOIN_CATALOG_RUN_ROOT")" ||     echo "run-all-cardtrader-daily: prune-cardtrader-daily failed (non-fatal)" >&2
+if [[ "${POKOIN_DAILY_PRUNE:-on}" == on && -f scripts/prune-cardtrader-daily.sh ]]; then
+  bash scripts/prune-cardtrader-daily.sh "$(dirname "$POKOIN_CATALOG_RUN_ROOT")" ||     echo "run-all-cardtrader-daily: prune-cardtrader-daily failed (non-fatal)" >&2
 fi
 notify "$result"
 exit "$result"
