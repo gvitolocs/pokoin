@@ -1,0 +1,251 @@
+{{ define "pokoin.email.subject" -}}
+[Pokoin · {{ if .CommonLabels.severity }}{{ .CommonLabels.severity | toUpper }}{{ else }}ALERT{{ end }}] {{ if .CommonAnnotations.summary }}{{ .CommonAnnotations.summary }}{{ else }}{{ .CommonLabels.alertname }}{{ with .CommonLabels.host }} on {{ . }}{{ end }}{{ end }}{{ if gt (len .Alerts) 1 }} (+{{ len .Alerts }} alerts){{ end }}
+{{- end }}
+
+{{ define "pokoin.email.text" -}}
+POKOIN INFRASTRUCTURE ALERTS
+============================================================
+Status:   {{ if eq .Status "resolved" }}RESOLVED{{ else }}FIRING ({{ .Alerts.Firing | len }} active){{ end }}
+Severity: {{ if .CommonLabels.severity }}{{ .CommonLabels.severity | toUpper }}{{ else }}INFO{{ end }}
+{{ with .CommonLabels.host }}Host:     {{ . }}
+{{ end -}}
+------------------------------------------------------------
+{{ range .Alerts }}
+[{{ .Status | toUpper }}] {{ if .Annotations.summary }}{{ .Annotations.summary }}{{ else }}{{ .Labels.alertname }}{{ end }}
+{{ with .Annotations.description }}{{ . }}
+{{ end -}}
+  Alert:     {{ .Labels.alertname }}
+{{ with .Labels.host }}  Host:      {{ . }}
+{{ end -}}
+{{ with .Labels.component }}  Component: {{ . }}
+{{ end -}}
+{{ with .Labels.name }}  Unit:      {{ . }}
+{{ end -}}
+{{ with .Labels.mountpoint }}  Mount:     {{ . }}
+{{ end -}}
+  Started:   {{ .StartsAt.UTC.Format "2006-01-02 15:04:05 UTC" }}
+{{ if eq .Status "resolved" }}  Resolved:  {{ .EndsAt.UTC.Format "2006-01-02 15:04:05 UTC" }}
+{{ end -}}
+{{ with .Annotations.runbook }}  Check:     {{ . }}
+{{ end -}}
+{{ end }}
+------------------------------------------------------------
+Grafana Overview: http://100.96.218.60:3000/d/pokoin-infra-overview/pokoin-fleet-and-services-overview
+Pokoin Infrastructure · Prometheus & Grafana
+{{- end }}
+
+{{ define "pokoin.email.html" -}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="supported-color-schemes" content="dark">
+  <title>{{ template "pokoin.email.subject" . }}</title>
+  <style type="text/css">
+    body, table, td, p, a, span { -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }
+    a, a:link, a:visited, a:hover, a:active { text-decoration: none !important; border: 0 !important; }
+    u + #body a { text-decoration: none !important; }
+  </style>
+</head>
+<body id="body" style="margin:0;padding:0;background-color:#0b0d12;color:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+  <!-- Hidden Gmail / Mail inbox preheader -->
+  <div style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;">
+    {{- if eq .Status "resolved" }}RESOLVED · Recovery confirmed — {{ else }}FIRING · Action needed — {{ end -}}
+    {{- if .CommonAnnotations.description }}{{ .CommonAnnotations.description }}{{ else if .CommonAnnotations.summary }}{{ .CommonAnnotations.summary }}{{ else }}{{ .CommonLabels.alertname }}{{ end -}}
+    &#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;
+  </div>
+
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#0b0d12;margin:0;padding:28px 14px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="600" cellspacing="0" cellpadding="0" border="0" style="width:100%;max-width:600px;background-color:#121621;border:1px solid #242b3d;border-radius:16px;overflow:hidden;">
+          <!-- Top status accent stripe -->
+          <tr>
+            {{- if eq .Status "resolved" }}
+            <td style="height:4px;line-height:4px;font-size:4px;background-color:#22c55e;">&nbsp;</td>
+            {{- else if eq .CommonLabels.severity "critical" }}
+            <td style="height:4px;line-height:4px;font-size:4px;background-color:#ef4444;">&nbsp;</td>
+            {{- else }}
+            <td style="height:4px;line-height:4px;font-size:4px;background-color:#f5c542;">&nbsp;</td>
+            {{- end }}
+          </tr>
+
+          <!-- Pokoin Brand Header -->
+          <tr>
+            <td style="padding:22px 26px 18px 26px;border-bottom:1px solid #1e2436;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                <tr>
+                  <td align="left" valign="middle">
+                    <table role="presentation" cellspacing="0" cellpadding="0" border="0">
+                      <tr>
+                        <td valign="middle" style="width:30px;height:30px;border-radius:999px;background-color:#27200d;border:1.5px solid #f5c542;text-align:center;font-size:15px;font-weight:800;color:#f5c542;line-height:28px;">P</td>
+                        <td style="padding-left:10px;" valign="middle">
+                          <div style="font-size:15px;font-weight:800;letter-spacing:0.08em;color:#f8fafc;line-height:1.1;">POKOIN</div>
+                          <div style="font-size:10px;font-weight:600;letter-spacing:0.14em;color:#94a3b8;text-transform:uppercase;margin-top:2px;">Infrastructure Alerts</div>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                  <td align="right" valign="middle">
+                    {{- if eq .Status "resolved" }}
+                    <span style="display:inline-block;padding:5px 11px;border-radius:999px;background-color:#0f2419;border:1px solid #1f5c3a;color:#86efac;font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;">&#10003;&nbsp;Resolved</span>
+                    {{- else if eq .CommonLabels.severity "critical" }}
+                    <span style="display:inline-block;padding:5px 11px;border-radius:999px;background-color:#2a1215;border:1px solid #7f1d1d;color:#fca5a5;font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;">&#9679;&nbsp;Critical</span>
+                    {{- else }}
+                    <span style="display:inline-block;padding:5px 11px;border-radius:999px;background-color:#291f0d;border:1px solid #6b4e16;color:#fcd34d;font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;">&#9679;&nbsp;Warning</span>
+                    {{- end }}
+                    {{- with .CommonLabels.host }}
+                    <span style="display:inline-block;margin-left:6px;padding:5px 10px;border-radius:999px;background-color:#1a2030;border:1px solid #2d364d;color:#cbd5e1;font-size:11px;font-weight:600;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;">{{ . }}</span>
+                    {{- end }}
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Hero Incident Summary -->
+          <tr>
+            <td style="padding:22px 26px 8px 26px;">
+              <div style="font-size:20px;font-weight:700;color:#f8fafc;line-height:1.3;">
+                {{- if .CommonAnnotations.summary -}}
+                  {{ .CommonAnnotations.summary }}
+                {{- else -}}
+                  {{ .CommonLabels.alertname }}{{ with .CommonLabels.host }} on {{ . }}{{ end }}
+                {{- end -}}
+              </div>
+              <div style="font-size:13px;color:#94a3b8;margin-top:6px;line-height:1.5;">
+                {{- if eq .Status "resolved" -}}
+                  Incident recovered cleanly &middot; {{ len .Alerts.Resolved }} alert{{ if ne (len .Alerts.Resolved) 1 }}s{{ end }} resolved
+                {{- else -}}
+                  {{ len .Alerts.Firing }} active alert{{ if ne (len .Alerts.Firing) 1 }}s{{ end }} requiring attention
+                {{- end -}}
+                {{- with .CommonLabels.component }} &middot; Component: <span style="color:#e2e8f0;font-weight:600;">{{ . }}</span>{{ end -}}
+              </div>
+            </td>
+          </tr>
+
+          <!-- Alert Cards -->
+          <tr>
+            <td style="padding:12px 26px 10px 26px;">
+              {{ range .Alerts }}
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#171c29;border:1px solid #252e42;border-radius:12px;margin-bottom:14px;">
+                <tr>
+                  <td style="padding:16px 18px;">
+                    <!-- Card Title + State -->
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                      <tr>
+                        <td align="left" valign="middle" style="font-size:14px;font-weight:700;color:#f8fafc;line-height:1.35;">
+                          {{ if .Annotations.summary }}{{ .Annotations.summary }}{{ else }}{{ .Labels.alertname }}{{ end }}
+                        </td>
+                        <td align="right" valign="middle" style="white-space:nowrap;padding-left:10px;">
+                          {{- if eq .Status "resolved" }}
+                          <span style="display:inline-block;padding:3px 8px;border-radius:6px;background-color:#0f2419;color:#86efac;font-size:10px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;">Resolved</span>
+                          {{- else if eq .Labels.severity "critical" }}
+                          <span style="display:inline-block;padding:3px 8px;border-radius:6px;background-color:#2a1215;color:#fca5a5;font-size:10px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;">Firing</span>
+                          {{- else }}
+                          <span style="display:inline-block;padding:3px 8px;border-radius:6px;background-color:#291f0d;color:#fcd34d;font-size:10px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;">Firing</span>
+                          {{- end }}
+                        </td>
+                      </tr>
+                    </table>
+
+                    {{ with .Annotations.description }}
+                    <div style="font-size:13px;color:#cbd5e1;line-height:1.55;margin-top:8px;">
+                      {{ . }}
+                    </div>
+                    {{ end }}
+
+                    <!-- Structured Metadata Grid -->
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-top:14px;border-top:1px solid #22293b;padding-top:10px;">
+                      <tr>
+                        <td width="110" style="padding:4px 0;font-size:11px;font-weight:600;color:#64748b;text-transform:uppercase;letter-spacing:0.06em;">Rule</td>
+                        <td style="padding:4px 0;font-size:12px;color:#e2e8f0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;">{{ .Labels.alertname }}</td>
+                      </tr>
+                      {{ with .Labels.host }}
+                      <tr>
+                        <td width="110" style="padding:4px 0;font-size:11px;font-weight:600;color:#64748b;text-transform:uppercase;letter-spacing:0.06em;">Host</td>
+                        <td style="padding:4px 0;font-size:12px;color:#e2e8f0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;">{{ . }}</td>
+                      </tr>
+                      {{ end }}
+                      {{ with .Labels.name }}
+                      <tr>
+                        <td width="110" style="padding:4px 0;font-size:11px;font-weight:600;color:#64748b;text-transform:uppercase;letter-spacing:0.06em;">Unit</td>
+                        <td style="padding:4px 0;font-size:12px;color:#f5c542;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;">{{ . }}</td>
+                      </tr>
+                      {{ end }}
+                      {{ with .Labels.mountpoint }}
+                      <tr>
+                        <td width="110" style="padding:4px 0;font-size:11px;font-weight:600;color:#64748b;text-transform:uppercase;letter-spacing:0.06em;">Mount</td>
+                        <td style="padding:4px 0;font-size:12px;color:#e2e8f0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;">{{ . }}</td>
+                      </tr>
+                      {{ end }}
+                      {{ if and .Labels.instance (eq .Labels.job "blackbox_http") }}
+                      <tr>
+                        <td width="110" style="padding:4px 0;font-size:11px;font-weight:600;color:#64748b;text-transform:uppercase;letter-spacing:0.06em;">Endpoint</td>
+                        <td style="padding:4px 0;font-size:12px;color:#e2e8f0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;">{{ .Labels.instance }}</td>
+                      </tr>
+                      {{ end }}
+                      <tr>
+                        <td width="110" style="padding:4px 0;font-size:11px;font-weight:600;color:#64748b;text-transform:uppercase;letter-spacing:0.06em;">Started</td>
+                        <td style="padding:4px 0;font-size:12px;color:#cbd5e1;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;">{{ .StartsAt.UTC.Format "2006-01-02 15:04:05 UTC" }}</td>
+                      </tr>
+                      {{ if eq .Status "resolved" }}
+                      <tr>
+                        <td width="110" style="padding:4px 0;font-size:11px;font-weight:600;color:#64748b;text-transform:uppercase;letter-spacing:0.06em;">Resolved</td>
+                        <td style="padding:4px 0;font-size:12px;color:#86efac;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;">{{ .EndsAt.UTC.Format "2006-01-02 15:04:05 UTC" }}</td>
+                      </tr>
+                      {{ end }}
+                    </table>
+
+                    {{ with .Annotations.runbook }}
+                    <div style="margin-top:12px;padding:10px 12px;background-color:#0e121b;border:1px solid #222a3d;border-radius:8px;">
+                      <div style="font-size:10px;font-weight:700;letter-spacing:0.1em;color:#f5c542;text-transform:uppercase;margin-bottom:4px;">Quick Check</div>
+                      <div style="font-size:12px;color:#e2e8f0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:break-all;line-height:1.45;">{{ . }}</div>
+                    </div>
+                    {{ end }}
+                  </td>
+                </tr>
+              </table>
+              {{ end }}
+            </td>
+          </tr>
+
+          <!-- Primary CTA -->
+          <tr>
+            <td style="padding:4px 26px 24px 26px;" align="left">
+              <table role="presentation" cellspacing="0" cellpadding="0" border="0">
+                <tr>
+                  <td style="border-radius:10px;background-color:#f5c542;">
+                    <a href="http://100.96.218.60:3000/d/pokoin-infra-overview/pokoin-fleet-and-services-overview" target="_blank" style="display:inline-block;padding:11px 20px;font-size:13px;font-weight:700;color:#0b0d12;text-decoration:none;text-decoration:none !important;border:0;border-radius:10px;">
+                      <span style="color:#0b0d12;text-decoration:none;">Open Grafana Overview</span>
+                    </a>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Clean Pokoin Footer (no Alertmanager branding, no underlined links) -->
+          <tr>
+            <td style="padding:14px 26px;background-color:#0e121b;border-top:1px solid #1e2436;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                <tr>
+                  <td align="left" style="font-size:11px;color:#64748b;">
+                    Pokoin Infrastructure &middot; Prometheus &amp; Grafana
+                  </td>
+                  <td align="right" style="font-size:11px;color:#475569;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;">
+                    prod / pokoin
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+{{- end }}
