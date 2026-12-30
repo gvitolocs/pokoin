@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 
 const jsx = readFileSync(new URL('./Expansion.jsx', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../../../market/src/desk.css', import.meta.url), 'utf8');
+const styles = readFileSync(new URL('../../../market/src/styles.css', import.meta.url), 'utf8');
 const artist = readFileSync(new URL('./Artist.jsx', import.meta.url), 'utf8');
 const hub = readFileSync(new URL('./PokemonHub.jsx', import.meta.url), 'utf8');
 
@@ -69,4 +70,15 @@ test('the artist and species desks keep the shared browse bar grid', () => {
   assert.match(ruleBody('.set-browse-bar', '(max-width: 720px)'), /display:\s*grid/);
   assert.doesNotMatch(artist, /\bset-desk\b/);
   assert.doesNotMatch(hub, /\bset-desk\b/);
+});
+
+test('the set desk header omits the card-count lede and renders the title icon without a background box', () => {
+  const head = jsx.slice(jsx.indexOf('<PageHead'), jsx.indexOf('</PageHead>'));
+  assert.doesNotMatch(head, /\blede=/);
+  assert.match(jsx, /<SeoHead[^>]*description=\{ledeText\(\)\}/);
+  const markMatch = styles.match(/\.page-title \.set-title-mark\s*\{([^}]*)\}/);
+  assert.ok(markMatch, 'no rule for .page-title .set-title-mark in styles.css');
+  assert.match(markMatch[1], /background:\s*transparent/);
+  assert.match(markMatch[1], /border:\s*0/);
+  assert.doesNotMatch(markMatch[1], /var\(--g2\)/);
 });
