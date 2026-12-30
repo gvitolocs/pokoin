@@ -40,8 +40,8 @@ export function PageHead(props) {
         {props.title}
         {titleMark()}
       </h1>
-      <Show when={meta()}><div class="page-meta">{meta()}</div></Show>
-      <Show when={lede()}><p class="page-lede">{lede()}</p></Show>
+      <Show when={slotFilled(meta)}><div class="page-meta">{meta()}</div></Show>
+      <Show when={slotFilled(lede)}><p class="page-lede">{lede()}</p></Show>
     </div>
   );
   return (

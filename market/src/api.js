@@ -196,11 +196,37 @@ function parseApiText(raw) {
   }
 }
 
+const ownershipMutationListeners = new Set();
+
+/** Subscribe to writes that can change a signed-in user's owned cards (listings, collection, scan, checkout). */
+export function onOwnershipMutation(listener) {
+  if (typeof listener !== 'function') return () => {};
+  ownershipMutationListeners.add(listener);
+  return () => {
+    ownershipMutationListeners.delete(listener);
+  };
+}
+
+function notifyOwnershipMutation() {
+  for (const listener of ownershipMutationListeners) {
+    try {
+      listener();
+    } catch (_) {
+      // Never let a cache subscriber break an API write.
+    }
+  }
+}
+
 export async function getJson(path, options = {}) {
   const { text } = await fetchApiText(localUrl(path, options.game), options, path);
   const data = parseApiText(text);
-  if (options.method && options.method !== 'GET' && /^\/api\/marketplace-listings(?:[?/-]|$)/.test(path)) {
-    inventoryBooks.markStale();
+  if (options.method && options.method !== 'GET') {
+    if (/^\/api\/marketplace-listings(?:[?/-]|$)/.test(path)) {
+      inventoryBooks.markStale();
+    }
+    if (/^\/api\/(marketplace-listings|marketplace-collection|marketplace-scan|scan-batch|marketplace-checkout)(?:[?/-]|$)/.test(path)) {
+      notifyOwnershipMutation();
+    }
   }
   return data;
 }
@@ -4023,6 +4049,40 @@ export function fetchCollectionSummary(token) {
   return getJson('/api/marketplace-collection-summary', {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
+}
+
+/**
+ * Lightweight owned-card-ID index (union of collection holdings + live listings)
+ * with ETag / 304 Not Modified support. Uid comes from the verified bearer only.
+ */
+export async function fetchOwnedCardIds(token, { etag = '' } = {}) {
+  const path = '/api/marketplace-collection-summary?ids=1';
+  const url = localUrl(path);
+  const headers = {
+    Accept: 'application/json',
+    ...gameHeadersForUrl(url, gameRequestHeaders()),
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (etag) headers['If-None-Match'] = etag;
+  const response = await fetch(url, { method: 'GET', headers });
+  const nextEtag = response.headers.get('etag') || '';
+  if (response.status === 304) {
+    return { notModified: true, etag: nextEtag || etag, data: null };
+  }
+  const raw = await response.text();
+  if (!response.ok) {
+    let body = {};
+    try {
+      body = JSON.parse(raw);
+    } catch (_) {
+      body = {};
+    }
+    const error = new Error(body.error || body.message || `Request failed (${response.status})`);
+    error.status = response.status;
+    error.body = body;
+    throw error;
+  }
+  return { notModified: false, etag: nextEtag, data: parseApiText(raw) };
 }
 
 /** Full owned holdings for the MyPokoin Collection tab. Uid comes from the bearer only. */
