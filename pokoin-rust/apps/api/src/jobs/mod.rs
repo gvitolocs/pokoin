@@ -15,6 +15,7 @@ mod net_prices;
 mod off_sale_audit;
 mod pricing_groups;
 mod referral;
+mod refund_probe;
 mod reprice;
 mod search;
 mod unpriced;
@@ -180,6 +181,7 @@ pub async fn run(name: &str) -> Result<()> {
         "eur-orders-sweep" => eur::run(&options).await,
         "referral-reconcile" => referral::run(&options).await,
         "cardtrader-seller-reconcile" => cardtrader::run(&options).await,
+        "cardtrader-refund-probe" => refund_probe::run(&options).await,
         "cardtrader-pro-floor-reprice" => reprice::run(&options).await,
         "cardtrader-facet-prices" => facet_prices::run(&options).await,
         "price-unpriced-listings" => unpriced::run(&options).await,
