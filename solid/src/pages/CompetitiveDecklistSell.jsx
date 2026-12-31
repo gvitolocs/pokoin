@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import { useLocation, useParams } from '@solidjs/router';
 import {
   createListing,
-  fetchCheapestPricePknMap,
+  fetchCheapestPrices,
   fetchExactNameCards,
   fetchPriceCheck,
   fetchPricingStrategies,
@@ -28,6 +28,7 @@ import {
 import {
   buildDeckSellRows,
   computeSellPricePkn,
+  livePriceFields,
   nextDeckSellSort,
   normalizeDeckSections,
   sortDeckSellRows,
@@ -35,13 +36,14 @@ import {
 import { game, gameHref } from '@market/game.js';
 import { inventoryBooks } from '@market/inventory-book.js';
 import {
-  fiatFromPkn,
   formatPkn,
   listingPriceToPkn,
+  moneyFromPkn,
   parseListAmount,
 } from '@market/pkn.js';
 import { formatSellerPrice } from '@market/seller-currency.js';
 import { recordSellerJob } from '@market/seller-power-tools.js';
+import SellPriceSource from '../components/SellPriceSource.jsx';
 import CardArt from '../components/CardArt.jsx';
 import ThumbZoom from '../components/ThumbZoom.jsx';
 import { CompLoading, Flag, NotInSnapshot, PlaceBadge, useAsync } from '../components/CompetitiveNav.jsx';
@@ -75,9 +77,10 @@ function pknToInputValue(pkn, cur) {
   const n = Number(pkn);
   if (!Number.isFinite(n) || n <= 0) return '';
   if (cur === 'PKN') return String(Math.round(n));
-  const fiat = fiatFromPkn(n, cur);
-  if (!Number.isFinite(fiat) || fiat <= 0) return '';
-  return fiat >= 100 ? String(Math.round(fiat)) : fiat.toFixed(2).replace(/\.00$/, '');
+  // The amount a buyer pays (whole euro cents, then the seller's currency), as the price labels show it.
+  const amount = Number(moneyFromPkn(n, cur)?.amount);
+  if (!(amount > 0)) return '';
+  return amount >= 100 ? String(Math.round(amount)) : amount.toFixed(2).replace(/\.00$/, '');
 }
 
 function inputValueToPkn(raw, cur) {
@@ -317,12 +320,12 @@ export default function CompetitiveDecklistSell() {
         return undefined;
       }
       let cancelled = false;
-      fetchCheapestPricePknMap(ids)
-        .then((map) => {
+      fetchCheapestPrices(ids)
+        .then((prices) => {
           if (cancelled) return;
           setRows((current) => current.map((row) => {
-            const liveLow = row.cardId && Number(map?.[row.cardId]) > 0 ? Math.round(Number(map[row.cardId])) : row.liveLowPkn;
-            const next = { ...row, liveLowPkn: liveLow };
+            const live = prices[row.cardId];
+            const next = live ? { ...row, ...livePriceFields(live) } : { ...row };
             if (!row.priceTouched) {
               next.pricePkn = computeFallbackRowPrice(next);
             }
@@ -393,6 +396,14 @@ export default function CompetitiveDecklistSell() {
 
   function updateRow(key, patch) {
     setRows((list) => list.map((row) => (row.key === key ? { ...row, ...patch } : row)));
+  }
+
+  /** Takes a shown price over as the seller's own; the box lights up for a moment. */
+  const [taken, setTaken] = createSignal('');
+  function usePrice(key, pricePkn) {
+    updateRow(key, { pricePkn, priceTouched: true });
+    setTaken('');
+    requestAnimationFrame(() => setTaken(key));
   }
 
   function togglePick(key) {
@@ -605,20 +616,14 @@ export default function CompetitiveDecklistSell() {
     const cid = String(card?.id || '');
     if (!cid) return;
     const scan = imageSrc(card, 'grid') || card.imageUrl || card.gridImageUrl || row.scanUrl;
-    let liveLow = 0;
-    try {
-      const map = await fetchCheapestPricePknMap([cid]);
-      if (map?.[cid] > 0) liveLow = Math.round(map[cid]);
-    } catch (_) {
-      // keep fallback
-    }
-    const nextPrice = computeFallbackRowPrice({ ...row, liveLowPkn: liveLow });
+    const live = livePriceFields((await fetchCheapestPrices([cid]))[cid]);
+    const nextPrice = computeFallbackRowPrice({ ...row, ...live });
     updateRow(row.key, {
       cardId: cid,
       matched: true,
       included: true,
       scanUrl: scan,
-      liveLowPkn: liveLow,
+      ...live,
       pricePkn: row.priceTouched ? row.pricePkn : (nextPrice || row.pricePkn),
       set: card.set || row.set,
       setFullName: card.set || '',
@@ -1040,7 +1045,7 @@ export default function CompetitiveDecklistSell() {
                               </div>
 
                               <div class="deck-sell-price-input-wrap">
-                                <label class="deck-sell-price-box">
+                                <label class={['deck-sell-price-box', { 'is-taken': taken() === row.key }]} title="Your price">
                                   <span class="deck-sell-cur">{cur()}</span>
                                   <input
                                     type="text"
@@ -1055,14 +1060,9 @@ export default function CompetitiveDecklistSell() {
                                   />
                                 </label>
                                 <div class="deck-sell-price-meta">
-                                  <span class={['deck-sell-ref-hint', row.liveLowPkn > 0 ? (row.pricePkn <= row.liveLowPkn ? 'is-comp' : 'is-above') : 'is-ref']}>
-                                    <i class="deck-sell-ref-dot" aria-hidden="true" />
-                                    {row.liveLowPkn > 0
-                                      ? formatSellerPrice(row.liveLowPkn, cur())
-                                      : (row.refPkn > 0 ? `Ref ${formatSellerPrice(row.refPkn, cur())}` : 'Set price')}
-                                  </span>
+                                  <SellPriceSource row={row} currency={cur()} disabled={isListed()} onUse={(pkn) => usePrice(row.key, pkn)} />
                                   <Show when={linePkn() > 0 && row.qty > 1}>
-                                    <strong class="deck-sell-line-tot">{formatSellerPrice(linePkn(), cur())}</strong>
+                                    <strong class="deck-sell-line-tot"><small>×{row.qty}</small> {formatSellerPrice(linePkn(), cur())}</strong>
                                   </Show>
                                 </div>
                               </div>
@@ -1180,17 +1180,19 @@ export default function CompetitiveDecklistSell() {
                               </td>
                               <td class="col-unit">
                                 <input
-                                  class="deck-sell-tbl-price"
+                                  class={['deck-sell-tbl-price', { 'is-taken': taken() === row.key }]}
                                   type="text"
                                   inputmode="decimal"
                                   disabled={isListed()}
-                                  title={row.liveLowPkn > 0 ? `Pokoin low: ${formatSellerPrice(row.liveLowPkn, cur())}` : undefined}
+                                  title="Your price"
+                                  aria-label={`Your price for ${row.name}`}
                                   value={pknToInputValue(row.pricePkn, cur())}
                                   onChange={(e) => updateRow(row.key, {
                                     pricePkn: inputValueToPkn(e.currentTarget.value, cur()),
                                     priceTouched: true,
                                   })}
                                 />
+                                <SellPriceSource row={row} currency={cur()} disabled={isListed()} onUse={(pkn) => usePrice(row.key, pkn)} />
                               </td>
                               <td class="col-tot deck-sell-tbl-total">
                                 {row.pricePkn > 0 ? formatSellerPrice(row.qty * row.pricePkn, cur()) : '—'}
