@@ -183,6 +183,7 @@ export function liveMessages(rows = [], entry = {}, options = {}) {
       rowId: row.id,
       cardId: String(row.cardId || ''),
       name: String(row.name || 'Card'),
+      sellerUid: String(row.sellerUid || ''),
       sellerName: String(row.sellerName || ''),
       sellerUsername: String(row.sellerUsername || ''),
       href: row.href || '',

@@ -16,6 +16,7 @@ import {
   saveAccountAddress,
 } from '@market/api.js';
 import { pknPauseOf, PKN_PURCHASES_PAUSED_MESSAGE } from '@market/pkn-pause.js';
+import { basketSellerOf } from '@market/basket-format.js';
 import { brandSrc } from '@market/brand-assets.js';
 import { game, publicGamePath } from '@market/game.js';
 import { ESCROW_LINE, NO_SHIP_GUARANTEE } from '@market/buyer-protection.js';
@@ -203,7 +204,10 @@ function CheckoutDesk() {
   const missingListing = () => items().some((row) => !row.listingId);
   const canPayWithPkn = () => Number(availablePkn()) >= Number(fees().totalPkn);
   const pknBlocked = () => pknRefused().length > 0;
-  const pknRefusedNames = () => pknRefused().map((row) => row.name).join(', ');
+  const pknRefusedNames = () => pknRefused().map((row) => basketSellerOf({
+    sellerUid: row.uid,
+    sellerName: row.name,
+  })).join(', ');
   const preferFiat = () => !nft() && (!canPayWithPkn() || pknBlocked());
   const displayCurrency = () => currencyForCountry(buyerCountry()) || currencyFromLocale();
   // PKN balance as a discount: only lines from sellers who accept PKN count,
@@ -561,7 +565,7 @@ function CheckoutDesk() {
                     </a>
                     <div class="bag-info">
                       <strong class="bag-name">{row.name}</strong>
-                      <p class="bag-seller">{row.condition} · {row.sellerName} · qty {row.qty}</p>
+                      <p class="bag-seller">{row.condition} · {basketSellerOf(row)} · qty {row.qty}</p>
                     </div>
                     <strong class="bag-price">
                       {moneyFromPkn((Number(row.pricePkn) || 0) * (Number(row.qty) || 1))}
@@ -590,7 +594,7 @@ function CheckoutDesk() {
                           {(parcel) => (
                             <label class="sell-field checkout-parcel-ship">
                               <span>
-                                Parcel from {parcel.sellerName || 'seller'}
+                                Parcel from {basketSellerOf(parcel)}
                                 {' · '}
                                 {shipFromCountryName(parcel.from) || parcel.from || '?'} → {shipFromCountryName(parcel.to) || parcel.to}
                                 {' · '}
@@ -601,7 +605,7 @@ function CheckoutDesk() {
                                 fallback={<em>No shipping service on this route yet.</em>}
                               >
                                 <select
-                                  aria-label={`Shipping for the parcel from ${parcel.sellerName || 'this seller'}`}
+                                  aria-label={`Shipping for the parcel from ${basketSellerOf(parcel)}`}
                                   value={parcel.serviceId}
                                   onChange={(event) => pickParcelService(parcel.sellerId, event.target.value)}
                                 >
