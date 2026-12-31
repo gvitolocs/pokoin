@@ -2,7 +2,7 @@
 //! priced from the market comps the web's price check shows
 //! (`pokoin_external::price_check::read_prices`, net of the seller's own
 //! CardTrader commission), by the rules in `pokoin_external::pricing`, and
-//! written through the seller's own listing update (`update_listing`: the
+//! written through the seller's own listing update (`update_listing_guarded`: the
 //! same path as an edit on the board, so CardTrader links, caches and
 //! seller-API events follow).
 //!
@@ -395,8 +395,11 @@ async fn comps_for_opts(
 
 /// The plan for `rows` under `strategy`, and with `apply` its changes
 /// written. Returns `{ plan, scoped, noComp, unchanged, applied, failed,
-/// explain }`: `explain` carries the rule and the number it found, by listing
-/// id, for every scoped row.
+/// explain }` — `explain` carries the rule and the number it found, by listing
+/// id, for every scoped row — and beside it the change number of every listing
+/// this run wrote, by listing id. That map answers 6.1 for a caller that replies
+/// with this listing's version; a caller that only shows the plan drops it, and
+/// the JSON carries no number, because a run can write a whole shelf.
 /// `group`: the group being applied. Each write then holds only while the
 /// listing is still in it (a manual price that took it out meanwhile wins:
 /// PO2 ManualPriceKept); such a listing is counted in `left`.
@@ -407,7 +410,7 @@ pub async fn run_plan(
     strategy: &Value,
     apply: bool,
     group: Option<&str>,
-) -> Result<Value, ApiError> {
+) -> Result<(Value, HashMap<String, i64>), ApiError> {
     let (comps, channel) = comps_for_strategy_with_channel(state, uid, rows, strategy, apply)
         .await
         .map_err(|error| *error)?;
@@ -440,6 +443,7 @@ pub async fn run_plan(
     }
     let mut applied = 0;
     let mut applied_ids: Vec<String> = Vec::new();
+    let mut revisions: HashMap<String, i64> = HashMap::new();
     let mut left = 0;
     let mut failed = Vec::new();
     if apply && !plan.is_empty() {
@@ -485,6 +489,7 @@ pub async fn run_plan(
             async move {
                 let mut b_applied = 0usize;
                 let mut b_applied_ids: Vec<String> = Vec::new();
+                let mut b_revisions: Vec<(String, i64)> = Vec::new();
                 let mut b_left = 0usize;
                 let mut b_queued = false;
                 let mut b_failed: Vec<Value> = Vec::new();
@@ -494,10 +499,15 @@ pub async fn run_plan(
                     )
                     .await
                     {
-                        Ok(Some(queued)) => {
+                        Ok(Some(write)) => {
                             b_applied += 1;
+                            // 6.1: the number off the statement that wrote this row, so a caller
+                            // answering with it names a version no later writer moved there.
+                            if let Some(revision) = write.revision {
+                                b_revisions.push((id.clone(), revision));
+                            }
                             b_applied_ids.push(id);
-                            if queued {
+                            if write.queued {
                                 b_queued = true;
                             }
                         }
@@ -507,15 +517,23 @@ pub async fn run_plan(
                         }
                     }
                 }
-                (b_applied, b_applied_ids, b_left, b_queued, b_failed)
+                (
+                    b_applied,
+                    b_applied_ids,
+                    b_revisions,
+                    b_left,
+                    b_queued,
+                    b_failed,
+                )
             }
         }))
         .buffer_unordered(APPLY_CONCURRENCY);
-        while let Some((b_applied, b_applied_ids, b_left, b_queued, b_failed)) =
+        while let Some((b_applied, b_applied_ids, b_revisions, b_left, b_queued, b_failed)) =
             results.next().await
         {
             applied += b_applied;
             applied_ids.extend(b_applied_ids);
+            revisions.extend(b_revisions);
             left += b_left;
             if b_queued {
                 any_queued = true;
@@ -530,17 +548,24 @@ pub async fn run_plan(
         .iter()
         .filter(|entry| entry["activate"] == true)
         .count();
-    Ok(json!({
+    let out = json!({
         "plan": plan, "scoped": scoped, "noComp": no_comp, "unchanged": unchanged,
         "activated": activated, "applied": applied, "appliedIds": applied_ids,
         "left": left, "failed": failed,
         "dryRun": !apply, "explain": explain,
-    }))
+    });
+    // The change number each written listing stands at now, by listing id, off the statement that
+    // wrote it (6.1). A seller-API `list` that priced its own new listing answers with it, so the
+    // version it hands over is one whose row it has seen. Only filled when the run wrote a row: an
+    // unchanged plan, a dry run and a group join leave a listing at the number it already had. It
+    // rides beside the JSON, never inside it — a pricing screen of the seller's own shows this plan
+    // to the seller, and up to a whole shelf of numbers would be noise there.
+    Ok((out, revisions))
 }
 
 /// Apply a group: its strategy over its live and paused listings, and the
 /// summary kept on the group. `only` narrows it to some of its listings
-/// (a batch that just joined it).
+/// (a batch that just joined it). With [`run_plan`]'s number map beside the plan.
 pub async fn apply_group(
     state: &DomainState,
     uid: &str,
@@ -548,7 +573,7 @@ pub async fn apply_group(
     only: Option<&[Uuid]>,
     apply: bool,
     trigger: &str,
-) -> Result<Value, ApiError> {
+) -> Result<(Value, HashMap<String, i64>), ApiError> {
     let db = state.write_db();
     let group = pricing_store::group(db, uid, group_id)
         .await
@@ -572,7 +597,8 @@ pub async fn apply_group(
         let keep: std::collections::HashSet<String> = only.iter().map(Uuid::to_string).collect();
         rows.retain(|row| row["id"].as_str().is_some_and(|id| keep.contains(id)));
     }
-    let mut out = run_plan(state, uid, &rows, &strategy, apply, Some(group_id)).await?;
+    let (mut out, revisions) =
+        run_plan(state, uid, &rows, &strategy, apply, Some(group_id)).await?;
     if apply {
         let count = |key: &str| out[key].as_u64().unwrap_or(0) as usize;
         let summary = pricing_store::applied_summary(
@@ -591,17 +617,18 @@ pub async fn apply_group(
     out["groupName"] = group["name"].clone();
     out["strategyId"] = strategy["id"].clone();
     out["strategyName"] = strategy["name"].clone();
-    Ok(out)
+    Ok((out, revisions))
 }
 
-/// A strategy on chosen listings, outside any group.
+/// A strategy on chosen listings, outside any group. With [`run_plan`]'s number
+/// map beside the plan.
 pub async fn apply_strategy(
     state: &DomainState,
     uid: &str,
     strategy_id: &str,
     ids: &[Uuid],
     apply: bool,
-) -> Result<Value, ApiError> {
+) -> Result<(Value, HashMap<String, i64>), ApiError> {
     let strategies = seller_strategies(uid).await?;
     let strategy = strategies
         .iter()
@@ -614,9 +641,9 @@ pub async fn apply_strategy(
     let rows = pricing_store::listing_rows(state.write_db(), uid, ids)
         .await
         .map_err(from_external)?;
-    let mut out = run_plan(state, uid, &rows, &strategy, apply, None).await?;
+    let (mut out, revisions) = run_plan(state, uid, &rows, &strategy, apply, None).await?;
     out["strategyId"] = json!(strategy_id);
-    Ok(out)
+    Ok((out, revisions))
 }
 
 /// What a batch upload asked for: a group (its listings join it and are
@@ -678,15 +705,17 @@ impl BatchPricing {
         }
     }
 
-    /// The listings just created join the group and get their price.
+    /// The listings just created join the group and get their price, with
+    /// [`run_plan`]'s number map beside the plan: a caller that answers about one
+    /// of these listings can name the version this run left it at.
     pub async fn price_new_listings(
         &self,
         state: &DomainState,
         uid: &str,
         ids: &[Uuid],
-    ) -> Result<Value, ApiError> {
+    ) -> Result<(Value, HashMap<String, i64>), ApiError> {
         match self {
-            BatchPricing::None => Ok(json!({ "applied": 0 })),
+            BatchPricing::None => Ok((json!({ "applied": 0 }), HashMap::new())),
             BatchPricing::Group(group_id) => {
                 pricing_store::add_members(state.write_db(), uid, group_id, ids)
                     .await
@@ -928,7 +957,11 @@ pub async fn apply_post(
         ) {
             BatchPricing::Group(group_id) => {
                 let only = (!ids.is_empty()).then_some(ids.as_slice());
-                apply_group(&state, &claims.uid, &group_id, only, apply, "apply").await
+                // The seller's pricing screen reads the plan; it never answers for one
+                // listing, so the number map is dropped here.
+                apply_group(&state, &claims.uid, &group_id, only, apply, "apply")
+                    .await
+                    .map(|(plan, _)| plan)
             }
             BatchPricing::Strategy(strategy_id) => {
                 if ids.is_empty() {
@@ -936,7 +969,9 @@ pub async fn apply_post(
                         "listingIds are required with a strategy.",
                     ));
                 }
-                apply_strategy(&state, &claims.uid, &strategy_id, &ids, apply).await
+                apply_strategy(&state, &claims.uid, &strategy_id, &ids, apply)
+                    .await
+                    .map(|(plan, _)| plan)
             }
             BatchPricing::None => Err(ApiError::bad_request("groupId or strategyId is required.")),
         }
@@ -957,8 +992,10 @@ pub async fn run_daily(state: &DomainState, apply: bool) -> Result<Value, ApiErr
         Vec<super::price_drop_alerts::DropCandidate>,
     > = std::collections::BTreeMap::new();
     for (uid, group_id) in &groups {
+        // The daily run counts what changed and alerts on drops; no caller of it
+        // answers for one listing, so the number map is dropped here.
         match apply_group(state, uid, group_id, None, apply, "daily").await {
-            Ok(out) => {
+            Ok((out, _)) => {
                 done += 1;
                 changed += if apply {
                     out["applied"].as_u64().unwrap_or(0)

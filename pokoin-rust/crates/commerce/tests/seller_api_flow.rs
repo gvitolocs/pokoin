@@ -33,6 +33,9 @@ use pokoin_commerce::config::CommerceConfig;
 use pokoin_commerce::state::DomainState;
 use pokoin_commerce::{listing_sync, seller_api};
 
+#[path = "support/seller_schema.rs"]
+mod seller_schema;
+
 const LISTINGS_SQL: &str = include_str!("sql/flow_listings.sql");
 
 struct UidToken;
@@ -199,6 +202,9 @@ async fn a_grant_connects_sets_stock_lists_and_hears_every_event() {
     run_sql(&pool, include_str!("../../../../scripts/sql/096_marketplace_outbox.sql")).await;
     run_sql(&pool, include_str!("../../../../scripts/sql/115_seller_api_grants.sql")).await;
     run_sql(&pool, include_str!("../../../../scripts/sql/166_seller_api_key_binding.sql")).await;
+    // 171, in its place: the connector reads a listing's change number and answers with it, so without
+    // the column every write of the flow below fails inside the store.
+    run_sql(&pool, seller_schema::LISTING_REVISION_SQL).await;
     // The event position, before the application reads the log by it.
     run_sql(
         &pool,
