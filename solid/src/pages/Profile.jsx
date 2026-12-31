@@ -4,7 +4,6 @@ import { fetchAllSellerListings, fetchCollectionSummary } from '@market/api.js';
 import { accountHeading, accountLede } from '@market/auth-session.js';
 import { liveInventoryListings, summarizeLiveInventory } from '@market/inventory-listings.js';
 import { formatPknNumber } from '@market/pkn.js';
-import { POKO_FULL_NAME } from '@market/poko-chat.js';
 import { setPriceUnit } from '@market/price-unit.js';
 import { portfolioTilesFromSummary, readPortfolioTilesCache, writePortfolioTilesCache } from '@market/portfolio-tiles-cache.js';
 import { orderActivity, sellerSetupSteps, timeAgo } from '@market/profile-overview.js';
@@ -16,6 +15,8 @@ import { DeskPanel, EmptyDesk, Metric, MetricGrid, PageHead } from '../component
 import CardTraderConnectPanel, { CT_TOKEN_DOCS } from '../components/profile/CardTraderConnectPanel.jsx';
 import { ctLinkDirection, ctLinkOption } from '../components/profile/cardtrader-link.js';
 import DisplayNameEditor from '../components/profile/DisplayNameEditor.jsx';
+import { Icon } from '../components/profile/profile-icons.jsx';
+import QuickTiles from '../components/profile/QuickTiles.jsx';
 import SellerApiPanel from '../components/profile/SellerApiPanel.jsx';
 import { PknPayoutToggle, ShipFromCountrySelect, ShowOnlineToggle, StripeConnectButton } from '../components/profile/SellerShippingSettings.jsx';
 import TelegramConnectPanel from '../components/profile/TelegramConnectPanel.jsx';
@@ -30,35 +31,6 @@ import { priceUnit } from '../stores/price-unit.js';
 
 // The cropper loads only when someone edits their photo.
 const AvatarEditor = lazy(() => import('../components/profile/AvatarEditor.jsx'));
-
-const ICON = {
-  watchlist: 'M12 21.35 10.55 20C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z',
-  stock: 'M20 2H4c-1 0-2 .9-2 2v3.01c0 .72.43 1.34 1 1.69V20c0 1.1 1.1 2 2 2h14c.9 0 2-.9 2-2V8.7c.57-.35 1-.97 1-1.69V4c0-1.1-1-2-2-2zm-5 12H9v-2h6v2zm5-7H4V4l16-.02V7z',
-  store: 'M20 4H4v2h16V4zm1 10v-2l-1-5H4l-1 5v2h1v6h10v-6h4v6h2v-6h1zm-9 4H6v-4h6v4z',
-  sheet: 'M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm1 9h-4V3.5L18.5 11H15zM8 13h8v2H8v-2zm0 4h8v2H8v-2z',
-  dashboard: 'M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z',
-  orders: 'M18 17H6v-2h12v2zm0-4H6v-2h12v2zm0-4H6V7h12v2zM3 22l1.5-1.5L6 22l1.5-1.5L9 22l1.5-1.5L12 22l1.5-1.5L15 22l1.5-1.5L18 22l1.5-1.5L21 22V2l-1.5 1.5L18 2l-1.5 1.5L15 2l-1.5 1.5L12 2l-1.5 1.5L9 2 7.5 3.5 6 2 4.5 3.5 3 2v20z',
-  wallet: 'M21 18v1c0 1.1-.9 2-2 2H5c-1.11 0-2-.9-2-2V5c0-1.1.89-2 2-2h14c1.1 0 2 .9 2 2v1h-9c-1.11 0-2 .9-2 2v8c0 1.1.89 2 2 2h9zm-9-2h10V8H12v8zm4-2.5c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5z',
-  buy: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm5 11h-4v4h-2v-4H7v-2h4V7h2v4h4v2z',
-  collection: 'M22 16V4c0-1.1-.9-2-2-2H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2zm-11-4 2.03 2.71L16 11l4 5H8l3-4zM2 6v14c0 1.1.9 2 2 2h14v-2H4V6H2z',
-  messages: 'M20 2H4c-1.1 0-1.99.9-1.99 2L2 22l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zM6 9h12v2H6V9zm8 5H6v-2h8v2zm4-6H6V6h12v2z',
-  forum: 'M21 6h-2v9H6v2c0 .55.45 1 1 1h11l4 4V7c0-.55-.45-1-1-1zm-4 6V3c0-.55-.45-1-1-1H3c-.55 0-1 .45-1 1v14l4-4h10c.55 0 1-.45 1-1z',
-  admin: 'M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z',
-  sold: 'M4 12l1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8-8 8z',
-  bought: 'M20 12l-1.41-1.41L13 16.17V4h-2v12.17l-5.58-5.59L4 12l8 8 8-8z',
-  invite: 'M15 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm-9-2V7H4v3H1v2h3v3h2v-3h3v-2H6zm9 4c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z',
-  ambassador: 'M12 17.27 18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z',
-  mail: 'M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4-8 5-8-5V6l8 5 8-5v2z',
-  check: 'M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z',
-};
-
-function Icon(props) {
-  return (
-    <svg viewBox="0 0 24 24" width={props.size ?? 20} height={props.size ?? 20} aria-hidden="true">
-      <path fill="currentColor" d={ICON[props.name]} />
-    </svg>
-  );
-}
 
 function money({ currency, amount }) {
   return currency === 'EUR' ? `€${(amount / 100).toFixed(2)}` : `${formatPknNumber(amount)} PKN`;
@@ -206,19 +178,6 @@ function SetupRow(props) {
   );
 }
 
-function QuickTile(props) {
-  return (
-    <a class="quick-tile" href={props.href || props.to}>
-      <span class="quick-icon"><Icon name={props.icon} /></span>
-      <span class="quick-text">
-        <strong>{props.title}</strong>
-        <span>{props.meta}</span>
-      </span>
-      <Show when={props.badge}><span class="quick-badge">{props.badge}</span></Show>
-    </a>
-  );
-}
-
 function ProfileDesk() {
   const wallet = createWallet();
   const [editing, setEditing] = createSignal(false);
@@ -350,22 +309,12 @@ function ProfileDesk() {
         </Loading>
       </Show>
 
-      <DeskPanel title="Quick access" class="profile-quick">
-        <nav class="quick-grid" aria-label="Quick access">
-          <QuickTile to="/marketplace/watchlist" icon="watchlist" title="Watchlist" meta="Saved on this browser" />
-          <QuickTile to="/mypokoin" icon="store" title="MyPokoin" meta="Listings · collection · safe" />
-          <QuickTile to="/mypokoin/spreadsheet" icon="sheet" title="Sell via spreadsheet" meta="Upload an excel or csv file" />
-          <QuickTile href={DASHBOARD_HOME} icon="dashboard" title="Dashboard" meta="Portfolio & sales" />
-          <QuickTile to="/orders" icon="orders" title="Orders" meta="Purchases & sales" badge={activity()?.toShip ? `${activity().toShip} to ship` : ''} />
-          <QuickTile to="/wallet" icon="wallet" title="Wallet" meta="Balance, send & top up" />
-          <QuickTile to="/buy" icon="buy" title="Buy PKN" meta="Top up site balance" />
-          <QuickTile to="/mypokoin/collection" icon="collection" title="Collection" meta="MyPokoin · physical + NFT" />
-          <QuickTile to="/messages" icon="messages" title="Messages" meta={`Chats & ${POKO_FULL_NAME}`} />
-          <QuickTile to="/invite" icon="invite" title="Invite & Ambassadors" meta="20 PKN rewards · missions & perks" />
-          <QuickTile to="/email-preferences" icon="mail" title="Email preferences" meta="Account & order alerts" />
-          <Show when={accountAdmin()}><QuickTile to="/admin" icon="admin" title="Admin" meta="Expansion logos" /></Show>
-        </nav>
-      </DeskPanel>
+      <QuickTiles
+        toShip={activity()?.toShip || 0}
+        username={profile()?.username || ''}
+        admin={accountAdmin()}
+        onNote={setToast}
+      />
 
       <div class="profile-split">
         <DeskPanel
@@ -625,6 +574,7 @@ function ProfilePreview() {
           <Metric value="3.50" label="Chain PKN" hint="No wallet linked" />
         </MetricGrid>
       </section>
+      <QuickTiles toShip={3} username="preview-seller" admin onNote={() => {}} />
     </div>
   );
 }

@@ -863,8 +863,11 @@ export async function fetchLastMedianPknMap(cardIds) {
   return byId;
 }
 
-/** Batch cheapest listed PKN per card id (marketplace-card-cheapest-price). */
-export async function fetchCheapestPricePknMap(cardIds, { strict = false, game: gameId } = {}) {
+/**
+ * Batch cheapest listed price per card id (marketplace-card-cheapest-price), with where it was read:
+ * `{ [id]: { pkn, provider, listingCount, updatedAt } }`; `provider` is `cardtrader` or `pokoin_native`.
+ */
+export async function fetchCheapestPrices(cardIds, { strict = false, game: gameId } = {}) {
   const ids = [...new Set((cardIds || []).map((id) => String(id || '').trim()).filter((id) => /^\d+$/.test(id)))].slice(0, 50);
   if (!ids.length) {
     return {};
@@ -879,7 +882,12 @@ export async function fetchCheapestPricePknMap(cardIds, { strict = false, game: 
       const id = String(row?.cardId || row?.card_id || '').trim();
       const pkn = Number(row?.pricePkn ?? row?.price);
       if (/^\d+$/.test(id) && Number.isFinite(pkn) && pkn > 0) {
-        byId[id] = pkn;
+        byId[id] = {
+          pkn,
+          provider: String(row.provider || ''),
+          listingCount: Math.max(0, Number(row.listingCount) || 0),
+          updatedAt: String(row.updatedAt || ''),
+        };
       }
     }
     return byId;
@@ -888,6 +896,12 @@ export async function fetchCheapestPricePknMap(cardIds, { strict = false, game: 
     if (strict) throw err;
     return {};
   }
+}
+
+/** `fetchCheapestPrices` as `{ [id]: pkn }`. */
+export async function fetchCheapestPricePknMap(cardIds, options = {}) {
+  const prices = await fetchCheapestPrices(cardIds, options);
+  return Object.fromEntries(Object.entries(prices).map(([id, price]) => [id, price.pkn]));
 }
 
 export async function fillMissingLastMedianPrices(cards) {
