@@ -39,6 +39,9 @@ use pokoin_commerce::auth::{AuthError, Claims, TokenVerifier};
 use pokoin_commerce::config::CommerceConfig;
 use pokoin_commerce::state::DomainState;
 
+#[path = "support/seller_schema.rs"]
+mod seller_schema;
+
 struct UidToken;
 
 #[async_trait]
@@ -89,6 +92,10 @@ async fn setup() -> Option<Env> {
     for sql in [
         include_str!("sql/flow_listings.sql"),
         include_str!("../../../../scripts/sql/096_marketplace_outbox.sql"),
+        // 171, and it is not optional: `PATCH /api/marketplace-listings` reads the row's change number
+        // under the lock and answers with it, so a schema without the column fails the statement that
+        // names it, and the caller sees the store's own error instead of an unlist.
+        seller_schema::LISTING_REVISION_SQL,
     ] {
         sqlx::raw_sql(sql).execute(&pool).await.expect("schema");
     }

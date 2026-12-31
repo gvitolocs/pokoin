@@ -975,7 +975,10 @@ pub(crate) async fn create_listing(
     body: &Value,
     requested_game: &str,
 ) -> Result<Value, ApiError> {
-    create_listing_keyed(state, claims, body, requested_game, None).await
+    let listing = create_listing_keyed(state, claims, body, requested_game, None)
+        .await?
+        .listing;
+    Ok(listing)
 }
 
 /// Binds a Seller API `list` idempotency key to the new row in the insert's
@@ -991,15 +994,25 @@ pub(crate) const BIND_API_KEY_SQL: &str = "update public.seller_api_listing_keys
 /// [`create_listing`] for a Seller API `list` call: `api_key` is the grant
 /// and idempotency key the row is bound to (see [`BIND_API_KEY_SQL`]). A key
 /// another attempt bound first answers `409 list_key_bound` and writes nothing.
+#[allow(clippy::result_large_err)]
 pub(crate) async fn create_listing_keyed(
     state: &DomainState,
     claims: &crate::Claims,
     body: &Value,
     requested_game: &str,
     api_key: Option<(uuid::Uuid, &str)>,
-) -> Result<Value, ApiError> {
+) -> Result<Written, ApiError> {
     let draft = match prepare_listing(state, claims, body, requested_game).await? {
-        Prepared::CardtraderOnly(result) => return Ok(result),
+        Prepared::CardtraderOnly(result) => {
+            return Ok(Written {
+                listing: result,
+                // A CardTrader-only create writes no Pokoin row, so it has neither a row nor a number.
+                row: Value::Null,
+                revision: None,
+                group: super::pricer::GroupOutcome::default(),
+                conflict: false,
+            });
+        }
         Prepared::Insert(draft) => draft,
     };
     let mut tx = state.write_db().begin().await?;
@@ -1020,7 +1033,13 @@ pub(crate) async fn create_listing_keyed(
         }
     }
     tx.commit().await?;
-    finish_created(state, claims, &row, queued, &draft).await
+    Ok(Written {
+        listing: finish_created(state, claims, &row, queued, &draft).await?,
+        revision: revision_of(&row),
+        row,
+        group: super::pricer::GroupOutcome::default(),
+        conflict: false,
+    })
 }
 
 /// A listing that passed every check and is ready to insert.
@@ -1194,7 +1213,7 @@ pub(crate) async fn lock_listing(
     Ok(sqlx::query_scalar::<_, Value>(LOCK_ROW_SQL).bind(id).bind(seller).fetch_optional(&mut **tx).await?)
 }
 
-/// What a stock delta does to one listing: the event `update_listing` would
+/// What a stock delta does to one listing: the event `update_listing_guarded` would
 /// queue for a seller setting that quantity on the board.
 ///
 /// - mutation from `sync::mutation` (`LISTING_SOLD` at 0,
@@ -1665,155 +1684,36 @@ async fn update_listing_bulk_item(
     ),
     ApiError,
 > {
-    let uuid = uuid::Uuid::parse_str(id)
-        .map_err(|_| ApiError::not_found("Listing not found for this seller."))?;
-    let existing = sqlx::query_scalar::<_, Value>(
-        "select to_jsonb(v) from (select seller_uid, card_id, quantity_available, reserve_available, source, source_listing_id from public.marketplace_user_listings where id = $1 limit 1) v",
-    )
-    .bind(uuid)
-    .fetch_optional(state.read_db())
-    .await?
-    .ok_or_else(|| ApiError::not_found("Listing not found for this seller."))?;
-    if existing["seller_uid"] != claims.uid {
-        return Err(ApiError::not_found("Listing not found for this seller."));
-    }
-    let (sets, values) = update_values(id, &claims.uid, body, state.now_ms())?;
-    if live::reserve_row(&existing) || live::reserve_body(body) {
-        require_reserve(state, claims).await?;
-    }
-    if body["nftAvailable"] == true && !live::reserve_row(&existing) {
-        let mut b = body.clone();
-        for (key, src) in [
-            ("cardId", "card_id"),
-            ("source", "source"),
-            ("sourceListingId", "source_listing_id"),
-        ] {
-            if !b.get(key).map(live::js_truthy).unwrap_or(false) {
-                b[key] = existing[src].clone();
-            }
-        }
-        let qty = body
-            .get("quantityAvailable")
-            .map(live::number)
-            .unwrap_or_else(|| live::number(&existing["quantity_available"]));
-        verify_nft(state, &claims.uid, &b, qty as i64, false).await?;
-    }
-    let status = live::field(body, "status", 20);
-    let inactive = status == "inactive"
-        || status == "sold_out"
-        || status == "paused"
-        || (body.get("quantityAvailable").is_some()
-            && live::number(&body["quantityAvailable"]) == 0.0);
-    let sql = format!(
-        "with written as (update public.marketplace_user_listings set {} where id = $1::uuid and seller_uid = ${} returning *) select to_jsonb(written) as listing from written",
-        sets.join(", "),
-        values.len()
-    );
+    let prepared = prepare_written(state, claims, id, body).await?;
     let mut tx = state.write_db().begin().await?;
-    let before = sqlx::query_scalar::<_, Value>(
-        "select to_jsonb(v) from (select source_listing_id, price_pkn, quantity_available, status, \
-           card_id, marketplace_game, condition, language, foil_state, reverse, first_edition, signed, altered, graded \
-         from public.marketplace_user_listings where id = $1 and seller_uid = $2 for update) v",
-    )
-    .bind(uuid)
-    .bind(&claims.uid)
-    .fetch_optional(&mut *tx)
-    .await?
-    .unwrap_or_else(|| json!({}));
+    let before = locked_listing(&mut tx, prepared.uuid, &claims.uid)
+        .await?
+        .unwrap_or_else(|| json!({}));
     let outcome = super::pricer::apply_guard(
         &mut tx,
         &claims.uid,
-        uuid,
+        prepared.uuid,
         live::number(&before["price_pkn"]),
         body,
         guard,
     )
     .await?;
-    let source = live::field(&before, "source_listing_id", 160);
-    let siblings: i64 =
-        if pokoin_external::cardtrader::sync_core::parse_ct_product_id(&source).is_empty() {
-            0
-        } else {
-            sqlx::query_scalar(sync::SIBLINGS_SQL)
-                .bind(&claims.uid)
-                .bind(&source)
-                .bind(uuid)
-                .fetch_one(&mut *tx)
-                .await?
-        };
-    let mut builder = sqlx::query(&sql);
-    for value in &values {
-        builder = bind_json(builder, value);
-    }
-    let row = builder
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| ApiError::not_found("Listing not found for this seller."))?;
-    let row: Value = row.try_get("listing")?;
-    let leave = sync::group_leave(&before, &row, siblings);
-    let leaving = leave.is_some();
-    if leaving {
-        sqlx::query(sync::LEAVE_GROUP_SQL)
-            .bind(uuid)
-            .bind(&source)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query(sync::HAND_OVER_LINK_SQL)
-            .bind(uuid)
-            .bind(&source)
-            .bind(&claims.uid)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query(sync::DROP_LEFT_LINK_SQL)
-            .bind(uuid)
-            .bind(&source)
-            .execute(&mut *tx)
-            .await?;
-    }
-    let destroy = inactive && !source.is_empty() && !leaving;
-    let edit = leave.or_else(|| sync::cardtrader_edit(&before, &row));
-    // A paused listing that stands alone on its product is destroyed: the event
-    // below carries the captured `source` to CardTrader, and the row is detached
-    // here, inside the transaction, so a later reconcile never re-links it or
-    // counts it as live stock. Inactive and sold-out keep their source
-    // (listing_unlist_flow.rs); only paused is cleared.
-    if destroy && status == "paused" {
-        sqlx::query(sync::LEAVE_GROUP_SQL)
-            .bind(uuid)
-            .bind(&source)
-            .execute(&mut *tx)
-            .await?;
-    }
-    let queued = sync::enqueue(
-        &mut tx,
-        sync::event(
-            &row,
-            &json!({
-                "sellerUid": claims.uid,
-                "mutation": sync::mutation(&existing, body, &status),
-                "destroyCardtrader": destroy,
-                "sourceListingId": source,
-                "cardtraderEdit": edit,
-            }),
-            state.now_ms(),
-        ),
-    )
-    .await?;
-    let facets = if !leaving && siblings == 0 {
-        sync::push_saved_facets(state, &claims.uid, &before, &row).await?
-    } else {
-        None
-    };
+    let committed =
+        write_committed(state, claims, body, &prepared, &before, outcome, &mut tx).await?;
     tx.commit().await?;
-    if !queued && destroy {
+    if !committed.queued && committed.destroy {
         let _ = sync::destroy_product(
             state,
             &claims.uid,
-            &source,
-            live::number(&existing["quantity_available"]),
+            &committed.source,
+            live::number(&prepared.existing["quantity_available"]),
         )
         .await;
     }
+    // The row as this call set it, not as the transaction left it: a bulk answer names no change
+    // number, so 6.1's second read is nobody's concern here, and the group and link statements that
+    // follow the write take the listing off a product the caller already knows it is leaving.
+    let row = committed.statement;
     let game_raw = live::field(&row, "marketplace_game", 40);
     let game = if game_raw.is_empty() {
         "pokemon".to_string()
@@ -1823,23 +1723,45 @@ async fn update_listing_bulk_item(
     let mut listing = live::listing_row(&row, true);
     let card_id = live::field(&listing, "cardId", 80);
     if let (Some(write), Some(object)) = (
-        facets.as_ref().and_then(sync::FacetWrite::answer),
+        committed.facets.as_ref().and_then(sync::FacetWrite::answer),
         listing.as_object_mut(),
     ) {
         object.insert("cardtrader".into(), write);
     }
-    Ok((listing, outcome, queued, game, card_id, leaving))
+    Ok((
+        listing,
+        committed.outcome,
+        committed.queued,
+        game,
+        card_id,
+        committed.leaving,
+    ))
 }
-pub(crate) async fn update_listing(
-    state: &DomainState,
-    claims: &crate::Claims,
-    id: &str,
-    body: &Value,
-) -> Result<Value, ApiError> {
-    Ok(update_listing_guarded(state, claims, id, body, &super::pricer::GroupGuard::None).await?.0)
+/// What the write of a listing left behind.
+pub(crate) struct Written {
+    /// The listing in the marketplace read shape.
+    pub listing: Value,
+    /// The listing row as this write's transaction commits it, in the database's own shape. A caller
+    /// that answers with the listing takes it from here, so the row and the number it names are the one
+    /// pair this call wrote (6.1). `Null` when no row was written.
+    pub row: Value,
+    /// What the write did about the listing's pricing group.
+    pub group: super::pricer::GroupOutcome,
+    /// The change number the row stands at when this write's transaction commits: out of the
+    /// statement that wrote the row when nothing touched it again, and out of the row read back inside
+    /// the transaction when it did (6.1). `None` when no row was written.
+    pub revision: Option<i64>,
+    /// `Some(expected)`, and the row stands at another number: nothing was written
+    /// and nothing was queued (`ifRevision` of the seller API, 6.2).
+    pub conflict: bool,
 }
 
-/// [`update_listing`] with what it does about the listing's pricing group,
+/// The change number a row of `marketplace_user_listings` carries (171).
+fn revision_of(row: &Value) -> Option<i64> {
+    row["revision"].as_i64()
+}
+
+/// The marketplace's own listing update: what it does about the listing's pricing group,
 /// decided and applied in the same transaction, under the row lock
 /// (`pricer::apply_guard`).
 pub(crate) async fn update_listing_guarded(
@@ -1849,6 +1771,30 @@ pub(crate) async fn update_listing_guarded(
     body: &Value,
     guard: &super::pricer::GroupGuard,
 ) -> Result<(Value, super::pricer::GroupOutcome), ApiError> {
+    let written = update_listing_written(state, claims, id, body, guard, None).await?;
+    Ok((written.listing, written.group))
+}
+
+/// What a listing write works out before it locks the row: the id, the row off the replica, the
+/// columns the body sets with their values, and the state the body leaves the listing in.
+struct WriteBody {
+    uuid: uuid::Uuid,
+    existing: Value,
+    sets: Vec<String>,
+    values: Vec<Value>,
+    status: String,
+    inactive: bool,
+}
+
+/// The checks of a listing write that run before the row is locked: the id and its owner, the body
+/// turned into the columns it sets, and whether the body takes the listing off the market.
+#[allow(clippy::result_large_err)]
+async fn bind_written(
+    state: &DomainState,
+    claims: &crate::Claims,
+    id: &str,
+    body: &Value,
+) -> Result<WriteBody, ApiError> {
     let uuid = uuid::Uuid::parse_str(id)
         .map_err(|_| ApiError::not_found("Listing not found for this seller."))?;
     let existing=sqlx::query_scalar::<_,Value>("select to_jsonb(v) from (select seller_uid, card_id, quantity_available, reserve_available, source, source_listing_id from public.marketplace_user_listings where id = $1 limit 1) v").bind(uuid).fetch_optional(state.read_db()).await?.ok_or_else(||ApiError::not_found("Listing not found for this seller."))?;
@@ -1856,10 +1802,37 @@ pub(crate) async fn update_listing_guarded(
         return Err(ApiError::not_found("Listing not found for this seller."));
     }
     let (sets, values) = update_values(id, &claims.uid, body, state.now_ms())?;
-    if live::reserve_row(&existing) || live::reserve_body(body) {
+    let status = live::field(body, "status", 20);
+    let inactive = status == "inactive"
+        || status == "sold_out"
+        || status == "paused"
+        || (body.get("quantityAvailable").is_some()
+            && live::number(&body["quantityAvailable"]) == 0.0);
+    Ok(WriteBody {
+        uuid,
+        existing,
+        sets,
+        values,
+        status,
+        inactive,
+    })
+}
+
+/// [`bind_written`] plus the two checks only a seller's request can ask for: the reserve right, and
+/// the NFT verification a body can call for on a row that is not already a reserve.
+#[allow(clippy::result_large_err)]
+async fn prepare_written(
+    state: &DomainState,
+    claims: &crate::Claims,
+    id: &str,
+    body: &Value,
+) -> Result<WriteBody, ApiError> {
+    let prepared = bind_written(state, claims, id, body).await?;
+    let existing = &prepared.existing;
+    if live::reserve_row(existing) || live::reserve_body(body) {
         require_reserve(state, claims).await?;
     }
-    if body["nftAvailable"] == true && !live::reserve_row(&existing) {
+    if body["nftAvailable"] == true && !live::reserve_row(existing) {
         let mut b = body.clone();
         for (key, src) in [
             ("cardId", "card_id"),
@@ -1876,90 +1849,201 @@ pub(crate) async fn update_listing_guarded(
             .unwrap_or_else(|| live::number(&existing["quantity_available"]));
         verify_nft(state, &claims.uid, &b, qty as i64, false).await?;
     }
-    let status = live::field(body, "status", 20);
-    let inactive = status == "inactive"
-        || status == "sold_out"
-        || status == "paused"
-        || (body.get("quantityAvailable").is_some()
-            && live::number(&body["quantityAvailable"]) == 0.0);
-    let sql=format!("with written as (update public.marketplace_user_listings set {} where id = $1::uuid and seller_uid = ${} returning *) select to_jsonb(written) as listing from written",sets.join(", "),values.len());
-    let mut tx = state.write_db().begin().await?;
-    // The CardTrader product this listing is linked to right now, read on the
-    // writer under the row lock. `existing` comes from the replica and can
-    // predate the push that linked it: the product then outlived the listing
-    // (specs/tla/listing-outbox NoGhostProduct). Price, quantity and the
-    // facets CardTrader's product carries are measured from these, not from
-    // the replica.
-    let before = sqlx::query_scalar::<_, Value>(
+    Ok(prepared)
+}
+
+/// The row of the listing this transaction is about to write, read under `for update`: the values the
+/// write measures from (its product, price, quantity, state, facets) and the number 6.2's test compares
+/// against. `None` when this seller holds no such row.
+///
+/// The CardTrader product is read **here**, on the writer, and not from the replica row of
+/// [`bind_written`]: the replica can predate the push that linked the listing, and the product would
+/// then outlive the listing (specs/tla/listing-outbox NoGhostProduct). Price, quantity and the facets
+/// CardTrader's product carries are measured from this row for the same reason.
+#[allow(clippy::result_large_err)]
+async fn locked_listing(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    uuid: uuid::Uuid,
+    seller: &str,
+) -> Result<Option<Value>, ApiError> {
+    Ok(sqlx::query_scalar::<_, Value>(
         "select to_jsonb(v) from (select source_listing_id, price_pkn, quantity_available, status, \
-           card_id, marketplace_game, condition, language, foil_state, reverse, first_edition, signed, altered, graded \
+           revision, card_id, marketplace_game, condition, language, foil_state, reverse, first_edition, signed, altered, graded \
          from public.marketplace_user_listings where id = $1 and seller_uid = $2 for update) v",
     )
     .bind(uuid)
-    .bind(&claims.uid)
-    .fetch_optional(&mut *tx)
-    .await?
-    .unwrap_or_else(|| json!({}));
-    let outcome = super::pricer::apply_guard(&mut tx, &claims.uid, uuid, live::number(&before["price_pkn"]), body, guard).await?;
-    let source = live::field(&before, "source_listing_id", 160);
-    // Identical copies on the same CardTrader product (cardtrader::group).
-    let siblings: i64 =
-        if pokoin_external::cardtrader::sync_core::parse_ct_product_id(&source).is_empty() {
-            0
-        } else {
-            sqlx::query_scalar(sync::SIBLINGS_SQL)
-                .bind(&claims.uid)
-                .bind(&source)
-                .bind(uuid)
-                .fetch_one(&mut *tx)
-                .await?
-        };
+    .bind(seller)
+    .fetch_optional(&mut **tx)
+    .await?)
+}
+
+/// Other live copies of the same CardTrader product, as the transaction sees them: a paused listing is
+/// off sale, so only `active` rows count.
+#[allow(clippy::result_large_err)]
+async fn live_siblings(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    seller: &str,
+    source: &str,
+    uuid: uuid::Uuid,
+) -> Result<i64, ApiError> {
+    if pokoin_external::cardtrader::sync_core::parse_ct_product_id(source).is_empty() {
+        return Ok(0);
+    }
+    Ok(sqlx::query_scalar(sync::SIBLINGS_SQL)
+        .bind(seller)
+        .bind(source)
+        .bind(uuid)
+        .fetch_one(&mut **tx)
+        .await?)
+}
+
+/// The statement that sets the body of a listing, and its `returning`: the row as this write left it,
+/// before anything else in the transaction touches it again.
+#[allow(clippy::result_large_err)]
+async fn write_listing_body(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    prepared: &WriteBody,
+) -> Result<Value, ApiError> {
+    let sql = format!(
+        "with written as (update public.marketplace_user_listings set {} where id = $1::uuid and seller_uid = ${} returning *) select to_jsonb(written) as listing from written",
+        prepared.sets.join(", "),
+        prepared.values.len()
+    );
     let mut builder = sqlx::query(&sql);
-    for value in &values {
+    for value in &prepared.values {
         builder = bind_json(builder, value);
     }
-    let row = builder
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| ApiError::not_found("Listing not found for this seller."))?;
-    let row: Value = row.try_get("listing")?;
-    // A copy that goes off sale or changes price leaves its group; the
-    // product stays for the others.
-    let leave = sync::group_leave(&before, &row, siblings);
-    let leaving = leave.is_some();
+    let written = builder.fetch_optional(&mut **tx).await?;
+    // The row is locked `for update` by this transaction and belongs to this seller, so the write takes
+    // it; a row that is nonetheless not there is a listing that is not there.
+    let written =
+        written.ok_or_else(|| ApiError::not_found("Listing not found for this seller."))?;
+    Ok(written.try_get("listing")?)
+}
+
+/// The listing's CardTrader product, taken off the row after the statement that set the body: a copy
+/// that shares the product with siblings and goes off sale, changes price or changes a facet leaves the
+/// group (`LEAVE_GROUP_SQL` clears the prefix, and the product stays for the others), and the product's
+/// link row passes to the oldest member still on it or goes with it. A paused listing that stands alone
+/// is detached the same way, so a later reconcile never re-links it or counts it as live stock; inactive
+/// and sold-out keep their source (`listing_unlist_flow.rs`), and only paused is cleared.
+///
+/// Both of those writes are of **this** row and both raise a change number: 171 for the prefix going,
+/// and 181's trigger on the link rows for the product the listing left. Returns whether the row was
+/// written again, which is what tells the caller to read it back before it commits (6.1).
+#[allow(clippy::result_large_err)]
+async fn detach_product(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    uuid: uuid::Uuid,
+    seller: &str,
+    source: &str,
+    leaving: bool,
+    paused_alone: bool,
+) -> Result<bool, ApiError> {
+    if !(leaving || paused_alone) {
+        return Ok(false);
+    }
+    sqlx::query(sync::LEAVE_GROUP_SQL)
+        .bind(uuid)
+        .bind(source)
+        .execute(&mut **tx)
+        .await?;
     if leaving {
-        sqlx::query(sync::LEAVE_GROUP_SQL)
-            .bind(uuid)
-            .bind(&source)
-            .execute(&mut *tx)
-            .await?;
         sqlx::query(sync::HAND_OVER_LINK_SQL)
             .bind(uuid)
-            .bind(&source)
-            .bind(&claims.uid)
-            .execute(&mut *tx)
+            .bind(source)
+            .bind(seller)
+            .execute(&mut **tx)
             .await?;
         sqlx::query(sync::DROP_LEFT_LINK_SQL)
             .bind(uuid)
-            .bind(&source)
-            .execute(&mut *tx)
+            .bind(source)
+            .execute(&mut **tx)
             .await?;
     }
-    let destroy = inactive && !source.is_empty() && !leaving;
-    let edit = leave.or_else(|| sync::cardtrader_edit(&before, &row));
-    // A paused listing that stands alone on its product is destroyed: the event
-    // below carries the captured `source` to CardTrader, and the row is detached
-    // here, inside the transaction, so a later reconcile never re-links it or
-    // counts it as live stock. Inactive and sold-out keep their source
-    // (listing_unlist_flow.rs); only paused is cleared.
-    if destroy && status == "paused" {
-        sqlx::query(sync::LEAVE_GROUP_SQL)
-            .bind(uuid)
-            .bind(&source)
-            .execute(&mut *tx)
-            .await?;
-    }
-    let queued=sync::enqueue(&mut tx,sync::event(&row,&json!({"sellerUid":claims.uid,"mutation":sync::mutation(&existing,body,&status),"destroyCardtrader":destroy,"sourceListingId":source,"cardtraderEdit":edit}),state.now_ms())).await?;
+    Ok(true)
+}
+
+/// The row as this transaction leaves it, read on the lock it has held since [`locked_listing`]: the row
+/// 6.1's number, event and answer describe when the write touched it again after the statement that set
+/// the body. Nothing can move the row between this read and the commit, because the lock is this
+/// transaction's until then.
+#[allow(clippy::result_large_err)]
+async fn committed_row(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    uuid: uuid::Uuid,
+) -> Result<Value, ApiError> {
+    Ok(sqlx::query_scalar::<_, Value>(
+        "select to_jsonb(l) from public.marketplace_user_listings l where l.id = $1",
+    )
+    .bind(uuid)
+    .fetch_one(&mut **tx)
+    .await?)
+}
+
+/// What the write of a listing leaves in its transaction, ready for the commit.
+struct Committed {
+    /// The row as the statement that set the body returned it.
+    statement: Value,
+    /// The row as the transaction leaves it: [`Committed::statement`] when nothing wrote the row again,
+    /// and the row read back under the write's lock when [`detach_product`] did (6.1). The outbox event
+    /// is made from this row, and so is the answer of a call that names the version it writes over.
+    row: Value,
+    /// Whether the outbox took the event: what tells the caller whether the CardTrader halves of this
+    /// write are the worker's to finish or theirs to do now.
+    queued: bool,
+    /// What CardTrader was told about the facets of a save that stands alone on its product.
+    facets: Option<sync::FacetWrite>,
+    /// The CardTrader product the listing stood on when this call locked it.
+    source: String,
+    /// The write took the listing off a product no other copy holds, which CardTrader is asked to
+    /// destroy once this transaction has committed.
+    destroy: bool,
+    /// The listing left its group: the product it stood on is no longer its own.
+    leaving: bool,
+    /// What the write did about the listing's pricing group.
+    outcome: super::pricer::GroupOutcome,
+}
+
+/// The middle of a listing write, from the locked row to the row the transaction is about to commit:
+/// the statement that sets the body, the group and link statements that can take the listing off its
+/// product, and the one outbox event of the row as this transaction leaves it (6.1). The caller holds
+/// the transaction and commits it; what the write did about the pricing group is its decision, carried
+/// in as `outcome`.
+#[allow(clippy::result_large_err)]
+async fn write_committed(
+    state: &DomainState,
+    claims: &crate::Claims,
+    body: &Value,
+    prepared: &WriteBody,
+    before: &Value,
+    outcome: super::pricer::GroupOutcome,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+) -> Result<Committed, ApiError> {
+    let source = live::field(before, "source_listing_id", 160);
+    // Identical copies on the same CardTrader product (cardtrader::group).
+    let siblings = live_siblings(tx, &claims.uid, &source, prepared.uuid).await?;
+    let statement = write_listing_body(tx, prepared).await?;
+    // A copy that goes off sale or changes price leaves its group; the product stays for the others.
+    let leave = sync::group_leave(before, &statement, siblings);
+    let leaving = leave.is_some();
+    let destroy = prepared.inactive && !source.is_empty() && !leaving;
+    let edit = leave.or_else(|| sync::cardtrader_edit(before, &statement));
+    let moved = detach_product(
+        tx,
+        prepared.uuid,
+        &claims.uid,
+        &source,
+        leaving,
+        destroy && prepared.status == "paused",
+    )
+    .await?;
+    let row = if moved {
+        committed_row(tx, prepared.uuid).await?
+    } else {
+        statement.clone()
+    };
+    let queued=sync::enqueue(tx,sync::event(&row,&json!({"sellerUid":claims.uid,"mutation":sync::mutation(&prepared.existing,body,&prepared.status),"destroyCardtrader":destroy,"sourceListingId":source,"cardtraderEdit":edit}),state.now_ms())).await?;
     // A facet change of a listing that stands alone on its product goes to
     // CardTrader here: inside the seller's request, under the row lock, before
     // this transaction commits. The product is what the card is, so a save that
@@ -1969,56 +2053,140 @@ pub(crate) async fn update_listing_guarded(
     // never comes here, because `group_leave` took it out of that product
     // instead (docs/CARDTRADER_SELLER_SYNC.md).
     let facets = if !leaving && siblings == 0 {
-        sync::push_saved_facets(state, &claims.uid, &before, &row).await?
+        sync::push_saved_facets(state, &claims.uid, before, &row).await?
     } else {
         None
     };
+    Ok(Committed {
+        statement,
+        row,
+        queued,
+        facets,
+        source,
+        destroy,
+        leaving,
+        outcome,
+    })
+}
+
+/// [`update_listing_guarded`] with 6.2's `ifRevision`: the number is compared against the row this
+/// transaction has locked, before anything of the write is done, and a mismatch rolls it back.
+#[allow(clippy::result_large_err)]
+pub(crate) async fn update_listing_written(
+    state: &DomainState,
+    claims: &crate::Claims,
+    id: &str,
+    body: &Value,
+    guard: &super::pricer::GroupGuard,
+    if_revision: Option<i64>,
+) -> Result<Written, ApiError> {
+    let prepared = prepare_written(state, claims, id, body).await?;
+    let mut tx = state.write_db().begin().await?;
+    let Some(before) = locked_listing(&mut tx, prepared.uuid, &claims.uid).await? else {
+        // No row under the lock is a listing that is not there: deleted, or never this seller's.
+        // It answers 404 whether or not a version was named, so a row that went away between the
+        // connector's read and this lock is never reported as a version the tool must rebase on.
+        tx.rollback().await?;
+        return Err(ApiError::not_found("Listing not found for this seller."));
+    };
+    // 6.2's test. The row is held locked from here to the commit, so nothing can move it between this
+    // number and the write, and the write's own statement needs no second test of it.
+    if if_revision.is_some() && before["revision"].as_i64() != if_revision {
+        tx.rollback().await?;
+        return Ok(revision_conflict(
+            &before,
+            super::pricer::GroupOutcome::default(),
+        ));
+    }
+    let outcome = super::pricer::apply_guard(
+        &mut tx,
+        &claims.uid,
+        prepared.uuid,
+        live::number(&before["price_pkn"]),
+        body,
+        guard,
+    )
+    .await?;
+    let committed =
+        write_committed(state, claims, body, &prepared, &before, outcome, &mut tx).await?;
     tx.commit().await?;
+    let row = committed.row;
     let game = live::field(&row, "marketplace_game", 40);
     let mut listing = finish_write(
         state,
         &row,
-        queued,
+        committed.queued,
         if game.is_empty() { "pokemon" } else { &game },
         &claims.uid,
     )
     .await?;
     if let (Some(write), Some(object)) = (
-        facets.as_ref().and_then(sync::FacetWrite::answer),
+        committed.facets.as_ref().and_then(sync::FacetWrite::answer),
         listing.as_object_mut(),
     ) {
         // What CardTrader did with the facets, so the seller reads the answer
         // of both halves of their save from one reply.
         object.insert("cardtrader".into(), write);
     }
-    if !queued && destroy {
+    if !committed.queued && committed.destroy {
         let _ = sync::destroy_product(
             state,
             &claims.uid,
-            &source,
-            live::number(&existing["quantity_available"]),
+            &committed.source,
+            live::number(&prepared.existing["quantity_available"]),
         )
         .await;
     }
-    Ok((listing, outcome))
+    Ok(Written {
+        // 6.1: the number of the row as this transaction committed it, which is the row below.
+        revision: revision_of(&row),
+        row,
+        listing,
+        group: committed.outcome,
+        conflict: false,
+    })
+}
+
+/// 6.2's answer: the expected number did not hold, so the row was left as it stood. Nothing was
+/// written, so there is no row of this write to answer with: `row` and `listing` stay empty, and the
+/// caller refuses from the number the row holds, which is all 6.2 lets a refusal carry.
+fn revision_conflict(before: &Value, group: super::pricer::GroupOutcome) -> Written {
+    Written {
+        listing: Value::Null,
+        row: Value::Null,
+        group,
+        revision: revision_of(before),
+        conflict: true,
+    }
+}
+
+/// A batch nudge of the outbox worker, for a caller that wrote several listings in one run and
+/// wants the queue drained once instead of per row.
+pub(crate) fn kick_sync(state: &DomainState) {
+    sync::kick(state);
+}
+
+/// What one write of a pricer run left on the row: whether a queue row was made, and the change
+/// number the row stands at as its transaction committed (6.1). A caller that answers with this
+/// listing's version reads it from here, never from a second select: a number read after the write can
+/// be a number another writer moved the row to, whose contents the caller never saw.
+pub(crate) struct RunWrite {
+    pub queued: bool,
+    pub revision: Option<i64>,
 }
 
 /// Fast batch variant of [`update_listing_guarded`] for pricer runs (`run_plan`):
 /// runs the exact same transactional row lock, `GroupGuard`, sibling handover,
 /// and outbox enqueue, but skips the unused `live::enrich_sellers` Firestore
-/// round-trip and returns `Ok(Some(queued))` so the caller can `sync::kick`
+/// round-trip and returns [`RunWrite`] so the caller can `sync::kick`
 /// once for the whole batch (`Ok(None)` when `pricing_group_left`).
-pub(crate) fn kick_sync(state: &DomainState) {
-    sync::kick(state);
-}
-
 pub(crate) async fn update_listing_run_price(
     state: &DomainState,
     claims: &crate::Claims,
     id: &str,
     body: &Value,
     guard: &super::pricer::GroupGuard,
-) -> Result<Option<bool>, Box<ApiError>> {
+) -> Result<Option<RunWrite>, Box<ApiError>> {
     update_listing_run_price_inner(state, claims, id, body, guard)
         .await
         .map_err(Box::new)
@@ -2031,124 +2199,36 @@ async fn update_listing_run_price_inner(
     id: &str,
     body: &Value,
     guard: &super::pricer::GroupGuard,
-) -> Result<Option<bool>, ApiError> {
-    let uuid = uuid::Uuid::parse_str(id)
-        .map_err(|_| ApiError::not_found("Listing not found for this seller."))?;
-    let existing = sqlx::query_scalar::<_, Value>(
-        "select to_jsonb(v) from (select seller_uid, card_id, quantity_available, reserve_available, source, source_listing_id from public.marketplace_user_listings where id = $1 limit 1) v",
-    )
-    .bind(uuid)
-    .fetch_optional(state.read_db())
-    .await?
-    .ok_or_else(|| ApiError::not_found("Listing not found for this seller."))?;
-    if existing["seller_uid"] != claims.uid {
-        return Err(ApiError::not_found("Listing not found for this seller."));
-    }
-    let (sets, values) = update_values(id, &claims.uid, body, state.now_ms())?;
-    let status = live::field(body, "status", 20);
-    let inactive = status == "inactive"
-        || status == "sold_out"
-        || status == "paused"
-        || (body.get("quantityAvailable").is_some()
-            && live::number(&body["quantityAvailable"]) == 0.0);
-    let sql = format!(
-        "with written as (update public.marketplace_user_listings set {} where id = $1::uuid and seller_uid = ${} returning *) select to_jsonb(written) as listing from written",
-        sets.join(", "),
-        values.len()
-    );
+) -> Result<Option<RunWrite>, ApiError> {
+    let prepared = bind_written(state, claims, id, body).await?;
     let mut tx = state.write_db().begin().await?;
-    let before = sqlx::query_scalar::<_, Value>(
-        "select to_jsonb(v) from (select source_listing_id, price_pkn, quantity_available, status,            card_id, marketplace_game, condition, language, foil_state, reverse, first_edition, signed, altered, graded          from public.marketplace_user_listings where id = $1 and seller_uid = $2 for update) v",
-    )
-    .bind(uuid)
-    .bind(&claims.uid)
-    .fetch_optional(&mut *tx)
-    .await?
-    .unwrap_or_else(|| json!({}));
-    match super::pricer::apply_guard(
+    // A row that is not this seller's under the lock is written by nothing below: the statement that
+    // sets the body finds no row to set, and the write answers 404.
+    let before = locked_listing(&mut tx, prepared.uuid, &claims.uid)
+        .await?
+        .unwrap_or_else(|| json!({}));
+    let outcome = match super::pricer::apply_guard(
         &mut tx,
         &claims.uid,
-        uuid,
+        prepared.uuid,
         live::number(&before["price_pkn"]),
         body,
         guard,
     )
     .await
     {
-        Ok(_) => {}
+        Ok(outcome) => outcome,
+        // The group this listing was priced in is gone: the run moves on, and wrote nothing here.
         Err(error) if error.code.as_deref() == Some("pricing_group_left") => return Ok(None),
         Err(error) => return Err(error),
-    }
-    let source = live::field(&before, "source_listing_id", 160);
-    let siblings: i64 =
-        if pokoin_external::cardtrader::sync_core::parse_ct_product_id(&source).is_empty() {
-            0
-        } else {
-            sqlx::query_scalar(sync::SIBLINGS_SQL)
-                .bind(&claims.uid)
-                .bind(&source)
-                .bind(uuid)
-                .fetch_one(&mut *tx)
-                .await?
-        };
-    let mut builder = sqlx::query(&sql);
-    for value in &values {
-        builder = bind_json(builder, value);
-    }
-    let row = builder
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| ApiError::not_found("Listing not found for this seller."))?;
-    let row: Value = row.try_get("listing")?;
-    let leave = sync::group_leave(&before, &row, siblings);
-    let leaving = leave.is_some();
-    if leaving {
-        sqlx::query(sync::LEAVE_GROUP_SQL)
-            .bind(uuid)
-            .bind(&source)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query(sync::HAND_OVER_LINK_SQL)
-            .bind(uuid)
-            .bind(&source)
-            .bind(&claims.uid)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query(sync::DROP_LEFT_LINK_SQL)
-            .bind(uuid)
-            .bind(&source)
-            .execute(&mut *tx)
-            .await?;
-    }
-    let destroy = inactive && !source.is_empty() && !leaving;
-    let edit = leave.or_else(|| sync::cardtrader_edit(&before, &row));
-    // A paused listing that stands alone on its product is destroyed: the event
-    // below carries the captured `source` to CardTrader, and the row is detached
-    // here, inside the transaction, so a later reconcile never re-links it or
-    // counts it as live stock. Inactive and sold-out keep their source
-    // (listing_unlist_flow.rs); only paused is cleared.
-    if destroy && status == "paused" {
-        sqlx::query(sync::LEAVE_GROUP_SQL)
-            .bind(uuid)
-            .bind(&source)
-            .execute(&mut *tx)
-            .await?;
-    }
-    let queued = sync::enqueue(
-        &mut tx,
-        sync::event(
-            &row,
-            &json!({
-                "sellerUid": claims.uid,
-                "mutation": sync::mutation(&existing, body, &status),
-                "destroyCardtrader": destroy,
-                "sourceListingId": source,
-                "cardtraderEdit": edit,
-            }),
-            state.now_ms(),
-        ),
-    )
-    .await?;
+    };
+    let Committed {
+        row,
+        queued,
+        source,
+        destroy,
+        ..
+    } = write_committed(state, claims, body, &prepared, &before, outcome, &mut tx).await?;
     tx.commit().await?;
     let game = live::field(&row, "marketplace_game", 40);
     let card_id = live::field(&row, "card_id", 80);
@@ -2167,11 +2247,14 @@ async fn update_listing_run_price_inner(
             state,
             &claims.uid,
             &source,
-            live::number(&existing["quantity_available"]),
+            live::number(&prepared.existing["quantity_available"]),
         )
         .await;
     }
-    Ok(Some(queued))
+    Ok(Some(RunWrite {
+        queued,
+        revision: revision_of(&row),
+    }))
 }
 pub async fn marketplace_listings_other(
     State(state): State<DomainState>,
@@ -2500,11 +2583,18 @@ pub async fn marketplace_listings_csv_post(
             })),
             Err(error) => failed.push(json!({
                 "line": entry.index,
-                "error": error.to_string(),
+                // The reason, not `Display`'s status in front of it: this is the text of the line as it
+                // was before the row grew a transaction, and what the seller's own file reads back.
+                "error": error.message,
                 "raw": raw_json,
                 "row": row,
             })),
         }
+    }
+
+    // The queue rows are in: one nudge for the whole batch, as the bulk patch does.
+    if !created.is_empty() {
+        sync::kick(&state);
     }
 
     let failed_csv = if failed.is_empty() {
@@ -2696,6 +2786,26 @@ async fn resolve_card(
     Ok(Ok(hit))
 }
 
+/// Why one line of a seller's stock file did not become a listing, in words the seller can act on.
+/// The caller prints this text into `failed[].error` and into the downloadable failed file, so the
+/// store's own reason travels to the line it belongs to: a line a unique index refused names that index
+/// and the key it clashed with, and only a line the store never reached — a dead connection, a pool
+/// that gave out — is Pokoin's failure to name as its own.
+fn import_refused(error: sqlx::Error) -> ApiError {
+    let refused = match &error {
+        // 23xxx is integrity_constraint_violation: the file holds the row that clashes.
+        sqlx::Error::Database(reason) => reason.code().as_deref().unwrap_or("").starts_with("23"),
+        _ => false,
+    };
+    let reason = error.to_string();
+    if refused {
+        ApiError::conflict(reason)
+    } else {
+        ApiError::internal(reason)
+    }
+}
+
+#[allow(clippy::result_large_err)]
 async fn insert_import_listing(
     state: &DomainState,
     uid: &str,
@@ -2703,7 +2813,7 @@ async fn insert_import_listing(
     resolved: &ResolvedCard,
     format: &str,
     cardtrader_intent: &str,
-) -> Result<InsertOutcome, sqlx::Error> {
+) -> Result<InsertOutcome, ApiError> {
     let source = stock_csv::source_for_format(format, cardtrader_intent);
     let source_listing_id = stock_csv::source_listing_id_for(format, row);
     if !source_listing_id.is_empty() {
@@ -2738,8 +2848,13 @@ async fn insert_import_listing(
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| fallback.to_string())
     };
+    // The row and its queue entry are one transaction, as every other writer of a
+    // listing has them: a row that exists with no event behind it is a copy no
+    // connected channel ever hears about, and a crash between the two leaves it there.
+    let mut tx = state.write_db().begin().await.map_err(import_refused)?;
     let result = sqlx::query(
         r#"
+        with written as (
         insert into public.marketplace_user_listings (
           card_id, seller_uid, seller_name, seller_country, seller_reputation_label,
           condition, language, price_pkn, quantity_available, signed, reverse,
@@ -2751,7 +2866,8 @@ async fn insert_import_listing(
         ) values (
           $1,$2,$3,'EU','New',$4,$5,$6,$7,$8,$9,$10,$11,$12,false,false,
           null,null,null,true,false,false,$13,$14,$15,$16,$17,$18,$19,$20,$21
-        ) returning id, card_id, location
+        ) returning *
+        ) select to_jsonb(written) as row from written
         "#,
     )
     .bind(&resolved.card_id)
@@ -2769,13 +2885,10 @@ async fn insert_import_listing(
     .bind(row_text("sellerComment", ""))
     .bind(source)
     .bind(&source_listing_id)
-    .bind({
-        let name = if resolved.card_name.is_empty() {
-            row_text("name", "")
-        } else {
-            resolved.card_name.clone()
-        };
-        name
+    .bind(if resolved.card_name.is_empty() {
+        row_text("name", "")
+    } else {
+        resolved.card_name.clone()
     })
     .bind(&resolved.image_url)
     .bind(if resolved.set_name.is_empty() {
@@ -2790,20 +2903,29 @@ async fn insert_import_listing(
     })
     .bind(row_text("location", ""))
     .bind(row.get("altered").and_then(Value::as_bool) == Some(true))
-    .fetch_one(state.write_db())
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(import_refused)?;
+    let written: Value = result.try_get("row")?;
+    sync::enqueue(
+        &mut tx,
+        sync::event(
+            &written,
+            &json!({
+                "game": live::field(&written, "marketplace_game", 40),
+                "sellerUid": uid,
+                "mutation": "LISTING_CREATED",
+            }),
+            state.now_ms(),
+        ),
+    )
     .await?;
+    tx.commit().await?;
 
     Ok(InsertOutcome::Created {
-        id: result
-            .try_get::<uuid::Uuid, _>("id")
-            .map(|id| id.to_string())
-            .unwrap_or_default(),
-        card_id: result.try_get("card_id").unwrap_or_default(),
-        location: result
-            .try_get::<Option<String>, _>("location")
-            .ok()
-            .flatten()
-            .unwrap_or_default(),
+        id: live::field(&written, "id", 80),
+        card_id: live::field(&written, "card_id", 80),
+        location: live::field(&written, "location", 64),
     })
 }
 
