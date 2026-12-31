@@ -1,6 +1,7 @@
 import { createEffect, For, Show } from 'solid-js';
 import {
   cleanFormatLabel,
+  leadersLieDown,
   FORMAT,
   fetchCompetitiveOverview,
   parseFeaturedResult,
@@ -125,8 +126,10 @@ export default function Competitive() {
                     {' · '}
                     <strong>{Number(ov().counts.cityLeagues || 0).toLocaleString('en-US')}</strong> city leagues
                   </Show>
-                  {' · '}
-                  <strong>{Number(ov().counts.decks || 0).toLocaleString('en-US')}</strong> archetypes
+                  <Show when={Number(ov().counts.decks || 0) > 0}>
+                    {' · '}
+                    <strong>{Number(ov().counts.decks || 0).toLocaleString('en-US')}</strong> archetypes
+                  </Show>
                   <Show when={Number(ov().counts.players || 0) > 0}>
                     {' · '}
                     <strong>{Number(ov().counts.players || 0).toLocaleString('en-US')}</strong> ranked players
@@ -149,7 +152,7 @@ export default function Competitive() {
                   <h2>Top decks ({ov().format || 'Standard'})</h2>
                   <a class="see-all" href={gameHref('/marketplace/competitive/decks')}>All decks</a>
                 </div>
-                <div class="comp-leaders">
+                <div class={['comp-leaders', { 'is-landscape': leadersLieDown(game().id) }]}>
                   <For each={topDecks()}>
                     {(deck, index) => {
                       const rank = () => index() + 1;

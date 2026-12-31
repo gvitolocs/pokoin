@@ -239,7 +239,7 @@ export function CompCardTile(props) {
 /** A decklist we have no cards for: where it is, and nothing that needs cards. */
 export function EmptyDecklistPanel(props) {
   return (
-    <div class="comp-empty-panel">
+    <div class="deck-hero-commerce comp-empty-panel">
       <h2 class="comp-empty-title">No cards yet</h2>
       <div class="comp-empty-actions">
         <Show when={props.limitlessHref}>

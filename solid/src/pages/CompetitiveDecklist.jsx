@@ -8,6 +8,7 @@ import {
   fetchCompetitiveDecklist,
   FORMAT_LABEL,
   isLimitlessSourceUrl,
+  leadersLieDown,
   limitlessUrl,
   placeSuffix,
 } from '@market/competitive.js';
@@ -67,7 +68,8 @@ function shapedDeckCard(row) {
 }
 
 function pickShowcaseCards(sections, deckName = '') {
-  const all = (sections || []).flatMap((s) => s.cards || []);
+  const lying = leadersLieDown(game().id) ? ['leader', 'base'] : [];
+  const all = (sections || []).flatMap((s) => s.cards || []).filter((row) => !lying.includes(row.section));
   if (!all.length) return [];
   const needle = String(deckName || '').trim().toLowerCase().split(/\s+/)[0] || '';
   const scored = all
@@ -104,7 +106,7 @@ function DeckCardTile(props) {
   const justAdded = () => props.addedKey() === props.row._key;
 
   return (
-    <article class={['deck-card-tile', { 'has-direct-stock': inDirectStock() }]} data-morph-card="true">
+    <article class={['deck-card-tile', { 'has-direct-stock': inDirectStock(), 'is-landscape': leadersLieDown(game().id) && ['leader', 'base'].includes(props.row.section) }]} data-morph-card="true">
       <a class="deck-card-art-link" href={gameHref(cardDestinationHref(props.row))}>
         <div class="deck-card-art-wrap">
           <CardArt src={cardImageSrc(props.row)} alt={props.row.name} morphKey={String(props.row._key)} />
@@ -478,28 +480,16 @@ export default function CompetitiveDecklist() {
             <div class="page desk comp-page deck-page" ref={morph.ref}>
               <CompetitiveNav />
 
-              <nav class="crumbs">
-                <a href={gameHref('/marketplace/competitive/decks')}>Decks</a>
-                <Show when={list().deck}>
-                  <span>/</span>
-                  <a href={gameHref(`/marketplace/competitive/decks/${list().deck}`)}>{list().deckName || 'Deck'}</a>
-                </Show>
-                <span>/</span>
-                <span>List {list().id}</span>
-              </nav>
-
-              <section class={['deck-hero', { 'is-empty': !hasCards() }]}>
-                <Show when={showcase().length > 0}>
-                  <div class="deck-hero-fan" aria-hidden="true">
-                    <For each={showcase()}>
-                      {(card, idx) => (
-                        <div class={`deck-fan-card is-pos-${idx()}`}>
-                          <CardArt src={cardImageSrc(card)} alt={card.name} />
-                        </div>
-                      )}
-                    </For>
-                  </div>
-                </Show>
+              <section class="deck-hero">
+                <div class="deck-hero-fan" aria-hidden="true">
+                  <For each={hasCards() ? showcase().map(cardImageSrc) : (list().fan || [])}>
+                    {(picture, idx) => (
+                      <div class={`deck-fan-card is-pos-${idx()}`}>
+                        <CardArt src={picture} alt="" />
+                      </div>
+                    )}
+                  </For>
+                </div>
 
                 <div class="deck-hero-info">
                   <div class="deck-hero-eyebrow">
@@ -514,7 +504,11 @@ export default function CompetitiveDecklist() {
                     </Show>
                   </div>
 
-                  <h2 class="deck-hero-title">{list().deckName || 'Decklist'}</h2>
+                  <h2 class="deck-hero-title">
+                    <Show when={list().deck} fallback={list().deckName || (list().player ? `${list().player}'s deck` : 'Decklist')}>
+                      <a href={archetypeHref()}>{list().deckName || 'Deck'}</a>
+                    </Show>
+                  </h2>
 
                   <p class="deck-hero-meta muted">
                     <span class="deck-meta-fact">
@@ -613,15 +607,15 @@ export default function CompetitiveDecklist() {
                   </div>
                   </div>
                 </Show>
+                <Show when={!hasCards()}>
+                  <EmptyDecklistPanel
+                    archetypeHref={archetypeHref()}
+                    archetypeLabel={list().deckName}
+                    limitlessHref={limitlessHref()}
+                  />
+                </Show>
               </section>
 
-              <Show when={!hasCards()}>
-                <EmptyDecklistPanel
-                  archetypeHref={archetypeHref()}
-                  archetypeLabel={list().deckName}
-                  limitlessHref={limitlessHref()}
-                />
-              </Show>
 
               <Show when={cartBanner()}>
                 {(b) => (
