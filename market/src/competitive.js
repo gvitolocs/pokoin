@@ -202,6 +202,66 @@ export function formatUpdatedAt(iso) {
   return `Updated ${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
 }
 
+/**
+ * Format label cleaned for display. Limitless fills its format picker with the
+ * placeholder "Select Options" (`One Piece (Select Options)`, or a bare
+ * `Select Options`); that is never a real format, so the parenthetical is
+ * dropped and a label left with only the placeholder reads as no label.
+ */
+export function cleanFormatLabel(value) {
+  const raw = String(value == null ? '' : value).trim();
+  if (!raw) return '';
+  const stripped = raw.replace(/\s*\(\s*select\s+options\s*\)\s*$/i, '').trim();
+  if (!stripped || /^select\s+options$/i.test(stripped)) return '';
+  return stripped;
+}
+
+/**
+ * A core card that never resolved to a catalog name falls back to its bare
+ * code (`EB04-058`). Detect that `SETCODE-NUMBER` shape (or a name that literally
+ * equals `${set}-${num}`) so the UI shows the code small instead of as a title.
+ * A human name has a space or lacks the hyphen-and-digits tail.
+ */
+export function isCodeOnlyCardName(name, set, num) {
+  const value = String(name || '').trim();
+  if (!value || /\s/.test(value)) return false;
+  if (/^[A-Z0-9]+-\d+$/i.test(value)) return true;
+  if (set && num) {
+    const code = `${String(set).trim()}-${String(num).trim()}`;
+    if (code !== '-' && value.toLowerCase() === code.toLowerCase()) return true;
+  }
+  return false;
+}
+
+/**
+ * A menu link read as a card leaves a word where the number belongs (`OP18` /
+ * `THE`). Real numbers have a digit (`058`, `TG05`) or are the one letter of a
+ * basic energy (`L`). An absent number keeps the card.
+ */
+export function isRealCollectorNumber(num) {
+  const value = String(num == null ? '' : num).trim();
+  if (!value) return true;
+  return /\d/.test(value) || value.length < 3; // 058, TG05, L; not THE
+}
+
+/**
+ * The archetype's most recent decklist, for the "Newest list" / "Sell this
+ * deck" actions. Picks the newest-dated result that actually has a list, using
+ * the ISO date; with no usable dates it keeps the first listed result. Returns
+ * null when nothing qualifies.
+ */
+export function newestDecklist(results) {
+  const pool = (Array.isArray(results) ? results : []).filter((r) => r && r.list && r.hasList);
+  if (!pool.length) return null;
+  const time = (r) => {
+    const t = Date.parse(String(r.iso || ''));
+    return Number.isFinite(t) ? t : 0;
+  };
+  let best = pool[0];
+  for (const r of pool) if (time(r) > time(best)) best = r;
+  return best;
+}
+
 export function cardImageSrc(card) {
   if (!card) return '';
   if (card.scanUrl) return card.scanUrl;
