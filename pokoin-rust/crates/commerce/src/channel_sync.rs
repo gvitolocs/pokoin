@@ -742,7 +742,14 @@ pub async fn register_device(state: &DomainState, seller: &str, channel: &str, l
     let channel = require_channel(channel)?;
     revoke_live(state, seller, channel).await?;
     let label = cap_text(label, 80);
-    let issued = seller_api::issue_grant(state, seller, seller_api::CLIENT_TCGPLAYER_BOX, &label).await?;
+    let issued = seller_api::issue_grant(
+        state,
+        seller,
+        seller_api::CLIENT_TCGPLAYER_BOX,
+        &label,
+        false,
+    )
+    .await?;
     let inserted = sqlx::query_scalar::<_, Uuid>(
         "insert into public.seller_channel_devices (seller_uid, channel, grant_id, label) \
          values ($1, $2, $3, $4) returning id",
