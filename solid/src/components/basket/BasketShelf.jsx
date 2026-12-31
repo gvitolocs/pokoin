@@ -12,7 +12,8 @@ import {
   rememberCardId,
   toggleWatchlist,
 } from '@market/api.js';
-import { listingStub, offerStub, tileStub } from '@market/basket-format.js';
+import { basketSellerOf, listingStub, offerStub, tileStub } from '@market/basket-format.js';
+import { isVaultOffer } from '@market/vault.js';
 import { game, publicGamePath } from '@market/game.js';
 import { cartImageFor } from '@market/cart-image.js';
 import { carouselPage } from '@market/cart-model.js';
@@ -26,7 +27,6 @@ import {
   conditionShort,
   conditionTone,
   listingLanguageFlag,
-  publicShopSellerLabel,
 } from '@market/listing-meta.js';
 import { tilePricePkn } from '@market/pkn.js';
 import { authFrom } from '@market/punchouts.js';
@@ -35,7 +35,10 @@ import { addCartItem } from '../../stores/cart.js';
 import AuthLink from '../AuthLink.jsx';
 import CardArt from '../CardArt.jsx';
 import { BigPrice } from './Basket.jsx';
+import { visibleRecReason, visibleShelfSubtitle } from './shelf-reason.js';
 import { gameHref } from '@market/game.js';
+
+export { visibleRecReason };
 
 /** React `<Link to={href} state={{ card }} onClick={rememberCardId}>`: hand the tile to the desk. */
 function openCard(card) {
@@ -215,8 +218,8 @@ function OfferFacets(props) {
           </>
         )}
       </Show>
-      <Show when={props.seller && props.offer.sellerUsername}>
-        {' · '}{props.offer.sellerUsername}
+      <Show when={props.seller && (props.offer.sellerUsername || isVaultOffer(props.offer))}>
+        {' · '}{basketSellerOf(props.offer)}
       </Show>
     </span>
   );
@@ -303,12 +306,6 @@ function CardAction(props) {
  * A recommendation: scan, name, printing, why it is here, the live offer
  * (condition, language, price) and one-tap add of that exact copy.
  */
-function visibleRecReason(reason) {
-  const text = String(reason || '').trim();
-  if (!text || /^art by\b/i.test(text)) return '';
-  return text;
-}
-
 export function RecCard(props) {
   const card = () => props.card;
   const href = () => cardHref(card());
@@ -352,7 +349,7 @@ export function RailShelf(props) {
     <Show when={items().length}>
       <Shelf
         title={props.rail.title}
-        extra={visibleRecReason(props.rail.subtitle) ? <span class="bk-shelf-sub">{props.rail.subtitle}</span> : null}
+        extra={visibleShelfSubtitle(props.rail.subtitle) ? <span class="bk-shelf-sub">{props.rail.subtitle}</span> : null}
       >
         <For each={items()}>
           {(item) => (
@@ -433,7 +430,7 @@ function SavedCard(props) {
   const [watching, setWatching] = createSignal(untrack(() => readWatchlistIds().includes(String(props.row.cardId))));
   const href = () => publicGamePath(row().href || '/marketplace', game().id) || row().href || '/marketplace';
   const language = () => listingLanguageFlag(row().language);
-  const seller = () => publicShopSellerLabel(row()) || row().sellerName || 'Pokoin';
+  const seller = () => basketSellerOf(row());
   const watchable = () => /^\d+$/.test(String(row().cardId || ''));
   return (
     <div class="bk-saved">

@@ -8,6 +8,7 @@ import {
   fetchSellerByUsername,
   peekRecentTile,
 } from './api.js';
+import { basketSellerOf } from './basket-format.js';
 import { buyAgainCards, isSelected } from './cart-model.js';
 import { sellerHandle } from './listing-meta.js';
 import { countryFromLocale } from './pkn.js';
@@ -144,7 +145,16 @@ export function shelfSellers(groups, max = 2) {
     const lower = handle.toLowerCase();
     if (!handle || seen.has(lower)) continue;
     seen.add(lower);
-    out.push({ key: group.key, handle, sellerUid: group.sellerUid });
+    out.push({
+      key: group.key,
+      handle,
+      label: basketSellerOf({
+        sellerUid: group.sellerUid,
+        sellerUsername: group.sellerUsername,
+        sellerName: group.sellerName,
+      }),
+      sellerUid: group.sellerUid,
+    });
     if (out.length >= max) break;
   }
   return out;
