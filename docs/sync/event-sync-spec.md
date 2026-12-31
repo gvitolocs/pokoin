@@ -49,7 +49,9 @@ data: {
 - `ct_product_id`: the CardTrader product the copy sits on, or null — the `ct:` prefix of `source_listing_id`, else its row
   in `marketplace_cardtrader_product_links`, the fallback `listing_ct_product` uses
   (`handlers/seller_api.rs:506-515`). 5.2's trigger therefore reads the link table, so an event never names a product
-  different from `listings`. Several listings may share one product id by design
+  different from `listings`. The one case where the two can differ is a link row of another seller, because that read
+  names no seller: such a row can name a product this seller's `listings` does not hold, and a reader treats a product it
+  cannot find there as unchanged, never as removed. Several listings may share one product id by design
   (`crates/external/src/cardtrader/group.rs`; uniqueness dropped at `scripts/sql/133_cardtrader_grouped_products.sql:13`),
   so no consumer may assume one row per product.
 - `mutation`, `cause_detail`: the outbox vocabulary (`listing_sync.rs:117-143`) repeated for logging only.
@@ -215,11 +217,17 @@ matches `externalKey` (from `listings`) and reunites the two rows; no key matche
 
 `source_listing_id` is synced, so a link or unlink written through that column moves `revision` and arrives as an
 ordinary event. `ct_product_id` is the other half of 1.1's fallback and is not a listing column, so it cannot move the
-number by itself: 5.3's trigger raises it when the link row changes and 5.2's trigger writes the one event that follows.
+number by itself: 5.3's trigger raises it and 5.2's trigger writes the one event that follows. It raises a listing
+**only when the link write changes the product that this listing's event would carry**: the product read before the
+statement and the one read after it must differ, and the listing's own `ct:` prefix must name no product. A listing
+whose prefix names one is raised by no link write at all — its event already says that product whatever the link row
+holds — so an import that writes the listing and then its link stays one event, not two.
 A group leave rewrites **only the leaving copy** (`LEAVE_GROUP_SQL`, `listing_sync.rs:624`), touches no remaining member,
 and moves or drops the product-link row (`HAND_OVER_LINK_SQL`, `listing_sync.rs:627-629`; `DROP_LEFT_LINK_SQL`, `:630`)
-— which is what 5.3 turns into events for the leaver and the new primary. Membership is derived per listing, so an event
-for one member says nothing about its siblings: a consumer recomputes grouping from the events it holds.
+— which is what 5.3 turns into the leaver's last event, the one naming no product. The member the link passes to is
+raised by nothing: that statement picks its recipient by `source_listing_id = 'ct:' || ct_product_id`, so the recipient's
+own prefix names the product it is receiving. Membership is derived per listing, so an event for one member says nothing
+about its siblings: a consumer recomputes grouping from the events it holds.
 
 ### 2.8 A local change that has not been pushed
 
@@ -458,13 +466,19 @@ No backfill `update`: a volatile default numbers every row by rewriting the tabl
 history; a retry loop wraps the statement so it never queues behind a long job (8). The same migration adds the `before
 insert or update` trigger with 1.2's rules and the 17-column guard.
 
+`scripts/sql/180_listing_revision_floor.sql` (5.3) replaces that one function and changes one line of it: where 171 draws
+`nextval` for an update, it takes `greatest(nextval('public.marketplace_listing_revision_seq'), old.revision + 1)` — the
+shape 5.2's delete branch already uses. Without it, a number raised above the sequence by a product-link write is taken
+back down by the listing's next ordinary change, and the event of that change arrives under a key 1.3 has already spent.
+
 ### 5.2 Migrations 178 and 179 — the position, then the event trigger
 
 Two files, applied at different times. `scripts/sql/178_seller_event_position.sql` is 3.1's column and 3.1's index and
 nothing else: on the day it runs, nothing reads the column and nothing writes it, so it ships ahead of the application
 that pages by it. `scripts/sql/179_seller_event_trigger.sql` is the function and the trigger, and it refuses to run
 while 178's column is missing. Each reverts alone, and 178's revert refuses while 179's trigger is on the table.
-173 to 176 are the names of the later steps below, and a migration file takes the next free number when it is written.
+The numbers the later steps below are titled by are not reserved: P3 took 180 and 181, and a migration file takes the
+next free number when it is written.
 
 An `after insert or update or delete` trigger on `marketplace_user_listings` that, when the revision moved, inserts one
 `seller_api_events` row — `event_id`, `cause`, the whole body of 1.1 built with `jsonb_build_object`,
@@ -486,27 +500,79 @@ The existing audit trigger (`marketplace_user_listings_audit_trg`, bound at `scr
 live body `scripts/sql/128_channel_synced_audit.sql:13`) is **not** extended: it classifies sale reasons for sold-price
 statistics, and as a later `after … for each row` trigger reading a stamped `revision`, order does not matter.
 
-### 5.3 Migration 173 — product-link changes
+### 5.3 Migrations 180 and 181 — product-link changes
 
-A trigger on `public.marketplace_cardtrader_product_links`
-(`scripts/sql/089_cardtrader_seller_inventory_sync.sql:17-31`), on insert, update and delete, skipping rows where
-neither `listing_id` nor `ct_product_id` changed. Its entire job is to raise the listing's number:
+Two files. `scripts/sql/180_listing_revision_floor.sql` is 5.1's floor. `scripts/sql/181_cardtrader_link_trigger.sql` is
+the trigger on `public.marketplace_cardtrader_product_links`
+(`scripts/sql/089_cardtrader_seller_inventory_sync.sql:17-31`). Its entire job is to raise the number of the listings a
+link write moved; it writes no event of its own.
+
+**The rule**, narrower than "the link row changed". 1.1 reads `ct_product_id` from the `ct:` prefix of
+`source_listing_id` when that names a product, and only otherwise from the link row — so a link write changes what a
+reader of the events sees only when it changes the product *that listing's event would carry*. The listing is raised
+exactly then:
+
+- the product its link row carried before the statement and the one it carries after are different, read with the digits
+  rule below; and
+- the listing's own `ct:` prefix names no usable product. For a listing whose prefix names one, 1.1's field is that
+  product whatever the link row holds, so a raise would write an event that changed nothing — and a group hand-over,
+  which picks its recipient by `source_listing_id = 'ct:' || ct_product_id`, would write one on every member receiving a
+  product it already named.
+
+Both halves are read again on the locked listing rows, in the `where` of the one `update`, and not only in the filter that
+collects them. The filter reads the listing table as this transaction sees it; a session that commits a usable prefix
+while this trigger waits on the row has changed what that listing's event names in the meantime, and a listing whose event
+names the same product as before must be raised by nothing.
+
+So a link arriving for a listing of no prefix writes the event that carries the product; a link going writes the one that
+clears it; a link moving from one prefixless listing to another writes one event for each. An update that touches only
+`last_seen_at`, `last_ct_quantity` or `missing_from_ct`, and an `on conflict do update` that changes neither product,
+write nothing. An import that writes a listing and then its link is one event, not two.
 
 ```
-update public.marketplace_user_listings
-   set revision = nextval('public.marketplace_listing_revision_seq')
- where id = <affected listing id>;
+update public.marketplace_user_listings l
+   set revision = greatest(nextval('public.marketplace_listing_revision_seq'),
+                           coalesce(l.revision, 0) + 1)
+ where l.id = any (<the affected listing ids, ascending>)
+   and <that listing's ct: prefix names no usable product>;
 ```
 
-- Affected listings: insert → `NEW.listing_id`; delete → `OLD.listing_id`; update → both when `listing_id` moved (a
-  hand-over, `listing_sync.rs:627-629`), only the new one when only `ct_product_id` changed.
-- **It writes no event.** 5.2's `after update` trigger sees the revision move and writes the one event, so a link change
-  takes the same body builder, key and fan-out as any other change. 1.2's `before` trigger keeps the number this statement
-  raised instead of drawing a second one, and would have failed the statement had it gone down.
-- **Lock order: listing rows first, in ascending `id`, then the link row**, stated in the migration header: every
-  statement writing this table takes the listing row lock before the link write, and the trigger follows that order. On
-  `40P01` the statement is retried up to three times with jitter, and a retry that still fails returns the conflict rather
-  than partially applying a change.
+- **Statement-level, with transition tables**: three `after` triggers (insert, update, delete) sharing one function, each
+  declaring only the tables its own event can provide. A row trigger would raise one listing per link row — 500 for an
+  import — and take the listing locks in whatever order the statement happened to run its rows. A statement that named no
+  listing whose product moved returns without touching the listings table, and a link row of no `listing_id`, an empty or
+  whitespace product, or a listing already deleted is not an error and raises nothing. A link row of another seller is
+  raised like any other listing: 1.1's read of the link table names no seller, so that product is the listing's as much
+  as anyone's, and 5.2's grant check — not this trigger — is what decides who is written anything.
+- **The digits rule** is `public.ct_product_digits(text)`, one immutable SQL function: trim the same six whitespace
+  characters 179 trims, then 1 to 20 digits, then not all zeros. 179 keeps its own copy of the text, because it is on
+  main and live and this file changes nothing in it, so
+  `crates/commerce/tests/listing_link_trigger_flow.rs` proves the two agree over plain and padded values, leading zeros,
+  all zeros, 21 digits, letters, empty and null.
+- **It writes no event.** 5.2's `after update` trigger sees the number move and writes the one event, so a link change
+  takes the same body builder, key and fan-out as any other change. 1.2's `before` trigger keeps the number this
+  statement named instead of drawing a second one, and would have failed the statement had it gone down; 180's floor is
+  what keeps the listing's *next* change above a number raised here.
+- **Lock order: the affected listing rows first, in ascending `id`, then the one `update`** — the trigger locks all of
+  them `for no key update` before writing any, so two statements touching the same listings take them in one order. A
+  transaction that holds a listing with no usable prefix and *then* moves that listing's link row could meet a cycle
+  with this trigger; **no path does that**. The writers that hold listing rows at all are the three group-leave
+  statements of `listing_sync.rs:624-630` and the fold job (`apps/api/src/jobs/group_products.rs:562-569`), and the
+  listings they hold carry a committed prefix naming the product the link row names — the hand-over picks its recipient
+  by `source_listing_id = 'ct:' || ct_product_id`, and the fold relabels its members to the kept product — so the rule
+  above drops every one of them before any lock is taken. `listing_link_trigger_flow.rs` proves both halves: two
+  sessions over the same two listings — one unlinks both in one statement and stays open, one arrives on both in the
+  other order — both finish with 089's key standing, and a leave racing that product's relink finishes with the leave
+  holding the listing the link row left. A third case commits a prefix under a trigger that is already waiting on the
+  listing, and the link write that then finishes raises nothing. No retry and no ordering rule beyond this trigger is
+  needed.
+- **What a reader sees, with one narrow exception**: a leave whose event was built while another session's relink of
+  the same product had not yet committed names the product its link row has already left, and no later event corrects
+  it until that listing changes again — which the next push of that listing does. It is asserted in the same test and
+  nothing is built for it.
+- Guarded, one transaction, safe to run twice, refused on a replica. It checks 089 (the table and its
+  one-link-per-listing key, which is what lets an inserted row be the first thing to name its listing), 171, 178, 179 and
+  180. It is reverted before 180's revert, which refuses to run while these triggers are on the table.
 
 ### 5.4 Migration 174 — delivery state
 
@@ -561,8 +627,9 @@ unchanged prices, one batch of 100, and a sale inside 2.5's target with the stor
 | Both sides sold the last copy (2.1); quantity authority on a platform-owned copy | `seller_api_flow.rs`: two grants, interleaved events; consumer-side, plus `cardtrader_zero_flow.rs` |
 | Oversold double sale (2.9) | new `crates/external/tests/cardtrader_oversell_flow.rs` |
 | Delete against update (1.2, 1.3) | new `listing_event_flow.rs`: either order leaves quantity 0; a hard delete leaves `fp` and `n` in the cycle it lands (2.6, 4.2) |
-| Group join or leave (2.7, 5.3) | group tests: leave → exactly two events, leaver and new primary, numbered by 5.3 and written by 5.2 |
+| Group join or leave (2.7, 5.3) | `listing_link_trigger_flow.rs`: the three statements of `listing_sync.rs` in one transaction, in handler order → two events, both the leaver's (the prefix going while the link still names it, then the link itself moving), and no number at all for the member that receives it, because that statement picks a member whose own `ct:` prefix names the product |
 | Two writers, one row, same instant (1.2); two writes in one transaction (3.2) | P1's first test; `listing_event_flow.rs`: a statement lowering `revision` fails with the trigger's error and the row keeps its number |
+| A `ct:` prefix committed under a link write already waiting on that listing (5.3) | `listing_link_trigger_flow.rs`: the label holds the listing, the link write waits at `for no key update`, the label commits → the link write finishes and raises no number and writes no event, because its `update` reads the prefix on the locked row |
 | Other games and variants (1.2); a seller connecting late (3.3) | `seller_api_flow.rs`: multi-game fixtures, grant lifecycle |
 | A push lost, repeated or out of order (2.2, 2.4) | new `seller_event_delivery.rs`: drop a batch → stall, read, converge; [51-100] then [1-50] → same state, one cursor |
 | Every attempt failed, then one read (2.4, 3.3, 5.4) | `seller_event_delivery.rs`: exhaust one delivery → one `events` read marks it `delivered_via = 'read'` → the **next** batch's `settledThrough` is past it, and the stored cursor never moved backwards |
@@ -592,7 +659,7 @@ Per seller, labelled `{seller_uid, grant_id}`.
 | `unreadable_rows`, `skipped_per_seller` | counts by `outcome` from `seen`, in the `reconcile` request | > 0 → ticket: an unreadable row is a hole in the fingerprint |
 | `value_diffs_per_full_read` | the weekly read (4.3) | > 0 → ticket: matching fingerprint, differing values |
 | `horizon_pin_seconds` | `now() − min(xact_start)` over `pg_stat_activity` **where `backend_xid is not null`**, every database, plus events the horizon held back (3.4) | > 30 s → ticket, with `apply_lag_seconds`: a pinned writer, not a slow receiver. Never swap the horizon filter for a wall-clock heuristic — that reintroduces stranding; fix the long writer |
-| `revision_retries` | `lock_timeout` retries (5.1), `40P01` retries (5.3) | growing → a bulk job fighting the retry or the lock order |
+| `revision_retries` | `lock_timeout` retries (5.1); `40P01` on a product-link write (5.3), which should stay zero | `lock_timeout` retries growing → a bulk job fighting the lock order; a non-zero `40P01` → a new writer that holds a listing with no usable prefix before writing its link row |
 | `ifrevision_conflicts` | 409s per grant, how many resolved within three retries | rising unresolved → rebase logic wrong, not a conflict rate |
 
 ---
@@ -613,7 +680,12 @@ clean.
    unprocessed in `marketplace_outbox` — the drain is what the operator clears and runs the file again; after it, one read
    of a seller's log holds exactly one event per change. Undo: 179's revert, then 178's. The old path is removed in a later
    release.
-3. **5.3–5.5**. Gate: a hand-over produces events for both listings; a forced deadlock retries and reports.
+3. **5.3–5.5**. Gate: a link arriving for a listing of no prefix produces the one event naming that product and a link
+   going the one clearing it, while a hand-over moves no number on the member that keeps the product; two sessions over
+   the same two listings — one unlinking both, one arriving on both in the other order — both finish with 089's key
+   standing, and so does a leave racing that product's relink, with no session waiting on a listing; a prefix committed
+   under a trigger already waiting on that listing raises nothing. Run 181 while the link writes are quiet (5.3). Undo:
+   181's revert, then 180's.
 4. **Reads** — 3.3, 4.1, 4.4, the vectors file, 6.1, 6.2; no consumer is bound to them before step 6. Undo: revert; an
    unknown action is a cached no-op.
 5. **Push** — 2.3–2.5 and the `X-Pokoin-*` headers, per grant. Gate: `settled_stall_seconds` quiet, one sale inside the
@@ -653,7 +725,7 @@ One item is one worker. **No file appears in two items that run together**; henc
 |---|---|---|---|
 | P1 | 1.2 in full; **first test: two sessions on one listing — the second waits, then takes the higher number and sees the first's value** | new `scripts/sql/171_listing_revision.sql`, new `crates/commerce/tests/listing_revision_order.rs` | — |
 | P2 | 1.1 in full: the delete branch's own number and `deleted: true`, the link-table read behind `ct_product_id`, the fan-out; 3.1's column and index; 3.2 and the cursor half of 3.3 for `events` and `sales`; the old log path writes nothing while the trigger is on the table | new `scripts/sql/178_seller_event_position.sql` and `scripts/sql/179_seller_event_trigger.sql` with their reverts, `crates/commerce/src/seller_api.rs` and the `events`/`sales` read in `handlers/seller_api.rs` (P4 and P5 go on in those two), `schema/marketplace.sql`, `docs/SELLER_API.md`, new `crates/commerce/tests/listing_event_flow.rs` | P1 |
-| P3 | 5.3 in full: revision bump only, no event from this trigger | new `scripts/sql/173_cardtrader_link_trigger.sql`, new `crates/commerce/tests/listing_link_trigger_flow.rs` | P2 |
+| P3 | 5.3 in full: 1.1's prefix decides what a link write may raise, one `update` per statement, no event from this trigger, and 180's floor under the raised number | new `scripts/sql/180_listing_revision_floor.sql` and `scripts/sql/181_cardtrader_link_trigger.sql` with their reverts, `schema/marketplace.sql`, new `crates/commerce/tests/listing_link_trigger_flow.rs`, 1.1's counterpart, 2.7, 5.1–5.3 and 7's two link rows of this spec | P2 |
 | P4 | 2.3–2.5 push side; `batch_delivery`; `delivered_via` with 2.4's read-acceptance rule; `X-Pokoin-*`; `log_listing_event` and its key removed once 179's trigger is the only writer (5.2 stops it inside the statement, 9 step 2); terminal-only prune from the busy branch; delivery metrics | `crates/commerce/src/seller_api.rs` (`:45-52`, `:392-435`, `:530-640`), `crates/commerce/src/listing_sync.rs` (`:1007-1010`, `:1067-1102`), new `scripts/sql/174_seller_batch_delivery.sql` | P2 |
 | P5 | 3.3 incl. the read's acceptance of deliveries at or below its cursor; `reconcile` in both forms; `listings` with `ids[]`/`includeInactive`/`missing[]` | `crates/commerce/src/handlers/seller_api.rs` (`:45-50`, `:133-181`, `:569-660`, `:1890-1964`, `:2010-2014`) | P2, P4 |
 | P6 | 6.1, 6.2; `insert_import_listing` taking a transaction | `crates/commerce/src/handlers/listings.rs` (`:1707-1710`, `:2699-2808`) | P1, P5 |
