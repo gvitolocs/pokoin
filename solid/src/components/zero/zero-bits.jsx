@@ -107,3 +107,59 @@ export function IssueBadge(props) {
     </Show>
   );
 }
+
+export function CommentIcon(props) {
+  return (
+    <span class="zero-comment" title={props.text} aria-label={`Comment: ${props.text}`}>
+      <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
+        <path d="M4 5h16v11H9l-5 4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+      </svg>
+    </span>
+  );
+}
+
+/** What a line can do besides its own box: another copy, the swap dialog, or "Mark unavailable". */
+export function PickChoiceButtons(props) {
+  return (
+    <>
+      <Show when={!props.hideChoices && props.chooser.choices.length > 0}>
+        <div class="zero-box-choice" role="group" aria-label="Pick from another box">
+          <span class="thread-meta">Other copies:</span>
+          <For each={props.chooser.choices}>
+            {(copy) => (
+              <Show
+                when={copy.eligible}
+                fallback={(
+                  <span
+                    class="zero-box-off is-out"
+                    title={copy.taken ? 'Already picked for another line' : 'This box holds fewer copies than this line'}
+                  >
+                    {copy.label}
+                    <Show when={copy.quantityAvailable != null}> ({copy.quantityAvailable} available)</Show>
+                    <Show when={copy.taken}> · taken</Show>
+                    <Show when={!copy.taken && copy.short}> · too few</Show>
+                  </span>
+                )}
+              >
+                <button class="btn ghost" type="button" disabled={props.busy} onClick={() => props.onPick(props.item, copy.listingId)}>
+                  {copy.label}
+                  <Show when={copy.quantityAvailable != null}> ({copy.quantityAvailable} available)</Show>
+                </button>
+              </Show>
+            )}
+          </For>
+        </div>
+      </Show>
+      <Show when={!props.done && props.swapLink && props.chooser.offers.length > 0}>
+        <button class="zero-issue-link" type="button" disabled={props.busy} onClick={() => props.onSwap(props.item)}>
+          Picked from another box…
+        </button>
+      </Show>
+      <Show when={props.chooser.blocked && !props.issue}>
+        <button class="btn zero-unavailable" type="button" disabled={props.busy} onClick={() => props.onUnavailable?.(props.item)}>
+          Mark unavailable
+        </button>
+      </Show>
+    </>
+  );
+}

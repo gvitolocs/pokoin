@@ -25,24 +25,30 @@ import {
   reconcilePickCache,
   retryableSaveError,
   setPickEntry,
-  sortByPtOrder,
   takeLegacyPicked,
   UNAVAILABLE_ISSUE,
   undoListingIds,
   writePickCache,
   zeroPickCsv,
 } from '@market/zero-pick.js';
+import { boxGroups, boxTitle, pickableLines, QUICK_SORTS, quickSort, undoPlan } from '@market/zero-boxes.js';
+import { formatOrderMoney } from '@market/order-status.js';
 import { DEFAULT_SORT_FIELDS, sortZeroLines } from '@market/zero-sort.js';
 import '@market/zero-pack.css';
 import { createPointerDrag } from '../lib/pointer-drag.js';
 import { getBearer } from '../stores/auth.js';
 import { DeskPanel } from './Desk.jsx';
+import '@market/zero-boxes.css';
+import BoxView from './zero/BoxView.jsx';
+import PackHead from './zero/PackHead.jsx';
+import { InfoIcon, PrintIcon, UndoIcon } from './zero/zero-icons.jsx';
 import ZeroList from './zero/ZeroList.jsx';
 import ZeroTile from './zero/ZeroTile.jsx';
 
 // Loaded on first use: most visits never open a dialog or picking mode.
 const PickingMode = lazy(() => import('./zero/PickingMode.jsx'));
 const IssueDialog = lazy(() => import('./zero/ZeroDialogs.jsx').then((m) => ({ default: m.IssueDialog })));
+const PackInfoDialog = lazy(() => import('./zero/ZeroDialogs.jsx').then((m) => ({ default: m.PackInfoDialog })));
 const SwapDialog = lazy(() => import('./zero/ZeroDialogs.jsx').then((m) => ({ default: m.SwapDialog })));
 
 function day(value) {
@@ -224,6 +230,12 @@ export function ShipmentPanel(props) {
   const [busyKeys, setBusyKeys] = createSignal([]);
   // The box each line was just picked from (before a reload brings the stored pick back).
   const [boxes, setBoxes] = createSignal({});
+  const [batch, setBatch] = createSignal(null);
+  const [undoStack, setUndoStack] = createSignal([]);
+  const [lastText, setLastText] = createSignal('');
+  const canUndo = () => undoStack().length > 0;
+  let batchRunning = false;
+  let undoRunning = false;
   const inFlight = new Set();
   const pickFlight = new Set();
   const setKeyed = (setter) => (lineKey, message) => setter((all) => {
@@ -306,18 +318,41 @@ export function ShipmentPanel(props) {
     setIssue(line, { ...UNAVAILABLE_ISSUE });
   };
 
+  function lineDisplayName(line) {
+    return String(line?.name || line?.nameEn || lineKeyOf(line)).trim();
+  }
+
+  function pushHistory(keys, direction, text) {
+    if (!keys.length) return;
+    setUndoStack((stack) => {
+      const next = [...stack, { keys: [...keys], direction }];
+      return next.length > 20 ? next.slice(next.length - 20) : next;
+    });
+    setLastText(text || (direction === 'undo' ? 'Undone' : `${keys.length} picked`));
+  }
+
+  function batchPickedText(pickedLines, boxKey) {
+    const text = `${pickedLines.reduce((sum, line) => sum + lineQuantity(line), 0)} picked`;
+    const box = boxKey && groups().find((group) => group.key === boxKey);
+    return box && !box.flat ? `${boxTitle(box).short}: ${text}` : text;
+  }
+
   /**
    * Pick (or undo) a whole line. `listingId` is the copy physically taken:
    * empty = the line's own listing; another identical copy = a swap.
+   * `options.refresh` defers the list reload so a batch asks for it once;
+   * `options.record` lets a batch push one history entry instead of one per line.
    */
-  async function runPick(line, action, listingId = '') {
+  async function runPickCore(line, action, listingId = '', options = {}) {
+    const refresh = options.refresh !== false;
+    const record = options.record !== false;
     const key = lineKeyOf(line);
-    if (pickFlight.has(key)) return; // a double click never sends twice
+    if (pickFlight.has(key)) return { ok: false, key, refresh: false }; // a double click never sends twice
     // Every way in (buttons, drag, keyboard, single image) stops here when the
     // server said that box is taken; the server refuses it anyway.
     if (action === 'pick' && pickTaken(line, listingId)) {
       setError(key, `Not saved: ${pickRefusalMessage(line)}`);
-      return;
+      return { ok: false, key, refresh: false };
     }
     const body = pickActionBody(untrack(order), line, action, listingId);
     // An undo reverses the copies physically picked: the stored picks (or the click just made), never the default box.
@@ -337,10 +372,15 @@ export function ShipmentPanel(props) {
         return next;
       });
     };
+    const recordHistory = () => {
+      if (!record) return;
+      pushHistory([key], action, action === 'undo' ? 'Undone' : `${lineDisplayName(line)} picked`);
+    };
     if (props.preview) {
       const swap = body.listingId !== body.allocatedListingId;
       confirm(action === 'undo' ? 'restored' : swap ? 'swapped' : 'removed');
-      return;
+      recordHistory();
+      return { ok: true, key, refresh: false };
     }
     pickFlight.add(key);
     setBusyKeys((keys) => [...keys, key]);
@@ -353,8 +393,10 @@ export function ShipmentPanel(props) {
         sent += 1;
       }
       confirm(data?.inventory || (action === 'undo' ? 'restored' : 'removed'));
+      recordHistory();
       // Other lines' boxes may be taken (or free again) now: the server says which.
-      props.onChanged?.();
+      if (refresh) props.onChanged?.();
+      return { ok: true, key, refresh: true };
     } catch (err) {
       // A taken box is the one refusal whose advice depends on the list: the
       // picker is told to choose another box only when another box is offered.
@@ -362,12 +404,71 @@ export function ShipmentPanel(props) {
       setError(key, `Not saved: ${refusal}`);
       // A box taken or emptied meanwhile, or an undo that reversed only some
       // copies: reload so the taken flags and the copy counts are the server's.
-      if (PICK_STALE_CODES.has(err?.body?.code) || sent > 0) props.onChanged?.();
+      let needsRefresh = false;
+      if (PICK_STALE_CODES.has(err?.body?.code) || sent > 0) needsRefresh = true;
       // A pick of another key form (the same line reloaded as a bare item id): the same reload.
-      if (err?.body?.code === 'pick_changed') props.onChanged?.();
+      if (err?.body?.code === 'pick_changed') needsRefresh = true;
+      if (refresh && needsRefresh) props.onChanged?.();
+      return { ok: false, key, refresh: needsRefresh };
     } finally {
       pickFlight.delete(key);
       setBusyKeys((keys) => keys.filter((other) => other !== key));
+    }
+  }
+
+  const runPick = (line, action, listingId = '') => runPickCore(line, action, listingId, { refresh: true, record: true });
+
+  /** Pick every pickable line in order; one reload after the last pick. */
+  async function pickMany(input = [], boxKey = '') {
+    if (batchRunning) return;
+    const targets = pickableLines(input, { isDone, isBusy });
+    if (!targets.length) return;
+    batchRunning = true;
+    const total = targets.length;
+    let done = 0;
+    setBatch({ key: boxKey, done, total });
+    const pickedLines = [];
+    let needsRefresh = false;
+    try {
+      for (const line of targets) {
+        if (!isDone(line) && !isBusy(line) && !pickTaken(line)) {
+          const result = await runPickCore(line, 'pick', '', { refresh: false, record: false });
+          if (result.ok) pickedLines.push(line);
+          if (result.ok || result.refresh) needsRefresh = true;
+        }
+        done += 1;
+        setBatch({ key: boxKey, done, total });
+      }
+      if (pickedLines.length) {
+        pushHistory(pickedLines.map(lineKeyOf), 'pick', batchPickedText(pickedLines, boxKey));
+      }
+      if (needsRefresh && !props.preview) props.onChanged?.();
+    } finally {
+      batchRunning = false;
+      setBatch(null);
+    }
+  }
+
+  /** Reverse the last pick / undo made in this visit, skipping lines changed meanwhile. */
+  async function undoLast() {
+    if (batchRunning || undoRunning) return;
+    const stack = undoStack();
+    if (!stack.length) return;
+    const entry = stack[stack.length - 1];
+    setUndoStack(stack.slice(0, -1));
+    const plan = undoPlan(entry, untrack(order).items, { isBusy, pickOf });
+    setLastText('Undone');
+    if (!plan.length) return;
+    undoRunning = true;
+    let needsRefresh = false;
+    try {
+      for (const step of plan) {
+        const result = await runPickCore(step.line, step.action, '', { refresh: false, record: false });
+        if (result.ok || result.refresh) needsRefresh = true;
+      }
+      if (needsRefresh && !props.preview) props.onChanged?.();
+    } finally {
+      undoRunning = false;
     }
   }
 
@@ -379,7 +480,7 @@ export function ShipmentPanel(props) {
   };
 
   /* ---- order ---- */
-  const [ptSort, setPtSort] = createSignal(false);
+  const [infoOpen, setInfoOpen] = createSignal(false);
   const [issueKey, setIssueKey] = createSignal('');
   const [swapKey, setSwapKey] = createSignal('');
   // The print list exists only while printing: on screen it doubled the DOM.
@@ -397,20 +498,16 @@ export function ShipmentPanel(props) {
 
   const match = createMemo(() => pickingOrdersMatch(order().items));
   const ptComparable = () => order().ptPicking?.comparable === true;
-  const ptSortTitle = () => {
-    if (ptComparable()) return 'Reorder lines by their Power Tools position';
-    if (!order().ptPicking) return 'No Power Tools picking list for this shipment';
-    return 'Some cards have no Power Tools position, so the Power Tools order is incomplete';
-  };
   const sortFields = () => props.sortFields || DEFAULT_SORT_FIELDS;
   const sorted = createMemo(() => sortZeroLines(order().items, sortFields()));
-  const byPt = () => ptSort() && ptComparable();
-  const lines = createMemo(() => (byPt() ? sortByPtOrder(sorted()) : sorted()));
-  const groupMode = () => (byPt() ? 'pt' : String(sortFields()[0] || '').startsWith('game.') ? 'game' : 'sorted');
+  const sort = () => (props.desk.sort === 'pt' && !ptComparable() ? 'box' : props.desk.sort);
+  const lines = createMemo(() => quickSort(sorted(), sort()));
+  const byGame = () => String(sortFields()[0] || '').startsWith('game.');
+  const groupMode = () => (sort() === 'pt' ? 'pt' : sort() === 'box' && byGame() ? 'game' : 'sorted');
   const places = createMemo(() => new Map(lines().map((line, index) => [lineKeyOf(line), index + 1])));
   const lineByKey = (key) => order().items.find((line) => lineKeyOf(line) === key);
-  const openLines = () => lines().filter((line) => !isDone(line));
-  const doneLines = () => lines().filter((line) => isDone(line));
+  const openLines = () => shownLines().filter((line) => !isDone(line));
+  const doneLines = () => shownLines().filter((line) => isDone(line));
   const allGroups = () => groupsFor(lines(), groupMode());
   const openGroups = () => groupsFor(openLines(), groupMode());
   const doneGroups = () => groupsFor(doneLines(), groupMode());
@@ -420,27 +517,11 @@ export function ShipmentPanel(props) {
   const ptBin = () => order().ptPicking?.bin || order().items.find((line) => line.powerTools?.bin)?.powerTools.bin || '';
   const view = () => props.view || 'images-vertical';
 
-  /* ---- search: highlight, not filter ---- */
-  let root;
+  /* ---- search ---- */
   const [query, setQuery] = createSignal('');
-  const [hit, setHit] = createSignal(0);
-  const matchKeys = createMemo(() => lines().filter((line) => lineMatches(line, query())).map(lineKeyOf));
-  const matchSet = createMemo(() => new Set(matchKeys()));
-  const currentKey = () => (matchKeys().length ? matchKeys()[Math.min(hit(), matchKeys().length - 1)] : '');
-
-  function reveal(key) {
-    if (!key || !root) return;
-    const nodes = [...root.querySelectorAll('[data-zero-line]')].filter((node) => node.dataset.zeroLine === key);
-    nodes.find((node) => node.offsetParent !== null)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  }
-
-  function step(delta) {
-    const count = matchKeys().length;
-    if (!count) return;
-    const next = (Math.min(hit(), count - 1) + delta + count) % count;
-    setHit(next);
-    reveal(matchKeys()[next]);
-  }
+  const shownLines = createMemo(() => (query().trim() ? lines().filter((line) => lineMatches(line, query())) : lines()));
+  const groups = createMemo(() => boxGroups(shownLines(), { mode: groupMode() === 'game' ? 'box' : 'flat' }));
+  const openCents = () => openLines().reduce((sum, line) => sum + (Number(line.lineCents) || 0), 0);
 
   const pointer = createPointerDrag({
     onMove(action) {
@@ -459,8 +540,7 @@ export function ShipmentPanel(props) {
 
   const rowProps = {
     get places() { return places(); },
-    get matches() { return matchSet(); },
-    get current() { return currentKey(); },
+    matches: new Set(),
     get errors() { return errors(); },
     get notes() { return notes(); },
     // Only while the line counts as picked: after an undo the stored pick is stale until the reload.
@@ -516,82 +596,58 @@ export function ShipmentPanel(props) {
     </>
   );
 
+  const progress = () => ({
+    picked: pickedUnits(),
+    total: units(),
+    value: openCents() ? formatOrderMoney(openCents(), 'EUR') : '',
+  });
+  const warning = () => (props.powerTools?.ok && match().comparable && !match().equal
+    ? {
+      text: String(match().mismatches),
+      title: `${match().mismatches} card${match().mismatches === 1 ? ' is' : 's are'} in a different place than in Power Tools`,
+      run: () => setInfoOpen(true),
+    }
+    : null);
+  const menu = () => [
+    { label: 'Print', icon: () => <PrintIcon />, run: () => { startPrint(); window.print(); } },
+    { label: 'About this pack', icon: () => <InfoIcon />, run: () => setInfoOpen(true) },
+  ];
+  const sortOptions = () => QUICK_SORTS.map((entry) => ({
+    ...entry,
+    label: entry.id === 'box' && !byGame() ? 'Your sort order' : entry.label,
+    disabled: entry.id === 'pt' && !ptComparable(),
+  }));
+
   return (
-    <div class="zero-pack" ref={root}>
-      <div class="zero-pack-title">
-        <span>{title()}</span>
-        <span>
-          {doneLines().length}/{order().items.length} lines picked · {pickedUnits()}/{units()} card{units() === 1 ? '' : 's'}
-          <Show when={issues()}><strong class="zero-issue-count"> · {issues()} issue{issues() === 1 ? '' : 's'}</strong></Show>
-        </span>
-      </div>
+    <div class="zero-pack">
+      <PackHead
+        title={props.title}
+        desk={props.desk}
+        said={lastText()}
+        progress={progress()}
+        warning={warning()}
+        canUndo={canUndo()}
+        undoOff={Boolean(batch())}
+        onUndo={undoLast}
+        query={query()}
+        onQuery={setQuery}
+        sortOptions={sortOptions()}
+        menu={menu()}
+      />
 
-      <Show when={order().ptPicking || ptBin()}>
-        <p class="zero-pt-list">
-          <Show when={order().ptPicking?.listName}><span>Power Tools list: <strong>{order().ptPicking.listName}</strong></span></Show>
-          <Show when={order().ptPicking?.ctZeroClosed}><span class="zero-tag">Ct Zero closed</span></Show>
-          <Show when={ptBin()}><span>PT bin <strong>{ptBin()}</strong></span></Show>
-        </p>
+      <Show when={view() === 'list' || view() === 'images-vertical'}>
+        <BoxView
+          {...rowProps}
+          layout={view() === 'list' ? 'list' : 'grid'}
+          groups={groups()}
+          zoom={props.zoom}
+          batch={batch()}
+          empty={query().trim() ? 'No card found' : 'Nothing to pick'}
+          onPickMany={pickMany}
+        />
+        <Show when={printing()}><ZeroList {...rowProps} groups={allGroups()} printOnly /></Show>
       </Show>
-
-      <Show when={props.powerTools?.ok && order().items.length}>
-        <p class={match().equal ? 'desk-ok' : 'ct-token-hint is-warn'} role="status">
-          {match().equal
-            ? 'Your picking order matches the Power Tools order.'
-            : match().comparable
-              ? `${match().mismatches} card${match().mismatches === 1 ? ' is' : 's are'} in a different place than in Power Tools.`
-              : 'Power Tools is connected, but some cards in this pack have no Power Tools position, so the orders cannot be compared.'}
-        </p>
-      </Show>
-
-      <div class="zero-toolbar">
-        <button
-          type="button"
-          class={['inv-chip', 'is-slate-chip', { on: byPt() }]}
-          aria-pressed={byPt()}
-          disabled={!ptComparable()}
-          title={ptSortTitle()}
-          onClick={() => setPtSort((on) => !on)}
-        >
-          Sort by PT order
-        </button>
-        <button class="btn ghost" type="button" onClick={() => { startPrint(); window.print(); }}>Print</button>
-        <div class="zero-search">
-          <label class="ct-token-field">
-            <span class="sr-only">Find a card in this shipment</span>
-            <input
-              type="search"
-              placeholder="Find: name, set, number, location"
-              value={query()}
-              onInput={(event) => {
-                setQuery(event.target.value);
-                setHit(0);
-                window.requestAnimationFrame(() => reveal(currentKey()));
-              }}
-              onKeyDown={(event) => {
-                if (event.key !== 'Enter') return;
-                event.preventDefault();
-                step(event.shiftKey ? -1 : 1);
-              }}
-            />
-          </label>
-          <Show when={query().trim()}>
-            <span class="zero-search-count" aria-live="polite">
-              {matchKeys().length ? `${Math.min(hit(), matchKeys().length - 1) + 1} of ${matchKeys().length}` : 'No match'}
-            </span>
-            <button class="btn ghost" type="button" onClick={() => step(-1)} disabled={!matchKeys().length}>Prev</button>
-            <button class="btn ghost" type="button" onClick={() => step(1)} disabled={!matchKeys().length}>Next</button>
-          </Show>
-        </div>
-      </div>
-
-      <Show when={view() === 'images-vertical'}>{dropRows(false)}</Show>
       <Show when={view() === 'images-horizontal'}>{dropRows(true)}</Show>
-      <Show when={view() === 'list'}>
-        <DeskPanel flush title="Picking list" extra={<span class="zero-progress">{openLines().length} still to pick</span>}>
-          <ZeroList {...rowProps} groups={allGroups()} />
-        </DeskPanel>
-      </Show>
       <Show when={view() === 'single'}>
         <Loading fallback={null}>
         <PickingMode
@@ -614,6 +670,26 @@ export function ShipmentPanel(props) {
         <Show when={printing()}><ZeroList {...rowProps} groups={allGroups()} printOnly /></Show>
       </Show>
 
+      <Show when={canUndo()}>
+        <div class="zb-undo-bar">
+          <span>{lastText()}</span>
+          <button type="button" class="zb-pill" disabled={Boolean(batch())} onClick={undoLast}><UndoIcon size={18} />Undo</button>
+        </div>
+      </Show>
+
+      <Show when={infoOpen()}>
+        <Loading fallback={null}>
+          <PackInfoDialog
+            title={title()}
+            order={order()}
+            bin={ptBin()}
+            match={props.powerTools?.ok ? match() : null}
+            units={units()}
+            issues={issues()}
+            onClose={() => setInfoOpen(false)}
+          />
+        </Loading>
+      </Show>
       <Show when={issueKey() && lineByKey(issueKey())}>
         {(line) => (
           <Loading fallback={null}><IssueDialog
