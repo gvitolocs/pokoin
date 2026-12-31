@@ -5,7 +5,7 @@ import { useGameNavigate } from '../lib/game-navigate.js';
 import { fetchLatestSets, formatPknNumber } from '@market/api.js';
 import { framedByChromeExtension } from '@market/extension-auth-bridge.js';
 import { footerLinks } from '@market/footer-links.js';
-import { game, isPokemonGame } from '@market/game.js';
+import { game, isMarketplaceHomePath, isPokemonGame } from '@market/game.js';
 import { MESSAGES_UNREAD_EVENT, MESSAGES_UNREAD_REFRESH_MS, unreadMessagesCount } from '@market/messages-unread.js';
 import { APP, DASHBOARD_HOME, authFrom, marketUrl } from '@market/punchouts.js';
 import { whenIdle } from '../lib/idle.js';
@@ -371,7 +371,7 @@ export default function Chrome(props) {
               </AppLink>
             </Show>
             <span
-              class="cart-anchor"
+              class={['cart-anchor', { 'is-empty': !cartCount() }]}
               onMouseEnter={() => {
                 cartTray.warm();
                 setNavPop('cart');
@@ -425,7 +425,7 @@ export default function Chrome(props) {
       </Show>
       <main id="main-content" tabindex="-1">{props.children}</main>
       <SelectBandBox />
-      <Footer signInTo={signInTo()} />
+      <Show when={isMarketplaceHomePath(location.pathname)}><Footer signInTo={signInTo()} /></Show>
     </div>
   );
 }
