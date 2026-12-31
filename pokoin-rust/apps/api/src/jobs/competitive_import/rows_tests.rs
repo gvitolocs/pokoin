@@ -97,13 +97,13 @@ fn wanted_enforces_size_age_and_table_membership_for_other_games() {
     assert!(!check(Some("2026-07-01"), 3, false, None));
     assert!(!check(Some("2026-07-01"), 3, true, None));
     assert!(check(Some("2026-07-01"), 4, false, None));
-    // Older than 365 d: only >= 16 players or already in table.
+    // Older than 365 d: only when already in table.
     assert!(!check(Some("2025-01-01"), 8, false, None));
-    assert!(check(Some("2025-01-01"), 16, false, None));
+    assert!(!check(Some("2025-01-01"), 64, false, None));
     assert!(check(Some("2025-01-01"), 8, true, None));
-    // Undated (or pre-2015): only >= 16 players or already in table.
+    // Undated (or pre-2015): only when already in table.
     assert!(!check(None, 8, false, None));
-    assert!(check(None, 16, false, None));
+    assert!(!check(None, 64, false, None));
     assert!(check(None, 8, true, None));
     assert!(check(Some("1970-01-01"), 8, true, None));
     // Stamped events: only under 7 days old are fetched again.

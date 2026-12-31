@@ -185,7 +185,7 @@ fn named(text: &str, id: &str) -> String {
     stripped.trim().to_string()
 }
 
-/// The lists that still have no cards, one page each, one per 1.5 s. Stops when the
+/// The lists that still have no cards, one page each, one per second. Stops when the
 /// client says so — budget spent or rate refused — and reports lists filled and cards.
 pub(super) async fn fill(
     client: &mut Client,
