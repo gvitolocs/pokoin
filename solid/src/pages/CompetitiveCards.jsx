@@ -107,11 +107,6 @@ function CardDetail(props) {
           return (
             <div class="page desk comp-page">
               <CompetitiveNav />
-              <nav class="crumbs">
-                <a href={gameHref('/marketplace/competitive/cards')}>Cards</a>
-                <span>/</span>
-                <span>{card().name}</span>
-              </nav>
               <div class="comp-card-hero">
                 <CardArt src={cardImageSrc(card())} alt={card().name} />
                 <div>

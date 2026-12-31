@@ -244,6 +244,11 @@ export function isRealCollectorNumber(num) {
   return /\d/.test(value) || value.length < 3; // 058, TG05, L; not THE
 }
 
+/** Star Wars leaders and bases are printed lying down; their scans stand upright. */
+export function leadersLieDown(gameId) {
+  return gameId === 'star_wars';
+}
+
 /**
  * The archetype's most recent decklist, for the "Newest list" / "Sell this
  * deck" actions. Picks the newest-dated result that actually has a list, using
