@@ -539,6 +539,8 @@ declare
   ev_rev bigint;
   ev_cause text;
   ev_mutation text;
+  -- How urgently the delivery of this event is wanted: 0 first, 1 behind it (2.5).
+  ev_rank smallint;
   ev_key text;
   ev_prefix text;
   -- The whitespace `ct_product_digits` trims, which for ASCII text is space, tab,
@@ -634,6 +636,12 @@ begin
   ev_prefix := btrim(case when ev_row.source_listing_id like 'ct:%'
                           then substr(ev_row.source_listing_id, 4)
                           else '' end, ev_space);
+  -- 182's one addition. A reprice storm writes `LISTING_PRICE_CHANGED` or
+  -- `LISTING_UPDATED` and nothing else, so those two words are the bulk that may
+  -- wait; a sale, a delete and a status change stay at 0 and are claimed first.
+  -- Every branch above assigned ev_mutation, and the early returns left before it.
+  ev_rank := case when ev_mutation in ('LISTING_PRICE_CHANGED', 'LISTING_UPDATED')
+                  then 1 else 0 end;
 
   -- One statement per event, in the shape of LOG_SQL
   -- (crates/commerce/src/seller_api.rs): a seller with no unrevoked grant
@@ -698,8 +706,8 @@ begin
     on conflict (seller_uid, event_id) do nothing
     returning id
   )
-  insert into public.seller_webhook_deliveries (grant_id, event_pk)
-  select g.id, ev.id
+  insert into public.seller_webhook_deliveries (grant_id, event_pk, rank)
+  select g.id, ev.id, ev_rank
     from ev, public.seller_api_grants g
    where g.seller_uid = ev_seller
      and g.revoked_at is null
@@ -4511,7 +4519,11 @@ CREATE TABLE public.seller_api_grants (
     webhook_url text DEFAULT ''::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     last_used_at timestamp with time zone,
-    revoked_at timestamp with time zone
+    revoked_at timestamp with time zone,
+    batch_delivery boolean DEFAULT false NOT NULL,
+    webhook_claimed_at timestamp with time zone,
+    webhook_retry_at timestamp with time zone,
+    webhook_failures smallint DEFAULT 0 NOT NULL
 );
 
 
@@ -4627,7 +4639,10 @@ CREATE TABLE public.seller_webhook_deliveries (
     delivered_at timestamp with time zone,
     attempts integer DEFAULT 0 NOT NULL,
     last_status integer,
-    last_error text
+    last_error text,
+    rank smallint DEFAULT 0 NOT NULL,
+    delivered_via text DEFAULT 'push'::text NOT NULL,
+    CONSTRAINT seller_webhook_deliveries_delivered_via_check CHECK ((delivered_via = ANY (ARRAY['push'::text, 'read'::text])))
 );
 
 
@@ -7725,6 +7740,13 @@ CREATE INDEX scan_sessions_seller_live_idx ON public.scan_sessions USING btree (
 
 
 --
+-- Name: seller_api_events_created_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX seller_api_events_created_idx ON public.seller_api_events USING btree (created_at);
+
+
+--
 -- Name: seller_api_events_event_key; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -7820,6 +7842,20 @@ CREATE INDEX seller_webhook_deliveries_event_idx ON public.seller_webhook_delive
 --
 
 CREATE UNIQUE INDEX seller_webhook_deliveries_event_key ON public.seller_webhook_deliveries USING btree (grant_id, event_pk);
+
+
+--
+-- Name: seller_webhook_deliveries_grant_open_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX seller_webhook_deliveries_grant_open_idx ON public.seller_webhook_deliveries USING btree (grant_id, event_pk) WHERE (delivered_at IS NULL);
+
+
+--
+-- Name: seller_webhook_deliveries_pending_grant_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX seller_webhook_deliveries_pending_grant_idx ON public.seller_webhook_deliveries USING btree (grant_id, rank, available_at, id) WHERE ((delivered_at IS NULL) AND (attempts < 8));
 
 
 --

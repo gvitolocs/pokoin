@@ -205,6 +205,27 @@ async fn a_grant_connects_sets_stock_lists_and_hears_every_event() {
         include_str!("../../../../scripts/sql/178_seller_event_position.sql"),
     )
     .await;
+    // The batching state of 182, which the delivery worker's statements name. Only the columns
+    // and the two indexes, not the file: 179's function is not installed here, because this case
+    // drives the application's own log path (`LOG_SQL`) and not the trigger's.
+    run_sql(
+        &pool,
+        "alter table public.seller_api_grants
+           add column if not exists batch_delivery boolean not null default false,
+           add column if not exists webhook_claimed_at timestamptz,
+           add column if not exists webhook_retry_at timestamptz,
+           add column if not exists webhook_failures smallint not null default 0;
+         alter table public.seller_webhook_deliveries
+           add column if not exists rank smallint not null default 0,
+           add column if not exists delivered_via text not null default 'push';
+         create index if not exists seller_webhook_deliveries_pending_grant_idx
+           on public.seller_webhook_deliveries (grant_id, rank, available_at, id)
+           where delivered_at is null and attempts < 8;
+         create index if not exists seller_webhook_deliveries_grant_open_idx
+           on public.seller_webhook_deliveries (grant_id, event_pk)
+           where delivered_at is null;",
+    )
+    .await;
     run_sql(&pool, "drop table if exists public.seller_pricing_group_members, public.seller_pricing_groups cascade;").await;
     run_sql(&pool, include_str!("../../../../scripts/sql/138_seller_pricing_groups.sql")).await;
     let mine: uuid::Uuid = sqlx::query_scalar(
@@ -359,6 +380,14 @@ async fn a_grant_connects_sets_stock_lists_and_hears_every_event() {
     // from the beginning of a log that holds rows is told so, and the end of the log is named.
     let (_, rest) = call(&app, "POST", "/api/seller-api/v1", &token, json!({"action":"events","cursor":log["cursor"]})).await;
     assert_eq!(rest["events"], json!([]));
+    // A read that came back is an acceptance for this grant (3.3): the rows it passed are closed
+    // as delivered by read, so the worker is left with nothing it would push twice. The first read
+    // above, from the beginning of the log, closed none of them: it promised no row.
+    let open = "select count(*) from public.seller_webhook_deliveries where delivered_at is null";
+    let by_read =
+        "select count(*) from public.seller_webhook_deliveries where delivered_via = 'read'";
+    assert_eq!(count(&pool, open).await, 0);
+    assert_eq!(count(&pool, by_read).await, 3);
     assert!(
         log["cursor"]
             .as_array()
@@ -512,8 +541,12 @@ async fn a_grant_connects_sets_stock_lists_and_hears_every_event() {
     // is not emitted, and the answer says `truncated`, which is what tells the tool to read
     // `listings` in full. Held at such a row a reader is handed the same row on every read and never
     // sees what stands behind it. `more` says rows past this page and nothing else.
+    // `e.transaction`, not a bare `transaction`: the select list makes the text of the position an
+    // output column of that name, and a bare name in `order by` is the output column first — ordered as
+    // text this list is 9, 99, 100, and the row picked out of the middle of it is not the middle event.
     let rows: Vec<(i64, String)> = sqlx::query_as(
-        "select id, transaction::text from public.seller_api_events order by transaction, id",
+        "select e.id, e.transaction::text from public.seller_api_events e \
+         order by e.transaction, e.id",
     )
     .fetch_all(&pool)
     .await
@@ -637,7 +670,14 @@ async fn a_grant_connects_sets_stock_lists_and_hears_every_event() {
     let (_, sales) = connector(&app, &token, json!({"action":"sales"})).await;
     let orders = sales["orders"].as_array().unwrap();
     assert_eq!(orders.len(), 1, "{sales}");
-    assert_eq!((orders[0]["code"].clone(), orders[0]["state"].clone(), orders[0]["cancelled"].clone()), (json!("o1"), json!("paid"), json!(false)));
+    assert_eq!(
+        (
+            orders[0]["code"].clone(),
+            orders[0]["state"].clone(),
+            orders[0]["cancelled"].clone()
+        ),
+        (json!("o1"), json!("paid"), json!(false))
+    );
     // Only this seller's lines, and never the buyer.
     assert_eq!(orders[0]["order_items"].as_array().unwrap().len(), 1);
     assert_eq!(orders[0]["order_items"][0]["listing_id"], mine.to_string());
@@ -659,21 +699,53 @@ async fn a_grant_connects_sets_stock_lists_and_hears_every_event() {
 
     // --- delivery (opt-in: it posts to the network) --------------------------
     if let Ok(target) = std::env::var("POKOIN_TEST_WEBHOOK_URL") {
-        let pending = count(&pool, "select count(*) from public.seller_webhook_deliveries where delivered_at is null").await;
+        // Every read above has accepted what it passed, so the queue holds closed rows by now. One
+        // event of its own, written the way the application writes one, is what the worker takes:
+        // a row a cursor read accepted is never pushed again (3.3).
+        seller_api::log_event(
+            &pool,
+            "seller-1",
+            "listing:delivery-probe:1",
+            "listing.update",
+            "Listing",
+            "delivery-probe",
+            json!({"revision": 1, "quantity": 3}),
+            chrono::Utc::now().timestamp_millis(),
+        )
+        .await
+        .unwrap();
         sqlx::query("update public.seller_api_grants set webhook_url = $1 where webhook_url <> ''").bind(&target).execute(&pool).await.unwrap();
+        // The grant's own wait stands a grant down after a failed push (2.5). It is cleared between
+        // the attempts below, so what this counts is each row attempted once, whatever the
+        // receiver answers, and not the waits of one endpoint that will not reply.
+        let reset =
+            "update public.seller_api_grants set webhook_retry_at = null, webhook_failures = 0";
+        // What the worker was left to push: a row a cursor read closed has no answer of the
+        // receiver to check, and none was ever owed (3.3).
+        let pushed = "select delivered_via, last_status, last_error, delivered_at is not null \
+                      from public.seller_webhook_deliveries \
+                      where delivered_via = 'push' or delivered_at is null order by id";
+        let pending = count(&pool, open).await;
+        assert!(pending > 0, "the new event is queued for the grant");
         let mut claimed = 0;
-        while seller_api::deliver_once(&state).await.expect("deliver") {
+        loop {
+            sqlx::query(reset).execute(&pool).await.unwrap();
+            if !seller_api::deliver_once(&state).await.expect("deliver") {
+                break;
+            }
             claimed += 1;
         }
         assert_eq!(claimed, pending, "every due webhook is attempted once");
-        let rows: Vec<(Option<i32>, Option<String>, bool)> =
-            sqlx::query_as("select last_status, last_error, delivered_at is not null from public.seller_webhook_deliveries order by id").fetch_all(&pool).await.unwrap();
-        for (status, error, delivered) in &rows {
-            eprintln!("webhook → {target}: status {status:?} delivered {delivered} error {error:?}");
+        let rows: Vec<(String, Option<i32>, Option<String>, bool)> =
+            sqlx::query_as(pushed).fetch_all(&pool).await.unwrap();
+        for (via, status, error, delivered) in &rows {
+            eprintln!("webhook {via} {target}: {status:?} delivered {delivered} {error:?}");
             assert!(status.is_some(), "the receiver answered: {error:?}");
             assert_eq!(*delivered, (200..300).contains(&status.unwrap()));
         }
-        // An attempt that failed is due again later, not now.
+        // A row that was not accepted is due again later and not now, with the grant's wait
+        // cleared: the backoff that holds it is the row's own (2.3).
+        sqlx::query(reset).execute(&pool).await.unwrap();
         assert!(!seller_api::deliver_once(&state).await.unwrap());
         sqlx::query("update public.seller_api_grants set webhook_url = 'https://hooks.example.com/x?workspace=w1' where webhook_url <> ''").execute(&pool).await.unwrap();
     }

@@ -29,6 +29,9 @@ use pokoin_commerce::config::CommerceConfig;
 use pokoin_commerce::state::DomainState;
 use pokoin_commerce::{channel_sync, listing_sync};
 
+#[path = "support/seller_schema.rs"]
+mod seller_schema;
+
 const SCHEMA_SQL: &str = "
 drop trigger if exists marketplace_user_listings_audit_trg on public.marketplace_user_listings;
 drop table if exists public.channel_order_stock_applied, public.channel_orders,
@@ -191,6 +194,11 @@ async fn a_box_syncs_listings_and_a_channel_sale_is_not_a_pokoin_sale() {
     run_sql(&pool, include_str!("../../../../scripts/sql/096_marketplace_outbox.sql")).await;
     run_sql(&pool, include_str!("../../../../scripts/sql/115_seller_api_grants.sql")).await;
     run_sql(&pool, include_str!("../../../../scripts/sql/166_seller_api_key_binding.sql")).await;
+    // 182's columns, and only them: a token read names `batch_delivery`, so nothing that answers about
+    // a grant works without them. The rest of that file cannot run on this schema — it wants 179's
+    // function, which wants the product links this listings table does not have. See
+    // `tests/support/seller_schema.rs`.
+    run_sql(&pool, &seller_schema::columns_of_182()).await;
     run_sql(&pool, include_str!("../../../../scripts/sql/127_channel_sync.sql")).await;
     run_sql(&pool, include_str!("../../../../scripts/sql/128_channel_synced_audit.sql")).await;
     run_sql(&pool, TRIGGER_SQL).await;
