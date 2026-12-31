@@ -358,14 +358,18 @@ fn deck_json(row: &Value, game: &str) -> Value {
     };
     let hero_set = raw_str(row, "set");
     let hero_num = raw_str(row, "num");
+    // Our picture of the leader itself goes first: the scraper chose its picture by the name alone.
     let hero_scan = {
         let explicit = raw_str(row, "heroScanUrl");
-        if !explicit.is_empty() {
+        let own = str_field(row, "hero_image");
+        if game != "pokemon" && !own.is_empty() {
+            own.to_owned()
+        } else if !explicit.is_empty() {
             explicit.to_owned()
         } else if game == "pokemon" {
             scan_path(hero_set, hero_num)
         } else {
-            str_field(row, "hero_image").to_owned()
+            String::new()
         }
     };
     let short = {
@@ -616,9 +620,10 @@ async fn fetch_overview(pool: &PgPool, game: &str) -> Res<Value> {
         "SELECT deck_id, name, format, format_label, rank, points, share::double precision AS share,
                 earnings_text, total_points, regional_top8, regional_wins, international_top8, international_wins,
                 variants, raw, source_url,
-                CASE WHEN game_id <> 'pokemon' AND coalesce(raw->>'heroScanUrl', '') = '' THEN coalesce(
+                CASE WHEN game_id <> 'pokemon' THEN coalesce(
                   (SELECT own.image_url FROM public.limitless_public_cards own
                     WHERE own.card_id = limitless_public_decks.deck_id AND coalesce(own.image_url, '') <> ''),
+                  nullif(raw->>'heroScanUrl', ''),
                   (SELECT card.image_url FROM public.limitless_public_deck_core_cards core
                      JOIN public.limitless_public_cards card ON card.game_id = core.game_id
                       AND upper(card.set_code) = upper(coalesce(core.set_code, ''))
@@ -635,9 +640,10 @@ async fn fetch_overview(pool: &PgPool, game: &str) -> Res<Value> {
         "SELECT deck_id, name, format, format_label, rank, points, share::double precision AS share,
                 earnings_text, total_points, regional_top8, regional_wins, international_top8, international_wins,
                 variants, raw, source_url,
-                CASE WHEN game_id <> 'pokemon' AND coalesce(raw->>'heroScanUrl', '') = '' THEN coalesce(
+                CASE WHEN game_id <> 'pokemon' THEN coalesce(
                   (SELECT own.image_url FROM public.limitless_public_cards own
                     WHERE own.card_id = limitless_public_decks.deck_id AND coalesce(own.image_url, '') <> ''),
+                  nullif(raw->>'heroScanUrl', ''),
                   (SELECT card.image_url FROM public.limitless_public_deck_core_cards core
                      JOIN public.limitless_public_cards card ON card.game_id = core.game_id
                       AND upper(card.set_code) = upper(coalesce(core.set_code, ''))
@@ -1308,9 +1314,10 @@ async fn fetch_decks_view(pool: &PgPool, game: &str, qs: &http::Query) -> Res<Va
         "SELECT deck_id, name, format, format_label, rank, points, share::double precision AS share,
                 earnings_text, total_points, regional_top8, regional_wins, international_top8, international_wins,
                 variants, raw, source_url,
-                CASE WHEN game_id <> 'pokemon' AND coalesce(raw->>'heroScanUrl', '') = '' THEN coalesce(
+                CASE WHEN game_id <> 'pokemon' THEN coalesce(
                   (SELECT own.image_url FROM public.limitless_public_cards own
                     WHERE own.card_id = limitless_public_decks.deck_id AND coalesce(own.image_url, '') <> ''),
+                  nullif(raw->>'heroScanUrl', ''),
                   (SELECT card.image_url FROM public.limitless_public_deck_core_cards core
                      JOIN public.limitless_public_cards card ON card.game_id = core.game_id
                       AND upper(card.set_code) = upper(coalesce(core.set_code, ''))
@@ -1352,9 +1359,10 @@ async fn fetch_deck_detail(pool: &PgPool, game: &str, id: &str) -> Res<Option<Va
         SELECT deck_id, name, format, format_label, rank, points, share::double precision AS share,
                earnings_text, total_points, regional_top8, regional_wins, international_top8, international_wins,
                variants, raw, source_url,
-                CASE WHEN game_id <> 'pokemon' AND coalesce(raw->>'heroScanUrl', '') = '' THEN coalesce(
+                CASE WHEN game_id <> 'pokemon' THEN coalesce(
                   (SELECT own.image_url FROM public.limitless_public_cards own
                     WHERE own.card_id = limitless_public_decks.deck_id AND coalesce(own.image_url, '') <> ''),
+                  nullif(raw->>'heroScanUrl', ''),
                   (SELECT card.image_url FROM public.limitless_public_deck_core_cards core
                      JOIN public.limitless_public_cards card ON card.game_id = core.game_id
                       AND upper(card.set_code) = upper(coalesce(core.set_code, ''))
@@ -1558,14 +1566,14 @@ async fn fetch_deck_detail(pool: &PgPool, game: &str, id: &str) -> Res<Option<Va
     })))
 }
 
-/// Up to three pictures of an archetype: its own, then its most played cards.
+/// Up to three pictures of an archetype: its leader's card, its own, then its most played cards.
 async fn deck_pictures(pool: &PgPool, game: &str, deck: &str) -> Res<Vec<Value>> {
     let sql = "
         SELECT picture FROM (
-          SELECT 0 AS place, raw->>'heroScanUrl' AS picture
+          SELECT 1 AS place, raw->>'heroScanUrl' AS picture
             FROM public.limitless_public_decks WHERE game_id = $1 AND deck_id = $2
           UNION ALL
-          SELECT 1, image_url FROM public.limitless_public_cards WHERE game_id = $1 AND card_id = $2
+          SELECT 0, image_url FROM public.limitless_public_cards WHERE game_id = $1 AND card_id = $2
           UNION ALL
           SELECT 1 + row_number() OVER (ORDER BY core.inclusion_share DESC NULLS LAST, core.card_key), card.image_url
             FROM public.limitless_public_deck_core_cards core
