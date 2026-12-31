@@ -429,3 +429,32 @@ export function filterExpansionPrintings(options, query, resolveCode = null) {
     });
   });
 }
+
+/** The live-price fields of a sell row from one `fetchCheapestPrices` entry. */
+export function livePriceFields(price) {
+  const pkn = Math.round(Number(price?.pkn) || 0);
+  return pkn > 0
+    ? { liveLowPkn: pkn, liveSource: price.provider === 'pokoin_native' ? 'pokoin' : 'cardtrader', liveCount: price.listingCount || 0, liveAt: price.updatedAt || '' }
+    : { liveLowPkn: 0, liveSource: '', liveCount: 0, liveAt: '' };
+}
+
+/** The price a seller can compare with: `{ source, pkn }`, source `cardtrader`, `pokoin`, `reference` or ''. */
+export function comparePrice(row) {
+  if (row?.liveLowPkn > 0) return { source: row.liveSource || 'cardtrader', pkn: row.liveLowPkn };
+  if (row?.refPkn > 0) return { source: 'reference', pkn: row.refPkn };
+  return { source: '', pkn: 0 };
+}
+
+const SOURCE_NAMES = { cardtrader: 'CardTrader', pokoin: 'Pokoin', reference: 'Reference' };
+
+/** Where the comparison price comes from, in lines for the hint. */
+export function comparePriceHint(row, { time = (value) => value } = {}) {
+  const { source, pkn } = comparePrice(row);
+  if (!source) return [];
+  const name = SOURCE_NAMES[source];
+  if (source === 'reference') return [`${name} price from Limitless`, 'Nobody sells it right now', 'Click to use it'];
+  const count = row.liveCount > 0 ? `${row.liveCount} listing${row.liveCount === 1 ? '' : 's'}` : '';
+  const at = row.liveAt ? time(row.liveAt) : '';
+  const standing = row.pricePkn > 0 ? (row.pricePkn <= pkn ? 'You are at or below it' : 'You are above it') : '';
+  return [`Lowest on ${name}`, [count, at].filter(Boolean).join(' · '), standing, row.pricePkn === pkn ? '' : 'Click to use it'].filter(Boolean);
+}

@@ -3,10 +3,13 @@ import assert from 'node:assert/strict';
 import {
   allocateDeckOffers,
   buildDeckSellRows,
+  comparePrice,
+  comparePriceHint,
   computeSellPricePkn,
   deckRowRefPkn,
   filterExpansionPrintings,
   formatDecklistText,
+  livePriceFields,
   nextDeckSellSort,
   normalizeDeckSections,
   sortDeckSellRows,
@@ -170,4 +173,14 @@ test('filterExpansionPrintings expands TCG collector aliases like fa, full art, 
   assert.deepEqual(filterExpansionPrintings(printings, 'mb', codeOf).map((c) => c.id), ['mb']);
   assert.deepEqual(filterExpansionPrintings(printings, 'pb', codeOf).map((c) => c.id), ['pb']);
   assert.deepEqual(filterExpansionPrintings(printings, 'fable', codeOf).map((c) => c.id), ['ir', 'sfa-reg']);
+});
+
+test('comparePrice: the live price with its source, else the reference', () => {
+  const native = { refPkn: 9, pricePkn: 30, ...livePriceFields({ pkn: 24.4, provider: 'pokoin_native', listingCount: 1, updatedAt: 'x' }) };
+  assert.deepEqual(comparePrice(native), { source: 'pokoin', pkn: 24 });
+  assert.deepEqual(comparePriceHint(native, { time: () => '10:18' }), ['Lowest on Pokoin', '1 listing · 10:18', 'You are above it', 'Click to use it']);
+  const market = { pricePkn: 22, ...livePriceFields({ pkn: 22, provider: 'cardtrader', listingCount: 339 }) };
+  assert.deepEqual(comparePriceHint(market), ['Lowest on CardTrader', '339 listings', 'You are at or below it']);
+  assert.deepEqual(comparePrice({ refPkn: 9, ...livePriceFields(undefined) }), { source: 'reference', pkn: 9 });
+  assert.deepEqual(comparePriceHint({}), []);
 });
