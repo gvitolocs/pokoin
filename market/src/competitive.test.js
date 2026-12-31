@@ -7,6 +7,9 @@ import {
   SPRITE,
   buildCompetitiveUrl,
   cardDestinationHref,
+  isLimitlessSourceUrl,
+  limitlessGameUrl,
+  limitlessUrl,
   money,
   parseFeaturedResult,
   placeSuffix,
@@ -27,6 +30,31 @@ test('competitive asset helpers stay strictly same-origin Pokoin CDN', () => {
     assert.ok(out.startsWith('/card-images/competitive/'));
     assert.ok(!out.includes('limitlesstcg'));
   }
+});
+
+test('Limitless source address picks valid addresses and game fallbacks', () => {
+  assert.equal(limitlessGameUrl('pokemon'), 'https://limitlesstcg.com');
+  assert.equal(limitlessGameUrl('one_piece'), 'https://onepiece.limitlesstcg.com');
+  assert.equal(limitlessGameUrl('digimon'), 'https://play.limitlesstcg.com');
+  assert.equal(limitlessGameUrl(''), 'https://play.limitlesstcg.com');
+
+  assert.equal(
+    limitlessUrl('https://limitlesstcg.com/tournaments/123', 'one_piece'),
+    'https://limitlesstcg.com/tournaments/123',
+  );
+  assert.equal(
+    limitlessUrl('https://www.limitlesstcg.com/decks/1', 'digimon'),
+    'https://www.limitlesstcg.com/decks/1',
+  );
+
+  // Foreign hosts, plain http, and lookalike domains are refused.
+  assert.equal(limitlessUrl('https://example.com/tournaments/1', 'pokemon'), 'https://limitlesstcg.com');
+  assert.equal(limitlessUrl('https://limitlesstcg.com.evil.example/x', 'pokemon'), 'https://limitlesstcg.com');
+  assert.equal(limitlessUrl('https://notlimitlesstcg.com/x', 'pokemon'), 'https://limitlesstcg.com');
+  assert.equal(limitlessUrl('http://limitlesstcg.com/x', 'one_piece'), 'https://onepiece.limitlesstcg.com');
+  assert.equal(limitlessUrl('javascript:alert(1)', 'digimon'), 'https://play.limitlesstcg.com');
+  assert.equal(isLimitlessSourceUrl('https://play.limitlesstcg.com/tournament/abc'), true);
+  assert.equal(isLimitlessSourceUrl('https://example.com'), false);
 });
 
 test('buildCompetitiveUrl serializes filters and skips empty fields', () => {

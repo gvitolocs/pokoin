@@ -7,6 +7,7 @@ import {
   cardImageSrc,
   fetchCompetitiveDecklist,
   FORMAT_LABEL,
+  isLimitlessSourceUrl,
   placeSuffix,
 } from '@market/competitive.js';
 import {
@@ -41,6 +42,14 @@ function formatShortMoney(pkn) {
   const cur = buyerCurrency() || 'EUR';
   if (cur === 'PKN') return formatPkn(n);
   return formatFiatFromPkn(n, cur) || formatPkn(n);
+}
+
+/** Split "102.15 DKK (20430 PKN)" into the main amount and bracket PKN line. */
+function moneyParts(pkn) {
+  const label = formatMoney(pkn);
+  const match = String(label).match(/^(.*?)\s*\(([^()]+)\)$/);
+  if (match) return { main: match[1], pkn: `(${match[2]})` };
+  return { main: label || '—', pkn: '' };
 }
 
 function shapedDeckCard(row) {
@@ -160,24 +169,54 @@ function DeckListRow(props) {
   const plan = () => (props.row.marketplaceCardId ? props.directPlans()[props.row.marketplaceCardId] : null);
   const inDirectStock = () => Boolean(plan() && plan().filledQty > 0);
   const justAdded = () => props.addedKey() === props.row._key;
+  const stockTitle = () => {
+    if (!props.row.marketplaceCardId) return 'Not yet linked to catalog';
+    if (inDirectStock()) {
+      const p = plan();
+      return p.filledQty >= props.row.count
+        ? `All ${props.row.count} in direct Pokoin stock`
+        : `${p.filledQty}/${props.row.count} in direct Pokoin stock`;
+    }
+    if (unit().source === 'live') return 'Priced on marketplace (no direct Pokoin cart listing)';
+    return 'Market reference estimate';
+  };
+  const extraMarks = () => [props.row.regulation, props.row.type, props.row.supertype].filter(Boolean);
 
   return (
     <div class={['deck-list-row', { 'has-direct-stock': inDirectStock() }]}>
       <a class="deck-list-thumb" href={gameHref(cardDestinationHref(props.row))}>
         <CardArt src={cardImageSrc(props.row)} alt={props.row.name} />
       </a>
-      <span class="deck-list-qty">{props.row.count}×</span>
-      <div class="deck-list-ident">
-        <a class="deck-list-name" href={gameHref(cardDestinationHref(props.row))}>{props.row.name}</a>
+      <div class="deck-list-main">
+        <div class="deck-list-top">
+          <span class="deck-list-qty">{props.row.count}×</span>
+          <span
+            class={[
+              'deck-list-mark',
+              inDirectStock() ? 'is-in-stock' : (unit().source === 'live' ? 'is-ref-live' : 'is-ref'),
+            ]}
+            title={stockTitle()}
+          >
+            <Show when={inDirectStock()} fallback={unit().source === 'live' ? 'CT' : 'Ref'}>
+              {plan().filledQty >= props.row.count ? 'In stock' : `${plan().filledQty}/${props.row.count}`}
+            </Show>
+          </span>
+          <For each={extraMarks()}>{(mark) => <span class="deck-list-mark">{mark}</span>}</For>
+        </div>
+        <a class="deck-list-name" href={gameHref(cardDestinationHref(props.row))} title={props.row.name}>
+          {props.row.name}
+        </a>
         <Show when={props.row.set || props.row.num}>
           <span class="muted deck-list-set">{[props.row.set, props.row.num].filter(Boolean).join(' ')}</span>
         </Show>
+        <div class="deck-list-prices">
+          <strong class="deck-list-price">{linePkn() > 0 ? formatShortMoney(linePkn()) : '—'}</strong>
+          <Show when={unit().pkn > 0 && props.row.count > 1}>
+            <span class="muted deck-list-each">{formatShortMoney(unit().pkn)} ea</span>
+          </Show>
+        </div>
       </div>
-      <div class="deck-list-right">
-        <Show when={unit().pkn > 0 && props.row.count > 1}>
-          <span class="muted deck-list-each">{formatShortMoney(unit().pkn)} ea</span>
-        </Show>
-        <strong class="deck-list-price">{linePkn() > 0 ? formatShortMoney(linePkn()) : '—'}</strong>
+      <div class="deck-list-side">
         <Show
           when={inDirectStock()}
           fallback={(
@@ -190,6 +229,7 @@ function DeckListRow(props) {
             type="button"
             class={['deck-mini-cart', { 'is-done': justAdded() }]}
             onClick={() => props.onAddSingle(props.row)}
+            title={`Add ${plan().filledQty}× ${props.row.name} to cart`}
           >
             {justAdded() ? '✓' : '+ Cart'}
           </button>
@@ -409,14 +449,18 @@ export default function CompetitiveDecklist() {
         {(payload) => {
           const list = () => payload().decklist;
           const sellHref = () => gameHref(`/marketplace/competitive/decklists/${list().id}/sell`);
+          const deckPrice = () => {
+            if (summary().fullDeckPkn > 0) return moneyParts(summary().fullDeckPkn);
+            if (summary().priceEur > 0) return { main: `€${summary().priceEur.toFixed(2)}`, pkn: '' };
+            return { main: '—', pkn: '' };
+          };
           const addBtnLabel = () => {
             if (addingDeck()) return 'Adding deck to cart…';
             if (stockChecked()) {
               const ready = summary().cartReadyCopies;
               const total = summary().totalCopies;
               if (ready > 0) {
-                const scope = ready >= total ? 'whole deck' : `${ready}/${total} in-stock`;
-                return `Add ${scope} to cart · ${formatShortMoney(summary().cartSubtotalPkn)}`;
+                return `Add ${ready}/${total} to cart · ${formatShortMoney(summary().cartSubtotalPkn)}`;
               }
               return 'Add whole deck to cart';
             }
@@ -464,30 +508,33 @@ export default function CompetitiveDecklist() {
                   <h2 class="deck-hero-title">{list().deckName || 'Decklist'}</h2>
 
                   <p class="deck-hero-meta muted">
-                    <Flag cc={list().flag} />
-                    <Show
-                      when={list().playerId && !String(list().playerId).startsWith('jp-')}
-                      fallback={<strong class="comp-player-bold">{list().player || 'Player'}</strong>}
-                    >
-                      <a class="comp-player-bold" href={gameHref(`/marketplace/competitive/players/${list().playerId}`)}>
-                        {list().player}
-                      </a>
-                    </Show>
+                    <span class="deck-meta-fact">
+                      <Flag cc={list().flag} />
+                      <Show
+                        when={list().playerId && !String(list().playerId).startsWith('jp-')}
+                        fallback={<strong class="comp-player-bold">{list().player || 'Player'}</strong>}
+                      >
+                        <a class="comp-player-bold" href={gameHref(`/marketplace/competitive/players/${list().playerId}`)}>
+                          {list().player}
+                        </a>
+                      </Show>
+                    </span>
                     <Show when={list().event}>
-                      <span>·</span>
-                      <a href={gameHref(`/marketplace/competitive/tournaments/${list().event}`)}>
-                        {list().eventName || list().event}
-                      </a>
+                      <span class="deck-meta-fact">
+                        <a href={gameHref(`/marketplace/competitive/tournaments/${list().event}`)}>
+                          {list().eventName || list().event}
+                        </a>
+                      </span>
                     </Show>
                     <Show when={list().date}>
-                      <span>·</span>
-                      <span>{list().date}</span>
+                      <span class="deck-meta-fact">{list().date}</span>
                     </Show>
-                    <Show when={list().sourceUrl}>
-                      <span>·</span>
-                      <a class="deck-source-link" href={list().sourceUrl} target="_blank" rel="noopener noreferrer">
-                        Limitless ↗
-                      </a>
+                    <Show when={isLimitlessSourceUrl(list().sourceUrl)}>
+                      <span class="deck-meta-fact">
+                        <a class="deck-source-link" href={String(list().sourceUrl).trim()} target="_blank" rel="noopener noreferrer">
+                          Limitless ↗
+                        </a>
+                      </span>
                     </Show>
                   </p>
                 </div>
@@ -498,9 +545,10 @@ export default function CompetitiveDecklist() {
                       <span class="deck-price-kicker">Full deck price</span>
                     </div>
                     <strong class="deck-price-main">
-                      {summary().fullDeckPkn > 0
-                        ? formatMoney(summary().fullDeckPkn)
-                        : (summary().priceEur > 0 ? `€${summary().priceEur.toFixed(2)}` : '—')}
+                      <span class="deck-price-amount">{deckPrice().main}</span>
+                      <Show when={deckPrice().pkn}>
+                        <span class="deck-price-pkn">{deckPrice().pkn}</span>
+                      </Show>
                     </strong>
                     <div class="deck-price-sub muted">
                       <Show when={summary().priceUsd > 0 || summary().priceEur > 0}>
