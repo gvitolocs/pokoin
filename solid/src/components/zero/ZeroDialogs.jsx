@@ -135,6 +135,29 @@ export function SwapDialog(props) {
   );
 }
 
+/** What the pack is, for who wants to know: nothing here is needed to pick. */
+export function PackInfoDialog(props) {
+  const pt = () => props.order.ptPicking;
+  return (
+    <ZeroDialog titleId="zero-info-title" title="About this pack" onClose={props.onClose}>
+      <dl class="zb-facts">
+        <dt>Shipment</dt><dd>{props.title}</dd>
+        <dt>Cards</dt><dd>{props.units}</dd>
+        <Show when={props.issues}><dt>Problems</dt><dd>{props.issues}</dd></Show>
+        <Show when={pt()?.listName}><dt>Power Tools list</dt><dd>{pt().listName}</dd></Show>
+        <Show when={props.bin}><dt>Bin</dt><dd>{props.bin}</dd></Show>
+        <Show when={props.match?.comparable}>
+          <dt>Power Tools order</dt><dd>{props.match.equal ? 'Same as here' : `${props.match.mismatches} in another place`}</dd>
+        </Show>
+      </dl>
+      <p class="thread-meta">Every Thursday CardTrader merges your Zero sales into one pack. Picking a card takes it out of your inventory; undo puts it back.</p>
+      <div class="modal-actions">
+        <button class="btn ghost" type="button" onClick={props.onClose}>Close</button>
+      </div>
+    </ZeroDialog>
+  );
+}
+
 /** Confirmation before the one Power Tools write: the dry run's card count. */
 export function PtSortDialog(props) {
   return (

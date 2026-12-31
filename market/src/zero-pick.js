@@ -10,12 +10,12 @@ export const PICK_CACHE_KEY = 'pokoin.ctZero.picks.';
 export const LEGACY_PICKED_KEY = 'pokoin.ctZero.picked.';
 export const VIEW_KEY = 'pokoin.ctZero.view';
 
-/** Power Tools' four picking views; images-vertical is the default. */
+/** The picking views: the box list, the box grid (default), and Power Tools' two others behind the menu. */
 export const ZERO_VIEWS = [
   { id: 'list', label: 'List' },
-  { id: 'images-vertical', label: 'Images vertical' },
-  { id: 'images-horizontal', label: 'Images horizontal' },
-  { id: 'single', label: 'Single image' },
+  { id: 'images-vertical', label: 'Grid' },
+  { id: 'images-horizontal', label: 'Wide cards' },
+  { id: 'single', label: 'One card at a time' },
 ];
 
 /** A stored view, PR A's values migrated (`cards` → images-vertical). */
