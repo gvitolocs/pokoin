@@ -1,4 +1,6 @@
-//! `job competitive-link-cards [--game=pokemon] [--apply]`
+//! `job competitive-link-cards [--game=<id>|all] [--apply]`
+//!
+//! The rules below are Pokémon's; the other games have theirs in `games`.
 //!
 //! Gives every card of a tournament deck its card in the catalog. A deck names
 //! a card by set code and number; `limitless_public_cards` carries the link,
@@ -10,6 +12,8 @@
 //! link can name another printing (Lumineon V 40 as the ultra rare 156): such a
 //! link is corrected when the right card is there, and every other link stays.
 //! What stays open is listed. A dry run unless `--apply`.
+mod games;
+
 use super::{read_pool, writer_pool, Options};
 use anyhow::{bail, Result};
 use serde_json::json;
@@ -410,11 +414,53 @@ impl Report {
     }
 }
 
-pub(super) async fn run(options: &Options) -> Result<()> {
-    let game = options.game.as_deref().unwrap_or("pokemon");
-    if game != "pokemon" {
-        bail!("only pokemon has a rule for deck cards today, not {game}");
+/// What `--game` asks for: whether Pokémon is in it, and which other games.
+fn scope(game: &str) -> Option<(bool, Vec<&'static str>)> {
+    match game {
+        "pokemon" => Some((true, Vec::new())),
+        "all" => Some((true, games::GAMES.to_vec())),
+        other => {
+            let game = games::GAMES.iter().find(|game| **game == other)?;
+            Some((false, vec![*game]))
+        }
     }
+}
+
+pub(super) async fn run(options: &Options) -> Result<()> {
+    let asked = options.game.as_deref().unwrap_or("pokemon");
+    let Some((with_pokemon, others)) = scope(asked) else {
+        bail!(
+            "no deck cards for {asked}; --game=all, pokemon or one of {}",
+            games::GAMES.join(", ")
+        );
+    };
+    if with_pokemon {
+        pokemon(options).await?;
+    }
+    if others.is_empty() {
+        return Ok(());
+    }
+    let db = pokoin_external::db::DbPools::from_env(2).await?;
+    let mut failed = Vec::new();
+    for game in others {
+        match games::run(&db, game, options.apply).await {
+            Ok(line) => println!("{line}"),
+            Err(error) => {
+                println!(
+                    "{}",
+                    json!({ "job": "competitive-link-cards", "game": game, "error": error.to_string() })
+                );
+                failed.push(game);
+            }
+        }
+    }
+    if !failed.is_empty() {
+        bail!("no answer for {}", failed.join(", "));
+    }
+    Ok(())
+}
+
+async fn pokemon(options: &Options) -> Result<()> {
     let read = read_pool().await?;
     let deck: Vec<DeckCard> = sqlx::query_as(DECK_CARDS_SQL).fetch_all(&read).await?;
     let catalog = catalog(&read, &deck).await?;
