@@ -33,6 +33,7 @@ export default function RowThumb(props) {
       label={name()}
       width="40"
       height="56"
+      morphKey={props.morphKey}
     />
   );
 }

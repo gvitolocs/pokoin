@@ -21,6 +21,7 @@ import GridZoomControl from '../GridZoomControl.jsx';
 import ScanImage from '../ScanImage.jsx';
 import { getBearer, signedIn } from '../../stores/auth.js';
 import { sellerCurrency } from '../../stores/buyer.js';
+import { createViewMorph } from '../../lib/view-morph.js';
 
 function cardLabel(row) {
   return row?.cardName || row?.name || row?.cardId || 'Card';
@@ -163,6 +164,8 @@ export default function SafeHoldings(props) {
   const [condFilter, setCondFilter] = createSignal('');
   const [langFilter, setLangFilter] = createSignal('');
   const [view, setView] = createSignal('grid');
+  const morph = createViewMorph();
+  const chooseView = (next) => morph.turn(() => setView(next));
   const [gridZoom, setGridZoom] = createSignal(readGridZoom('collection'));
 
   // Live market valuations keyed by row id / trade row key -> PKN
@@ -589,8 +592,8 @@ export default function SafeHoldings(props) {
 
         <Show when={mode() === 'binder'}>
           <div class="sd-seg" role="group" aria-label="Safe layout">
-            <button type="button" class={['sd-seg-btn', { on: view() === 'grid' }]} onClick={() => setView('grid')}>Grid</button>
-            <button type="button" class={['sd-seg-btn', { on: view() === 'list' }]} onClick={() => setView('list')}>List</button>
+            <button type="button" class={['sd-seg-btn', { on: view() === 'grid' }]} onClick={() => chooseView('grid')}>Grid</button>
+            <button type="button" class={['sd-seg-btn', { on: view() === 'list' }]} onClick={() => chooseView('list')}>List</button>
             <Show when={view() === 'grid'}>
               <GridZoomControl value={gridZoom()} onChange={(z) => { setGridZoom(z); writeGridZoom('collection', z); }} />
             </Show>
@@ -637,12 +640,13 @@ export default function SafeHoldings(props) {
               <div
                 class={['collection-grid', { 'is-list': view() === 'list' }]}
                 style={view() === 'grid' ? gridZoomStyle(gridZoom()) : undefined}
+                ref={morph.ref}
               >
                 <For each={visibleItems()}>
                   {(row) => (
-                    <article class="collection-tile" data-ownership="safe">
-                      <ScanImage class="collection-tile-art" letterClass="collection-tile-art scan-letter" src={cardPicture(row)} label={cardLabel(row)} alt={cardLabel(row)} />
-                      <div class="collection-tile-body">
+                    <article class="collection-tile" data-ownership="safe" data-morph-card="true">
+                      <ScanImage class="collection-tile-art" letterClass="collection-tile-art scan-letter" src={cardPicture(row)} label={cardLabel(row)} alt={cardLabel(row)} morphKey={String(row.id ?? '')} />
+                      <div class="collection-tile-body" data-morph-text="true">
                         <strong class="thread-title">{cardLabel(row)}</strong>
                         <Show when={setLine(row)}><span class="thread-meta">{setLine(row)}</span></Show>
                         <span class="collection-chips">

@@ -176,14 +176,14 @@ export default function BoxCard(props) {
     <article
       class={['zb-card', grid() ? 'is-tile' : 'is-row', { 'is-picked': done(), 'has-issue': Boolean(pick().issue), 'is-blocked': chooser().blocked }]}
       data-zero-line={lineKeyOf(item())}
-      data-morph={lineKeyOf(item())}
+      data-morph-card="true"
     >
       <Show
         when={grid()}
         fallback={(
           <>
-            <span class="zb-art-box"><ScanImage class="zb-art" src={lineImage(item())} label={name()} letterClass="zero-card-fallback" width="80" height="112" /></span>
-            <div class="zb-body">
+            <span class="zb-art-box" data-morph={lineKeyOf(item())}><ScanImage class="zb-art" src={lineImage(item())} label={name()} letterClass="zero-card-fallback" width="80" height="112" /></span>
+            <div class="zb-body" data-morph-text="true">
               <span class="zb-line">
                 {placeText()}
                 <Show when={quantity() > 1}><span class="zb-take">Take {quantity()}</span></Show>
@@ -208,10 +208,10 @@ export default function BoxCard(props) {
           {ring(true)}
         </header>
         <button type="button" class="zb-tile-art" tabindex="-1" aria-hidden="true" disabled={off()} onClick={toggle}>
-          <span class="zb-art-box"><ScanImage class="zb-art" src={lineImage(item())} label={name()} letterClass="zero-card-fallback" width="264" height="368" /></span>
+          <span class="zb-art-box" data-morph={lineKeyOf(item())}><ScanImage class="zb-art" src={lineImage(item())} label={name()} letterClass="zero-card-fallback" width="264" height="368" /></span>
           <Show when={quantity() > 1}><span class="zb-take">Take {quantity()}</span></Show>
         </button>
-        <div class="zb-body">
+        <div class="zb-body" data-morph-text="true">
           {nameText()}
           <span class="zb-where">{lineWhere(item())}</span>
           <CardMarks item={item()} />

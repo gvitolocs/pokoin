@@ -143,6 +143,7 @@ export function ThumbZoom(props) {
 export default function ArtworkZoom(props) {
   const full = () => preferFullImage(props.src) || props.src;
   const thumb = () => homepageDerivativeUrl(props.src) || full();
+  const morphKey = () => (props.morphKey == null || props.morphKey === '' ? undefined : String(props.morphKey));
   return (
     <Show when={full()}>
       <ThumbZoom src={full()} full alt={props.alt || props.name || ''}>
@@ -151,6 +152,7 @@ export default function ArtworkZoom(props) {
             src={cdnFetchUrl(thumb())}
             alt=""
             draggable="false"
+            data-morph={morphKey()}
             onError={(event) => {
               const img = event.currentTarget;
               if (!img || img.dataset.fallback) return;
