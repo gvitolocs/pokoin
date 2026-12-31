@@ -363,6 +363,11 @@ export default function CardArt(props) {
     };
   });
 
+  const morphAttr = () => {
+    const key = props.morphKey;
+    return key == null || key === '' ? undefined : String(key);
+  };
+
   const placeholder = () => (
     <img
       class={['missing-card', props.class]}
@@ -371,12 +376,13 @@ export default function CardArt(props) {
       width="630"
       height="880"
       draggable="false"
+      data-morph={morphAttr()}
       onClick={(event) => props.onClick?.(event)}
     />
   );
 
   const image = () => (
-    <Show when={props.full || gateOpen()} fallback={<span ref={setImgEl} class="tile-ph" aria-hidden="true" />}>
+    <Show when={props.full || gateOpen()} fallback={<span ref={setImgEl} class="tile-ph" aria-hidden="true" data-morph={morphAttr()} />}>
       <img
         ref={setImgEl}
         class={[props.class, { 'is-lang-scan': Boolean(langScanLanguage(current())) }]}
@@ -384,6 +390,7 @@ export default function CardArt(props) {
         loading={props.loading}
         fetchpriority={props.fetchPriority}
         decoding={props.full ? 'sync' : 'async'}
+        data-morph={morphAttr()}
         // src last, like React DOM does for <img>: loading / decoding /
         // fetchpriority must be on the element before the URL is.
         src={shown()}
@@ -407,13 +414,13 @@ export default function CardArt(props) {
       fallback={(
         <Show when={props.fallback !== 'hide'}>
           <Show when={props.cut} fallback={placeholder()}>
-            <span class="art-cut" style={cutStyle()}>{placeholder()}</span>
+            <span class="art-cut" style={cutStyle()} data-morph={morphAttr()}>{placeholder()}</span>
           </Show>
         </Show>
       )}
     >
       <Show when={props.cut} fallback={image()}>
-        <span class="art-cut" style={cutStyle()}>
+        <span class="art-cut" style={cutStyle()} data-morph={morphAttr()}>
           {image()}
           <Show when={activeCleanArt() && showFigure()}>
             <img

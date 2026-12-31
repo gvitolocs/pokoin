@@ -45,6 +45,7 @@ import { formatSellerPrice } from '@market/seller-currency.js';
 import { recordSellerJob } from '@market/seller-power-tools.js';
 import SellPriceSource from '../components/SellPriceSource.jsx';
 import CardArt from '../components/CardArt.jsx';
+import { createViewMorph } from '../lib/view-morph.js';
 import ThumbZoom from '../components/ThumbZoom.jsx';
 import { CompLoading, Flag, NotInSnapshot, PlaceBadge, useAsync } from '../components/CompetitiveNav.jsx';
 import {
@@ -141,6 +142,8 @@ export default function CompetitiveDecklistSell() {
   const res = useAsync(() => [game().id, params.decklistId], ([, id]) => fetchCompetitiveDecklist(id));
 
   const [view, setView] = createSignal('grid'); // 'grid' | 'table'
+  const morph = createViewMorph();
+  const chooseView = (next) => morph.turn(() => setView(next));
   const [rows, setRows] = createSignal([]);
   const [picked, setPicked] = createSignal(new Set());
   const [pricingLoaded, setPricingLoaded] = createSignal(false);
@@ -745,7 +748,7 @@ export default function CompetitiveDecklistSell() {
           const leadArt = () => (heroCards()[0] ? cardImageSrc(heroCards()[0]) : '');
 
           return (
-            <div class="page desk deck-sell-page">
+            <div class="page desk deck-sell-page" ref={morph.ref}>
               {/* Modern Visual Sell Hero — compact, artwork-backed, zero redundant CompetitiveNav bloat */}
               <header
                 class="deck-sell-hero"
@@ -924,14 +927,14 @@ export default function CompetitiveDecklistSell() {
                     <button
                       type="button"
                       class={['deck-view-btn', { on: view() === 'grid' }]}
-                      onClick={() => setView('grid')}
+                      onClick={() => chooseView('grid')}
                     >
                       <GridIcon /> Grid
                     </button>
                     <button
                       type="button"
                       class={['deck-view-btn', { on: view() === 'table' }]}
-                      onClick={() => setView('table')}
+                      onClick={() => chooseView('table')}
                     >
                       <TableIcon /> Table
                     </button>
@@ -957,9 +960,10 @@ export default function CompetitiveDecklistSell() {
                               sectionToneClass(row.section),
                               { 'is-picked': isPicked(), 'is-listed': isListed(), 'is-invalid': isInvalid() },
                             ]}
+                            data-morph-card="true"
                           >
                             <div class="deck-sell-card-art">
-                              <CardArt src={cardImageSrc(row)} alt={row.name} />
+                              <CardArt src={cardImageSrc(row)} alt={row.name} morphKey={String(row.key)} />
                               <label class="deck-sell-art-check" title={`Select ${row.name}`}>
                                 <input
                                   type="checkbox"
@@ -985,7 +989,7 @@ export default function CompetitiveDecklistSell() {
                               </Show>
                             </div>
 
-                            <div class="deck-sell-card-body">
+                            <div class="deck-sell-card-body" data-morph-text="true">
                               <div class="deck-sell-title-row">
                                 <strong title={row.name}>{row.name}</strong>
                                 <div class="deck-sell-stepper" aria-label={`Quantity for ${row.name}`}>
@@ -1099,7 +1103,7 @@ export default function CompetitiveDecklistSell() {
                           const isListed = () => row.status === 'listed';
                           const isPicked = () => picked().has(row.key);
                           return (
-                            <tr class={[sectionToneClass(row.section), { 'is-picked': isPicked(), 'is-listed': isListed(), 'is-invalid': !isListed() && row.pricePkn <= 0 }]}>
+                            <tr class={[sectionToneClass(row.section), { 'is-picked': isPicked(), 'is-listed': isListed(), 'is-invalid': !isListed() && row.pricePkn <= 0 }]} data-morph-card="true">
                               <td class="col-pick">
                                 <input
                                   type="checkbox"
@@ -1113,10 +1117,10 @@ export default function CompetitiveDecklistSell() {
                                 <div class="deck-sell-tbl-card">
                                   <ThumbZoom src={cardImageSrc(row)} full allowNarrow delayMs={80} alt={row.name || ''} maxHeight={460}>
                                     <span class="deck-sell-tbl-thumb">
-                                      <CardArt src={cardImageSrc(row)} alt={row.name} />
+                                      <CardArt src={cardImageSrc(row)} alt={row.name} morphKey={String(row.key)} />
                                     </span>
                                   </ThumbZoom>
-                                  <div class="deck-sell-tbl-ident">
+                                  <div class="deck-sell-tbl-ident" data-morph-text="true">
                                     <strong title={row.name}>{row.name}</strong>
                                     <SellExpansionPick
                                       row={row}

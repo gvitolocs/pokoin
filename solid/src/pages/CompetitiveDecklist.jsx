@@ -19,6 +19,7 @@ import {
 } from '@market/decklist-commerce.js';
 import { game, gameHref } from '@market/game.js';
 import { formatFiatFromPkn, formatLocalFromPkn, formatPkn } from '@market/pkn.js';
+import { createViewMorph } from '../lib/view-morph.js';
 import CardArt from '../components/CardArt.jsx';
 import CopyFeedback from '../components/CopyFeedback.jsx';
 import CompetitiveNav, { CompLoading, Flag, NotInSnapshot, PlaceBadge, useAsync } from '../components/CompetitiveNav.jsx';
@@ -102,10 +103,10 @@ function DeckCardTile(props) {
   const justAdded = () => props.addedKey() === props.row._key;
 
   return (
-    <article class={['deck-card-tile', { 'has-direct-stock': inDirectStock() }]}>
+    <article class={['deck-card-tile', { 'has-direct-stock': inDirectStock() }]} data-morph-card="true">
       <a class="deck-card-art-link" href={gameHref(cardDestinationHref(props.row))}>
         <div class="deck-card-art-wrap">
-          <CardArt src={cardImageSrc(props.row)} alt={props.row.name} />
+          <CardArt src={cardImageSrc(props.row)} alt={props.row.name} morphKey={String(props.row._key)} />
           <span class="deck-qty-pill" aria-label={`Quantity ${props.row.count}`}>×{props.row.count}</span>
           <span
             class={[
@@ -120,7 +121,7 @@ function DeckCardTile(props) {
           </span>
         </div>
       </a>
-      <div class="deck-card-body">
+      <div class="deck-card-body" data-morph-text="true">
         <a class="deck-card-name" href={gameHref(cardDestinationHref(props.row))} title={props.row.name}>
           {props.row.name}
         </a>
@@ -183,11 +184,11 @@ function DeckListRow(props) {
   const extraMarks = () => [props.row.regulation, props.row.type, props.row.supertype].filter(Boolean);
 
   return (
-    <div class={['deck-list-row', { 'has-direct-stock': inDirectStock() }]}>
+    <div class={['deck-list-row', { 'has-direct-stock': inDirectStock() }]} data-morph-card="true">
       <a class="deck-list-thumb" href={gameHref(cardDestinationHref(props.row))}>
-        <CardArt src={cardImageSrc(props.row)} alt={props.row.name} />
+        <CardArt src={cardImageSrc(props.row)} alt={props.row.name} morphKey={String(props.row._key)} />
       </a>
-      <div class="deck-list-main">
+      <div class="deck-list-main" data-morph-text="true">
         <div class="deck-list-top">
           <span class="deck-list-qty">{props.row.count}×</span>
           <span
@@ -245,6 +246,8 @@ export default function CompetitiveDecklist() {
   const res = useAsync(() => [game().id, params.decklistId], ([, id]) => fetchCompetitiveDecklist(id));
 
   const [viewMode, setViewMode] = createSignal('visual'); // 'visual' | 'list'
+  const morph = createViewMorph();
+  const chooseView = (next) => morph.turn(() => setViewMode(next));
   const [sectionFilter, setSectionFilter] = createSignal('all');
   const [cheapestMap, setCheapestMap] = createSignal({});
   const [directPlans, setDirectPlans] = createSignal({});
@@ -468,7 +471,7 @@ export default function CompetitiveDecklist() {
           };
 
           return (
-            <div class="page desk comp-page deck-page">
+            <div class="page desk comp-page deck-page" ref={morph.ref}>
               <CompetitiveNav />
 
               <nav class="crumbs">
@@ -660,14 +663,14 @@ export default function CompetitiveDecklist() {
                   <button
                     type="button"
                     class={['deck-view-btn', { on: viewMode() === 'visual' }]}
-                    onClick={() => setViewMode('visual')}
+                    onClick={() => chooseView('visual')}
                   >
                     Visual Grid
                   </button>
                   <button
                     type="button"
                     class={['deck-view-btn', { on: viewMode() === 'list' }]}
-                    onClick={() => setViewMode('list')}
+                    onClick={() => chooseView('list')}
                   >
                     List
                   </button>

@@ -289,6 +289,7 @@ export default function CardTile(props) {
         <div
           class={['tile', 'tile-quote', { 'is-selected': picked() }]}
           data-card-id={card().id}
+          data-morph-card="true"
           style={{ '--quote-shade': String(card().artShade || '') }}
         >
           <span class="tile-art">
@@ -296,6 +297,7 @@ export default function CardTile(props) {
               <CardArt
                 src={art()}
                 alt={cardImageAlt(card())}
+                morphKey={String(card().id)}
                 cut={false}
                 full={false}
                 loading={eager() ? 'eager' : 'lazy'}
@@ -355,7 +357,7 @@ export default function CardTile(props) {
                 <span class="quote-trend-value">{`${Math.abs(trend().pct)}%`}</span>
               </span>
             </Show>
-            <div class={['quote-bar', showBid() ? '' : 'is-full']}>
+            <div class={['quote-bar', showBid() ? '' : 'is-full']} data-morph-text="true">
               <Show when={askView().kind === 'ask'} fallback={
                 <Show when={askView().kind === 'link'} fallback={
                   <span class="quote-ask is-static" title={askName()}>
@@ -453,6 +455,7 @@ export default function CardTile(props) {
         ]}
         href={gameHref(cardHref(card()))}
         data-card-id={card().id}
+        data-morph-card="true"
         aria-selected={picked() ? 'true' : undefined}
         draggable="true"
         onDragStart={(event) => writeListingDrag(event, select?.dragPayload(card()) || cardReference(card()))}
@@ -469,6 +472,7 @@ export default function CardTile(props) {
                 <CardArt
                   src={art()}
                   alt={cardImageAlt(card())}
+                  morphKey={String(card().id)}
                   cut={cut() && !landscape() && !item()}
                   cutSurface="album"
                   full={cut()}
@@ -484,6 +488,7 @@ export default function CardTile(props) {
                 name={card().name}
                 set={card().set || card().expansion || ''}
                 alt={cardImageAlt(card())}
+                morphKey={String(card().id)}
               />
             </Show>
           </Show>
@@ -491,12 +496,12 @@ export default function CardTile(props) {
         <Show
           when={!cut()}
           fallback={(
-            <div class="tile-meta">
+            <div class="tile-meta" data-morph-text="true">
               <Show when={identity().tileLine}><em class="tile-id">{identity().tileLine}</em></Show>
             </div>
           )}
         >
-          <div class="tile-meta">
+          <div class="tile-meta" data-morph-text="true">
             <strong>
               {displayName(card())}
               <Show when={jpTileName()}>
