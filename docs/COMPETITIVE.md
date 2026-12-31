@@ -49,6 +49,8 @@ A deck names a card by set code and number. `limitless_public_cards.marketplace_
 - **A link that is there** changes only when the right card is in the catalog and the link names another number or set.
 - **Without `--apply`** it writes nothing and prints what it would do: the counts, the corrected cards and the cards that stay open.
 
+The other eight games (`--game=<id>`, `--game=all` for every game, `competitive_links/games.rs`) read their own catalog databases. A card is found by its code (`OP11-041`); Lorcana, Star Wars and Riftbound catalogs have only numbers, so there the name and the number have to agree. The plain printing of the card's own set is taken, a missing row is added, and a row whose name is only the code gets the card's name.
+
 It runs nightly after the scrapers: `infra/k3s/pokoin-competitive-links.yaml`. A set whose cards stay open usually has a code of its own: add it to `DECK_SETS`.
 
 ## Multi-TCG Competitive Support

@@ -1,5 +1,5 @@
 # The deck card links: a CronJob running `/app/pokoin-api job competitive-link-cards
-# --apply` every night at 04:45 UTC, after the two deck scrapers
+# --apply --game=all` every night at 04:45 UTC, after the two deck scrapers
 # (`pokoin-limitless-daily.timer`, `pokoin-limitless-multigame-daily.timer`).
 #
 # Nothing applies this file: scripts/nezopt-k3s.sh apply reads
@@ -26,6 +26,7 @@ spec:
             - job
             - competitive-link-cards
             - --apply
+            - --game=all
             env:
             - name: MARKETPLACE_DATABASE_URL
               valueFrom:
