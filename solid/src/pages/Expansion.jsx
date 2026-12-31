@@ -24,6 +24,7 @@ import { SkeletonTile } from '../components/Carousel.jsx';
 import { Alert, EmptyDesk } from '../components/Desk.jsx';
 import SeoHead from '../components/SeoHead.jsx';
 import { rememberView, restoreScroll, restoredView } from '../lib/scroll-restore.js';
+import { createViewMorph } from '../lib/view-morph.js';
 
 const VIEW_KEY = 'pokoin.expansionView';
 
@@ -127,6 +128,7 @@ function SetDesk(props) {
   const [firstEdition, setFirstEdition] = createSignal(restoredHere?.firstEdition || 'any');
   const [listed, setListed] = createSignal(restoredHere?.listed || 'any');
   const [view, setView] = createSignal(readView());
+  const morph = createViewMorph();
   let disposed = false;
   let stopRestore = () => {};
 
@@ -224,7 +226,7 @@ function SetDesk(props) {
   }
 
   function changeView(next) {
-    setView(next);
+    morph.turn(() => setView(next));
     try {
       localStorage.setItem(VIEW_KEY, next);
     } catch {
@@ -378,7 +380,7 @@ function SetDesk(props) {
   }
 
   return (
-    <div class="page desk set-desk" aria-busy={loading() ? 'true' : undefined}>
+    <div class="page desk set-desk" aria-busy={loading() ? 'true' : undefined} ref={morph.ref}>
       <SeoHead title={setSeoTitle(name())} description={ledeText()} canonical={`/marketplace/sets/${slug}`} />
       <form
         class="set-browse"

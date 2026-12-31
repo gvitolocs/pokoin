@@ -20797,3 +20797,8 @@ main#main-content:focus {
   outline: 2px solid var(--yellow, #ffd33d);
   outline-offset: 2px;
 }
+
+/* A card whose picture flies between grid and list (view-morph.js): its frames do not cut the
+   picture, and the picture lies above every other card (a z-index on the card would only lift it above earlier ones). */
+[data-morphing] [data-morph] { position: relative; z-index: 6; }
+[data-morphing], [data-morphing] :has([data-morph]) { overflow: visible !important; contain: none !important; }

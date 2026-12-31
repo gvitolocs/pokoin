@@ -155,6 +155,7 @@ import {
   writeScanSort,
 } from './scan-desk/sort.js';
 import { openCardMarketSource } from './scan-desk/market-link.js';
+import { createViewMorph } from '../lib/view-morph.js';
 import PricerPopup from '../components/pricer/PricerPopup.jsx';
 import { PricerProgressBar } from '../components/pricer/PricerProgressBar.jsx';
 import { TagIcon } from '../components/pricer/icons.jsx';
@@ -229,6 +230,7 @@ function ScanDeskDesk(props) {
    * choice lives in this browser; a store that refuses keeps it for this session. */
   const viewStore = typeof localStorage === 'undefined' ? null : localStorage;
   const [view, setView] = createSignal(readScanView(viewStore));
+  const morph = createViewMorph();
   const [sort, setSort] = createSignal(readScanSort(viewStore));
   const chooseSort = (next) => setSort(writeScanSort(viewStore, next));
   const toggleColumnSort = (field) => chooseSort(toggleScanSort(effectiveSort(), field));
@@ -252,7 +254,7 @@ function ScanDeskDesk(props) {
   };
   function chooseView(next) {
     const chosen = parseScanView(next);
-    setView(chosen);
+    morph.turn(() => setView(chosen));
     writeScanView(viewStore, chosen);
   }
   /** Row ids the pricer pop-up sets a pricing choice for (null: closed). */
@@ -3500,7 +3502,7 @@ function ScanDeskDesk(props) {
       when={!booting() || error()}
       fallback={<ScanDeskSkeleton view={view()} zoom={gridZoom()} rail={<StockNav railOnly />} />}
     >
-    <div class="page desk scan-desk">
+    <div class="page desk scan-desk" ref={morph.ref}>
       <Show when={props.preview}>
         <p class="scan-preview-banner" role="status">{SCAN_PREVIEW_BANNER}</p>
       </Show>
