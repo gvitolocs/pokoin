@@ -4,9 +4,8 @@
 //! `t` seconds until they come back. With 2 or fewer left the run waits for the
 //! reset before its next request; a 429 waits `t` once and, if the same request
 //! is refused again, ends the run in order. Even with no header at all the client
-//! never sends more than 8 API requests in a minute. One Piece list pages live on
-//! their own host and are taken one per 1.5 s: the 8-a-minute ceiling is the API's
-//! quota, and the site is paced by the slower of its own two rules.
+//! never sends more than 10 API requests in a minute, which is the quota of 50 in 5.
+//! One Piece list pages live on their own host and are taken one per second.
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::collections::VecDeque;
@@ -19,10 +18,10 @@ const TIMEOUT: Duration = Duration::from_secs(20);
 /// At this many left the run waits for the reset.
 const LEFT_TO_WAIT: i64 = 2;
 /// The client's own ceiling, header or no header.
-const BURST: usize = 8;
+const BURST: usize = 10;
 const BURST_WINDOW: Duration = Duration::from_secs(60);
 /// One Piece list pages, one per this long.
-const LIST_GAP: Duration = Duration::from_millis(1500);
+const LIST_GAP: Duration = Duration::from_millis(1000);
 /// A wait a header claims but never returns from would stop the run anyway.
 const LONGEST: i64 = 900;
 /// A 429 that says nothing.
@@ -348,7 +347,7 @@ mod tests {
             api_wait(&VecDeque::new(), Some(Limit { left: 2, reset: 45 }), now),
             Some(Duration::from_secs(45))
         );
-        // No header at all: eight in a minute is the client's own rule.
+        // No header at all: ten in a minute is the client's own rule.
         let times = (0..BURST)
             .map(|n| now - Duration::from_secs(50 - n as u64 * 5))
             .collect::<VecDeque<_>>();
