@@ -38,7 +38,7 @@ needs that variable (it already has it for CardTrader).
 
 ## Managing grants (signed-in seller)
 
-`GET /api/seller-api-grants` → `{ grants: [{ id, client, label, scope, tokenPrefix, webhookUrl, createdAt, lastUsedAt, createdListingCount }] }`
+`GET /api/seller-api-grants` → `{ grants: [{ id, client, label, scope, tokenPrefix, webhookUrl, createdAt, lastUsedAt, batchDelivery, createdListingCount }] }`
 
 `createdListingCount` is how many of the seller's live listings that token
 created (`binding = 'created'` key, `source = pokoin_user_listing`, never pushed
@@ -49,9 +49,9 @@ what **Remove its listings** would take down.
 
 | action | Body | Result |
 | --- | --- | --- |
-| `create` | `client` (app name), `label` | `{ grant, token, sharedSecret }` — the only time the token is returned |
+| `create` | `client` (app name), `label`, `batch` | `{ grant, token, sharedSecret }` — the only time the token is returned. `batch: true` asks for the events to arrive in batches (see **Batched webhooks**); absent or not `true` it is one event per push, as it has always been |
 | `revoke` | `id` | The token stops working at once; its undelivered webhooks are dropped |
-| `webhook` | `id`, `url` | Sets the webhook URL by hand (empty clears it) |
+| `webhook` | `id`, `url`, `batch` | Sets the webhook URL by hand (empty clears it) and, when `batch` is sent with it, the batched choice. `{ ok, webhookUrl, batchDelivery }` reports both back |
 | `test` | `id` | Queues a `webhook.test` event for that grant |
 | `unlist-created` | `id` | `{ ok: true, unlisted }` — takes off the shelf only the live listings that token created. Its CardTrader imports, Scan Desk batches, and any listing that carries a `ct:` id are never touched. The token may be live or already revoked; a repeat unlists 0. |
 
@@ -135,9 +135,13 @@ Rules worth knowing:
   A tool that also holds the seller's CardTrader stock passes the product id
   as `item.ctProductId` on `list` (`cardtraderProductId` is accepted in its
   place, and `ctProductId` wins when the item carries both). It is read as
-  digits: spaces around it are ignored and a number is read as its digits, so
-  `456705610` and `"456705610"` are the same product. An id that is not up to
-  20 digits, or is only zeros, is ignored: the item is listed as a new Pokoin
+  digits: the six characters the event's rule trims are ignored around it, and a
+  number is read as its digits, so `456705610` and `"456705610"` are the same
+  product. The six are space, tab, newline, carriage return, form feed and
+  vertical tab; no other space is a space here, so a value padded with a
+  no-break space names no product — not in the listing, and not in the event
+  that follows it, which is why the two agree on one list. An id that is not up
+  to 20 digits, or is only zeros, is ignored: the item is listed as a new Pokoin
   listing of its own. When the seller's shelf already has that product,
   `list` creates nothing: it answers that listing with
   `created: false, matched: "cardtrader_product"` and binds the key to it
@@ -175,9 +179,12 @@ Every stock change and paid order of a seller with a live grant is appended to
 ```http
 POST <webhook url>
 Content-Type: application/json
+User-Agent: Pokoin-Webhooks/1
 Signature: <base64 HMAC-SHA256 of the raw body, keyed with the grant's shared secret>
 X-Pokoin-Event: order.create
 X-Pokoin-Delivery: 4812
+X-Pokoin-Timestamp: 1760000042
+X-Pokoin-Signature: <base64 HMAC-SHA256 of "1760000042.<raw body>", same secret>
 
 {"id":"order.create:ORDER","time":1760000000,"cause":"order.create",
  "object_class":"Order","object_id":"ORDER","mode":"live","data":{…}}
@@ -186,6 +193,18 @@ X-Pokoin-Delivery: 4812
 The envelope and the `Signature` header are CardTrader's, so a receiver that
 already verifies CardTrader webhooks verifies these with the same code. Verify
 over the **raw** body; re-serialized JSON does not match.
+
+`X-Pokoin-Timestamp` and `X-Pokoin-Signature` are on every push of the present
+application, single event or batch — a token that never asked for batches gets them
+too, and a push sent by an earlier build carried `Signature` alone. The timestamp is
+the unix second of **this attempt**, not the moment the event was written: a retry
+re-signs the stored body as it goes out, so an event that has waited a week arrives
+with a stamp of its own. The signature is the same key over `"<timestamp>.<raw
+body>"`. A receiver accepts a push when both signatures verify over the bytes it got
+and `X-Pokoin-Timestamp` is within 300 seconds of its own clock; either header alone is
+not enough, and a receiver that is holding two secrets — the current one and the one
+before it, which is what a rotation looks like from its side — accepts a push signed
+with either.
 
 | cause | When | `data` |
 | --- | --- | --- |
@@ -220,6 +239,67 @@ For one release the log also holds listing events written by the queue worker ra
 database rule: their `id` names the queue row (`listing:<queue row>`) and their `data` is the shorter
 set, with no `revision`, no `deleted` and no facets. Treat one as a hint that the listing changed and
 read `listings`; the numbered events are the ones a tool can apply without asking.
+
+### Batched webhooks
+
+A grant that asked for `batch` is pushed up to 100 events at a time instead of one:
+
+```http
+POST <webhook url>
+Content-Type: application/json
+User-Agent: Pokoin-Webhooks/1
+Signature: <base64 HMAC-SHA256 of the raw body, keyed with the grant's shared secret>
+X-Pokoin-Event: listing.update
+X-Pokoin-Delivery: 4812
+X-Pokoin-Timestamp: 1760000042
+X-Pokoin-Signature: <base64 HMAC-SHA256 of "1760000042.<raw body>", same secret>
+
+{"events":[{"id":"listing:…:41","time":1760000000,"cause":"listing.update",…},
+          {"id":"listing:…:42","time":1760000001,"cause":"listing.update",…}],
+ "settledThrough":["25039","91880"],"batch":true}
+```
+
+Nothing about the request changes: both signatures are taken over the whole raw
+body as it stands, and `X-Pokoin-Event` and `X-Pokoin-Delivery` name the **first** event of
+the batch, so a receiver can match a push to a row it is holding without opening it. Each
+event inside `events` is the envelope above, byte for byte as it was logged — a batch is
+those bytes with commas between them, not a re-serialization of them.
+
+- **Apply an event by its `revision`.** Take it when the number is higher than the one you hold
+  for that listing, and drop it when it is not. That is the whole rule, and it is what makes the
+  ordering questions below into non-questions: an event that arrives twice, or late, or after the
+  change it describes was overtaken, is answered by the number it carries.
+- Order is promised **inside** one push and nowhere else: the events of a batch are in log order,
+  oldest position first. Across pushes there is no such promise. Changes of quantity, status and
+  deletion of a grant go ahead of price changes, so a bulk repricing never carries a sold-out
+  announcement to the back of a queue — which also means a stock change can arrive before a price
+  change that was written first. A refused batch is chosen again when it is retried, so the repeat
+  can carry events the push that failed did not: whatever else is due at that moment joins it.
+- A batch is all or nothing: answer `2xx` and every event of it is delivered; answer
+  anything else, or nothing within 10 seconds, and none of it is — the same rows are
+  pushed together again, as a new choice of what is due.
+- `batch: true` is how a receiver tells the shape apart. One that does not want it sets
+  `batch` back to `false` with `webhook`: the events it owes then arrive one at a time.
+  That choice is about the body and nothing else. What goes first is the queue's rule and
+  not the batch's, so a token of single events still has its stock, status and deletion
+  changes sent ahead of its price changes. And the wait a token stands down for after a
+  push that did not answer is counted on the token, batched or not, so a dead endpoint
+  holds up its own webhook and nobody else's.
+- `settledThrough` is a position a tool **may store as its cursor**, once it has read the log to
+  its end one time: everything at or below it was accepted by this token, by a `2xx` or by a
+  cursor read. It is held below anything still owed, so a gap keeps it where the gap is, and a
+  grant with nothing accepted yet gets `["0","0"]`. Never replace a stored cursor with a lower
+  one: a batch whose `settledThrough` stands behind the cursor the tool holds is applied, and
+  answered `2xx`, with the cursor left where it was. Reading the log is what closes a row a push
+  gave up on, so a tool reads with that cursor at these moments — at start, after an outage, and
+  when `settledThrough` has not moved for ten minutes while batches keep arriving. Not once per
+  batch.
+- There is a fourth moment, and it is the one a tool cannot see coming from a batch: **each time
+  the token's webhook URL is set, first or again, read the log to its end once with your own
+  cursor before you take a `settledThrough` as a cursor.** While a token had no URL its events
+  were never owed a push, and the position says nothing about rows no push ever carried — so the
+  first batch after a URL arrives can name a position the tool holds nothing of. A read covers
+  them, because it reads the log and not the queue.
 
 ### The cursor of `events` and `sales`
 
@@ -260,9 +340,27 @@ starts at the beginning, as it did before the pair existed.
   long import cannot strand its own rows behind a small edit that commits first.
 - `limit` is rows per read, 1 to 500, 100 by default.
 
-Delivery: answer `2xx` within 10 seconds. Anything else is retried with
-backoff (30 s, 2 min, 8 min, … up to 8 attempts over about two days).
-Redirects are not followed. Events are kept 90 days.
+Delivery: answer `2xx` within 10 seconds. Each event keeps its own attempt count and its
+own wait — 30 s, 2 min, 8 min, … up to 8 attempts over about two days — and a grant is asked
+again as soon as it answers. A grant that does not answer stands down, its next try 30 s
+away, then four times as long each time, to a ceiling of 5 minutes, so a dead endpoint holds
+up its own webhook and nobody else's. Two processes can be pushing for one token at the same
+instant — the queue is shared, and a claim takes only the rows no other claim is holding — so
+the events of one seller can arrive in two requests at the same time. The two never carry the
+same row, and the `revision` an event names is what settles which of their changes is the
+later state. Redirects are not followed.
+
+- A `2xx` closes every event of that push, and so does a cursor read of the same events:
+  a read is an acceptance. A retried webhook and a cursor read of one event are the same
+  delivery, and `dedupe` on the event's `id` either way.
+- A row whose stored body cannot be read is left out of a push rather than guessed at: it
+  gets no further attempts, the reason is written where the `events` read of the same row
+  reports it, and the rest of the grant goes on without it. Such an event is still in the
+  log and still readable with a cursor, so the fix is a read of `listings`.
+- Events are kept 90 days: an event goes when every grant of it is done with it — received,
+  or given up on — and one a live grant still owes stays in the log however old it is. A
+  grant that was revoked, or whose URL was cleared, is done with its rows; give the URL
+  back before the 90 days are up and they are pushed.
 
 **A webhook is a hint, not the record.** Read `sales` (or `events`) with the
 last cursor on a timer, as with CardTrader's `GET /orders`. An event carries a

@@ -34,6 +34,9 @@ use pokoin_commerce::auth::{AuthError, Claims, TokenVerifier};
 use pokoin_commerce::config::CommerceConfig;
 use pokoin_commerce::state::DomainState;
 
+#[path = "support/seller_schema.rs"]
+mod seller_schema;
+
 const LISTINGS_SQL: &str = "
 create table public.marketplace_user_listings (
   id uuid primary key default gen_random_uuid(),
@@ -169,6 +172,8 @@ async fn a_listing_is_stored_under_the_catalog_that_holds_its_card() {
     run_sql(&main, include_str!("../../../../scripts/sql/096_marketplace_outbox.sql")).await;
     run_sql(&main, include_str!("../../../../scripts/sql/115_seller_api_grants.sql")).await;
     run_sql(&main, include_str!("../../../../scripts/sql/166_seller_api_key_binding.sql")).await;
+    // 182's columns, and only they: see `tests/support/seller_schema.rs` for why not the whole file.
+    run_sql(&main, &seller_schema::columns_of_182()).await;
     for pool in [&main, &bss, &wow] {
         run_sql(pool, CATALOG_SQL).await;
     }

@@ -186,18 +186,40 @@ settledThrough = greatest p with p.transaction < pg_snapshot_xmin(pg_current_sna
   asserts that the consumer holds every event up to C, so Pokoin marks that grant's open or exhausted deliveries at or
   below C `accepted by read` (3.3, 5.4): they stop counting as awaiting acceptance, and the next batch's
   `settledThrough` moves past them.
+- **A token that had no webhook URL for a while has a hole the position cannot see.** A delivery row is written only
+  for a grant that has a URL, so the events of the window in which it had none were never owed a push and never
+  entered `settledThrough`'s view: the first batch after a URL comes back can promise a position the tool holds
+  nothing of. **Each time a URL is set, first or again, the tool reads the log to its end once with its own cursor**
+  — the read of 3.3, which reaches those events because it reads the log and not the queue — **before it takes a
+  `settledThrough` as a cursor.** A cursor it already holds is never moved back.
 - The consumer applies by `revision` and stores `settledThrough` as its cursor, never a batch's last position.
-- It issues a cursor read at exactly three moments: at start, after an outage, and when `settledThrough` has not moved
-  for 10 minutes while batches keep arriving. Never per batch.
+- It issues a cursor read at these moments: at start, after an outage, when `settledThrough` has not moved for 10
+  minutes while batches keep arriving, and — the one no batch can warn about — whenever the grant's webhook URL is set,
+  first or again (the bullet above). Never per batch.
 
 ### 2.5 Order of pushing
 
 - **Grants take turns, one batch each**, so a grant with thousands of queued price changes never holds the worker while a
   grant with one sale waits behind it.
-- **Within a grant, stock and status events first** — decided by `data.quantity` and `data.status` — then the rest.
-- **A failing endpoint is skipped until its next attempt** and never blocks another grant.
-- **The idle wait is 250 ms**, the listing outbox worker's value (`listing_sync.rs:1125`), taken over by
-  `seller_api.rs:629`.
+- **Within a grant, stock and status events first**, decided by the event's `mutation` word and stored on the delivery
+  row as `rank` (5.4): `LISTING_PRICE_CHANGED` and `LISTING_UPDATED` — the two words a reprice storm writes — take rank
+  1, everything else 0, so a sale, a delete and a status change are claimed ahead of a wall of repricings. No claim
+  parses a body to find this out.
+- **Rows are chosen by position, and so is the body.** Choosing a row orders the queue by `rank`, then `available_at`,
+  then the row's `id` — 5.4's urgency, then the row that has waited longest, then a stable tie: the order the pending
+  index of 182 holds, so the claim is a walk and not a sort. The events inside the batch are then read back in *log*
+  position (`transaction`, `id`), which is what 2.3 sends and what 2.4 measures `settledThrough` against. The two orders
+  are not the same thing and the wording for both is "position": rows are picked by queue position, and the batch is
+  sorted by log position.
+- **A failing endpoint is skipped until its next attempt** and never blocks another grant. The wait is on the grant —
+  30 s, times four each failure, capped at 5 min — while the row keeps its own attempt count and its own, longer backoff.
+- **The idle wait starts at 250 ms and doubles to 2 s.** 250 ms is the listing outbox worker's value
+  (`listing_sync.rs:1125`), taken over by `IDLE_WAIT`; `IDLE_WAIT_MAX` is the ceiling, and `idle_after(misses)` is the
+  whole rule. The first claim that finds nothing waits 250 ms, every empty turn after it doubles that, and a claim that
+  took a batch or a push that came back sets it back to 250 ms. An empty queue is otherwise asked eight times a second
+  from each of two hosts. The wait is a ceiling and not a pace: a finished push wakes the loop at once, so a grant of
+  single events is worked through without a wait inserted between its answers, and the most a change waits while the
+  queue has read empty is 2 s, which leaves the 5 s target below room for the push itself.
 
 Target (measured and alerted in section 8): a sale applied in under 5 s p99, including while 12,000 price changes wait
 behind it.
@@ -324,12 +346,21 @@ order by transaction, id limit 100
 
 ### 3.4 Retention, prune, and the horizon's cost
 
-- Events are deleted only when **terminal**: delivered, or exhausted past a grace period. An undelivered event is
-  never deleted; `seller_webhook_deliveries.event_pk` cascades from the event row (`115:52`), so the delete checks
-  delivery state first.
-- Prune runs from the worker loop unconditionally, not only when a claim found nothing (`seller_api.rs:628`, hourly
-  gate at `:637-640`): a busy queue must not postpone it.
-- The delivery queue gets its own retention job: processed rows older than a configured window are deleted.
+- Events are deleted only when **terminal**: delivered, or exhausted past the window, or open on a grant that will never
+  be pushed to again — revoked, or with no webhook URL — once that row is past the window too. An undelivered event of a
+  live grant is never deleted, however old it is; `seller_webhook_deliveries.event_pk` cascades from the event row
+  (`115:52`), so the delete checks delivery state first. A row of a grant whose URL was cleared is terminal because
+  nothing can claim it; set the URL back before the window closes and it is due at once and pushed, which is why the age
+  of the *row* is part of the rule and not just the age of the event.
+- One pass is bounded (`PRUNE_BATCH`), so the hour's work cannot outlast a claim's wait; the next pass takes the rest.
+  The pass is best effort: a queue that cannot be pruned must not stop one being pushed.
+- The pass is bounded in *work* too: 182's `seller_api_events_created_idx` holds the log by age, so "which events are
+  past the window" is a walk of the aged end of it and not a read of the whole table (`seller_event_prune.rs` asserts
+  the plan of `PRUNE_SQL`).
+- Prune runs from the worker loop unconditionally, not only when a claim found nothing (`seller_api.rs`'s `start()`
+  loop, gated on `PRUNE_EVERY`): a busy queue must not postpone it.
+- The delivery queue needs no retention job of its own: a row goes with the event it delivers, by 115's
+  `on delete cascade` (`115:52`). There is nothing to delete that an event was not deleted for.
 - A long **write** transaction in any database of the server holds `pg_snapshot_xmin` back and can delay what the cursor
   read may promise; a long read does not. Pushing is unaffected: a push never consults the horizon.
 
@@ -574,17 +605,42 @@ update public.marketplace_user_listings l
   one-link-per-listing key, which is what lets an inserted row be the first thing to name its listing), 171, 178, 179 and
   180. It is reverted before 180's revert, which refuses to run while these triggers are on the table.
 
-### 5.4 Migration 174 — delivery state
+### 5.4 Migration 182 — delivery state
 
-`seller_api_grants.batch_delivery boolean not null default false` (2.3), and on `seller_webhook_deliveries`
-`delivered_via text not null default 'push'` — `push` for a `2xx`, `read` for a row closed by a cursor read at or below its
-event (2.4, 3.3) — with `delivered_at` set by both and 3.4's retention treating them alike. Plus the batching claim's
-indexes: pending-by-grant `(grant_id, available_at, id) where delivered_at is null`, and one on the earliest not-accepted
-position per grant (2.4).
+Shipped as `scripts/sql/182_seller_batch_delivery.sql`. `seller_api_grants.batch_delivery boolean not null default false`
+(2.3), and beside it the grant's turn: `webhook_claimed_at`, `webhook_retry_at` and `webhook_failures smallint not null
+default 0` — the counter the wait of 2.5 is raised from, so a grant is stood down 30 s, then four times as long, capped at
+5 min, and the counter itself is capped (`least(webhook_failures + 1, 1000)`) so the power cannot leave `double precision`
+and fail the statement that records a dead endpoint's thousand-and-first answer. On `seller_webhook_deliveries`,
+`delivered_via text not null default 'push'` — `push` for a `2xx`, `read` for a row closed by a cursor read at or below
+its event (2.4, 3.3) — with `delivered_at` set by both and 3.4's retention treating them alike, and `rank smallint not
+null default 0`, 1's urgency written by the fan-out: 0 for a stock, status or deletion change, 1 for a price or a plain
+update.
 
-### 5.5 Migration 175 — prune
+The claim's index is the pending one, and it carries both halves of the order 2.5 picks rows by:
 
-3.4's event prune and delivery-queue retention, as constants beside the existing ones in `seller_api.rs:35-41`.
+```
+create index … on public.seller_webhook_deliveries (grant_id, rank, available_at, id)
+  where delivered_at is null and attempts < 8;
+```
+
+`PICK_SQL`, `CLAIM_SQL` and 182's header repeat that predicate word for word — `delivered_at is null`, `attempts < 8` —
+so a queue of dead rows and backed-off ones is answered by a probe of the index rather than by a walk over it. The
+earliest not-accepted position per grant (2.4) is not an index: `SETTLED_SQL` reads the grant's open rows, which a grant
+holds only while it has work, and bounds its backward walk of 178's position index by the grant's own oldest delivery.
+
+The third index 182 builds is not the queue's but the log's, and it belongs to 3.4:
+
+```
+create index … on public.seller_api_events (created_at);
+```
+
+Without it the hourly prune answers "which events are past the window" by reading every event the seller ever had.
+
+### 5.5 The prune's constants
+
+3.4's event prune, as `EVENT_RETENTION_DAYS`, `PRUNE_BATCH` and `PRUNE_EVERY` beside the existing constants of
+`seller_api.rs`. The delivery queue needs no job of its own: a row goes with its event, by 115's cascade (3.4).
 
 ---
 
@@ -688,8 +744,10 @@ clean.
    181's revert, then 180's.
 4. **Reads** — 3.3, 4.1, 4.4, the vectors file, 6.1, 6.2; no consumer is bound to them before step 6. Undo: revert; an
    unknown action is a cached no-op.
-5. **Push** — 2.3–2.5 and the `X-Pokoin-*` headers, per grant. Gate: `settled_stall_seconds` quiet, one sale inside the
-   target while a batch of 100 flows. Undo: clear the flag.
+5. **Push** — 2.3–2.5 and the `X-Pokoin-*` headers, per grant. `batch_delivery` is set for a token only when **both**
+   hosts run the application that reads it (182's header): a host that does not batch would answer a batching token
+   with one event per push, and the flag is a promise about the shape of the body. Gate: `settled_stall_seconds` quiet,
+   one sale inside the target while a batch of 100 flows. Undo: clear the flag.
 6. **WAIT — the consumer writes to a copy.** Events go to a **scratch copy, never live stock**; the snapshot reader stays
    authoritative and compares. **Day one, the test account:** every kind of change is triggered there — external-platform
    sale, bulk import and its undo, catalog re-stamp, hard delete, link, group leave, conflicting quantity push — each
@@ -726,7 +784,7 @@ One item is one worker. **No file appears in two items that run together**; henc
 | P1 | 1.2 in full; **first test: two sessions on one listing — the second waits, then takes the higher number and sees the first's value** | new `scripts/sql/171_listing_revision.sql`, new `crates/commerce/tests/listing_revision_order.rs` | — |
 | P2 | 1.1 in full: the delete branch's own number and `deleted: true`, the link-table read behind `ct_product_id`, the fan-out; 3.1's column and index; 3.2 and the cursor half of 3.3 for `events` and `sales`; the old log path writes nothing while the trigger is on the table | new `scripts/sql/178_seller_event_position.sql` and `scripts/sql/179_seller_event_trigger.sql` with their reverts, `crates/commerce/src/seller_api.rs` and the `events`/`sales` read in `handlers/seller_api.rs` (P4 and P5 go on in those two), `schema/marketplace.sql`, `docs/SELLER_API.md`, new `crates/commerce/tests/listing_event_flow.rs` | P1 |
 | P3 | 5.3 in full: 1.1's prefix decides what a link write may raise, one `update` per statement, no event from this trigger, and 180's floor under the raised number | new `scripts/sql/180_listing_revision_floor.sql` and `scripts/sql/181_cardtrader_link_trigger.sql` with their reverts, `schema/marketplace.sql`, new `crates/commerce/tests/listing_link_trigger_flow.rs`, 1.1's counterpart, 2.7, 5.1–5.3 and 7's two link rows of this spec | P2 |
-| P4 | 2.3–2.5 push side; `batch_delivery`; `delivered_via` with 2.4's read-acceptance rule; `X-Pokoin-*`; `log_listing_event` and its key removed once 179's trigger is the only writer (5.2 stops it inside the statement, 9 step 2); terminal-only prune from the busy branch; delivery metrics | `crates/commerce/src/seller_api.rs` (`:45-52`, `:392-435`, `:530-640`), `crates/commerce/src/listing_sync.rs` (`:1007-1010`, `:1067-1102`), new `scripts/sql/174_seller_batch_delivery.sql` | P2 |
+| P4 | 2.3–2.5 push side; `batch_delivery`; `delivered_via` with 2.4's read-acceptance rule; `X-Pokoin-*`; `log_listing_event` and its key removed once 179's trigger is the only writer (5.2 stops it inside the statement, 9 step 2); terminal-only prune from the busy branch; delivery metrics | `crates/commerce/src/seller_api.rs` (`:45-52`, `:392-435`, `:530-640`), `crates/commerce/src/listing_sync.rs` (`:1007-1010`, `:1067-1102`), new `scripts/sql/182_seller_batch_delivery.sql` with its revert — the number moved from 174 while this was being written — and the two test files P12 names for it, `crates/commerce/tests/seller_event_delivery.rs` and `seller_event_prune.rs` | P2 |
 | P5 | 3.3 incl. the read's acceptance of deliveries at or below its cursor; `reconcile` in both forms; `listings` with `ids[]`/`includeInactive`/`missing[]` | `crates/commerce/src/handlers/seller_api.rs` (`:45-50`, `:133-181`, `:569-660`, `:1890-1964`, `:2010-2014`) | P2, P4 |
 | P6 | 6.1, 6.2; `insert_import_listing` taking a transaction | `crates/commerce/src/handlers/listings.rs` (`:1707-1710`, `:2699-2808`) | P1, P5 |
 | P7 | a sale enqueues the outbox event (9 step 8) **without becoming a second CardTrader stock write**: the order path stays the only one, and the channel job stores no number, coalesces, and is read at execution | `crates/commerce/src/handlers/orders.rs` (`:127`, `:271-297`, `:318`, `:1448-1462`), new `crates/commerce/tests/sale_reaches_channels.rs` | P4 |

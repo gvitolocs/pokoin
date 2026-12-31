@@ -40,6 +40,9 @@ use pokoin_external::cardtrader::integration;
 use pokoin_external::crypto::encrypt_secret;
 use pokoin_external::firebase::MemoryFirestore;
 
+#[path = "support/seller_schema.rs"]
+mod seller_schema;
+
 struct UidToken;
 
 #[async_trait]
@@ -207,6 +210,13 @@ async fn setup(answer: Answer, doc: Option<Value>) -> Option<Env> {
         include_str!("../../../../scripts/sql/138_seller_pricing_groups.sql"),
         include_str!("sql/flow_riftbound_blueprints.sql"),
     ] {
+        sqlx::raw_sql(sql).execute(&pool).await.expect("schema");
+    }
+    // The migrations after 115 that the application names columns of: 171's change number, 178's
+    // position, 179's trigger, and 182's delivery state — a token read names `batch_delivery`, so a
+    // schema without them cannot answer a token at all. `sql/flow_listings.sql` is the shape those
+    // files are written against, product links and all, so they run here whole and in order.
+    for sql in seller_schema::LATER {
         sqlx::raw_sql(sql).execute(&pool).await.expect("schema");
     }
     // The satellite catalog `game_pools` reads for a Riftbound listing.
