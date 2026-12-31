@@ -634,7 +634,7 @@ async fn fetch_overview(pool: &PgPool, game: &str) -> Res<Value> {
                 END AS hero_image
          FROM public.limitless_public_decks
          WHERE game_id = $1 AND coalesce(format, 'standard') = 'standard'
-         ORDER BY rank ASC NULLS LAST, points DESC, deck_id ASC
+         ORDER BY deck_id LIKE '%:other', rank ASC NULLS LAST, points DESC, deck_id ASC
          LIMIT 12"
     } else {
         "SELECT deck_id, name, format, format_label, rank, points, share::double precision AS share,
@@ -654,7 +654,7 @@ async fn fetch_overview(pool: &PgPool, game: &str) -> Res<Value> {
                 END AS hero_image
          FROM public.limitless_public_decks
          WHERE game_id = $1
-         ORDER BY rank ASC NULLS LAST, points DESC, share DESC, deck_id ASC
+         ORDER BY deck_id LIKE '%:other', rank ASC NULLS LAST, points DESC, share DESC, deck_id ASC
          LIMIT 12"
     };
     let recent_sql = "
@@ -1296,11 +1296,12 @@ async fn fetch_decks_view(pool: &PgPool, game: &str, qs: &http::Query) -> Res<Va
         ));
     }
     let where_sql = format!("WHERE {}", clauses.join(" AND "));
+    // The leftover group "Other" stays behind the real decks.
     let order_sql = match rank.as_str() {
-        "share" => "ORDER BY share DESC, points DESC, deck_id ASC",
-        "wins" => "ORDER BY coalesce(regional_wins, 0) + coalesce(international_wins, 0) DESC, points DESC, deck_id ASC",
-        "name" => "ORDER BY name ASC, deck_id ASC",
-        _ => "ORDER BY points DESC, share DESC, rank ASC NULLS LAST, deck_id ASC",
+        "share" => "ORDER BY deck_id LIKE '%:other', share DESC, points DESC, deck_id ASC",
+        "wins" => "ORDER BY deck_id LIKE '%:other', coalesce(regional_wins, 0) + coalesce(international_wins, 0) DESC, points DESC, deck_id ASC",
+        "name" => "ORDER BY deck_id LIKE '%:other', name ASC, deck_id ASC",
+        _ => "ORDER BY deck_id LIKE '%:other', points DESC, share DESC, rank ASC NULLS LAST, deck_id ASC",
     };
 
     let count_sql =

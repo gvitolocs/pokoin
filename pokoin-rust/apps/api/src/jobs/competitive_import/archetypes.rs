@@ -163,9 +163,12 @@ pub(super) fn archetypes(
             }
         })
         .collect();
+    // "Other" gathers the lists that fit no archetype: it is not a deck to rank.
+    let leftover = |a: &Archetype| a.id.ends_with(":other");
     out.sort_by(|a, b| {
-        b.points
-            .cmp(&a.points)
+        leftover(a)
+            .cmp(&leftover(b))
+            .then(b.points.cmp(&a.points))
             .then(b.share.partial_cmp(&a.share).unwrap_or(Ordering::Equal))
             .then_with(|| a.name.cmp(&b.name))
             .then_with(|| a.id.cmp(&b.id))
@@ -281,6 +284,23 @@ mod tests {
             core_cards(0, &refs).is_empty(),
             "no carded lists means no core cards"
         );
+    }
+
+    #[test]
+    fn the_leftover_group_ranks_last() {
+        let stat = |id: &str, firsts| DeckStat {
+            id: id.into(),
+            name: id.into(),
+            entries: 9,
+            firsts,
+            fourths: 0,
+            eighths: 0,
+            rest: 0,
+        };
+        let stats = vec![stat("g:other", 9), stat("g:another", 1)];
+        let ranked = archetypes(stats, Vec::new(), HashMap::new(), HashMap::new());
+        assert_eq!((ranked[0].id.as_str(), ranked[0].rank), ("g:another", 1));
+        assert_eq!((ranked[1].id.as_str(), ranked[1].rank), ("g:other", 2));
     }
 
     #[test]
