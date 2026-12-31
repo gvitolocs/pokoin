@@ -9,7 +9,7 @@ import {
   scanUrl,
 } from '@market/competitive.js';
 import CardArt from '../components/CardArt.jsx';
-import CompetitiveNav, { CompLoading, Flag, NotInSnapshot, Pager, Sprite, useAsync } from '../components/CompetitiveNav.jsx';
+import CompetitiveNav, { CompCardTile, CompLoading, Flag, NotInSnapshot, Pager, Sprite, useAsync } from '../components/CompetitiveNav.jsx';
 import { EmptyDesk } from '../components/Desk.jsx';
 import { game, gameHref } from '@market/game.js';
 
@@ -66,11 +66,14 @@ function CardsList() {
               <div class="comp-card-grid">
                 <For each={data().items}>
                   {(card) => (
-                    <a class="comp-card-tile" href={gameHref(`/marketplace/competitive/cards/${card.id}`)}>
-                      <CardArt src={cardImageSrc(card)} alt={card.name} />
-                      <strong>{card.name}</strong>
-                      <span class="muted">{card.set} {card.num} · {card.type || card.supertype}</span>
-                    </a>
+                    <CompCardTile
+                      href={gameHref(`/marketplace/competitive/cards/${card.id}`)}
+                      src={cardImageSrc(card)}
+                      name={card.name}
+                      set={card.set}
+                      num={card.num}
+                      note={[`${card.set} ${card.num}`, card.type || card.supertype].filter(Boolean).join(' · ')}
+                    />
                   )}
                 </For>
               </div>

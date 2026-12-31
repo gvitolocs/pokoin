@@ -23,6 +23,7 @@ import {
 import {
   cardImageSrc,
   fetchCompetitiveDecklist,
+  limitlessUrl,
   placeSuffix,
 } from '@market/competitive.js';
 import {
@@ -47,7 +48,7 @@ import SellPriceSource from '../components/SellPriceSource.jsx';
 import CardArt from '../components/CardArt.jsx';
 import { createViewMorph } from '../lib/view-morph.js';
 import ThumbZoom from '../components/ThumbZoom.jsx';
-import { CompLoading, Flag, NotInSnapshot, PlaceBadge, useAsync } from '../components/CompetitiveNav.jsx';
+import { CompLoading, EmptyDecklistPanel, Flag, NotInSnapshot, PlaceBadge, useAsync } from '../components/CompetitiveNav.jsx';
 import {
   SELL_CONDITIONS,
   SELL_LANGUAGES,
@@ -743,7 +744,10 @@ export default function CompetitiveDecklistSell() {
       <Show when={res.data()} fallback={<NotInSnapshot>That decklist was not found.</NotInSnapshot>}>
         {(payload) => {
           const list = () => payload().decklist;
+          const hasRows = () => normalizeDeckSections(payload()).length > 0;
           const backHref = () => gameHref(`/marketplace/competitive/decklists/${list().id}`);
+          const archetypeHref = () => (list().deck ? gameHref(`/marketplace/competitive/decks/${list().deck}`) : '');
+          const limitlessHref = () => limitlessUrl(list().sourceUrl, game().id);
           const scopeLabel = () => (picked().size > 0 ? `selected (${picked().size})` : `all (${activeRows().length})`);
           const leadArt = () => (heroCards()[0] ? cardImageSrc(heroCards()[0]) : '');
 
@@ -780,25 +784,35 @@ export default function CompetitiveDecklistSell() {
                   </div>
                 </div>
 
-                <div class="deck-sell-hero-right">
-                  <div class="deck-sell-metrics">
-                    <div class="deck-sell-metric is-sky">
-                      <strong>{readyRows().length}</strong>
-                      <span>cards</span>
-                    </div>
-                    <i class="deck-sell-sep" aria-hidden="true" />
-                    <div class="deck-sell-metric is-violet">
-                      <strong>{totalCopies()}</strong>
-                      <span>copies</span>
-                    </div>
-                    <i class="deck-sell-sep" aria-hidden="true" />
-                    <div class="deck-sell-metric is-gold">
-                      <strong>{totalPkn() > 0 ? formatSellerPrice(totalPkn(), cur()) : '—'}</strong>
-                      <span>{totalPkn() > 0 ? formatPkn(totalPkn()) : 'total'}</span>
+                <Show when={hasRows()}>
+                  <div class="deck-sell-hero-right">
+                    <div class="deck-sell-metrics">
+                      <div class="deck-sell-metric is-sky">
+                        <strong>{readyRows().length}</strong>
+                        <span>cards</span>
+                      </div>
+                      <i class="deck-sell-sep" aria-hidden="true" />
+                      <div class="deck-sell-metric is-violet">
+                        <strong>{totalCopies()}</strong>
+                        <span>copies</span>
+                      </div>
+                      <i class="deck-sell-sep" aria-hidden="true" />
+                      <div class="deck-sell-metric is-gold">
+                        <strong>{totalPkn() > 0 ? formatSellerPrice(totalPkn(), cur()) : '—'}</strong>
+                        <span>{totalPkn() > 0 ? formatPkn(totalPkn()) : 'total'}</span>
+                      </div>
                     </div>
                   </div>
-                </div>
+                </Show>
               </header>
+
+              <Show when={!hasRows()}>
+                <EmptyDecklistPanel
+                  archetypeHref={archetypeHref()}
+                  archetypeLabel={list().deckName}
+                  limitlessHref={limitlessHref()}
+                />
+              </Show>
 
               <Show when={error()}>
                 <div class="deck-action-banner is-err" role="alert">{error()}</div>
@@ -813,6 +827,7 @@ export default function CompetitiveDecklistSell() {
                 </div>
               </Show>
 
+              <Show when={hasRows()}>
               {/* Unified Compact Command Bar: Batch Defaults + Quick Actions + Selection + Grid/Table */}
               <section class="deck-sell-command" aria-label="Batch defaults and controls">
                 <div class="deck-sell-defaults-grid">
@@ -1392,6 +1407,7 @@ export default function CompetitiveDecklistSell() {
                   </Show>
                 </div>
               </div>
+              </Show>
             </div>
           );
         }}

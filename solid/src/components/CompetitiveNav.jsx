@@ -5,15 +5,19 @@ import {
   COMP_NAV,
   FLAG,
   SPRITE,
+  cleanFormatLabel,
   fetchCompetitiveOverview,
   formatUpdatedAt,
+  isCodeOnlyCardName,
   limitlessUrl,
   placeSuffix,
   placeTierClass,
 } from '@market/competitive.js';
+import { gameThemeStyle } from '@market/game-themes.js';
 import CardArt from './CardArt.jsx';
+import { GameIcon } from './SearchToggles.jsx';
 import { PageHead } from './Desk.jsx';
-import { game, gameHref, isPokemonGame } from '@market/game.js';
+import { GAMES, game, gameHref, isPokemonGame } from '@market/game.js';
 
 /** Solid 2.0 async helper: tracks `source()` and runs `fetcher(key)` with cancellation. */
 export function useAsync(source, fetcher) {
@@ -85,24 +89,43 @@ export default function CompetitiveNav(props) {
     }
     return (
       <>
-        {ov.formatLabel || ov.format || activeGame().name} · {formatUpdatedAt(ov.updatedAt)} from{' '}
+        {cleanFormatLabel(ov.formatLabel) || cleanFormatLabel(ov.format) || activeGame().name} · {formatUpdatedAt(ov.updatedAt)} from{' '}
         {limitlessLink()}
       </>
     );
   };
+  let gameNav;
+  createEffect(() => activeGame().id, () => {
+    const nav = gameNav;
+    if (!nav) return;
+    const active = nav.querySelector('[aria-current="page"]');
+    if (!active) return;
+    // On the sideways scroller (<900px) bring the active game into view by
+    // writing scrollLeft directly — never scrollIntoView, which would also
+    // shift the page vertically. A no-op on the desktop row that cannot scroll.
+    const target = active.offsetLeft - (nav.clientWidth - active.offsetWidth) / 2;
+    nav.scrollLeft = Math.max(0, target);
+  });
   return (
     <>
       <PageHead kicker="Play" title={title()} lede={lede()} />
-      <nav class="comp-games" aria-label="Trading card games">
+      <nav class="comp-games" aria-label="Trading card games" ref={(node) => { gameNav = node; }}>
         <For each={COMPETITIVE_GAMES}>
-          {(row) => (
-            <a
-              class={{ 'comp-game-pill': true, on: row.id === activeGame().id }}
-              href={row.href}
-            >
-              {row.name}
-            </a>
-          )}
+          {(row) => {
+            const on = () => row.id === activeGame().id;
+            const full = () => GAMES[row.id] || row;
+            return (
+              <a
+                class={['comp-game-tile', { 'is-active': on() }]}
+                href={row.href}
+                style={gameThemeStyle(full())}
+                aria-current={on() ? 'page' : undefined}
+              >
+                <GameIcon game={full()} />
+                <span>{row.name}</span>
+              </a>
+            );
+          }}
         </For>
       </nav>
       <nav class="comp-tabs" aria-label="Competitive">
@@ -184,6 +207,52 @@ export function NotInSnapshot(props) {
     <div class="page desk comp-page">
       <CompetitiveNav />
       <p class="status error">{props.children}</p>
+    </div>
+  );
+}
+
+/** One card of a deck or a set: picture, name, number and how much it is played. */
+export function CompCardTile(props) {
+  const codeOnly = () => isCodeOnlyCardName(props.name, props.set, props.num);
+  const played = () => [
+    props.count ? `×${props.count}` : '',
+    props.share ? `${Math.round(Number(props.share))}%` : '',
+  ].filter(Boolean).join(' · ');
+  return (
+    <a class="comp-card-tile" href={props.href}>
+      <div class="comp-card-art">
+        <CardArt src={props.src} alt={props.name} />
+      </div>
+      <Show when={!codeOnly()} fallback={<span class="comp-card-code">{props.name}</span>}>
+        <strong class="comp-card-name" title={props.name}>{props.name}</strong>
+        <Show when={props.note || props.num}>
+          <span class="comp-card-num">{props.note || props.num}</span>
+        </Show>
+      </Show>
+      <Show when={played()}>
+        <span class="comp-card-qty">{played()}</span>
+      </Show>
+    </a>
+  );
+}
+
+/** A decklist we have no cards for: where it is, and nothing that needs cards. */
+export function EmptyDecklistPanel(props) {
+  return (
+    <div class="comp-empty-panel">
+      <h2 class="comp-empty-title">No cards yet</h2>
+      <div class="comp-empty-actions">
+        <Show when={props.limitlessHref}>
+          <a class="btn" href={props.limitlessHref} target="_blank" rel="noopener noreferrer">
+            Open at Limitless ↗
+          </a>
+        </Show>
+        <Show when={props.archetypeHref}>
+          <a class="btn ghost" href={props.archetypeHref}>
+            {props.archetypeLabel || 'View the archetype'}
+          </a>
+        </Show>
+      </div>
     </div>
   );
 }

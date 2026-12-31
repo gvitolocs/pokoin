@@ -5,12 +5,14 @@ import {
   cardImageSrc,
   fetchCompetitiveDeck,
   fetchCompetitiveDecks,
+  isRealCollectorNumber,
+  newestDecklist,
   placeSuffix,
   scanUrl,
   shareTierClass,
 } from '@market/competitive.js';
 import CardArt from '../components/CardArt.jsx';
-import CompetitiveNav, { CompLoading, Flag, NotInSnapshot, Pager, PlaceBadge, Sprite, useAsync } from '../components/CompetitiveNav.jsx';
+import CompetitiveNav, { CompCardTile, CompLoading, Flag, NotInSnapshot, Pager, PlaceBadge, Sprite, useAsync } from '../components/CompetitiveNav.jsx';
 import { DeskPanel } from '../components/Desk.jsx';
 import { game, gameHref, isPokemonGame } from '@market/game.js';
 
@@ -130,10 +132,40 @@ function DeckDetail(props) {
         {(payload) => {
           const deck = () => payload().deck;
           const coreCards = () => payload().coreCards || [];
+          const visibleCoreCards = () => coreCards().filter((card) => isRealCollectorNumber(card.num));
           const results = () => payload().results || [];
           const players = () => payload().players || [];
           const lists = () => payload().decklists || [];
           const heroSrc = () => deck().heroScanUrl || (isPokemonGame() ? scanUrl(deck().set, deck().num) : '');
+
+          // The deck-detail results carry no nationality of their own; borrow it
+          // from the top-players list by player id so the column only appears
+          // when some flag is actually known.
+          const flagByPlayer = players().reduce((map, p) => {
+            if (p.id && p.flag) map[p.id] = p.flag;
+            return map;
+          }, {});
+          const flaggedResults = () => results().map((r) => ({ ...r, flag: r.flag || flagByPlayer[r.playerId] || '' }));
+          const fmtDate = (row) => {
+            const t = Date.parse(String(row.iso || ''));
+            if (Number.isFinite(t)) return new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+            return String(row.date || '').trim();
+          };
+          const hasDateCol = () => results().some((r) => fmtDate(r));
+          const hasFlagCol = () => flaggedResults().some((r) => r.flag);
+          const bestPlace = () => {
+            let best = Infinity;
+            for (const r of results()) { const n = parseInt(String(r.place || ''), 10); if (Number.isFinite(n) && n > 0 && n < best) best = n; }
+            return Number.isFinite(best) ? best : null;
+          };
+          const record = () => [
+            deck().earningsText ? `${deck().earningsText} lifetime` : '',
+            deck().regionalTop8 ? `${deck().regionalTop8} Regional Top 8s (${deck().regionalWins || 0} wins)` : '',
+            deck().internationalTop8 ? `${deck().internationalTop8} IC Top 8s (${deck().internationalWins || 0} wins)` : '',
+          ].filter(Boolean).join(' · ');
+          const newest = () => newestDecklist(results());
+          const newestHref = () => { const n = newest(); return n ? gameHref(`/marketplace/competitive/decklists/${n.list}`) : ''; };
+          const sellHref = () => { const n = newest(); return n ? gameHref(`/marketplace/competitive/decklists/${n.list}/sell`) : ''; };
           return (
             <div class="page desk comp-page">
               <CompetitiveNav />
@@ -151,29 +183,45 @@ function DeckDetail(props) {
                     <Sprite deck={deck()} />
                     {deck().name}
                   </h1>
-                  <p class="muted">
-                    {Number(deck().points || 0).toLocaleString('en-US')} pts · {Number(deck().share || 0).toFixed(2)}% share
-                    <Show when={deck().earningsText}> · {deck().earningsText} lifetime</Show>
-                    <Show when={deck().regionalTop8}> · {deck().regionalTop8} Regional Top 8s ({deck().regionalWins || 0} wins)</Show>
-                    <Show when={deck().internationalTop8}> · {deck().internationalTop8} IC Top 8s ({deck().internationalWins || 0} wins)</Show>
-                  </p>
+                  <div class="comp-hero-stats">
+                    <Show when={Number(deck().points || 0) > 0}>
+                      <span class="comp-hero-stat"><strong>{Number(deck().points).toLocaleString('en-US')}</strong> pts</span>
+                    </Show>
+                    <Show when={Number(deck().share || 0) > 0}>
+                      <span class="comp-hero-stat"><strong>{Number(deck().share).toFixed(2)}%</strong> share</span>
+                    </Show>
+                    <Show when={results().length > 0}>
+                      <span class="comp-hero-stat"><strong>{results().length}</strong> results shown</span>
+                    </Show>
+                    <Show when={bestPlace() != null}>
+                      <span class="comp-hero-stat"><strong>{bestPlace()}{placeSuffix(bestPlace())}</strong> best place</span>
+                    </Show>
+                  </div>
+                  <Show when={record()}><p class="muted">{record()}</p></Show>
+                  <Show when={newestHref()}>
+                    <div class="comp-hero-actions">
+                      <a class="btn ghost" href={newestHref()}>Newest list</a>
+                      <a class="btn ghost" href={sellHref()}>Sell this deck</a>
+                    </div>
+                  </Show>
                 </div>
               </header>
 
-              <Show when={coreCards().length}>
+              <Show when={visibleCoreCards().length}>
                 <section>
                   <h2>Core cards</h2>
                   <div class="comp-card-grid">
-                    <For each={coreCards()}>
+                    <For each={visibleCoreCards()}>
                       {(card) => (
-                        <a class="comp-card-tile" href={gameHref(cardDestinationHref(card))}>
-                          <CardArt src={cardImageSrc(card)} alt={card.name} />
-                          <strong>{card.name}</strong>
-                          <span class="muted">
-                            {card.count ? `${card.count}×` : ''}
-                            {card.inclusionShare ? ` in ${Number(card.inclusionShare).toFixed(1)}%` : ''}
-                          </span>
-                        </a>
+                        <CompCardTile
+                          href={gameHref(cardDestinationHref(card))}
+                          src={cardImageSrc(card)}
+                          name={card.name}
+                          set={card.set}
+                          num={card.num}
+                          count={card.count}
+                          share={card.inclusionShare}
+                        />
                       )}
                     </For>
                   </div>
@@ -188,33 +236,40 @@ function DeckDetail(props) {
                       <thead>
                         <tr>
                           <th>#</th>
+                          <Show when={hasFlagCol()}><th aria-label="Country" /></Show>
                           <th>Player</th>
+                          <Show when={hasDateCol()}><th>Date</th></Show>
                           <th>Tournament</th>
                           <th>List</th>
                         </tr>
                       </thead>
                       <tbody>
-                        <For each={results()}>
-                          {(row) => (
-                            <tr>
-                              <td><PlaceBadge place={row.place} label={row.placeLabel || `${row.place}${placeSuffix(row.place)}`} /></td>
-                              <td>
-                                <Show when={row.playerId} fallback={<strong class="comp-player-bold">{row.player}</strong>}>
-                                  <a class="comp-player-bold" href={gameHref(`/marketplace/competitive/players/${row.playerId}`)}>{row.player}</a>
-                                </Show>
-                              </td>
-                              <td>
-                                <a href={gameHref(`/marketplace/competitive/tournaments/${row.tid || row.tournamentId}`)}>
-                                  {row.tournamentName || row.tid || row.tournamentId}
-                                </a>
-                              </td>
-                              <td>
-                                <Show when={row.list && row.hasList} fallback="—">
-                                  <a href={gameHref(`/marketplace/competitive/decklists/${row.list}`)}>View list</a>
-                                </Show>
-                              </td>
-                            </tr>
-                          )}
+                        <For each={flaggedResults()}>
+                          {(row) => {
+                            const label = fmtDate(row);
+                            return (
+                              <tr>
+                                <td><PlaceBadge place={row.place} label={row.placeLabel || `${row.place}${placeSuffix(row.place)}`} /></td>
+                                <Show when={hasFlagCol()}><td><Flag cc={row.flag} /></td></Show>
+                                <td>
+                                  <Show when={row.playerId} fallback={<strong class="comp-player-bold">{row.player}</strong>}>
+                                    <a class="comp-player-bold" href={gameHref(`/marketplace/competitive/players/${row.playerId}`)}>{row.player}</a>
+                                  </Show>
+                                </td>
+                                <Show when={hasDateCol()}><td class="comp-date-cell">{label}</td></Show>
+                                <td>
+                                  <a href={gameHref(`/marketplace/competitive/tournaments/${row.tid || row.tournamentId}`)}>
+                                    {row.tournamentName || row.tid || row.tournamentId}
+                                  </a>
+                                </td>
+                                <td>
+                                  <Show when={row.list && row.hasList} fallback="—">
+                                    <a href={gameHref(`/marketplace/competitive/decklists/${row.list}`)}>View list</a>
+                                  </Show>
+                                </td>
+                              </tr>
+                            );
+                          }}
                         </For>
                       </tbody>
                     </table>

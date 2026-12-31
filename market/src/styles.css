@@ -9289,6 +9289,10 @@ dialog.zoom:not([open]) {
   padding: 1.25rem 1.5rem;
   margin-bottom: 1rem;
 }
+/* No cards: the fan and commerce columns are gone, so let the head span one column. */
+.deck-hero.is-empty {
+  grid-template-columns: minmax(0, 1fr);
+}
 
 .deck-hero-fan {
   position: relative;
@@ -12148,19 +12152,39 @@ dialog.zoom:not([open]) {
   gap: 0.85rem;
 }
 .comp-card-tile {
+  display: flex;
+  flex-direction: column;
   background: var(--g4);
   border-radius: 14px;
   overflow: hidden;
   color: inherit;
 }
 .comp-card-tile:hover { text-decoration: none; color: var(--yellow); }
-.comp-card-tile img, .comp-card-tile .card-art {
-  width: 100%;
+/* Fixed picture box: a card with no scan shows the missing-card at the exact
+   size of the rest, so no tile runs taller than its row-mates. */
+.comp-card-art {
   aspect-ratio: 63 / 88;
+  width: 100%;
+  overflow: hidden;
+  background: rgb(255 255 255 / 0.03);
+}
+.comp-card-art img {
+  display: block;
+  width: 100%;
+  height: 100%;
   object-fit: contain;
 }
-.comp-card-tile strong, .comp-card-tile .muted { display: block; padding: 0.35rem 0.6rem; }
-.comp-card-tile .muted { padding-top: 0; padding-bottom: 0.7rem; }
+.comp-card-name, .comp-card-code, .comp-card-num, .comp-card-qty { display: block; padding: 0 0.6rem; }
+.comp-card-name { font-weight: 700; font-size: 0.9rem; padding-top: 0.4rem; }
+.comp-card-num { color: var(--muted, #a1a1aa); font-size: 0.75rem; margin-top: 1px; }
+.comp-card-code { color: var(--muted, #a1a1aa); font-size: 0.72rem; font-weight: 600; padding-top: 0.45rem; }
+.comp-card-qty { color: var(--muted, #a1a1aa); font-size: 0.78rem; padding-bottom: 0.7rem; margin-top: auto; }
+/* Archetype head: stats surfaced from the deck detail plus its list actions. */
+.comp-hero-stats { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; margin: 0.35rem 0 0.4rem; }
+.comp-hero-stat { display: inline-flex; align-items: baseline; gap: 0.32rem; color: var(--muted, #a1a1aa); font-size: 0.9rem; }
+.comp-hero-stat strong { color: var(--ink, #fff); font-size: 1.15rem; font-weight: 800; }
+.comp-hero-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 0.7rem; }
+.comp-date-cell { white-space: nowrap; }
 
 .about-page {
   padding-bottom: 3.5rem;
@@ -19902,10 +19926,106 @@ button.sold-graph-key.is-source:hover { color: var(--text); }
 @media (min-width: 800px) { .home-browse-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (min-width: 1200px) { .home-browse-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
 
-.comp-games { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
-.comp-game-pill { display: inline-flex; align-items: center; padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line, rgba(255,255,255,.12)); background: rgba(255,255,255,.03); color: var(--muted, #a1a1aa); font-size: 12px; font-weight: 600; text-decoration: none; transition: background .15s, color .15s, border-color .15s; }
-.comp-game-pill:hover { color: var(--ink, #fff); border-color: rgba(255,255,255,.26); }
-.comp-game-pill.on { color: #111; background: var(--accent, #facc15); border-color: var(--accent, #facc15); }
+/* Game switcher tiles (CompetitiveNav): the header game-menu look as links. Nine
+   equal tiles fill one row on desktop; under 900px the row scrolls sideways with
+   snap and the active tile is centred on load (scrollLeft, never scrollIntoView). */
+.comp-games {
+  display: grid;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.comp-game-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  height: 84px;
+  padding: 0.5rem 0.4rem;
+  border: 1px solid color-mix(in srgb, var(--tcg-accent, #ffd33d) 28%, rgb(255 255 255 / 0.08));
+  border-radius: 13px;
+  background: linear-gradient(145deg, var(--tcg-bg-a, #242030), var(--tcg-bg-b, #14121f));
+  color: #f4f1ea;
+  text-align: center;
+  text-decoration: none;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06);
+  transition: transform 140ms ease, box-shadow 140ms ease, border-color 140ms ease, filter 140ms ease;
+}
+.comp-game-tile .game-icon {
+  width: 2rem;
+  height: 2rem;
+  flex: none;
+  color: var(--tcg-accent, currentColor);
+  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--tcg-accent, #ffd33d) 42%, transparent));
+}
+.comp-game-tile .game-icon-fallback {
+  font-size: 0.95rem;
+  background: color-mix(in srgb, var(--tcg-accent, #ffd33d) 14%, transparent);
+}
+.comp-game-tile span {
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.15;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.comp-game-tile:hover,
+.comp-game-tile:focus-visible {
+  text-decoration: none;
+  color: #fff;
+  border-color: color-mix(in srgb, var(--tcg-accent, #ffd33d) 82%, #fff);
+  filter: brightness(1.16);
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--tcg-accent, #ffd33d) 24%, transparent), inset 0 1px 0 rgb(255 255 255 / 0.14);
+  transform: translateY(-1.5px);
+}
+.comp-game-tile:focus-visible {
+  outline: 2px solid var(--tcg-accent, #ffd33d);
+  outline-offset: 2px;
+}
+.comp-game-tile.is-active {
+  color: #fff;
+  border-color: var(--tcg-accent, #ffd33d);
+  box-shadow: 0 0 0 1px var(--tcg-accent, #ffd33d), 0 6px 20px color-mix(in srgb, var(--tcg-accent, #ffd33d) 32%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .comp-game-tile,
+  .comp-game-tile:hover,
+  .comp-game-tile:focus-visible { transform: none; }
+}
+@media (max-width: 900px) {
+  .comp-games {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scroll-snap-type: x proximity;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+  .comp-games::-webkit-scrollbar { display: none; }
+  .comp-game-tile {
+    flex: 0 0 92px;
+    width: 92px;
+    scroll-snap-align: center;
+  }
+}
+/* Decklist with no cards: a single calm panel (shared by both decklist pages). */
+.comp-empty-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  max-width: 46rem;
+  margin: 1.25rem 0;
+  padding: 1.5rem 1.6rem;
+  border: 1px solid var(--line, rgba(255,255,255,.12));
+  border-radius: 14px;
+  background: var(--g4, rgba(255,255,255,.03));
+}
+.comp-empty-title { margin: 0; font-size: 1.15rem; font-weight: 700; }
+.comp-empty-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 0.35rem; }
 .comp-format-pill { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 6px; font-size: 11px; font-weight: 700; letter-spacing: .02em; background: rgba(255,255,255,.08); color: var(--ink, #e4e4e7); white-space: nowrap; }
 .comp-leader-fallback { aspect-ratio: 5 / 7; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 14px; text-align: center; border-radius: 10px; background: linear-gradient(160deg, rgba(250,204,21,.12), rgba(255,255,255,.04)); border: 1px solid rgba(255,255,255,.1); font-weight: 700; font-size: 14px; color: var(--ink, #fff); }
 
