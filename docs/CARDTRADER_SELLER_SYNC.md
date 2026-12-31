@@ -203,7 +203,7 @@ unique per seller).
   - A link row that cannot be written is an error item, never the end of the
     run; a link row still naming a listing that moved off its product is
     dropped before another product's row names it (`FREE_STALE_LINK_SQL`).
-- **Pokoin edits** (`update_listing`):
+- **Pokoin edits** (`update_listing_written`):
   - A quantity change stays in the group (an increment of the change).
   - A copy repriced or taken off sale leaves the group (`listing_sync::group_leave`):
     - its copies come off the product (`quantityDelta`);
@@ -260,13 +260,13 @@ unique per seller).
 
 In `pokoin_to_ct` and `both`, a price or quantity edit of a `ct:<product_id>`
 listing on Pokoin reaches its CardTrader product. Every edit path goes through
-`update_listing` (`pokoin-rust/crates/commerce/src/handlers/listings.rs`): the
+`update_listing_written` (`pokoin-rust/crates/commerce/src/handlers/listings.rs`): the
 seller desk, the MyPokoin board, and Seller API `update` / `stock`. In
 `ct_to_pokoin` CardTrader stays the source of truth: the edit stays on Pokoin
 and the reconcile copies CardTrader's quantity back. 1-Day Ready accounts never
 get a write.
 
-- `update_listing` measures the edit against the row as it was under its row
+- `update_listing_written` measures the edit against the row as it was under its row
   lock (not the replica) and puts `cardtraderEdit: {productId, pricePkn?,
   quantityDelta?}` on the `listing.changed` event. A listing taken off sale
   (inactive, sold out, quantity 0) gets the existing destroy instead. An edit

@@ -172,6 +172,9 @@ async fn a_listing_is_stored_under_the_catalog_that_holds_its_card() {
     run_sql(&main, include_str!("../../../../scripts/sql/096_marketplace_outbox.sql")).await;
     run_sql(&main, include_str!("../../../../scripts/sql/115_seller_api_grants.sql")).await;
     run_sql(&main, include_str!("../../../../scripts/sql/166_seller_api_key_binding.sql")).await;
+    // 171, in its place in the order: the write path reads the change number it gives the row, so a
+    // schema without the column answers every listing write with the store's own error.
+    run_sql(&main, seller_schema::LISTING_REVISION_SQL).await;
     // 182's columns, and only they: see `tests/support/seller_schema.rs` for why not the whole file.
     run_sql(&main, &seller_schema::columns_of_182()).await;
     for pool in [&main, &bss, &wow] {
