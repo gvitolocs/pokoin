@@ -14342,9 +14342,12 @@ dialog.zoom:not([open]) {
   }
   .brand .brand-word { display: none; }
   .brand .brand-badge { display: block; }
-  /* Phone topbar: Cart only. Desktop is a pointer/drag surface — hide the chip. */
+  /* Phone topbar: the cart once it holds something. Desktop is a pointer/drag surface — hide the chip. */
   .desktop-anchor { display: none; }
-  .icon-nav > :not(.cart-anchor) { display: none; }
+  /* The menu has the account; the button names its own class so the rule for its size does not win. */
+  .icon-nav > :not(.cart-anchor),
+  .icon-nav button.signin-button,
+  .icon-nav > .cart-anchor.is-empty { display: none; }
   .prod-title-row { flex-direction: column; }
   .prod-head-price { text-align: left; }
   .prod-layout,

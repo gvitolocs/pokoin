@@ -988,71 +988,47 @@
 
 .snapshot-cta { justify-self: start; }
 
+/* Profile places: one colour per tile, its shortcuts as buttons. */
 .quick-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(13.5rem, 1fr));
-  gap: 0.7rem;
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+  gap: 0.9rem;
 }
 
 .quick-tile {
-  position: relative;
+  --tone: #ffd33d;
   display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.85rem 0.95rem;
-  border: 1px solid var(--g5);
-  border-radius: 14px;
-  background: var(--g2);
-  color: var(--text);
-  text-decoration: none;
-  transition: border-color 0.15s ease, transform 0.15s ease;
-}
-
-.quick-tile:hover,
-.quick-tile:focus-visible {
-  border-color: rgb(255 211 61 / 0.55);
-  text-decoration: none;
-  transform: translateY(-1px);
-}
-
-.quick-icon {
-  display: grid;
-  place-items: center;
-  flex: 0 0 auto;
-  width: 2.3rem;
-  height: 2.3rem;
-  border-radius: 10px;
-  background: rgb(255 211 61 / 0.12);
-  color: var(--yellow);
-}
-
-.quick-text {
-  display: grid;
-  gap: 0.1rem;
+  flex-direction: column;
+  gap: 1rem;
   min-width: 0;
+  padding: 1.2rem;
+  border: 1px solid color-mix(in srgb, var(--tone) 28%, transparent);
+  border-radius: 20px;
+  background:
+    radial-gradient(120% 130% at 0% 0%, color-mix(in srgb, var(--tone) 24%, transparent), transparent 62%),
+    var(--surface);
+  transition: border-color 0.16s ease, transform 0.16s ease;
 }
+.quick-tile[data-tone='orders'] { --tone: #ff9d5c; }
+.quick-tile[data-tone='collection'] { --tone: #b592ff; }
+.quick-tile[data-tone='wallet'] { --tone: #34d399; }
+.quick-tile[data-tone='dashboard'] { --tone: #5aa9ff; }
+.quick-tile[data-tone='sheet'] { --tone: #a3d94f; }
+.quick-tile[data-tone='messages'] { --tone: #4fd1e8; }
+.quick-tile[data-tone='watchlist'] { --tone: #ff7aa8; }
+.quick-tile[data-tone='invite'] { --tone: #ff7a6b; }
+.quick-tile[data-tone='mail'] { --tone: #9fb2d6; }
+.quick-tile[data-tone='admin'] { --tone: #e879f9; }
+.quick-tile:hover, .quick-tile:focus-within { border-color: var(--tone); transform: translateY(-2px); }
 
-.quick-text strong { font-size: 0.95rem; }
-
-.quick-text span {
-  overflow: hidden;
-  color: var(--muted);
-  font-size: 0.78rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.quick-badge {
-  position: absolute;
-  top: 0.5rem;
-  right: 0.55rem;
-  padding: 0.1rem 0.45rem;
-  border-radius: 999px;
-  background: var(--yellow);
-  color: #111;
-  font-size: 0.68rem;
-  font-weight: 800;
-}
+.quick-main { display: flex; align-items: center; gap: 0.9rem; min-width: 0; color: var(--text); text-decoration: none; }
+.quick-main:hover { text-decoration: none; }
+.quick-main strong { min-width: 0; overflow: hidden; font-size: 1.25rem; font-weight: 800; letter-spacing: -0.01em; text-overflow: ellipsis; white-space: nowrap; }
+.quick-icon { display: grid; place-items: center; flex: 0 0 auto; width: 3.5rem; height: 3.5rem; border-radius: 16px; background: var(--tone); color: #14121c; }
+.quick-badge { flex: none; margin-left: auto; padding: 0.15rem 0.6rem; border-radius: 999px; background: var(--tone); color: #14121c; font-size: 0.8rem; font-weight: 800; }
+.quick-actions { display: flex; gap: 0.5rem; margin-top: auto; }
+.quick-actions > * { flex: 1 1 0; display: inline-flex; align-items: center; justify-content: center; min-width: 0; min-height: 42px; padding: 0 0.6rem; border: 0; border-radius: 12px; background: color-mix(in srgb, var(--tone) 15%, transparent); color: var(--text); font: inherit; font-size: 0.9rem; font-weight: 700; text-decoration: none; white-space: nowrap; cursor: pointer; }
+.quick-actions > *:hover { background: color-mix(in srgb, var(--tone) 32%, transparent); text-decoration: none; }
 
 .account-row {
   display: flex;
@@ -1131,9 +1107,14 @@
   }
   .ship-from-select { justify-items: start; }
   .setup-row-body { padding-left: 0; }
-  .quick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.55rem; }
-  .quick-tile { gap: 0.55rem; padding: 0.7rem 0.7rem; }
-  .quick-icon { width: 2rem; height: 2rem; }
+  .quick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; }
+  .quick-tile { gap: 0.8rem; padding: 0.85rem; border-radius: 18px; }
+  .quick-main { position: relative; flex-direction: column; align-items: flex-start; gap: 0.6rem; }
+  .quick-main strong { max-width: 100%; font-size: 1.1rem; }
+  .quick-icon { width: 3rem; height: 3rem; border-radius: 14px; }
+  .quick-badge { position: absolute; top: 0; right: 0; }
+  .quick-actions { flex-direction: column; gap: 0.4rem; }
+  .quick-actions > * { flex: none; min-height: 40px; }
 }
 
 .profile-title-row {
