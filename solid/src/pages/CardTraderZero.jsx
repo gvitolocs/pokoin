@@ -11,15 +11,16 @@ import {
   saveCardTraderZeroSort,
 } from '@market/api.js';
 import { formatOrderMoney } from '@market/order-status.js';
-import { normalizeView, VIEW_KEY, ZERO_VIEWS } from '@market/zero-pick.js';
+import { normalizeView, VIEW_KEY } from '@market/zero-pick.js';
 import { readGridZoom, writeGridZoom } from '@market/grid-zoom.js';
-import GridZoomControl from '../components/GridZoomControl.jsx';
 import { DEFAULT_SORT_FIELDS, sortSequence, sortZeroLines, validateSortFields } from '@market/zero-sort.js';
 import { Alert, DeskPanel, EmptyDesk, SkeletonThreads } from '../components/Desk.jsx';
 import SignedIn from '../components/SignedIn.jsx';
 import StockNav from '../components/StockNav.jsx';
 import { downloadCsv, PendingList, ShipmentPanel } from '../components/ZeroPack.jsx';
-import { PtSortDialog } from '../components/zero/ZeroDialogs.jsx';
+import PackHead from '../components/zero/PackHead.jsx';
+import { PtSortDialog, ZeroDialog } from '../components/zero/ZeroDialogs.jsx';
+import { ExportIcon, LinkIcon, SingleIcon, SortIcon, SwitchIcon, WideIcon } from '../components/zero/zero-icons.jsx';
 import ZeroSortBar from '../components/zero/ZeroSortBar.jsx';
 import { readLastPack, writeLastPack } from '@market/zero-pick.js';
 import { authUid, getBearer, signedIn } from '../stores/auth.js';
@@ -246,6 +247,8 @@ function ZeroDesk(props) {
   const [smartLocations, setSmartLocations] = createSignal(initialSorting?.smartLocations !== false);
   const [sortBusy, setSortBusy] = createSignal(false);
   const [sortNote, setSortNote] = createSignal(null);
+  const [quick, setQuick] = createSignal('box');
+  const [dialog, setDialog] = createSignal('');
   const [confirm, setConfirm] = createSignal(null);
   const [confirmBusy, setConfirmBusy] = createSignal(false);
   let queue = [];
@@ -542,43 +545,55 @@ function ZeroDesk(props) {
   };
   const pendingItems = () => data()?.pending?.items || [];
   const showingPending = () => listMode() === 'pending';
+  const pack = () => !showingPending() && Boolean(data()?.weekly?.length);
+  const viewItem = (id, label, icon) => ({
+    label,
+    icon,
+    on: view() === id,
+    hidden: !pack(),
+    run: () => setView(view() === id ? 'images-vertical' : id),
+  });
+  /** What the page owns, for the head of the pack. */
+  const desk = {
+    nav: <StockNav railOnly />,
+    get loading() { return loading() || ptLoading(); },
+    get offline() { return notConnected() || Boolean(props.preview); },
+    get refreshedAt() { return refreshedAt(); },
+    refresh: () => load({ refresh: true }),
+    get view() { return view(); },
+    setView,
+    get zoom() { return gridZoom(); },
+    setZoom: chooseGridZoom,
+    get sort() { return quick(); },
+    setSort: setQuick,
+    get smart() { return smartLocations(); },
+    setSmart: changeSmartLocations,
+    get sortBusy() { return sortBusy(); },
+    get menu() {
+      return [
+        viewItem('images-horizontal', 'Wide cards', () => <WideIcon />),
+        viewItem('single', 'One card at a time', () => <SingleIcon />),
+        { label: 'Sort on CardTrader', icon: () => <SortIcon />, hidden: !data(), run: () => setDialog('sort') },
+        {
+          label: showingPending() ? "Thursday's pack" : `Next pack${pendingItems().length ? ` · ${totals().pending.units}` : ''}`,
+          icon: () => <SwitchIcon />,
+          hidden: !data(),
+          run: () => setListMode(showingPending() ? 'weekly' : 'pending'),
+        },
+        { label: 'Export', icon: () => <ExportIcon />, hidden: !data(), run: exportList },
+        { label: 'Power Tools', icon: () => <LinkIcon />, hidden: Boolean(props.preview) || notConnected(), run: () => setDialog('powertools') },
+      ];
+    },
+  };
 
   return (
-    <div class="page desk mypokoin">
+    <div class="page desk mypokoin zb-page">
       <Show when={props.preview}>
         <p class="seller-preview-banner" role="status">{MYPOKOIN_PREVIEW_BANNER}</p>
       </Show>
-      <StockNav
-        title="CardTrader Zero"
-        lede="Thursday's Zero pack, in picking order."
-        metrics={data() ? [
-          { value: totals().weekly.units, label: 'Cards to ship', hint: `${totals().weekly.lines} line${totals().weekly.lines === 1 ? '' : 's'}` },
-          { value: totals().weekly.cents ? formatOrderMoney(totals().weekly.cents, 'EUR') : '—', label: 'Shipment value' },
-          { value: totals().pending.units, label: 'Waiting for next merge', hint: `${data().pending.orderCount} Zero sale${data().pending.orderCount === 1 ? '' : 's'}` },
-          { value: data().cardtrader?.username || '—', label: 'CardTrader seller' },
-        ] : []}
-      >
-        <Show when={refreshedAt()}>
-          <span class="zero-refreshed thread-meta">Refreshed at {refreshedAt()}</span>
-        </Show>
-        <Show when={ptLoading()}>
-          <span class="zero-refreshed thread-meta" role="status">Loading Power Tools…</span>
-        </Show>
-        <button
-          class="btn ghost"
-          type="button"
-          onClick={() => setListMode(showingPending() ? 'weekly' : 'pending')}
-          disabled={!data()}
-          title={showingPending() ? 'Show the weekly Zero shipment' : 'Show the Zero sales waiting for the next merge'}
-        >
-          Switch list
-        </button>
-        <button class="btn ghost" type="button" onClick={() => load({ refresh: true })} disabled={loading() || notConnected() || props.preview}>
-          {loading() ? 'Reloading…' : 'Reload picking list'}
-        </button>
-        <button class="btn ghost" type="button" onClick={exportList} disabled={!data()}>Export</button>
-      </StockNav>
-      <p class="mypokoin-help">Every Thursday CardTrader merges your Zero sales into one pack to send to the hub. That current pack is listed here in picking order: Magic, Pokémon, Yu-Gi-Oh!, Riftbound, then the other games; inside a game by location box, then stack and position, then the order the copies were added to your inventory. Picking a card takes that copy out of your inventory; undo puts it back.</p>
+      <Show when={!pack()}>
+        <PackHead title={showingPending() ? 'Next pack' : "Thursday's pack"} desk={desk} />
+      </Show>
       <Alert>{error()}</Alert>
       <Show when={ptError()}>
         <p class="ct-token-hint is-warn" role="status">Power Tools overlay not loaded: {ptError()}</p>
@@ -604,56 +619,19 @@ function ZeroDesk(props) {
         <DeskPanel title="Zero shipment"><SkeletonThreads rows={6} /></DeskPanel>
       </Show>
 
-      <Show when={data()}>
-        <div class="zero-controls">
-          <p class="zero-list-name">
-            <strong>{showingPending() ? 'Waiting for the next merge' : 'Zero shipment'}</strong>
-            <span class="thread-meta">
-              {showingPending()
-                ? ` · ${totals().pending.units} card${totals().pending.units === 1 ? '' : 's'}`
-                : ` · ${totals().weekly.units} card${totals().weekly.units === 1 ? '' : 's'}`}
-            </span>
-          </p>
-          <div class="zero-view-toggle" role="group" aria-label="View">
-            <For each={ZERO_VIEWS}>
-              {(entry) => (
-                <button
-                  type="button"
-                  class={['inv-chip', 'is-slate-chip', { on: view() === entry.id }]}
-                  aria-pressed={view() === entry.id}
-                  onClick={() => setView(entry.id)}
-                >
-                  {entry.label}
-                </button>
-              )}
-            </For>
-            <Show when={view() === 'images-vertical' || view() === 'images-horizontal'}>
-              <GridZoomControl value={gridZoom()} onChange={chooseGridZoom} />
+      <Show when={sortNote()}>
+        {(note) => (
+          <p class={note().tone === 'ok' ? 'desk-ok zero-sort-note' : 'ct-token-hint is-warn zero-sort-note'} role="status">
+            {note().text}
+            <Show when={note().reconnect}>
+              {' '}<button class="btn ghost" type="button" onClick={() => setDialog('powertools')}>Power Tools</button>
             </Show>
-          </div>
-          <ZeroSortBar
-            fields={sortFields()}
-            smartLocations={smartLocations()}
-            busy={sortBusy()}
-            onApply={applySort}
-            onReset={resetSort}
-            onSmartLocations={changeSmartLocations}
-          />
-          <Show when={sortNote()}>
-            {(note) => (
-              <p class={note().tone === 'ok' ? 'desk-ok zero-sort-note' : 'ct-token-hint is-warn zero-sort-note'} role="status">
-                {note().text}
-                <Show when={note().reconnect}>
-                  {' '}<a href="#zero-powertools">Open the Power Tools panel</a>
-                </Show>
-                <Show when={note().restore}>
-                  {' '}
-                  <button class="btn ghost" type="button" onClick={restoreOrder} disabled={sortBusy()}>Restore previous order</button>
-                </Show>
-              </p>
-            )}
-          </Show>
-        </div>
+            <Show when={note().restore}>
+              {' '}
+              <button class="btn ghost" type="button" onClick={restoreOrder} disabled={sortBusy()}>Restore previous order</button>
+            </Show>
+          </p>
+        )}
       </Show>
 
       <Show when={!showingPending()}>
@@ -669,6 +647,8 @@ function ZeroDesk(props) {
           {(order) => (
             <ShipmentPanel
               order={order()}
+              title={data().weekly.length > 1 ? `Pack ${order().code || order().orderId}` : "Thursday's pack"}
+              desk={desk}
               powerTools={data()?.powerTools}
               preview={props.preview}
               view={view()}
@@ -700,10 +680,22 @@ function ZeroDesk(props) {
         )}
       </Show>
 
-      <Show when={!props.preview && !notConnected()}>
-        <div id="zero-powertools">
+      <Show when={dialog() === 'sort'}>
+        <ZeroDialog titleId="zero-sort-title" title="Sort on CardTrader" onClose={() => setDialog('')}>
+          <ZeroSortBar
+            fields={sortFields()}
+            smartLocations={smartLocations()}
+            busy={sortBusy()}
+            onApply={(fields) => { setDialog(''); setQuick('box'); applySort(fields); }}
+            onReset={() => { setDialog(''); resetSort(); }}
+            onSmartLocations={changeSmartLocations}
+          />
+        </ZeroDialog>
+      </Show>
+      <Show when={dialog() === 'powertools'}>
+        <ZeroDialog titleId="zero-pt-title" title="Power Tools" onClose={() => setDialog('')}>
           <PowerToolsPanel overlay={data()?.powerTools} onSession={() => load({ refresh: true })} />
-        </div>
+        </ZeroDialog>
       </Show>
     </div>
   );

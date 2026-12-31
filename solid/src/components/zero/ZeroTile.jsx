@@ -16,23 +16,13 @@ import {
   rarityBadge,
 } from '@market/zero-pick.js';
 import ScanImage from '../ScanImage.jsx';
-import { FoilMark, IssueBadge, lineImage, linePrice, PtPlace, ReverseMark } from './zero-bits.jsx';
+import { CommentIcon, FoilMark, IssueBadge, lineImage, linePrice, PickChoiceButtons, PtPlace, ReverseMark } from './zero-bits.jsx';
 
 function PinIcon() {
   return (
     <svg class="zero-pin" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
       <path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11zm0-8.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z" fill="currentColor" />
     </svg>
-  );
-}
-
-function CommentIcon(props) {
-  return (
-    <span class="zero-comment" title={props.text} aria-label={`Comment: ${props.text}`}>
-      <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
-        <path d="M4 5h16v11H9l-5 4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
-      </svg>
-    </span>
   );
 }
 
@@ -57,8 +47,6 @@ export default function ZeroTile(props) {
   const flag = () => (item().language ? listingLanguageFlag(item().language) : null);
   const also = () => alsoInLabels(item());
   const chooser = () => pickChoices(item(), { enabled: interactive() && !done() });
-  /** An alternate is a pick action only when that copy can cover the whole line. */
-  const choose = () => chooser().offers.length > 0;
   const blocked = () => chooser().blocked;
   const ownTaken = () => Boolean(item().ownTaken);
   const mainTitle = () => {
@@ -178,44 +166,17 @@ export default function ZeroTile(props) {
               {blocked() ? ' · no copy left' : ' · taken'}
             </Show>
           </button>
-          <Show when={chooser().choices.length > 0}>
-            <div class="zero-box-choice" role="group" aria-label="Pick from another box">
-              <span class="thread-meta">Other copies:</span>
-              <For each={chooser().choices}>
-                {(copy) => (
-                  <Show
-                    when={copy.eligible}
-                    fallback={(
-                      <span
-                        class="zero-box-off is-out"
-                        title={copy.taken ? 'Already picked for another line' : 'This box holds fewer copies than this line'}
-                      >
-                        {copy.label}
-                        <Show when={copy.quantityAvailable != null}> ({copy.quantityAvailable} available)</Show>
-                        <Show when={copy.taken}> · taken</Show>
-                        <Show when={!copy.taken && copy.short}> · too few</Show>
-                      </span>
-                    )}
-                  >
-                    <button class="btn ghost" type="button" disabled={props.busy} onClick={() => props.onPick(item(), copy.listingId)}>
-                      {copy.label}
-                      <Show when={copy.quantityAvailable != null}> ({copy.quantityAvailable} available)</Show>
-                    </button>
-                  </Show>
-                )}
-              </For>
-            </div>
-          </Show>
-          <Show when={!done() && choose()}>
-            <button class="zero-issue-link" type="button" disabled={props.busy} onClick={() => props.onSwap(item())}>
-              Picked from another box…
-            </button>
-          </Show>
-          <Show when={blocked() && !pick().issue}>
-            <button class="btn zero-unavailable" type="button" disabled={props.busy} onClick={() => props.onUnavailable?.(item())}>
-              Mark unavailable
-            </button>
-          </Show>
+          <PickChoiceButtons
+            item={item()}
+            chooser={chooser()}
+            done={done()}
+            busy={props.busy}
+            issue={pick().issue}
+            swapLink
+            onPick={props.onPick}
+            onSwap={props.onSwap}
+            onUnavailable={props.onUnavailable}
+          />
           <Show
             when={pick().issue}
             fallback={<button class="btn ghost zero-report" type="button" onClick={() => props.onIssue(item())}>Report issue</button>}
