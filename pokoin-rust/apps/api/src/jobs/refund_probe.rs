@@ -3,7 +3,7 @@
 //! Shows how a refund looks in a seller's CardTrader orders. One card of a paid
 //! order can be refunded while the order stays, and CardTrader's reference does
 //! not say what `cancelled_price`, `repurchase_price` and `deleted_at` hold
-//! then. The job reads the orders (GET only, 40 days unless `--since`), writes
+//! then (the first two held 1 or 0, not an amount, on 2026-12-31). The job reads the orders (GET only, 40 days unless `--since`), writes
 //! nothing, and prints a summary, every item with a refund signal and every
 //! item of the named products. It prints the fields listed here and no others:
 //! never a buyer, an address or a free text.
@@ -46,6 +46,16 @@ const ITEM_FIELDS: [&str; 10] = [
 ];
 /// Item fields that say something happened to the sale.
 const SIGNALS: [&str; 3] = ["cancelled_price", "repurchase_price", "deleted_at"];
+/// An amount field in cents, an item's price times its copies.
+fn cents(source: &Value, field: &str) -> i64 {
+    let amount = source.get(field).and_then(|value| value.get("cents"));
+    amount.and_then(Value::as_i64).unwrap_or(0)
+}
+
+fn item_cents(item: &Value) -> i64 {
+    cents(item, "seller_price") * item.get("quantity").and_then(Value::as_i64).unwrap_or(1)
+}
+
 /// The states of an order on its normal way.
 const NORMAL_STATES: [&str; 6] = ["hub_pending", "closed", "paid", "sent", "arrived", "done"];
 
@@ -93,6 +103,9 @@ struct Probe {
     order_fields: BTreeSet<String>,
     item_fields: BTreeSet<String>,
     items: usize,
+    /// Per order: what its items add up to, with and without a signal, beside
+    /// the amount CardTrader pays the seller for them.
+    sums: Vec<Value>,
     lines: Vec<Value>,
 }
 
@@ -105,6 +118,7 @@ fn probe(orders: &[Value], products: &[String]) -> Probe {
         order_fields: BTreeSet::new(),
         item_fields: BTreeSet::new(),
         items: 0,
+        sums: Vec::new(),
         lines: Vec::new(),
     };
     for order in orders {
@@ -117,6 +131,7 @@ fn probe(orders: &[Value], products: &[String]) -> Probe {
                 .flat_map(|fields| fields.keys().cloned()),
         );
         let odd_state = !NORMAL_STATES.contains(&state.as_str());
+        let (mut quiet, mut marked) = (0, 0);
         for item in order
             .get("order_items")
             .and_then(Value::as_array)
@@ -133,6 +148,12 @@ fn probe(orders: &[Value], products: &[String]) -> Probe {
                 .into_iter()
                 .filter(|field| says(item.get(*field)))
                 .collect();
+            let sum = if why.is_empty() {
+                &mut quiet
+            } else {
+                &mut marked
+            };
+            *sum += item_cents(item);
             for field in &why {
                 *out.signals.entry(field.to_string()).or_default() += 1;
             }
@@ -148,6 +169,10 @@ fn probe(orders: &[Value], products: &[String]) -> Probe {
                 }));
             }
         }
+        out.sums.push(json!({
+            "order": id(order.get("id")), "state": state, "quietCents": quiet, "markedCents": marked,
+            "sellerSubtotalCents": cents(order, "seller_subtotal"),
+        }));
     }
     out
 }
@@ -205,7 +230,7 @@ pub(super) async fn run(options: &Options) -> Result<()> {
         json!({
             "job": "cardtrader-refund-probe", "from": from, "orders": orders.len(), "items": found.items,
             "complete": orders.len() < (PAGE * MAX_PAGES) as usize,
-            "states": found.states, "signals": found.signals,
+            "states": found.states, "signals": found.signals, "sums": found.sums,
             "orderFields": found.order_fields, "itemFields": found.item_fields,
         })
     );
@@ -230,9 +255,8 @@ mod tests {
 
     #[test]
     fn only_items_with_a_signal_or_a_name_are_listed() {
-        let quiet =
-            json!({"id": 5, "product_id": 70, "cancelled_price": {"cents": 0}, "deleted_at": null});
-        let refunded = json!({"id": 6, "product_id": 71, "cancelled_price": {"cents": 250, "currency": "EUR"}});
+        let quiet = json!({"id": 5, "product_id": 70, "seller_price": {"cents": 300}, "cancelled_price": {"cents": 0}, "deleted_at": null});
+        let refunded = json!({"id": 6, "product_id": 71, "quantity": 2, "seller_price": {"cents": 250}, "cancelled_price": {"cents": 250, "currency": "EUR"}});
         let orders = [
             order("done", quiet.clone()),
             order("done", refunded),
@@ -251,6 +275,8 @@ mod tests {
             found.signals,
             BTreeMap::from([("cancelled_price".to_string(), 1)])
         );
+        assert_eq!(found.sums[1]["markedCents"], 500);
+        assert_eq!(found.sums[0]["quietCents"], 300);
         assert_eq!(probe(&orders[..1], &["70".to_string()]).lines.len(), 1);
     }
 
