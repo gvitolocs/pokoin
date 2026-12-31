@@ -242,11 +242,6 @@ function TournamentDetail(props) {
           return (
             <div class="page desk comp-page">
               <CompetitiveNav sourceUrl={validSourceUrl()} />
-              <nav class="crumbs">
-                <a href={gameHref('/marketplace/competitive/tournaments')}>Tournaments</a>
-                <span>/</span>
-                <span>{event().name}</span>
-              </nav>
               <header class="comp-infobox">
                 <h1>
                   <Flag cc={event().country} />
