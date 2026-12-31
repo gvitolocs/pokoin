@@ -549,6 +549,9 @@ fn other_card(was: &Printing, found: &Printing) -> bool {
     }
 }
 
+/// Where the pictures copied from Limitless are.
+const LIMITLESS_PICTURES: &str = "/card-images/competitive/";
+
 /// What an existing row lacks, and whether its link names another code.
 fn fill(
     row: &Row,
@@ -576,7 +579,12 @@ fn fill(
         (None, true, false) => Some(shown_path.to_string()),
         _ => None,
     };
-    let image = (row.image.is_empty() && !found.image.is_empty()).then(|| found.image.clone());
+    // Our own picture goes before a copy of Limitless'.
+    let borrowed = row.image.is_empty() || row.image.starts_with(LIMITLESS_PICTURES);
+    let image = shown
+        .map(|card| card.image.as_str())
+        .filter(|ours| borrowed && !ours.is_empty() && *ours != row.image)
+        .map(str::to_string);
     if name.is_none() && card_id.is_none() && path.is_none() && image.is_none() {
         return None;
     }
@@ -1380,6 +1388,32 @@ mod tests {
             (answer.kind, &answer.fix),
             ("stays", &None),
             "nothing proves the link wrong"
+        );
+    }
+
+    #[test]
+    fn our_picture_replaces_a_copy_from_limitless() {
+        let catalog = Catalog::new(vec![printing(12, "Borsalino", "EB04-058")]);
+        let held = |image: &str| Row {
+            linked: Some(12),
+            path: "/p".into(),
+            image: image.into(),
+            ..row(BORSALINO, "EB04", "58", "Borsalino")
+        };
+        let fix = |image: &str| {
+            let cards = wanted(Vec::new(), vec![held(image)]);
+            decide(&cards[0], &catalog, &HashSet::new(), &[], "one_piece").fix
+        };
+        let Some(Fix::Fill { image, .. }) =
+            fix("/card-images/competitive/one-piece/EB04/EB04-058_EN.webp")
+        else {
+            panic!("a picture to write");
+        };
+        assert_eq!(image.as_deref(), Some("https://cdn.pokoin.com/12.webp"));
+        assert_eq!(
+            fix("https://cdn.pokoin.com/other.webp"),
+            None,
+            "a picture of ours stays"
         );
     }
 
