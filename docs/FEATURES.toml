@@ -233,11 +233,15 @@ id = "seller-api"
 name = "Third-party connector lists stock through grants and the Seller API"
 money = true
 entry = ["solid/src/components/profile/SellerApiPanel.jsx", "market/src/api.js"]
-proof = ["pokoin-rust/crates/commerce/tests/seller_api_flow.rs::a_grant_connects_sets_stock_lists_and_hears_every_event"]
+proof = ["pokoin-rust/crates/commerce/tests/seller_api_flow.rs::a_grant_connects_sets_stock_lists_and_hears_every_event", "pokoin-rust/crates/commerce/tests/listing_event_flow.rs::an_insert_writes_one_event_with_the_whole_body", "pokoin-rust/crates/commerce/tests/listing_event_flow.rs::a_delete_takes_a_number_of_its_own_and_reports_deleted", "pokoin-rust/crates/commerce/tests/listing_event_flow.rs::the_legacy_log_writes_nothing_while_the_trigger_exists", "pokoin-rust/crates/commerce/tests/listing_event_flow.rs::an_unwatched_column_writes_no_event_granted_or_not", "pokoin-rust/crates/commerce/tests/listing_event_flow.rs::an_open_transaction_holds_its_events_back_and_loses_nothing"]
 # the one flow test drives connect, stock, list, update, unlist, sales, events, the webhook and revoke, and
 # with them: a ctProductId match binding its key 'matched' (not 'created'), the product link of a match,
 # PO/DMG stored as Poor while scan-settings keeps answering PO, createdListingCount, unlist-created touching
 # only the token's own rows, and a re-sign-in moving the connector's idempotency keys onto the new grant.
+# Since migrations 178 and 179 the event of a listing change is written by a trigger on the listing table, so
+# every write path produces it; listing_event_flow.rs proves that rule and its body, the position a reader
+# orders and pages by with its two-session cases, and that the application's own log path writes nothing at
+# all while that trigger is on the table.
 status = "proved"
 
 [[flow]]

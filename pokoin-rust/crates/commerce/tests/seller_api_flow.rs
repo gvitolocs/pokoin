@@ -81,6 +81,29 @@ async fn count(pool: &PgPool, sql: &str) -> i64 {
     sqlx::query_scalar(sql).fetch_one(pool).await.expect("count")
 }
 
+/// Wait until no transaction of this server could still hold the reader's horizon below the rows
+/// this case wrote: `pg_snapshot_xmin` is a value of the whole cluster, so a transaction opened
+/// beside this test — another case, an autovacuum — hides committed events for a moment.
+async fn settled(pool: &PgPool) {
+    let ours: String = sqlx::query_scalar("select pg_current_xact_id()::text")
+        .fetch_one(pool)
+        .await
+        .unwrap_or_else(|error| panic!("this transaction id: {error}"));
+    for _ in 0..1_000 {
+        let past: bool =
+            sqlx::query_scalar("select $1::xid8 < pg_snapshot_xmin(pg_current_snapshot())")
+                .bind(&ours)
+                .fetch_one(pool)
+                .await
+                .unwrap_or_else(|error| panic!("the horizon against {ours}: {error}"));
+        if past {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("the horizon stayed at or under {ours} for 20 s, so these events are held back");
+}
+
 async fn shelf_text(pool: &PgPool, sql: &str) -> String {
     sqlx::query_scalar(sql).fetch_one(pool).await.expect("text")
 }
@@ -176,6 +199,12 @@ async fn a_grant_connects_sets_stock_lists_and_hears_every_event() {
     run_sql(&pool, include_str!("../../../../scripts/sql/096_marketplace_outbox.sql")).await;
     run_sql(&pool, include_str!("../../../../scripts/sql/115_seller_api_grants.sql")).await;
     run_sql(&pool, include_str!("../../../../scripts/sql/166_seller_api_key_binding.sql")).await;
+    // The event position, before the application reads the log by it.
+    run_sql(
+        &pool,
+        include_str!("../../../../scripts/sql/178_seller_event_position.sql"),
+    )
+    .await;
     run_sql(&pool, "drop table if exists public.seller_pricing_group_members, public.seller_pricing_groups cascade;").await;
     run_sql(&pool, include_str!("../../../../scripts/sql/138_seller_pricing_groups.sql")).await;
     let mine: uuid::Uuid = sqlx::query_scalar(
@@ -310,6 +339,7 @@ async fn a_grant_connects_sets_stock_lists_and_hears_every_event() {
 
     // --- every change is an event, queued once per grant with a webhook -----
     drain(&state).await;
+    settled(&pool).await;
     let (_, log) = call(&app, "POST", "/api/seller-api/v1", &token, json!({"action":"events"})).await;
     let events = log["events"].as_array().unwrap();
     assert_eq!(events.len(), 3, "{log}");
@@ -325,9 +355,255 @@ async fn a_grant_connects_sets_stock_lists_and_hears_every_event() {
     let body: String = sqlx::query_scalar("select body from public.seller_api_events order by id limit 1").fetch_one(&pool).await.unwrap();
     let signature = seller_api::sign(body.as_bytes(), &secret);
     assert!(pokoin_external::crypto::verify_webhook_signature(body.as_bytes(), &signature, &secret));
-    // Reading past the cursor returns nothing new.
+    // Reading past the cursor returns nothing new. The cursor is the pair of halves (3.3), a read
+    // from the beginning of a log that holds rows is told so, and the end of the log is named.
     let (_, rest) = call(&app, "POST", "/api/seller-api/v1", &token, json!({"action":"events","cursor":log["cursor"]})).await;
     assert_eq!(rest["events"], json!([]));
+    assert!(
+        log["cursor"]
+            .as_array()
+            .is_some_and(|pair| pair.len() == 2 && pair.iter().all(Value::is_string)),
+        "both halves of the cursor travel as text: {log}"
+    );
+    assert_eq!(
+        (log["truncated"].clone(), log["more"].clone()),
+        (json!(true), json!(false))
+    );
+    assert!(
+        log["oldest"].as_array().is_some_and(|pair| pair.len() == 2),
+        "{log}"
+    );
+    assert_eq!(log["eventsBeforeGrant"], json!(true));
+    assert_eq!(
+        (rest["truncated"].clone(), rest["more"].clone()),
+        (json!(false), json!(false))
+    );
+    // A pair that is no pair is a 400 and never reaches the database: two parts, the first digits
+    // that fit an unsigned 64-bit number, the second a whole number of 0 or more.
+    for bad in [
+        json!(["1"]),
+        json!(["1", "2", "3"]),
+        json!([]),
+        json!(["1", -2]),
+        json!(["1", 2.5]),
+        json!(["1", "two"]),
+        json!(["1", null]),
+        json!(["ffff", "2"]),
+        json!(["18446744073709551616", "2"]),
+    ] {
+        let body = json!({"action": "events", "cursor": bad.clone()});
+        let (status, said) = call(&app, "POST", "/api/seller-api/v1", &token, body).await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "{bad} is no cursor: {said}"
+        );
+    }
+
+    // --- a cursor of another database is sent to the beginning ----------------
+    // The largest transaction id there is stands above every row of this log and above the first id
+    // this server can still be handed out, which is where the last cursor of a restored database
+    // stands too: it read rows this log never held. Such a read hands over nothing and answers with
+    // the cursor of the beginning, so the read after it is the first read of this log. `more` is the
+    // word that this log has rows waiting there.
+    let far = "18446744073709551615";
+    let (status, elsewhere) = call(
+        &app,
+        "POST",
+        "/api/seller-api/v1",
+        &token,
+        json!({"action": "events", "cursor": [far, "900"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{elsewhere}");
+    assert_eq!(
+        elsewhere["events"],
+        json!([]),
+        "a cursor of another cluster is given no row of this one: {elsewhere}"
+    );
+    assert_eq!(
+        elsewhere["cursor"],
+        json!(["0", "0"]),
+        "and it is sent to the beginning here"
+    );
+    assert_eq!(
+        (elsewhere["truncated"].clone(), elsewhere["more"].clone()),
+        (json!(true), json!(true)),
+        "the history it reads is gone, and rows of this log stand at the beginning"
+    );
+    assert!(
+        elsewhere["oldest"]
+            .as_array()
+            .is_some_and(|pair| pair.len() == 2),
+        "the oldest row here is still named: {elsewhere}"
+    );
+    settled(&pool).await;
+    let (status, fresh) = call(
+        &app,
+        "POST",
+        "/api/seller-api/v1",
+        &token,
+        json!({"action": "events", "cursor": elsewhere["cursor"].clone()}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{fresh}");
+    assert_eq!(
+        fresh["events"].as_array().unwrap().len(),
+        3,
+        "the read it was sent to brings this log, whole: {fresh}"
+    );
+    assert_eq!(fresh["more"], json!(false), "{fresh}");
+
+    // The same cursor over a log that holds nothing: a restore can come with no rows at all, and the
+    // cursor is foreign whether or not anything was lost. `more` is `false`, because there is no
+    // beginning here with rows waiting.
+    let (status, spare) = call(
+        &app,
+        "POST",
+        "/api/seller-api-grants",
+        "seller-9",
+        json!({"action": "create", "client": "Card Rails"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{spare}");
+    let spare_token = spare["token"].as_str().unwrap().to_string();
+    let (status, nothing) = call(
+        &app,
+        "POST",
+        "/api/seller-api/v1",
+        &spare_token,
+        json!({"action": "events", "cursor": [far, "900"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{nothing}");
+    assert_eq!(nothing["events"], json!([]), "{nothing}");
+    assert_eq!(
+        nothing["cursor"],
+        json!(["0", "0"]),
+        "the beginning, which is where it is sent"
+    );
+    assert_eq!(nothing["oldest"], Value::Null, "no row to name");
+    assert_eq!(
+        (nothing["truncated"].clone(), nothing["more"].clone()),
+        (json!(true), json!(false)),
+        "foreign still, and nothing stands at the beginning"
+    );
+    let (status, empty) = call(
+        &app,
+        "POST",
+        "/api/seller-api/v1",
+        &spare_token,
+        json!({"action": "events", "cursor": nothing["cursor"].clone()}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{empty}");
+    assert_eq!(
+        (
+            empty["events"].clone(),
+            empty["more"].clone(),
+            empty["truncated"].clone()
+        ),
+        (json!([]), json!(false), json!(false)),
+        "and the read from the beginning of an empty log is the whole of it"
+    );
+
+    // --- an unreadable body is passed, never stood on -------------------------
+    // A row whose json cannot be parsed is not skipped backwards: the cursor moves past it, the row
+    // is not emitted, and the answer says `truncated`, which is what tells the tool to read
+    // `listings` in full. Held at such a row a reader is handed the same row on every read and never
+    // sees what stands behind it. `more` says rows past this page and nothing else.
+    let rows: Vec<(i64, String)> = sqlx::query_as(
+        "select id, transaction::text from public.seller_api_events order by transaction, id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    sqlx::query("update public.seller_api_events set body = 'not json' where id = $1")
+        .bind(rows[1].0)
+        .execute(&pool)
+        .await
+        .unwrap();
+    settled(&pool).await;
+    let (status, broken) = call(
+        &app,
+        "POST",
+        "/api/seller-api/v1",
+        &token,
+        json!({"action": "events"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{broken}");
+    let kept = broken["events"].as_array().unwrap();
+    assert_eq!(
+        kept.len(),
+        2,
+        "the row between the good ones is missing: {broken}"
+    );
+    assert_eq!(
+        kept.iter()
+            .map(|event| event["data"]["quantity"].clone())
+            .collect::<Vec<_>>(),
+        vec![json!(1), json!(2)],
+        "the two good rows come back, in order"
+    );
+    assert_eq!(
+        (broken["truncated"].clone(), broken["more"].clone()),
+        (json!(true), json!(false)),
+        "a row passed is a row not delivered, which is what `truncated` says"
+    );
+    assert_eq!(
+        broken["cursor"],
+        json!([rows[2].1.clone(), rows[2].0.to_string()]),
+        "the cursor stands past all three rows, the unreadable one included"
+    );
+    // The same log read from a cursor that stands inside it. A first read is `truncated` whatever
+    // its rows are, because the cursor is below the oldest row; a cursor at that oldest row is not
+    // below anything, so the flag on this answer can only come from the body this read passed.
+    let (status, middle) = call(
+        &app,
+        "POST",
+        "/api/seller-api/v1",
+        &token,
+        json!({"action": "events", "cursor": [rows[0].1.clone(), rows[0].0.to_string()]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{middle}");
+    assert_eq!(
+        middle["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|event| event["data"]["quantity"].clone())
+            .collect::<Vec<_>>(),
+        vec![json!(2)],
+        "the row behind the unreadable one comes back, and that row is not emitted: {middle}"
+    );
+    assert_eq!(
+        (middle["truncated"].clone(), middle["more"].clone()),
+        (json!(true), json!(false)),
+        "nothing else sets `truncated` here: the passed body alone says it"
+    );
+    assert_eq!(
+        middle["cursor"],
+        json!([rows[2].1.clone(), rows[2].0.to_string()]),
+        "and its cursor stands past all three rows as well"
+    );
+    let (status, after) = call(
+        &app,
+        "POST",
+        "/api/seller-api/v1",
+        &token,
+        json!({"action": "events", "cursor": broken["cursor"].clone()}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{after}");
+    assert_eq!(after["events"], json!([]), "nothing is repeated");
+    assert_eq!(
+        (after["truncated"].clone(), after["more"].clone()),
+        (json!(false), json!(false)),
+        "from there the log is at its end again"
+    );
 
     // --- list a card, at most once per key ----------------------------------
     let item = json!({"id":"cr_1","identity":{"game":"pokemon","name":"Sylveon","setName":"Verified expansion","number":"017/100","art":"https://cdn.pokoin.com/verified.jpg","publicId":"555001"},"language":"EN","condition":"NM","finish":"standard","quantity":2,"price":3.5,"currency":"EUR","location":"BIN-09"});
@@ -357,6 +633,7 @@ async fn a_grant_connects_sets_stock_lists_and_hears_every_event() {
     seller_api::log_order_paid(&state, "o1", &[sale.clone(), foreign.clone()]).await;
     // A retried fulfilment logs the order once.
     seller_api::log_order_paid(&state, "o1", &[sale, foreign]).await;
+    settled(&pool).await;
     let (_, sales) = connector(&app, &token, json!({"action":"sales"})).await;
     let orders = sales["orders"].as_array().unwrap();
     assert_eq!(orders.len(), 1, "{sales}");
@@ -372,6 +649,7 @@ async fn a_grant_connects_sets_stock_lists_and_hears_every_event() {
         json!([{"channel":"pokoin","externalId":mine.to_string(),"quantity":1,"orderRef":"o1","lineId":format!("o1:{mine}:0"),"occurredAt":orders[0]["paid_at"]}])
     );
     seller_api::log_order_cancelled(&state, "o1", "seller-1").await;
+    settled(&pool).await;
     let (_, after) = connector(&app, &token, json!({"action":"sales","cursor":sales["cursor"]})).await;
     assert_eq!(after["orders"].as_array().unwrap().len(), 1);
     assert_eq!(after["orders"][0]["cancelled"], true);
