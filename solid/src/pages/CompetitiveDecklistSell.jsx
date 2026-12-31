@@ -36,9 +36,9 @@ import {
 import { game, gameHref } from '@market/game.js';
 import { inventoryBooks } from '@market/inventory-book.js';
 import {
-  fiatFromPkn,
   formatPkn,
   listingPriceToPkn,
+  moneyFromPkn,
   parseListAmount,
 } from '@market/pkn.js';
 import { formatSellerPrice } from '@market/seller-currency.js';
@@ -77,10 +77,10 @@ function pknToInputValue(pkn, cur) {
   const n = Number(pkn);
   if (!Number.isFinite(n) || n <= 0) return '';
   if (cur === 'PKN') return String(Math.round(n));
-  const fiat = fiatFromPkn(n, cur);
-  if (!Number.isFinite(fiat) || fiat <= 0) return '';
-  // Rounded up like the price labels, so a price taken over reads the same in the box.
-  return fiat >= 100 ? String(Math.round(fiat)) : (Math.ceil(fiat * 100 - 1e-6) / 100).toFixed(2).replace(/\.00$/, '');
+  // The amount a buyer pays (whole euro cents, then the seller's currency), as the price labels show it.
+  const amount = Number(moneyFromPkn(n, cur)?.amount);
+  if (!(amount > 0)) return '';
+  return amount >= 100 ? String(Math.round(amount)) : amount.toFixed(2).replace(/\.00$/, '');
 }
 
 function inputValueToPkn(raw, cur) {
