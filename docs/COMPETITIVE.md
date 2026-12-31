@@ -68,3 +68,11 @@ Migration `157_competitive_multigame.sql` adds `game_id` across all `limitless_p
 - `riftbound` (`/riftbound/marketplace/competitive`) — `play.limitlesstcg.com` (`RB`) + `limitlesstcg.com/riftbound`
 
 Non-Pokémon rows namespace their primary keys as `<game_id>:<raw_id>` while the API exposes clean per-game URLs. Daily incremental scraping runs on `nespc` via LucinaNet (`pokoin-limitless-multigame-daily.timer`) and syncs to `nezopt` Postgres (streaming to `pi-home`) and both CDN stores via `pokoin-limitless-sync.timer`.
+
+### Multi-game API import (`competitive-import`)
+
+`pokoin-api job competitive-import [--game=<id>] [--max=<requests>] [--apply]` (`pokoin-rust/apps/api/src/jobs/competitive_import.rs`) fetches tournaments, standings, players, decklists and cards for the eight non-Pokémon games directly from Limitless' public API (`https://play.limitlesstcg.com/api`, no key) and fills uncarded numeric One Piece list pages (`one_piece:<number>`) from `https://onepiece.limitlesstcg.com`.
+
+- **Scope & safety:** Only the eight non-Pokémon games (`one_piece`, `digimon`, `gundam`, `dragon_ball_super`, `lorcana`, `star_wars`, `battle_spirits_saga`, `riftbound`); Pokémon rows are never read for writing or modified. Dry run by default (`--max=20`, writes nothing); `--apply` commits one transaction per event (`--max=1500`).
+- **Rate limits & resume:** Obeys `RateLimit` (`r=`/`t=`) with a hard client ceiling of 8 API requests per 60 s (and 1 One Piece list page per 1.5 s). Completed events record `raw.api = {"at": ..., "lists": n}` so stopped runs resume where they left off; events under 7 days old are refreshed and events with fewer than 4 players or pre-2015 dates are filtered/cleaned.
+- **Archetypes & cleanup:** Recomputes per-game archetype points, share, rank, featured list and core cards (>= 40% inclusion over the last 180 days or last 200 events), drops stale/invalid core cards (such as menu links) and replaces `Select Options` placeholder formats with the newest event's format. Emits one JSON summary line with per-game counts and `complete: true|false`.
