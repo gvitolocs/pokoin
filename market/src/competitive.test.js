@@ -7,10 +7,14 @@ import {
   SPRITE,
   buildCompetitiveUrl,
   cardDestinationHref,
+  cleanFormatLabel,
+  isCodeOnlyCardName,
   isLimitlessSourceUrl,
+  isRealCollectorNumber,
   limitlessGameUrl,
   limitlessUrl,
   money,
+  newestDecklist,
   parseFeaturedResult,
   placeSuffix,
   placeTierClass,
@@ -108,4 +112,66 @@ test('share tier, placement medal, and featured result helpers', () => {
     flag: 'DE',
     list: '29519',
   });
+});
+
+test('cleanFormatLabel drops the Select Options placeholder', () => {
+  assert.equal(cleanFormatLabel('One Piece (Select Options)'), 'One Piece');
+  assert.equal(cleanFormatLabel('Standard (Select Options)'), 'Standard');
+  assert.equal(cleanFormatLabel('Select Options'), '');
+  assert.equal(cleanFormatLabel('  select options  '), '');
+  // A real label is left untouched, including a parenthetical that is not the placeholder.
+  assert.equal(cleanFormatLabel('Standard (JP)'), 'Standard (JP)');
+  assert.equal(cleanFormatLabel('Expanded'), 'Expanded');
+  assert.equal(cleanFormatLabel(''), '');
+  assert.equal(cleanFormatLabel(null), '');
+  assert.equal(cleanFormatLabel(undefined), '');
+});
+
+test('isCodeOnlyCardName flags bare card codes, not human names', () => {
+  assert.equal(isCodeOnlyCardName('EB04-058'), true);
+  assert.equal(isCodeOnlyCardName('OP18-058'), true);
+  assert.equal(isCodeOnlyCardName('SVI-199'), true);
+  // Equals `${set}-${num}` verbatim.
+  assert.equal(isCodeOnlyCardName('EB04-058', 'EB04', '058'), true);
+  // Human names never look like a code.
+  assert.equal(isCodeOnlyCardName('Monkey D. Luffy'), false);
+  assert.equal(isCodeOnlyCardName('Pikachu'), false);
+  assert.equal(isCodeOnlyCardName('Blastoise ex'), false);
+  assert.equal(isCodeOnlyCardName(''), false);
+  assert.equal(isCodeOnlyCardName(null), false);
+});
+
+test('isRealCollectorNumber skips words, never a real number', () => {
+  for (const num of ['058', '12/100', 'L-058', 'TG05', 'RC24', 'SV107', 'L', '']) {
+    assert.equal(isRealCollectorNumber(num), true, num);
+  }
+  for (const word of ['THE', 'ONE']) assert.equal(isRealCollectorNumber(word), false, word);
+});
+
+test('newestDecklist picks the most recent result that has a list', () => {
+  const results = [
+    { list: 'A', hasList: true, iso: '2024-01-05' },
+    { list: 'B', hasList: true, iso: '2024-03-20' },
+    { list: 'C', hasList: true, iso: '2024-02-10' },
+  ];
+  assert.equal(newestDecklist(results).list, 'B');
+
+  // Results without a real list are ignored even when newer.
+  const mixed = [
+    { list: 'X', hasList: false, iso: '2024-12-31' },
+    { list: 'Y', hasList: true, iso: '2024-06-01' },
+    { hasList: true, iso: '2024-11-11' },
+  ];
+  assert.equal(newestDecklist(mixed).list, 'Y');
+
+  // No dates: keep the first result that has a list.
+  const undated = [
+    { list: 'first', hasList: false },
+    { list: 'second', hasList: true },
+    { list: 'third', hasList: true },
+  ];
+  assert.equal(newestDecklist(undated).list, 'second');
+
+  assert.equal(newestDecklist([]), null);
+  assert.equal(newestDecklist([{ list: 'Z', hasList: false }]), null);
 });

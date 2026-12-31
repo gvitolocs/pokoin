@@ -4,6 +4,7 @@ import {
   ALL_FORMATS,
   ALL_REGIONS,
   ALL_TYPES,
+  cleanFormatLabel,
   FORMAT,
   FORMAT_LABEL,
   REGION_LABEL,
@@ -65,7 +66,7 @@ function TournamentTable(props) {
                     </td>
                     <td>
                       <Show when={event.format}>
-                        <Show when={isPokemonGame()} fallback={<span class="comp-format-pill">{event.formatLabel || event.format}</span>}><CardArt class="comp-format" src={FORMAT(event.format)} alt={event.format} fallback="hide" /></Show>
+                        <Show when={isPokemonGame()} fallback={<Show when={cleanFormatLabel(event.formatLabel) || cleanFormatLabel(event.format)}><span class="comp-format-pill">{cleanFormatLabel(event.formatLabel) || cleanFormatLabel(event.format)}</span></Show>}><CardArt class="comp-format" src={FORMAT(event.format)} alt={event.format} fallback="hide" /></Show>
                       </Show>
                     </td>
                     <td class="num">{event.players ? Number(event.players).toLocaleString('en-US') : '—'}</td>
@@ -237,6 +238,7 @@ function TournamentDetail(props) {
           const meta = () => payload().meta || [];
           const notStarted = () => event().status === 'upcoming';
           const validSourceUrl = () => (isLimitlessSourceUrl(event().sourceUrl) ? String(event().sourceUrl).trim() : '');
+          const formatText = () => cleanFormatLabel(event().formatLabel) || cleanFormatLabel(event().format);
           return (
             <div class="page desk comp-page">
               <CompetitiveNav sourceUrl={validSourceUrl()} />
@@ -254,7 +256,7 @@ function TournamentDetail(props) {
                 <p class="muted">
                   {event().date}
                   {event().players ? ` · ${Number(event().players).toLocaleString('en-US')} players` : ''}
-                  {event().formatLabel ? ` · ${event().formatLabel}` : (event().format ? ` · ${event().format}` : '')}
+                  {formatText() ? ` · ${formatText()}` : ''}
                   {event().shop ? ` · ${event().shop}` : ''}
                   <Show when={validSourceUrl()}>
                     {' · '}
