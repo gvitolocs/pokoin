@@ -35,6 +35,9 @@ use pokoin_commerce::config::CommerceConfig;
 use pokoin_commerce::handlers::pricer;
 use pokoin_commerce::state::DomainState;
 
+#[path = "support/seller_schema.rs"]
+mod seller_schema;
+
 struct UidToken;
 #[async_trait]
 impl TokenVerifier for UidToken {
@@ -88,6 +91,13 @@ async fn setup() -> Option<Env> {
            ('pg_bulk', 'seller-1', 'Riftbound bulk', 'st_gone', true), ('pg_rare', 'seller-1', 'Rares', 'st_gone', false),
            ('pg_theirs', 'seller-2', 'Theirs', 'st_x', false);",
     ] {
+        sqlx::raw_sql(sql).execute(&pool).await.expect("schema");
+    }
+    // The migrations after 115 that the application names columns of: 171's change number, 178's
+    // position, 179's trigger, and 182's delivery state — a token read names `batch_delivery`, so a
+    // schema without them cannot answer a token at all. `sql/flow_listings.sql` is the shape those
+    // files are written against, product links and all, so they run here whole and in order.
+    for sql in seller_schema::LATER {
         sqlx::raw_sql(sql).execute(&pool).await.expect("schema");
     }
     let state = DomainState::with_pools(CommerceConfig::default(), pool.clone(), pool.clone(), None, Arc::new(UidToken), None);

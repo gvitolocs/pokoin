@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 use sqlx::Row;
 
-use super::{parse_json_body, private_json, text_field};
+use super::{bool_field, parse_json_body, private_json, text_field};
 use crate::domain::money::PKN_PER_EUR_CENT;
 use crate::error::ApiError;
 use crate::listing_live as live;
@@ -28,7 +28,8 @@ use crate::state::{AuthedUser, DomainState};
 use pokoin_external::facet_store::{self, Basis, FacetPrice};
 use pokoin_external::price_check::{condition_key, Match, PriceItem};
 
-const GRANT_COLUMNS: &str = "id, client, label, scope, token_prefix, webhook_url, created_at, last_used_at";
+const GRANT_COLUMNS: &str =
+    "id, client, label, scope, token_prefix, webhook_url, created_at, last_used_at, batch_delivery";
 
 /// Listings this token created and that are still on the shelf: rows of the
 /// seller's own default source with no external listing id, bound to the grant
@@ -68,6 +69,8 @@ fn grant_json(row: &sqlx::postgres::PgRow) -> Result<Value, sqlx::Error> {
         "createdAt": stamp("created_at"),
         "lastUsedAt": stamp("last_used_at"),
         "createdListingCount": row.try_get::<Option<i64>, _>("created_listings").ok().flatten().unwrap_or(0),
+        // What the push worker sends to this grant: 100 events a batch when set (2.3).
+        "batchDelivery": row.try_get::<bool, _>("batch_delivery").unwrap_or(false),
     }))
 }
 
@@ -99,8 +102,13 @@ async fn create_grant(state: &DomainState, uid: &str, body: &Value) -> Result<Va
         return Err(ApiError::bad_request("Name the app this token is for."));
     }
     let label = text_field(body, &["label"], 80);
+    // Batching is the tool's choice and it is asked for: absent, `false`, or a value
+    // that is neither, all leave the grant on the single-event push it had before.
+    let batch = bool_field(body, "batch").unwrap_or(false);
     // The limit and the insert are one statement: two tabs cannot both pass it.
-    Ok(api::issue_grant(state, uid, &client, &label).await?.public_json())
+    Ok(api::issue_grant(state, uid, &client, &label, batch)
+        .await?
+        .public_json())
 }
 
 async fn revoke_grant(state: &DomainState, uid: &str, body: &Value) -> Result<Value, ApiError> {
@@ -175,28 +183,53 @@ async fn unlist_created(state: &DomainState, uid: &str, body: &Value) -> Result<
         if card.is_empty() {
             continue;
         }
-        let game = row.try_get::<Option<String>, _>("game").ok().flatten().unwrap_or_default();
-        crate::listing_sync::invalidate(state, if game.is_empty() { "pokemon" } else { &game }, &card, uid).await;
+        let game = row
+            .try_get::<Option<String>, _>("game")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        crate::listing_sync::invalidate(
+            state,
+            if game.is_empty() { "pokemon" } else { &game },
+            &card,
+            uid,
+        )
+        .await;
     }
     Ok(json!({ "ok": true, "unlisted": unlisted }))
 }
 
-async fn set_webhook(state: &DomainState, grant: uuid::Uuid, uid: &str, raw: &str) -> Result<String, ApiError> {
+/// The webhook URL of a grant and whether it is pushed in batches (2.3). Both answers
+/// report what the grant now has set, so a tool that asks once knows how it will be sent:
+/// the URL it stored and `batchDelivery`. `batch` arrives only when the tool wants to
+/// change it — absent, it is `None` and the grant keeps the choice it was created with.
+#[allow(clippy::result_large_err)]
+async fn set_webhook(
+    state: &DomainState,
+    grant: uuid::Uuid,
+    uid: &str,
+    raw: &str,
+    batch: Option<bool>,
+) -> Result<(String, bool), ApiError> {
     let url = api::clean_webhook_url(raw)?;
-    let updated = sqlx::query(
-        "update public.seller_api_grants set webhook_url = $3 where id = $1 and seller_uid = $2 and revoked_at is null",
+    let row = sqlx::query(
+        "update public.seller_api_grants set webhook_url = $3, \
+         batch_delivery = coalesce($4, batch_delivery) \
+         where id = $1 and seller_uid = $2 and revoked_at is null \
+         returning batch_delivery",
     )
     .bind(grant)
     .bind(uid)
     .bind(&url)
-    .execute(state.write_db())
+    .bind(batch)
+    .fetch_optional(state.write_db())
     .await
     .map_err(api::store_error)?
-    .rows_affected();
-    if updated == 0 {
-        return Err(ApiError::not_found("Token not found."));
-    }
-    Ok(url)
+    .ok_or_else(|| ApiError::not_found("Token not found."))?;
+    let batch = row
+        .try_get::<bool, _>("batch_delivery")
+        .map_err(api::store_error)?;
+    Ok((url, batch))
 }
 
 /// Queue a `webhook.test` event for one grant only.
@@ -219,7 +252,8 @@ async fn test_webhook(state: &DomainState, uid: &str, body: &Value) -> Result<Va
     .map_err(api::store_error)?
     .rows_affected();
     if queued == 0 {
-        return Err(ApiError::conflict("Set a webhook URL on this token first.").with_code("webhook_url_missing"));
+        return Err(ApiError::conflict("Set a webhook URL on this token first.")
+            .with_code("webhook_url_missing"));
     }
     Ok(json!({ "ok": true, "eventId": event_id }))
 }
@@ -237,8 +271,15 @@ pub async fn seller_api_grants_post(
         "revoke" => revoke_grant(&state, &claims.uid, &body).await?,
         "unlist-created" => unlist_created(&state, &claims.uid, &body).await?,
         "webhook" => {
-            let url = set_webhook(&state, grant_id(&body)?, &claims.uid, &text_field(&body, &["url", "webhookUrl"], 600)).await?;
-            json!({ "ok": true, "webhookUrl": url })
+            let (url, batch) = set_webhook(
+                &state,
+                grant_id(&body)?,
+                &claims.uid,
+                &text_field(&body, &["url", "webhookUrl"], 600),
+                bool_field(&body, "batch"),
+            )
+            .await?;
+            json!({ "ok": true, "webhookUrl": url, "batchDelivery": batch })
         }
         "test" => test_webhook(&state, &claims.uid, &body).await?,
         _ => return Err(ApiError::bad_request("Unknown action.")),
@@ -488,9 +529,18 @@ async fn ct_product_links(
     }
 }
 
+/// The characters `ct_product_digits` strips: exactly the six the event trigger's `btrim` is given
+/// (`ev_space` in `scripts/sql/182_seller_batch_delivery.sql`). `char::is_ascii_whitespace` is five
+/// of them and knows no vertical tab, and `str::trim` is every Unicode space, so neither one is the
+/// list: a product id padded with a no-break space would name a product on the listing and none in
+/// its event, which is a difference between the two sides of the same value.
+fn ct_space(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{b}' | '\u{c}')
+}
+
 /// A CardTrader product id as digits, or `None`.
 fn ct_product_digits(raw: &str) -> Option<String> {
-    let id = raw.trim();
+    let id = raw.trim_matches(ct_space);
     if id.is_empty()
         || id.len() > 20
         || !id.bytes().all(|b| b.is_ascii_digit())
@@ -1939,11 +1989,15 @@ enum Cursor {
     Id(i64),
 }
 
-fn half_text(value: &Value) -> String {
+/// The transaction half of a cursor: digits, sent as text or as a number. An object, a
+/// boolean or a null is no half of anything — read as the beginning it is not, it would
+/// hand a tool the whole log from the front and move its cursor under it, so it is refused
+/// like any other cursor this endpoint never wrote.
+fn half_text(value: &Value) -> Option<String> {
     match value {
-        Value::String(text) => text.trim().to_string(),
-        Value::Number(number) => number.to_string(),
-        _ => String::new(),
+        Value::String(text) => Some(text.trim().to_string()),
+        Value::Number(number) => Some(number.to_string()),
+        _ => None,
     }
 }
 
@@ -1961,7 +2015,10 @@ fn half_whole(value: &Value) -> Option<i64> {
 /// The cursor of a request. `["<transaction>","<id>"]` is the pair, and nothing else of that
 /// shape is a pair: two parts, the first digits that fit an `xid8`, the second a whole number
 /// of 0 or more. A bare whole number, as a JSON number or as text, is the old id form; no
-/// cursor, `0`, `""` or text that is no number starts at the beginning, as it did before.
+/// cursor, `0`, `""` or text that is no number starts at the beginning, as it did before. An
+/// object, a boolean, or a pair whose half is either is refused: only these three shapes ever
+/// stand for a position, and a value read as the beginning would move a tool's cursor without
+/// its asking.
 #[allow(clippy::result_large_err)]
 fn read_cursor(body: &Value) -> Result<Cursor, ApiError> {
     let bad = || {
@@ -1974,7 +2031,9 @@ fn read_cursor(body: &Value) -> Result<Cursor, ApiError> {
             let Some(id) = half_whole(&parts[1]) else {
                 return Err(bad());
             };
-            let mut transaction = half_text(&parts[0]);
+            let Some(mut transaction) = half_text(&parts[0]) else {
+                return Err(bad());
+            };
             if transaction.is_empty() {
                 transaction = "0".to_string();
             }
@@ -1988,7 +2047,8 @@ fn read_cursor(body: &Value) -> Result<Cursor, ApiError> {
         Value::Array(_) => return Err(bad()),
         Value::Number(number) => Cursor::Id(number.as_i64().unwrap_or(0)),
         Value::String(text) => Cursor::Id(text.trim().parse::<i64>().unwrap_or(0)),
-        _ => Cursor::At(Position::start()),
+        Value::Null => Cursor::At(Position::start()),
+        _ => return Err(bad()),
     })
 }
 
@@ -2015,48 +2075,32 @@ async fn start_position(
     }
     let transaction = api::event_position(db, seller_uid, id)
         .await
-        .map_err(api::store_error)?;
+        .map_err(api::read_store_error)?;
     Ok(match transaction {
         Some(transaction) => Position { transaction, id },
         None => Position::start(),
     })
 }
 
-/// The seller's event log after `cursor`. `orders_only` is the `sales` view:
-/// each order event's `data` as an order, and the paid ones again as flat
-/// `sales` lines.
+/// A page of the log in the shape the answer reports it: the events, the `sales` lines of
+/// the orders among them, the position the page ends at, and whether a body could not be
+/// read. The cursor it starts from is what the position says when the page is empty: a read
+/// that was handed nothing has learned nothing new.
 ///
-/// The page is read by the pair of positions, not by id. One global sequence
-/// numbers the rows, it is drawn when the row is inserted and not when its writer
-/// commits, and it skips over every other seller's events, so a bare id can neither
-/// order two changes nor prove that a reader saw all of them: a long import that
-/// draws its ids over minutes commits after a small edit whose id sits above the
-/// whole block, and a reader told to continue from that id is never brought back to
-/// the import. The transaction half says
-/// which write came first, and the horizon test on it holds back a row whose
-/// transaction has not finished. Held-back rows sort after every row that is
-/// returned, so the cursor may pass what came back without stranding anything, and
-/// the `id` inside one transaction — the insert order of one writer — breaks the tie
-/// of a statement that logged several events.
-async fn events(state: &DomainState, grant: &Grant, body: &Value, orders_only: bool) -> Result<Value, ApiError> {
-    let db = state.write_db();
-    let limit = events_limit(body);
-    let cursor = start_position(db, &grant.seller_uid, read_cursor(body)?).await?;
-    let at_start = cursor.is_start();
-    let (rows, mut more) = api::event_page(
-        db,
-        &grant.seller_uid,
-        &cursor.transaction,
-        cursor.id,
-        orders_only,
-        limit,
-    )
-    .await
-    .map_err(api::store_error)?;
-    let (from, from_id) = (cursor.transaction.clone(), cursor.id);
-    let mut position = cursor;
+/// A row whose body fails to parse is skipped past (3.3): the cursor moves over it, the row
+/// is not emitted, the read logs the position it could not read, and the answer says
+/// `truncated`. Held at such a row the reader would be given the same row for ever and never
+/// see what stands behind it.
+fn shape_page(
+    rows: Vec<api::EventRow>,
+    limit: i64,
+    from: Position,
+    orders_only: bool,
+    seller_uid: &str,
+) -> (Vec<Value>, Vec<Value>, Position, bool) {
     let mut out = Vec::with_capacity(rows.len());
     let mut sales = Vec::new();
+    let mut position = from;
     let mut unreadable = false;
     for row in rows
         .into_iter()
@@ -2074,7 +2118,7 @@ async fn events(state: &DomainState, grant: &Grant, body: &Value, orders_only: b
             unreadable = true;
             tracing::error!(
                 msg = "seller_event_unreadable",
-                seller_uid = %grant.seller_uid,
+                seller_uid = %seller_uid,
                 event_pk = position.id,
                 transaction = %position.transaction,
                 "seller api: an event log row is unreadable"
@@ -2093,13 +2137,56 @@ async fn events(state: &DomainState, grant: &Grant, body: &Value, orders_only: b
             out.push(event);
         }
     }
+    (out, sales, position, unreadable)
+}
+
+/// The seller's event log after `cursor`. `orders_only` is the `sales` view:
+/// each order event's `data` as an order, and the paid ones again as flat
+/// `sales` lines.
+///
+/// The page is read by the pair of positions, not by id. One global sequence
+/// numbers the rows, it is drawn when the row is inserted and not when its writer
+/// commits, and it skips over every other seller's events, so a bare id can neither
+/// order two changes nor prove that a reader saw all of them: a long import that
+/// draws its ids over minutes commits after a small edit whose id sits above the
+/// whole block, and a reader told to continue from that id is never brought back to
+/// the import. The transaction half says
+/// which write came first, and the horizon test on it holds back a row whose
+/// transaction has not finished. Held-back rows sort after every row that is
+/// returned, so the cursor may pass what came back without stranding anything, and
+/// the `id` inside one transaction — the insert order of one writer — breaks the tie
+/// of a statement that logged several events.
+#[allow(clippy::result_large_err)]
+async fn events(
+    state: &DomainState,
+    grant: &Grant,
+    body: &Value,
+    orders_only: bool,
+) -> Result<Value, ApiError> {
+    let db = state.write_db();
+    let limit = events_limit(body);
+    let cursor = start_position(db, &grant.seller_uid, read_cursor(body)?).await?;
+    let at_start = cursor.is_start();
+    let (rows, mut more) = api::event_page(
+        db,
+        &grant.seller_uid,
+        &cursor.transaction,
+        cursor.id,
+        orders_only,
+        limit,
+    )
+    .await
+    .map_err(api::read_store_error)?;
+    let (from, from_id) = (cursor.transaction.clone(), cursor.id);
+    let (mut out, mut sales, mut position, unreadable) =
+        shape_page(rows, limit, cursor, orders_only, &grant.seller_uid);
     // The page first, then the end of what the log still reaches. The retention can take rows
     // between the two reads, and a row it took is a row this read was not given and cannot get
     // again: asked in this order that says `truncated: true`, which is the safe answer. Asked the
     // other way the same case can answer `false` beside a page that is missing it.
     let horizon = api::event_horizon(db, &grant.seller_uid, &from, from_id, orders_only)
         .await
-        .map_err(api::store_error)?;
+        .map_err(api::read_store_error)?;
     let oldest = horizon
         .oldest
         .map(|(transaction, id)| Position { transaction, id });
@@ -2114,6 +2201,17 @@ async fn events(state: &DomainState, grant: &Grant, body: &Value, orders_only: b
         more = held_events;
         out.clear();
         sales.clear();
+    }
+    // The read is an acceptance for this grant (2.4, 3.3): what it asked from is what the
+    // tool holds, so a delivery that no push ever reached stops waiting for one. Measured
+    // from the cursor it asked with and not from the one this answer hands back — the rows
+    // of this page are promised by the next read, the same read that hands them over. A
+    // first read (2.4's beginning) accepts nothing, and a cursor of another cluster is no
+    // promise about rows this log never held.
+    if !at_start && !horizon.foreign {
+        api::accept_read(db, grant.id, &from, from_id, orders_only)
+            .await
+            .map_err(api::read_store_error)?;
     }
     let mut page = json!({
         "cursor": position.json(),
@@ -2148,8 +2246,20 @@ async fn connector(state: &DomainState, headers: &HeaderMap, bytes: &Bytes, card
         "pricing-strategy-delete" => pricing_strategy_write(state, &grant, &body, true).await?,
         "locations" => json!({ "locations": locations(state, &grant.seller_uid).await? }),
         "webhook" => {
-            let url = set_webhook(state, grant.id, &grant.seller_uid, &text_field(&body, &["url", "webhookUrl"], 600)).await?;
-            json!({ "ok": true, "webhookUrl": url, "sharedSecret": grant.shared_secret()? })
+            let (url, batch) = set_webhook(
+                state,
+                grant.id,
+                &grant.seller_uid,
+                &text_field(&body, &["url", "webhookUrl"], 600),
+                bool_field(&body, "batch"),
+            )
+            .await?;
+            json!({
+                "ok": true,
+                "webhookUrl": url,
+                "sharedSecret": grant.shared_secret()?,
+                "batchDelivery": batch,
+            })
         }
         "listings" => listings(state, &grant, &body).await?,
         "stock" => stock(state, &grant, &body).await?,
@@ -2209,4 +2319,40 @@ fn listings_limit(value: &Value) -> i64 {
     if value.is_null() { return 200; }
     let limit = live::number(value);
     if limit.is_finite() && limit > 0.0 { (limit as i64).clamp(1, 500) } else { 200 }
+}
+
+#[cfg(test)]
+mod ct_product_tests {
+    use super::ct_product_digits;
+
+    /// The six characters of the trigger's `btrim` come off either end, and a product id padded with
+    /// one of them is the same product here and in its event.
+    #[test]
+    fn the_spaces_the_trigger_strips_are_stripped_here_too() {
+        for c in [' ', '\t', '\n', '\r', '\u{b}', '\u{c}'] {
+            let padded = format!("{c}123456{c}");
+            assert_eq!(
+                ct_product_digits(&padded).as_deref(),
+                Some("123456"),
+                "U+{:04X} is one of the six",
+                c as u32
+            );
+        }
+    }
+
+    /// A no-break space and an em space are whitespace to Rust and not characters the trigger
+    /// strips, so they are not stripped here either: the value is no product id on either side of
+    /// the pair, which is agreement.
+    #[test]
+    fn a_space_the_trigger_leaves_is_left_here() {
+        for c in ['\u{a0}', '\u{2003}'] {
+            let padded = format!("{c}123456{c}");
+            assert_eq!(
+                ct_product_digits(&padded),
+                None,
+                "U+{:04X} is not one of the six",
+                c as u32
+            );
+        }
+    }
 }
