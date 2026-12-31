@@ -1,6 +1,7 @@
 //! Native one-shot Pi timer jobs. Never invoke the retired Node backend.
 mod account_dates;
 mod cardtrader;
+mod competitive_import;
 mod competitive_links;
 mod condition_audit;
 mod condition_set;
@@ -195,6 +196,7 @@ pub async fn run(name: &str) -> Result<()> {
         "cardtrader-group-products" => group_products::run(&options).await,
         "pricing-groups-daily" => pricing_groups::run(&options).await,
         "fx-rates-daily" => fx_rates::run(&options).await,
+        "competitive-import" => competitive_import::run(&options).await,
         "competitive-link-cards" => competitive_links::run(&options).await,
         "search-delta" => search::run(&options).await,
         "search-reindex" => search::run_reindex(&options).await,

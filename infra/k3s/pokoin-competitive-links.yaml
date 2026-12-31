@@ -1,6 +1,6 @@
 # The deck card links: a CronJob running `/app/pokoin-api job competitive-link-cards
-# --apply --game=all` every night at 04:45 UTC, after the two deck scrapers
-# (`pokoin-limitless-daily.timer`, `pokoin-limitless-multigame-daily.timer`).
+# --apply --game=all` every night at 08:15 UTC, after the import of the decklists
+# (`pokoin-competitive-import.yaml`).
 #
 # Nothing applies this file: scripts/nezopt-k3s.sh apply reads
 # infra/k3s/pokoin-overflow.yaml and infra/k3s/pokoin-security.yaml only, so this
@@ -87,7 +87,7 @@ spec:
               path: /srv/pokoin-overflow/rust/current
               type: Directory
             name: app
-  schedule: 45 4 * * *
+  schedule: 15 8 * * *
   startingDeadlineSeconds: 300
   successfulJobsHistoryLimit: 1
   suspend: false
