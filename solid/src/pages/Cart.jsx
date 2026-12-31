@@ -393,8 +393,8 @@ export default function Cart() {
             return (
               <Show when={rows().length}>
                 <Shelf
-                  title={`More from ${seller.handle}`}
-                  extra={<span class="bk-shelf-sub">Ships in the same parcel as your other {seller.handle} cards</span>}
+                  title={`More from ${seller.label || seller.handle}`}
+                  extra={<span class="bk-shelf-sub">Ships in the same parcel as your other {seller.label || seller.handle} cards</span>}
                 >
                   <For each={rows()}>{(offer) => <ListingCard offer={offer} />}</For>
                 </Shelf>

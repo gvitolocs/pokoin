@@ -135,6 +135,7 @@ export function checkoutSellerParcels(items, origins = {}) {
     const fromProfile = String(origins[sid] || '').toUpperCase();
     const list = bySeller.get(sid) || {
       sellerId: sid,
+      sellerUid: sid,
       sellerName: row.sellerName || '',
       count: 0,
       from: fromProfile || String(row.sellerCountry || '').toUpperCase(),
@@ -168,6 +169,7 @@ export function checkoutShipOptions({ nft, sellerParcels, buyerCountry, allowUnt
   for (const want of [true, false]) {
     const parcels = lanes.map((group) => ({
       sellerId: group.sellerId,
+      sellerUid: group.sellerUid || group.sellerId,
       sellerName: group.sellerName,
       from: group.from,
       row: previewShipment({ fromCountry: group.from, toCountry: buyerCountry, cardCount: group.count, tracked: want }),
@@ -185,6 +187,7 @@ export function checkoutShipOptions({ nft, sellerParcels, buyerCountry, allowUnt
       serviceName: `${parcels.length} parcels`,
       parcels: parcels.map((parcel) => ({
         sellerId: parcel.sellerId,
+        sellerUid: parcel.sellerUid,
         sellerName: parcel.sellerName,
         fromCountry: parcel.row.fromCountry,
         toCountry: parcel.row.toCountry,
@@ -249,6 +252,7 @@ export function checkoutParcelShipping({ nft, sellerParcels, buyerCountry, allow
       || null;
     parcels.push({
       sellerId: group.sellerId,
+      sellerUid: group.sellerUid || group.sellerId,
       sellerName: group.sellerName,
       from: group.from,
       to,

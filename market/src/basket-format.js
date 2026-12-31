@@ -4,6 +4,7 @@
 import { gameBasename } from './game.js';
 import { publicShopSellerLabel } from './listing-meta.js';
 import { moneyFromPkn } from './pkn.js';
+import { isVaultOffer } from './vault.js';
 
 /** Copies left at or under this read "Only N left from this seller". */
 export const LOW_STOCK = 3;
@@ -38,7 +39,15 @@ export async function shareCartRow(row) {
 }
 
 export function basketSellerOf(offer) {
+  if (isVaultOffer(offer)) return 'Pokoin';
   return publicShopSellerLabel(offer) || offer?.sellerName || 'Pokoin';
+}
+
+/** Low-stock line under a cart row: the depot for vault stock, the seller otherwise. */
+export function basketLowStockText(offer, stock) {
+  return isVaultOffer(offer)
+    ? `Only ${stock} left in depot.`
+    : `Only ${stock} left from this seller.`;
 }
 
 const MESSAGE_TEXT = {
