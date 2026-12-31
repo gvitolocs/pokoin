@@ -274,9 +274,8 @@ pub(super) fn seen(game: &Game, row: &Value) -> Option<Seen> {
 
 /// Whether this event should be fetched:
 /// - `one_piece`: at least 16 players and dated within the last 365 days.
-/// - other games: at least 4 players and dated within the last 365 days; older or
-///   undated events only with at least 16 players, or when the table already has a
-///   row for that id (`in_table`).
+/// - other games: at least 4 players, and dated within the last 365 days or already
+///   in the table (`in_table`): we complete what we show and add what is recent.
 ///
 /// Already-completed (`stamp.is_some()`) events are fetched again only when under
 /// 7 days old.
@@ -292,7 +291,7 @@ pub(super) fn wanted(
     let eligible = if game.id == "one_piece" {
         seen.players >= BIG_MIN_PLAYERS && within_year
     } else {
-        seen.players >= MIN_PLAYERS && (within_year || seen.players >= BIG_MIN_PLAYERS || in_table)
+        seen.players >= MIN_PLAYERS && (within_year || in_table)
     };
     if !eligible {
         return false;

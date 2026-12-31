@@ -1,10 +1,11 @@
-//! `job competitive-import [--game=<id>] [--max=<requests>] [--apply]`
+//! `job competitive-import [--game=<id>] [--max=<requests>] [--lists-only] [--apply]`
 //!
 //! Imports tournaments, standings, players, decklists, archetypes and core cards
 //! for the eight non-Pokémon competitive TCGs from Limitless' public API
 //! (`https://play.limitlesstcg.com/api`) and fills uncarded numeric One Piece list
 //! pages from `https://onepiece.limitlesstcg.com`. Never reads for writing or
-//! modifies any Pokémon row. Dry run by default (`--max=20`); `--apply` commits
+//! modifies any Pokémon row. `--lists-only` reads only the One Piece list pages: they
+//! are another host with no quota, so that run may go beside one that reads the API. Dry run by default (`--max=20`); `--apply` commits
 //! one transaction per event (`--max=1500`). Prints one JSON summary line at exit.
 mod api;
 mod archetypes;
@@ -84,6 +85,8 @@ struct Job {
     games: Vec<Game>,
     max: usize,
     apply: bool,
+    /// Only the One Piece list pages, no request to the API.
+    lists_only: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -164,15 +167,21 @@ fn parse_max(raw: Option<&str>, apply: bool) -> Result<usize> {
 
 fn parse_job(options: &Options) -> Result<Job> {
     super::values_typed(&options.given, &VALUE_OPTIONS)?;
+    let lists_only = options.given.iter().any(|arg| arg == "--lists-only");
     let games = match options.game.as_deref() {
         Some(raw) => vec![find_game(raw)?],
+        None if lists_only => vec![find_game("one_piece")?],
         None => GAMES.to_vec(),
     };
+    if lists_only && games.iter().any(|game| game.id != "one_piece") {
+        bail!("--lists-only reads the One Piece list pages; no other game has them");
+    }
     let max = parse_max(options.max.as_deref(), options.apply)?;
     Ok(Job {
         games,
         max,
         apply: options.apply,
+        lists_only,
     })
 }
 
@@ -199,7 +208,7 @@ pub(super) async fn run(options: &Options) -> Result<()> {
             complete = false;
             break;
         }
-        let (report, game_done) = import_game(&mut client, ctx, game).await?;
+        let (report, game_done) = import_game(&mut client, ctx, game, job.lists_only).await?;
         complete &= game_done;
         games.insert(game.id, report);
     }
@@ -335,6 +344,7 @@ async fn import_game(
     client: &mut api::Client,
     ctx: RunCtx<'_>,
     game: &Game,
+    lists_only: bool,
 ) -> Result<(GameReport, bool)> {
     let mut report = GameReport::default();
     let req_start = client.requests;
@@ -342,7 +352,11 @@ async fn import_game(
     let mut known = store::known(db, game).await?;
     let stored_format = store::newest_stored_format(db, game).await?;
     let mut api_format: Option<String> = None;
-    let mut active_apis: Vec<&'static str> = game.apis.to_vec();
+    let mut active_apis: Vec<&'static str> = if lists_only {
+        Vec::new()
+    } else {
+        game.apis.to_vec()
+    };
     let mut seen_ids = HashSet::new();
     let mut page = 1usize;
     let mut missed = false;
@@ -429,6 +443,12 @@ mod tests {
 
         let zero = Options::parse(["--max=0".into()]);
         assert!(parse_job(&zero).is_err());
+
+        let lists = Options::parse(["--lists-only".into()]);
+        let job = parse_job(&lists).unwrap();
+        assert!(job.lists_only && job.games.len() == 1 && job.games[0].id == "one_piece");
+        let other = Options::parse(["--lists-only".into(), "--game=digimon".into()]);
+        assert!(parse_job(&other).is_err(), "only One Piece has list pages");
 
         let unknown = Options::parse(["--game=magic".into()]);
         assert!(parse_job(&unknown).is_err());
