@@ -65,6 +65,21 @@ CREATE EXTENSION IF NOT EXISTS unaccent WITH SCHEMA public;
 
 
 --
+-- Name: ct_product_digits(text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.ct_product_digits(raw text) RETURNS text
+    LANGUAGE sql IMMUTABLE
+    AS $$
+  select case
+           when btrim(raw, E' \t\n\r\f\x0B') ~ '^[0-9]{1,20}$'
+                and trim(leading '0' from btrim(raw, E' \t\n\r\f\x0B')) <> ''
+             then btrim(raw, E' \t\n\r\f\x0B')
+         end;
+$$;
+
+
+--
 -- Name: marketplace_append_search_labels(text, text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -700,6 +715,104 @@ $$;
 
 
 --
+-- Name: marketplace_listing_link_bump(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.marketplace_listing_link_bump() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+declare
+  -- The listings this statement moved onto or off a product. Every name here, and every
+  -- alias below, is unlike a column of either table: plpgsql replaces a bare word that is
+  -- both a variable and a column with the variable, silently.
+  raised uuid[];
+begin
+  -- Which listings carry a different product than before this statement. Each event reads
+  -- only the transition tables its own trigger declared (see the header).
+  if tg_op = 'INSERT' then
+    -- The new row's product is the whole change: 089's key lets one link row name a
+    -- listing, so nothing named it before.
+    select array_agg(distinct link_new.listing_id)
+      into raised
+      from new_rows link_new
+     where link_new.listing_id is not null
+       and public.ct_product_digits(link_new.ct_product_id) is not null;
+  elsif tg_op = 'DELETE' then
+    select array_agg(distinct link_old.listing_id)
+      into raised
+      from old_rows link_old
+     where link_old.listing_id is not null
+       and public.ct_product_digits(link_old.ct_product_id) is not null;
+  else
+    -- One row per listing either side named, with the product it stood on before and the
+    -- one it stands on after. An aggregate, not a `limit 1` read: two rows naming one
+    -- listing is odd data, not an error, and must not be read either way by chance.
+    select array_agg(moved.id order by moved.id)
+      into raised
+      from (
+        select named.listing_id as id,
+               max(named.product) filter (where named.side = 'before') as was_product,
+               max(named.product) filter (where named.side = 'after') as now_product
+          from (
+                select link_old.listing_id,
+                       public.ct_product_digits(link_old.ct_product_id) as product,
+                       'before' as side
+                  from old_rows link_old
+                union all
+                select link_new.listing_id,
+                       public.ct_product_digits(link_new.ct_product_id),
+                       'after'
+                  from new_rows link_new
+               ) named
+         where named.listing_id is not null
+         group by named.listing_id
+      ) moved
+     where moved.was_product is distinct from moved.now_product;
+  end if;
+
+  if raised is null then return null; end if;
+
+  -- Of those, only the listings whose own `ct:` prefix names no product: for a listing
+  -- whose prefix names one, 179's body reads the prefix and never looks at the link row,
+  -- so its event names the same product whatever this statement did. A listing no longer
+  -- in the table drops out here, no event and no error, and this sort is the lock order.
+  -- This read is a filter, nothing more — the value a concurrent session is committing is
+  -- not visible here — so the same test is applied to the locked rows below.
+  select array_agg(l.id order by l.id)
+    into raised
+    from public.marketplace_user_listings l
+   where l.id = any (raised)
+     and public.ct_product_digits(case when l.source_listing_id like 'ct:%'
+                                       then substr(l.source_listing_id, 4)
+                                       else '' end) is null;
+
+  if raised is null then return null; end if;
+
+  -- All of them, in ascending id, before any is written: one order for two statements.
+  perform 1
+    from public.marketplace_user_listings l
+   where l.id = any (raised)
+   order by l.id for no key update;
+
+  -- One statement for a statement's worth of link rows. 180's floor is what the number is
+  -- measured against, and no number at all counts as 0. The prefix is read a second time
+  -- here, on rows this statement holds: a session that committed one while this trigger
+  -- waited above has changed what that listing's event names, and a listing whose event
+  -- names the same product as before is raised by nothing.
+  update public.marketplace_user_listings l
+     set revision = greatest(nextval('public.marketplace_listing_revision_seq'),
+                             coalesce(l.revision, 0) + 1)
+   where l.id = any (raised)
+     and public.ct_product_digits(case when l.source_listing_id like 'ct:%'
+                                       then substr(l.source_listing_id, 4)
+                                       else '' end) is null;
+
+  return null;
+end;
+$$;
+
+
+--
 -- Name: marketplace_listing_revision_bump(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -741,7 +854,7 @@ begin
      or new.sealed is distinct from old.sealed
      or new.graded is distinct from old.graded
      or new.source_listing_id is distinct from old.source_listing_id then
-    new.revision := nextval('public.marketplace_listing_revision_seq');
+    new.revision := greatest(nextval('public.marketplace_listing_revision_seq'), old.revision + 1);
   end if;
   return new;
 end;
@@ -7756,6 +7869,27 @@ CREATE TRIGGER marketplace_cards_sanitize_tag_team_name BEFORE INSERT OR UPDATE 
 --
 
 CREATE TRIGGER marketplace_cards_set_rarity_kind BEFORE INSERT OR UPDATE OF rarity, card_number ON public.marketplace_cards FOR EACH ROW EXECUTE FUNCTION public.marketplace_cards_set_rarity_kind();
+
+
+--
+-- Name: marketplace_cardtrader_product_links marketplace_cardtrader_product_links_bump_del; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER marketplace_cardtrader_product_links_bump_del AFTER DELETE ON public.marketplace_cardtrader_product_links REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION public.marketplace_listing_link_bump();
+
+
+--
+-- Name: marketplace_cardtrader_product_links marketplace_cardtrader_product_links_bump_ins; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER marketplace_cardtrader_product_links_bump_ins AFTER INSERT ON public.marketplace_cardtrader_product_links REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.marketplace_listing_link_bump();
+
+
+--
+-- Name: marketplace_cardtrader_product_links marketplace_cardtrader_product_links_bump_upd; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER marketplace_cardtrader_product_links_bump_upd AFTER UPDATE ON public.marketplace_cardtrader_product_links REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION public.marketplace_listing_link_bump();
 
 
 --

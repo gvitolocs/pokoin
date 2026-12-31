@@ -206,8 +206,14 @@ another pair: `transaction` and the id of the log row that holds the event, neve
 the rest is text, and a price that is no number at all reads `0`. `ct_product_id`
 is the CardTrader product the listing stands on — the `ct:` half of
 `source_listing_id`, else the seller's product link — and `null` when neither names
-one; a link written after the change is not in that event, so the field is not
-final until the change that follows the link.
+one. A link row of another seller is the one case where the product an event names
+is not one this seller's listings hold: a tool reads a product it cannot find among
+its own listings as one it was never told about, never as one that was removed. A
+product link that changes what a listing stands on is a change of that listing: it
+takes a higher `revision` and arrives as its own event, one for each listing the
+link moved onto or off a product. The exception is a listing whose own `ct:` half
+names a product: its events name that product whatever the link row holds, so
+writing, moving or removing that listing's link row writes no event.
 `cause_detail` is empty for a listing event.
 
 For one release the log also holds listing events written by the queue worker rather than by the

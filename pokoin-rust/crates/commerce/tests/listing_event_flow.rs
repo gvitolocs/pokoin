@@ -1209,9 +1209,9 @@ async fn whitespace_around_the_digits_is_trimmed_on_both_halves() {
 
 /// A listing created before its product link is an event whose `ct_product_id` is null: the
 /// trigger reads the row it just wrote and the link is not there yet, and it cannot go back. 179's
-/// header says what follows from that — the field is not final before
-/// `scripts/sql/173_cardtrader_link_trigger.sql` raises the listing's number when a link arrives,
-/// which is the change that writes the event carrying it.
+/// header says what follows from that — the field is not final before a link write raises the
+/// listing's number. That write is `scripts/sql/181_cardtrader_link_trigger.sql`, which this file's
+/// schema stops at 179, so here the link really does write nothing.
 #[tokio::test]
 async fn a_link_that_arrives_afterwards_leaves_the_create_at_null() {
     let Some((db, id, born)) = connected("late_link").await else {
@@ -1230,7 +1230,7 @@ async fn a_link_that_arrives_afterwards_leaves_the_create_at_null() {
     );
 
     // The link arrives, and no change of the listing row follows it: still the one event, still
-    // null. A link is not a change of the listing, and only 173 makes the listing report it.
+    // null. Here a link is not a change of the listing; only 181 makes the listing report it.
     sqlx::query(
         "insert into public.marketplace_cardtrader_product_links (seller_uid, ct_product_id, listing_id) \
          values ($1, '445566', $2)",
