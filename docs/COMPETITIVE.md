@@ -40,6 +40,17 @@ Tests:
 - `node --test market/src/competitive.test.js`
 - `cargo test -p pokoin-catalog-api competitive`
 
+## Deck cards and the catalog
+
+A deck names a card by set code and number. `limitless_public_cards.marketplace_card_id` is its card in our catalog: the price on the deck page and the match on the sell page come from it. The scraper links by name with the set or the number, which leaves cards open and can name another printing. `pokoin-api job competitive-link-cards` (`pokoin-rust/apps/api/src/jobs/competitive_links.rs`) does the rest for Pokémon:
+
+- **Which card:** the set of the code (`cardtrader_pokemon_expansions`; `DECK_SETS` in the job holds the codes that differ), the same number, and a name that says the same card. Among several, the plain printing.
+- **Basic energies** of a set we do not have get the newest plain printing.
+- **A link that is there** changes only when the right card is in the catalog and the link names another number or set.
+- **Without `--apply`** it writes nothing and prints what it would do: the counts, the corrected cards and the cards that stay open.
+
+It runs nightly after the scrapers: `infra/k3s/pokoin-competitive-links.yaml`. A set whose cards stay open usually has a code of its own: add it to `DECK_SETS`.
+
 ## Multi-TCG Competitive Support
 
 Migration `157_competitive_multigame.sql` adds `game_id` across all `limitless_public_*` tables and `limitless_players`, plus `marketplace_path` and `image_url` on `limitless_public_cards`. `GET /api/marketplace-competitive` accepts `?game=<id>` (or `x-pokoin-game`) for all 9 Limitless TCGs:

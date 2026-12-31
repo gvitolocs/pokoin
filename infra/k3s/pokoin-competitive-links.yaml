@@ -1,0 +1,92 @@
+# The deck card links: a CronJob running `/app/pokoin-api job competitive-link-cards
+# --apply` every night at 04:45 UTC, after the two deck scrapers
+# (`pokoin-limitless-daily.timer`, `pokoin-limitless-multigame-daily.timer`).
+#
+# Nothing applies this file: scripts/nezopt-k3s.sh apply reads
+# infra/k3s/pokoin-overflow.yaml and infra/k3s/pokoin-security.yaml only, so this
+# file is applied by hand, and so is every change to it. Going back: suspend: true.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: competitive-link-cards
+  namespace: pokoin-overflow
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 1200
+      backoffLimit: 0
+      template:
+        spec:
+          automountServiceAccountToken: false
+          containers:
+          - command:
+            - /app/pokoin-api
+            - job
+            - competitive-link-cards
+            - --apply
+            env:
+            - name: MARKETPLACE_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  key: MARKETPLACE_OVERFLOW_DATABASE_URL
+                  name: pokoin-jobs-env
+            # Both of the job's database addresses name the main database: the
+            # writer URL is the read URL when the two are equal, one pool.
+            - name: MARKETPLACE_WRITER_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  key: MARKETPLACE_OVERFLOW_DATABASE_URL
+                  name: pokoin-jobs-env
+            - name: RUST_LOG
+              value: info
+            envFrom:
+            - secretRef:
+                name: pokoin-jobs-env
+            image: gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
+            name: competitive-link-cards
+            resources:
+              limits:
+                cpu: '1'
+                memory: 512Mi
+              requests:
+                cpu: 100m
+                memory: 256Mi
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                - ALL
+              readOnlyRootFilesystem: true
+              runAsGroup: 1000
+              runAsNonRoot: true
+              runAsUser: 1000
+            volumeMounts:
+            - mountPath: /etc/pokoin/pg-ca
+              name: pg-ca
+              readOnly: true
+            - mountPath: /app
+              name: app
+              readOnly: true
+            workingDir: /app
+          restartPolicy: Never
+          securityContext:
+            runAsGroup: 1000
+            runAsNonRoot: true
+            runAsUser: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          volumes:
+          - name: pg-ca
+            secret:
+              defaultMode: 292
+              secretName: pokoin-pg-ca
+          - hostPath:
+              path: /srv/pokoin-overflow/rust/current
+              type: Directory
+            name: app
+  schedule: 45 4 * * *
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 1
+  suspend: false
