@@ -7,6 +7,7 @@ import {
   SPRITE,
   fetchCompetitiveOverview,
   formatUpdatedAt,
+  limitlessUrl,
   placeSuffix,
   placeTierClass,
 } from '@market/competitive.js';
@@ -61,11 +62,33 @@ export default function CompetitiveNav(props) {
     const base = !active || active.label === 'Overview' ? 'Competitive' : active.label;
     return isPokemonGame() ? base : `${activeGame().name} ${base}`;
   };
+  const limitlessLink = () => (
+    <a
+      class="comp-source-link"
+      href={limitlessUrl(props.sourceUrl, activeGame().id)}
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      Limitless
+    </a>
+  );
   const lede = () => {
     if (props.lede) return props.lede;
     const ov = overview.data();
-    if (!ov) return `${activeGame().name} tournament database · Updated daily from Limitless`;
-    return `${ov.formatLabel || ov.format || activeGame().name} · ${formatUpdatedAt(ov.updatedAt)} from Limitless`;
+    if (!ov) {
+      return (
+        <>
+          {activeGame().name} tournament database · Updated daily from{' '}
+          {limitlessLink()}
+        </>
+      );
+    }
+    return (
+      <>
+        {ov.formatLabel || ov.format || activeGame().name} · {formatUpdatedAt(ov.updatedAt)} from{' '}
+        {limitlessLink()}
+      </>
+    );
   };
   return (
     <>
