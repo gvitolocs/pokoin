@@ -16,6 +16,7 @@ use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::Response;
 use serde_json::{json, Value};
+use sqlx::PgPool;
 use sqlx::Row;
 
 use super::{parse_json_body, private_json, text_field};
@@ -1885,36 +1886,204 @@ pub fn sale_lines(order: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// One place in the event log: the transaction that wrote a row and the row's id
+/// inside it. Both halves travel to the tool as text and neither is ever read here —
+/// a cursor only has to come back unchanged, and only the database can order two
+/// positions or say whether one is finished.
+struct Position {
+    transaction: String,
+    id: i64,
+}
+
+impl Position {
+    /// Before every row the log can hold: what no cursor, `0` and the pair of zeros
+    /// all mean.
+    fn start() -> Self {
+        Position {
+            transaction: "0".to_string(),
+            id: 0,
+        }
+    }
+
+    fn is_start(&self) -> bool {
+        self.transaction == "0" && self.id == 0
+    }
+
+    /// A transaction as the log prints it is digits that fit the unsigned 64-bit number
+    /// `xid8` is; anything else is a cursor no read of this endpoint wrote. The width is
+    /// checked here too, so a number too wide to be a transaction of any server is a `400`
+    /// rather than an error out of the database, which is the only other place that could
+    /// say what it means.
+    fn known(&self) -> bool {
+        !self.transaction.is_empty()
+            && self.transaction.bytes().all(|byte| byte.is_ascii_digit())
+            && self.transaction.parse::<u64>().is_ok()
+    }
+
+    fn json(&self) -> Value {
+        json!([self.transaction.clone(), self.id.to_string()])
+    }
+}
+
+/// Rows per `events` and `sales` read: 100 by default, at most 500.
+fn events_limit(body: &Value) -> i64 {
+    body["limit"].as_i64().unwrap_or(100).clamp(1, 500)
+}
+
+/// Where a read was asked to start.
+enum Cursor {
+    /// The pair, or the beginning.
+    At(Position),
+    /// A whole-number cursor, in the form this endpoint answered with before the
+    /// pair existed: the id of the last row the tool read.
+    Id(i64),
+}
+
+fn half_text(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.trim().to_string(),
+        Value::Number(number) => number.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// The id half of a cursor: a whole number of 0 or more, sent as a JSON number or as its
+/// text. A negative number, a fraction, or a value that is no number at all is not a cursor.
+fn half_whole(value: &Value) -> Option<i64> {
+    let number = match value {
+        Value::Number(_) => value.as_i64(),
+        Value::String(text) => text.trim().parse().ok(),
+        _ => None,
+    }?;
+    (number >= 0).then_some(number)
+}
+
+/// The cursor of a request. `["<transaction>","<id>"]` is the pair, and nothing else of that
+/// shape is a pair: two parts, the first digits that fit an `xid8`, the second a whole number
+/// of 0 or more. A bare whole number, as a JSON number or as text, is the old id form; no
+/// cursor, `0`, `""` or text that is no number starts at the beginning, as it did before.
+#[allow(clippy::result_large_err)]
+fn read_cursor(body: &Value) -> Result<Cursor, ApiError> {
+    let bad = || {
+        ApiError::bad_request(
+            "The cursor is [\"<transaction>\",\"<id>\"], or the id of the last event read.",
+        )
+    };
+    Ok(match &body["cursor"] {
+        Value::Array(parts) if parts.len() == 2 => {
+            let Some(id) = half_whole(&parts[1]) else {
+                return Err(bad());
+            };
+            let mut transaction = half_text(&parts[0]);
+            if transaction.is_empty() {
+                transaction = "0".to_string();
+            }
+            let position = Position { transaction, id };
+            if position.known() {
+                Cursor::At(position)
+            } else {
+                return Err(bad());
+            }
+        }
+        Value::Array(_) => return Err(bad()),
+        Value::Number(number) => Cursor::Id(number.as_i64().unwrap_or(0)),
+        Value::String(text) => Cursor::Id(text.trim().parse::<i64>().unwrap_or(0)),
+        _ => Cursor::At(Position::start()),
+    })
+}
+
+/// The position a read starts from. An old id cursor is resolved through the row it
+/// names, so it keeps working on a log ordered by the pair. A row the retention has
+/// taken is the beginning, and while the log still holds a row above it `truncated` says
+/// so: nothing stands below the oldest row, so starting over loses nothing that is still
+/// there. Once the whole of a seller's log is pruned there is no oldest row left to stand
+/// below, and the read answers empty with `truncated` false — a tool away past the
+/// retention window reads `listings` in full whichever way an answer flags it. The lookup
+/// runs inside the seller's own log, which is the only log this read pages.
+#[allow(clippy::result_large_err)]
+async fn start_position(
+    db: &PgPool,
+    seller_uid: &str,
+    cursor: Cursor,
+) -> Result<Position, ApiError> {
+    let id = match cursor {
+        Cursor::At(position) => return Ok(position),
+        Cursor::Id(id) => id,
+    };
+    if id <= 0 {
+        return Ok(Position::start());
+    }
+    let transaction = api::event_position(db, seller_uid, id)
+        .await
+        .map_err(api::store_error)?;
+    Ok(match transaction {
+        Some(transaction) => Position { transaction, id },
+        None => Position::start(),
+    })
+}
+
 /// The seller's event log after `cursor`. `orders_only` is the `sales` view:
 /// each order event's `data` as an order, and the paid ones again as flat
 /// `sales` lines.
+///
+/// The page is read by the pair of positions, not by id. One global sequence
+/// numbers the rows, it is drawn when the row is inserted and not when its writer
+/// commits, and it skips over every other seller's events, so a bare id can neither
+/// order two changes nor prove that a reader saw all of them: a long import that
+/// draws its ids over minutes commits after a small edit whose id sits above the
+/// whole block, and a reader told to continue from that id is never brought back to
+/// the import. The transaction half says
+/// which write came first, and the horizon test on it holds back a row whose
+/// transaction has not finished. Held-back rows sort after every row that is
+/// returned, so the cursor may pass what came back without stranding anything, and
+/// the `id` inside one transaction — the insert order of one writer — breaks the tie
+/// of a statement that logged several events.
 async fn events(state: &DomainState, grant: &Grant, body: &Value, orders_only: bool) -> Result<Value, ApiError> {
-    let cursor = match &body["cursor"] {
-        Value::Number(n) => n.as_i64().unwrap_or(0),
-        Value::String(text) => text.trim().parse::<i64>().unwrap_or(0),
-        _ => 0,
-    };
-    let rows = sqlx::query(
-        "select id, cause, body from public.seller_api_events where seller_uid = $1 and id > $2 \
-         and ($3 = false or cause in ('order.create', 'order.destroy')) order by id limit 100",
+    let db = state.write_db();
+    let limit = events_limit(body);
+    let cursor = start_position(db, &grant.seller_uid, read_cursor(body)?).await?;
+    let at_start = cursor.is_start();
+    let (rows, mut more) = api::event_page(
+        db,
+        &grant.seller_uid,
+        &cursor.transaction,
+        cursor.id,
+        orders_only,
+        limit,
     )
-    .bind(&grant.seller_uid)
-    .bind(cursor.max(0))
-    .bind(orders_only)
-    .fetch_all(state.write_db())
     .await
     .map_err(api::store_error)?;
-    let mut next = cursor.max(0);
+    let (from, from_id) = (cursor.transaction.clone(), cursor.id);
+    let mut position = cursor;
     let mut out = Vec::with_capacity(rows.len());
     let mut sales = Vec::new();
-    for row in &rows {
-        next = row.try_get::<i64, _>("id")?;
-        let Ok(event) = serde_json::from_str::<Value>(&row.try_get::<String, _>("body")?) else {
+    let mut unreadable = false;
+    for row in rows
+        .into_iter()
+        .take(usize::try_from(limit).unwrap_or(usize::MAX))
+    {
+        // The cursor passes every row the page read, a row it cannot parse included. Held at such a
+        // row a reader would be handed the same row on every read and never see what stands behind
+        // it; passed, it is one row the answer reports as not delivered, which is what `truncated`
+        // says.
+        position = Position {
+            transaction: row.transaction,
+            id: row.id,
+        };
+        let Ok(event) = serde_json::from_str::<Value>(&row.body) else {
+            unreadable = true;
+            tracing::error!(
+                msg = "seller_event_unreadable",
+                seller_uid = %grant.seller_uid,
+                event_pk = position.id,
+                transaction = %position.transaction,
+                "seller api: an event log row is unreadable"
+            );
             continue;
         };
         if orders_only {
             let mut order = event["data"].clone();
-            let cancelled = row.try_get::<String, _>("cause")? == "order.destroy";
+            let cancelled = row.cause == "order.destroy";
             order["cancelled"] = json!(cancelled);
             if !cancelled {
                 sales.extend(sale_lines(&order));
@@ -1924,7 +2093,35 @@ async fn events(state: &DomainState, grant: &Grant, body: &Value, orders_only: b
             out.push(event);
         }
     }
-    let mut page = json!({ "cursor": next.to_string(), "more": rows.len() == 100 });
+    // The page first, then the end of what the log still reaches. The retention can take rows
+    // between the two reads, and a row it took is a row this read was not given and cannot get
+    // again: asked in this order that says `truncated: true`, which is the safe answer. Asked the
+    // other way the same case can answer `false` beside a page that is missing it.
+    let horizon = api::event_horizon(db, &grant.seller_uid, &from, from_id, orders_only)
+        .await
+        .map_err(api::store_error)?;
+    let oldest = horizon
+        .oldest
+        .map(|(transaction, id)| Position { transaction, id });
+    let held_events = oldest.is_some();
+    // A cursor of another cluster stands outside this log rather than behind it: nothing this read
+    // hands over is a row it lost, and left alone it sorts above every row here, so the same empty
+    // answer with the same cursor would be given for as long as the tool held onto it. It is sent to
+    // the beginning of this log instead, which is the read `truncated` asks for, and `more` says rows
+    // of this log stand ahead of that beginning.
+    if horizon.foreign {
+        position = Position::start();
+        more = held_events;
+        out.clear();
+        sales.clear();
+    }
+    let mut page = json!({
+        "cursor": position.json(),
+        "more": more,
+        "oldest": oldest.map(|row| row.json()).unwrap_or(Value::Null),
+        "truncated": horizon.truncated || unreadable,
+        "eventsBeforeGrant": at_start && held_events,
+    });
     page[if orders_only { "orders" } else { "events" }] = json!(out);
     if orders_only {
         page["sales"] = json!(sales);

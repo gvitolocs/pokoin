@@ -51,6 +51,70 @@ const LOG_SQL: &str = "with ev as (insert into public.seller_api_events (seller_
      where g.seller_uid = $1 and g.revoked_at is null and g.webhook_url <> '' \
      on conflict (grant_id, event_pk) do nothing";
 
+/// LOG_SQL for a listing change, and nothing else: the same insert with the test
+/// of the trigger of `scripts/sql/179_seller_event_trigger.sql` inside it. One
+/// statement decides whether this path writes the event, so a change cannot land
+/// between the two paths by landing between two statements. `tgenabled = 'D'` is what
+/// `alter table … disable trigger` leaves behind, and a trigger disabled that way writes
+/// no event, so this path keeps writing one.
+const LISTING_LOG_SQL: &str =
+    "with ev as (insert into public.seller_api_events (seller_uid, event_id, cause, body) \
+     select $1, $2, $3, $4 where exists (select 1 from public.seller_api_grants \
+     where seller_uid = $1 and revoked_at is null) and not exists (select 1 from pg_trigger \
+     where tgrelid = 'public.marketplace_user_listings'::regclass \
+     and tgname = 'marketplace_user_listings_event_trg' and tgenabled <> 'D') \
+     on conflict (seller_uid, event_id) do nothing returning id) \
+     insert into public.seller_webhook_deliveries (grant_id, event_pk) \
+     select g.id, ev.id from ev, public.seller_api_grants g \
+     where g.seller_uid = $1 and g.revoked_at is null and g.webhook_url <> '' \
+     on conflict (grant_id, event_pk) do nothing";
+
+/// The read of the spec's 3.2: one seller's events after a position, in position
+/// order, capped at the page. `pg_snapshot_xmin(pg_current_snapshot())` is the
+/// lowest transaction id that may still be in progress, so every row below it is
+/// finished — and a row the horizon holds back sorts *after* everything returned,
+/// which is what lets the cursor pass what came back and strand nothing. The pair is
+/// the order because `id` comes from one sequence for all sellers and is drawn before
+/// its writer commits: ids are neither in commit order nor gapless, so a reader that
+/// stops at one can sit above a change that is still coming. Inside one transaction
+/// the id is the order of its statements, which is all it has to be. Every column is
+/// qualified: a bare `order by` name finds the text alias, '100' before '99'.
+///
+/// Public for one test, which plans and explains this very statement rather than a
+/// copy of it: what a page is proved to read in order has to be what a page runs.
+#[doc(hidden)]
+pub const EVENT_PAGE_SQL: &str =
+    "select e.transaction::text as transaction, e.id, e.cause, e.body \
+     from public.seller_api_events e \
+     where e.seller_uid = $1 and (e.transaction, e.id) > ($2::xid8, $3::bigint) \
+     and e.transaction < pg_snapshot_xmin(pg_current_snapshot()) \
+     and ($4 = false or e.cause in ('order.create', 'order.destroy')) \
+     order by e.transaction, e.id limit $5";
+
+/// The end of what a reader can still reach (3.3): the oldest position the log holds for one
+/// seller, and whether the cursor asked with sits below rows it will never be given. `orders_only`
+/// is the view, because a cursor is measured against the rows that view reads.
+///
+/// `oldest` counts only rows below `pg_snapshot_xmin(pg_current_snapshot())`, the same test the
+/// page applies: a row the horizon holds back is coming, not lost, so it must not be reported as
+/// the front of the log. And one row always comes back, so a log the seller has nothing in still
+/// answers the second test — `truncated` is true when the cursor's own transaction is at or above
+/// `pg_snapshot_xmax(pg_current_snapshot())`, the first id a new transaction can be given. No
+/// transaction of this database has reached that number yet, so a cursor holding it came from
+/// another cluster: a restored or cloned one, whose rows this log cannot show. That test is
+/// `foreign_cursor` on its own because a reader of another cluster is not one whose history was
+/// taken away: it stands at the front of a log it has never read, and can be sent there.
+const EVENT_HORIZON_SQL: &str = "select o.transaction::text as transaction, o.id, \
+     $1::xid8 >= pg_snapshot_xmax(pg_current_snapshot()) as foreign_cursor, \
+     coalesce(($1::xid8, $2::bigint) < (o.transaction, o.id), false) \
+     or $1::xid8 >= pg_snapshot_xmax(pg_current_snapshot()) as truncated \
+     from (select 1) s \
+     left join (select e.transaction, e.id from public.seller_api_events e \
+                 where e.seller_uid = $3 \
+                   and ($4 = false or e.cause in ('order.create', 'order.destroy')) \
+                   and e.transaction < pg_snapshot_xmin(pg_current_snapshot()) \
+                 order by e.transaction, e.id limit 1) o on true";
+
 #[derive(Debug, Clone)]
 pub struct Grant {
     pub id: uuid::Uuid,
@@ -418,20 +482,153 @@ pub fn listing_data(payload: &Value) -> Value {
 
 /// Log the listing event of one outbox row.
 pub async fn log_listing_event(state: &DomainState, outbox_id: i64, payload: &Value) -> Result<u64, sqlx::Error> {
+    log_listing_change(state.write_db(), outbox_id, payload, state.now_ms()).await
+}
+
+/// The same on a pool. This is the path that existed before the listing trigger of
+/// `scripts/sql/179_seller_event_trigger.sql`, and it keeps its key
+/// (`listing:<outbox row>`) and its body unchanged: it is not the same event as the
+/// trigger's, and the two are never both written, because the insert below tests for
+/// the trigger and does nothing while it is on the table. The trigger covers every
+/// write of a listing, this one only the changes that queue an outbox row, so the
+/// path is dropped in a release after the trigger's.
+pub async fn log_listing_change(
+    db: &PgPool,
+    outbox_id: i64,
+    payload: &Value,
+    now_ms: i64,
+) -> Result<u64, sqlx::Error> {
     let seller = crate::listing_live::field(payload, "sellerUid", 160);
+    if seller.trim().is_empty() {
+        return Ok(0);
+    }
     let listing = crate::listing_live::field(payload, "listingId", 80);
     let cause = listing_cause(payload["mutation"].as_str().unwrap_or_default());
-    log_event(
-        state.write_db(),
-        &seller,
-        &format!("listing:{outbox_id}"),
+    let event_id = format!("listing:{outbox_id}");
+    let body = envelope(
+        &event_id,
         cause,
         "Listing",
         &listing,
         listing_data(payload),
-        state.now_ms(),
+        now_ms,
+    );
+    match sqlx::query(LISTING_LOG_SQL)
+        .bind(&seller)
+        .bind(&event_id)
+        .bind(cause)
+        .bind(&body)
+        .execute(db)
+        .await
+    {
+        Ok(done) => Ok(done.rows_affected()),
+        Err(error) if is_missing_table(&error) => Ok(0),
+        Err(error) => Err(error),
+    }
+}
+
+/// One row of the read: where it stands, what it is, and the body as stored.
+pub struct EventRow {
+    pub transaction: String,
+    pub id: i64,
+    pub cause: String,
+    pub body: String,
+}
+
+/// The position an id cursor stands at. This endpoint answered with a whole number
+/// before the pair existed, so a tool that stored one still has it; the row it names
+/// says where that number was in the order that counts (3.3). Nothing comes back for
+/// a row the retention has taken, which is the reader's cue to start over. The seller is
+/// part of the lookup: the ids of one log are one sequence for every seller, so a number
+/// a reader sends is resolved only among the rows that reader can read.
+pub async fn event_position(
+    db: &PgPool,
+    seller_uid: &str,
+    id: i64,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "select transaction::text from public.seller_api_events \
+         where seller_uid = $1 and id = $2",
     )
+    .bind(seller_uid)
+    .bind(id)
+    .fetch_optional(db)
     .await
+}
+
+/// A page of one seller's log, in position order, and whether the log holds more than
+/// the page (3.2, 3.3). `limit + 1` rows are fetched and the last one is left off the
+/// page: a full page is not the end of the log, and a single count answers "is there
+/// more" without a second query. `orders_only` is the `sales` view.
+pub async fn event_page(
+    db: &PgPool,
+    seller_uid: &str,
+    cursor: &str,
+    id: i64,
+    orders_only: bool,
+    limit: i64,
+) -> Result<(Vec<EventRow>, bool), sqlx::Error> {
+    let rows = sqlx::query(EVENT_PAGE_SQL)
+        .bind(seller_uid)
+        .bind(cursor)
+        .bind(id)
+        .bind(orders_only)
+        .bind(limit + 1)
+        .fetch_all(db)
+        .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        out.push(EventRow {
+            transaction: row.try_get("transaction")?,
+            id: row.try_get::<i64, _>("id")?,
+            cause: row.try_get("cause")?,
+            body: row.try_get("body")?,
+        });
+    }
+    let more = out.len() as i64 > limit;
+    Ok((out, more))
+}
+
+/// What the end of the reachable log answers about a cursor (3.3).
+pub struct Horizon {
+    /// The oldest position a reader can still be handed, `None` when the log holds no row below the
+    /// horizon of what is finished.
+    pub oldest: Option<(String, i64)>,
+    /// The cursor names a transaction at or above the first id this server can be given, so it was
+    /// written in another cluster and this log never held its rows. It is `truncated` too, and the
+    /// answer differs: a foreign cursor can be sent to the beginning of this log, a cursor below a
+    /// row this one pruned cannot.
+    pub foreign: bool,
+    /// Rows the cursor has not passed are out of its reach for good: the reader takes `listings` in
+    /// full and goes on from the cursor of this answer.
+    pub truncated: bool,
+}
+
+/// The oldest position the log holds for a seller, and whether a cursor is below it: that is what
+/// tells the end of the retention window apart from nothing having changed, and a cursor of another
+/// database apart from a cursor of this one (3.3). One answer always comes back, because a seller
+/// with no event has to be told about a cursor that never read here.
+pub async fn event_horizon(
+    db: &PgPool,
+    seller_uid: &str,
+    cursor: &str,
+    id: i64,
+    orders_only: bool,
+) -> Result<Horizon, sqlx::Error> {
+    let row = sqlx::query(EVENT_HORIZON_SQL)
+        .bind(cursor)
+        .bind(id)
+        .bind(seller_uid)
+        .bind(orders_only)
+        .fetch_one(db)
+        .await?;
+    let transaction: Option<String> = row.try_get("transaction")?;
+    let id: Option<i64> = row.try_get("id")?;
+    Ok(Horizon {
+        oldest: transaction.zip(id),
+        foreign: row.try_get::<bool, _>("foreign_cursor")?,
+        truncated: row.try_get::<bool, _>("truncated")?,
+    })
 }
 
 /// One seller's part of a paid order, shaped like a CardTrader order: the

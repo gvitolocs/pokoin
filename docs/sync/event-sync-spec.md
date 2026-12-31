@@ -296,17 +296,23 @@ order by transaction, id limit 100
 
 - `cursor` is the pair. A bare integer cursor is resolved through
   `select transaction from seller_api_events where id = $n`; a pruned one answers `truncated: true`.
-- `more` comes from a `limit + 1` fetch, never a full-page test (`:1926`).
+- `more` comes from a `limit + 1` fetch, never a full-page test (`event_page` in `seller_api.rs`).
 - `truncated` is true when the cursor is below `oldest`, which distinguishes the end of retention from "nothing changed":
-  one full read, then resume from `oldest`.
+  one full read of `listings`, then on from the `cursor` of that answer. `oldest` is information, not somewhere to
+  resume from — the cursor already stands past every row the answer read. Once the prune has taken every event of the
+  seller there is no `oldest` left to stand below: the answer is empty and `truncated` is false, and a consumer away
+  past the retention window reads `listings` in full anyway.
 - `eventsBeforeGrant` is true when the cursor is the initial `0` and the seller has events: a consumer that connected
   after the changes pulls first, because the log holds nothing from before the grant.
 - **A read is an acceptance for that grant** (2.4): Pokoin stores the cursor an `events` read asked from and closes this
   grant's open and exhausted deliveries at or below it as `accepted by read` (`delivered_via`, 5.4); events above keep
   their state and backoff.
-- A row whose body fails to parse is **not** skipped past: the cursor is set from the last row actually emitted
-  (`:1908`), and skipped rows are counted and alerted (`:1909-1911`).
-- The same rules apply to `sales`, which shares the function (`handlers/seller_api.rs:1963`).
+- A row whose body fails to parse is **skipped past**: the cursor moves past it, the row is not emitted, the read
+  logs it at `error` with the position it could not read, and the answer says `truncated: true`, which is what sends the
+  consumer to a full read of `listings` (`handlers/seller_api.rs`, `events`). Held at such a row the reader would come
+  back to it forever and never see what stands behind it.
+- The same rules apply to `sales`, which shares `events` with the event read and only sets `orders_only`
+  (`handlers/seller_api.rs`).
 
 ### 3.4 Retention, prune, and the horizon's cost
 
@@ -452,17 +458,29 @@ No backfill `update`: a volatile default numbers every row by rewriting the tabl
 history; a retry loop wraps the statement so it never queues behind a long job (8). The same migration adds the `before
 insert or update` trigger with 1.2's rules and the 17-column guard.
 
-### 5.2 Migration 172 — the event trigger
+### 5.2 Migrations 178 and 179 — the position, then the event trigger
+
+Two files, applied at different times. `scripts/sql/178_seller_event_position.sql` is 3.1's column and 3.1's index and
+nothing else: on the day it runs, nothing reads the column and nothing writes it, so it ships ahead of the application
+that pages by it. `scripts/sql/179_seller_event_trigger.sql` is the function and the trigger, and it refuses to run
+while 178's column is missing. Each reverts alone, and 178's revert refuses while 179's trigger is on the table.
+173 to 176 are the names of the later steps below, and a migration file takes the next free number when it is written.
 
 An `after insert or update or delete` trigger on `marketplace_user_listings` that, when the revision moved, inserts one
 `seller_api_events` row — `event_id`, `cause`, the whole body of 1.1 built with `jsonb_build_object`,
 `transaction = pg_current_xact_id()`, `occurred_at = now()` (the transaction's start, 1.1) — plus the delivery fan-out for
 every unrevoked grant of the seller with a webhook URL, in the statement shape of `LOG_SQL` (`seller_api.rs:45-52`). The
 body reads the link table behind `ct_product_id` (1.1). The delete branch takes its own `nextval` (1.2) and sets
-`deleted: true`; the insert and update branches set `false`. 3.1's index comes with this migration.
+`deleted: true`; the insert and update branches set `false`.
 
-**This trigger is the only writer of a listing's `seller_api_events` row**; 5.3 emits nothing, so one body builder, one key
-(1.3) and one shape serve every change.
+**This trigger is the only writer of a listing's `seller_api_events` row once it is on the table**; 5.3 emits nothing, so
+one body builder, one key (1.3) and one shape serve every change. The application's own log path stays for one release
+beside it and cannot collide with it: it keeps its old key `listing:<outbox row>` — not the trigger's — and its insert
+writes nothing while an enabled `marketplace_user_listings_event_trg` exists, the test being inside the statement so there
+is no window between checking and writing. 179 makes the switch exact: after `lock table public.marketplace_user_listings
+in share row exclusive mode` it refuses while an unprocessed `listing.changed` row waits in `public.marketplace_outbox`,
+because that change is one the old path was going to log and the trigger never saw; the operator runs the file again a
+moment later. The old path is removed in a later release (9 step 2).
 
 The existing audit trigger (`marketplace_user_listings_audit_trg`, bound at `scripts/sql/listing-pipeline.sql:247-251`,
 live body `scripts/sql/128_channel_synced_audit.sql:13`) is **not** extended: it classifies sale reasons for sold-price
@@ -542,9 +560,9 @@ unchanged prices, one batch of 100, and a sale inside 2.5's target with the stor
 |---|---|
 | Both sides sold the last copy (2.1); quantity authority on a platform-owned copy | `seller_api_flow.rs`: two grants, interleaved events; consumer-side, plus `cardtrader_zero_flow.rs` |
 | Oversold double sale (2.9) | new `crates/external/tests/cardtrader_oversell_flow.rs` |
-| Delete against update (1.2, 1.3) | new `listing_event_order.rs`: either order leaves quantity 0; a hard delete leaves `fp` and `n` in the cycle it lands (2.6, 4.2) |
+| Delete against update (1.2, 1.3) | new `listing_event_flow.rs`: either order leaves quantity 0; a hard delete leaves `fp` and `n` in the cycle it lands (2.6, 4.2) |
 | Group join or leave (2.7, 5.3) | group tests: leave → exactly two events, leaver and new primary, numbered by 5.3 and written by 5.2 |
-| Two writers, one row, same instant (1.2); two writes in one transaction (3.2) | P1's first test; `listing_event_order.rs`: a statement lowering `revision` fails with the trigger's error and the row keeps its number |
+| Two writers, one row, same instant (1.2); two writes in one transaction (3.2) | P1's first test; `listing_event_flow.rs`: a statement lowering `revision` fails with the trigger's error and the row keeps its number |
 | Other games and variants (1.2); a seller connecting late (3.3) | `seller_api_flow.rs`: multi-game fixtures, grant lifecycle |
 | A push lost, repeated or out of order (2.2, 2.4) | new `seller_event_delivery.rs`: drop a batch → stall, read, converge; [51-100] then [1-50] → same state, one cursor |
 | Every attempt failed, then one read (2.4, 3.3, 5.4) | `seller_event_delivery.rs`: exhaust one delivery → one `events` read marks it `delivered_via = 'read'` → the **next** batch's `settledThrough` is past it, and the stored cursor never moved backwards |
@@ -575,7 +593,6 @@ Per seller, labelled `{seller_uid, grant_id}`.
 | `value_diffs_per_full_read` | the weekly read (4.3) | > 0 → ticket: matching fingerprint, differing values |
 | `horizon_pin_seconds` | `now() − min(xact_start)` over `pg_stat_activity` **where `backend_xid is not null`**, every database, plus events the horizon held back (3.4) | > 30 s → ticket, with `apply_lag_seconds`: a pinned writer, not a slow receiver. Never swap the horizon filter for a wall-clock heuristic — that reintroduces stranding; fix the long writer |
 | `revision_retries` | `lock_timeout` retries (5.1), `40P01` retries (5.3) | growing → a bulk job fighting the retry or the lock order |
-| `legacy_log_inserts` | `log_listing_event` inserts the trigger had not made (9 step 2) | > 0 in the cutover window → the trigger misses a write path; keep the legacy call |
 | `ifrevision_conflicts` | 409s per grant, how many resolved within three retries | rising unresolved → rebase logic wrong, not a conflict rate |
 
 ---
@@ -590,8 +607,12 @@ clean.
 
 1. **5.1** — nothing reads `revision`. Gate: 1.2's two-session test green, `lock_timeout` retries logged, bulk write
    latency unchanged. Undo: drop trigger and column.
-2. **5.2, with the cutover count** — for one release `log_listing_event` uses the **same key**, so its insert does nothing
-   when the trigger already wrote the event; `legacy_log_inserts` must be **0** before this step removes the call.
+2. **5.2, in two migrations at two times** — 178 goes live alone (nothing reads the column yet), then the application on
+   both hosts, then 179. `log_listing_event` keeps its own key and **stops itself** inside its insert while an enabled
+   trigger exists (5.2), so no release has to switch it over. Gate: 179 refuses while a `listing.changed` row waits
+   unprocessed in `marketplace_outbox` — the drain is what the operator clears and runs the file again; after it, one read
+   of a seller's log holds exactly one event per change. Undo: 179's revert, then 178's. The old path is removed in a later
+   release.
 3. **5.3–5.5**. Gate: a hand-over produces events for both listings; a forced deadlock retries and reports.
 4. **Reads** — 3.3, 4.1, 4.4, the vectors file, 6.1, 6.2; no consumer is bound to them before step 6. Undo: revert; an
    unknown action is a cached no-op.
@@ -631,9 +652,9 @@ One item is one worker. **No file appears in two items that run together**; henc
 | Item | Does | Files it owns | Needs |
 |---|---|---|---|
 | P1 | 1.2 in full; **first test: two sessions on one listing — the second waits, then takes the higher number and sees the first's value** | new `scripts/sql/171_listing_revision.sql`, new `crates/commerce/tests/listing_revision_order.rs` | — |
-| P2 | 1.1 in full: the delete branch's own number and `deleted: true`, the link-table read behind `ct_product_id`, the fan-out | new `scripts/sql/172_seller_event_trigger.sql`, new `crates/commerce/tests/listing_event_order.rs` | P1 |
+| P2 | 1.1 in full: the delete branch's own number and `deleted: true`, the link-table read behind `ct_product_id`, the fan-out; 3.1's column and index; 3.2 and the cursor half of 3.3 for `events` and `sales`; the old log path writes nothing while the trigger is on the table | new `scripts/sql/178_seller_event_position.sql` and `scripts/sql/179_seller_event_trigger.sql` with their reverts, `crates/commerce/src/seller_api.rs` and the `events`/`sales` read in `handlers/seller_api.rs` (P4 and P5 go on in those two), `schema/marketplace.sql`, `docs/SELLER_API.md`, new `crates/commerce/tests/listing_event_flow.rs` | P1 |
 | P3 | 5.3 in full: revision bump only, no event from this trigger | new `scripts/sql/173_cardtrader_link_trigger.sql`, new `crates/commerce/tests/listing_link_trigger_flow.rs` | P2 |
-| P4 | 2.3–2.5 push side; `batch_delivery`; `delivered_via` with 2.4's read-acceptance rule; `X-Pokoin-*`; `log_listing_event` on the trigger's key with the cutover count; terminal-only prune from the busy branch; delivery metrics | `crates/commerce/src/seller_api.rs` (`:45-52`, `:392-435`, `:530-640`), `crates/commerce/src/listing_sync.rs` (`:1007-1010`, `:1067-1102`), new `scripts/sql/174_seller_batch_delivery.sql` | P2 |
+| P4 | 2.3–2.5 push side; `batch_delivery`; `delivered_via` with 2.4's read-acceptance rule; `X-Pokoin-*`; `log_listing_event` and its key removed once 179's trigger is the only writer (5.2 stops it inside the statement, 9 step 2); terminal-only prune from the busy branch; delivery metrics | `crates/commerce/src/seller_api.rs` (`:45-52`, `:392-435`, `:530-640`), `crates/commerce/src/listing_sync.rs` (`:1007-1010`, `:1067-1102`), new `scripts/sql/174_seller_batch_delivery.sql` | P2 |
 | P5 | 3.3 incl. the read's acceptance of deliveries at or below its cursor; `reconcile` in both forms; `listings` with `ids[]`/`includeInactive`/`missing[]` | `crates/commerce/src/handlers/seller_api.rs` (`:45-50`, `:133-181`, `:569-660`, `:1890-1964`, `:2010-2014`) | P2, P4 |
 | P6 | 6.1, 6.2; `insert_import_listing` taking a transaction | `crates/commerce/src/handlers/listings.rs` (`:1707-1710`, `:2699-2808`) | P1, P5 |
 | P7 | a sale enqueues the outbox event (9 step 8) **without becoming a second CardTrader stock write**: the order path stays the only one, and the channel job stores no number, coalesces, and is read at execution | `crates/commerce/src/handlers/orders.rs` (`:127`, `:271-297`, `:318`, `:1448-1462`), new `crates/commerce/tests/sale_reaches_channels.rs` | P4 |
