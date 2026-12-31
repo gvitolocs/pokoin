@@ -5,6 +5,7 @@
 import { createSignal, For, Match, Show, Switch } from 'solid-js';
 import {
   LOW_STOCK,
+  basketLowStockText,
   basketMessageText,
   basketSellerOf,
   cheaperSavePercent,
@@ -37,6 +38,7 @@ import {
 import { formatLocalFromEurCents, formatPkn, formatPknNumber } from '@market/pkn.js';
 import { authFrom } from '@market/punchouts.js';
 import { SHIP_TO_COUNTRIES, shipFromCountryName, shipFromCountryOptionLabel } from '@market/ship-countries.js';
+import { isVaultOffer } from '@market/vault.js';
 import { buyerCurrency, buyerFiat, buyerFormat, buyerParts, buyerPending } from '../../stores/buyer.js';
 import AuthLink from '../AuthLink.jsx';
 import CardArt from '../CardArt.jsx';
@@ -181,9 +183,10 @@ export function BasketRow(props) {
   const qty = () => Math.max(1, Math.trunc(Number(row().qty) || 1));
   const drop = () => priceDrop(row());
   const href = () => publicGamePath(row().href || '/marketplace', game().id) || row().href || '/marketplace';
+  const vault = () => isVaultOffer(row());
   const seller = () => basketSellerOf(row());
-  const sellerLink = () => sellerHref(row());
-  const countryName = () => sellerCountryLabel(row().sellerCountry);
+  const sellerLink = () => (vault() ? '' : sellerHref(row()));
+  const countryName = () => (vault() ? '' : sellerCountryLabel(row().sellerCountry));
   const language = () => listingLanguageFlag(row().language);
   const tone = () => conditionTone(row().condition) || 'nm';
   const tags = () => listingExtraTags({ ...row(), reserveAvailable: false, nftAvailable: false });
@@ -242,7 +245,7 @@ export function BasketRow(props) {
             <div class="bk-stock is-gone">Currently unavailable. This copy sold or the seller took it down.</div>
           </Match>
           <Match when={stock() != null && stock() <= LOW_STOCK}>
-            <div class="bk-stock is-low">Only {stock()} left from this seller.</div>
+            <div class="bk-stock is-low">{basketLowStockText(row(), stock())}</div>
           </Match>
           <Match when={stock() != null}>
             <div class="bk-stock">In stock</div>
@@ -252,15 +255,24 @@ export function BasketRow(props) {
           </Match>
         </Switch>
         <div class="bk-ship">
-          Sold by{' '}
-          <Show when={sellerLink()} fallback={<span>{seller()}</span>}>
-            <a class="bk-link" href={gameHref(sellerLink())}>{seller()}</a>
-          </Show>
-          <Show when={countryName()}>
-            {' · ships from '}
-            <Flag flag={sellerCountryFlag(row().sellerCountry)} />
-            {' '}
-            {countryName()}
+          <Show
+            when={vault()}
+            fallback={(
+              <>
+                Sold by{' '}
+                <Show when={sellerLink()} fallback={<span>{seller()}</span>}>
+                  <a class="bk-link" href={gameHref(sellerLink())}>{seller()}</a>
+                </Show>
+                <Show when={countryName()}>
+                  {' · ships from '}
+                  <Flag flag={sellerCountryFlag(row().sellerCountry)} />
+                  {' '}
+                  {countryName()}
+                </Show>
+              </>
+            )}
+          >
+            Sold and shipped by {seller()}
           </Show>
         </div>
         <div class="bk-variant">
@@ -366,13 +378,18 @@ export function BasketRow(props) {
 /** Seller strip above that seller's rows: one parcel, its preview price and room. */
 export function SellerBar(props) {
   const group = () => props.group;
-  const label = () => basketSellerOf({ sellerUsername: group().sellerUsername, sellerName: group().sellerName });
-  const link = () => sellerHref({
+  const vault = () => isVaultOffer(group());
+  const label = () => basketSellerOf({
+    sellerUid: group().sellerUid,
+    sellerUsername: group().sellerUsername,
+    sellerName: group().sellerName,
+  });
+  const link = () => (vault() ? '' : sellerHref({
     sellerUsername: group().sellerUsername,
     sellerName: group().sellerName,
     sellerUid: group().sellerUid,
-  });
-  const countryName = () => sellerCountryLabel(group().sellerCountry);
+  }));
+  const countryName = () => (vault() ? '' : sellerCountryLabel(group().sellerCountry));
   return (
     <div class="bk-seller-bar">
       <span class="bk-seller-name">
@@ -386,7 +403,7 @@ export function SellerBar(props) {
       </span>
       <span class="bk-parcel">
         <Switch fallback="Shipping quoted at checkout">
-          <Match when={!group().selectedCount}>Nothing ticked from this seller</Match>
+          <Match when={!group().selectedCount}>{vault() ? 'Nothing ticked from Pokoin' : 'Nothing ticked from this seller'}</Match>
           <Match when={props.estimate}>
             {(estimate) => (
               <>
@@ -455,9 +472,13 @@ export function BasketSummary(props) {
     + Math.max(0, props.shipping.cents || 0)
     + (props.insurance && props.subtotalEurCents > 2000 ? insuranceCents() : 0);
   const nudgeLabel = () => (props.nudge
-    ? basketSellerOf({ sellerUsername: props.nudge.group.sellerUsername, sellerName: props.nudge.group.sellerName })
+    ? basketSellerOf({
+      sellerUid: props.nudge.group.sellerUid,
+      sellerUsername: props.nudge.group.sellerUsername,
+      sellerName: props.nudge.group.sellerName,
+    })
     : '');
-  const nudgeLink = () => (props.nudge
+  const nudgeLink = () => (props.nudge && !isVaultOffer(props.nudge.group)
     ? sellerHref({
       sellerUsername: props.nudge.group.sellerUsername,
       sellerName: props.nudge.group.sellerName,
@@ -501,14 +522,23 @@ export function BasketSummary(props) {
         </label>
         {/* One parcel per seller, each on its own lane and service. */}
         <For each={props.shipping.parcels}>
-          {(parcel) => (
+          {(parcel) => {
+            const vault = () => isVaultOffer(parcel);
+            const parcelSeller = () => basketSellerOf({
+              sellerUid: parcel.sellerUid || parcel.sellerId || parcel.key,
+              sellerUsername: parcel.sellerUsername,
+              sellerName: parcel.sellerName,
+            });
+            return (
             <div class="bk-field bk-parcel-ship">
               <span>
-                Parcel from {basketSellerOf({ sellerUsername: parcel.sellerUsername, sellerName: parcel.sellerName })}
-                {' · '}
-                <Flag flag={sellerCountryFlag(parcel.from)} />
-                {' '}
-                {shipFromCountryName(parcel.from) || parcel.from}
+                Parcel from {parcelSeller()}
+                <Show when={!vault()}>
+                  {' · '}
+                  <Flag flag={sellerCountryFlag(parcel.from)} />
+                  {' '}
+                  {shipFromCountryName(parcel.from) || parcel.from}
+                </Show>
               </span>
               <Show
                 when={parcel.options.length}
@@ -519,7 +549,7 @@ export function BasketSummary(props) {
                 )}
               >
                 <select
-                  aria-label={`Shipping for the parcel from ${basketSellerOf({ sellerUsername: parcel.sellerUsername, sellerName: parcel.sellerName })}`}
+                  aria-label={`Shipping for the parcel from ${parcelSeller()}`}
                   value={parcel.estimate ? parcel.estimate.serviceId : ''}
                   onChange={(event) => props.onParcelService?.(parcel.key, event.target.value)}
                 >
@@ -535,7 +565,8 @@ export function BasketSummary(props) {
                 </select>
               </Show>
             </div>
-          )}
+            );
+          }}
         </For>
         <Show when={props.shipping.count}><a class="bk-link" href="/shipping">Rates for each parcel</a></Show>
       </div>
