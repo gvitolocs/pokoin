@@ -277,6 +277,7 @@ pub(super) fn seen(game: &Game, row: &Value) -> Option<Seen> {
 /// - other games: at least 4 players and dated within the last 365 days; older or
 ///   undated events only with at least 16 players, or when the table already has a
 ///   row for that id (`in_table`).
+///
 /// Already-completed (`stamp.is_some()`) events are fetched again only when under
 /// 7 days old.
 pub(super) fn wanted(
