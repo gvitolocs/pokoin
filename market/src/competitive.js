@@ -15,6 +15,37 @@ export const COMPETITIVE_GAMES = [
   { id: 'riftbound', slug: 'riftbound', name: 'Riftbound', href: '/riftbound/marketplace/competitive' },
 ];
 
+/** Per-game Limitless home used when a deck or event has no valid source URL. */
+export const LIMITLESS_GAME_URLS = {
+  pokemon: 'https://limitlesstcg.com',
+  one_piece: 'https://onepiece.limitlesstcg.com',
+};
+export const LIMITLESS_DEFAULT_URL = 'https://play.limitlesstcg.com';
+
+export function limitlessGameUrl(gameId) {
+  const id = String(gameId || '').toLowerCase();
+  return LIMITLESS_GAME_URLS[id] || LIMITLESS_DEFAULT_URL;
+}
+
+/** True only for https URLs on limitlesstcg.com or one of its subdomains. */
+export function isLimitlessSourceUrl(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return false;
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'https:') return false;
+    const host = url.hostname.toLowerCase();
+    return host === 'limitlesstcg.com' || host.endsWith('.limitlesstcg.com');
+  } catch (_) {
+    return false;
+  }
+}
+
+/** Valid Limitless source URL when given, otherwise the game's Limitless home. */
+export function limitlessUrl(sourceUrl, gameId) {
+  return isLimitlessSourceUrl(sourceUrl) ? String(sourceUrl).trim() : limitlessGameUrl(gameId);
+}
+
 export const TYPE_LABEL = {
   worlds: 'Worlds',
   international: 'International',

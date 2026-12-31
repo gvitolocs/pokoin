@@ -10,6 +10,8 @@ import {
   TYPE_LABEL,
   fetchCompetitiveTournament,
   fetchCompetitiveTournaments,
+  isLimitlessSourceUrl,
+  limitlessUrl,
   shareTierClass,
 } from '@market/competitive.js';
 import CardArt from '../components/CardArt.jsx';
@@ -234,9 +236,10 @@ function TournamentDetail(props) {
           const decklists = () => payload().decklists || [];
           const meta = () => payload().meta || [];
           const notStarted = () => event().status === 'upcoming';
+          const validSourceUrl = () => (isLimitlessSourceUrl(event().sourceUrl) ? String(event().sourceUrl).trim() : '');
           return (
             <div class="page desk comp-page">
-              <CompetitiveNav />
+              <CompetitiveNav sourceUrl={validSourceUrl()} />
               <nav class="crumbs">
                 <a href={gameHref('/marketplace/competitive/tournaments')}>Tournaments</a>
                 <span>/</span>
@@ -253,6 +256,17 @@ function TournamentDetail(props) {
                   {event().players ? ` · ${Number(event().players).toLocaleString('en-US')} players` : ''}
                   {event().formatLabel ? ` · ${event().formatLabel}` : (event().format ? ` · ${event().format}` : '')}
                   {event().shop ? ` · ${event().shop}` : ''}
+                  <Show when={validSourceUrl()}>
+                    {' · '}
+                    <a
+                      class="deck-source-link"
+                      href={validSourceUrl()}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Limitless ↗
+                    </a>
+                  </Show>
                 </p>
               </header>
               <nav class="comp-tabs" aria-label="Tournament views">
@@ -270,7 +284,23 @@ function TournamentDetail(props) {
               </nav>
               <Switch>
                 <Match when={view() === 'decklists'}>
-                  <Show when={decklists().length} fallback={<p class="muted">Decklists for this event are still syncing from Limitless.</p>}>
+                  <Show
+                    when={decklists().length}
+                    fallback={(
+                      <p class="muted">
+                        Decklists for this event are still syncing from{' '}
+                        <a
+                          class="comp-source-link"
+                          href={limitlessUrl(event().sourceUrl, game().id)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          Limitless
+                        </a>
+                        .
+                      </p>
+                    )}
+                  >
                     <div class="comp-table-wrap">
                       <table class="comp-table">
                         <thead>
