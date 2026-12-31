@@ -15,6 +15,7 @@ import { gridZoomStyle, readGridZoom, writeGridZoom } from '@market/grid-zoom.js
 import RowThumb from './RowThumb.jsx';
 import ScanImage from '../ScanImage.jsx';
 import GridZoomControl from '../GridZoomControl.jsx';
+import { createViewMorph } from '../../lib/view-morph.js';
 
 function stackLabel(stack) {
   return stack === 0 ? 'Cards in the box' : `Stack ${stack}`;
@@ -47,8 +48,9 @@ export default function LocationBoard(props) {
   const [viewMode, setViewMode] = createSignal((() => {
     try { return localStorage.getItem('pokoin.locView') === 'grid' ? 'grid' : 'list'; } catch (_) { return 'list'; }
   })());
+  const morph = createViewMorph();
   const chooseViewMode = (next) => {
-    setViewMode(next);
+    morph.turn(() => setViewMode(next));
     try { localStorage.setItem('pokoin.locView', next); } catch (_) { /* private mode */ }
   };
   const [gridZoom, setGridZoom] = createSignal(readGridZoom());
@@ -101,7 +103,7 @@ export default function LocationBoard(props) {
   const totalPostings = () => allStacks().reduce((sum, stack) => sum + stack.postingCount, 0);
 
   return (
-    <section class="inv-board" aria-label={`Cards in ${box()}`}>
+    <section class="inv-board" aria-label={`Cards in ${box()}`} ref={morph.ref}>
       <div class="mypokoin-panel-head">
         <div>
           <h2>{box()}</h2>
@@ -281,9 +283,9 @@ export default function LocationBoard(props) {
                       const slotPosition = row.slotPosition ? ` · pos ${row.slotPositionText || row.slotPosition}` : '';
                       const rowGame = String(row?.marketplaceGame || row?.marketplace_game || 'pokemon').trim().toLowerCase();
                       return (
-                        <a class="loc-posting" href={inventoryListingHref(row)}>
-                          <RowThumb row={row} />
-                          <span class="inv-card-txt">
+                        <a class="loc-posting" href={inventoryListingHref(row)} data-morph-card="true">
+                          <RowThumb row={row} morphKey={String(row?.id ?? '')} />
+                          <span class="inv-card-txt" data-morph-text="true">
                             <strong>
                               {row?.cardName || row?.name || 'Listing'}
                               <Show when={isMultiGame()}>
@@ -329,9 +331,9 @@ export default function LocationBoard(props) {
                           heroImageUrl: row?.cardImageUrl || row?.card_image_url || '',
                         }, 'hero', rowGame);
                         return (
-                          <a class="collection-tile" href={inventoryListingHref(row)} draggable="false">
-                            <ScanImage class="collection-tile-art" letterClass="collection-tile-art scan-letter" src={src} label={row?.cardName || row?.name || 'Listing'} alt={row?.cardName || 'Listing'} />
-                            <span class="collection-tile-body">
+                          <a class="collection-tile" href={inventoryListingHref(row)} draggable="false" data-morph-card="true">
+                            <ScanImage class="collection-tile-art" letterClass="collection-tile-art scan-letter" src={src} label={row?.cardName || row?.name || 'Listing'} alt={row?.cardName || 'Listing'} morphKey={String(row?.id ?? '')} />
+                            <span class="collection-tile-body" data-morph-text="true">
                               <strong class="thread-title">
                                 {row?.cardName || row?.name || 'Listing'}
                                 <Show when={isMultiGame()}>

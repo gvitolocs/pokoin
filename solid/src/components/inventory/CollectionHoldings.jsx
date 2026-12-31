@@ -29,6 +29,7 @@ import { memoizeByRows, memoizePair } from '../../lib/derived-cache.js';
 import { COLLECTION_BATCH_SIZE, nextCollectionBatch } from './collection-batch.js';
 import { gridZoomStyle, readGridZoom, writeGridZoom } from '@market/grid-zoom.js';
 import GridZoomControl from '../GridZoomControl.jsx';
+import { createViewMorph } from '../../lib/view-morph.js';
 
 const ADDRESS_FIELDS = ['name', 'line1', 'city', 'postalCode', 'country'];
 
@@ -95,14 +96,15 @@ function HoldingRow(props) {
     <article
       class={['collection-tile', { 'is-draggable': Boolean(props.onPointerDown) }]}
       data-ownership={nft() ? 'nft' : 'physical'}
+      data-morph-card="true"
       draggable="false"
       onPointerDown={(event) => props.onPointerDown?.(event, row())}
       onPointerMove={props.onPointerMove}
       onPointerUp={props.onPointerUp}
       onPointerCancel={props.onPointerCancel}
     >
-      <ScanImage class="collection-tile-art" letterClass="collection-tile-art scan-letter" src={cardPicture(row())} label={cardLabel(row())} alt={cardLabel(row())} />
-      <div class="collection-tile-body">
+      <ScanImage class="collection-tile-art" letterClass="collection-tile-art scan-letter" morphKey={String(row()?.id ?? '')} src={cardPicture(row())} label={cardLabel(row())} alt={cardLabel(row())} />
+      <div class="collection-tile-body" data-morph-text="true">
         <strong class="thread-title">{cardLabel(row())}</strong>
         <Show when={setLine(row())}><span class="thread-meta">{setLine(row())}</span></Show>
         <FacetChips chips={chips()} />
@@ -172,14 +174,15 @@ function ListedRow(props) {
     <article
       class="collection-tile is-draggable"
       data-ownership="listed"
+      data-morph-card="true"
       draggable="false"
       onPointerDown={(event) => props.onPointerDown?.(event, props.entry)}
       onPointerMove={props.onPointerMove}
       onPointerUp={props.onPointerUp}
       onPointerCancel={props.onPointerCancel}
     >
-      <ScanImage class="collection-tile-art" letterClass="collection-tile-art scan-letter" src={cardPicture(row())} label={name()} alt={name()} />
-      <div class="collection-tile-body">
+      <ScanImage class="collection-tile-art" letterClass="collection-tile-art scan-letter" morphKey={String(listing()?.id ?? '')} src={cardPicture(row())} label={name()} alt={name()} />
+      <div class="collection-tile-body" data-morph-text="true">
         <strong class="thread-title">{name()}</strong>
         <Show when={setLine(row())}><span class="thread-meta">{setLine(row())}</span></Show>
         <FacetChips chips={['Listed', ...chips()]} />
@@ -237,8 +240,9 @@ export default function CollectionHoldings(props) {
   const [viewMode, setViewMode] = createSignal((() => {
     try { return localStorage.getItem('pokoin.collectionView') === 'list' ? 'list' : 'grid'; } catch (_) { return 'grid'; }
   })());
+  const morph = createViewMorph();
   const chooseViewMode = (next) => {
-    setViewMode(next);
+    morph.turn(() => setViewMode(next));
     try { localStorage.setItem('pokoin.collectionView', next); } catch (_) { /* private mode */ }
   };
   const [gridZoom, setGridZoom] = createSignal(readGridZoom());
@@ -718,7 +722,7 @@ export default function CollectionHoldings(props) {
         </EmptyDesk>
       </Show>
       <Show when={rows() && !empty()}>
-        <div class="collection-desk">
+        <div class="collection-desk" ref={morph.ref}>
           <p class="page-lede">
             {ownedCards()} card{ownedCards() === 1 ? '' : 's'} owned. Drag a card across, or use List and Hold.
           </p>

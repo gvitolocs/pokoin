@@ -1,6 +1,7 @@
 import { createEffect, createSignal, For, Match, onSettled, Show, Switch, untrack } from 'solid-js';
 import { useSearchParams } from '@solidjs/router';
 import { useGameNavigate } from '../lib/game-navigate.js';
+import { createViewMorph } from '../lib/view-morph.js';
 import {
   connectPowerTools,
   disconnectPowerTools,
@@ -241,7 +242,8 @@ function ZeroDesk(props) {
   const [view, setViewSignal] = createSignal(readView());
   const [gridZoom, setGridZoom] = createSignal(readGridZoom());
   const chooseGridZoom = (next) => setGridZoom(writeGridZoom(next));
-  const setView = (next) => { setViewSignal(next); writeView(next); };
+  const morph = createViewMorph();
+  const setView = (next) => { morph.turn(() => setViewSignal(next)); writeView(next); };
   const initialSorting = untrack(() => data()?.sorting);
   const [sortFields, setSortFields] = createSignal(initialSorting?.fields || [...DEFAULT_SORT_FIELDS]);
   const [smartLocations, setSmartLocations] = createSignal(initialSorting?.smartLocations !== false);
@@ -587,7 +589,7 @@ function ZeroDesk(props) {
   };
 
   return (
-    <div class="page desk mypokoin zb-page">
+    <div class="page desk mypokoin zb-page" ref={morph.ref}>
       <Show when={props.preview}>
         <p class="seller-preview-banner" role="status">{MYPOKOIN_PREVIEW_BANNER}</p>
       </Show>

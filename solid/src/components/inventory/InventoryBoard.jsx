@@ -84,6 +84,7 @@ import { memoizeByRows } from '../../lib/derived-cache.js';
 import RowThumb from './RowThumb.jsx';
 import GridZoomControl from '../GridZoomControl.jsx';
 import { openCardMarketSource } from '../../pages/scan-desk/market-link.js';
+import { createViewMorph } from '../../lib/view-morph.js';
 
 // A tab switch rebuilds the board over the same book; these four walks of all
 // 1,500 rows are pure functions of it, so the second visit reuses the first.
@@ -350,11 +351,11 @@ function ListingTile(props) {
           </label>
         </Show>
         <a class="inv-tile-art-link" href={href()} draggable="false">
-          <ScanImage class="collection-tile-art" letterClass="collection-tile-art scan-letter" src={src()} label={title()} alt={title()} />
+          <ScanImage class="collection-tile-art" letterClass="collection-tile-art scan-letter" src={src()} label={title()} alt={title()} morphKey={String(row()?.id ?? '')} />
         </a>
       </div>
       <div class="inv-tile-info">
-        <div class="inv-tile-main">
+        <div class="inv-tile-main" data-morph-text="true">
           <a class="inv-tile-title-link" href={href()} draggable="false">
             <strong class="thread-title">{title()}</strong>
           </a>
@@ -1002,8 +1003,9 @@ export default function InventoryBoard(props) {
   const [duplicatesOnly, setDuplicatesOnly] = createSignal(false);
   const [sort, setSort] = createSignal('price-down');
   const [mode, setMode] = createSignal(readBoardMode());
+  const morph = createViewMorph();
   function chooseMode(next) {
-    setMode(next);
+    morph.turn(() => setMode(next));
     writeBoardMode(next);
   }
   const [pricerSource, setPricerSource] = createSignal(
@@ -1492,7 +1494,7 @@ export default function InventoryBoard(props) {
   }
 
   return (
-    <section class={['inv-board', { 'has-edit-drawer': editRow() }]} aria-label="My listings" ref={(node) => { board = node; }}>
+    <section class={['inv-board', { 'has-edit-drawer': editRow() }]} aria-label="My listings" ref={(node) => { board = node; morph.ref(node); }}>
       <Show when={props.showHeader !== false}>
         <div class="mypokoin-panel-head">
           <h2>Live listings</h2>
@@ -1741,10 +1743,10 @@ export default function InventoryBoard(props) {
             <For each={pageEntries()}>
               {(stack) => (
                 <div class="loc-stack">
-                  <div class="loc-stack-head">
+                  <div class="loc-stack-head" data-morph-card="true">
                     <a class="inv-card" href={inventoryListingHref(stack)}>
-                      <RowThumb row={stack} />
-                      <span class="inv-card-txt">
+                      <RowThumb row={stack} morphKey={rowId(stack.postings?.[0])} />
+                      <span class="inv-card-txt" data-morph-text="true">
                         <strong>{stack.cardName}</strong>
                         <span class="inv-card-sub">
                           {stack.setName}{stack.collectorNumber ? `${stack.setName ? ' · ' : ''}#${stack.collectorNumber}` : ''}
@@ -1765,7 +1767,7 @@ export default function InventoryBoard(props) {
                   <div class="loc-postings">
                     <For each={stack.postings}>
                       {(row) => (
-                        <div class="loc-posting-line" data-listing-id={rowId(row)}>
+                        <div class="loc-posting-line" data-listing-id={rowId(row)} data-morph-card="true">
                           <a class="loc-posting" href={inventoryListingHref(row)}>
                             <span class="loc-posting-date">{inventoryRowDate(row) || '—'}</span>
                             <span class="inv-qty num">{qty(row)}×</span>
@@ -1789,10 +1791,10 @@ export default function InventoryBoard(props) {
             <For each={pageEntries()}>
               {(group) => (
                 <div class="loc-stack">
-                  <div class="loc-stack-head">
+                  <div class="loc-stack-head" data-morph-card="true">
                     <span class="inv-card">
-                      <RowThumb row={group.postings[0]} />
-                      <span class="inv-card-txt">
+                      <RowThumb row={group.postings[0]} morphKey={rowId(group.postings?.[0])} />
+                      <span class="inv-card-txt" data-morph-text="true">
                         <strong>{group.title}</strong>
                         <span class="inv-card-sub">
                           {group.printings} {group.printings === 1 ? 'printing' : 'printings'}
@@ -1813,10 +1815,10 @@ export default function InventoryBoard(props) {
                         const collector = String(row?.collectorNumber || row?.collector_number || '').trim();
                         const flag = listingLanguageFlag(row?.language);
                         return (
-                          <div class="loc-posting-line" data-listing-id={rowId(row)}>
+                          <div class="loc-posting-line" data-listing-id={rowId(row)} data-morph-card="true">
                             <a class="loc-posting" href={inventoryListingHref(row)}>
-                              <RowThumb row={row} />
-                              <span class="inv-card-txt">
+                              <RowThumb row={row} morphKey={rowId(row)} />
+                              <span class="inv-card-txt" data-morph-text="true">
                                 <strong>{setName || group.title}</strong>
                                 <span class="inv-card-sub">
                                   {collector ? `#${collector}` : ''}
@@ -1851,6 +1853,7 @@ export default function InventoryBoard(props) {
                     <div
                       class={['inv-tile', { 'is-picked': selected().has(id) }]}
                       data-listing-id={id}
+                      data-morph-card="true"
                       onClick={(event) => onItemClick(id, event)}
                     >
                       <ListingTile
@@ -1930,8 +1933,8 @@ export default function InventoryBoard(props) {
                 const cells = (
                   <>
                     <span class="inv-card">
-                      <RowThumb row={row} />
-                      <span class="inv-card-txt">
+                      <RowThumb row={row} morphKey={rowId(row)} />
+                      <span class="inv-card-txt" data-morph-text="true">
                         <strong>{row?.cardName || row?.name || 'Listing'}</strong>
                         <span class="inv-card-sub">
                           {setName}{collector ? `${setName ? ' · ' : ''}#${collector}` : ''}
@@ -1987,6 +1990,7 @@ export default function InventoryBoard(props) {
                   <div
                     class={['inv-row', { 'has-pick': Boolean(props.pricing), 'is-picked': selected().has(id) }]}
                     data-listing-id={id}
+                    data-morph-card="true"
                     onClick={(event) => onItemClick(id, event)}
                   >
                     <Show when={props.pricing}>

@@ -39,10 +39,11 @@ export function fillScanNode(parent, { src, label, letterClass } = {}) {
 export default function ScanImage(props) {
   const [failed, setFailed] = createSignal('');
   const broken = () => !props.src || failed() === props.src;
+  const morphKey = () => props.morphKey || undefined;
   return (
     <Show
       when={!broken()}
-      fallback={<span class={props.letterClass || 'scan-letter'} aria-hidden="true">{scanLetter(props.label)}</span>}
+      fallback={<span class={props.letterClass || 'scan-letter'} aria-hidden="true" data-morph={morphKey()}>{scanLetter(props.label)}</span>}
     >
       <img
         class={props.class}
@@ -53,6 +54,7 @@ export default function ScanImage(props) {
         loading={props.loading ?? 'lazy'}
         decoding={props.decoding ?? 'async'}
         draggable={props.draggable === true ? 'true' : 'false'}
+        data-morph={morphKey()}
         onError={() => setFailed(String(props.src || ''))}
       />
     </Show>

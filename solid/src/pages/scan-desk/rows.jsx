@@ -314,7 +314,7 @@ export function CardThumb(props) {
     >
       <Show when={showShot() && props.image && props.image !== 'none'}>
         <ThumbZoom src={props.image} full={false} alt="Scanned card" allowNarrow delayMs={60} maxHeight={540}>
-          <img class="scan-shot" src={props.image} alt="Scanned card" />
+          <img class="scan-shot" src={props.image} alt="Scanned card" data-morph={String(row().id)} />
         </ThumbZoom>
       </Show>
       <Show when={thumbArt().thumb || row().imageUrl} fallback={<span class="art-empty" />}>
@@ -333,6 +333,7 @@ export function CardThumb(props) {
                 src={thumbArt().thumb || row().imageUrl}
                 alt=""
                 loading="lazy"
+                data-morph={String(row().id)}
                 onError={(e) => handleThumbError(e, thumbFallback())}
               />
             </ThumbZoom>
@@ -361,6 +362,7 @@ export function CardThumb(props) {
                   src={thumbArt().thumb || row().imageUrl}
                   alt={row().cardName || ''}
                   loading="lazy"
+                  data-morph={String(row().id)}
                   onError={(e) => handleThumbError(e, thumbFallback())}
                 />
               </ThumbZoom>
@@ -395,7 +397,7 @@ export function CardIdentity(props) {
   const rowGame = () => priceGame(row(), gameIdFromHost());
   const cardTitle = () => row().cardName || (row().cardId ? `#${row().cardId}` : 'Not identified');
   return (
-    <span class="c-card">
+    <span class="c-card" data-morph-text="true">
       <Show
         when={unidentified()}
         fallback={(
@@ -967,6 +969,7 @@ export function QueueRow(props) {
       role="row"
       aria-selected={String(Boolean(props.focused || props.selected))}
       data-row={row().id}
+      data-morph-card="true"
       onMouseDown={(event) => {
         if (event.target.closest('input,select,button,textarea')) return;
         props.onFocus(event);

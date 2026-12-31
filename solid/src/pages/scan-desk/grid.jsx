@@ -74,6 +74,7 @@ export function QueueTile(props) {
       role="row"
       aria-selected={String(Boolean(props.focused || props.selected))}
       data-row={row().id}
+      data-morph-card="true"
       onMouseDown={(event) => {
         if (event.target.closest('input,select,button,textarea,a')) return;
         props.onFocus(event);
