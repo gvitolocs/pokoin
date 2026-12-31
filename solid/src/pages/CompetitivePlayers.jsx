@@ -140,11 +140,6 @@ function PlayerDetail(props) {
           return (
             <div class="page desk comp-page">
               <CompetitiveNav />
-              <nav class="crumbs">
-                <a href={gameHref('/marketplace/competitive/players')}>Rankings</a>
-                <span>/</span>
-                <span>{player().name}</span>
-              </nav>
               <header class="comp-infobox">
                 <h1>
                   <Flag cc={player().flag} />

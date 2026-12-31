@@ -6,6 +6,7 @@ import {
   fetchCompetitiveDeck,
   fetchCompetitiveDecks,
   isRealCollectorNumber,
+  leadersLieDown,
   newestDecklist,
   placeSuffix,
   scanUrl,
@@ -169,14 +170,9 @@ function DeckDetail(props) {
           return (
             <div class="page desk comp-page">
               <CompetitiveNav />
-              <nav class="crumbs">
-                <a href={gameHref('/marketplace/competitive/decks')}>Decks</a>
-                <span>/</span>
-                <span>{deck().name}</span>
-              </nav>
-              <header class="comp-card-hero">
+              <header class={['comp-card-hero', { 'is-landscape': leadersLieDown(game().id), 'no-art': !heroSrc() }]}>
                 <Show when={heroSrc()}>
-                  <CardArt src={heroSrc()} alt={deck().name} />
+                  <div class="comp-hero-art"><CardArt src={heroSrc()} alt={deck().name} /></div>
                 </Show>
                 <div>
                   <h1>

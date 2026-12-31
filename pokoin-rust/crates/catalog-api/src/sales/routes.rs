@@ -2,6 +2,7 @@
 //! card-price-history and tcgplayer-history.
 
 #![allow(clippy::result_large_err)]
+use std::collections::HashMap;
 use std::future::Future;
 
 use axum::extract::State;
@@ -643,10 +644,46 @@ fn lookup_value(q: &http::Query, keys: &[&str]) -> Value {
         .unwrap_or(Value::Null)
 }
 
+/// The cheapest English copy of each card in our price table (`cardtrader_facet_prices`, refilled
+/// twice a day): the other games have no homepage cache, so this is their price. Any other
+/// language answers when there is no English one. No table or no row is no price, never an error.
+const STORED_SQL: &str = "
+  select distinct on (card_id) card_id, min_pkn::float8 as pkn, refreshed_at
+  from public.cardtrader_facet_prices
+  where game = $1 and card_id = any($2::bigint[]) and min_pkn > 0
+  order by card_id, (language = 'EN') desc, foil, first_edition, min_pkn";
+
+async fn stored_prices(pool: &PgPool, game: &str, ids: &[i64]) -> HashMap<String, Value> {
+    let binds = [Bind::Text(game.to_owned()), Bind::BigIntArray(ids.to_vec())];
+    let rows = pg::pool_rows(pool, STORED_SQL, &binds)
+        .await
+        .unwrap_or_default();
+    rows.into_iter()
+        .map(|row| (js::string_or_empty(row.get("card_id")), row))
+        .collect()
+}
+
+/// The row's own price, else the stored one of the card.
+fn price_or_stored(row: &Value, stored: &HashMap<String, Value>) -> Value {
+    let own = cheapest_price_row(row);
+    let found = stored.get(&js::string_or_empty(row.get("card_id")));
+    let (Some(stored), true) = (found, own["pricePkn"].is_null()) else {
+        return own;
+    };
+    let mut filled = row.clone();
+    filled["cardtrader_lowest_price_pkn"] = stored["pkn"].clone();
+    filled["cardtrader_updated_at"] = stored["refreshed_at"].clone();
+    let mut out = cheapest_price_row(&filled);
+    out["source"] = json!("cardtrader_facet_prices");
+    out["cardtrader"]["source"] = json!("cardtrader_facet_prices");
+    out
+}
+
 /// `GET /api/marketplace-card-cheapest-price`.
 pub async fn card_cheapest_price(
     State(state): State<RouteState>,
     method: Method,
+    headers: HeaderMap,
     uri: Uri,
 ) -> Response {
     if let Some(r) = preflight_or_405(&method, &LAST_MEDIAN_CORS) {
@@ -721,7 +758,7 @@ pub async fn card_cheapest_price(
         pool,
         &sql,
         &[
-            Bind::BigIntArray(numeric),
+            Bind::BigIntArray(numeric.clone()),
             Bind::Text(name),
             Bind::Text(set_name),
             Bind::Text(number),
@@ -741,7 +778,16 @@ pub async fn card_cheapest_price(
             )
         }
     };
-    let prices: Vec<Value> = rows.iter().map(cheapest_price_row).collect();
+    let game = current_game(&headers, &q);
+    let stored = if game == "pokemon" {
+        HashMap::new()
+    } else {
+        stored_prices(pool, &game, &numeric).await
+    };
+    let prices: Vec<Value> = rows
+        .iter()
+        .map(|row| price_or_stored(row, &stored))
+        .collect();
     let cache = [(
         "cache-control",
         "public, max-age=10, s-maxage=30, stale-while-revalidate=60",
@@ -1363,5 +1409,25 @@ pub async fn tcgplayer_history(
                 json!({ "error": "TCGplayer history unavailable." }),
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod stored_price_tests {
+    use super::*;
+
+    #[test]
+    fn a_card_without_a_price_takes_the_stored_one() {
+        let stored = HashMap::from([(
+            "7".to_string(),
+            json!({ "card_id": 7, "pkn": 5078.0, "refreshed_at": "2026-01-02T00:00:00Z" }),
+        )]);
+        let bare = price_or_stored(&json!({ "card_id": 7 }), &stored);
+        assert_eq!(bare["pricePkn"], json!(5078));
+        assert_eq!(bare["source"], json!("cardtrader_facet_prices"));
+        assert_eq!(bare["available"], json!(false), "a price, not an offer");
+        let own = json!({ "card_id": 7, "cardtrader_lowest_price_pkn": 20.0 });
+        assert_eq!(price_or_stored(&own, &stored)["pricePkn"], json!(20));
+        assert!(price_or_stored(&json!({ "card_id": 8 }), &stored)["pricePkn"].is_null());
     }
 }
