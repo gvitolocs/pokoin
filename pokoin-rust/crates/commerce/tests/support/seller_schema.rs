@@ -13,12 +13,20 @@
 //! the day they change is the day the copy starts to disagree.
 #![allow(dead_code)] // each case here uses one half of what this module holds
 
+/// 171 on its own: the listing's change number, which every write of a listing now reads and returns
+/// (`handlers/listings.rs` takes it under the row lock, `handlers/seller_api.rs` answers with it). A
+/// schema without the column cannot serve a listing write at all: the statement naming it fails, and
+/// what the caller gets is the store's own error. It is the first of the four below, and it stands
+/// alone for a schema that does not want the event log behind it.
+pub const LISTING_REVISION_SQL: &str =
+    include_str!("../../../../../scripts/sql/171_listing_revision.sql");
+
 /// 171, 178, 179 and 182, in the order they are applied, after 096, 115 and 166. The order is not a
 /// style: 179 keys an event by the change number 171 gives a listing and by the position 178 gives the
 /// log, and it refuses to run without either, and 182 replaces 179's function and refuses to run
 /// without that.
 pub const LATER: [&str; 4] = [
-    include_str!("../../../../../scripts/sql/171_listing_revision.sql"),
+    LISTING_REVISION_SQL,
     include_str!("../../../../../scripts/sql/178_seller_event_position.sql"),
     include_str!("../../../../../scripts/sql/179_seller_event_trigger.sql"),
     BATCH_DELIVERY_SQL,

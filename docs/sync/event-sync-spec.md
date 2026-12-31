@@ -369,23 +369,37 @@ order by transaction, id limit 100
 ## 4. Reconciliation
 
 `events` is a log, not state; `listings` returns one full row per listing and must stop being the detection mechanism.
-One new action does the comparison, in two forms, on the existing endpoint and dispatch (`handlers/seller_api.rs:155`,
-arms at `:1944-1964`). No new route.
+One new action does the comparison, in two forms, on the existing endpoint and dispatch (`connector` and
+its `ACTIONS` table, `handlers/seller_api.rs`). No new route.
 
 ### 4.1 Action `reconcile`
 
 ```
 {"action":"reconcile","bucketBits":8}
-→ { "buckets":[ {"b":0,"n":<count>,"fp":-4523177…}, … 256 entries ], "total":<count>,
-    "horizon":["<transaction>","<id>"] }
+→ { "buckets":[ {"b":0,"n":<count>,"fp":"-4523177…"}, … one entry per bucket that holds a listing ],
+    "total":<count>, "horizon":["<transaction>","<id>"] }
 {"action":"reconcile","bucketBits":8,"bucket":197}
-→ { "bucket":197, "members":[ {"listingId":"<uuid>","revision":<n>}, … ] }
+→ { "bucket":197, "members":[ {"listingId":"<uuid>","revision":"<n>"}, … ] }
 ```
 
 Form one is the comparison; form two names a bucket's contents — it must exist because a consumer missing a listing
 **entirely** has no id to ask for. `n` and `fp` cover the same set, so a count difference with equal `fp` is still a
 mismatch. `horizon` is the position the aggregate was computed at; a mismatch whose members all sit above it is movement
-rather than divergence and is re-checked next cycle.
+rather than divergence and is re-checked next cycle. The aggregate and `horizon` come from **one statement**, so the
+snapshot the digest saw is the snapshot `horizon` names; `horizon` is the highest finished position of this seller's log
+below that visible horizon, and `["0","0"]` when nothing has finished.
+
+Waiting below the horizon is only ever right about a mismatch this seller's log **can still catch up with**. A change
+made while the account held no live grant is counted into `n` and `fp` and left out of the log, because there was no token
+to write an event for: such a bucket sits below every horizon the action names and never moves. So a mismatch is not
+deferred past the tool's own reading of it — one found at or below the horizon is repaired in this cycle, from the bucket's
+members and `ids` (4.4) — and a tool that has just connected compares before it starts deferring anything.
+
+Every `fp` and every `revision` leaves Pokoin as a **string of a whole number**: a signed 64-bit value does not survive a
+JavaScript or float reader once it passes 2^53, and a fingerprint that arrives rounded is worse than none. `bucketBits`
+is a whole number 1 to 16 and defaults to 8; anything else is a 400, as is a `bucket` of 2^bucketBits or more. Form one
+names only the buckets that hold a listing. Form two returns its members in id order, at most 5,000 of them, with `more`
+true when the bucket holds more than that.
 
 Bucket and fingerprint, defined once, identical on both sides, from the lower-case 36-character uuid text:
 
@@ -451,15 +465,29 @@ side renumbered can move a field. Two mechanisms, two jobs:
 
 ```
 {"action":"listings","ids":["<uuid>", …],"includeInactive":true}   -- up to 200 ids
-→ { "listings": [ … ], "missing": ["<uuid>", …] }
+→ { "listings": [ … ], "missing": ["<uuid>", …], "hidden": ["<uuid>", …] }
 ```
 
-`missing` lists every id this seller does not have — never another seller's listing, never one hidden from this read. A
-consumer treats an id in `missing` as **deleted**; a short page is never evidence of anything. The `ids` filter joins the
-existing `where` of the listing read (`handlers/seller_api.rs:627-634`) under the existing limit clamp (`:2013`), and the
-shape, its joins, `tool_listing` and `ctProductId` already fit a bucket repair — so no second read endpoint.
-`includeInactive` defaults to off, so no existing consumer changes; `reconcile` counts inactive rows because an inactive
-listing can come back.
+`missing` lists every asked id that is not a listing of this seller, in the order asked; `hidden` lists the ones that are
+listings of this seller but were left out because they are inactive and `includeInactive` was not set. The two are
+separate because a consumer treats an id in `missing` as **deleted**, and an inactive listing is not deleted — it can come
+back, and `reconcile` counts it (4.1). A short page is never evidence of anything.
+
+`includeInactive` is a switch of this comparison **only**: it does something when `ids` is present and nothing without it.
+The paged read keeps an inactive listing back whatever the caller asks for, so a tool reaches one the other way round —
+4.1's form two names it among its bucket's members with no status filter, and `ids` shows it here.
+
+An entry of `ids` is the 36-character hyphenated uuid text, upper or lower case, and nothing else: braces, a `urn:uuid:`
+prefix, the 32-character form and space padding are 400s, as is an entry that is no text and as are more than 200 entries.
+The form is narrow because every answer gives the canonical **lower-case** text of an id: a generous shape that reached
+the store would come back in none of `listings`, `missing` and `hidden`, and the tool would read a listing it asked for
+as one that never existed. Repeats count once.
+
+`ids` answers in full, so it replaces the paging rather than joining it: `limit` has no effect, no limit clamp is applied
+to it, and the answer carries `cursor` as `null` because there is no second half to ask for. Without `ids` the answer is
+today's answer plus 6.1's `revision` on each listing, paged by `cursor` and `limit` as it has always been. The `ids`
+filter joins the existing `where` of the listing read (`listings`, `handlers/seller_api.rs`), and the shape, its joins,
+`tool_listing` and `ctProductId` already fit a bucket repair — so no second read endpoint.
 
 ### 4.5 Cadence, and vectors
 
@@ -468,10 +496,13 @@ Hourly per seller, plus one cycle after 10 consecutive failed pushes, plus one o
 repository; both sides test against the file, not against each other's database.
 
 ```
-{ "vectors": [ { "ids": ["<uuid>", …], "revisions": [n, …], "bucketBits": 8,
-                 "expect": { "<uuid>": {"bucket": 0-255, "term": <signed 64-bit>} },
-                 "fp": <signed 64-bit xor>, "n": <count> } ] }
+{ "vectors": [ { "ids": ["<uuid>", …], "revisions": ["<n>", …], "bucketBits": 8, "deleted": ["<uuid>", …],
+                 "expect": { "<uuid>": {"bucket": 0-255, "term": "<signed 64-bit as text>"} },
+                 "fp": "<signed 64-bit xor as text>", "n": <count> } ] }
 ```
+
+`revisions`, `term` and `fp` are strings for 4.1's reason, and `deleted` is optional: it names the ids of that case that
+no longer exist, which are counted into neither `fp` nor `n` and so appear in no `expect` entry.
 
 Four required cases: one listing; two in one bucket; an empty bucket (absent from the response, `n = 0` never appears);
 and **one listing `deleted`** — the file carries the tombstoned id with its final `revision` and expects it in neither
@@ -649,18 +680,59 @@ Without it the hourly prune answers "which events are past the window" by readin
 ### 6.1 Every write reply carries `revision`
 
 `list`, `stock`, `update` and `unlist` return `revision` beside the fields they already return and the consumer stores it
-with the push result, so it always holds a base (8).
+with the push result, so it always holds a base (8). It is the number the row holds when **this call's transaction
+commits**, and it is present even when the write changed nothing. Where the transaction wrote the row once, the statement
+carries that number out of its `returning`; a write that takes a copy off its CardTrader product writes the row twice more
+before it commits — the group leave clears the `ct:` prefix, and 181's trigger raises the number of a listing whose product
+link was handed over — so there the row is read once more **inside** the transaction, just before the commit, on the lock
+the transaction has held since it read the row, and that one row is the number, the outbox event and the answer. Never a
+read after the commit: another writer may hold the row by then, and a reply naming its number would describe a state this
+call never wrote.
+It is a string of a whole number, for 4.1's reason; `listings` (4.4) and `events` (3.3) carry it the same way.
+The sequence is one for every listing of every seller (1.2), so a write raises the row to a **higher** number, never to
+the next one, and a seller's numbers are not consecutive: neither a gap nor the distance between two numbers says
+anything.
+
+**Two traps in what a reply's number means.**
+
+- `list` answers `created:false` for a replayed `idempotencyKey`, and it can answer with a listing it **matched** to the
+  item rather than one it inserted. Either names a row whose contents this call never described, so the number is a base
+  for a copy the tool has not read: the consumer reads that listing with `listings` and `ids` (4.4) before it keeps the
+  number against a copy.
+- A write that did **not** name `ifRevision` answers the number the row holds after that write, and nothing more: another
+  writer may have changed other fields of the row just before it, unchecked by this call. So a number alone is no proof
+  the tool's copy is whole. The consumer keeps it as its copy's version only when the write named `ifRevision` — then the
+  row was tested against that number under the row lock, and the row the answer describes is that row as this write
+  committed it (6.2), the one the number was read from — or when the answer is the whole
+  `listing` that `update` carries. Otherwise it waits for the event or reads the listing.
 
 ### 6.2 `ifRevision` on `stock` and `update`
 
 ```
-{"action":"stock","listingId":"…","targetQuantity":4,"ifRevision":<revision>}
+{"action":"stock","listingId":"…","targetQuantity":4,"ifRevision":"<revision>"}
 ```
 
-- The predicate joins the existing write's `where` (`handlers/listings.rs:1707-1710`), so it is checked under the same
-  row lock that takes the next revision.
-- On mismatch **nothing changes**; the answer is `409` carrying the **current row** in the read shape, `revision`
-  included.
+- Absent, the action behaves exactly as it does today. Present, it accepts a number or a string of one, and a value below
+  1 or of any other shape is a 400. A `null` is the field not being there, so it is treated as absent, never as 0.
+- The test runs twice: on the row the action read ahead of the transaction, and on the row read `for update` inside the
+  write (`handlers/listings.rs`, `update_listing_written`) before anything of it is done. A mismatch at either rolls the
+  transaction back, which is what keeps the event and the queue row out of it. The statement that sets the row carries no
+  third test of the number: the row is held `for update` from that second read to the commit, so nothing can move it
+  between the test and the write, and a predicate that cannot be false says nothing about which writes were refused.
+- On mismatch **nothing changes** — no event, no outbox row, no call to another service — and the answer is `409` with
+  code `revision_conflict`, `meta.listing` carrying the **current row** in the read shape, `revision` included. The
+  refusal is answered from the row itself — the read ahead of the transaction for the first test, the row read under the
+  lock for the second, and a fresh read from the write database when a refusal reaches the answer of the action — so the
+  number it names is the one the row holds when the tool is answered, never
+  the one the tool named. It carries none of the enrichments a `listings` read adds (sold minimums, pricing
+  group, external key): refusing a write answers from the row, and asks no other service to do it.
+- **A row that is gone is `404`, never a conflict.** The `for update` read inside the write's
+  transaction finds no row when a delete stands between the connector's read of the listing and this
+  write: the transaction rolls back and answers `Listing not found for this seller.` **whether or not
+  `ifRevision` was named.** A `409` there would hand the tool a `meta.listing` that is no listing at
+  all and tell it to rebase on it, and there is nothing left to rebase on.
+- `update` can reach CardTrader and the price store before it writes: the test runs **before** any of that, and again
+  under the row lock the write holds.
 - The consumer rebases onto that row and retries: quantity as a **difference** from the value it thought it was changing,
   every other field as the person set it. Three attempts, then the copy is shown as "needs a look"; it is never silently
   overwritten in either direction.
@@ -792,7 +864,7 @@ One item is one worker. **No file appears in two items that run together**; henc
 | P9 | the seller's both-orders surface for an open mark | new `crates/commerce/src/handlers/oversold.rs`, `crates/commerce/src/lib.rs` (one route line) | P8 |
 | P10 | section 8's metrics, alert rules, prune jobs | `apps/api/src/jobs/outbox_prune.rs`, `apps/api/src/jobs/mod.rs`, `ops/monitoring/prometheus/alerts.yml`, `apps/api/src/jobs/reprice.rs` | P4, P5 |
 | P11 | contract text for 1.4, 2.3, 2.4, 3.2, 3.3, 4.1–4.4, 6.1, 6.2 | `docs/SELLER_API.md`, `docs/CARDTRADER_SELLER_SYNC.md` | P4, P5, P6 |
-| P12 | 7's cross-cutting tests except P1's, P2's and P8's; the vectors file | `crates/commerce/tests/`'s `seller_event_cursor.rs`, `seller_event_delivery.rs`, `seller_event_prune.rs`, `reprice_storm_events.rs`, `seller_api_flow.rs`; `specs/tla/listing-outbox/Model.tla`, `docs/sync/reconcile-vectors.json` | P4, P5, P6 |
+| P12 | 7's cross-cutting tests except P1's, P2's and P8's; the vectors file | `crates/commerce/tests/`'s `seller_event_cursor.rs`, `seller_event_delivery.rs`, `seller_event_prune.rs`, `reprice_storm_events.rs`, `seller_api_flow.rs`, `seller_reconcile_flow.rs` (4.1, 4.4, 4.5) and `seller_if_revision_flow.rs` (6.1, 6.2); `specs/tla/listing-outbox/Model.tla`, `docs/sync/reconcile-vectors.json` | P4, P5, P6 |
 
 Waves, file-disjoint by construction: **1** P1 · **2** P2, P3, P8's SQL, P12's TLA and vectors · **3** P4 first, then P5
 (3.3's acceptance writes 5.4's column), with P6, P8's webhook and sync halves and P9 · **4** P7, P10, P11 · **5** P12's

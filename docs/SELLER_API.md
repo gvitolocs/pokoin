@@ -73,12 +73,13 @@ Header `Authorization: Bearer pkn_…`, JSON body `{ "action": … }`:
 | `pricing-strategy-save` / `pricing-strategy-delete` | `strategy` / `id` | `{ strategy, strategies }` / `{ strategies }`: the account's named strategies, with the Pricer's checks |
 | `locations` | — | `{ locations: [{ label }] }` — storage locations on the seller's live stock |
 | `webhook` | `url` | `{ webhookUrl, sharedSecret }` — like CardTrader's `PATCH /app` |
-| `listings` | `cursor?`, `limit?` (≤ 500) | `{ listings: [{ listingId, cardId, game, name, setName, collectorNumber, condition, language, quantity, status, pricePkn, priceEurCents, reverse, firstEdition, signed, altered, foilState, location, updatedAt, lastSoldMinEurCents, externalKey, ctProductId }], cursor }` |
+| `listings` | `cursor?`, `limit?` (≤ 500, without `ids`), `ids?` (≤ 200), `includeInactive?` (with `ids`) | `{ listings: [{ listingId, cardId, game, name, setName, collectorNumber, condition, language, quantity, status, revision, pricePkn, priceEurCents, reverse, firstEdition, signed, altered, foilState, location, updatedAt, lastSoldMinEurCents, externalKey, ctProductId }], cursor }`. `revision` is a whole number as text. With `ids`, the answer is exactly those listings of the seller, unpaged, plus `missing` and `hidden` (below), and `cursor` is `null`. |
+| `reconcile` | `bucketBits?` (1–16, default 8), `bucket?` | `{ buckets: [{ b, n, fp }], total, horizon, bucketBits }`, or `{ bucket, bucketBits, members: [{ listingId, revision }], more }` when `bucket` is named — the comparison a tool makes against its own copy of the shelf, and the contents of the bucket that disagrees ([event-sync-spec.md 4.1](sync/event-sync-spec.md)). |
 | `sold-prices` | `items` (≤ 500, id, identity.publicId, condition, language, printing, firstEdition) | `{ prices: [{ itemId, publicId, minEurCents, priceSource }], windowDays: 30 }`; exact sold facets first, CardTrader tile minimum if absent, null if neither exists |
-| `stock` | `listingId`, `targetQuantity` (0–99), `channel?` | `{ confirmed: true, listingId, quantity, status, changed }` |
-| `list` | `item`, `idempotencyKey`, `channel?`, `pricingGroupId?` / `pricingStrategyId?` (also per item) | `{ confirmed: true, listingId, stockMode: "absolute", created, matched? }`, plus `pricingGroupId` / `pricingStrategyId`, `priced`, `pricePkn`, `status`, `pricingError?` when the call named pricing — none of those pricing fields when `matched` is set |
-| `update` | `listingId`, `item` (any of `pricePkn` (exact, wins over cents), `priceEurCents`, `condition`, `language`, `printing`, `firstEdition`, `signed`, `altered`, `location`), `channel?` | `{ confirmed: true, listingId, changed, listing }` — `listing` is one `listings[]` entry, after the change |
-| `unlist` | `listingId`, `channel?` | `{ confirmed: true, listingId, changed }` |
+| `stock` | `listingId`, `targetQuantity` (0–99), `channel?`, `ifRevision?` | `{ confirmed: true, listingId, quantity, status, changed, revision }` |
+| `list` | `item`, `idempotencyKey`, `channel?`, `pricingGroupId?` / `pricingStrategyId?` (also per item) | `{ confirmed: true, listingId, stockMode: "absolute", created, matched?, revision }`, plus `pricingGroupId` / `pricingStrategyId`, `priced`, `pricePkn`, `status`, `pricingError?` when the call named pricing — none of those pricing fields when `matched` is set |
+| `update` | `listingId`, `item` (any of `pricePkn` (exact, wins over cents), `priceEurCents`, `condition`, `language`, `printing`, `firstEdition`, `signed`, `altered`, `location`), `channel?`, `ifRevision?` | `{ confirmed: true, listingId, changed, revision, listing }` — `listing` is one `listings[]` entry, the row as this write committed it, and `revision` is its number |
+| `unlist` | `listingId`, `channel?` | `{ confirmed: true, listingId, changed, revision }` |
 | `sales` | `cursor?`, `limit?` (100, ≤ 500) | `{ orders: [order], sales: [{ channel, externalId, quantity, orderRef, lineId, occurredAt }], cursor, more, oldest, truncated, eventsBeforeGrant }` — order events only; `sales` are the paid orders' lines, `externalId` being the listing id |
 | `events` | `cursor?`, `limit?` (100, ≤ 500) | `{ events: [envelope], cursor, more, oldest, truncated, eventsBeforeGrant }` — everything |
 
@@ -169,7 +170,128 @@ Rules worth knowing:
   nothing matching sold in that window.
 - **`channel`** is `pokoin` or absent. `cardmarket` answers
   `409 cardmarket_unlinked`: Pokoin has no Cardmarket account link.
-- Another seller's listing is `404`, exactly like one that does not exist.
+- **`revision` is the version of a copy.** Every listing row carries one. It comes from
+  one sequence shared by every listing on Pokoin, so a write gives the row a **higher**
+  number, never the *next* one, and the numbers of one seller's listings are not
+  consecutive: a gap says nothing, and neither does the distance between two numbers. A
+  write that moved none of the columns the number counts leaves it where it was — that
+  includes a write that moved the listing's pricing group and answered `changed: true`,
+  because a group is not part of the row. It is answered as a whole number in a
+  JSON string — `"revision": "184"` — because a JSON number above 2^53 loses digits
+  through a JavaScript reader. A tool keeps it with its copy of the listing.
+- **What a reply's `revision` does not say.** Two traps:
+  - `list` with `created: false` (a replayed `idempotencyKey`) and a `list` that answered
+    `matched` name a listing whose **contents** the call never sent — only its id and its
+    number. Read it with `listings` and `ids` before storing the number against a copy.
+  - A write **without** `ifRevision` answers the number the row holds when its transaction
+    committed, but
+    another writer may have changed other fields of the row just before it, and this call
+    neither knows nor tested that. So that number alone is no proof the tool's copy is
+    whole. Keep it as the copy's version only when the write named `ifRevision` — then the
+    row was tested against that number under the lock the write holds, and the row the
+    answer describes is that row as this write committed it, the same row the number was
+    read from — or take the whole `listing` that `update` answers. Otherwise wait for the listing
+    event, or read the listing.
+- **`ifRevision` names the copy a write replaces.** `stock` and `update` take it:
+  the number the tool's copy stands at. Absent, the write is what it always was —
+  no version is tested, so a row another writer moved still takes the change.
+  Present, the write stands on that version or on nothing: a row that has moved
+  answers `409` with code `revision_conflict`, and carries the row back in the
+  `listings` shape so the tool can point its copy at it —
+  `{ "error": …, "code": "revision_conflict", "meta": { "listing": { … } } }`.
+  Nothing else happens: the row is untouched, no event is made, no push is
+  queued, and nothing outside the row is asked. The number is tested before
+  `update` reaches anything else — the pricing checks, the seller's groups and the
+  CardTrader product are asked only once it holds — and again on the row read under
+  `for update` inside the write's transaction. That second test is the one that
+  decides: the row is held locked from it to the commit, so nothing can move it
+  between the test and the write and the statement that sets the row needs no third
+  test of the number. A whole number of 1 or more, as a number or as its text, is
+  accepted; `0`, a negative, a fraction, a boolean, an object, an array and text
+  that is no number answer `400`, and `"ifRevision": null` is the field not being
+  there.
+- **`missing` is gone; `hidden` is Pokoin's own doing.** `listings` with `ids`
+  answers every id it was given, and an id lands in one of the three lists only:
+  `listings` holds the ones that are this seller's and shown, `missing` every id
+  that no row of this seller answers at all — shown or hidden — so it is a listing
+  that is deleted, or never one, or another seller's, which has to read the same —
+  and `hidden` the ids that are this seller's but off the market while
+  `includeInactive` is not set. A tool treats `missing` as deleted, so a listing
+  Pokoin only took off the market must never land in it: with `includeInactive:
+  true` it comes back in `listings`, with the `status` that says which. At most 200
+  ids, in any order, repeats allowed; more than 200, or an entry that is not one of
+  the shapes below, is a `400`.
+- **An id is asked as it is answered.** An entry of `ids` is the 36-character hyphenated
+  uuid text, upper or lower case, and nothing else: braces, a `urn:uuid:` prefix, the
+  32-character form without hyphens, and text padded with spaces are all `400`, as is an
+  entry that is no text. Every answer gives the canonical **lower-case** text, so an id
+  a tool holds in another form is compared after lowering it — a shape this action would
+  have refused cannot be missed in its own answer.
+- **`includeInactive` belongs to `ids`, and to nothing else.** A paged `listings` — the
+  read without `ids` — never shows an inactive listing, whatever the caller sets. That is
+  the read's oldest rule, and `reconcile` counting those copies is not a contradiction of
+  it: a tool reaches an off-market copy through `reconcile`, whose buckets name it among
+  their members, and then through `ids` with `includeInactive: true`.
+- **`ids` is a comparison, not a page.** The answer carries `cursor` as `null`, because
+  there is no second half to ask for; `limit` has no effect beside `ids` and no clamp
+  bounds the answer, which is the whole list that was asked for, up to those 200. Without
+  `ids` the read pages by `cursor` and `limit` as it always has.
+- **Another seller's listing is `404`**, exactly like one that does not exist.
+
+### Repairing a copy that fell behind
+
+A tool that missed events — a webhook it never got, a laptop that was shut for a
+week — compares its copy with Pokoin's shelf in four calls and fixes only what
+differs. `reconcile` and `listings` are reads, so nothing is written until the
+last step.
+
+```text
+1  POST { "action": "reconcile", "bucketBits": 8 }
+   → { "buckets": [ { "b": 90, "n": 412, "fp": "-2531434180069103021" }, … ],
+       "total": 1180, "horizon": [ "4271", "8812" ], "bucketBits": 8 }
+   the tool folds its own copy the same way (spec 4.1) and finds the buckets whose
+   `fp` differs from what it computes — here `90`. `horizon` is where Pokoin's log
+   had finished when the digest was read, so a change after it is not a difference.
+   Both halves are whole numbers in a JSON string, written in decimal, for the same
+   reason `revision` is.
+
+2  POST { "action": "reconcile", "bucketBits": 8, "bucket": 90 }
+   → { "bucket": 90, "bucketBits": 8,
+       "members": [ { "listingId": "5a000000-…", "revision": "7" }, … ],
+       "more": false }
+   the ids of that shelf, in id order, at most 5,000 of them: `more` says the bucket
+   holds a page more and the tool narrows it with a wider `bucketBits`. Off-market
+   copies are among them, which is how a tool reaches one the paged read keeps back.
+
+3  POST { "action": "listings", "ids": [ "5a000000-…", … ], "includeInactive": true }
+   → { "listings": [ … ], "missing": [ … ], "hidden": [ … ] }
+   the rows it named, with the fields and the `revision` to store. A member whose
+   `revision` has moved past what step 2 read changed after the horizon: it is not a
+   difference to repair, the tool takes the row as it stands now and the next
+   comparison is the one that sees it. Above the horizon is the only direction waiting
+   works in: a change made while the account held no live token is counted into the
+   digest and written into no event of the log, so it sits below every horizon this
+   answer can name and no later cycle catches up with it. A mismatch at or below the
+   horizon is repaired here, and a tool that has just connected compares before it
+   starts deferring anything.
+
+4  the tool brings its own copy up to Pokoin's, and writes nothing back:
+   store every `listings[]` row of step 3 over the copy it matches, keeping its
+   `revision`, drop every id of `missing`, and mark every id of `hidden` off the
+   market. Pokoin is ahead of the copy where the two disagree, so an old copy is
+   never pushed over a row.
+
+   A change the tool made and has not sent yet is the one thing that does go back:
+   send it as `update` naming `ifRevision` of the row it now holds, so a shelf that
+   moved mid-repair answers `409 revision_conflict` instead of being written over —
+   the `listing` that refusal carries becomes the copy, and the change is applied
+   again on top of it.
+```
+
+The comparison costs one request for the whole shelf plus one page per bucket that
+disagrees, whatever the size of the shelf. Step 4 touches only the tool's own store,
+so it is safe to repeat whenever the two disagree again; the write it can lead to
+names a version, and a version that no longer holds changes nothing.
 
 ## Events and webhooks
 

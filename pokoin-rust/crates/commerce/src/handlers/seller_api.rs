@@ -617,6 +617,74 @@ fn no_pricing() -> Value {
     })
 }
 
+/// A change number as the contract sends it: the digits of a whole number in a JSON
+/// string. `bigint` does not survive a JavaScript reader, and a float reader loses every
+/// digit above 2^53, so 4.1's `fp` and every `revision` travel as text (4.1, 6.1).
+fn revision_text(value: &Value) -> Value {
+    value
+        .as_i64()
+        .map(|revision| json!(revision.to_string()))
+        .unwrap_or(Value::Null)
+}
+
+/// 6.1's number off a write: what the writing statement's own `returning` left on the row.
+/// `None` when no row was written, which the reply answers with no `revision`.
+fn revision_of(revision: Option<i64>) -> Value {
+    revision
+        .map(|revision| json!(revision.to_string()))
+        .unwrap_or(Value::Null)
+}
+
+/// 6.2's `ifRevision`: the change number the tool believes the row stands at, so the write
+/// replaces that version and no other. Absent, the write is what it always was. A JSON number
+/// or its text, of 1 or more; a fraction, a boolean, `0`, a negative and text that is no
+/// number are all 400 — a test that silently compares nothing is worse than a refused call.
+#[allow(clippy::result_large_err)]
+fn if_revision(body: &Value) -> Result<Option<i64>, ApiError> {
+    if body["ifRevision"].is_null() {
+        return Ok(None);
+    }
+    half_whole(&body["ifRevision"])
+        .filter(|revision| *revision > 0)
+        .map(Some)
+        .ok_or_else(|| ApiError::bad_request("ifRevision must be a whole number of 1 or more."))
+}
+
+/// 6.2's answer: the row does not stand where the tool named, so nothing was written, no event
+/// was made and no queue row was left. `listing` is the row as it now stands, in the read shape,
+/// off the row the write itself read — the enrichments a `listings` read adds (sold minimums,
+/// pricing group, external key) would mean calling the price store to answer a refused write.
+fn revision_conflict(row: &Value) -> ApiError {
+    ApiError::conflict("This listing changed after the revision named by ifRevision.")
+        .with_code("revision_conflict")
+        .with_meta(json!({ "listing": tool_listing(row, &HashMap::new(), &HashMap::new(), &HashMap::new()) }))
+}
+
+/// 6.2's answer off the write's own report: the row had moved between the read and the lock the
+/// write takes, so it is read back whole. The number the refusal carries is the row's, never the
+/// one that was named. A row that is gone by then answers 404, as it does everywhere else: a
+/// deleted listing is not a version the tool can rebase onto. A read that failed is the error it
+/// is, never an empty row dressed up as a refusal.
+#[allow(clippy::result_large_err)]
+async fn revision_clash(
+    state: &DomainState,
+    grant: &Grant,
+    uuid: uuid::Uuid,
+) -> Result<ApiError, ApiError> {
+    let row = sqlx::query_scalar::<_, Value>(
+        "select to_jsonb(l) from public.marketplace_user_listings l where l.id = $1 and l.seller_uid = $2",
+    )
+    .bind(uuid)
+    .bind(&grant.seller_uid)
+    .fetch_optional(state.write_db())
+    .await
+    .map_err(api::store_error)?;
+    Ok(match row {
+        Some(row) => revision_conflict(&row),
+        None => ApiError::not_found("Listing not found for this seller."),
+    })
+}
+
 fn tool_listing(
     row: &Value,
     sold: &HashMap<SoldVariantKey, i64>,
@@ -645,6 +713,8 @@ fn tool_listing(
         "language": row["language"],
         "quantity": row["quantity_available"],
         "status": row["status"],
+        // 6.1: the number this row stands at, so a tool always holds a base.
+        "revision": revision_text(&row["revision"]),
         "pricePkn": live::json_number(if price_pkn.is_finite() { price_pkn } else { 0.0 }),
         "priceEurCents": live::json_number(if price_pkn.is_finite() { (price_pkn / PKN_PER_EUR_CENT as f64).round() } else { 0.0 }),
         "reverse": row["reverse"] == true,
@@ -671,36 +741,243 @@ fn tool_listing(
     out
 }
 
-/// The seller's live and sold-out listings, keyset-paged by id.
+/// Ids one `listings` read may name (4.4): a bucket's contents, read back as whole rows.
+const LISTINGS_MAX_IDS: usize = 200;
+
+/// One id of `ids`: the 36-character hyphenated uuid, upper or lower case. `Uuid::parse_str` takes more
+/// than that — `{…}` braces, a `urn:uuid:` prefix, the 32-character hyphenless form, space padding — and
+/// every answer is the canonical lower-case text, so a tool that sent one of those forms would find its
+/// id in neither `listings` nor `missing` nor `hidden` and read its listing as gone (4.4).
+fn asked_id(text: &str) -> Option<uuid::Uuid> {
+    let shaped = text.len() == 36
+        && text
+            .bytes()
+            .all(|byte| byte == b'-' || byte.is_ascii_hexdigit());
+    if !shaped {
+        return None;
+    }
+    uuid::Uuid::parse_str(text).ok()
+}
+
+/// The ids a `listings` call asked for. Absent, the read pages as it always has and answers
+/// no `missing`: an id list is what makes the answer a comparison. More than
+/// [`LISTINGS_MAX_IDS`], an entry that is no uuid and a value that is no list are all 400.
+/// A repeated id is asked once: it is one listing, and it comes back once.
+#[allow(clippy::result_large_err)]
+fn asked_ids(body: &Value) -> Result<Option<Vec<uuid::Uuid>>, ApiError> {
+    let bad = |why: &str| ApiError::bad_request(why.to_string());
+    match &body["ids"] {
+        Value::Null => Ok(None),
+        Value::Array(items) => {
+            if items.len() > LISTINGS_MAX_IDS {
+                return Err(bad("Ask for at most 200 listing ids in one call."));
+            }
+            let mut ids = Vec::with_capacity(items.len());
+            for item in items {
+                let id = item.as_str().and_then(asked_id).ok_or_else(|| {
+                    bad("Every id of `ids` must be a listing uuid, as `listings` answered it.")
+                })?;
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+            Ok(Some(ids))
+        }
+        _ => Err(bad("`ids` is a list of listing ids.")),
+    }
+}
+
+/// The seller's live and sold-out listings, keyset-paged by id; with `ids`, exactly the
+/// listings of that list (4.4).
 async fn listings(state: &DomainState, grant: &Grant, body: &Value) -> Result<Value, ApiError> {
-    let cursor = uuid::Uuid::parse_str(&text_field(body, &["cursor"], 80)).ok();
-    let limit = listings_limit(&body["limit"]);
-    let rows: Vec<Value> = sqlx::query_scalar(
-        "select to_jsonb(l) from public.marketplace_user_listings l where seller_uid = $1 \
-         and status in ('active', 'paused', 'sold_out') and ($2::uuid is null or id > $2) order by id limit $3",
-    )
-    .bind(&grant.seller_uid)
-    .bind(cursor)
-    .bind(limit)
-    .fetch_all(state.write_db())
-    .await?;
-    let next = if rows.len() as i64 == limit { rows.last().map(|row| row["id"].clone()) } else { None };
+    let asked = asked_ids(body)?;
+    let (rows, next, mut out) = match &asked {
+        None => {
+            let cursor = uuid::Uuid::parse_str(&text_field(body, &["cursor"], 80)).ok();
+            let limit = listings_limit(&body["limit"]);
+            let rows: Vec<Value> = sqlx::query_scalar(
+                "select to_jsonb(l) from public.marketplace_user_listings l where seller_uid = $1 \
+                 and status in ('active', 'paused', 'sold_out') and ($2::uuid is null or id > $2) order by id limit $3",
+            )
+            .bind(&grant.seller_uid)
+            .bind(cursor)
+            .bind(limit)
+            .fetch_all(state.write_db())
+            .await?;
+            let next = if rows.len() as i64 == limit {
+                rows.last().map(|row| row["id"].clone())
+            } else {
+                None
+            };
+            (rows, next, json!({}))
+        }
+        Some(ids) => {
+            // No status filter here: 4.4 sorts the rows it cannot see from the ones it
+            // hides, and only the seller's own rows come out of this query at all.
+            let rows: Vec<Value> = sqlx::query_scalar(
+                "select to_jsonb(l) from public.marketplace_user_listings l \
+                  where seller_uid = $1 and l.id = any($2::uuid[]) order by l.id",
+            )
+            .bind(&grant.seller_uid)
+            .bind(ids)
+            .fetch_all(state.write_db())
+            .await?;
+            (rows, None, json!({}))
+        }
+    };
+    // 4.4's one split, made before any enrichment read: a row of this seller is shown by this
+    // call or hidden by it, never both, and `missing` is only ever an id no row answers.
+    let held: Vec<String> = rows.iter().map(|row| live::field(row, "id", 80)).collect();
+    let hide = asked.is_some() && !bool_field(body, "includeInactive").unwrap_or(false);
+    let (rows, hidden) = split_hidden(rows, hide);
     let ids: Vec<uuid::Uuid> =
         rows.iter().filter_map(|row| uuid::Uuid::parse_str(&live::field(row, "id", 80)).ok()).collect();
     let external = external_keys(state, grant.id, &ids).await;
     let links = ct_product_links(state, &grant.seller_uid, &ids).await;
     let sold = last_sold_minimums(state, &rows).await;
     let pricing = listing_pricing(state, &grant.seller_uid, &ids).await;
-    Ok(json!({
-        "listings": rows
+    let entries = rows
+        .iter()
+        .map(|row| {
+            let mut listing = tool_listing(row, &sold, &external, &pricing);
+            listing["ctProductId"] = listing_ct_product(row, &links)
+                .map(Value::String)
+                .unwrap_or(Value::Null);
+            listing
+        })
+        .collect::<Vec<_>>();
+    out["listings"] = json!(entries);
+    out["cursor"] = next.unwrap_or(Value::Null);
+    if let Some(asked) = asked {
+        out["missing"] = json!(asked
             .iter()
-            .map(|row| {
-                let mut listing = tool_listing(row, &sold, &external, &pricing);
-                listing["ctProductId"] = listing_ct_product(row, &links).map(Value::String).unwrap_or(Value::Null);
-                listing
-            })
-            .collect::<Vec<_>>(),
-        "cursor": next.unwrap_or(Value::Null),
+            .map(|id| id.to_string())
+            .filter(|id| !held.contains(id))
+            .collect::<Vec<_>>());
+        out["hidden"] = json!(hidden);
+    }
+    Ok(out)
+}
+
+/// The rows a listing read shows, and the ids it hides: the seller's own `inactive` listings, when
+/// the call did not ask for them (`includeInactive`, 4.4). Only the read with `ids` hides anything:
+/// the paged one filters on `status` in its own statement.
+fn split_hidden(rows: Vec<Value>, hide_inactive: bool) -> (Vec<Value>, Vec<String>) {
+    if !hide_inactive {
+        return (rows, Vec::new());
+    }
+    let hidden = rows
+        .iter()
+        .filter(|row| live::field(row, "status", 20) == "inactive")
+        .map(|row| live::field(row, "id", 80))
+        .collect();
+    let shown = rows
+        .into_iter()
+        .filter(|row| live::field(row, "status", 20) != "inactive")
+        .collect();
+    (shown, hidden)
+}
+
+/// The bucket width a `reconcile` answers with when the call names none: 8, so 256 buckets
+/// (4.1). One value per cycle on both sides, 1 to 16.
+const BUCKET_BITS_DEFAULT: i64 = 8;
+/// Members one bucket read answers. A low `bucketBits` can put a seller's whole shelf in one
+/// bucket, so the read cuts it and says so; the repair asks again with a wider `bucketBits`.
+const BUCKET_MEMBER_LIMIT: i64 = 5_000;
+
+/// 4.1's first form, in **one statement**: the digest of every listing of the seller and the
+/// position the log had been read to, so both halves of the answer are measured against one
+/// snapshot. A listing row with no status filter (2.6: a sold-out or inactive copy stays in),
+/// the bucket from the leading hex characters of the id text, the term from `md5` of the id
+/// and its revision, `fp` the xor of the terms as signed 64-bit text, and only the buckets that
+/// hold a listing. `horizon` is the highest finished position of this seller's log, the pair of
+/// zeros when it holds none.
+const RECONCILE_SQL: &str = "with listed as ( \
+       select l.id::text as id, l.revision::text as revision \
+         from public.marketplace_user_listings l where l.seller_uid = $1 \
+     ), digest as ( \
+       select (substring(('x' || substr(id, 1, 4))::bit(16) from 1 for $2::int))::int as bucket, \
+              bit_xor(('x' || left(md5(id || ':' || revision), 16))::bit(64)::bigint) as fp, \
+              count(*)::bigint as n \
+         from listed group by 1 \
+     ), ahead as ( \
+       select transaction, id from public.seller_api_events \
+        where seller_uid = $1 and transaction < pg_snapshot_xmin(pg_current_snapshot()) \
+        order by transaction desc, id desc limit 1 \
+     ) \
+     select jsonb_build_object( \
+              'buckets', coalesce((select jsonb_agg(jsonb_build_object( \
+                                      'b', digest.bucket, 'n', digest.n, 'fp', digest.fp::text) \
+                                order by digest.bucket) from digest), '[]'::jsonb), \
+              'total', coalesce((select sum(digest.n) from digest), 0)::bigint, \
+              'horizon', coalesce((select jsonb_build_array(ahead.transaction::text, ahead.id::text) \
+                                   from ahead), jsonb_build_array('0', '0')) \
+            ) as reconcile";
+
+/// `bucketBits`: a whole number of 1 to 16, sent as a JSON number or as its text, 8 when the
+/// call names none. Anything else — a fraction, a boolean, a text that is no number, 0, 17 —
+/// changes the buckets on both sides of a comparison, so it is refused rather than guessed.
+#[allow(clippy::result_large_err)]
+fn bucket_bits(body: &Value) -> Result<i64, ApiError> {
+    if body["bucketBits"].is_null() {
+        return Ok(BUCKET_BITS_DEFAULT);
+    }
+    let bits = half_whole(&body["bucketBits"])
+        .filter(|bits| (1..=16).contains(bits))
+        .ok_or_else(|| ApiError::bad_request("bucketBits must be a whole number of 1 to 16."))?;
+    Ok(bits)
+}
+
+/// 4.1: the comparison, and the contents of one bucket. The first form is the whole digest;
+/// the second names a bucket's listings, which a tool cannot ask for by id because a copy it
+/// never heard of has no id in its hands.
+#[allow(clippy::result_large_err)]
+async fn reconcile(state: &DomainState, grant: &Grant, body: &Value) -> Result<Value, ApiError> {
+    let bits = bucket_bits(body)?;
+    let db = state.write_db();
+    if body["bucket"].is_null() {
+        let mut out = sqlx::query(RECONCILE_SQL)
+            .bind(&grant.seller_uid)
+            .bind(bits as i32)
+            .fetch_one(db)
+            .await?
+            .try_get::<Value, _>("reconcile")?;
+        // The width this answer was cut at, so a cycle that compares against it records the
+        // same number it compared with.
+        out["bucketBits"] = json!(bits);
+        return Ok(out);
+    }
+    let buckets = 1i64 << bits;
+    let bucket = half_whole(&body["bucket"])
+        .filter(|bucket| *bucket < buckets)
+        .ok_or_else(|| {
+            ApiError::bad_request(format!(
+                "bucket must be a whole number below {buckets} at this bucketBits."
+            ))
+        })?;
+    // Id order, one past the cut, so `more` is known without a second read (3.3's page rule).
+    let rows = sqlx::query_as::<_, (String, i64)>(
+        "select l.id::text, l.revision from public.marketplace_user_listings l \
+          where l.seller_uid = $1 \
+            and (substring(('x' || substr(l.id::text, 1, 4))::bit(16) from 1 for $2::int))::int = $3::int \
+          order by l.id limit $4",
+    )
+    .bind(&grant.seller_uid)
+    .bind(bits as i32)
+    .bind(bucket as i32)
+    .bind(BUCKET_MEMBER_LIMIT + 1)
+    .fetch_all(db)
+    .await?;
+    let members = rows
+        .iter()
+        .take(BUCKET_MEMBER_LIMIT as usize)
+        .map(|(id, revision)| json!({ "listingId": id, "revision": revision.to_string() }))
+        .collect::<Vec<_>>();
+    Ok(json!({
+        "bucket": bucket,
+        "bucketBits": bits,
+        "members": members,
+        "more": rows.len() as i64 > BUCKET_MEMBER_LIMIT,
     }))
 }
 
@@ -738,27 +1015,51 @@ pub fn stock_patch(current: i64, status: &str, target: i64) -> Result<Option<Val
 /// Set a listing's absolute quantity. Repeating the call changes nothing.
 async fn stock(state: &DomainState, grant: &Grant, body: &Value) -> Result<Value, ApiError> {
     only_pokoin(body)?;
+    let if_revision = if_revision(body)?;
     let id = text_field(body, &["listingId"], 80);
     let uuid = uuid::Uuid::parse_str(&id).map_err(|_| ApiError::bad_request("Listing id invalid."))?;
     let target = live::number(&body["targetQuantity"]);
     if !target.is_finite() || target.fract() != 0.0 || !(0.0..=99.0).contains(&target) {
         return Err(ApiError::bad_request("targetQuantity must be between 0 and 99."));
     }
-    let row = sqlx::query(
-        "select quantity_available, status, price_pkn::float8 AS price_pkn from public.marketplace_user_listings where id = $1 and seller_uid = $2",
+    // The whole row, not the three fields the count needs: 6.2's refusal is answered with the
+    // listing as it stands, and 6.1's number is one of its columns.
+    let row = sqlx::query_scalar::<_, Value>(
+        "select to_jsonb(l) from public.marketplace_user_listings l where l.id = $1 and l.seller_uid = $2",
     )
     .bind(uuid)
     .bind(&grant.seller_uid)
     .fetch_optional(state.write_db())
     .await?
     .ok_or_else(|| ApiError::not_found("Listing not found for this seller."))?;
-    let current = i64::from(row.try_get::<i32, _>("quantity_available")?);
-    let status: String = row.try_get("status")?;
+    let current = row["quantity_available"].as_i64().unwrap_or(0);
+    let status = live::field(&row, "status", 20);
+    // 6.2: the named version is tested before the row is written and before anything else.
+    if if_revision.is_some() && row["revision"].as_i64() != if_revision {
+        return Err(revision_conflict(&row));
+    }
     let Some(mut patch) = stock_patch(current, &status, target as i64)? else {
-        return Ok(json!({ "confirmed": true, "listingId": id, "quantity": current, "status": status, "changed": false }));
+        return Ok(json!({
+            "confirmed": true, "listingId": id, "quantity": current, "status": status,
+            "changed": false, "revision": revision_text(&row["revision"]),
+        }));
     };
-    if row.try_get::<f64, _>("price_pkn")? <= 0.0 && patch["status"] == "active" { patch["status"] = json!("paused"); }
-    let listing = super::listings::update_listing(state, &seller_claims(grant), &uuid.to_string(), &patch).await?;
+    if live::number(&row["price_pkn"]) <= 0.0 && patch["status"] == "active" {
+        patch["status"] = json!("paused");
+    }
+    let written = super::listings::update_listing_written(
+        state,
+        &seller_claims(grant),
+        &uuid.to_string(),
+        &patch,
+        &super::pricer::GroupGuard::None,
+        if_revision,
+    )
+    .await?;
+    if written.conflict {
+        return Err(revision_clash(state, grant, uuid).await?);
+    }
+    let listing = written.listing;
     let quantity = live::number(&listing["quantityAvailable"]);
     if !quantity.is_finite() {
         return Err(ApiError::internal("Pokoin did not confirm the stock update."));
@@ -769,6 +1070,7 @@ async fn stock(state: &DomainState, grant: &Grant, body: &Value) -> Result<Value
         "quantity": quantity as i64,
         "status": listing["status"],
         "changed": true,
+        "revision": revision_of(written.revision),
     }))
 }
 
@@ -1005,6 +1307,19 @@ async fn shelf_listing_for_ct_product(
     .await
 }
 
+/// The number a listing row stands at, for a reply that names a listing this call did not write
+/// (6.1): a `list` that adopts a shelf listing, so the tool holds a base for it too.
+async fn row_revision(state: &DomainState, id: uuid::Uuid) -> Option<i64> {
+    sqlx::query_scalar::<_, i64>(
+        "select revision from public.marketplace_user_listings where id = $1",
+    )
+    .bind(id)
+    .fetch_optional(state.write_db())
+    .await
+    .ok()
+    .flatten()
+}
+
 /// Create a listing from a tool's item, at most once per idempotency key.
 ///
 /// The key row is claimed first (`seller_api_listing_keys`), and the listing
@@ -1025,20 +1340,23 @@ async fn list(state: &DomainState, grant: &Grant, body: &Value) -> Result<Value,
         return Err(ApiError::bad_request("idempotencyKey is required."));
     }
     let db = state.write_db();
+    // The key's listing and the number that row stands at: a replayed call answers the same
+    // listing, and a tool needs the version it holds to write against it (6.1).
     let bound = || async {
-        sqlx::query_scalar::<_, Option<uuid::Uuid>>(
-            "select listing_id from public.seller_api_listing_keys where grant_id = $1 and idempotency_key = $2",
+        sqlx::query_as::<_, (Option<uuid::Uuid>, Option<i64>)>(
+            "select k.listing_id, l.revision from public.seller_api_listing_keys k \
+               left join public.marketplace_user_listings l on l.id = k.listing_id \
+              where k.grant_id = $1 and k.idempotency_key = $2",
         )
         .bind(grant.id)
         .bind(&key)
         .fetch_optional(db)
         .await
         .map_err(api::store_error)
-        .map(Option::flatten)
     };
-    let existing = |id: uuid::Uuid| json!({ "confirmed": true, "listingId": id.to_string(), "stockMode": "absolute", "created": false });
-    if let Some(id) = bound().await? {
-        return Ok(existing(id));
+    let existing = |id: uuid::Uuid, revision: Option<i64>| json!({ "confirmed": true, "listingId": id.to_string(), "stockMode": "absolute", "created": false, "revision": revision_of(revision) });
+    if let Some((Some(id), revision)) = bound().await? {
+        return Ok(existing(id, revision));
     }
     let (name, country) = seller_profile(state, &grant.seller_uid).await;
     // A refused item never claims its key.
@@ -1075,7 +1393,7 @@ async fn list(state: &DomainState, grant: &Grant, body: &Value) -> Result<Value,
             // Another attempt bound the key first: that listing.
             let id = match claimed.flatten() {
                 Some(id) => id,
-                None => bound().await?.unwrap_or(id),
+                None => bound().await?.and_then(|(id, _)| id).unwrap_or(id),
             };
             // The product is now known to be this shelf row: link it, so later
             // calls match it even when the import row changes hands. The key
@@ -1092,7 +1410,7 @@ async fn list(state: &DomainState, grant: &Grant, body: &Value) -> Result<Value,
             {
                 tracing::warn!(%error, product = %product, "seller api: ct product match not linked");
             }
-            let mut answer = existing(id);
+            let mut answer = existing(id, row_revision(state, id).await);
             answer["matched"] = json!("cardtrader_product");
             return Ok(answer);
         }
@@ -1125,13 +1443,13 @@ async fn list(state: &DomainState, grant: &Grant, body: &Value) -> Result<Value,
         Some((grant.id, key.as_str())),
     )
     .await;
-    let listing = match created {
-        Ok(listing) => listing,
+    let written = match created {
+        Ok(written) => written,
         // Another attempt with this key bound its row first: that listing.
         Err(error) if error.code.as_deref() == Some("list_key_bound") => {
             return match bound().await? {
-                Some(id) => Ok(existing(id)),
-                None => Err(error),
+                Some((Some(id), revision)) => Ok(existing(id, revision)),
+                _ => Err(error),
             };
         }
         // Refused before or by the insert: nothing exists, free the key.
@@ -1147,6 +1465,7 @@ async fn list(state: &DomainState, grant: &Grant, body: &Value) -> Result<Value,
         }
         Err(error) => return Err(error),
     };
+    let listing = written.listing;
     let id = uuid::Uuid::parse_str(&live::field(&listing, "id", 80))
         .map_err(|_| ApiError::internal("Pokoin did not confirm the listing."))?;
     let mut out = json!({
@@ -1155,6 +1474,7 @@ async fn list(state: &DomainState, grant: &Grant, body: &Value) -> Result<Value,
         "stockMode": "absolute",
         "created": true,
         "quantity": listing["quantityAvailable"],
+        "revision": revision_of(written.revision),
     });
     // The listing exists and the key is bound: pricing never undoes that.
     if pricing != super::pricer::BatchPricing::None {
@@ -1162,6 +1482,8 @@ async fn list(state: &DomainState, grant: &Grant, body: &Value) -> Result<Value,
         if let Some(object) = out.as_object_mut() {
             object.extend(priced.as_object().cloned().unwrap_or_default());
             // Priced by the seller's account default, not the item or the call.
+            // `revision` came with the pricing when it wrote a row, and the create's number
+            // stands when it wrote none (6.1): no second read of a row this call can move.
             object.insert("pricingFromAccountDefault".into(), json!(from_account));
         }
     }
@@ -1221,18 +1543,37 @@ async fn price_listed_item(
         BatchPricing::None => json!({}),
     };
     let ids = [id];
+    let keyed = id.to_string();
     let result = if unpriced {
-        pricing.price_new_listings(state, uid, &ids).await.map(|plan| plan["applied"].as_u64().unwrap_or(0) > 0)
+        // The run hands over the change number of every listing it wrote, off the statement that
+        // wrote it (6.1): this call takes its own from that map, so the version it hands over names
+        // a row it saw, never a number read back after some other writer moved the row. The plan's
+        // JSON carries no number: it would hold one entry per listing of the whole shelf.
+        pricing
+            .price_new_listings(state, uid, &ids)
+            .await
+            .map(|(plan, mut revisions)| {
+                (
+                    plan["applied"].as_u64().unwrap_or(0) > 0,
+                    revisions.remove(&keyed),
+                )
+            })
     } else if let BatchPricing::Group(group) = pricing {
         pokoin_external::pricing_store::add_members(state.write_db(), uid, group, &ids)
             .await
-            .map(|_| false)
+            .map(|_| (false, None))
             .map_err(super::pricer::from_external)
     } else {
-        Ok(false)
+        Ok((false, None))
     };
     match result {
-        Ok(priced) => out["priced"] = json!(priced),
+        Ok((priced, revision)) => {
+            out["priced"] = json!(priced);
+            // No key when the pricing wrote no row: then the create's number stands.
+            if let Some(revision) = revision {
+                out["revision"] = json!(revision.to_string());
+            }
+        }
         Err(error) => {
             out["priced"] = json!(false);
             out["pricingError"] = json!(error.message);
@@ -1830,6 +2171,7 @@ fn patch_differs(row: &Value, patch: &Value) -> bool {
 /// sync stay identical to a seller editing by hand.
 async fn update(state: &DomainState, grant: &Grant, body: &Value) -> Result<Value, ApiError> {
     only_pokoin(body)?;
+    let if_revision = if_revision(body)?;
     let id = text_field(body, &["listingId"], 80);
     let uuid = listing_uuid(&id)?;
     if !body["item"].is_object() {
@@ -1837,6 +2179,11 @@ async fn update(state: &DomainState, grant: &Grant, body: &Value) -> Result<Valu
     }
     let mut patch = update_patch(&body["item"])?;
     let row = seller_listing_row(state, &grant.seller_uid, uuid).await?;
+    // 6.2 before the group is checked and before the price store is asked: a version that does
+    // not hold writes nothing, and gets as far as no other service.
+    if if_revision.is_some() && row["revision"].as_i64() != if_revision {
+        return Err(revision_conflict(&row));
+    }
     activate_priced(&row, &mut patch);
     if !matches!(live::field(&row, "status", 20).as_str(), "active" | "paused" | "sold_out") {
         return Err(ApiError::conflict("This listing was removed on Pokoin.").with_code("listing_removed"));
@@ -1866,15 +2213,22 @@ async fn update(state: &DomainState, grant: &Grant, body: &Value) -> Result<Valu
     let mut outcome = super::pricer::GroupOutcome::default();
     let row = if differs || movement != super::pricer::GroupMove::Keep {
         let guard = super::pricer::GroupGuard::Manual { named, may_join: true };
-        outcome = super::listings::update_listing_guarded(state, &seller_claims(grant), &uuid.to_string(), &patch, &guard)
-            .await?
-            .1;
-        // The marketplace update returns its public shape; read the raw row
-        // back for the tool's listing shape.
-        sqlx::query_scalar::<_, Value>("select to_jsonb(l) from public.marketplace_user_listings l where id = $1")
-            .bind(uuid)
-            .fetch_one(state.write_db())
-            .await?
+        let written = super::listings::update_listing_written(
+            state,
+            &seller_claims(grant),
+            &uuid.to_string(),
+            &patch,
+            &guard,
+            if_revision,
+        )
+        .await?;
+        if written.conflict {
+            return Err(revision_clash(state, grant, uuid).await?);
+        }
+        outcome = written.group;
+        // The row this write committed answers, and with it the number beside it: a row read after the
+        // commit is a row some other write may have moved on, whose pair never existed (6.1, 6.2).
+        written.row
     } else {
         row
     };
@@ -1887,6 +2241,7 @@ async fn update(state: &DomainState, grant: &Grant, body: &Value) -> Result<Valu
         "changed": differs || outcome.moved,
         // The group this update took the listing out of, else null.
         "leftPricingGroupId": outcome.left.map(|(id, _)| id),
+        "revision": revision_text(&row["revision"]),
         "listing": tool_listing(&row, &sold, &external, &pricing),
     }))
 }
@@ -1900,16 +2255,24 @@ async fn unlist(state: &DomainState, grant: &Grant, body: &Value) -> Result<Valu
     let uuid = listing_uuid(&id)?;
     let row = seller_listing_row(state, &grant.seller_uid, uuid).await?;
     if live::field(&row, "status", 20) == "inactive" {
-        return Ok(json!({ "confirmed": true, "listingId": id, "changed": false }));
+        return Ok(json!({
+            "confirmed": true, "listingId": id, "changed": false,
+            "revision": revision_text(&row["revision"]),
+        }));
     }
-    super::listings::update_listing(
+    let written = super::listings::update_listing_written(
         state,
         &seller_claims(grant),
         &uuid.to_string(),
         &json!({ "status": "inactive", "quantityAvailable": 0 }),
+        &super::pricer::GroupGuard::None,
+        None,
     )
     .await?;
-    Ok(json!({ "confirmed": true, "listingId": id, "changed": true }))
+    Ok(json!({
+        "confirmed": true, "listingId": id, "changed": true,
+        "revision": revision_of(written.revision),
+    }))
 }
 
 /// A paid order as the flat sale lines an inventory tool records: the listing
@@ -2262,6 +2625,7 @@ async fn connector(state: &DomainState, headers: &HeaderMap, bytes: &Bytes, card
             })
         }
         "listings" => listings(state, &grant, &body).await?,
+        "reconcile" => reconcile(state, &grant, &body).await?,
         "stock" => stock(state, &grant, &body).await?,
         "list" => list(state, &grant, &body).await?,
         "update" => update(state, &grant, &body).await?,
@@ -2276,7 +2640,7 @@ async fn connector(state: &DomainState, headers: &HeaderMap, bytes: &Bytes, card
 
 /// Every connector action (`connector` dispatches on these).
 #[cfg(test)]
-const ACTIONS: [&str; 18] = [
+const ACTIONS: [&str; 19] = [
     "connect",
     "info",
     "scan-settings",
@@ -2288,6 +2652,7 @@ const ACTIONS: [&str; 18] = [
     "locations",
     "webhook",
     "listings",
+    "reconcile",
     "stock",
     "list",
     "update",
@@ -2296,6 +2661,25 @@ const ACTIONS: [&str; 18] = [
     "sales",
     "events",
 ];
+
+/// The contract and the dispatch are one list: an action that works but is nowhere written is an
+/// action no tool finds. The pricing actions are written in the pricer contract, so both pages
+/// together are what an action has to be named in.
+#[cfg(test)]
+#[test]
+fn every_action_is_documented() {
+    let named = [
+        include_str!("../../../../../docs/SELLER_API.md"),
+        include_str!("../../../../../docs/pricer-cardrails-contract.md"),
+    ]
+    .join("\n");
+    for action in ACTIONS {
+        assert!(
+            named.contains(&format!("`{action}`")),
+            "`{action}` is dispatched but no contract page names it"
+        );
+    }
+}
 
 /// The action a connector call names. Long enough for every action: at 20
 /// characters `pricing-strategy-save` and `pricing-strategy-delete` were cut
