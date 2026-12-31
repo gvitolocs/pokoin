@@ -8,6 +8,7 @@ import {
   fetchCompetitiveDecklist,
   FORMAT_LABEL,
   isLimitlessSourceUrl,
+  limitlessUrl,
   placeSuffix,
 } from '@market/competitive.js';
 import {
@@ -22,7 +23,7 @@ import { formatFiatFromPkn, formatLocalFromPkn, formatPkn } from '@market/pkn.js
 import { createViewMorph } from '../lib/view-morph.js';
 import CardArt from '../components/CardArt.jsx';
 import CopyFeedback from '../components/CopyFeedback.jsx';
-import CompetitiveNav, { CompLoading, Flag, NotInSnapshot, PlaceBadge, useAsync } from '../components/CompetitiveNav.jsx';
+import CompetitiveNav, { CompLoading, EmptyDecklistPanel, Flag, NotInSnapshot, PlaceBadge, useAsync } from '../components/CompetitiveNav.jsx';
 import { buyerCurrency, buyerFormat } from '../stores/buyer.js';
 import { addCartItem } from '../stores/cart.js';
 
@@ -451,6 +452,9 @@ export default function CompetitiveDecklist() {
       <Show when={res.data()} fallback={<NotInSnapshot>That decklist was not found.</NotInSnapshot>}>
         {(payload) => {
           const list = () => payload().decklist;
+          const hasCards = () => allRows().length > 0;
+          const archetypeHref = () => (list().deck ? gameHref(`/marketplace/competitive/decks/${list().deck}`) : '');
+          const limitlessHref = () => limitlessUrl(list().sourceUrl, game().id);
           const sellHref = () => gameHref(`/marketplace/competitive/decklists/${list().id}/sell`);
           const deckPrice = () => {
             if (summary().fullDeckPkn > 0) return moneyParts(summary().fullDeckPkn);
@@ -484,7 +488,7 @@ export default function CompetitiveDecklist() {
                 <span>List {list().id}</span>
               </nav>
 
-              <section class="deck-hero">
+              <section class={['deck-hero', { 'is-empty': !hasCards() }]}>
                 <Show when={showcase().length > 0}>
                   <div class="deck-hero-fan" aria-hidden="true">
                     <For each={showcase()}>
@@ -505,7 +509,9 @@ export default function CompetitiveDecklist() {
                     <Show when={list().format}>
                       <span class="deck-meta-pill">{FORMAT_LABEL[list().format] || list().format}</span>
                     </Show>
-                    <span class="deck-meta-pill">{summary().totalCopies} cards · {summary().uniqueCards} unique</span>
+                    <Show when={hasCards()}>
+                      <span class="deck-meta-pill">{summary().totalCopies} cards · {summary().uniqueCards} unique</span>
+                    </Show>
                   </div>
 
                   <h2 class="deck-hero-title">{list().deckName || 'Decklist'}</h2>
@@ -542,7 +548,8 @@ export default function CompetitiveDecklist() {
                   </p>
                 </div>
 
-                <div class="deck-hero-commerce">
+                <Show when={hasCards()}>
+                  <div class="deck-hero-commerce">
                   <div class="deck-price-box">
                     <div class="deck-price-head">
                       <span class="deck-price-kicker">Full deck price</span>
@@ -604,8 +611,17 @@ export default function CompetitiveDecklist() {
                       </button>
                     </div>
                   </div>
-                </div>
+                  </div>
+                </Show>
               </section>
+
+              <Show when={!hasCards()}>
+                <EmptyDecklistPanel
+                  archetypeHref={archetypeHref()}
+                  archetypeLabel={list().deckName}
+                  limitlessHref={limitlessHref()}
+                />
+              </Show>
 
               <Show when={cartBanner()}>
                 {(b) => (
@@ -623,6 +639,7 @@ export default function CompetitiveDecklist() {
                 )}
               </Show>
 
+              <Show when={hasCards()}>
               <div class="deck-toolbar">
                 <div class="deck-comp-bar-wrap">
                   <div class="deck-comp-bar" aria-label="Deck composition">
@@ -729,6 +746,7 @@ export default function CompetitiveDecklist() {
                   )}
                 </For>
               </div>
+              </Show>
             </div>
           );
         }}

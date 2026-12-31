@@ -1,5 +1,6 @@
 import { createEffect, For, Show } from 'solid-js';
 import {
+  cleanFormatLabel,
   FORMAT,
   fetchCompetitiveOverview,
   parseFeaturedResult,
@@ -12,16 +13,29 @@ import { DeskPanel } from '../components/Desk.jsx';
 import { game, gameHref, isPokemonGame } from '@market/game.js';
 
 function FormatBadge(props) {
+  const label = () => cleanFormatLabel(props.formatLabel) || cleanFormatLabel(props.format);
   return (
-    <Show when={props.format}>
+    <Show when={props.format || label()}>
       <Show
         when={isPokemonGame()}
-        fallback={<span class="comp-format-pill">{props.formatLabel || props.format}</span>}
+        fallback={<Show when={label()}><span class="comp-format-pill">{label()}</span></Show>}
       >
         <CardArt class="comp-badge" src={FORMAT(props.format)} alt="" fallback="hide" />
       </Show>
     </Show>
   );
+}
+
+/** Newest-first by event date; undated events fall to the bottom in given order. */
+function sortEventsNewest(events) {
+  return (events || [])
+    .map((event, i) => ({ event, i, t: Date.parse(String(event?.iso || '')) }))
+    .sort((a, b) => {
+      const at = Number.isFinite(a.t) ? a.t : -Infinity;
+      const bt = Number.isFinite(b.t) ? b.t : -Infinity;
+      return bt - at || a.i - b.i;
+    })
+    .map((x) => x.event);
 }
 
 function EventRow(props) {
@@ -186,7 +200,7 @@ export default function Competitive() {
                 title="Recent tournaments"
                 more="All completed"
                 href="/marketplace/competitive/tournaments"
-                events={ov().recentTournaments}
+                events={sortEventsNewest(ov().recentTournaments)}
               />
               <EventPanel
                 title="Upcoming tournaments"
