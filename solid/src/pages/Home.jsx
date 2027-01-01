@@ -42,6 +42,7 @@ import CardSelectGrid from '../components/CardSelectGrid.jsx';
 import CardTile from '../components/CardTile.jsx';
 import Carousel, { SkeletonTile } from '../components/Carousel.jsx';
 import PromoCarousel from '../components/PromoCarousel.jsx';
+import { GameStrip } from '../components/SearchToggles.jsx';
 import SeoHead from '../components/SeoHead.jsx';
 import { loadAuth } from '../stores/auth.js';
 import { authSession } from '../stores/session.js';
@@ -515,6 +516,7 @@ export default function Home() {
         }}
       />
       <Show when={error()}><p class="status error">{error()}</p></Show>
+      <GameStrip />
       <Show when={site().features?.promoCarousel}><PromoCarousel /></Show>
 
       <Carousel
