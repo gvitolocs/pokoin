@@ -152,14 +152,14 @@ pokoin-cardmarket-catalog links --game weiss_schwarz --urls harvest.json --apply
   `-V<n>-<Rarity>` URL suffix; that rarity picks the printing (`N` premium
   cards are Cardmarket's Common). Most EN parallels (SR/SP/SSP/OFR/FR) are
   not in our catalog and stay unmatched.
-- URL: only harvested product pages (the internal dump) are exact. Generated
+- URL: only harvested product pages are exact. Generated
   slugs are accepted only where the expansion's own harvested pages confirm
   the style (≥ 20 pages, ≥ 98 %); 2014–2018 pages mix `V-1`/`V1` and bare
   suffixes inside one expansion, so none qualify today.
 
 Dry run 2026-10-19: 3,035 of 18,996 EN printings get an exact page; 13,577
 more pair with a Cardmarket product but sit in the 98 expansions whose
-internal listing came back empty (no URL), 867 are repeated names (booster vs
+harvested listing came back empty (no URL), 867 are repeated names (booster vs
 Trial Deck) with no harvested rarity, 354 have no product of that name, and
 1,163 are in sets Cardmarket does not list.
 

@@ -3849,7 +3849,7 @@ export function deletePricingStrategy(id, token) {
   });
 }
 
-/** pricer: batch market comps for the MyPokoin listings board. */
+/** Batch market comps for the MyPokoin listings board. */
 /** Market comps of up to 100 items of one game (`game`: card ids are per game). */
 export async function fetchPriceCheck(items, token, { game: gameId, zeroOnly, allSellers } = {}) {
   const params = new URLSearchParams({

@@ -1,9 +1,9 @@
 /**
  * Open roles for /careers.
  *
- * Leave OPEN_ROLES empty until a real posting exists. Shape matches the
- * careers board dump in internal notes (department accordion +
- * title / location / employmentType / applyUrl). Do not invent openings here.
+ * Leave OPEN_ROLES empty until a real posting exists. Shape is a department
+ * accordion with title / location / employmentType / applyUrl. Do not invent
+ * openings here.
  */
 
 /** @typedef {{

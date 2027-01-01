@@ -12531,9 +12531,8 @@ dialog.zoom:not([open]) {
 }
 
 
-/* ── /careers — careers geometry, Pokoin skin ───────────────
-   Source: internal notes + live careers page measurements.
-   Do not reshape this into a generic About-style landing. */
+/* ── /careers layout, Pokoin skin ───────────────────────────────────
+   Keep this layout; do not reshape it into a generic About-style landing. */
 
 .careers-page {
   --careers-prose: 60.3rem; /* ~965px */

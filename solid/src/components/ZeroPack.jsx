@@ -68,7 +68,7 @@ function storage() {
 
 const NO_STORAGE = { getItem: () => null, setItem() {}, removeItem() {} };
 
-/** CSV of one shipment; unsaved issues overlay from the local cache. */
+/** Picking CSV of one shipment; unsaved issues overlay from the local cache. */
 export function downloadCsv(order, cache) {
   const overlay = cache || readPickCache(storage() || NO_STORAGE, String(order.orderId));
   const blob = new Blob([zeroPickCsv(order, overlay)], { type: 'text/csv;charset=utf-8' });

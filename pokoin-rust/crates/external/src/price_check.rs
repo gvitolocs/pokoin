@@ -1,4 +1,4 @@
-//! `/api/marketplace-price-check` — pricer. Native port of
+//! `/api/marketplace-price-check` — batch pricer. Native port of
 //! `marketplace-price-check.js` (pokoin + CardTrader asks + 30-day sold median
 //! + bounded listed history). TCGplayer quotes come from the separate TCGCSV
 //! store and are reported as `unconfigured` here. Pokémon prices CardTrader
