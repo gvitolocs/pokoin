@@ -73,7 +73,7 @@ pub struct PknBalanceDiscount {
     pub eligible_pkn: i64,
 }
 
-/// "pay with your balance as a discount" for an EUR (Stripe)
+/// "Pay with your balance as a discount" for an EUR (Stripe)
 /// checkout. Lines from PKN-refusing sellers are card-only. The card charge
 /// never drops below 50 cents (Stripe minimum).
 pub fn pkn_balance_discount(
