@@ -20854,51 +20854,6 @@ button.sold-graph-key.is-source:hover { color: var(--text); }
   padding: 0.65rem 0.72rem 0.2rem;
 }
 
-/* Search field of a game list (header menu and the Marketplace hover card). */
-.game-filter {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-}
-
-.game-filter svg {
-  position: absolute;
-  left: 0.75rem;
-  top: 50%;
-  transform: translateY(-50%);
-  color: var(--yellow, #ffd33d);
-  pointer-events: none;
-}
-
-.game-filter > .game-picker-search {
-  width: 100%;
-  box-sizing: border-box;
-  height: 2.5rem;
-  padding: 0 0.8rem 0 2.3rem;
-  border-radius: 999px;
-  border: 1px solid rgb(255 255 255 / 0.14);
-  background: rgb(255 255 255 / 0.05);
-  color: #f3f0e8;
-  font-size: 0.85rem;
-  font-weight: 500;
-  outline: none;
-  transition: border-color 120ms ease, background-color 120ms ease;
-}
-
-/* iOS zooms into a field with smaller text. */
-@media (max-width: 720px) {
-  .game-filter > .game-picker-search { font-size: 16px; }
-}
-
-.game-picker-search::placeholder {
-  color: rgb(238 235 227 / 0.48);
-}
-
-.game-filter > .game-picker-search:focus {
-  border-color: rgb(255 211 61 / 0.65);
-  background: rgb(255 255 255 / 0.08);
-}
-
 /* Accessible skip-to-content link for keyboard users */
 .skip-link {
   position: fixed;
