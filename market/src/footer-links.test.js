@@ -170,7 +170,7 @@ test('the game column is the header switcher: its games, its order, not the whol
     assert.deepEqual(links.filter((row) => row.current).map((row) => row.label), [name]);
   }
   // A game the switcher keeps behind its expand control marks no row.
-  assert.deepEqual(group(built({ game: 'union_arena' }), 'games').links.filter((row) => row.current), []);
+  assert.deepEqual(group(built({ game: 'gundam' }), 'games').links.filter((row) => row.current), []);
 });
 
 test('Browse cards opens with exactly the rows of catalogLinks, for Pokémon', () => {
