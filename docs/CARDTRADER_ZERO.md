@@ -20,15 +20,14 @@ The list Power Tools loads on Thursday is that weekly merged `paid` order.
 Power Tools does not compute it. Its `GET /api/user/order` mirrors CardTrader orders keyed by
 `sourceOrderId` (= CardTrader order id). Articles are keyed by `sourceArticleId`, and the order
 carries `isCtZero` / `isCtZeroClosing`. The merged order becomes a picking list with
-`variant: "cardtrader_zero"` ("Ct Zero closed", which can't be deleted). Source: the Power Tools
-3.10.0 bundle in `~/Projects/candyext/dump` (`Order`/`OrderArticle` models).
+`variant: "cardtrader_zero"` ("Ct Zero closed", which can't be deleted).
 
 So Pokoin reads the same list directly from CardTrader with the seller's connected
 CardTrader token: `GET /orders?order_as=seller&state=paid` and `&state=hub_pending`,
 keeping `via_cardtrader_zero === true`. `closed` sources and direct orders are ignored,
 so no item is counted twice.
 
-Not verified on live data yet: the 17 Sep dump and the owner's Power Tools accounts
+Not verified on live data yet: the owner's Power Tools accounts
 (2026-10-01) have no Zero orders (`/api/user/order` → `[]`). The first seller with a
 Zero week should compare `/mypokoin/zero` with CardTrader's Zero page and with the Power
 Tools Thursday list.

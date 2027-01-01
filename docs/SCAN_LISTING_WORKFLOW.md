@@ -2,8 +2,7 @@
 
 How scanned cards become listings. Pairing and transport:
 [SCAN_CONNECT.md](SCAN_CONNECT.md). Keys:
-[KEYBOARD_SHORTCUTS.md](KEYBOARD_SHORTCUTS.md). PowerTools parity:
-[POWERTOOLS_FEATURE_MATRIX.md](POWERTOOLS_FEATURE_MATRIX.md).
+[KEYBOARD_SHORTCUTS.md](KEYBOARD_SHORTCUTS.md).
 
 The seller sorts a pile physically, sets the pile once on the desktop, and
 scans. Every extra click is multiplied by the pile size, so the default path
@@ -23,10 +22,8 @@ navigation over printings ([VERSIONS.md](VERSIONS.md)), not attributes.
 Stack identity (kept for "similar articles in stock"; Scan Desk never merges
 consecutive scans with it anymore): `card_id | condition | language
 | foil_state | first_edition | signed | altered | graded | grading_company | grade |
-location` — PowerTools' key (`condition | language | finishType | signed |
-firstEd | countryEdition | gradingCompany | grade`) mapped to Pokoin columns,
-with **location added** because a Pokoin listing row has one location (see
-[Location](#location)) and without country edition (PowerTools has none for
+location` — with **location included** because a Pokoin listing row has one
+location (see [Location](#location)) and without country edition (not used for
 Pokémon). Code: CardVault `api/_scan_connect.js` `stackKey`, SPA
 `market/src/scan-model.js` `stackKey` (same test vectors).
 
@@ -95,20 +92,20 @@ Finish is **never** inferred from the photo (the embedding cannot see holo
 foil). It comes from the snapshot and is corrected with `i` (reverse) or `.`
 (cycle).
 
-## Manual add (PowerTools single-card)
+## Manual add (single-card)
 
 Bar between Batch Defaults and the queue. Uses the **same header typeahead
 engine** (`liveSuggestGroups` + `fetchSuggestRanked`, docs/TYPEAHEAD.md) via
 `solid/src/lib/live-suggest.js`.
 
-Flow (candyext KB "How to add one or more unsorted cards: SINGLE CARD"):
+Flow (single-card add):
 
 1. Type a name in **Add card** (also `SET 069`, typos, set peels, …).
 2. Enter / click a printing → **article being added** strip; **Qty** autofocuses.
-3. PowerTools hotkeys edit the draft while Qty is focused (digits type qty).
+3. Desk hotkeys edit the draft while Qty is focused (digits type qty).
    An on-screen **hotkey legend** (`data-testid="hotkey-legend"`) shows every
-   key; clicking a chip dispatches the same keydown onto Qty (candyext PT
-   behaviour). Active attributes get a gold border.
+   key; clicking a chip dispatches the same keydown onto Qty. Active
+   attributes get a gold border.
 4. Enter / Space **Create** → `POST /api/scan-batch?action=add` with draft attrs.
 5. `c` **Create & copy** → same POST, keep the printing for another identity.
 6. Esc / Delete cancel the draft (never deletes queue rows).
@@ -124,7 +121,7 @@ Dense table, newest at the bottom, auto-scroll while the last row is in view.
 | # | batch order | — |
 | Art | catalog thumbnail; scan thumbnail for ambiguous/unmatched | click → large |
 | Card | name · set · collector number | `/` replace, `←` `→` candidates, `Alt+1…9` |
-| Lang | code (+ warning if the print nationality does not allow it) | PT keys `a s d f g h j k l m n p ] z x` |
+| Lang | code (+ warning if the print nationality does not allow it) | `a s d f g h j k l m n p ] z x` |
 | Cond | NM… | `q w e r t y u` |
 | Finish | Standard / Reverse … | `i`, `.` |
 | Flags | 1st · Signed · Altered · Graded | `o`, `[` |
@@ -178,7 +175,7 @@ Why:
   (`marketplace_user_listings.quantity_available`, checkout decrements), but
   that stack is built at submit, not in the queue. Submit creates one listing
   per row so the review screen matches inventory 1:1; merging into existing
-  stock is follow-up #4 in the matrix.
+  stock is deferred as a separate follow-up.
 - The queue keeps the physical order of the pile: a seller correcting "the
   40th card" finds it where it was, and an ambiguous scan sits on its own row
   instead of raising another card's quantity.
@@ -219,15 +216,14 @@ active quantities; `Mod+Enter` opens the same confirmation.
 No location existed in Pokoin. Added as `marketplace_user_listings.location
 text not null default ''` and a Batch Default, snapshotted like language.
 One location per listing row: the same card in two boxes is two rows.
-PowerTools' `locations[]` per-stack breakdown is deferred to the picking
-work (matrix follow-up #5). `location` is **private**: returned only when a
+A per-stack `locations[]` breakdown is deferred to the picking work.
+`location` is **private**: returned only when a
 seller reads their own listings (`?sellerUid=` with bearer), never on public
 card or seller pages.
 
 ### Position inside the box
 
-PowerTools keeps box and slot in one location string (`AA03`, `Box 2`); the
-template carries whatever the seller typed last. Pokoin splits the pair:
+Box and slot are edited separately, then composed into one location string:
 
 - **Batch Defaults** shows a **Start** input beside Location. It suggests the
   position the seller stopped at last time (`localStorage` per box) when the
@@ -241,7 +237,7 @@ template carries whatever the seller typed last. Pokoin splits the pair:
   the editable box name — `scan-model.js` `boxSlots` mirrors the server walk.
 - At submit the listing's `location` becomes the composed string
   `box1·47` / `box1·48-50` (CardVault `_scan_store.js` `listingLocationOf`),
-  so inventory reads like a PowerTools location. The row's editable location
+  so inventory stores box and slot in one location string. The row's editable location
   stays the bare box name, so the stack key and merging are unchanged.
 
 ## Autosave and recovery
@@ -267,7 +263,7 @@ client-only state except the undo stack and focus.
 | `item` | `{itemId, patch}` | `patch` ⊆ `cardId, condition, language, foilState, firstEdition, signed, altered, graded, gradingCompany, grade, certificationId, location, quantity, pricePkn, sellerComment, confirm` |
 | `add` | `{batchId, cardId, …attributes}` | Manual row; defaults fill missing attributes. |
 | `remove` / `restore` | `{itemId}` | Soft delete (undo). Removing a merged head's run does not touch merged rows. |
-| `duplicate` | `{itemId}` | PT **C**: copy printing + attributes, qty 1, new row after it. |
+| `duplicate` | `{itemId}` | **`c`**: copy printing + attributes, qty 1, new row after it. |
 | `unmerge` | `{itemId}` | Undo a merge. |
 | `submit` | `{batchId, submitKey}` | Above. |
 | `discard` | `{batchId}` | Batch `discarded`; sessions end. |
