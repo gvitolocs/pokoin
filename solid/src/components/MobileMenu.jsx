@@ -5,10 +5,11 @@ import { catalogLinks } from '@market/catalog-links.js';
 import { authAnchorRel, marketUrl } from '@market/punchouts.js';
 import Avatar from './Avatar.jsx';
 import BuySellIcon from './buysell/BuySellIcon.jsx';
+import { GameStrip } from './SearchToggles.jsx';
 import { gameHref } from '@market/game.js';
 
 // Phone drawer behind the burger:
-// account card, four quick actions, then grouped lists (Shop / Catalog /
+// account card, four quick actions, the games, then grouped lists (Shop / Catalog /
 // Account). Its own chunk: Chrome imports it on the first burger press and
 // keeps it mounted after that so the slide transition still plays.
 
@@ -136,6 +137,11 @@ export default function MobileMenu(props) {
         <Quick to={props.paths.cart} icon={ICO.cart} label="Cart" badge={props.cartCount > 0 ? String(props.cartCount) : ''} onClose={close} />
         <Quick to={props.paths.wallet} icon={ICO.wallet} label="Wallet" onClose={close} />
       </div>
+
+      <section class="mm-group" aria-labelledby="mm-game">
+        <h2 id="mm-game">Game</h2>
+        <GameStrip onPick={close} />
+      </section>
 
       <section class="mm-group" aria-labelledby="mm-shop">
         <h2 id="mm-shop">Shop</h2>
