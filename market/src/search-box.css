@@ -569,6 +569,7 @@
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+.suggest-number-long { font-size: 1.05rem; }
 
 .suggest-copy strong {
   display: block;

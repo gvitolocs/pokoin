@@ -286,7 +286,9 @@ export function cardDocumentTitle(card = {}, seoTitle = '', nativeName = '') {
 
 /** Desktop suggest set line. Clip at 20 characters; do not reserve a 20ch gap. */
 export const SUGGEST_EXPANSION_MAX = 20;
-export const SUGGEST_COLLECTOR_MAX = 9;
+/** A longer number is set smaller; only past the second limit is it cut. */
+export const SUGGEST_COLLECTOR_LONG = 9;
+export const SUGGEST_COLLECTOR_MAX = 20;
 
 export function clipSuggestExpansion(name) {
   const text = String(name || '').trim();
@@ -302,7 +304,7 @@ export function clipSuggestCollector(number) {
   if (text.length <= SUGGEST_COLLECTOR_MAX) {
     return text;
   }
-  return text.slice(0, SUGGEST_COLLECTOR_MAX);
+  return `${text.slice(0, SUGGEST_COLLECTOR_MAX)}…`;
 }
 
 const SET_ABBREV_SKIP = /^(the|of|and|a|set|starter|mega|ex|collection|series)$/i;
