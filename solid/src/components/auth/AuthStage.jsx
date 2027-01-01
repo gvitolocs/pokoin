@@ -1,8 +1,11 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js';
 import { fetchClientCountry } from '@market/api.js';
+import { keepLight } from '@market/auth-calm.js';
 import { AUTH_CARDS, authAsset, cardPicture } from '@market/auth-cards.js';
 import { authGreeting } from '@market/auth-greeting.js';
 import '@market/auth-stage.css';
+import { warmPictures } from '../../lib/auth-warm.js';
+import { whenIdle } from '../../lib/idle.js';
 
 const INK = ['#040d34', '#1c3bb0', '#b87400'];
 
@@ -24,6 +27,9 @@ export default function AuthStage(props) {
 
   onSettled(() => {
     let gone = false;
+    const undoLight = keepLight(root);
+    // The backs are only seen in the flight; they are there before it starts.
+    const undoBacks = whenIdle(() => warmPictures([...new Set(AUTH_CARDS.map((card) => card.back))]));
     props.ref?.({
       root,
       cards: () => faces.map((el, i) => ({ el, back: cardPicture(AUTH_CARDS[i].back) })),
@@ -39,18 +45,19 @@ export default function AuthStage(props) {
     addEventListener('pointermove', lean, { passive: true });
     return () => {
       gone = true;
+      undoLight();
+      undoBacks();
       removeEventListener('pointermove', lean);
     };
   });
 
   return (
     <div class={['as-page', { 'has-side': Boolean(side()), 'is-saying': Boolean(props.say) }]} ref={root}>
-      <div class="as-sky" aria-hidden="true"><b /><b /><b /><b /></div>
       <div class="as-cards">
         <For each={AUTH_CARDS}>
           {(card, i) => (
             <a class="as-card" href={card.to} data-public-path="1" aria-label={card.name} title={card.name} style={cardStyle(card, i())} ref={(el) => { faces[untrack(i)] = el; }}>
-              <i><img src={cardPicture(card.face)} alt="" width={card.wide ? 620 : 480} height={card.wide ? 444 : 670} decoding="async" /></i>
+              <i><img src={cardPicture(card.face)} alt="" width={card.wide ? 520 : 400} height={card.wide ? 372 : 558} decoding="async" fetchpriority="low" /></i>
             </a>
           )}
         </For>
