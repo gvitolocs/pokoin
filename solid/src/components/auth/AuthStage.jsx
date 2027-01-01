@@ -1,23 +1,10 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from 'solid-js';
 import { fetchClientCountry } from '@market/api.js';
+import { AUTH_CARDS, authAsset, cardPicture } from '@market/auth-cards.js';
 import { authGreeting } from '@market/auth-greeting.js';
-import { gameHref } from '@market/game.js';
 import '@market/auth-stage.css';
 
-const MASCOT = '/brand/pokoin-mascot.svg';
 const INK = ['#040d34', '#1c3bb0', '#b87400'];
-
-/** The floating cards: picture, back, page, glow, and where they hang (percent, turn, tilt, side they fly in from). */
-const CARDS = [
-  { face: 'c0', back: 'b0', name: 'Charizard ex', to: '/marketplace/en/cards/522754/card-charizard-ex-special-illustration-rare-199-165-151', glow: '#ffb300', at: [9, 25, -13, 18, -320] },
-  { face: 'c1', back: 'b1', name: 'Ahri - Nine-Tailed Fox', to: '/marketplace/en/cards/691010/showcase-ahri-nine-tailed-fox-303s-origins', glow: '#4d6dff', at: [24.5, 90, 9, -16, -200] },
-  { face: 'c2', back: 'b2', name: 'Nami', to: '/marketplace/en/cards/488992/alternate-art-nami-op01-016a-op-01-romance-dawn', glow: '#58c8f2', at: [8.5, 75, 12, 20, -320] },
-  { face: 'c3', back: 'b0', name: 'Umbreon VMAX', to: '/marketplace/en/cards/332906/card-umbreon-vmax-special-illustration-rare-215-203-evolving-skies', glow: '#ffd33d', at: [91.5, 25, 12, -20, 320] },
-  { face: 'c4', back: 'b4', name: 'Stitch - Experiment 626', to: '/marketplace/en/cards/666152/enchanted-stitch-experiment-626-220-reign-of-jafar', glow: '#58c8f2', at: [76, 91, -10, 16, 200] },
-  { face: 'c5', back: 'b5', name: 'Blue-Eyes White Dragon', to: '/marketplace/en/cards/651996/quarter-century-secret-rare-blue-eyes-white-dragon-000qsec-25th-anniversary-ultimate-kaiba-set', glow: '#ffd33d', at: [91.5, 76, -12, -18, 320] },
-  { face: 'c6', back: 'b6', name: 'Traveling Chocobo', to: '/marketplace/en/cards/664358/mythic-traveling-chocobo-551c-final-fantasy-collectors', glow: '#4d6dff', at: [24.5, 7, 7, 14, -120] },
-  { face: 'c7', back: 'b7', name: 'Darth Vader - Unstoppable', to: '/marketplace/en/cards/754592/common-darth-vader-unstoppable-777-a-lawless-time-variants', glow: '#ffb300', at: [72, 6.5, -7, -14, 120], wide: 1.3 },
-];
 
 const cardStyle = ({ glow, at: [x, y, turn, tilt, from], wide = 1 }, n) => ({
   '--x': `${x}%`, '--t': `${y}%`, '--r': `${turn}deg`, '--ry': `${tilt}deg`, '--fx': from, '--g': glow, '--n': n, '--d': 10 + (n % 4) * 9, '--w': wide,
@@ -39,7 +26,7 @@ export default function AuthStage(props) {
     let gone = false;
     props.ref?.({
       root,
-      cards: () => faces.map((el, i) => ({ el, back: `/signin/${CARDS[i].back}.webp` })),
+      cards: () => faces.map((el, i) => ({ el, back: cardPicture(AUTH_CARDS[i].back) })),
     });
     fetchClientCountry().then((country) => {
       if (!gone) setHello(authGreeting({ country, language: navigator.language }));
@@ -60,16 +47,16 @@ export default function AuthStage(props) {
     <div class={['as-page', { 'has-side': Boolean(side()), 'is-saying': Boolean(props.say) }]} ref={root}>
       <div class="as-sky" aria-hidden="true"><b /><b /><b /><b /></div>
       <div class="as-cards">
-        <For each={CARDS}>
+        <For each={AUTH_CARDS}>
           {(card, i) => (
-            <a class="as-card" href={gameHref(card.to)} data-public-path="1" aria-label={card.name} title={card.name} style={cardStyle(card, i())} ref={(el) => { faces[untrack(i)] = el; }}>
-              <i><img src={`/signin/${card.face}.webp`} alt="" width={card.wide ? 620 : 480} height={card.wide ? 444 : 670} decoding="async" /></i>
+            <a class="as-card" href={card.to} data-public-path="1" aria-label={card.name} title={card.name} style={cardStyle(card, i())} ref={(el) => { faces[untrack(i)] = el; }}>
+              <i><img src={cardPicture(card.face)} alt="" width={card.wide ? 620 : 480} height={card.wide ? 444 : 670} decoding="async" /></i>
             </a>
           )}
         </For>
       </div>
       <main class={['as-stage', { 'is-hiding': Boolean(props.shy) && !props.say }]}>
-        <div class="as-poko"><img src={MASCOT} alt="" /></div>
+        <div class="as-poko"><img src={authAsset('brand/pokoin-mascot.svg')} alt="" /></div>
         <Show when={props.say} fallback={<Greeting hello={hello()} />}>
           <p class={['as-hey as-words', { 'is-bad': props.say.bad }]} role={props.say.bad ? 'alert' : 'status'}>{props.say.text}</p>
         </Show>
@@ -78,7 +65,7 @@ export default function AuthStage(props) {
           {side()}
         </div>
       </main>
-      <a class="as-logo" href="/" aria-label="Pokoin" title="Pokoin"><img src="/brand/pokoin-logo.svg" alt="" /></a>
+      <a class="as-logo" href="/" aria-label="Pokoin" title="Pokoin"><img src={authAsset('brand/pokoin-logo.svg')} alt="" /></a>
     </div>
   );
 }
