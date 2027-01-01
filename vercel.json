@@ -392,6 +392,16 @@
   ],
   "redirects": [
     {
+      "source": "/marketplace/competitive/:path*",
+      "destination": "/competitive/:path*",
+      "permanent": true
+    },
+    {
+      "source": "/marketplace/competitive",
+      "destination": "/competitive",
+      "permanent": true
+    },
+    {
       "source": "/",
       "has": [
         {
@@ -889,19 +899,19 @@
       "destination": "/market/index.html"
     },
     {
-      "source": "/marketplace/competitive/:path*/",
+      "source": "/competitive/:path*/",
       "destination": "/market/index.html"
     },
     {
-      "source": "/marketplace/competitive/:path*",
+      "source": "/competitive/:path*",
       "destination": "/market/index.html"
     },
     {
-      "source": "/marketplace/competitive/",
+      "source": "/competitive/",
       "destination": "/market/index.html"
     },
     {
-      "source": "/marketplace/competitive",
+      "source": "/competitive",
       "destination": "/market/index.html"
     },
     {

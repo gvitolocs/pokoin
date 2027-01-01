@@ -19,7 +19,7 @@ const LEGAL_TITLE = 'Legal';
 /** Path segments a game owns, so only these take its slug (`GAME_SCOPED_SEGMENTS`
  * in `market/src/game.js`): account, legal and every other game-less path stays
  * where the app leaves it. */
-const GAME_SEGMENTS = new Set(['marketplace', 'product']);
+const GAME_SEGMENTS = new Set(['marketplace', 'product', 'competitive']);
 
 function escapeHtml(value) {
   return String(value || '')

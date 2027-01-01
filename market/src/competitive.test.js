@@ -83,7 +83,7 @@ test('formatting and card destination helpers', () => {
   );
   assert.equal(
     cardDestinationHref({ cardId: 'twm-130', name: 'Dragapult ex' }),
-    '/marketplace/competitive/cards/twm-130',
+    '/competitive/cards/twm-130',
   );
 });
 

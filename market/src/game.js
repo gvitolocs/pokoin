@@ -223,7 +223,7 @@ function currentPath() {
 }
 
 /** First path segments the router serves per game; account and site pages live on the apex. */
-const GAME_SCOPED_SEGMENTS = new Set(['marketplace', 'product']);
+const GAME_SCOPED_SEGMENTS = new Set(['marketplace', 'product', 'competitive']);
 
 /**
  * Explicit Pokémon marketplace prefix (`/pokemon/marketplace`, `/pokemon/product/...`).
@@ -374,6 +374,8 @@ export function gameHref(href, base) {
   if (!effectiveBase) return href;
   if (href === effectiveBase || href.startsWith(`${effectiveBase}/`)) return href;
   const segment = href.split(/[/?#]/)[1] || '';
+  // Pokémon's tournament pages have one address, whichever way the page before was written.
+  if (effectiveBase === '/pokemon' && segment === 'competitive') return href;
   return GAME_SCOPED_SEGMENTS.has(segment) ? `${effectiveBase}${href}` : href;
 }
 
@@ -445,12 +447,13 @@ export const setPreferredGame = setScanGameOverride;
  * - Apex account/seller/site pages (`/mypokoin`, `/wallet`, `/messages`, `/scan`, …)
  *
  * Deep unprefixed catalog URLs (`/marketplace/en/cards/...`, `/marketplace/sets/...`,
- * `/product/...`) stay Pokémon so shared/indexed Pokémon links never break.
+ * `/product/...`) and the tournament pages (`/competitive/...`) stay Pokémon so
+ * shared/indexed Pokémon links never break.
  */
 export function pathUsesPreferredGame(pathname = '') {
   const bare = String(pathname || '').split(/[?#]/)[0].replace(/\/+$/, '') || '/';
   if (bare === '/' || bare === '/marketplace' || bare === '/marketplace/search') return true;
-  if (bare.startsWith('/marketplace/') || bare === '/product' || bare.startsWith('/product/')) {
+  if (/^\/(?:marketplace|product|competitive)(?:\/|$)/.test(bare)) {
     return false;
   }
   return true;

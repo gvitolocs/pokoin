@@ -67,7 +67,7 @@ function CardsList() {
                 <For each={data().items}>
                   {(card) => (
                     <CompCardTile
-                      href={gameHref(`/marketplace/competitive/cards/${card.id}`)}
+                      href={gameHref(`/competitive/cards/${card.id}`)}
                       src={cardImageSrc(card)}
                       name={card.name}
                       set={card.set}
@@ -142,7 +142,7 @@ function CardDetail(props) {
                             {(deck) => (
                               <tr>
                                 <td>
-                                  <a href={gameHref(`/marketplace/competitive/decks/${deck.id}`)}>
+                                  <a href={gameHref(`/competitive/decks/${deck.id}`)}>
                                     <Sprite deck={deck} />
                                     {deck.name}
                                   </a>
@@ -175,7 +175,7 @@ function CardDetail(props) {
                               <tr>
                                 <td>{row.count}×</td>
                                 <td>
-                                  <a href={gameHref(`/marketplace/competitive/decklists/${row.id}`)}>
+                                  <a href={gameHref(`/competitive/decklists/${row.id}`)}>
                                     {row.deckName || `List ${row.id}`}
                                   </a>
                                 </td>
@@ -204,7 +204,7 @@ function CardDetail(props) {
   );
 }
 
-/** /marketplace/competitive/cards[/:cardId]. */
+/** /competitive/cards[/:cardId]. */
 export default function CompetitiveCards() {
   const params = useParams();
   return (

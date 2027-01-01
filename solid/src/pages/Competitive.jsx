@@ -41,7 +41,7 @@ function sortEventsNewest(events) {
 
 function EventRow(props) {
   return (
-    <a class="event-row" href={gameHref(`/marketplace/competitive/tournaments/${props.event.id}`)}>
+    <a class="event-row" href={gameHref(`/competitive/tournaments/${props.event.id}`)}>
       <span>
         <strong>
           <Flag cc={props.event.country} />
@@ -98,7 +98,7 @@ function FeaturedLine(props) {
   );
 }
 
-/** /marketplace/competitive: live Limitless competitive overview for all supported TCGs. */
+/** /competitive: live Limitless competitive overview for all supported TCGs. */
 export default function Competitive() {
   const activeGame = () => game();
   const res = useAsync(() => activeGame().id, () => fetchCompetitiveOverview());
@@ -150,7 +150,7 @@ export default function Competitive() {
               <section>
                 <div class="carousel-head">
                   <h2>Top decks ({ov().format || 'Standard'})</h2>
-                  <a class="see-all" href={gameHref('/marketplace/competitive/decks')}>All decks</a>
+                  <a class="see-all" href={gameHref('/competitive/decks')}>All decks</a>
                 </div>
                 <div class={['comp-leaders', { 'is-landscape': leadersLieDown(game().id) }]}>
                   <For each={topDecks()}>
@@ -160,7 +160,7 @@ export default function Competitive() {
                       const feat = parseFeaturedResult(deck.featured);
                       return (
                         <article class="comp-leader">
-                          <a href={gameHref(`/marketplace/competitive/decks/${deck.id}`)}>
+                          <a href={gameHref(`/competitive/decks/${deck.id}`)}>
                             <Show
                               when={heroSrc}
                               fallback={(
@@ -185,7 +185,7 @@ export default function Competitive() {
                               when={feat.list}
                               fallback={<div class="comp-feat"><FeaturedLine info={feat} /></div>}
                             >
-                              <a class="comp-feat" href={gameHref(`/marketplace/competitive/decklists/${feat.list}`)}>
+                              <a class="comp-feat" href={gameHref(`/competitive/decklists/${feat.list}`)}>
                                 <FeaturedLine info={feat} />
                               </a>
                             </Show>
@@ -202,13 +202,13 @@ export default function Competitive() {
               <EventPanel
                 title="Recent tournaments"
                 more="All completed"
-                href="/marketplace/competitive/tournaments"
+                href="/competitive/tournaments"
                 events={sortEventsNewest(ov().recentTournaments)}
               />
               <EventPanel
                 title="Upcoming tournaments"
                 more="All upcoming"
-                href="/marketplace/competitive/tournaments?tab=upcoming"
+                href="/competitive/tournaments?tab=upcoming"
                 events={ov().upcomingTournaments}
               />
             </div>
@@ -217,7 +217,7 @@ export default function Competitive() {
               <EventPanel
                 title="Japanese City Leagues"
                 more="All city leagues"
-                href="/marketplace/competitive/tournaments?tab=city"
+                href="/competitive/tournaments?tab=city"
                 events={ov().cityLeagues}
               />
             </Show>

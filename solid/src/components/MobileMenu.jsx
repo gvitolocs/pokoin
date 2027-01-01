@@ -149,7 +149,7 @@ export default function MobileMenu(props) {
           <Row to="/marketplace" icon={ICO.market} label="Marketplace" onClose={close} />
           <Row to="/cardgts" mark="buysell" label="CardGTS" onClose={close} />
           <Show when={props.competitive}>
-            <Row to="/marketplace/competitive" icon={ICO.trophy} label="Competitive" onClose={close} />
+            <Row to="/competitive" icon={ICO.trophy} label="Competitive" onClose={close} />
           </Show>
           <Row to="/marketplace/portfolio" icon={ICO.portfolio} label="Portfolio" onClose={close} />
           <Row to="/marketplace/watchlist" icon={ICO.watch} label="Watchlist" onClose={close} />

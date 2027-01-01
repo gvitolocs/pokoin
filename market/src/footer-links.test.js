@@ -194,7 +194,7 @@ test('a game other than Pokémon is shown only the hubs it has', () => {
 
 test('Competitive is offered only to a game that has it', () => {
   for (const id of Object.keys(GAMES)) {
-    const offers = group(built({ game: id }), 'marketplace').links.some((row) => row.to === '/marketplace/competitive');
+    const offers = group(built({ game: id }), 'marketplace').links.some((row) => row.to === '/competitive');
     assert.equal(offers, Boolean(GAMES[id].features?.competitive), `${id} disagrees with game.js`);
   }
 });
