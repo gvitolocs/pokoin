@@ -56,6 +56,9 @@ Slow pages here were never Solid's fault. What costs, most expensive first:
   movements play a few times and stop. Placeholders off screen stand still.
 - Hundreds of animated SVG shapes. Group them into a few paths.
 - Pictures much larger than their box. A 660 × 920 scan takes 2.4 MB of memory whatever its file size.
+- A shine or overlay on a button needs `pointer-events: none`, and a button never moves away under the pointer. A press that
+  begins on one element and ends on another is no click, and a person holds the mouse for about 100 ms: test with
+  `mouse.down()`, a pause and `mouse.up()`, because `click()` is too quick to show it.
 - Reading `offsetLeft`, `offsetHeight` or `getBoundingClientRect` in the first paint.
 
 `auth-calm.js` shows how to stand still on a computer that cannot keep up, and to rest when nobody is there.
