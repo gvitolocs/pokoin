@@ -62,7 +62,7 @@ function TournamentTable(props) {
                     <td>{event.date}</td>
                     <td><Flag cc={event.country} /></td>
                     <td>
-                      <a href={gameHref(`/marketplace/competitive/tournaments/${event.id}`)}>{event.name}</a>
+                      <a href={gameHref(`/competitive/tournaments/${event.id}`)}>{event.name}</a>
                     </td>
                     <td>
                       <Show when={event.format}>
@@ -80,7 +80,7 @@ function TournamentTable(props) {
                             <Flag cc={event.winnerFlag} />
                             <Sprite sprites={event.winnerSprites} />
                             <Show when={event.winnerId} fallback={event.winner || ''}>
-                              <a href={gameHref(`/marketplace/competitive/players/${event.winnerId}`)}>{event.winner}</a>
+                              <a href={gameHref(`/competitive/players/${event.winnerId}`)}>{event.winner}</a>
                             </Show>
                           </span>
                         </Show>
@@ -213,7 +213,7 @@ function PlayerCell(props) {
     <span class="comp-winner">
       <Flag cc={props.row.flag} />
       <Show when={props.row.playerId && !String(props.row.playerId).startsWith('jp-')} fallback={props.row.player}>
-        <a href={gameHref(`/marketplace/competitive/players/${props.row.playerId}`)}>{props.row.player}</a>
+        <a href={gameHref(`/competitive/players/${props.row.playerId}`)}>{props.row.player}</a>
       </Show>
     </span>
   );
@@ -314,7 +314,7 @@ function TournamentDetail(props) {
                                 <td>{row.place || '—'}</td>
                                 <td><PlayerCell row={row} /></td>
                                 <td>
-                                  <a href={gameHref(`/marketplace/competitive/decklists/${row.id}`)}>
+                                  <a href={gameHref(`/competitive/decklists/${row.id}`)}>
                                     <Sprite sprites={row.sprites} sprite={row.sprite} />
                                     {row.deckName || 'Decklist'}
                                   </a>
@@ -347,7 +347,7 @@ function TournamentDetail(props) {
                               <tr>
                                 <td>
                                   <Show when={row.deckId} fallback={<span><Sprite sprites={row.sprites} sprite={row.sprite} />{row.deckName || 'Other'}</span>}>
-                                    <a href={gameHref(`/marketplace/competitive/decks/${row.deckId}`)}>
+                                    <a href={gameHref(`/competitive/decks/${row.deckId}`)}>
                                       <Sprite sprites={row.sprites} sprite={row.sprite} />
                                       {row.deckName || row.deckId}
                                     </a>
@@ -394,7 +394,7 @@ function TournamentDetail(props) {
                                     when={row.deck}
                                     fallback={<span><Sprite sprites={row.sprites} sprite={row.sprite} />{row.deckName || '—'}</span>}
                                   >
-                                    <a href={gameHref(`/marketplace/competitive/decks/${row.deck}`)}>
+                                    <a href={gameHref(`/competitive/decks/${row.deck}`)}>
                                       <Sprite sprites={row.sprites} sprite={row.sprite} />
                                       {row.deckName || row.deck}
                                     </a>
@@ -402,7 +402,7 @@ function TournamentDetail(props) {
                                 </td>
                                 <td>
                                   <Show when={row.list && row.hasList} fallback="—">
-                                    <a href={gameHref(`/marketplace/competitive/decklists/${row.list}`)}>View list</a>
+                                    <a href={gameHref(`/competitive/decklists/${row.list}`)}>View list</a>
                                   </Show>
                                 </td>
                               </tr>
@@ -422,7 +422,7 @@ function TournamentDetail(props) {
   );
 }
 
-/** /marketplace/competitive/tournaments[/:id]. */
+/** /competitive/tournaments[/:id]. */
 export default function CompetitiveTournaments() {
   const params = useParams();
   return (
