@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js';
 import { getJson } from '@market/api.js';
+import { authAsset } from '@market/auth-cards.js';
 import { createDeviceSignIn, deviceSignInUrl } from '@market/device-sign-in.js';
 import { encodeQr } from '@market/qr.js';
 import { qrArtSvg } from '@market/qr-art.js';
@@ -82,7 +83,7 @@ export default function PhoneSignIn(props) {
             </svg>
           )}
         </Show>
-        <span class="as-mid"><img src="/brand/pokoin-mascot.svg" alt="" /></span>
+        <span class="as-mid"><img src={authAsset('brand/pokoin-mascot.svg')} alt="" /></span>
         <span class="as-state as-seen"><AuthIcon name="phoneTick" /></span>
         <span class="as-state as-done"><AuthIcon name="tick" /></span>
         <span class="as-state as-wake"><AuthIcon name="again" /></span>

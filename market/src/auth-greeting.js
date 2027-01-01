@@ -1,3 +1,5 @@
+import { publicAssetSrc } from './filter-icons.js';
+
 /**
  * Poko's one-line greeting on the sign-in page: the visitor's country (GET /api/client-country), else the browser's
  * language, else English. A flag is a file under market/public/flags or a small drawing made here.
@@ -52,7 +54,7 @@ function drawFlag(kind, colours) {
 export function countryFlag(country) {
   const [, kind, ...colours] = LAND[String(country || '').trim().toUpperCase()] || [];
   if (!kind) return '';
-  return kind.endsWith('.svg') ? `/flags/${kind}` : drawFlag(kind, colours);
+  return kind.endsWith('.svg') ? publicAssetSrc(`flags/${kind}`) : drawFlag(kind, colours);
 }
 
 /** `{ text, lang, flag }` for the bubble. `flag` is '' when none is known. */
