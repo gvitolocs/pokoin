@@ -1,7 +1,7 @@
 import { GRID_ZOOM_MAX, GRID_ZOOM_MIN, clampGridZoom } from '@market/grid-zoom.js';
 
 /**
- * PowerTools-style 1..9 zoom control for any visual card grid: minus button,
+ * 1..9 zoom control for any visual card grid: minus button,
  * range slider, plus button and level readout.
  */
 export default function GridZoomControl(props) {

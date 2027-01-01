@@ -166,7 +166,7 @@ function positionSpanOf(raw) {
 }
 
 /**
- * PowerTools-style location filter: plain substring or separator-folded match
+ * Location filter: plain substring or separator-folded match
  * (`FUOCOBOME-28` matches `FUOCOBOME · 28`), exact stack match when using
  * `box·stack` (so `box·1` does not match `box·10·5`), `;` for OR clauses,
  * `!` prefix for exclusion, and `""` to find listings with no location set.
@@ -239,7 +239,7 @@ function inventoryRowHaystack(row) {
 }
 
 /**
- * PowerTools-style client filters: text query, dedicated location filter,
+ * Client filters: text query, dedicated location filter,
  * status, condition, language, origin (inventory-origin.js ids), and
  * `duplicatesOnly` with `duplicates` (the findCrossSourceDuplicates map, or a
  * Set of listing ids).

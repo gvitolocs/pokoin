@@ -3503,7 +3503,7 @@
   font-size: 0.85rem;
 }
 
-/* --- MyPokoin listings: PowerTools-style board (candyext shop chrome) --- */
+/* --- MyPokoin listings board --- */
 
 .inv-board {
   display: flex;
@@ -4130,7 +4130,7 @@
   }
 }
 
-/* Pricer source selector + market column (PowerTools-style comps) */
+/* Pricer source selector + market column (batch market comps) */
 
 .inv-pricer {
   display: inline-flex;
@@ -7240,7 +7240,7 @@ button.sell-quote b {
   }
 }
 
-/* Shared PowerTools-style 1..9 card grid zoom slider */
+/* Shared 1..9 card grid zoom slider */
 .grid-zoom-ctrl {
   display: inline-flex;
   align-items: center;

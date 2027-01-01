@@ -1,8 +1,7 @@
-// Scan desk keyboard map. PowerTools Pokémon hotkeys (verified in the
-// candyext mirror, module ./Pokemon_hotkeys.json) plus Pokoin gaps.
+// Scan desk keyboard map for Pokémon hotkeys and Pokoin desk actions.
 // Table and reasons: docs/KEYBOARD_SHORTCUTS.md.
 
-/** PowerTools condition keys → Pokoin grades (Cardmarket scale is finer). */
+/** Condition keys → Pokoin grades. */
 export const CONDITION_KEYS = {
   q: 'NM', // MT: Pokoin has no Mint
   w: 'NM',
@@ -13,7 +12,7 @@ export const CONDITION_KEYS = {
   u: 'Poor',
 };
 
-/** PowerTools Pokémon language keys → Pokoin language codes. */
+/** Pokémon language keys → Pokoin language codes. */
 export const LANGUAGE_KEYS = {
   a: 'EN',
   s: 'ES',
@@ -87,9 +86,9 @@ export function isInteractiveTarget(target) {
 }
 
 /**
- * PowerTools scopes hotkeys to the Quantity input of the article being added
- * (`document.activeElement === quantityInputRef`). Digits type quantity;
- * letters are intercepted. Mark that field with data-pokoin-hotkeys="qty".
+ * Single-card Add card scopes hotkeys to the Quantity input of the article
+ * being added. Digits type quantity; letters are intercepted. Mark that
+ * field with data-pokoin-hotkeys="qty".
  */
 export function isHotkeyQtyTarget(target) {
   if (!target || typeof target !== 'object') return false;
@@ -121,8 +120,8 @@ function attributeCommand(key, target) {
 /**
  * Map a keydown to a scan-desk command, or null to let the browser have it.
  * `context.helpOpen` / `context.modalOpen` / `context.draftActive` narrow what is live.
- * When `draftActive` and focus is the PT Quantity field, attribute keys target `draft`
- * (Enter creates, c creates & copies, Esc/Delete cancel) — candyext single-card KB.
+ * When `draftActive` and focus is the Quantity field, attribute keys target `draft`
+ * (Enter creates, c creates & copies, Esc/Delete cancel).
  * `context.gridView` moves the focus over tiles in two dimensions instead of
  * stepping printings; every other key keeps the table's meaning.
  */

@@ -989,7 +989,7 @@ function LocLink(props) {
 }
 
 /**
- * PowerTools-style listing manager for the MyPokoin desk:
+ * Listing manager for the MyPokoin desk:
  * summary tiles, a filter rail
  * and a dense thumbnail table, or stacks / titles groupings.
  */
