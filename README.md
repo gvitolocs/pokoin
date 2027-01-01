@@ -19,8 +19,7 @@ still off-Pi): [docs/GAMES.md](docs/GAMES.md). Scan catalogs:
 [docs/API.md](docs/API.md). Pokoin News
 (`news.pokoin.com`) on Oracle behind a Cloudflare Tunnel:
 [docs/NEWS.md](docs/NEWS.md).
-Motion vs the first landing draft
-is in [docs/ANIMATIONS.md](docs/ANIMATIONS.md). Public vs operator peer JSON:
+Landing motion is documented in [docs/ANIMATIONS.md](docs/ANIMATIONS.md). Public vs operator peer JSON:
 [docs/BOOTSTRAP_PEERS.md](docs/BOOTSTRAP_PEERS.md). Chrome routes:
 [docs/CHROME.md](docs/CHROME.md). Android/iOS:
 [docs/APP.md](docs/APP.md) (`https://app.pokoin.com`).

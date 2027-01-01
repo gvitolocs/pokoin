@@ -1,6 +1,6 @@
 # Pokoin.com root landing — pipeline and files
 
-Static landing-style page. Source of truth: this repo (`gvitolocs/pokoin`).
+Static landing page. Source of truth: this repo (`gvitolocs/pokoin`).
 This repo is the public web. **As of 2026-10-03 the live host is a temporary Pi origin** (see [WEB_HOST.md](WEB_HOST.md) for the full host map). The target preview is Cloudflare Workers Static Assets project `pokoin-web` (not yet cut over). Android/iOS CardVault is a separate app: [APP.md](APP.md).
 
 Action map canvas (clicks, not files): [pokoin-react-action-map.canvas.tsx](/home/nez/.cursor/projects/home-nez-Projects-pokoin-web/canvases/pokoin-react-action-map.canvas.tsx). Landing-only hops: [landing-action-map.canvas.tsx](/home/nez/.cursor/projects/home-nez-Projects-pokoin-web/canvases/landing-action-map.canvas.tsx).
@@ -137,7 +137,7 @@ No wasm on `/`. Deferred `home/landing.js`:
 - Unregister leftover service workers.
 - IntersectionObserver `.reveal` → `.is-visible` (slide 100px / 1s outQuart; `.reveal-fade` 20px / 1.2s ease + 300ms; `.reveal-grow` scale 0.75). Skipped if `prefers-reduced-motion`.
 - Count-up on `[data-count]` (height, peer count).
-- Motion inventory vs landing: [ANIMATIONS.md](ANIMATIONS.md).
+- Landing motion inventory: [ANIMATIONS.md](ANIMATIONS.md).
 - Idle `fetch` `https://rpc.pokoin.com/health` → `[data-height]`, `[data-health]`.
 - Idle `fetch` `https://rpc.pokoin.com/network/peer-status.json` → `[data-peers]` and `[data-peer-list]` (geo only, no `innerHTML`).
 
@@ -164,14 +164,14 @@ A tiny inline script in `<head>` sets `document.documentElement.classList.add("j
 | `docs/APP.md` | Android/iOS CardVault only. Flutter-web leftovers. |
 | `docs/NEWS.md` | `news.pokoin.com` on `pokoin-a1` behind Cloudflare Tunnel. |
 | `docs/BOOTSTRAP_PEERS.md` | Public vs operator peer JSON (OWASP API3). |
-| `docs/ANIMATIONS.md` | landing IX2 inventory and Pokoin mapping. |
+| `docs/ANIMATIONS.md` | Landing motion timings and Pokoin mapping. |
 | `README.md` | Ecosystem README. Points here for the landing. |
 | `.gitignore` | Ignores `dist-web/`, `.vercel/`, `market/node_modules/`, `.cursor/`. |
 
 OG banner, favicon, and the security PDF still 404 unless copied into this
 repo. Historical CardVault `web/` paths: [APP.md](APP.md).
 
-Visual reference only (not deployed): `internal notes` (landing clone). Lime `#cbf062` there. This page uses Pokoin gold `#FFD33D`, not Tailwind `#facc15` (that still reads as lime on a black page).
+This page uses Pokoin gold `#FFD33D`, not Tailwind `#facc15` (which reads as lime on a black page).
 
 ### `index.html` — document map
 
@@ -204,7 +204,7 @@ Do not put “wrapped liquidity” or “Live peers — not testimonials” on t
 
 Peer rows show city, country, and flag only — not hostnames and not host:port. Idle refresh: `https://rpc.pokoin.com/network/peer-status.json`. Do not fetch or link `bootstrap-peers.json` from this page (join list, IPs). Split and rationale: `docs/BOOTSTRAP_PEERS.md`.
 
-Accent: `--yellow: #FFD33D`. Not Landing lime `#cbf062`. Not Tailwind `#facc15`.
+Accent: `--yellow: #FFD33D`, not `#cbf062` or Tailwind `#facc15`.
 
 `/home/*` Cache-Control is `max-age=0, must-revalidate`. HTML also cache-busts `landing.css?v=…` so a stale hour-long sheet cannot keep the old lime.
 
