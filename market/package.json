@@ -4,7 +4,7 @@
   "type": "module",
   "description": "Framework-free modules shared by the Solid app (solid/, @market/*) and the workers, with their node tests.",
   "scripts": {
-    "test": "node --test src/*.test.js"
+    "test": "node --test src/*.test.js src/decks/*.test.js"
   },
   "dependencies": {
     "firebase": "^12.18.0",

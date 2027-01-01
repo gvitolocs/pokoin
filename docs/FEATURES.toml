@@ -662,3 +662,11 @@ money = false
 entry = ["pokoin-rust/crates/catalog-api/src/market/competitive.rs", "scripts/sql/156_competitive_limitless_v2.sql", "market/src/competitive.js", "market/src/competitive-assets.js", "solid/src/components/CompetitiveNav.jsx", "solid/src/pages/Competitive.jsx", "solid/src/pages/CompetitiveTournaments.jsx", "solid/src/pages/CompetitiveDecks.jsx", "solid/src/pages/CompetitiveDecklist.jsx", "solid/src/pages/CompetitivePlayers.jsx", "solid/src/pages/CompetitiveCards.jsx"]
 proof = ["market/src/competitive.test.js", "pokoin-rust/crates/catalog-api/src/market/competitive.rs::scan_path_pads_numeric_and_preserves_alpha_numbers", "pokoin-rust/crates/catalog-api/src/market/competitive.rs::aggregate_standings_meta_computes_shares_descending"]
 status = "partial"
+
+[[flow]]
+id = "saved-decks"
+name = "User saves, edits, deletes and shares card decks"
+money = false
+entry = []
+proof = ["pokoin-rust/crates/accounts/tests/decks_flow.rs::create_read_list_order_and_idempotent_key", "pokoin-rust/crates/accounts/tests/decks_flow.rs::rev_conflicts_and_concurrent_saves_cannot_both_win", "pokoin-rust/crates/accounts/tests/decks_flow.rs::ownership_delete_reuse_key_and_share_lifecycle", "pokoin-rust/crates/accounts/tests/decks_flow.rs::limits_field_types_and_http_contract"]
+status = "proved"

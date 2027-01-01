@@ -14,6 +14,10 @@ import { formatSellerPrice } from '@market/seller-currency.js';
 import '@market/export-preview.css';
 import { Alert, DeskPanel, EmptyDesk, SkeletonThreads } from '../components/Desk.jsx';
 import CollectionHoldings from '../components/inventory/CollectionHoldings.jsx';
+import CollectionTabs from '../components/decks/CollectionTabs.jsx';
+import DeckCountProbe from '../components/decks/DeckCountProbe.jsx';
+import { MyDecksPanel } from './decks/MyDecks.jsx';
+import { isDeckPreview } from './decks/deck-runtime.js';
 import SafeHoldings from '../components/inventory/SafeHoldings.jsx';
 import InventoryBoard from '../components/inventory/InventoryBoard.jsx';
 import LocationBoard from '../components/inventory/LocationBoard.jsx';
@@ -110,6 +114,7 @@ function tabOf(pathname) {
     settingsTab: path === '/mypokoin/settings',
     pricerTab: path === '/mypokoin/pricer',
     collectionTab: path === '/mypokoin/collection',
+    decksTab: path === '/mypokoin/collection/decks',
     safeTab: path === '/mypokoin/safe',
     locationName,
   };
@@ -119,7 +124,7 @@ function InventoryDesk(props) {
   const location = useLocation();
   const tab = createMemo(() => tabOf(location.pathname), {
     equals: (a, b) => a.importTab === b.importTab && a.settingsTab === b.settingsTab && a.pricerTab === b.pricerTab
-      && a.collectionTab === b.collectionTab && a.safeTab === b.safeTab && a.locationName === b.locationName,
+      && a.collectionTab === b.collectionTab && a.decksTab === b.decksTab && a.safeTab === b.safeTab && a.locationName === b.locationName,
   });
   // Sellers read their prices in local currency; the market column of the
   // board prints in the same unit as the Price cell beside it.
@@ -136,6 +141,7 @@ function InventoryDesk(props) {
   const [previewBlob, setPreviewBlob] = createSignal(null);
   const [busy, setBusy] = createSignal('');
   const [collectionStats, setCollectionStats] = createSignal(null);
+  const [decksCount, setDecksCount] = createSignal(undefined);
   const [safeStats, setSafeStats] = createSignal(null);
   // Cross-game rows for the active physical box (`/mypokoin/location/<box>`),
   // keyed by extra game slug (everything besides `selectedGame`).
@@ -192,8 +198,10 @@ function InventoryDesk(props) {
 
   createEffect(
     () => ({ uid: listingsUid(), ...tab() }),
-    ({ uid, importTab, settingsTab, pricerTab, collectionTab, locationName }) => {
-      document.title = collectionTab
+    ({ uid, importTab, settingsTab, pricerTab, collectionTab, decksTab, locationName }) => {
+      document.title = decksTab
+        ? 'My decks · MyPokoin'
+        : collectionTab
         ? 'Collection · MyPokoin'
         : settingsTab
         ? 'Settings · MyPokoin'
@@ -202,9 +210,9 @@ function InventoryDesk(props) {
         : locationName
         ? `${locationName} · MyPokoin`
         : (importTab ? 'Export · MyPokoin' : 'MyPokoin · Pokoin');
-      // The Collection tab loads holdings, not listings.
+      // The Collection tabs load holdings or decks, not listings.
       if (props.preview) return undefined;
-      if (!uid || collectionTab) return undefined;
+      if (!uid || collectionTab || decksTab) return undefined;
       let cancelled = false;
       const key = `${uid}:${selectedGame}`;
       if (paintedKey !== key) {
@@ -227,7 +235,7 @@ function InventoryDesk(props) {
 
   // Pricer defaults feed the board's market column and source preselect.
   createEffect(
-    () => (!tab().importTab && !tab().collectionTab ? listingsUid() : ''),
+    () => (!tab().importTab && !tab().collectionTab && !tab().decksTab ? listingsUid() : ''),
     (uid) => {
       if (props.preview || !uid) return undefined;
       let cancelled = false;
@@ -311,7 +319,7 @@ function InventoryDesk(props) {
     },
   );
 
-  const onListings = () => !tab().importTab && !tab().settingsTab && !tab().pricerTab && !tab().collectionTab && !tab().safeTab;
+  const onListings = () => !tab().importTab && !tab().settingsTab && !tab().pricerTab && !tab().collectionTab && !tab().decksTab && !tab().safeTab;
   const locationName = () => tab().locationName;
   const boxRows = createMemo(() => {
     const loc = locationName();
@@ -428,7 +436,23 @@ function InventoryDesk(props) {
         </DeskPanel>
       </Show>
 
-      <Show when={tab().collectionTab}><CollectionHoldings preview={props.preview} onStats={setCollectionStats} /></Show>
+      <Show when={tab().collectionTab || tab().decksTab}>
+        <CollectionTabs
+          active={tab().decksTab ? 'decks' : 'cards'}
+          cardsCount={collectionStats()?.owned}
+          decksCount={decksCount()}
+          search={isDeckPreview(location.search) ? location.search : ''}
+        />
+      </Show>
+      <Show when={tab().collectionTab}>
+        <div id="collection-panel-cards" role="tabpanel" aria-labelledby="collection-tab-cards">
+          <DeckCountProbe preview={isDeckPreview(location.search)} onCount={setDecksCount} />
+          <CollectionHoldings preview={props.preview} onStats={setCollectionStats} />
+        </div>
+      </Show>
+      <Show when={tab().decksTab}>
+        <MyDecksPanel preview={isDeckPreview(location.search)} onCount={setDecksCount} />
+      </Show>
       <Show when={tab().safeTab}><SafeHoldings preview={props.preview} onStats={setSafeStats} /></Show>
 
       <Show when={onListings() && rows() == null && !error()}>
@@ -556,13 +580,16 @@ function InventoryDesk(props) {
 export default function Inventory() {
   const location = useLocation();
   const [params] = useSearchParams();
+  const isDecksTab = () => String(location.pathname || '').replace(/\/+$/, '') === '/mypokoin/collection/decks';
   return (
     <Show
       when={untrack(() => allowMypokoinPreview(params))}
       fallback={(
-        <SignedIn early from={untrack(() => location.pathname) || '/mypokoin'}>
-          <InventoryDesk />
-        </SignedIn>
+        <Show when={!isDecksTab()} fallback={<InventoryDesk />}>
+          <SignedIn early from={untrack(() => location.pathname) || '/mypokoin'}>
+            <InventoryDesk />
+          </SignedIn>
+        </Show>
       )}
     >
       <InventoryDesk preview />

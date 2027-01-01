@@ -1,5 +1,8 @@
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import { useParams } from '@solidjs/router';
+import { useGameNavigate } from '../lib/game-navigate.js';
+import { competitiveSectionsToDeckItems } from '../components/decks/deck-format.js';
+import { createDeckForGame } from './decks/deck-runtime.js';
 import { fetchCheapestPricePknMap, fetchListings } from '@market/api.js';
 import { cartItemFromOffer } from '@market/cart-rows.js';
 import {
@@ -246,6 +249,7 @@ function DeckListRow(props) {
 /** /competitive/decklists/:decklistId. */
 export default function CompetitiveDecklist() {
   const params = useParams();
+  const navigate = useGameNavigate();
   const res = useAsync(() => [game().id, params.decklistId], ([, id]) => fetchCompetitiveDecklist(id));
 
   const [viewMode, setViewMode] = createSignal('visual'); // 'visual' | 'list'
@@ -442,6 +446,18 @@ export default function CompetitiveDecklist() {
     }
   }
 
+  function editAsMyDeck() {
+    const meta = res.data()?.decklist;
+    const gameId = game().id || 'pokemon';
+    const items = competitiveSectionsToDeckItems(sections(), gameId);
+    const created = createDeckForGame(gameId, {
+      name: meta?.deckName || (meta?.player ? `${meta.player}'s deck` : 'Decklist'),
+      format: meta?.format || '',
+      items,
+    });
+    navigate(`/mypokoin/decks/${created.id}`);
+  }
+
   function sectionSubtotalPkn(sec) {
     return (sec.cards || []).reduce((sum, row) => {
       const unit = deckRowUnitPrice(row, cheapestMap(), directPlans());
@@ -597,6 +613,9 @@ export default function CompetitiveDecklist() {
                       {addBtnLabel()}
                     </button>
                     <div class="deck-cta-row">
+                      <button type="button" class="btn ghost deck-btn-edit" onClick={editAsMyDeck}>
+                        Edit as my deck
+                      </button>
                       <a class="btn ghost deck-btn-sell" href={sellHref()}>
                         Sell this list
                       </a>

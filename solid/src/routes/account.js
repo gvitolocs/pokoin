@@ -33,6 +33,8 @@ const FulfilmentPipeline = lazy(async () => { await loadMypokoinPreview(); retur
 const CancelledRelist = lazy(async () => { await loadMypokoinPreview(); return import('../pages/CancelledRelist.jsx'); });
 const SyncJobs = lazy(async () => { await loadMypokoinPreview(); return import('../pages/SyncJobs.jsx'); });
 const PurchasesTax = lazy(async () => { await loadMypokoinPreview(); return import('../pages/PurchasesTax.jsx'); });
+const NewDeck = lazy(() => import('../pages/decks/NewDeck.jsx'));
+const DeckBuilder = lazy(() => import('../pages/decks/DeckBuilder.jsx'));
 
 export default [
   { path: '/stock', component: RedirectTo, info: { to: '/mypokoin' } },
@@ -64,7 +66,10 @@ export default [
   { path: '/mypokoin/import', component: Inventory },
   { path: '/mypokoin/settings', component: Inventory },
   { path: '/mypokoin/pricer', component: Inventory },
+  { path: '/mypokoin/collection/decks', component: Inventory },
   { path: '/mypokoin/collection', component: Inventory },
+  { path: '/mypokoin/decks/new', component: NewDeck },
+  { path: '/mypokoin/decks/:deckId', component: DeckBuilder },
   { path: '/mypokoin/safe', component: Inventory },
   { path: '/mypokoin/location/:location', component: Inventory },
   { path: '/mypokoin', component: Inventory },

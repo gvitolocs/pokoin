@@ -12,6 +12,7 @@ pub mod card_seo;
 pub mod card_shortlink;
 pub mod card_url;
 pub mod card_versions;
+pub mod deck_cards;
 pub mod deck_lookup;
 pub mod dictionary;
 pub mod expansions;
@@ -32,6 +33,7 @@ pub fn routes() -> Router<RouteState> {
         .route("/api/limitless-expansion-blueprints", any(limitless::handler))
         .route("/api/marketplace-blueprint-price", any(blueprint_price::handler))
         .route("/api/marketplace-hot-blueprints", any(hot_blueprints::handler))
+        .route("/api/deck-cards", any(deck_cards::handler))
         .route("/api/deck-card-version-lookup", any(deck_lookup::handler))
         .route("/api/marketplace-artist-cards", any(artist_cards::handler))
         .route("/api/marketplace-home", any(home::handler))

@@ -7,6 +7,7 @@ pub mod cardrails;
 pub mod chat;
 pub mod collection;
 pub mod cross_market;
+pub mod decks;
 pub mod device_sign_in;
 pub mod forum;
 pub mod news;

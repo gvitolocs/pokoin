@@ -92,6 +92,8 @@ pub const PORTED_ROUTES: &[&str] = &[
     "GET /api/marketplace-collection",
     "POST /api/marketplace-collection",
     "GET /api/marketplace-collection-summary",
+    "GET /api/marketplace-decks",
+    "POST /api/marketplace-decks",
     "GET /api/news-comments",
     "POST /api/news-comments",
     "GET /api/search-recipient-emails",
@@ -242,6 +244,12 @@ pub fn router(state: DomainState) -> Router {
         .route(
             "/api/marketplace-collection-summary",
             get(handlers::collection::marketplace_collection_summary),
+        )
+        .route(
+            "/api/marketplace-decks",
+            get(handlers::decks::marketplace_decks)
+                .post(handlers::decks::marketplace_decks)
+                .fallback(handlers::decks::decks_other),
         )
         .route(
             "/api/news-comments",

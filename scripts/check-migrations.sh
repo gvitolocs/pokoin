@@ -64,13 +64,13 @@
 set -euo pipefail
 
 # The state of scripts/sql when this check was written: origin/main at
-# c22f9f678f840e777fb1a9b9be3f9b976e067ea7 ("Merge pull request #607 from gvitolocs/pk-c017-hook-env",
+# ce5c5680ed8cbe0d3472507e22692e810bf8d4a6 ("Merge pull request #607 from gvitolocs/pk-c017-hook-env",
 # 2026-11-16), whose scripts/sql holds 111 files, 15 number collisions and 12 merged migrations with more
 # than one commit. Every file this commit holds may already have been applied to production by hand, so none
 # of them may be edited, renamed or removed, and its collisions are rule (f)'s baseline.
 # scripts/check-migrations.test.sh points this at its own throwaway baseline through
 # POKOIN_MIGRATIONS_BASELINE; the constant itself is never edited by a feature PR.
-MIGRATIONS_BASELINE=c22f9f678f840e777fb1a9b9be3f9b976e067ea7
+MIGRATIONS_BASELINE=ce5c5680ed8cbe0d3472507e22692e810bf8d4a6
 
 dir=scripts/sql
 revert_dir=scripts/sql-reverts

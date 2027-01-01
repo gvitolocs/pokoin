@@ -27,6 +27,7 @@ const CompetitiveDecklist = lazy(() => import('../pages/CompetitiveDecklist.jsx'
 const CompetitiveDecklistSell = lazy(() => import('../pages/CompetitiveDecklistSell.jsx'));
 const CompetitivePlayers = lazy(() => import('../pages/CompetitivePlayers.jsx'));
 const CompetitiveCards = lazy(() => import('../pages/CompetitiveCards.jsx'));
+const SharedDeck = lazy(() => import('../pages/decks/SharedDeck.jsx'));
 
 export default [
   { path: '/marketplace/explore', component: RedirectTo, info: { to: '/marketplace/search' } },
@@ -41,6 +42,7 @@ export default [
   { path: '/competitive/decklists/:decklistId', component: CompetitiveDecklist },
   { path: '/competitive/players/:playerId?', component: CompetitivePlayers },
   { path: '/competitive/cards/:cardId?', component: CompetitiveCards },
+  { path: '/decks/:shareId', component: SharedDeck },
   // Where they were before; the edge forwards a full page load, this a link inside the app.
   { path: '/marketplace/competitive/*rest', component: RedirectTo, info: { to: (path) => stripGamePrefix(path).replace('/marketplace/competitive', '/competitive') } },
   { path: '/marketplace/sets', component: Sets },
