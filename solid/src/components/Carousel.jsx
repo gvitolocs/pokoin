@@ -1,4 +1,4 @@
-import { createEffect, For, Repeat, Show } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, Repeat, Show } from 'solid-js';
 import { bindRailControls, stepRail } from '@market/rail-scroll.js';
 import CardSelectGrid from './CardSelectGrid.jsx';
 import CardTile from './CardTile.jsx';
@@ -36,16 +36,25 @@ export function SkeletonTile(props) {
   );
 }
 
+/** Tiles that fill this window's width, and two more: the narrowest rail tile is about 190 px. */
+const tilesInView = () => Math.ceil((typeof innerWidth === 'undefined' ? 1440 : innerWidth) / 190) + 2;
+
 /**
  * Horizontal rail. Tiles are keyed by
  * card identity, so a rail that gains cards (progressive paint, priced
- * refresh) only inserts or patches the changed tiles.
+ * refresh) only inserts or patches the changed tiles. It builds the tiles in
+ * view; the ones beyond its edge come as soon as a pointer, a finger or the
+ * keyboard reaches the rail.
  */
 export default function Carousel(props) {
   let scroller;
   const ready = () => Boolean(props.cards?.length);
+  const first = tilesInView();
+  const [reached, setReached] = createSignal(false);
+  const reach = () => setReached(true);
+  const shown = createMemo(() => (reached() ? props.cards : props.cards?.slice(0, first)) || []);
   createEffect(
-    () => [props.cards?.length || 0, props.placeholders || 0],
+    () => [shown().length, props.placeholders || 0],
     () => {
       // Solid uses the returned rail unbind as this effect's cleanup.
       return bindRailControls(scroller);
@@ -61,14 +70,14 @@ export default function Carousel(props) {
           </div>
           <Show when={props.href}><a class="see-all" href={gameHref(props.href)}>See more →</a></Show>
         </div>
-        <div class="rail-wrap">
+        <div class="rail-wrap" onPointerEnter={reach} onTouchStart={reach} onFocusIn={reach}>
           <button class="rail-prev" type="button" onClick={() => stepRail(scroller, -1)} aria-label="Previous">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m15.75 19.5-7.5-7.5 7.5-7.5" /></svg>
           </button>
           <div class="rail-scroll" ref={(node) => { scroller = node; }}>
             <CardSelectGrid class="carousel-track" cards={ready() ? props.cards : []}>
               <Show when={ready()} fallback={<Repeat count={props.placeholders || 0}>{() => <SkeletonTile />}</Repeat>}>
-                <For each={props.cards}>
+                <For each={shown()}>
                   {(card, index) => <CardTile card={card} rank={index()} eagerLimit={props.eagerLimit || 0} currency={props.currency} />}
                 </For>
               </Show>
