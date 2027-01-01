@@ -7,6 +7,7 @@ import { GAMES } from '../market/src/game.js';
 import {
   GAME_PRIVATE_CHILD_SEGMENTS,
   GAME_PRIVATE_SEGMENTS,
+  movedCompetitivePath,
 } from '../market/src/game-private-path.js';
 
 const games = Object.values(GAMES).map((game) => game.slug).filter(Boolean);
@@ -60,7 +61,7 @@ export function redirectLines() {
     '# that downloads it from api.pokoin.com /api/extension-download (token + Silver checked there).',
     '/extension.zip /market/app 200',
   ];
-  lines.push('# Competitive moved out of /marketplace. The other games are in workers/pokoin-web-assets.js.');
+  lines.push('# Competitive moved out of /marketplace. The pages below it and the other games are in workers/pokoin-web-assets.js.');
   for (const from of COMPETITIVE_BEFORE) {
     lines.push(`${from} /competitive 301`);
     lines.push(`${from}/ /competitive 301`);
@@ -80,7 +81,6 @@ export function redirectLines() {
   }
 
   lines.push('# Dynamic rules. The first * or :placeholder makes every following rule dynamic.');
-  for (const from of COMPETITIVE_BEFORE) lines.push(`${from}/* /competitive/:splat 301`);
   lines.push('/pokemon/marketplace/* /market/app 200');
   lines.push('/pokemon/product/* /market/app 200');
   lines.push('/pokemon* /marketplace/en/pokemon/:splat 301');
@@ -205,6 +205,8 @@ export function countRedirectRules(lines = redirectLines()) {
 /** First matching `_redirects` line. Mirrors Workers Static Assets file order. */
 export function applyRedirect(pathname, lines = redirectLines()) {
   const pathOnly = String(pathname || '').split(/[?#]/)[0] || '/';
+  const moved = movedCompetitivePath(pathOnly);
+  if (moved) return { source: pathOnly, code: 301, location: moved };
   for (const line of lines) {
     if (!line || line.startsWith('#')) continue;
     const [source, dest, code = '200'] = line.trim().split(/\s+/);

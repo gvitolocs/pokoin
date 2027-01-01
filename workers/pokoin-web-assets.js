@@ -13,6 +13,7 @@ import { GAMES } from '../market/src/game.js';
 import {
   GAME_PRIVATE_CHILD_SEGMENTS,
   GAME_PRIVATE_SEGMENTS,
+  movedCompetitivePath,
 } from '../market/src/game-private-path.js';
 
 const GAME_SLUGS = new Set(Object.values(GAMES).map((game) => game.slug).filter(Boolean));
@@ -41,6 +42,13 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const { pathname } = url;
+
+    const moved = movedCompetitivePath(pathname);
+    if (moved) {
+      const target = new URL(moved, url);
+      target.search = url.search;
+      return Response.redirect(target.toString(), 301);
+    }
 
     if (pathname.startsWith('/api/')) {
       const rails = await handleMarketplaceHomeRequest(request, env, ctx);
