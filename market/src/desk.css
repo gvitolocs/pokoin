@@ -3503,7 +3503,7 @@
   font-size: 0.85rem;
 }
 
-/* --- MyPokoin listings: board (internal shop chrome) --- */
+/* --- MyPokoin listings board --- */
 
 .inv-board {
   display: flex;
@@ -4130,7 +4130,7 @@
   }
 }
 
-/* Pricer source selector + market column (comps) */
+/* Pricer source selector + market column (batch market comps) */
 
 .inv-pricer {
   display: inline-flex;

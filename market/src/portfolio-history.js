@@ -125,7 +125,7 @@ export function withLiveToday(series, { currencyPkn, cards } = {}, today = new D
     .sort((a, b) => a.date.localeCompare(b.date));
 }
 
-/** windows. Longer ones appear only when history reaches that far. */
+/** History windows. Longer ones appear only when history reaches that far. */
 export const HISTORY_PRESETS = [
   { id: '1M', label: '1M', days: 30, phrase: 'in the last month' },
   { id: '3M', label: '3M', days: 91, phrase: 'in the last 3 months' },

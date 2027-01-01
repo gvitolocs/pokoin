@@ -676,7 +676,7 @@ export function csvField(value) {
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
-/** picking CSV for one shipment; `cache` overlays unsaved picks. */
+/** Picking CSV for one shipment; `cache` overlays unsaved picks. */
 export function zeroPickCsv(order, cache = {}) {
   const rows = [ZERO_CSV_COLUMNS];
   for (const line of order?.items || []) {
