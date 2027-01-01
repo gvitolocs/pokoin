@@ -90,6 +90,7 @@ impl<'a> Matcher<'a> {
         }
     }
 
+    #[cfg(test)]
     pub fn match_card(&self, card: &CatalogCard, links: &HashMap<i64, i64>) -> Option<MatchedFact> {
         self.match_card_with_product(card, links).map(|(f, _)| f)
     }
