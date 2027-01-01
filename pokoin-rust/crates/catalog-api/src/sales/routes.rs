@@ -644,14 +644,14 @@ fn lookup_value(q: &http::Query, keys: &[&str]) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// The cheapest English copy of each card in our price table (`cardtrader_facet_prices`, refilled
-/// twice a day): the other games have no homepage cache, so this is their price. Any other
+/// The cheapest English Near Mint copy of each card in our price table (`cardtrader_facet_prices`, refilled
+/// twice a day): the other games have no homepage cache, so this is their price. Any other grade or
 /// language answers when there is no English one. No table or no row is no price, never an error.
 const STORED_SQL: &str = "
   select distinct on (card_id) card_id, min_pkn::float8 as pkn, refreshed_at
   from public.cardtrader_facet_prices
   where game = $1 and card_id = any($2::bigint[]) and min_pkn > 0
-  order by card_id, (language = 'EN') desc, foil, first_edition, min_pkn";
+  order by card_id, (language = 'EN') desc, foil, first_edition, (condition = 'NM') desc, min_pkn";
 
 async fn stored_prices(pool: &PgPool, game: &str, ids: &[i64]) -> HashMap<String, Value> {
     let binds = [Bind::Text(game.to_owned()), Bind::BigIntArray(ids.to_vec())];
