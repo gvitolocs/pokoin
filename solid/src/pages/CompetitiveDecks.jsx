@@ -89,7 +89,7 @@ function DecksList() {
                         <tr>
                           <td><PlaceBadge place={((data().page - 1) * data().limit) + index() + 1} compact /></td>
                           <td>
-                            <a href={gameHref(`/marketplace/competitive/decks/${deck.id}`)}>
+                            <a href={gameHref(`/competitive/decks/${deck.id}`)}>
                               <Sprite deck={deck} />
                               {deck.name}
                             </a>
@@ -165,8 +165,8 @@ function DeckDetail(props) {
             deck().internationalTop8 ? `${deck().internationalTop8} IC Top 8s (${deck().internationalWins || 0} wins)` : '',
           ].filter(Boolean).join(' · ');
           const newest = () => newestDecklist(results());
-          const newestHref = () => { const n = newest(); return n ? gameHref(`/marketplace/competitive/decklists/${n.list}`) : ''; };
-          const sellHref = () => { const n = newest(); return n ? gameHref(`/marketplace/competitive/decklists/${n.list}/sell`) : ''; };
+          const newestHref = () => { const n = newest(); return n ? gameHref(`/competitive/decklists/${n.list}`) : ''; };
+          const sellHref = () => { const n = newest(); return n ? gameHref(`/competitive/decklists/${n.list}/sell`) : ''; };
           return (
             <div class="page desk comp-page">
               <CompetitiveNav />
@@ -249,18 +249,18 @@ function DeckDetail(props) {
                                 <Show when={hasFlagCol()}><td><Flag cc={row.flag} /></td></Show>
                                 <td>
                                   <Show when={row.playerId} fallback={<strong class="comp-player-bold">{row.player}</strong>}>
-                                    <a class="comp-player-bold" href={gameHref(`/marketplace/competitive/players/${row.playerId}`)}>{row.player}</a>
+                                    <a class="comp-player-bold" href={gameHref(`/competitive/players/${row.playerId}`)}>{row.player}</a>
                                   </Show>
                                 </td>
                                 <Show when={hasDateCol()}><td class="comp-date-cell">{label}</td></Show>
                                 <td>
-                                  <a href={gameHref(`/marketplace/competitive/tournaments/${row.tid || row.tournamentId}`)}>
+                                  <a href={gameHref(`/competitive/tournaments/${row.tid || row.tournamentId}`)}>
                                     {row.tournamentName || row.tid || row.tournamentId}
                                   </a>
                                 </td>
                                 <td>
                                   <Show when={row.list && row.hasList} fallback="—">
-                                    <a href={gameHref(`/marketplace/competitive/decklists/${row.list}`)}>View list</a>
+                                    <a href={gameHref(`/competitive/decklists/${row.list}`)}>View list</a>
                                   </Show>
                                 </td>
                               </tr>
@@ -291,7 +291,7 @@ function DeckDetail(props) {
                             <tr>
                               <td>{pl.rank || idx() + 1}</td>
                               <td>
-                                <a href={gameHref(`/marketplace/competitive/players/${pl.id}`)}>
+                                <a href={gameHref(`/competitive/players/${pl.id}`)}>
                                   <Flag cc={pl.flag} />
                                   {pl.name}
                                 </a>
@@ -322,7 +322,7 @@ function DeckDetail(props) {
                           {(row) => (
                             <tr>
                               <td>
-                                <a href={gameHref(`/marketplace/competitive/decklists/${row.id}`)}>
+                                <a href={gameHref(`/competitive/decklists/${row.id}`)}>
                                   <Flag cc={row.flag} />
                                   {row.player || `List ${row.id}`}
                                 </a>
@@ -347,7 +347,7 @@ function DeckDetail(props) {
   );
 }
 
-/** /marketplace/competitive/decks[/:deckId]. */
+/** /competitive/decks[/:deckId]. */
 export default function CompetitiveDecks() {
   const params = useParams();
   return (

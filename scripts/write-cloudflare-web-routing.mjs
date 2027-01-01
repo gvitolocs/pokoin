@@ -13,7 +13,7 @@ const games = Object.values(GAMES).map((game) => game.slug).filter(Boolean);
 
 const spa = [
   'about', 'admin', 'ambassador', 'ambassadorprogram', 'artwork', 'associate', 'auth',
-  'bought', 'buy', 'buysell', 'cardgts', 'cardscan', 'careers', 'cart', 'checkout', 'collection', 'connect/cardrails', 'contact',
+  'bought', 'buy', 'buysell', 'cardgts', 'cardscan', 'careers', 'cart', 'checkout', 'collection', 'competitive', 'connect/cardrails', 'contact',
   'dashboard', 'docs', 'earn', 'email-preferences', 'espurr', 'exchange', 'extension',
   'favorites', 'flex', 'forum', 'health', 'inventory', 'invite', 'join', 'jumbos',
   'marketplace', 'messages', 'mypokoin', 'nft', 'ocr', 'orders', 'poko', 'privacy', 'product',
@@ -26,8 +26,11 @@ const testBoards = ['tests', 'sanitize', 'espurr', 'ocr', 'artwork', 'jumbos', '
 /** SPA prefixes that have child routes. Everything else is two static rewrites. */
 const SPA_WILDCARD = new Set([
   'marketplace', 'product', 'extension', 'messages', 'forum', 'mypokoin',
-  'inventory', 'join', 'dashboard', 'buysell', 'cardgts',
+  'inventory', 'join', 'dashboard', 'buysell', 'cardgts', 'competitive',
 ]);
+
+/** Addresses Pokémon's tournament pages had before. */
+const COMPETITIVE_BEFORE = ['/marketplace/competitive', '/pokemon/marketplace/competitive', '/pokemon/competitive'];
 
 // The extension zip (~31 MB) is over the 25 MiB static-asset file limit and the
 // download Worker has no routes, so pokoin.com redirects to the Pi CDN copy at
@@ -57,6 +60,11 @@ export function redirectLines() {
     '# that downloads it from api.pokoin.com /api/extension-download (token + Silver checked there).',
     '/extension.zip /market/app 200',
   ];
+  lines.push('# Competitive moved out of /marketplace. The other games are in workers/pokoin-web-assets.js.');
+  for (const from of COMPETITIVE_BEFORE) {
+    lines.push(`${from} /competitive 301`);
+    lines.push(`${from}/ /competitive 301`);
+  }
   // Per-game /{game}* and /{game}/{private} are routed by workers/pokoin-web-assets.js
   // so growing past 50+ TCGs never trips Workers Static Assets 100-dynamic / 2,000-static _redirects caps.
   // /sitemap is the human graph. /sitemap.xml and /sitemap-cards-001.xml are files.
@@ -72,6 +80,7 @@ export function redirectLines() {
   }
 
   lines.push('# Dynamic rules. The first * or :placeholder makes every following rule dynamic.');
+  for (const from of COMPETITIVE_BEFORE) lines.push(`${from}/* /competitive/:splat 301`);
   lines.push('/pokemon/marketplace/* /market/app 200');
   lines.push('/pokemon/product/* /market/app 200');
   lines.push('/pokemon* /marketplace/en/pokemon/:splat 301');
@@ -217,6 +226,9 @@ export function applyRedirect(pathname, lines = redirectLines()) {
       }
       if (parts.length > 2 && GAME_PRIVATE_CHILD_SEGMENTS.includes(parts[1])) {
         return { source: `/:game/${parts[1]}/*`, code: 301, location: `/${parts.slice(1).join('/')}` };
+      }
+      if (parts[1] === 'marketplace' && parts[2] === 'competitive') {
+        return { source: `/${gameSlug}/marketplace/competitive*`, code: 301, location: `/${[gameSlug, ...parts.slice(2)].join('/')}` };
       }
       return { source: `/${gameSlug}*`, code: 200, location: '/market/app' };
     }

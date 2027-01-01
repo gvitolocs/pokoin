@@ -89,7 +89,7 @@ Every control is a **same-origin** path on `pokoin.com`. Never
 | Logo / Marketplace | `/marketplace` |
 | Messages | `/messages` |
 | Dashboard | `/dashboard` |
-| Competitive | `/marketplace/competitive` |
+| Competitive | `/competitive` |
 | PKN chip | `/wallet` |
 | MyPokoin / Profile | `/mypokoin` (or `/auth?from=` when signed out) |
 | Cart | `/cart` (`pokoin.cartItems`) |

@@ -105,7 +105,7 @@ export const APP = {
   home: route('/'),
   forum: route('/forum'),
   signal: route('/marketplace/signal'),
-  competitive: route('/marketplace/competitive'),
+  competitive: route('/competitive'),
   wallet: route('/wallet'),
   messages: route('/messages'),
   cart: route('/cart'),

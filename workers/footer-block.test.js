@@ -39,7 +39,7 @@ const HERO = [
 const GROUP_ORDER = ['browse', 'sets', 'games', 'marketplace'];
 
 /** The two segments a game owns: only these take its slug, as in the app. */
-const GAME_SCOPED = /^\/(?:marketplace|product)(?:\/|$)/;
+const GAME_SCOPED = /^\/(?:marketplace|product|competitive)(?:\/|$)/;
 
 const CRAWLER = { 'user-agent': 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)' };
 
@@ -204,7 +204,7 @@ test('a One Piece page carries the One Piece addresses and nothing Pokémon’s'
   assert.deepEqual(hrefs(html, 'Marketplace'), [
     '/one-piece/marketplace',
     '/cardgts',
-    '/one-piece/marketplace/competitive',
+    '/one-piece/competitive',
     '/invite',
     '/about',
   ]);

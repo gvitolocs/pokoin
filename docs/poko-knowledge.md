@@ -169,7 +169,7 @@ Base host: https://pokoin.com (also game hosts like onepiece.pokoin.com for that
 39. Trade cards for PKN / Managed selling — https://pokoin.com/features/trade-cards-for-pkn · https://pokoin.com/features/managed-selling
 40. Careers — https://pokoin.com/careers
 41. Contact / privacy / protection — https://pokoin.com/contact · /privacy · /protection
-42. Competitive / Limitless-style desks — https://pokoin.com/marketplace/competitive
+42. Competitive / Limitless-style desks — https://pokoin.com/competitive
 46. Portfolio listings view — https://pokoin.com/marketplace/portfolio
 47. Site map — https://pokoin.com/sitemap
 48. Set seller ship-from country (listings / EUR rates) — https://pokoin.com/profile → Ship-from country

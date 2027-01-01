@@ -95,7 +95,7 @@ function PlayersList() {
                         <tr>
                           <td><PlaceBadge place={((data().page - 1) * data().limit) + index() + 1} compact /></td>
                           <td>
-                            <a href={gameHref(`/marketplace/competitive/players/${player.id}`)}>
+                            <a href={gameHref(`/competitive/players/${player.id}`)}>
                               <Flag cc={player.flag} />
                               {player.name}
                             </a>
@@ -176,7 +176,7 @@ function PlayerDetail(props) {
                               <td>{row.place ? `${row.place}${placeSuffix(row.place)}` : '—'}</td>
                               <td>
                                 <Show when={row.tid} fallback={row.tournamentName || '—'}>
-                                  <a href={gameHref(`/marketplace/competitive/tournaments/${row.tid}`)}>
+                                  <a href={gameHref(`/competitive/tournaments/${row.tid}`)}>
                                     {row.tournamentName || row.tid}
                                   </a>
                                 </Show>
@@ -186,7 +186,7 @@ function PlayerDetail(props) {
                                   when={row.deckId}
                                   fallback={<span><Sprite sprites={row.sprites} sprite={row.sprite} />{row.deckName || '—'}</span>}
                                 >
-                                  <a href={gameHref(`/marketplace/competitive/decks/${row.deckId}`)}>
+                                  <a href={gameHref(`/competitive/decks/${row.deckId}`)}>
                                     <Sprite sprites={row.sprites} sprite={row.sprite} />
                                     {row.deckName || row.deckId}
                                   </a>
@@ -194,7 +194,7 @@ function PlayerDetail(props) {
                               </td>
                               <td>
                                 <Show when={row.list && row.hasList} fallback="—">
-                                  <a href={gameHref(`/marketplace/competitive/decklists/${row.list}`)}>List {row.list}</a>
+                                  <a href={gameHref(`/competitive/decklists/${row.list}`)}>List {row.list}</a>
                                 </Show>
                               </td>
                             </tr>
@@ -213,7 +213,7 @@ function PlayerDetail(props) {
   );
 }
 
-/** /marketplace/competitive/players[/:playerId]. */
+/** /competitive/players[/:playerId]. */
 export default function CompetitivePlayers() {
   const params = useParams();
   return (

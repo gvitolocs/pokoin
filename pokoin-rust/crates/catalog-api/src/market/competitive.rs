@@ -976,9 +976,9 @@ async fn fetch_overview(pool: &PgPool, game: &str) -> Res<Value> {
                 "slug": gslug,
                 "name": name,
                 "href": if gslug.is_empty() {
-                    "/marketplace/competitive".to_owned()
+                    "/competitive".to_owned()
                 } else {
-                    format!("/{gslug}/marketplace/competitive")
+                    format!("/{gslug}/competitive")
                 },
             })
         })
