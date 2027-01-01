@@ -72,6 +72,10 @@ pub const PORTED_ROUTES: &[&str] = &[
     "POST /api/cardrails-authorize",
     "POST /api/cardrails-token",
     "GET /api/cardrails-membership",
+    "POST /api/device-sign-in/start",
+    "POST /api/device-sign-in/poll",
+    "POST /api/device-sign-in/look",
+    "POST /api/device-sign-in/answer",
     "POST /api/ensure-username",
     "POST /api/signup-notification",
     "POST /api/register-email",
@@ -182,6 +186,23 @@ pub fn router(state: DomainState) -> Router {
         .route(
             "/api/verify-email-signup",
             post(handlers::auth::verify_email_signup).options(handlers::preflight),
+        )
+        .route(
+            "/api/device-sign-in/start",
+            post(handlers::device_sign_in::start).layer(axum::extract::DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/api/device-sign-in/poll",
+            post(handlers::device_sign_in::poll).layer(axum::extract::DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/api/device-sign-in/look",
+            post(handlers::device_sign_in::look).layer(axum::extract::DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/api/device-sign-in/answer",
+            post(handlers::device_sign_in::answer)
+                .layer(axum::extract::DefaultBodyLimit::max(1024)),
         )
         .route(
             "/api/wallet-auth/nonce",

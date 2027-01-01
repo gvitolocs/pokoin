@@ -9,6 +9,38 @@
   "purpose": "Validate the current Firebase bearer token and return safe auth metadata."
  },
  {
+  "path": "/api/device-sign-in/start",
+  "methods": [
+   "POST"
+  ],
+  "file": "new (native Rust: crates/accounts/src/handlers/device_sign_in.rs; no Node origin)",
+  "purpose": "Sign in with your phone: /auth asks for a QR code, a secret and a two-digit number. No sign-in needed; hashes only are stored (device_sign_ins, 90 s)."
+ },
+ {
+  "path": "/api/device-sign-in/poll",
+  "methods": [
+   "POST"
+  ],
+  "file": "new (native Rust: crates/accounts/src/handlers/device_sign_in.rs; no Node origin)",
+  "purpose": "Sign in with your phone: the computer asks with code and secret whether the phone has answered, and collects a Firebase custom token once."
+ },
+ {
+  "path": "/api/device-sign-in/look",
+  "methods": [
+   "POST"
+  ],
+  "file": "new (native Rust: crates/accounts/src/handlers/device_sign_in.rs; no Node origin)",
+  "purpose": "Sign in with your phone: the signed-in phone sees which browser and country ask, and three numbers. Firebase bearer, 20 per 10 min per uid."
+ },
+ {
+  "path": "/api/device-sign-in/answer",
+  "methods": [
+   "POST"
+  ],
+  "file": "new (native Rust: crates/accounts/src/handlers/device_sign_in.rs; no Node origin)",
+  "purpose": "Sign in with your phone: the signed-in phone taps the number (approve) or refuses. Firebase bearer, 20 per 10 min per uid."
+ },
+ {
   "path": "/api/cardrails-authorize",
   "methods": [
    "POST",
