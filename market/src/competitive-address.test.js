@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { applyRedirect, countRedirectRules } from '../../scripts/write-cloudflare-web-routing.mjs';
 import worker from '../../workers/pokoin-web-assets.js';
 import { gameHref, gameIdFromHost, setPreferredGame, stripGamePrefix } from './game.js';
@@ -27,6 +28,18 @@ test('every address they had before is forwarded for good, with the rest of the 
   ];
   for (const [from, to] of moved) assert.deepEqual(at(from), [301, to], from);
   assert.deepEqual(at('/marketplace/sets'), [200, '/market/app'], 'the marketplace itself stays');
+});
+
+test('the Worker answers the older Pokémon addresses, and the host sends them to it', async () => {
+  const config = readFileSync(new URL('../../wrangler.pokoin-web.jsonc', import.meta.url), 'utf8');
+  for (const before of ['/marketplace/competitive', '/pokemon/competitive', '/pokemon/marketplace/competitive']) {
+    const answer = await worker.fetch(new Request(`https://pokoin.com${before}/decks?rank=wins`), {}, {});
+    assert.equal(answer.status, 301, before);
+    assert.equal(answer.headers.get('location'), 'https://pokoin.com/competitive/decks?rank=wins', before);
+  }
+  for (const pattern of ['/marketplace/competitive/*', '/pokemon/competitive/*', '/pokemon/marketplace/*']) {
+    assert.ok(config.includes(`"${pattern}"`), pattern);
+  }
 });
 
 test('the edge forwards another game with its search', async () => {
