@@ -661,7 +661,7 @@ export function gameIconSrc(gameOrId) {
 }
 
 /** Games the header switcher lists before its expand control. */
-export const GAME_SWITCHER_LIMIT = 11;
+export const GAME_SWITCHER_LIMIT = 12;
 
 /**
  * The games the header game switcher shows, in its order: the first

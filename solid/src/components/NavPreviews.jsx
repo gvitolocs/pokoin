@@ -23,7 +23,7 @@ import { APP, DASHBOARD_HOME, DASHBOARD_SCAN } from '@market/punchouts.js';
 import { OnlineAvatar } from './ChatPresence.jsx';
 import { formatAssetsValue } from '@market/seller-currency.js';
 import BuySellIcon from './buysell/BuySellIcon.jsx';
-import { GameIcon } from './SearchToggles.jsx';
+import { GameFilter, GameIcon } from './SearchToggles.jsx';
 import { chatDock } from '../lib/chat-dock-loader.js';
 import { accountProfile } from '../stores/account.js';
 import { authUser, getBearer, signedIn } from '../stores/auth.js';
@@ -70,14 +70,7 @@ export function MarketPreview() {
   return (
     <div class="nav-preview nav-preview-market" role="region" aria-label="Card games">
       <div class="game-picker-filter">
-        <input
-          type="search"
-          class="game-picker-search"
-          placeholder={`Filter ${Object.keys(GAMES).length} TCGs…`}
-          aria-label="Filter trading card games"
-          value={query()}
-          onInput={(e) => setQuery(e.currentTarget.value)}
-        />
+        <GameFilter value={query()} onInput={setQuery} />
       </div>
       <ul class="nav-preview-games">
         <For each={filteredGames()}>

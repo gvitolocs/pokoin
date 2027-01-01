@@ -213,6 +213,27 @@ export function GameIcon(props) {
   );
 }
 
+/** Search field over a list of games. */
+export function GameFilter(props) {
+  return (
+    <div class="game-filter">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+        <circle cx="10.5" cy="10.5" r="6.5" />
+        <path d="m15.5 15.5 5 5" />
+      </svg>
+      <input
+        ref={props.ref}
+        type="search"
+        class="game-picker-search"
+        placeholder={`Search ${Object.keys(GAMES).length} TCGs`}
+        aria-label="Search trading card games"
+        value={props.value}
+        onInput={(event) => props.onInput(event.currentTarget.value)}
+      />
+    </div>
+  );
+}
+
 /** Game switcher (market Chrome.jsx GameSelect): another game is another host or path. */
 export function GameSelect() {
   const navigate = useGameNavigate();
@@ -241,6 +262,8 @@ export function GameSelect() {
   });
   createEffect(expanded, (isExpanded) => {
     if (!isExpanded || !open()) return undefined;
+    // On a touch screen the keyboard would cover the games that just appeared.
+    if (!window.matchMedia('(pointer: fine)').matches) return undefined;
     const raf = requestAnimationFrame(() => filterInput?.focus());
     return () => cancelAnimationFrame(raf);
   });
@@ -289,7 +312,7 @@ export function GameSelect() {
       onClick={() => pick(item.id)}
     >
       <GameIcon game={item} />
-      <span>{item.name}</span>
+      <span class="game-menu-name">{item.name}</span>
     </button>
   );
   return (
@@ -310,7 +333,7 @@ export function GameSelect() {
       <Show when={open()}>
         <ul
           ref={(node) => { list = node; }}
-          class={['lang-menu', 'game-menu', { 'is-expanded': expanded(), 'is-filtering': filtering() }]}
+          class={['lang-menu', 'game-menu', { 'is-expanded': expanded() }]}
           role="listbox"
           aria-label="Game"
           onKeyDown={(event) => {
@@ -329,25 +352,13 @@ export function GameSelect() {
             handleListboxKeyDown(event, list, { onClose: close, triggerEl: trigger });
           }}
         >
-          <li class="game-menu-filter-row" role="presentation" aria-hidden={expanded() ? undefined : 'true'}>
-            <div class="game-menu-filter-inner">
-              <input
-                ref={(node) => { filterInput = node; }}
-                type="search"
-                class="game-picker-search"
-                tabIndex={expanded() ? 0 : -1}
-                placeholder={`Filter ${allGames.length} TCGs…`}
-                aria-label="Filter trading card games"
-                value={query()}
-                onInput={(e) => setQuery(e.currentTarget.value)}
-                onClick={(e) => e.stopPropagation()}
-              />
-            </div>
+          <li class="game-menu-filter-row" role="presentation">
+            <GameFilter ref={(node) => { filterInput = node; }} value={query()} onInput={setQuery} />
           </li>
           <Show
             when={!filtering()}
             fallback={(
-              <For each={filteredGames()}>
+              <For each={filteredGames()} fallback={<li class="game-menu-none" role="presentation">No TCG called “{query().trim()}”</li>}>
                 {(item) => (
                   <li role="presentation">
                     {renderGameButton(item)}
@@ -363,21 +374,6 @@ export function GameSelect() {
                 </li>
               )}
             </For>
-            <li class="game-menu-more-slot" role="presentation">
-              <button
-                type="button"
-                class={['game-menu-more-btn', { 'is-expanded': expanded() }]}
-                aria-expanded={expanded() ? 'true' : 'false'}
-                onClick={toggleExpanded}
-              >
-                <span class="game-menu-more-icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M12 5v14M5 12h14" />
-                  </svg>
-                </span>
-                <span>{expanded() ? 'Show less' : `+${extraGames.length} TCGs`}</span>
-              </button>
-            </li>
             <li
               class="game-menu-extra-wrap"
               role="presentation"
@@ -394,6 +390,19 @@ export function GameSelect() {
                   </For>
                 </ul>
               </div>
+            </li>
+            <li class="game-menu-more-slot" role="presentation">
+              <button
+                type="button"
+                class={['game-menu-more-btn', { 'is-expanded': expanded() }]}
+                aria-expanded={expanded() ? 'true' : 'false'}
+                onClick={toggleExpanded}
+              >
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+                <span>{expanded() ? 'Show less' : `${extraGames.length} more TCGs`}</span>
+              </button>
             </li>
           </Show>
         </ul>
