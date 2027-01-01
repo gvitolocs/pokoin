@@ -213,9 +213,13 @@ export default function App(props) {
     openDock();
     document.documentElement.classList.toggle('is-extension-desk', framed);
     let cancelIdle = () => {};
+    let stopWarm = () => {};
     const stopIdleWait = afterHero(() => { cancelIdle = whenIdle(() => {
       if (!location.pathname.startsWith('/mypokoin')) warmLikelyRoutes();
       startCartSync();
+      if (!isSignInStagePath(location.pathname)) {
+        import('./lib/auth-warm.js').then(({ warmSignIn }) => { stopWarm = warmSignIn(() => !signedIn()); }).catch(() => {});
+      }
       void warmRecentsRail({ account: signedIn() });
       import('./lib/referral-claim.js')
         .then(({ watchReferralClaims }) => runWithOwner(owner, () => watchReferralClaims(location)))
@@ -232,6 +236,7 @@ export default function App(props) {
       unsubscribe();
       unsubscribeDock();
       cancelIdle();
+      stopWarm();
       document.documentElement.classList.remove('is-extension-desk');
     };
   });

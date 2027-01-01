@@ -166,9 +166,11 @@ export default function Auth() {
       leave(to);
       return;
     }
+    const { cards, root } = stage;
+    stage = null;
     flyInto({
-      cards: stage.cards(),
-      stage: stage.root,
+      cards: cards(),
+      stage: root,
       poko: authAsset('brand/pokoin-mascot.svg'),
       go: () => leave(to),
       settled: pageSettled,
