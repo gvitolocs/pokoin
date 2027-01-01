@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack }
 import { fetchClientCountry } from '@market/api.js';
 import { keepLight } from '@market/auth-calm.js';
 import { AUTH_CARDS, authAsset, cardPicture } from '@market/auth-cards.js';
+import { keepFitting } from '@market/auth-fit.js';
 import { authGreeting } from '@market/auth-greeting.js';
 import '@market/auth-stage.css';
 import { warmPictures } from '../../lib/auth-warm.js';
@@ -20,6 +21,7 @@ const cardStyle = ({ glow, at: [x, y, turn, tilt, from], wide = 1 }, n) => ({
  */
 export default function AuthStage(props) {
   let root;
+  let panel;
   const faces = [];
   const [hello, setHello] = createSignal(null);
   // Read in two places, built once: a second reading would be a second code on the server.
@@ -27,6 +29,7 @@ export default function AuthStage(props) {
 
   onSettled(() => {
     let gone = false;
+    const undoFit = keepFitting(root, panel);
     const undoLight = keepLight(root);
     // The backs are only seen in the flight; they are there before it starts.
     const undoBacks = whenIdle(() => warmPictures([...new Set(AUTH_CARDS.map((card) => card.back))]));
@@ -45,6 +48,7 @@ export default function AuthStage(props) {
     addEventListener('pointermove', lean, { passive: true });
     return () => {
       gone = true;
+      undoFit();
       undoLight();
       undoBacks();
       removeEventListener('pointermove', lean);
@@ -67,7 +71,7 @@ export default function AuthStage(props) {
         <Show when={props.say} fallback={<Greeting hello={hello()} />}>
           <p class={['as-hey as-words', { 'is-bad': props.say.bad }]} role={props.say.bad ? 'alert' : 'status'}>{props.say.text}</p>
         </Show>
-        <div class="as-door">
+        <div class="as-door" ref={panel}>
           {props.children}
           {side()}
         </div>
