@@ -340,7 +340,7 @@ export default function Chrome(props) {
               <AppLink to={DASHBOARD_HOME} aria-label="Dashboard"><BuySellIcon size={20} /></AppLink>
             </NavHover>
             <Show when={site().features?.competitive}>
-              <AppLink class="trophy" to="/marketplace/competitive" title="Competitive" aria-label="Competitive"><Svg d={ICO.trophy} /></AppLink>
+              <AppLink class="trophy" to="/competitive" title="Competitive" aria-label="Competitive"><Svg d={ICO.trophy} /></AppLink>
             </Show>
             <AppLink class="pkn-chip" to="/wallet" title="Wallet">{pknLabel()}</AppLink>
             <Show

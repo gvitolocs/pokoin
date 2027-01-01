@@ -108,7 +108,7 @@ function pickHeroCards(list, deckName = '') {
     .map((x) => x.row);
 }
 
-/** /marketplace/competitive/decklists/:decklistId/sell — Compact, visual ScanDesk-style finalize workspace. */
+/** /competitive/decklists/:decklistId/sell — Compact, visual ScanDesk-style finalize workspace. */
 function sectionToneClass(section) {
   const k = String(section || '').trim().toLowerCase();
   if (k.includes('pok') || k.includes('leader')) return 'sec-pokemon';
@@ -745,8 +745,8 @@ export default function CompetitiveDecklistSell() {
         {(payload) => {
           const list = () => payload().decklist;
           const hasRows = () => normalizeDeckSections(payload()).length > 0;
-          const backHref = () => gameHref(`/marketplace/competitive/decklists/${list().id}`);
-          const archetypeHref = () => (list().deck ? gameHref(`/marketplace/competitive/decks/${list().deck}`) : '');
+          const backHref = () => gameHref(`/competitive/decklists/${list().id}`);
+          const archetypeHref = () => (list().deck ? gameHref(`/competitive/decks/${list().deck}`) : '');
           const limitlessHref = () => limitlessUrl(list().sourceUrl, game().id);
           const scopeLabel = () => (picked().size > 0 ? `selected (${picked().size})` : `all (${activeRows().length})`);
           const leadArt = () => (heroCards()[0] ? cardImageSrc(heroCards()[0]) : '');

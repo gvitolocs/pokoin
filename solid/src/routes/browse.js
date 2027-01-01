@@ -1,5 +1,6 @@
 import { lazy } from 'solid-js';
 import RedirectTo from '../pages/RedirectTo.jsx';
+import { stripGamePrefix } from '@market/game.js';
 
 /**
  * Public browse pages: catalog hubs, set desks, artists, product aisles, shops,
@@ -33,13 +34,15 @@ export default [
   { path: '/favorites', component: Watchlist },
   { path: '/product', component: RedirectTo, info: { to: '/product/box' } },
   { path: '/product/:kind', component: Products },
-  { path: '/marketplace/competitive', component: Competitive },
-  { path: '/marketplace/competitive/tournaments/:id?', component: CompetitiveTournaments },
-  { path: '/marketplace/competitive/decks/:deckId?', component: CompetitiveDecks },
-  { path: '/marketplace/competitive/decklists/:decklistId/sell', component: CompetitiveDecklistSell },
-  { path: '/marketplace/competitive/decklists/:decklistId', component: CompetitiveDecklist },
-  { path: '/marketplace/competitive/players/:playerId?', component: CompetitivePlayers },
-  { path: '/marketplace/competitive/cards/:cardId?', component: CompetitiveCards },
+  { path: '/competitive', component: Competitive },
+  { path: '/competitive/tournaments/:id?', component: CompetitiveTournaments },
+  { path: '/competitive/decks/:deckId?', component: CompetitiveDecks },
+  { path: '/competitive/decklists/:decklistId/sell', component: CompetitiveDecklistSell },
+  { path: '/competitive/decklists/:decklistId', component: CompetitiveDecklist },
+  { path: '/competitive/players/:playerId?', component: CompetitivePlayers },
+  { path: '/competitive/cards/:cardId?', component: CompetitiveCards },
+  // Where they were before; the edge forwards a full page load, this a link inside the app.
+  { path: '/marketplace/competitive/*rest', component: RedirectTo, info: { to: (path) => stripGamePrefix(path).replace('/marketplace/competitive', '/competitive') } },
   { path: '/marketplace/sets', component: Sets },
   { path: '/marketplace/eras/:eraId?', component: Era },
   { path: '/marketplace/sets/:slug', component: Expansion },

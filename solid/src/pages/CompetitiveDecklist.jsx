@@ -243,7 +243,7 @@ function DeckListRow(props) {
   );
 }
 
-/** /marketplace/competitive/decklists/:decklistId. */
+/** /competitive/decklists/:decklistId. */
 export default function CompetitiveDecklist() {
   const params = useParams();
   const res = useAsync(() => [game().id, params.decklistId], ([, id]) => fetchCompetitiveDecklist(id));
@@ -455,9 +455,9 @@ export default function CompetitiveDecklist() {
         {(payload) => {
           const list = () => payload().decklist;
           const hasCards = () => allRows().length > 0;
-          const archetypeHref = () => (list().deck ? gameHref(`/marketplace/competitive/decks/${list().deck}`) : '');
+          const archetypeHref = () => (list().deck ? gameHref(`/competitive/decks/${list().deck}`) : '');
           const limitlessHref = () => limitlessUrl(list().sourceUrl, game().id);
-          const sellHref = () => gameHref(`/marketplace/competitive/decklists/${list().id}/sell`);
+          const sellHref = () => gameHref(`/competitive/decklists/${list().id}/sell`);
           const deckPrice = () => {
             if (summary().fullDeckPkn > 0) return moneyParts(summary().fullDeckPkn);
             if (summary().priceEur > 0) return { main: `€${summary().priceEur.toFixed(2)}`, pkn: '' };
@@ -517,14 +517,14 @@ export default function CompetitiveDecklist() {
                         when={list().playerId && !String(list().playerId).startsWith('jp-')}
                         fallback={<strong class="comp-player-bold">{list().player || 'Player'}</strong>}
                       >
-                        <a class="comp-player-bold" href={gameHref(`/marketplace/competitive/players/${list().playerId}`)}>
+                        <a class="comp-player-bold" href={gameHref(`/competitive/players/${list().playerId}`)}>
                           {list().player}
                         </a>
                       </Show>
                     </span>
                     <Show when={list().event}>
                       <span class="deck-meta-fact">
-                        <a href={gameHref(`/marketplace/competitive/tournaments/${list().event}`)}>
+                        <a href={gameHref(`/competitive/tournaments/${list().event}`)}>
                           {list().eventName || list().event}
                         </a>
                       </span>

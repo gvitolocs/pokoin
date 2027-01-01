@@ -4,15 +4,15 @@ import { gameBasename, isPokemonGame, withGameQuery } from './game.js';
 export { FLAG, FORMAT, SET_ICON, SPRITE, scanUrl };
 
 export const COMPETITIVE_GAMES = [
-  { id: 'pokemon', slug: '', name: 'Pokémon', href: '/marketplace/competitive' },
-  { id: 'one_piece', slug: 'one-piece', name: 'One Piece', href: '/one-piece/marketplace/competitive' },
-  { id: 'digimon', slug: 'digimon', name: 'Digimon', href: '/digimon/marketplace/competitive' },
-  { id: 'gundam', slug: 'gundam', name: 'Gundam', href: '/gundam/marketplace/competitive' },
-  { id: 'dragon_ball_super', slug: 'dragon-ball-super', name: 'Dragon Ball Super', href: '/dragon-ball-super/marketplace/competitive' },
-  { id: 'lorcana', slug: 'lorcana', name: 'Lorcana', href: '/lorcana/marketplace/competitive' },
-  { id: 'star_wars', slug: 'star-wars', name: 'Star Wars', href: '/star-wars/marketplace/competitive' },
-  { id: 'battle_spirits_saga', slug: 'battle-spirits-saga', name: 'Battle Spirits Saga', href: '/battle-spirits-saga/marketplace/competitive' },
-  { id: 'riftbound', slug: 'riftbound', name: 'Riftbound', href: '/riftbound/marketplace/competitive' },
+  { id: 'pokemon', slug: '', name: 'Pokémon', href: '/competitive' },
+  { id: 'one_piece', slug: 'one-piece', name: 'One Piece', href: '/one-piece/competitive' },
+  { id: 'digimon', slug: 'digimon', name: 'Digimon', href: '/digimon/competitive' },
+  { id: 'gundam', slug: 'gundam', name: 'Gundam', href: '/gundam/competitive' },
+  { id: 'dragon_ball_super', slug: 'dragon-ball-super', name: 'Dragon Ball Super', href: '/dragon-ball-super/competitive' },
+  { id: 'lorcana', slug: 'lorcana', name: 'Lorcana', href: '/lorcana/competitive' },
+  { id: 'star_wars', slug: 'star-wars', name: 'Star Wars', href: '/star-wars/competitive' },
+  { id: 'battle_spirits_saga', slug: 'battle-spirits-saga', name: 'Battle Spirits Saga', href: '/battle-spirits-saga/competitive' },
+  { id: 'riftbound', slug: 'riftbound', name: 'Riftbound', href: '/riftbound/competitive' },
 ];
 
 /** Per-game Limitless home used when a deck or event has no valid source URL. */
@@ -83,11 +83,11 @@ function stripGameBase(path) {
 }
 
 export const COMP_NAV = [
-  { to: '/marketplace/competitive', label: 'Overview', match: (path) => { const p = stripGameBase(path); return p === '/marketplace/competitive' || p === '/marketplace/competitive/'; } },
-  { to: '/marketplace/competitive/tournaments', label: 'Tournaments', match: (path) => stripGameBase(path).includes('/tournaments') },
-  { to: '/marketplace/competitive/decks', label: 'Decks', match: (path) => { const p = stripGameBase(path); return p.includes('/decks') || p.includes('/decklists'); } },
-  { to: '/marketplace/competitive/cards', label: 'Cards', match: (path) => stripGameBase(path).includes('/cards') },
-  { to: '/marketplace/competitive/players', label: 'Rankings', match: (path) => stripGameBase(path).includes('/players') },
+  { to: '/competitive', label: 'Overview', match: (path) => { const p = stripGameBase(path); return p === '/competitive' || p === '/competitive/'; } },
+  { to: '/competitive/tournaments', label: 'Tournaments', match: (path) => stripGameBase(path).includes('/tournaments') },
+  { to: '/competitive/decks', label: 'Decks', match: (path) => { const p = stripGameBase(path); return p.includes('/decks') || p.includes('/decklists'); } },
+  { to: '/competitive/cards', label: 'Cards', match: (path) => stripGameBase(path).includes('/cards') },
+  { to: '/competitive/players', label: 'Rankings', match: (path) => stripGameBase(path).includes('/players') },
 ];
 
 const API_BASE = '/api/marketplace-competitive';
@@ -274,9 +274,9 @@ export function cardImageSrc(card) {
 }
 
 export function cardDestinationHref(card) {
-  if (!card) return '/marketplace/competitive/cards';
+  if (!card) return '/competitive/cards';
   if (card.marketplacePath) return card.marketplacePath;
-  if (card.cardId) return `/marketplace/competitive/cards/${card.cardId}`;
+  if (card.cardId) return `/competitive/cards/${card.cardId}`;
   const query = String(card.name || '').replace(/\s+\w{2,4}\s+\d+.*$/, '').trim();
   return `/marketplace/search?q=${encodeURIComponent(query || card.name || '')}`;
 }

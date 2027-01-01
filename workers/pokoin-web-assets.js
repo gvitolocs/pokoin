@@ -87,6 +87,11 @@ export default {
           target.search = url.search;
           return Response.redirect(target.toString(), 301);
         }
+        if (parts[1] === 'marketplace' && parts[2] === 'competitive') {
+          const target = new URL(`/${[parts[0], ...parts.slice(2)].join('/')}`, url);
+          target.search = url.search;
+          return Response.redirect(target.toString(), 301);
+        }
         if (env?.ASSETS?.fetch) {
           const appUrl = new URL('/market/app.html', url);
           return env.ASSETS.fetch(new Request(appUrl, { method: request.method, headers: request.headers }));

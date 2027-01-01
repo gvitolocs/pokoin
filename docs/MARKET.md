@@ -261,7 +261,7 @@ SPA and `/api/marketplace-home?v=rising-month` (Worker strips `?v=`).
 | Top bar | Logo | Marketplace home |
 | Top bar | Messages | `/messages` (Poko chat + buyer/seller threads). A person thread says **online** with a green dot, or **last seen …** (the viewer's own zone, 24-hour clock): it rides on `GET /api/chat` (`action=list`, `action=get`) as `presence`, never a request, timer or socket of its own. `active=1` marks a page a person is actually using and sending a message marks it too; one write per member per minute lands in `public.member_presence` (177, writer). Nothing is said for Poko, for a member who hides their own, or by a member who hides theirs. Spec: [POKO_CHAT.md](POKO_CHAT.md). |
 | Top bar | Dashboard | `/dashboard` (seller overview) |
-| Top bar | Competitive | `/marketplace/competitive` (live Limitless backend + Pokoin CDN assets) |
+| Top bar | Competitive | `/competitive` (live Limitless backend + Pokoin CDN assets) |
 | Top bar | PKN chip | `/wallet` (MetaMask + PokoinPoS `26062026`) |
 | Top bar | Profile / MyPokoin icon | Signed in → `/mypokoin`; unsigned → `/auth?from=` |
 | Top bar | Cart | `/cart` (`localStorage pokoin.cartItems`) |
@@ -299,7 +299,7 @@ Do not send `listingId` in `marketplace-event`.
 | `/marketplace/eras/:id` | Setlist for one TCG block. JP/EN/CN of that generation stay together (`tcgEra`). `/eras/ex` is 2003–2007 only — not substring `ex`. Japanese / Chinese ids stay nationality buckets. Wordmarks, not leftover scans. |
 | `/marketplace/watchlist` | Hydrate ids, clear, tiles |
 | `/product/:kind` | Seeded search (box/pack/graded/nft). Empty `query=` times out — do not. |
-| `/marketplace/competitive…` | Static dump: tournaments, decks, lists, players, cards. Pictures from Oracle `/card-images/competitive/`. [COMPETITIVE.md](COMPETITIVE.md) |
+| `/competitive…` | Static dump: tournaments, decks, lists, players, cards. Pictures from Oracle `/card-images/competitive/`. [COMPETITIVE.md](COMPETITIVE.md) |
 | `/invite` | Invite & Earn + Ambassador program (merged in PR #1103; `/ambassadorprogram` redirects here) |
 | `/wallet` | Connect MetaMask, send PKN, AMM quote/swap on `0x…2606`, WPKN quote + signed request |
 | `/buy` | Stripe PKN packages (Starter/Collector/Validator). Return `?session_id=` confirms. |
