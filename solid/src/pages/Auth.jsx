@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, For, Match, onSettled, Show, Sw
 import { useLocation } from '@solidjs/router';
 import { useGameNavigate } from '../lib/game-navigate.js';
 import { getJson } from '@market/api.js';
+import { authAsset } from '@market/auth-cards.js';
 import { flyInto } from '@market/auth-flight.js';
 import { googleAuthPopupFailed, isAuthFramed, topLevelLoginUrl } from '@market/auth-google.js';
 import { safeAuthPath } from '@market/auth-path.js';
@@ -168,7 +169,7 @@ export default function Auth() {
     flyInto({
       cards: stage.cards(),
       stage: stage.root,
-      poko: '/brand/pokoin-mascot.svg',
+      poko: authAsset('brand/pokoin-mascot.svg'),
       go: () => leave(to),
       settled: pageSettled,
       opens: !isStaticSitePath(to),
@@ -485,7 +486,7 @@ export default function Auth() {
               <a class="as-tile as-wallet" href="/wallet" aria-label="Continue with wallet" title="Continue with wallet"><AuthIcon name="wallet" /></a>
             </div>
             <div class="as-wave" aria-hidden="true">
-              <For each={GAME_MARKS}>{(mark, i) => <i style={{ '--k': i(), '--q': `url(/games/${mark}.svg)` }} />}</For>
+              <For each={GAME_MARKS}>{(mark, i) => <i style={{ '--k': i(), '--q': `url(${authAsset(`games/${mark}.svg`)})` }} />}</For>
             </div>
             <Show when={signup()}>
               <label class={field('username')} style={{ '--k': 'var(--as-gold)' }}>
