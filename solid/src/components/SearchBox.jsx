@@ -41,7 +41,7 @@ import {
   resolveTrendingChips,
   shouldFocusSearchOnSlash,
 } from '@market/tcg-search-enhance.js';
-import { clipSuggestCollector, isOversizedCard, printingIdentity, suggestCardName, suggestTranslatedLine } from '@market/identity.js';
+import { SUGGEST_COLLECTOR_LONG, clipSuggestCollector, isOversizedCard, printingIdentity, suggestCardName, suggestTranslatedLine } from '@market/identity.js';
 import { sellerHref } from '@market/listing-meta.js';
 import { flagSrc, printFlagFromNationality, rowPrintBucket } from '@market/locale.js';
 import { gamePrintConfig } from '@market/print-config.js';
@@ -1424,7 +1424,7 @@ function SuggestRow(props) {
               <CardArt src={thumb()} langScans={card().langScans} alt="" loading={thumbLoading()} fetchPriority={thumbPriority()} dragCard={live() ? undefined : card()} />
             </Show>
             <span class="suggest-copy">
-              <span class="suggest-number">{number()}</span>
+              <span class={number().length > SUGGEST_COLLECTOR_LONG ? 'suggest-number suggest-number-long' : 'suggest-number'}>{number()}</span>
               <span class="suggest-copy-text">
                 <strong>
                   {englishName()}
