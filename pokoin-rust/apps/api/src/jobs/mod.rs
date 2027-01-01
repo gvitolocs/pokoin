@@ -3,6 +3,7 @@ mod account_dates;
 mod cardtrader;
 mod competitive_import;
 mod competitive_links;
+mod deck_card_facts;
 mod condition_audit;
 mod condition_set;
 mod eur;
@@ -198,6 +199,7 @@ pub async fn run(name: &str) -> Result<()> {
         "fx-rates-daily" => fx_rates::run(&options).await,
         "competitive-import" => competitive_import::run(&options).await,
         "competitive-link-cards" => competitive_links::run(&options).await,
+        "deck-card-facts" => deck_card_facts::run(&options).await,
         "search-delta" => search::run(&options).await,
         "search-reindex" => search::run_reindex(&options).await,
         "ux-events-retention" => ux_events_retention::run(&options).await,

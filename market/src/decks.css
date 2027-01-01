@@ -1,0 +1,2235 @@
+/* My decks screens: uses Pokoin's existing tokens, zero underlines, light crisp labels. */
+
+.dk-page,
+.dk-my-wrap,
+.dk-builder,
+.dk-shared-page {
+  color: var(--text);
+  font-family: var(--font);
+}
+
+.dk-page a,
+.dk-my-wrap a,
+.dk-builder a,
+.dk-shared-page a,
+.dk-modal a,
+.dk-sheet a {
+  text-decoration: none;
+}
+
+.dk-btn-sm {
+  min-height: 36px;
+  padding: 0.4rem 0.78rem;
+  font-size: 0.86rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.dk-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 38px;
+  min-height: 38px;
+  padding: 0;
+  border-radius: 10px;
+  border: 1px solid var(--g5);
+  background: var(--g3);
+  color: var(--text);
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.dk-icon-btn:hover:not(:disabled),
+.dk-icon-btn:focus-visible:not(:disabled) {
+  background: var(--g4);
+  border-color: var(--yellow);
+  color: var(--yellow);
+}
+
+.dk-icon-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.dk-money {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.32rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dk-money-main {
+  font-weight: 700;
+  color: var(--text);
+}
+
+.dk-money-sub {
+  font-size: 0.78em;
+  color: var(--muted);
+}
+
+.dk-rule-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.dk-rule-dot.is-ok { color: var(--online); }
+.dk-rule-dot.is-note { color: var(--yellow); }
+.dk-rule-dot.is-error { color: #ff6b6b; }
+
+.dk-mini-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  min-height: 32px;
+  padding: 0.25rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid var(--g5);
+  background: var(--g3);
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.dk-mini-chip .game-icon {
+  width: 14px;
+  height: 14px;
+  background: var(--tcg-accent, var(--yellow));
+}
+
+.dk-mini-chip:hover,
+.dk-mini-chip:focus-visible {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--tcg-accent, var(--yellow)) 60%, var(--g5));
+}
+
+.dk-mini-chip.on {
+  color: var(--bg);
+  background: var(--tcg-accent, var(--yellow));
+  border-color: var(--tcg-accent, var(--yellow));
+}
+
+.dk-mini-chip.on .game-icon {
+  background: var(--bg);
+}
+
+.dk-seg {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--g2);
+  border: 1px solid var(--g5);
+  gap: 2px;
+}
+
+.dk-seg button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-height: 30px;
+  padding: 0.25rem 0.65rem;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dk-seg button.on {
+  background: var(--g4);
+  color: var(--text);
+}
+
+.dk-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.dk-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.26rem 0.62rem;
+  border-radius: 999px;
+  background: var(--g3);
+  border: 1px solid var(--g5);
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.dk-chip-game {
+  border-color: color-mix(in srgb, var(--tcg-accent, var(--yellow)) 55%, var(--g5));
+  background: color-mix(in srgb, var(--tcg-bg-a, var(--g3)) 70%, var(--g2));
+}
+
+.dk-chip-game .game-icon {
+  width: 15px;
+  height: 15px;
+  background: var(--tcg-accent, var(--yellow));
+}
+
+/* Collection Cards / My decks tabs */
+.dk-col-tabs {
+  display: inline-flex;
+  gap: 0.45rem;
+  padding: 4px;
+  margin: 0 0 1rem;
+  border-radius: 12px;
+  background: var(--g2);
+  border: 1px solid var(--g5);
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.dk-col-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 40px;
+  padding: 0.45rem 0.9rem;
+  border-radius: 9px;
+  color: var(--muted);
+  font-size: 0.92rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.dk-col-tab:hover,
+.dk-col-tab:focus-visible {
+  color: var(--text);
+  background: var(--g3);
+}
+
+.dk-col-tab.on {
+  color: var(--bg);
+  background: var(--yellow);
+}
+
+.dk-col-count {
+  font-style: normal;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  padding: 0.08rem 0.42rem;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.12);
+}
+
+.dk-col-tab.on .dk-col-count {
+  background: rgb(0 0 0 / 0.16);
+}
+
+/* Always show GameStrip on desktop and phone inside deck screens */
+.dk-game-strip.game-strip {
+  display: flex;
+  gap: 0.55rem;
+  overflow-x: auto;
+  padding: 0.3rem 0.1rem 0.6rem;
+  scrollbar-width: none;
+  max-width: 100%;
+}
+
+.dk-game-strip.game-strip::-webkit-scrollbar { display: none; }
+
+/* Choosing a game for a new deck: with room for it, every game is in view. */
+@media (min-width: 700px) {
+  .dk-new-strip.dk-game-strip.game-strip {
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+}
+
+.dk-game-strip .game-strip-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  flex: none;
+  min-width: 82px;
+  min-height: 76px;
+  padding: 0.6rem 0.7rem;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--tcg-accent, var(--g5)) 32%, var(--g5));
+  background: linear-gradient(150deg, var(--tcg-bg-a, var(--g3)), var(--tcg-bg-b, var(--g2)));
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.18s cubic-bezier(0.165, 0.84, 0.44, 1), transform 0.18s cubic-bezier(0.165, 0.84, 0.44, 1);
+}
+
+.dk-game-strip .game-strip-tile:hover,
+.dk-game-strip .game-strip-tile:focus-visible {
+  border-color: var(--tcg-accent, var(--yellow));
+  transform: translateY(-2px);
+}
+
+.dk-game-strip .game-strip-tile .game-icon {
+  width: 24px;
+  height: 24px;
+  background: var(--tcg-accent, var(--yellow));
+}
+
+.dk-game-strip .game-strip-tile.is-more {
+  background: rgb(255 211 61 / 0.08);
+  border-color: rgb(255 211 61 / 0.35);
+  color: var(--yellow);
+}
+
+.dk-all-games {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.9rem;
+}
+
+.dk-game-chip {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-height: 44px;
+  padding: 0.5rem 0.75rem;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--tcg-accent, var(--g5)) 28%, var(--g5));
+  background: linear-gradient(145deg, var(--tcg-bg-a, var(--g3)), var(--tcg-bg-b, var(--g2)));
+  color: var(--text);
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+
+.dk-game-chip:hover,
+.dk-game-chip:focus-visible {
+  border-color: var(--tcg-accent, var(--yellow));
+}
+
+.dk-game-chip .game-icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  background: var(--tcg-accent, var(--yellow));
+}
+
+/* My decks toolbar & grid */
+.dk-my-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+
+.dk-status-pill,
+.dk-save-pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0.18rem 0.6rem;
+  border-radius: 999px;
+  background: var(--g3);
+  border: 1px solid var(--g5);
+  color: var(--muted);
+  font-size: 0.76rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.dk-my-actions {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.dk-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+  margin-bottom: 1rem;
+}
+
+.dk-search-field {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex: 1 1 200px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 0.7rem;
+  border-radius: 10px;
+  background: var(--g2);
+  border: 1px solid var(--g5);
+  color: var(--muted);
+}
+
+.dk-search-field:focus-within {
+  border-color: var(--yellow);
+  color: var(--text);
+}
+
+.dk-search-field input {
+  width: 100%;
+  min-width: 0;
+  /* The field is the tap target on phone, so the input must fill it. */
+  align-self: stretch;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+.dk-game-filter-row {
+  display: flex;
+  gap: 0.4rem;
+  overflow-x: auto;
+  max-width: 100%;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+
+.dk-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 0.95rem;
+}
+
+.dk-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  background: linear-gradient(155deg, color-mix(in srgb, var(--tcg-bg-a, var(--g3)) 55%, var(--g3)), var(--g2));
+  border: 1px solid color-mix(in srgb, var(--tcg-accent, var(--g5)) 24%, var(--g5));
+  transition: border-color 0.18s cubic-bezier(0.165, 0.84, 0.44, 1), transform 0.18s cubic-bezier(0.165, 0.84, 0.44, 1);
+}
+
+.dk-tile:hover {
+  border-color: color-mix(in srgb, var(--tcg-accent, var(--yellow)) 72%, var(--g5));
+  transform: translateY(-2px);
+}
+
+.dk-tile-link {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.95rem 0.95rem 0.85rem;
+  color: inherit;
+  min-width: 0;
+}
+
+.dk-tile-fan {
+  position: relative;
+  height: 122px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dk-tile-fan-card {
+  position: absolute;
+  width: 78px;
+  aspect-ratio: 63 / 88;
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--g2);
+  border: 1px solid rgb(255 255 255 / 0.16);
+  box-shadow: 0 8px 18px rgb(0 0 0 / 0.55);
+}
+
+.dk-tile-fan-card img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.dk-tile-fan-card.is-pos-0 { z-index: 3; transform: rotate(0deg); }
+.dk-tile-fan-card.is-pos-1 { z-index: 2; transform: translateX(-28px) translateY(5px) rotate(-11deg); opacity: 0.92; }
+.dk-tile-fan-card.is-pos-2 { z-index: 1; transform: translateX(28px) translateY(7px) rotate(11deg); opacity: 0.86; }
+
+.dk-tile-fan-empty {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 16px;
+  background: rgb(255 255 255 / 0.06);
+}
+
+.dk-tile-fan-empty .game-icon {
+  width: 30px;
+  height: 30px;
+  background: var(--tcg-accent, var(--yellow));
+}
+
+.dk-tile-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.dk-tile-top {
+  display: flex;
+  align-items: center;
+  gap: 0.42rem;
+  min-width: 0;
+  padding-right: 1.75rem;
+}
+
+.dk-tile-game {
+  display: inline-flex;
+  flex: none;
+}
+
+.dk-tile-game .game-icon {
+  width: 16px;
+  height: 16px;
+  background: var(--tcg-accent, var(--yellow));
+}
+
+.dk-tile-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.96rem;
+  font-weight: 700;
+}
+
+.dk-tile-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.6rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.dk-tile-count {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.dk-tile-price .dk-money-main {
+  font-size: 0.82rem;
+  color: var(--yellow);
+}
+
+.dk-tile-new {
+  align-items: center;
+  justify-content: center;
+  gap: 0.55rem;
+  min-height: 196px;
+  border-style: dashed;
+  border-color: var(--g5);
+  background: var(--g2);
+  color: var(--muted);
+  padding: 1rem;
+}
+
+.dk-tile-new:hover,
+.dk-tile-new:focus-visible {
+  color: var(--yellow);
+  border-color: var(--yellow);
+}
+
+.dk-tile-new-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 999px;
+  background: var(--g3);
+}
+
+.dk-tile-menu-wrap {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  z-index: 6;
+}
+
+.dk-tile-menu-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  background: rgb(20 18 28 / 0.82);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.dk-tile-menu-btn:hover,
+.dk-tile-menu-btn:focus-visible {
+  border-color: var(--yellow);
+  color: var(--yellow);
+}
+
+.dk-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  min-width: 148px;
+  margin: 0;
+  padding: 0.3rem;
+  list-style: none;
+  border-radius: 12px;
+  background: var(--g3);
+  border: 1px solid var(--g5);
+  box-shadow: 0 14px 32px rgb(0 0 0 / 0.65);
+  z-index: 20;
+}
+
+.dk-menu button {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  width: 100%;
+  min-height: 38px;
+  padding: 0.4rem 0.65rem;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.86rem;
+  cursor: pointer;
+  text-align: left;
+}
+
+.dk-menu button:hover,
+.dk-menu button:focus-visible {
+  background: var(--g4);
+}
+
+.dk-menu button.is-danger {
+  color: #ff7b7b;
+}
+
+.dk-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  padding: 2.2rem 1.25rem;
+  border-radius: 18px;
+  border: 1px dashed var(--g5);
+  background: var(--g2);
+  text-align: center;
+}
+
+.dk-empty-state h2 {
+  margin: 0;
+  font-size: 1.35rem;
+}
+
+.dk-no-match {
+  grid-column: 1 / -1;
+  padding: 2rem;
+  text-align: center;
+  color: var(--muted);
+}
+
+.dk-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(1.2rem + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 230;
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  padding: 0.65rem 0.85rem 0.65rem 1rem;
+  border-radius: 999px;
+  background: var(--g3);
+  border: 1px solid var(--g5);
+  box-shadow: 0 12px 30px rgb(0 0 0 / 0.65);
+  font-size: 0.88rem;
+}
+
+.dk-toast-undo {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 32px;
+  padding: 0.25rem 0.7rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--yellow);
+  color: var(--bg);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* New deck page */
+.dk-new-page {
+  max-width: 960px;
+}
+
+.dk-new-head {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  margin-bottom: 1.1rem;
+}
+
+.dk-new-head h1 {
+  margin: 0;
+  font-size: clamp(1.4rem, 3vw, 2rem);
+}
+
+.dk-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  width: fit-content;
+  min-height: 38px;
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.dk-back-link:hover,
+.dk-back-link:focus-visible {
+  color: var(--yellow);
+}
+
+.dk-new-strip .game-strip-tile {
+  min-width: 102px;
+  min-height: 92px;
+}
+
+.dk-all-panel {
+  margin-top: 1.2rem;
+  padding: 1rem;
+  border-radius: 16px;
+  background: var(--g2);
+  border: 1px solid var(--g5);
+}
+
+/* Builder shell */
+.dk-builder {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - var(--topbar-h, 52px));
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.dk-builder-banner {
+  margin: 0;
+  border-radius: 0;
+}
+
+.dk-builder-head {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.55rem 0.9rem;
+  border-bottom: 1px solid var(--g5);
+  background: var(--g2);
+  flex: none;
+  min-width: 0;
+}
+
+.dk-head-game {
+  display: inline-flex;
+  flex: none;
+}
+
+.dk-head-game .game-icon {
+  width: 22px;
+  height: 22px;
+  background: var(--tcg-accent, var(--yellow));
+}
+
+.dk-name-input {
+  flex: 1 1 140px;
+  min-width: 0;
+  min-height: 38px;
+  padding: 0.3rem 0.6rem;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.dk-name-input:hover,
+.dk-name-input:focus {
+  border-color: var(--g5);
+  background: var(--g3);
+  outline: none;
+}
+
+.dk-format-select,
+.dk-sort-select,
+.dk-filter-select {
+  min-height: 36px;
+  padding: 0.25rem 0.55rem;
+  border-radius: 9px;
+  border: 1px solid var(--g5);
+  background: var(--g3);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.82rem;
+}
+
+.dk-head-undo {
+  display: flex;
+  gap: 0.35rem;
+  flex: none;
+}
+
+.dk-conflict-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 0.9rem;
+  background: #3d1d22;
+  border-bottom: 1px solid #ff6b6b66;
+  font-size: 0.86rem;
+  font-weight: 600;
+  flex: none;
+}
+
+.dk-conflict-bar > div {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.dk-builder-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(330px, 31vw, 410px);
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.dk-browser {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  border-right: 1px solid var(--g5);
+}
+
+.dk-browser-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.65rem 0.9rem;
+  border-bottom: 1px solid var(--g5);
+  background: var(--bg);
+  flex: none;
+}
+
+.dk-section-tabs {
+  display: flex;
+  gap: 0.35rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.dk-section-tabs::-webkit-scrollbar { display: none; }
+
+.dk-sec-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex: none;
+  min-height: 34px;
+  padding: 0.28rem 0.68rem;
+  border-radius: 999px;
+  border: 1px solid var(--g5);
+  background: var(--g2);
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dk-sec-tab em {
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+
+.dk-sec-tab.on {
+  background: var(--tcg-accent, var(--yellow));
+  border-color: var(--tcg-accent, var(--yellow));
+  color: var(--bg);
+}
+
+.dk-search-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.dk-chip-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.dk-chip-row::-webkit-scrollbar { display: none; }
+
+/* A scroll row must not squeeze its chips; the label sets the width. */
+.dk-chip-row > * {
+  flex: none;
+}
+
+.dk-result-count {
+  margin-left: auto;
+  font-size: 0.78rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dk-browser-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 0.75rem;
+  flex: 1 1 auto;
+  padding: 2rem;
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+
+/* Virtualized card grid */
+.dk-vgrid-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 0.75rem 0.9rem 1.5rem;
+  overscroll-behavior: contain;
+}
+
+.dk-vgrid-spacer {
+  position: relative;
+  width: 100%;
+}
+
+.dk-vgrid-window {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: grid;
+  will-change: transform;
+}
+
+.dk-vgrid-empty {
+  padding: 3rem 1rem;
+  text-align: center;
+  color: var(--muted);
+}
+
+.dk-card-tile {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-radius: 11px;
+  background: var(--g2);
+  border: 1px solid var(--g5);
+  overflow: hidden;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.14s ease;
+}
+
+.dk-card-tile:hover {
+  border-color: color-mix(in srgb, var(--tcg-accent, var(--yellow)) 65%, var(--g5));
+}
+
+.dk-card-tile.in-deck {
+  border-color: var(--tcg-accent, var(--yellow));
+}
+
+.dk-card-tile.is-active {
+  outline: 2px solid var(--yellow);
+  outline-offset: 1px;
+}
+
+.dk-card-art {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  background: var(--g3);
+  overflow: hidden;
+}
+
+.dk-card-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.dk-card-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 0.4rem;
+  text-align: center;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.dk-card-owned {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: rgb(16 185 129 / 0.9);
+  color: #052e16;
+  font-size: 0.7rem;
+  font-weight: 900;
+}
+
+.dk-card-info-btn {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(14 12 20 / 0.8);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.dk-card-info-btn:hover,
+.dk-card-info-btn:focus-visible {
+  color: var(--yellow);
+}
+
+.dk-card-stepper {
+  position: absolute;
+  left: 5px;
+  right: 5px;
+  bottom: 5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-radius: 999px;
+  background: rgb(14 12 20 / 0.92);
+  border: 1px solid color-mix(in srgb, var(--tcg-accent, var(--yellow)) 65%, transparent);
+  overflow: hidden;
+}
+
+.dk-card-stepper button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 1rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.dk-card-stepper button:hover {
+  background: rgb(255 255 255 / 0.12);
+}
+
+.dk-card-qty {
+  font-size: 0.74rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--yellow);
+}
+
+.dk-card-cap {
+  display: flex;
+  flex-direction: column;
+  padding: 0.3rem 0.45rem;
+  flex: none;
+  gap: 0.08rem;
+  min-width: 0;
+}
+
+.dk-card-name {
+  font-size: 0.76rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dk-card-sub {
+  font-size: 0.68rem;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Right side panel */
+.dk-side {
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--g2);
+  padding: 0.75rem 0.85rem 1.5rem;
+  overscroll-behavior: contain;
+}
+
+.dk-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.dk-panel-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.dk-panel-icon-actions {
+  display: flex;
+  gap: 0.35rem;
+}
+
+.dk-summary-strip {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  padding: 0.6rem 0.7rem;
+  border-radius: 12px;
+  background: var(--g3);
+  border: 1px solid var(--g5);
+}
+
+.dk-summary-price {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.dk-owned-pill {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--online);
+  white-space: nowrap;
+}
+
+.dk-buy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 36px;
+  padding: 0.35rem 0.75rem;
+  font-size: 0.84rem;
+}
+
+.dk-buy-report {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 10px;
+  font-size: 0.8rem;
+  border: 1px solid var(--g5);
+  background: var(--g3);
+}
+
+.dk-buy-report.is-warn { border-color: #ffd33d66; }
+.dk-buy-report.is-ok { border-color: #34d39966; }
+
+.dk-missing-list {
+  margin: 0;
+  padding-left: 1rem;
+  color: var(--muted);
+}
+
+.dk-cart-link {
+  color: var(--yellow);
+  font-weight: 700;
+  width: fit-content;
+}
+
+.dk-ready-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  width: fit-content;
+  padding: 0.28rem 0.65rem;
+  border-radius: 999px;
+  background: rgb(52 211 153 / 0.14);
+  color: var(--online);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.dk-to-finish {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.38rem;
+}
+
+.dk-issue-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  padding: 0.28rem 0.58rem;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+
+.dk-issue-chip.is-error {
+  background: rgb(255 107 107 / 0.15);
+  border-color: rgb(255 107 107 / 0.38);
+  color: #ff9d9d;
+}
+
+.dk-issue-chip.is-note {
+  background: rgb(255 211 61 / 0.12);
+  border-color: rgb(255 211 61 / 0.32);
+  color: var(--yellow);
+}
+
+/* Deck sections & lines */
+.dk-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.dk-section {
+  border-radius: 12px;
+  border: 1px solid var(--g5);
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.dk-section.is-drop {
+  border-color: var(--yellow);
+  background: rgb(255 211 61 / 0.06);
+}
+
+.dk-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.45rem 0.7rem;
+  background: var(--g3);
+  border-bottom: 1px solid var(--g5);
+}
+
+.dk-section-head h4 {
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.dk-section-badge {
+  font-style: normal;
+  font-size: 0.74rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 0.08rem 0.42rem;
+  border-radius: 999px;
+  background: var(--g4);
+  color: var(--muted);
+}
+
+.dk-section-empty {
+  padding: 0.75rem;
+  font-size: 0.78rem;
+  color: var(--muted);
+  text-align: center;
+}
+
+.dk-line-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dk-line {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.35rem 0.5rem;
+  border-bottom: 1px solid rgb(255 255 255 / 0.06);
+}
+
+.dk-line:last-child { border-bottom: 0; }
+.dk-line.is-flagged { background: rgb(255 107 107 / 0.08); }
+.dk-line.is-hot { background: rgb(255 211 61 / 0.16); }
+
+.dk-line-main {
+  display: flex;
+  align-items: center;
+  gap: 0.48rem;
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dk-line-thumb {
+  width: 30px;
+  height: 42px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--g3);
+  flex: none;
+}
+
+.dk-line-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.dk-line-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 0.1rem;
+}
+
+.dk-line-name {
+  font-size: 0.82rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dk-line-sub {
+  display: flex;
+  align-items: center;
+  gap: 0.38rem;
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+
+.dk-own-dot {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.dk-own-dot.is-owned_exact,
+.dk-own-dot.is-owned_other { color: var(--online); }
+.dk-own-dot.is-partial { color: var(--yellow); }
+.dk-own-dot.is-missing { color: var(--muted); }
+
+.dk-line-ctrl {
+  display: flex;
+  align-items: center;
+  gap: 0.22rem;
+  flex: none;
+}
+
+.dk-step-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--g5);
+  background: var(--g3);
+  color: var(--text);
+  font-size: 0.92rem;
+  cursor: pointer;
+}
+
+.dk-line-qty {
+  min-width: 18px;
+  text-align: center;
+  font-size: 0.8rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.dk-move-select {
+  max-width: 72px;
+  min-height: 26px;
+  padding: 0 0.2rem;
+  border-radius: 6px;
+  border: 1px solid var(--g5);
+  background: var(--g2);
+  color: var(--muted);
+  font-size: 0.68rem;
+}
+
+/* Stats */
+.dk-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.dk-stats-block {
+  padding: 0.7rem;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid var(--g5);
+}
+
+.dk-stats-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.6rem;
+}
+
+.dk-stats-head h4 {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0;
+  font-size: 0.84rem;
+}
+
+.dk-stats-meta {
+  font-size: 0.76rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.dk-curve {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 0.35rem;
+  height: 112px;
+  align-items: end;
+}
+
+.dk-curve-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  height: 100%;
+  gap: 0.22rem;
+}
+
+.dk-curve-val {
+  font-size: 0.68rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  min-height: 0.9rem;
+}
+
+.dk-curve-track {
+  flex: 1 1 auto;
+  width: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: rgb(255 255 255 / 0.04);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.dk-curve-bar {
+  width: 100%;
+  background: var(--tcg-accent, var(--yellow));
+  border-radius: 4px 4px 0 0;
+  transition: height 0.2s ease;
+}
+
+.dk-curve-lbl {
+  font-size: 0.7rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.dk-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+}
+
+.dk-bar-row {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr) 26px;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.78rem;
+}
+
+.dk-bar-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dk-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  flex: none;
+}
+
+.dk-bar-track {
+  height: 8px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.08);
+  overflow: hidden;
+}
+
+.dk-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+
+.dk-bar-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.dk-kind-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.dk-kind-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  padding: 0.25rem 0.58rem;
+  border-radius: 8px;
+  background: var(--g3);
+  font-size: 0.78rem;
+}
+
+.dk-odds-pick,
+.dk-hand-actions {
+  display: flex;
+  gap: 0.28rem;
+}
+
+.dk-odds-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.4rem;
+}
+
+.dk-odds-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.14rem;
+  padding: 0.42rem;
+  border-radius: 8px;
+  background: var(--g3);
+  font-variant-numeric: tabular-nums;
+}
+
+.dk-odds-cell span { font-size: 0.7rem; color: var(--muted); }
+.dk-odds-cell strong { font-size: 0.9rem; color: var(--yellow); }
+
+.dk-hand-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(60px, 1fr));
+  gap: 0.38rem;
+}
+
+.dk-hand-card {
+  aspect-ratio: 63 / 88;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--g3);
+  border: 1px solid rgb(255 255 255 / 0.12);
+}
+
+.dk-hand-card img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.dk-hand-empty {
+  padding: 1rem;
+  text-align: center;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+/* Modals */
+.dk-modal-scrim,
+.dk-sheet-scrim {
+  position: fixed;
+  inset: 0;
+  /* Above the site chat button (z 200): a deck dialog owns the screen while it is open. */
+  z-index: 220;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgb(0 0 0 / 0.72);
+  backdrop-filter: blur(4px);
+}
+
+.dk-modal {
+  width: min(560px, 100%);
+  max-height: min(88dvh, 720px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 18px;
+  background: var(--g2);
+  border: 1px solid var(--g5);
+  box-shadow: 0 24px 60px rgb(0 0 0 / 0.75);
+  overflow: hidden;
+}
+
+.dk-modal-sm { width: min(420px, 100%); }
+.dk-card-modal { width: min(680px, 100%); }
+
+.dk-modal-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.75rem 0.95rem;
+  border-bottom: 1px solid var(--g5);
+  flex: none;
+}
+
+.dk-modal-head h3 {
+  margin: 0;
+  flex: 1 1 auto;
+  font-size: 1rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dk-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.95rem;
+  overflow-y: auto;
+}
+
+.dk-modal-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.dk-style-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.dk-field-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-size: 0.88rem;
+}
+
+.dk-field-row select {
+  min-height: 38px;
+  padding: 0.3rem 0.6rem;
+  border-radius: 9px;
+  border: 1px solid var(--g5);
+  background: var(--g3);
+  color: var(--text);
+}
+
+.dk-textarea {
+  width: 100%;
+  padding: 0.7rem;
+  border-radius: 10px;
+  border: 1px solid var(--g5);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  resize: vertical;
+}
+
+.dk-parse-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  padding: 0.7rem;
+  border-radius: 12px;
+  background: var(--g3);
+}
+
+.dk-parse-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.84rem;
+}
+
+.dk-warn-pill {
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+  background: rgb(255 211 61 / 0.18);
+  color: var(--yellow);
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.dk-unknown-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.dk-unknown-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-size: 0.78rem;
+}
+
+.dk-unknown-text { color: var(--muted); }
+
+.dk-guess-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.32rem;
+}
+
+.dk-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 600;
+}
+
+.dk-switch {
+  position: relative;
+  width: 48px;
+  height: 28px;
+  padding: 2px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--g5);
+  cursor: pointer;
+  transition: background-color 0.16s ease;
+}
+
+.dk-switch.on { background: var(--online); }
+
+.dk-switch-knob {
+  display: block;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--text);
+  transition: transform 0.16s ease;
+}
+
+.dk-switch.on .dk-switch-knob { transform: translateX(20px); }
+
+.dk-share-link-row {
+  display: flex;
+  gap: 0.45rem;
+}
+
+.dk-share-link-row input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0.45rem 0.65rem;
+  border-radius: 9px;
+  border: 1px solid var(--g5);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.82rem;
+}
+
+.dk-open-shared {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+}
+
+.dk-inline-err {
+  color: #ff9d9d;
+  font-size: 0.82rem;
+}
+
+/* Card detail modal */
+.dk-card-modal-body {
+  display: grid;
+  grid-template-columns: minmax(180px, 240px) minmax(0, 1fr);
+  gap: 1rem;
+  padding: 1rem;
+  overflow-y: auto;
+}
+
+.dk-card-modal-art {
+  aspect-ratio: 63 / 88;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--g3);
+}
+
+.dk-card-modal-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.dk-card-modal-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.dk-card-modal-set {
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+
+.dk-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 0.4rem;
+  margin: 0;
+}
+
+.dk-stat-cell {
+  padding: 0.42rem 0.52rem;
+  border-radius: 9px;
+  background: var(--g3);
+}
+
+.dk-stat-cell dt { font-size: 0.68rem; color: var(--muted); }
+.dk-stat-cell dd { margin: 0.1rem 0 0; font-size: 0.86rem; font-weight: 700; }
+
+.dk-card-modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.dk-printings h4 {
+  margin: 0 0 0.45rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.dk-printings-row {
+  display: flex;
+  gap: 0.45rem;
+  overflow-x: auto;
+}
+
+.dk-printing-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  width: 68px;
+  flex: none;
+  padding: 0.25rem;
+  border-radius: 8px;
+  border: 1px solid var(--g5);
+  background: var(--g3);
+  color: var(--muted);
+  font-size: 0.68rem;
+  cursor: pointer;
+}
+
+.dk-printing-btn img {
+  width: 100%;
+  aspect-ratio: 63 / 88;
+  object-fit: cover;
+  border-radius: 5px;
+}
+
+.dk-printing-btn.on {
+  border-color: var(--yellow);
+  color: var(--yellow);
+}
+
+/* Shared public page */
+.dk-shared-hero {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: center;
+  padding: 1.25rem;
+  border-radius: 18px;
+  border: 1px solid color-mix(in srgb, var(--tcg-accent, var(--g5)) 32%, var(--g5));
+  background: linear-gradient(145deg, color-mix(in srgb, var(--tcg-bg-a, var(--g3)) 65%, var(--g3)), var(--g2));
+  margin-bottom: 1rem;
+}
+
+.dk-shared-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.dk-shared-info h1 {
+  margin: 0;
+  font-size: clamp(1.3rem, 3vw, 2rem);
+}
+
+.dk-shared-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.dk-shared-stats {
+  margin-bottom: 1rem;
+}
+
+.dk-shared-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 1.2rem;
+}
+
+.dk-shared-sec h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 0.65rem;
+  font-size: 1rem;
+}
+
+.dk-shared-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  gap: 0.65rem;
+}
+
+.dk-shared-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: 11px;
+  background: var(--g2);
+  border: 1px solid var(--g5);
+  overflow: hidden;
+}
+
+.dk-shared-card .dk-card-art {
+  aspect-ratio: 63 / 88;
+}
+
+.dk-shared-qty {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 0.12rem 0.42rem;
+  border-radius: 999px;
+  background: rgb(14 12 20 / 0.88);
+  color: var(--yellow);
+  font-size: 0.78rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Phone bottom bar & draggable sheet */
+.dk-phone-bar {
+  display: none;
+}
+
+.dk-sheet-scrim {
+  align-items: flex-end;
+  padding: 0;
+}
+
+.dk-sheet {
+  width: 100%;
+  max-height: 86dvh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 18px 18px 0 0;
+  background: var(--g2);
+  border-top: 1px solid var(--g5);
+  transition: transform 0.22s cubic-bezier(0.165, 0.84, 0.44, 1);
+  overflow: hidden;
+}
+
+.dk-sheet.is-dragging {
+  transition: none;
+}
+
+.dk-sheet-handle-area {
+  padding: 0.45rem 0.9rem 0.55rem;
+  border-bottom: 1px solid var(--g5);
+  touch-action: none;
+  flex: none;
+}
+
+.dk-sheet-handle {
+  display: block;
+  width: 42px;
+  height: 4px;
+  margin: 0 auto 0.45rem;
+  border-radius: 999px;
+  background: var(--g5);
+}
+
+.dk-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.dk-sheet-body {
+  padding: 0.75rem 0.85rem calc(1rem + env(safe-area-inset-bottom, 0px));
+  overflow-y: auto;
+  flex: 1 1 auto;
+}
+
+.dk-not-found {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  padding: 4rem 1rem;
+  text-align: center;
+}
+
+/* Phone layout (< 1000px): 44px touch targets, bottom bar + sheet, nothing behind keyboard */
+@media (max-width: 999px) {
+  .dk-builder-body {
+    grid-template-columns: minmax(0, 1fr);
+    padding-bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .dk-browser {
+    border-right: 0;
+  }
+
+  .dk-side,
+  .dk-head-undo,
+  .dk-save-pill {
+    display: none;
+  }
+
+  .dk-phone-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: var(--dk-kb-offset, 0px);
+    z-index: 210;
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.45rem 0.65rem calc(0.45rem + env(safe-area-inset-bottom, 0px));
+    background: color-mix(in srgb, var(--g2) 94%, transparent);
+    backdrop-filter: blur(10px);
+    border-top: 1px solid var(--g5);
+  }
+
+  .dk-phone-open {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0.3rem 0.7rem;
+    border-radius: 12px;
+    border: 1px solid color-mix(in srgb, var(--tcg-accent, var(--yellow)) 45%, var(--g5));
+    background: var(--g3);
+    color: var(--text);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .dk-phone-count {
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .dk-phone-step {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+
+  .dk-phone-price .dk-money-main {
+    font-size: 0.82rem;
+    color: var(--yellow);
+  }
+
+  .dk-phone-actions {
+    display: flex;
+    gap: 0.35rem;
+    flex: none;
+  }
+
+  /* 44px tap targets on phone */
+  .dk-builder .dk-icon-btn,
+  .dk-builder .dk-sec-tab,
+  .dk-builder .dk-mini-chip,
+  .dk-builder .dk-filter-select,
+  .dk-builder .dk-sort-select,
+  .dk-builder .dk-format-select,
+  .dk-builder .dk-search-field,
+  .dk-builder .dk-card-info-btn,
+  .dk-builder .dk-card-stepper button,
+  .dk-sheet .dk-step-btn,
+  .dk-sheet .dk-icon-btn,
+  .dk-sheet .dk-buy-btn,
+  .dk-sheet .dk-seg button,
+  .dk-sheet .dk-move-select,
+  .dk-sheet .dk-issue-chip {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .dk-builder .dk-zoom {
+    display: none;
+  }
+
+  /* The chat button (z 200) parks above the deck bar so its own controls stay tappable. */
+  body:has(.dk-phone-bar) .chat-fab {
+    bottom: calc(0.7rem + var(--cookie-banner-h, 0px) + 3.9rem);
+  }
+
+  .dk-card-modal-body,
+  .dk-shared-hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dk-card-modal-art {
+    max-width: 240px;
+    margin: 0 auto;
+    width: 100%;
+  }
+
+  .dk-shared-fan {
+    margin: 0 auto;
+  }
+}
+
+@media (max-width: 430px) {
+  .dk-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dk-builder-head {
+    padding: 0.45rem 0.55rem;
+    gap: 0.35rem;
+  }
+
+  .dk-browser-tools {
+    padding: 0.5rem 0.55rem;
+  }
+
+  .dk-vgrid-scroll {
+    padding: 0.55rem 0.55rem 1.25rem;
+  }
+
+  .dk-shared-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dk-tile,
+  .dk-tile:hover,
+  .dk-game-strip .game-strip-tile,
+  .dk-game-strip .game-strip-tile:hover,
+  .dk-sheet,
+  .dk-switch,
+  .dk-switch-knob,
+  .dk-curve-bar,
+  .dk-card-tile,
+  .dk-icon-btn,
+  .dk-mini-chip,
+  .dk-col-tab {
+    transition: none;
+    transform: none;
+  }
+}

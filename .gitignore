@@ -1,5 +1,7 @@
 download/*.zip
-market/node_modules/
+# without a slash at the end, so a link to another copy's folder is ignored too
+market/node_modules
+solid/node_modules
 market/dist/
 market/.env
 market/.env.local

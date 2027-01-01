@@ -268,9 +268,11 @@ const [menuCalls, setMenuCalls] = createSignal(0);
  */
 export function GameStrip(props) {
   const changeGame = useChangeGame();
+  const controlled = () => typeof props.onSelect === 'function';
+  const activeId = () => (props.value !== undefined ? props.value : game().id);
   let row;
-  createEffect(() => game().id, () => {
-    const active = row?.querySelector('[aria-current="true"]');
+  createEffect(activeId, () => {
+    const active = row?.querySelector('[aria-current="true"], [aria-pressed="true"]');
     // Sideways only: scrollIntoView would move the page too.
     // The first game already stands at the start; measuring it would force a layout in the middle of the first paint.
     if (active && active !== row.firstElementChild) row.scrollLeft = active.offsetLeft - (row.clientWidth - active.offsetWidth) / 2;
@@ -280,22 +282,30 @@ export function GameStrip(props) {
     action();
   };
   return (
-    <nav class="game-strip" aria-label="Change game" ref={(node) => { row = node; }}>
+    <nav class={['game-strip', props.class]} aria-label={props.ariaLabel || 'Change game'} ref={(node) => { row = node; }}>
       <For each={gameSwitcherGames()}>
-        {(item) => (
-          <button
-            type="button"
-            class={['game-strip-tile', { 'is-active': item.id === game().id }]}
-            style={gameThemeStyle(item)}
-            aria-current={item.id === game().id ? 'true' : undefined}
-            onClick={() => run(() => changeGame(item.id))}
-          >
-            <GameIcon game={item} />
-            <span>{item.name}</span>
-          </button>
-        )}
+        {(item) => {
+          const isCurrent = () => item.id === activeId();
+          return (
+            <button
+              type="button"
+              class={['game-strip-tile', { 'is-active': isCurrent() }]}
+              style={gameThemeStyle(item)}
+              aria-current={!controlled() && isCurrent() ? 'true' : undefined}
+              aria-pressed={controlled() ? String(isCurrent()) : undefined}
+              onClick={() => run(() => (controlled() ? props.onSelect(item.id) : changeGame(item.id)))}
+            >
+              <GameIcon game={item} />
+              <span>{item.name}</span>
+            </button>
+          );
+        }}
       </For>
-      <button type="button" class="game-strip-tile is-more" onClick={() => run(() => setMenuCalls((calls) => calls + 1))}>
+      <button
+        type="button"
+        class="game-strip-tile is-more"
+        onClick={() => run(() => (typeof props.onAll === 'function' ? props.onAll() : setMenuCalls((calls) => calls + 1)))}
+      >
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
           <path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.4" />
         </svg>
