@@ -153,6 +153,12 @@ function suggestGroup(id) {
   return SUGGEST_CHUNK.has(String(id).split('?')[0].split('/').pop()) ? 'suggest' : null;
 }
 
+/**
+ * A group takes along what its modules import. Other pages need these two small tables of the ranker's, and without a chunk
+ * of their own they brought the other 600 kB to every visitor, because the card desk's code is warmed on idle.
+ */
+const SHARED_WITH_SUGGEST = /[\\/](?:set-badge-codes|localized-names-data)\.js$/;
+
 function firstPaintGroup(id, ctx) {
   return suggestGroup(id) || entryGroup(id, ctx);
 }
@@ -194,7 +200,7 @@ export default defineConfig(({ command }) => ({
     assetsDir: 's',
     sourcemap: process.env.SOLID_SOURCEMAP === '1',
     rolldownOptions: {
-      output: { codeSplitting: { groups: [{ name: firstPaintGroup }] } },
+      output: { codeSplitting: { groups: [{ name: 'search-shared', test: SHARED_WITH_SUGGEST, priority: 10 }, { name: firstPaintGroup }] } },
     },
   },
   server: {

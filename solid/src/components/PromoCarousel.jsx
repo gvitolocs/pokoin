@@ -44,7 +44,9 @@ if (typeof window !== 'undefined' && isPokemonGame()) {
 function PromoFanCard(props) {
   const [ready, setReady] = createSignal(false);
   const [wide, setWide] = createSignal(false);
-  const art = () => imageSrc(props.card, 'hero');
+  // The fan shows a card about 250 px wide: the 480 px tile picture is sharp there on a 2x screen, at a quarter of the bytes
+  // and half the memory of the full scan. CardArt steps to the scan by itself when a card has no tile picture.
+  const art = () => imageSrc(props.card, 'grid');
   const center = () => props.role === 'center';
   createEffect(art, (src) => {
     if (!src) props.onFail?.();
@@ -69,7 +71,6 @@ function PromoFanCard(props) {
             src={art()}
             alt={props.card.name}
             fallback="hide"
-            full
             dragCard={props.card}
             loading={center() ? 'eager' : 'lazy'}
             fetchPriority={center() ? 'high' : 'low'}
