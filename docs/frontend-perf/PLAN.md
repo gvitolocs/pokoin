@@ -10,7 +10,7 @@ written requests.
 
 Framework decision (Giuseppe, 2026-10-09): **Solid 2.0** — `solid-js@2.0.0-rc.14`,
 `@solidjs/web@2.0.0-rc.14`, `@solidjs/router@2.0.0-next.38`, `vite-plugin-solid@3.0.0-next.27`.
-Read `node_modules/solid-js/CHEATSHEET.md` before writing Solid code. The
+Read [docs/SOLID2.md](../SOLID2.md) and `node_modules/solid-js/CHEATSHEET.md` before writing Solid code. The
 `solidjs-patterns` skill (omniaura) is a 1.x guide; where it conflicts, 2.0 wins.
 
 ## Phase A — inspect and baseline

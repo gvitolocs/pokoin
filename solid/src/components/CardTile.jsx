@@ -1,4 +1,4 @@
-import { Show, createEffect, createSignal, onCleanup } from 'solid-js';
+import { Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
 import { isFeatureAlbumArt, isLandscapePrintName, resolveArtLayout } from '@market/art-cut.js';
 import { albumShadeStyle } from '@market/art-shade.js';
 import { createAskFlow } from '@market/cart-add.js';
@@ -59,18 +59,21 @@ const TREND_FACET_WORDS = {
  * footer. The tile uses no router hook, so it renders on the landing island too.
  */
 export default function CardTile(props) {
+  // What several bindings read is a memo: a plain function would work it out again for every one of them, up to a dozen
+  // times a tile. `lazy`, because which of them a tile reads depends on its layout.
+  const once = (fn) => createMemo(fn, { lazy: true });
   const card = () => props.card;
   const cut = () => Boolean(props.cut);
   const list = () => props.layout === 'list';
   const pricePkn = () => tilePricePkn(card());
   const price = () => formatPkn(pricePkn());
-  const identity = () => printingIdentity(card());
+  const identity = once(() => printingIdentity(card()));
   const landscape = () => cut() && isLandscapePrintName(card().name);
   const artLayout = () => (cut() ? resolveArtLayout(card()) : 'window');
   const item = () => cut() && artLayout() === 'item';
   const tall = () => cut() && !landscape() && isFeatureAlbumArt(card());
   const hero = () => imageSrc(card(), 'hero');
-  const art = () => (cut() ? hero() : imageSrc(card(), list() ? 'hero' : 'grid'));
+  const art = once(() => (cut() ? hero() : imageSrc(card(), list() ? 'hero' : 'grid')));
   const eagerLimit = () => props.eagerLimit ?? 8;
   const eager = () => eagerLimit() > 0 && props.rank != null && props.rank < eagerLimit();
   const select = useCardSelect();
@@ -86,7 +89,7 @@ export default function CardTile(props) {
   const picked = () => Boolean(select?.isSelected(card()?.id));
 
   // PH-C051 quote rendering applies to plain grid/rail tiles of single cards.
-  const quote = () => !list() && !cut() && isSingleKind(card());
+  const quote = once(() => !list() && !cut() && isSingleKind(card()));
   const preferPkn = () => priceUnit() === 'pkn';
   // The viewer's fiat is unknown until the signed-in buyer's country lands; PKN
   // and an explicit `currency` prop are always ready. Hide the local amount
@@ -108,21 +111,21 @@ export default function CardTile(props) {
     noteTimer = setTimeout(() => setNote(''), ms);
   }
   const quoteCard = () => (askOverride() ? { ...card(), ...askOverride() } : card());
-  const askView = () => askHalf(quoteCard(), opts());
+  const askView = once(() => askHalf(quoteCard(), opts()));
   // The Buy pill wears the concrete offer's condition colour, exactly like the
   // listing condition chip. Missing/unknown keeps the safe red (no grade claimed).
   const askColors = () => conditionChipColors(askView().condition);
   const askTone = () => conditionTone(askView().condition) || 'fallback';
   // A real offer (native ask or CardTrader link) carries its own language flag;
   // a missing language draws none. Static captions stay flag-free.
-  const askFlag = () => {
+  const askFlag = once(() => {
     const view = askView();
     if (view.kind !== 'ask' && view.kind !== 'link') return null;
     return listingLanguageFlag(view.language);
-  };
-  const bidView = () => bidFromCard(card());
-  const bidAmount = () => (bidView() ? quoteAmount(bidView().pricePkn, opts()) : null);
-  const trend = () => trendFromCard(card());
+  });
+  const bidView = once(() => bidFromCard(card()));
+  const bidAmount = once(() => (bidView() ? quoteAmount(bidView().pricePkn, opts()) : null));
+  const trend = once(() => trendFromCard(card()));
   // A trend chip is drawn only for a real non-zero move (unknown or 0 → none).
   const showTrend = () => trend() != null;
   // The chip is the arrow, the figure and the facet it measured; the month and the
@@ -145,7 +148,7 @@ export default function CardTile(props) {
     };
   }
   const showBid = () => bidView() != null && bidAmount() != null;
-  const deskUrl = () => gameHref(cardHref(card()));
+  const deskUrl = once(() => gameHref(cardHref(card())));
   const sellHref = () => `${deskUrl()}${sellQuery(bidView() || {})}`;
   // CardTrader-cheapest Ask: a link into the desk buy flow, facet preselected when known.
   const askHref = () => `${deskUrl()}${buyQuery(askView())}`;
@@ -244,7 +247,7 @@ export default function CardTile(props) {
     rememberCardId(card());
   }
 
-  const askName = () => {
+  const askName = once(() => {
     const view = askView();
     if (view.kind === 'ask' && view.hasAmount) {
       return `Buy from ${view.amount} ${view.code}, ${view.offers} offers, ${view.facet || 'any condition'}`;
@@ -257,7 +260,7 @@ export default function CardTile(props) {
     }
     if (view.kind === 'sold') return 'No listing; shows the median sold price';
     return 'No offers on this card';
-  };
+  });
   const bidName = () => {
     const amount = bidAmount();
     const bid = bidView();
@@ -276,12 +279,12 @@ export default function CardTile(props) {
     const en = displayName(row);
     return jp && jp.toLowerCase() !== en.toLowerCase() ? jp : '';
   };
-  const hiddenIdentity = () => {
+  const hiddenIdentity = once(() => {
     const line = identity().tileLine;
     const jp = jpTileName();
     const title = jp ? `${displayName(card())} (${jp})` : displayName(card());
     return [title, line].filter(Boolean).join(' · ');
-  };
+  });
 
   return (
     <Show when={card()?.id}>

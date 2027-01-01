@@ -272,7 +272,8 @@ export function GameStrip(props) {
   createEffect(() => game().id, () => {
     const active = row?.querySelector('[aria-current="true"]');
     // Sideways only: scrollIntoView would move the page too.
-    if (active) row.scrollLeft = active.offsetLeft - (row.clientWidth - active.offsetWidth) / 2;
+    // The first game already stands at the start; measuring it would force a layout in the middle of the first paint.
+    if (active && active !== row.firstElementChild) row.scrollLeft = active.offsetLeft - (row.clientWidth - active.offsetWidth) / 2;
   });
   const run = (action) => {
     props.onPick?.();
