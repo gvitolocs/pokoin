@@ -234,10 +234,79 @@ export function GameFilter(props) {
   );
 }
 
-/** Game switcher (market Chrome.jsx GameSelect): another game is another host or path. */
-export function GameSelect() {
+/** What a tap on a game does, wherever the games are listed. */
+function useChangeGame() {
   const navigate = useGameNavigate();
   const location = useLocation();
+  return (id) => {
+    const pathname = location.pathname;
+    setPreferredGame(id);
+    if (id === game().id) {
+      if (id === 'pokemon' && pathname.replace(/\/+$/, '') === '/marketplace') {
+        afterPaint(() => navigate('/pokemon/marketplace', { gamePath: true }));
+      }
+      return;
+    }
+    if (sellerDeskUsesGameOverride(window.location.hostname, pathname)) {
+      return;
+    }
+    const target = gameSitePath(id, pathname);
+    if (isMarketplaceHomePath(target)) {
+      afterPaint(() => navigate(target, { gamePath: true }));
+      return;
+    }
+    window.location.assign(gameSiteHref(id, pathname));
+  };
+}
+
+/** Each call opens the header's game menu, for a list that shows only some games. */
+const [menuCalls, setMenuCalls] = createSignal(0);
+
+/**
+ * The switcher's games in one row to swipe: one tap instead of two on a phone
+ * (marketplace home and the side menu). The last tile opens the whole menu.
+ */
+export function GameStrip(props) {
+  const changeGame = useChangeGame();
+  let row;
+  createEffect(() => game().id, () => {
+    const active = row?.querySelector('[aria-current="true"]');
+    // Sideways only: scrollIntoView would move the page too.
+    if (active) row.scrollLeft = active.offsetLeft - (row.clientWidth - active.offsetWidth) / 2;
+  });
+  const run = (action) => {
+    props.onPick?.();
+    action();
+  };
+  return (
+    <nav class="game-strip" aria-label="Change game" ref={(node) => { row = node; }}>
+      <For each={gameSwitcherGames()}>
+        {(item) => (
+          <button
+            type="button"
+            class={['game-strip-tile', { 'is-active': item.id === game().id }]}
+            style={gameThemeStyle(item)}
+            aria-current={item.id === game().id ? 'true' : undefined}
+            onClick={() => run(() => changeGame(item.id))}
+          >
+            <GameIcon game={item} />
+            <span>{item.name}</span>
+          </button>
+        )}
+      </For>
+      <button type="button" class="game-strip-tile is-more" onClick={() => run(() => setMenuCalls((calls) => calls + 1))}>
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+          <path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.4" />
+        </svg>
+        <span>All {Object.keys(GAMES).length}</span>
+      </button>
+    </nav>
+  );
+}
+
+/** Game switcher (market Chrome.jsx GameSelect): another game is another host or path. */
+export function GameSelect() {
+  const changeGame = useChangeGame();
   const current = () => game();
   const [open, setOpen] = createSignal(false);
   const [expanded, setExpanded] = createSignal(false);
@@ -255,6 +324,7 @@ export function GameSelect() {
     setQuery('');
   };
   dismissWhileOpen(open, () => box, close);
+  createEffect(menuCalls, () => { setOpen(true); }, { defer: true });
   createEffect(open, (isOpen) => {
     if (!isOpen) return undefined;
     const raf = requestAnimationFrame(() => focusSelectedOption(list));
@@ -280,26 +350,8 @@ export function GameSelect() {
     });
   }
   function pick(id) {
-    setOpen(false);
-    setExpanded(false);
-    setQuery('');
-    const pathname = location.pathname;
-    setPreferredGame(id);
-    if (id === current().id) {
-      if (id === 'pokemon' && pathname.replace(/\/+$/, '') === '/marketplace') {
-        afterPaint(() => navigate('/pokemon/marketplace', { gamePath: true }));
-      }
-      return;
-    }
-    if (sellerDeskUsesGameOverride(window.location.hostname, pathname)) {
-      return;
-    }
-    const target = gameSitePath(id, pathname);
-    if (isMarketplaceHomePath(target)) {
-      afterPaint(() => navigate(target, { gamePath: true }));
-      return;
-    }
-    window.location.assign(gameSiteHref(id, pathname));
+    close();
+    changeGame(id);
   }
   const renderGameButton = (item) => (
     <button

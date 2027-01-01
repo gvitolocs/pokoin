@@ -29,10 +29,17 @@
     min-height: 40px;
   }
 
+  /* As tall as the bar, or its yellow shows as a thick edge. */
+  .search-lead,
+  .search-pill input { height: 38px; }
+
   .search-pill input {
     padding: 0 0.4rem 0 0.5rem;
     font-size: 16px;
   }
+
+  /* Room for the keyboard mark while it shows. */
+  .search-pill input:placeholder-shown:not(:focus) { padding-left: 2.1rem; }
 
   .search-input-wrap:has(> input:focus) .search-kbd-hint,
   .search-input-wrap:has(> input:not(:placeholder-shown)) .search-kbd-hint {
