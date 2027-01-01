@@ -140,7 +140,7 @@ export function heroPromoBanners(
         ? `${count.toLocaleString('en-US')}\u00a0cards in the catalog.`
         : 'Browse every printing in this expansion.'),
       highlights: match?.highlights,
-      cta: match?.cta || 'Explore cards from this expansion',
+      cta: match?.cta || 'Explore',
       logoImageUrl: String(row?.logoImageUrl || row?.logo_image_url || '').trim(),
       nationality,
       western: match?.western === true || nationality === 'western',
@@ -278,7 +278,7 @@ export function featuredPromoBanner(config) {
     title,
     lede: String(config?.lede || '').trim() || 'Every card from the newest set, priced and ready to trade.',
     highlights: Array.isArray(config?.highlights) ? config.highlights : undefined,
-    cta: 'Explore cards from this expansion',
+    cta: 'Explore',
     western: config?.western === true,
   };
 }
@@ -292,7 +292,7 @@ export const PROMO_BANNERS = [
     title: 'Mega Evolution',
     lede: 'Megas are back: Mega Gardevoir ex and Mega Lucario ex, worth three Prizes each.',
     highlights: ['Mega Gardevoir ex', 'Mega Lucario ex', 'three Prizes'],
-    cta: 'Explore cards from this expansion',
+    cta: 'Explore',
     western: true,
   },
   {
@@ -301,7 +301,7 @@ export const PROMO_BANNERS = [
     title: 'Phantasmal Flames',
     lede: 'Mega Charizard X ex burns blue: 90\u00a0damage for every Fire Energy it throws.',
     highlights: ['Mega Charizard X ex', '90\u00a0damage'],
-    cta: 'Explore cards from this expansion',
+    cta: 'Explore',
     western: true,
   },
   {
@@ -310,7 +310,7 @@ export const PROMO_BANNERS = [
     title: 'Black Bolt',
     lede: 'All of Unova, split in two. Zekrom ex is the only Black White Rare on this side.',
     highlights: ['Zekrom ex', 'Black White Rare'],
-    cta: 'Explore cards from this expansion',
+    cta: 'Explore',
     western: true,
   },
   {
@@ -319,7 +319,7 @@ export const PROMO_BANNERS = [
     title: 'White Flare',
     lede: 'The white half of Unova, crowned by Reshiram ex and its Black White Rare.',
     highlights: ['Reshiram ex', 'Black White Rare'],
-    cta: 'Explore cards from this expansion',
+    cta: 'Explore',
     western: true,
   },
 ];

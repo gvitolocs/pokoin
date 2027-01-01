@@ -382,6 +382,7 @@ export default function PromoCarousel() {
                     </p>
                     <a
                       class="btn promo-cta"
+                      aria-label={`${slide.cta} ${slide.title || slide.setName || ''}`.trim()}
                       href={gameHref(`/marketplace/sets/${slide.slug}`)}
                       onPointerEnter={() => prefetchExpansionPage(slide.slug)}
                       onClick={() => track(Action.clickBanner, untrack(fanCards)[0] || { id: slide.slug, name: slide.title })}
