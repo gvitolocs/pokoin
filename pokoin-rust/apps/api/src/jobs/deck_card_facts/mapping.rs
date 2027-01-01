@@ -118,6 +118,47 @@ fn split_list(raw: &str) -> Vec<String> {
         .collect()
 }
 
+const POKEMON_TYPES: [&str; 11] = [
+    "Colorless",
+    "Darkness",
+    "Dragon",
+    "Fairy",
+    "Fighting",
+    "Fire",
+    "Grass",
+    "Lightning",
+    "Metal",
+    "Psychic",
+    "Water",
+];
+
+/// The energy types of a Pokemon card. Two types may stand in one cell with only a space between them, older rows use other
+/// words for the same type, and words that are no type are left out.
+fn pokemon_types(raw: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for word in raw.split(|c: char| !c.is_alphabetic()) {
+        let word = match word {
+            "Dark" => "Darkness",
+            "Electric" => "Lightning",
+            other => other,
+        };
+        if POKEMON_TYPES.contains(&word) && !out.iter().any(|t| t == word) {
+            out.push(word.to_string());
+        }
+    }
+    out
+}
+
+/// The attribute of a Yu-Gi-Oh! monster in one spelling. Spell and Trap stand in the same column but are kinds, not attributes.
+fn yugioh_attributes(raw: &str) -> Vec<String> {
+    const ATTRIBUTES: [&str; 7] = ["Dark", "Divine", "Earth", "Fire", "Light", "Water", "Wind"];
+    split_list(raw)
+        .iter()
+        .filter_map(|word| ATTRIBUTES.iter().find(|a| a.eq_ignore_ascii_case(word)))
+        .map(|a| (*a).to_string())
+        .collect()
+}
+
 fn is_placeholder(s: &str) -> bool {
     let lower = s.trim().to_ascii_lowercase();
     lower.is_empty() || matches!(lower.as_str(), "-" | "n/a" | "none" | "null")
@@ -252,7 +293,7 @@ fn map_pokemon(product: &Product) -> Fact {
     } else {
         kind = "pokemon".to_string();
         insert_str(&mut stats, "type", raw_type);
-        colors = split_list(raw_type);
+        colors = pokemon_types(raw_type);
     }
     insert_str(&mut stats, "stage", product.ext_str("extStage"));
     insert_int(&mut stats, "hp", product.ext_str("extHP"));
@@ -500,7 +541,7 @@ fn map_yugioh(product: &Product) -> Fact {
         rule_name,
         kind,
         cost: None,
-        colors: split_list(product.ext_str("extAttribute")),
+        colors: yugioh_attributes(product.ext_str("extAttribute")),
         stats: Value::Object(stats),
     }
 }
@@ -703,7 +744,11 @@ fn map_vanguard(product: &Product) -> Fact {
         rule_name,
         kind,
         cost: parse_numeric(product.ext_str("extGrade")),
-        colors: split_list(product.ext_str("extNation")),
+        colors: split_list(
+            &product
+                .ext_str("extNation")
+                .replace("Sanctary", "Sanctuary"),
+        ),
         stats: Value::Object(stats),
     }
 }

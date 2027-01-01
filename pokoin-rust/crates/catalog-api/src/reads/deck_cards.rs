@@ -46,7 +46,7 @@ const META_SQL: &str = "
   where game_id = $1";
 
 const FACTS_SQL: &str = "
-  select card_id, rule_key, rule_name, kind, cost::text as cost, colors, stats
+  select card_id, rule_key, rule_name, kind, cost::text as cost, colors, stats::text as stats
   from public.deck_card_facts
   where game_id = $1
   order by rule_key asc, card_id desc";
@@ -73,6 +73,9 @@ struct CachedPayload {
     etag: String,
     body: Bytes,
 }
+
+/// One list is built at a time, whatever the game: that bounds what a cold start takes.
+static BUILDING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
 type CacheMap = HashMap<String, CachedPayload>;
 type LockMap = HashMap<String, Arc<tokio::sync::Mutex<()>>>;
@@ -104,7 +107,7 @@ type FactTuple = (
     String,
     Option<String>,
     Vec<String>,
-    Value,
+    String,
 );
 type CatalogTuple = (i64, String, String, String, String);
 
@@ -115,7 +118,7 @@ struct FactRow {
     kind: String,
     cost: Option<String>,
     colors: Vec<String>,
-    stats: Value,
+    stats: String,
 }
 
 #[derive(Clone)]
@@ -279,7 +282,10 @@ async fn load_cached(
         None
     };
 
-    match build_payload(facts_pool, catalog_pool.as_ref(), game_id).await {
+    let turn = BUILDING.acquire().await;
+    let built = build_payload(facts_pool, catalog_pool.as_ref(), game_id).await;
+    drop(turn);
+    match built {
         Ok((body, etag)) => {
             let built_at = Instant::now();
             let entry = CachedPayload {
@@ -355,41 +361,36 @@ async fn build_payload(
     Ok(assemble_payload(game_id, facts, &catalog))
 }
 
+/// Writes the document card by card: the largest games have over 100,000 printings, and a tree of the whole list would take
+/// several hundred megabytes for a moment.
 fn assemble_payload(
     game_id: &str,
     facts: Vec<FactRow>,
     catalog: &HashMap<i64, CatalogRow>,
 ) -> (Bytes, String) {
     let mut grouped: BTreeMap<String, Vec<FactRow>> = BTreeMap::new();
-    for fact in facts {
-        grouped.entry(fact.rule_key.clone()).or_default().push(fact);
+    for mut fact in facts {
+        let key = std::mem::take(&mut fact.rule_key);
+        grouped.entry(key).or_default().push(fact);
     }
 
-    let mut cards: Vec<Value> = Vec::with_capacity(grouped.len());
+    let count = grouped.len();
+    let mut cards: Vec<u8> = vec![b'['];
     for (key, mut group) in grouped {
         group.sort_by_key(|row| lead_rank(row.card_id, catalog.get(&row.card_id)));
 
         let lead = &group[0];
-        let lead_cat = catalog.get(&lead.card_id);
-        let lead_number = lead_cat.map(|c| c.card_number.as_str()).unwrap_or("");
-        let lead_set = lead_cat.map(|c| c.set_name.as_str()).unwrap_or("");
-        let lead_image = lead_cat
-            .map(|c| strip_cdn_prefix(&c.image_url))
-            .unwrap_or("");
-
+        let (lead_number, lead_set, lead_image) = printed(catalog.get(&lead.card_id));
         let printings: Vec<Value> = group
             .iter()
             .take(MAX_PRINTINGS)
             .map(|row| {
-                let cat = catalog.get(&row.card_id);
-                let num = cat.map(|c| c.card_number.as_str()).unwrap_or("");
-                let set = cat.map(|c| c.set_name.as_str()).unwrap_or("");
-                let img = cat.map(|c| strip_cdn_prefix(&c.image_url)).unwrap_or("");
+                let (number, set, image) = printed(catalog.get(&row.card_id));
                 encode_printing(
                     &row.card_id.to_string(),
-                    num,
+                    number,
                     set,
-                    img,
+                    image,
                     lead_number,
                     lead_set,
                     lead_image,
@@ -397,43 +398,50 @@ fn assemble_payload(
             })
             .collect();
 
-        let stats = clean_stats(&lead.stats);
-        cards.push(json!([
+        if cards.len() > 1 {
+            cards.push(b',');
+        }
+        let stats = serde_json::from_str(&lead.stats).unwrap_or(Value::Null);
+        let card = json!([
             key,
             lead.rule_name,
             lead.kind,
             parse_cost(lead.cost.as_deref()),
             lead.colors,
-            stats,
+            clean_stats(&stats),
             lead.card_id.to_string(),
             lead_number,
             lead_set,
             lead_image,
             printings,
-        ]));
+        ]);
+        cards.extend_from_slice(card.to_string().as_bytes());
     }
+    cards.push(b']');
 
-    let count = cards.len();
-    let placeholder = json!({
-        "game": game_id,
-        "version": "",
-        "count": count,
-        "fields": FIELDS,
-        "cards": cards,
-    });
-    let hash_bytes = serde_json::to_vec(&placeholder).unwrap_or_default();
-    let version = hex::encode(&Sha256::digest(&hash_bytes)[..8]);
+    let version = hex::encode(&Sha256::digest(&cards)[..8]);
     let etag = format!("\"dc-{game_id}-{version}\"");
+    let head = format!(
+        "{{\"game\":{},\"version\":\"{version}\",\"count\":{count},\"fields\":{},\"cards\":",
+        json!(game_id),
+        json!(FIELDS),
+    );
+    let mut body = Vec::with_capacity(head.len() + cards.len() + 1);
+    body.extend_from_slice(head.as_bytes());
+    body.extend_from_slice(&cards);
+    body.push(b'}');
+    (Bytes::from(body), etag)
+}
 
-    let doc = json!({
-        "game": game_id,
-        "version": version,
-        "count": count,
-        "fields": FIELDS,
-        "cards": placeholder["cards"],
-    });
-    let body = Bytes::from(serde_json::to_vec(&doc).unwrap_or_default());
-    (body, etag)
+/// Number, set and picture path of a printing.
+fn printed(cat: Option<&CatalogRow>) -> (&str, &str, &str) {
+    cat.map_or(("", "", ""), |c| {
+        (
+            c.card_number.as_str(),
+            c.set_name.as_str(),
+            strip_cdn_prefix(&c.image_url),
+        )
+    })
 }
 
 /// Plain printings lead: no `product_variant`, no `|` in number, has a picture;
@@ -670,7 +678,7 @@ mod tests {
                 kind: "character".into(),
                 cost: Some("2".into()),
                 colors: vec!["Red".into()],
-                stats: json!({"power": 3000, "empty": "", "nil": null}),
+                stats: json!({"power": 3000, "empty": "", "nil": null}).to_string(),
             });
             facts.push(FactRow {
                 card_id: alt_id,
@@ -679,7 +687,7 @@ mod tests {
                 kind: "character".into(),
                 cost: Some("2".into()),
                 colors: vec!["Red".into()],
-                stats: json!({"power": 3000}),
+                stats: json!({"power": 3000}).to_string(),
             });
             catalog.insert(
                 lead_id,

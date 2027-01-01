@@ -394,7 +394,7 @@ fn maps_magic_yugioh_fab_star_wars_gundam_sorcery() {
     );
     let fygo = map_product("yugioh", &ygo, "");
     assert_eq!(fygo.kind, "link");
-    assert_eq!(fygo.colors, vec!["DARK"]);
+    assert_eq!(fygo.colors, vec!["Dark"]);
     assert_eq!(fygo.stats["linkRating"], json!(4));
 
     let fab = prod(
@@ -1263,4 +1263,18 @@ fn batches_upserts_in_chunks_of_one_thousand() {
     assert_eq!(batches[0][0]["card_id"], json!(1));
     assert_eq!(batches[0][0]["cost"], json!(1));
     assert_eq!(batches[0][0]["source"], json!("link"));
+}
+
+#[test]
+fn colours_come_in_one_spelling_and_only_colours() {
+    let colors = |game, ext: &[(&str, &str)]| map_product(game, &prod(1, "X", ext), "1").colors;
+    let pokemon = |raw| colors("pokemon", &[("extCardType", raw), ("extHP", "60")]);
+    assert_eq!(pokemon("Darkness Fire"), ["Darkness", "Fire"]);
+    assert_eq!(pokemon("Dark"), ["Darkness"]);
+    assert_eq!(pokemon("Electric"), ["Lightning"]);
+    assert!(pokemon("Special").is_empty());
+    let yugioh = |raw| colors("yugioh", &[("extAttribute", raw)]);
+    assert_eq!(yugioh("EARTh"), ["Earth"]);
+    assert_eq!(yugioh("DIVINE"), ["Divine"]);
+    assert!(yugioh("SPELL").is_empty());
 }
