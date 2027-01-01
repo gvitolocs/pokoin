@@ -143,13 +143,24 @@ export function allowExtensionDeskFrame(response, env = {}) {
   });
 }
 
-/** /auth stays out of the index even when the SPA shell is served from assets. */
+/**
+ * /auth and /app/signin stay out of the index even when the SPA shell is served from assets. /app/signin, where a phone
+ * says yes to a sign-in, is never shown inside another page and never names itself to one.
+ */
 export function withAuthRobots(response, pathname = '') {
   const path = String(pathname || '').split(/[?#]/)[0].replace(/\/$/, '') || '/';
-  if (path !== '/auth') return response;
+  if (path !== '/auth' && path !== '/app/signin') return response;
   if (!response) return response;
   const headers = new Headers(response.headers);
   headers.set('x-robots-tag', 'noindex, nofollow');
+  if (path === '/app/signin') {
+    headers.set('x-frame-options', 'DENY');
+    headers.set('content-security-policy', [
+      String(headers.get('content-security-policy') || '').replace(/(?:^|;)\s*frame-ancestors[^;]*/gi, '').replace(/^[;\s]+|[;\s]+$/g, ''),
+      "frame-ancestors 'none'",
+    ].filter(Boolean).join('; '));
+    headers.set('referrer-policy', 'no-referrer');
+  }
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,

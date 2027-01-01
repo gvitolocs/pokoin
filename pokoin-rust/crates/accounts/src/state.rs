@@ -111,6 +111,9 @@ pub struct DomainStateInner {
     /// store over the marketplace writer database; tests inject the
     /// in-memory store.
     pub cardrails_store: Option<Arc<dyn crate::domain::cardrails::CardRailsCodeStore>>,
+    /// Requests to sign a computer in with a phone. `None` resolves to the
+    /// Postgres store over the marketplace writer database.
+    pub device_sign_in_store: Option<Arc<dyn crate::domain::device_sign_in::DeviceSignInStore>>,
     /// The environment a non-Pokémon catalog database is looked up in. `None` reads the
     /// real process environment, which is what the running service does. A state that sets
     /// it answers that lookup from these pairs alone, so which markets a request of it can
@@ -241,6 +244,7 @@ impl DomainState {
                 marketplace_writer_db,
                 photo_store,
                 cardrails_store: None,
+                device_sign_in_store: None,
                 game_env: None,
                 valuation_budget: None,
             }),
@@ -321,6 +325,22 @@ impl DomainState {
         Ok(Arc::new(
             crate::domain::cardrails::PostgresCardRailsCodeStore::new(db),
         ))
+    }
+
+    /// Where requests to sign in with a phone are kept: an injected store
+    /// (tests), else Postgres over the writer pool, because a row is read back
+    /// by another device within seconds.
+    #[allow(clippy::result_large_err)]
+    pub fn device_sign_in_store(
+        &self,
+    ) -> crate::error::Result<Arc<dyn crate::domain::device_sign_in::DeviceSignInStore>> {
+        use crate::domain::device_sign_in::PostgresDeviceSignInStore;
+        if let Some(store) = self.inner.device_sign_in_store.as_ref() {
+            return Ok(store.clone());
+        }
+        Ok(Arc::new(PostgresDeviceSignInStore::new(
+            self.marketplace_writer_db()?,
+        )))
     }
 
     /// The catalog database of one game: the URL this state's environment resolves for
@@ -467,6 +487,15 @@ impl DomainState {
     ) -> Self {
         let inner = Arc::get_mut(&mut self.inner).expect("unique state");
         inner.cardrails_store = cardrails_store;
+        self
+    }
+
+    pub fn with_device_sign_in_store(
+        mut self,
+        store: Option<Arc<dyn crate::domain::device_sign_in::DeviceSignInStore>>,
+    ) -> Self {
+        let inner = Arc::get_mut(&mut self.inner).expect("unique state");
+        inner.device_sign_in_store = store;
         self
     }
 

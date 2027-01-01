@@ -7,6 +7,7 @@ pub mod chat;
 pub mod collection;
 pub mod cross_market;
 pub mod crypto;
+pub mod device_sign_in;
 pub mod marketplace_game;
 pub mod pending_signup;
 pub mod personal_context;

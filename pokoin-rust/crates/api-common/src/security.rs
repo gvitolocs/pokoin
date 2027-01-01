@@ -437,7 +437,7 @@ struct RouteLimit {
     class: LimitClass,
 }
 
-fn route_limits() -> [RouteLimit; 19] {
+fn route_limits() -> [RouteLimit; 23] {
     use LimitClass::{BestEffort, Global};
     [
         RouteLimit {
@@ -455,6 +455,40 @@ fn route_limits() -> [RouteLimit; 19] {
             limit: 30,
             window_seconds: 3600,
             class: Global,
+        },
+        // Sign in with a phone. A page asks for a code every 90 s and polls every 2 s;
+        // several computers can share one address.
+        RouteLimit {
+            method: Method::POST,
+            path: "/api/device-sign-in/start",
+            scope: "device-sign-in-start-ip",
+            limit: 60,
+            window_seconds: 600,
+            class: Global,
+        },
+        RouteLimit {
+            method: Method::POST,
+            path: "/api/device-sign-in/look",
+            scope: "device-sign-in-look-ip",
+            limit: 30,
+            window_seconds: 600,
+            class: Global,
+        },
+        RouteLimit {
+            method: Method::POST,
+            path: "/api/device-sign-in/answer",
+            scope: "device-sign-in-answer-ip",
+            limit: 30,
+            window_seconds: 600,
+            class: Global,
+        },
+        RouteLimit {
+            method: Method::POST,
+            path: "/api/device-sign-in/poll",
+            scope: "device-sign-in-poll-ip",
+            limit: 240,
+            window_seconds: 60,
+            class: BestEffort,
         },
         // Recognition proxies: each call is GPU/CPU work on a scan worker.
         RouteLimit {
@@ -785,6 +819,19 @@ mod tests {
         );
         assert!(route_limit(&Method::GET, "/api/scan/health").is_none());
         assert!(route_limit(&Method::GET, "/api/scan/identify").is_none());
+    }
+
+    #[test]
+    fn signing_in_with_a_phone_is_route_limited() {
+        for step in ["start", "look", "answer"] {
+            let path = format!("/api/device-sign-in/{step}");
+            let entry = route_limit(&Method::POST, &path).expect("a route limit");
+            assert_eq!(entry.class, LimitClass::Global, "{path}");
+            assert!(entry.limit <= 60 && entry.window_seconds == 600, "{path}");
+        }
+        // One open page polls 30 times a minute.
+        let poll = route_limit(&Method::POST, "/api/device-sign-in/poll").expect("a route limit");
+        assert!(poll.limit >= 120 && poll.window_seconds == 60);
     }
 
     #[test]
