@@ -13,7 +13,6 @@ import {
   resolveTrendingChips,
   shouldFocusSearchOnSlash,
   tcgPopularChips,
-  tcgSearchPlaceholder,
   tcgSearchTip,
 } from './tcg-search-enhance.js';
 
@@ -23,10 +22,8 @@ test('every single game in market/src/game.js has a tailored community search pr
   for (const g of games) {
     const profile = TCG_SEARCH_PROFILES[g.id];
     assert.ok(profile, `missing TCG_SEARCH_PROFILES entry for game "${g.id}" (${g.name})`);
-    assert.ok(profile.placeholder && profile.placeholder.length >= 12, `placeholder too short for ${g.id}`);
     assert.ok(profile.tip && profile.tip.length >= 12, `tip too short for ${g.id}`);
     assert.ok(Array.isArray(profile.chips) && profile.chips.length >= 4, `expected >= 4 chips for ${g.id}`);
-    assert.equal(tcgSearchPlaceholder(g.id, g.name), profile.placeholder);
     assert.equal(tcgPopularChips(g.id).length, profile.chips.length);
     assert.equal(tcgSearchTip(g.id), profile.tip);
   }

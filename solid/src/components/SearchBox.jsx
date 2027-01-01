@@ -40,7 +40,6 @@ import {
   rememberRecentSearch,
   resolveTrendingChips,
   shouldFocusSearchOnSlash,
-  tcgSearchPlaceholder,
 } from '@market/tcg-search-enhance.js';
 import { clipSuggestCollector, isOversizedCard, printingIdentity, suggestCardName, suggestTranslatedLine } from '@market/identity.js';
 import { sellerHref } from '@market/listing-meta.js';
@@ -500,11 +499,6 @@ export default function SearchBox(props) {
   });
   const trendingState = createMemo(() => resolveTrendingChips(trendingLive()?.items, activeGame().id, 5));
   const trendingChips = createMemo(() => trendingState().chips);
-  const placeholderText = createMemo(() => (
-    props.placeholder
-    || (props.extensionDesk ? 'Search cards' : tcgSearchPlaceholder(activeGame().id, activeGame().name))
-  ));
-
   createEffect(open, (isOpen) => {
     if (isOpen) {
       setInterestTick((tick) => tick + 1);
@@ -1131,7 +1125,8 @@ export default function SearchBox(props) {
               onIntent();
             }}
             onKeyDown={onKeyDown}
-            placeholder={placeholderText()}
+            // No hint text. A space still lets :placeholder-shown tell an empty field.
+            placeholder=" "
             autocomplete="off"
             maxLength={SEARCH_MAX_CHARS}
             aria-expanded={ariaBool(suggestVisible() || discoverVisible())}

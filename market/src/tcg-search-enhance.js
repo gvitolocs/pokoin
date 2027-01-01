@@ -2,8 +2,8 @@
  * Community-aware search intelligence for all 54 TCGs on Pokoin.
  *
  * Pure, framework-free module shared by SearchBox.jsx, Search.jsx, and
- * LandingSearch.jsx. Every alias, set-code rewrite, card-code normalizer,
- * placeholder, and discovery chip is strictly scoped to its game id so
+ * LandingSearch.jsx. Every alias, set-code rewrite, card-code normalizer
+ * and discovery chip is strictly scoped to its game id so
  * cross-TCG shorthands never collide (e.g. SP = Signed/Special in Weiss
  * Schwarz / One Piece, never Pokémon condition; CNC = Command and Conquer in
  * Flesh and Blood only).
@@ -109,7 +109,6 @@ function vanguardCodeNormalizer(text, matches) {
 /**
  * Community profiles for every supported TCG in market/src/game.js (all 54).
  *
- * - `placeholder`: game-authentic input placeholder
  * - `tip`: compact community syntax hint shown in the empty-focus panel
  * - `chips`: 4-5 curated popular community searches
  * - `phrases`: multi-word slang/nickname rewrites (matched case-insensitively on word boundaries)
@@ -119,7 +118,6 @@ function vanguardCodeNormalizer(text, matches) {
  */
 export const TCG_SEARCH_PROFILES = Object.freeze({
   pokemon: {
-    placeholder: 'Search Pokémon: Charizard 151, Umbreon SIR, 199/165…',
     tip: 'Try collector numbers (199/165), rarities (SIR, FA, AA, TG), artists, or nicknames (Moonbreon, Zard).',
     chips: ['Charizard 151', 'Umbreon VMAX', 'Pikachu Illustration', 'Gengar', 'Prismatic Evolutions'],
     phrases: {
@@ -137,7 +135,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   one_piece: {
-    placeholder: 'Search One Piece: Luffy Manga, OP05-119, Nami AA…',
     tip: 'Try card codes (OP05-119, ST01-001), Manga, AA (Alternate Art), G5, or Doffy.',
     chips: ['Monkey.D.Luffy', 'OP05-119', 'Luffy Manga', 'Nami Alternate Art', 'Shanks'],
     phrases: {
@@ -163,7 +160,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   riftbound: {
-    placeholder: 'Search Riftbound: Ahri Overnumbered, Jinx, OGN…',
     tip: 'Try set codes (OGN, SFD, UNL, VEN), Overnumbered, Showcase, AA, or champion names.',
     chips: ['Ahri', 'Jinx', 'Overnumbered', 'OGN', 'Yasuo'],
     phrases: {
@@ -190,7 +186,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   magic: {
-    placeholder: 'Search Magic: Rhystic Study, MH3, Borderless, Bob…',
     tip: 'Try set codes (MH3, LTR, CMM, SLD), variants (Borderless, EA), or nicknames (Bob, Gary, Goyf).',
     chips: ['Rhystic Study', 'Sheoldred', 'Modern Horizons 3', 'Dark Confidant', 'Borderless'],
     phrases: {
@@ -234,7 +229,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   yugioh: {
-    placeholder: 'Search Yu-Gi-Oh!: Blue-Eyes, Ash Blossom, QCR, Starlight…',
     tip: 'Try rarities (QCR, Starlight, Ultimate) or staples (BEWD, Ash, Imperm, Droll, Nib).',
     chips: ['Blue-Eyes White Dragon', 'Ash Blossom', 'Dark Magician', 'Quarter Century', 'Starlight'],
     phrases: {
@@ -273,7 +267,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   lorcana: {
-    placeholder: 'Search Lorcana: Elsa Enchanted, TFC, Stitch…',
     tip: 'Try set codes (TFC, ROTF, ITI, URS), Enchanted (Ench), or AWNW.',
     chips: ['Elsa Enchanted', 'The First Chapter', 'Stitch', 'Ariel', 'Mickey Mouse'],
     phrases: {
@@ -296,7 +289,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   flesh_and_blood: {
-    placeholder: 'Search Flesh and Blood: Command and Conquer, Tunic, WTR…',
     tip: 'Try staples (CNC, Tunic, E-Strike), set codes (WTR, HVY, MST), or CF / RF / Marvel.',
     chips: ['Command and Conquer', 'Fyendal', 'Cold Foil', 'Welcome to Rathe', 'Marvel'],
     phrases: {
@@ -333,7 +325,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   digimon: {
-    placeholder: 'Search Digimon: Omnimon, BT1-084, Beelzemon AA…',
     tip: 'Try card codes (BT1-084, EX1-001), AA (Alternate Art), or names (Omni, WarGrey, Beelze).',
     chips: ['Omnimon', 'BT1-084', 'Beelzemon', 'Alternate Art', 'WarGreymon'],
     phrases: {
@@ -355,7 +346,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   dragon_ball_super: {
-    placeholder: 'Search Dragon Ball Super: Goku, FB01, God Rare…',
     tip: 'Try Fusion World codes (FB01-001, FS01), GDR (God Rare), SPR, or UI Goku.',
     chips: ['Son Goku', 'God Rare', 'FB01', 'Vegeta', 'Broly'],
     phrases: {
@@ -374,7 +364,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   vanguard: {
-    placeholder: 'Search Vanguard: Dragonic Overlord, Blaster Blade, FFR…',
     tip: 'Try set codes (DZ-BT01, D-BT01), FFR, DSR, LSR, or Over Trigger (OVR).',
     chips: ['Dragonic Overlord', 'Blaster Blade', 'FFR', 'Over Trigger', 'Chronojet'],
     phrases: {},
@@ -391,7 +380,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   star_wars: {
-    placeholder: 'Search Star Wars Unlimited: Darth Vader Showcase, SOR, Boba…',
     tip: 'Try set codes (SOR, SHD, TWI, JTL, LOF), Showcase (SC), Hyperspace (HS), or Vader/Boba.',
     chips: ['Darth Vader', 'Boba Fett', 'Showcase', 'Hyperspace', 'Spark of Rebellion'],
     phrases: {},
@@ -414,7 +402,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   union_arena: {
-    placeholder: 'Search Union Arena: Nezuko, JJK, Demon Slayer, Action Point…',
     tip: 'Try series shortcuts (JJK, HxH, KNY, MHA, OPM, SAO, FMA), Action Point (AP), or AA.',
     chips: ['Nezuko Kamado', 'Jujutsu Kaisen', 'Demon Slayer', 'Action Point', 'Satoru Gojo'],
     phrases: {
@@ -442,7 +429,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   gundam: {
-    placeholder: 'Search Gundam: Wing Zero, Gundam, Char, EB-01…',
     tip: 'Try mobile suit names (Wing Zero, Exia, Freedom, RX-78), set codes (GD01, EB01), or LR.',
     chips: ['Wing Zero', 'Gundam', 'Char', 'Freedom', 'EB-01'],
     phrases: {
@@ -460,7 +446,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   sorcery: {
-    placeholder: "Search Sorcery: Philosopher's Stone, Curio, Avatar, Arthurian…",
     tip: 'Try Curio, Unique, Avatar, Beta, Alpha, or AL (Arthurian Legends).',
     chips: ["Philosopher's Stone", 'Curio', 'Avatar', 'Arthurian Legends', 'Beta'],
     phrases: {},
@@ -474,7 +459,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   palworld: {
-    placeholder: 'Search Palworld TCG: Cattiva, Lamball, Chillet, Jetragon…',
     tip: 'Search by Pal name, element, or set.',
     chips: ['Chillet', 'Depresso', 'Jetragon', 'Anubis', 'Grizzbolt'],
     phrases: {},
@@ -483,7 +467,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   cyberpunk: {
-    placeholder: 'Search Cyberpunk TCG: Lucy, David, Johnny Silverhand…',
     tip: 'Search by Edgerunner, Night City character, or rarity.',
     chips: ['Lucy', 'David', 'Johnny Silverhand', 'Rebecca', 'Adam Smasher'],
     phrases: {},
@@ -494,7 +477,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   weiss_schwarz: {
-    placeholder: 'Search Weiss Schwarz: Frieren, Hololive, SSP, SP…',
     tip: 'Try SSP, SP, Signed, Trial Deck (TD), or series shortcuts (Quints, Bocchi, Azur, SAO).',
     chips: ['Frieren', 'Hololive', 'SSP', 'SP', 'Azur Lane'],
     phrases: {},
@@ -514,7 +496,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   force_of_will: {
-    placeholder: 'Search Force of Will: Ruler, Cheshire Cat, Marvel Rare…',
     tip: 'Try Ruler names, Full Art (FA), Marvel Rare (MR), or cluster names.',
     chips: ['Cheshire Cat', 'Ruler', 'Alice', 'Kaguya', 'Zero'],
     phrases: {
@@ -530,7 +511,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   world_of_warcraft: {
-    placeholder: 'Search WoW TCG: Spectral Tiger, Arthas, Illidan, Loot…',
     tip: 'Try Loot cards, Hero names, Raid bosses, or expansion sets.',
     chips: ['Spectral Tiger', 'Illidan', 'Arthas', 'Wrathgate', 'Sylvanas'],
     phrases: {},
@@ -541,7 +521,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   battle_spirits_saga: {
-    placeholder: 'Search Battle Spirits Saga: Siegwurm, BSS01, SPR, X Rare…',
     tip: 'Try set codes (BSS01-001), SPR (Special Rare), Saga Rare, or X Rare (XR).',
     chips: ['Siegwurm', 'BSS01', 'Special Rare', 'X Rare', 'Saga'],
     phrases: {},
@@ -556,7 +535,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   final_fantasy: {
-    placeholder: 'Search Final Fantasy TCG: Cloud, Sephiroth, Opus, 17-037…',
     tip: 'Try Opus numbers, card codes (17-037), Legend, Hero, or Full Art (FA).',
     chips: ['Cloud', 'Sephiroth', 'Tifa', 'Opus', 'Lightning'],
     phrases: {
@@ -573,7 +551,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   star_wars_destiny: {
-    placeholder: 'Search Star Wars Destiny: Darth Vader, Luke, Millenium Falcon…',
     tip: 'Search by character, vehicle, upgrade, or set name.',
     chips: ['Darth Vader', 'Luke Skywalker', 'Boba Fett', 'Rey', 'Kylo Ren'],
     phrases: {},
@@ -585,7 +562,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   the_spoils: {
-    placeholder: 'Search The Spoils: card names, factions, or sets…',
     tip: 'Search by card name, faction (Arcanist, Banker, Gearsmith, Rogue, Warlord), or set.',
     chips: ['Banker', 'Arcanist', 'Warlord', 'Ungodly Mess', 'Gearsmith'],
     phrases: {},
@@ -594,7 +570,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   my_little_pony: {
-    placeholder: 'Search My Little Pony CCG: Twilight Sparkle, Rainbow Dash…',
     tip: 'Search by Mane 6 character, foil rarity, or expansion.',
     chips: ['Twilight Sparkle', 'Rainbow Dash', 'Pinkie Pie', 'Fluttershy', 'Princess Luna'],
     phrases: {},
@@ -606,7 +581,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   dragon_born: {
-    placeholder: 'Search Dragoborne: banner, dragon, or card name…',
     tip: 'Search by card name, color banner, or booster set.',
     chips: ['Dragon', 'Surge of Titans', 'Angel', 'Vampire', 'Knight'],
     phrases: {},
@@ -615,7 +589,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   shadowverse_evolve: {
-    placeholder: 'Search Shadowverse: Evolve: Forte, Daria, BP06, SL, Leader…',
     tip: 'Try set codes (BP06-069), SL (Super Legendary), Ultimate, Leader, or Evolved.',
     chips: ['Forte', 'Daria', 'Super Legendary', 'Leader', 'Evolved'],
     phrases: {
@@ -634,7 +607,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   grand_archive: {
-    placeholder: 'Search Grand Archive: Lorraine, Silvie, CSR, CPR…',
     tip: 'Try Collector rarities (CSR, CUR, CPR), champions, or regalia.',
     chips: ['Lorraine', 'Silvie', 'CSR', 'Tristan', 'Rai'],
     phrases: {
@@ -647,7 +619,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   universus: {
-    placeholder: 'Search UniVersus: All Might, Deku, Godzilla, Attack on Titan…',
     tip: 'Try series shortcuts (MHA, AOT, YYH, Critical Role), Character, or XR.',
     chips: ['All Might', 'Izuku Midoriya', 'Bakugo', 'Godzilla', 'Attack on Titan'],
     phrases: {},
@@ -661,7 +632,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   buddyfight: {
-    placeholder: 'Search BuddyFight: Drum Bunker Dragon, Bal Dragon, Buddy Rare…',
     tip: 'Try World names, Buddy Rare (BR), Secret, or monster names.',
     chips: ['Drum Bunker', 'Bal Dragon', 'Batzz', 'Gargantua', 'Jackknife'],
     phrases: {},
@@ -672,7 +642,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   wixoss: {
-    placeholder: 'Search WIXOSS: Tama, Piruluk, LRIG, DiR…',
     tip: 'Try LRIG names, DiR, LRP, Secret, or Diva series sets.',
     chips: ['Tama', 'Piruluk', 'Hirana', 'LRIG', 'Secret'],
     phrases: {},
@@ -681,7 +650,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   hololive: {
-    placeholder: 'Search hololive OCG: Suisei, Pekora, hBP01-041, Oshi…',
     tip: 'Try card codes (hBP01-041), Oshi, OUR, OSR, or talent nicknames (Suisei, Pekora, Gura).',
     chips: ['Hoshimachi Suisei', 'Usada Pekora', 'Nekomata Okayu', 'Takanashi Kiara', 'hBP01'],
     phrases: {},
@@ -697,7 +665,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   elestrals: {
-    placeholder: 'Search Elestrals: Stellar, Centaurbor, Hydrake, Full Art…',
     tip: 'Try Stellar, Full Art, Spirit, or Elestral names.',
     chips: ['Stellar', 'Hydrake', 'Centaurbor', 'Majesea', 'Full Art'],
     phrases: {
@@ -712,7 +679,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   metazoo: {
-    placeholder: 'Search MetaZoo: Mothman, Cryptid Nation, Full Holo…',
     tip: 'Try Cryptid names, Full Holo, 1st Edition, or set names (Cryptid Nation, Nightfall).',
     chips: ['Mothman', 'Cryptid Nation', 'Full Holo', 'Sam Sinclair', 'Nightfall'],
     phrases: {},
@@ -723,7 +689,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   alpha_clash: {
-    placeholder: 'Search Alpha Clash: Contender, Clarity, Clash Rare…',
     tip: 'Search by Contender, Clashground, rarity, or expansion.',
     chips: ['Contender', 'Clarity', 'Harbinger', 'Dragon', 'Promo'],
     phrases: {},
@@ -732,7 +697,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   rush_of_ikorr: {
-    placeholder: 'Search Rush of Ikorr: Avatar, Champion, Mythic…',
     tip: 'Search by card name, pantheon, or rarity.',
     chips: ['Avatar', 'Zeus', 'Anubis', 'Thor', 'Promo'],
     phrases: {},
@@ -741,7 +705,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   cookierun: {
-    placeholder: 'Search CookieRun: Braverse: GingerBrave, Pure Vanilla, Dark Cacao…',
     tip: 'Try Cookie names, Secret Rare, or booster set names.',
     chips: ['GingerBrave', 'Pure Vanilla', 'Dark Cacao', 'Hollyberry', 'Sea Fairy'],
     phrases: {},
@@ -752,7 +715,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   godzilla: {
-    placeholder: 'Search Godzilla Card Game: Godzilla, King Ghidorah, Mothra…',
     tip: 'Search by Kaiju name, era (Heisei, Showa, Minus One), or rarity.',
     chips: ['Godzilla', 'King Ghidorah', 'Mothra', 'Mechagodzilla', 'Destoroyah'],
     phrases: {},
@@ -763,7 +725,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   dragon_ball_z: {
-    placeholder: 'Search Dragon Ball Z TCG: Goku, Vegeta, Gohan, Super Saiyan…',
     tip: 'Try character names, Saga sets, or Ultra Rare.',
     chips: ['Goku', 'Vegeta', 'Gohan', 'Frieza', 'Cell'],
     phrases: {},
@@ -774,7 +735,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   naruto: {
-    placeholder: 'Search Naruto Card Game: Naruto, Sasuke, Itachi, Kakashi…',
     tip: 'Try shinobi names, Super Rare, or classic CCG sets.',
     chips: ['Chakra Card', 'NYCC', 'Gen Con', 'Promotion Cards'],
     phrases: {},
@@ -783,7 +743,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   kryptik: {
-    placeholder: 'Search Kryptik TCG: Genesis, Wicked Prophecy, Alternate Art…',
     tip: 'Search by creature name, set, or Alternate Art.',
     chips: ['Genesis', 'Wicked Prophecy', 'Kryptik', 'Wikolia', 'Promo'],
     phrases: {
@@ -798,7 +757,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   akora: {
-    placeholder: 'Search Akora TCG: Alchemy, Shards, Relic…',
     tip: 'Search by Akora name, element, or expansion.',
     chips: ['Alchemy', 'Dragon', 'Relic', 'Promo', 'Full Art'],
     phrases: {},
@@ -807,7 +765,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   lightseekers: {
-    placeholder: 'Search Lightseekers TCG: Hero, Order, Awakening…',
     tip: 'Search by Hero, Order, Action card, or set.',
     chips: ['Awakening', 'Mythical', 'Kindred', 'Hero', 'Gatox'],
     phrases: {},
@@ -816,7 +773,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   bakugan: {
-    placeholder: 'Search Bakugan TCG: Dragonoid, Hydranoid, Baku-Gear…',
     tip: 'Search by Bakugan name, faction (Pyrus, Darkus, Ventus), or set.',
     chips: ['Dragonoid', 'Hydranoid', 'Nillious', 'Pyrus', 'Darkus'],
     phrases: {},
@@ -827,7 +783,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   age_of_sigmar_champions: {
-    placeholder: 'Search Warhammer Champions: Stormcast, Chaos, Death, Destruction…',
     tip: 'Search by Grand Alliance, Champion, Blessing, or Unit.',
     chips: ['Savagery', 'Chaos', 'Death', 'Destruction', 'Champion'],
     phrases: {},
@@ -836,7 +791,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   gate_ruler: {
-    placeholder: 'Search Gate Ruler: Ruler, Highlander, Overlord…',
     tip: 'Search by Ruler, Unit, Event, or set.',
     chips: ['Ruler', 'Dragon', 'Highlander', 'Promo', 'Legend'],
     phrases: {},
@@ -845,7 +799,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   argent_saga: {
-    placeholder: 'Search Argent Saga TCG: Champion, Spirit, Betrayal…',
     tip: 'Search by Champion, Shard, Spirit, or expansion.',
     chips: ['Champion', 'Spirit', 'Betrayal', 'Revelation', 'Promo'],
     phrases: {},
@@ -854,7 +807,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   metax: {
-    placeholder: 'Search MetaX TCG: Batman, Superman, Green Lantern, Attack on Titan…',
     tip: 'Search by character, franchise, or rarity.',
     chips: ['Batman', 'Superman', 'Green Lantern', 'Joker', 'Wonder Woman'],
     phrases: {},
@@ -863,7 +815,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   caster_chronicles: {
-    placeholder: 'Search The Caster Chronicles: Caster, Servant, Foil…',
     tip: 'Search by Caster, Servant, or expansion name.',
     chips: ['Caster', 'Servant', 'Dragon', 'Promo', 'Full Art'],
     phrases: {},
@@ -872,7 +823,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   exodus: {
-    placeholder: 'Search Exodus TCG: Drifter, Symmetry, Energy…',
     tip: 'Search by card name, set, or rarity.',
     chips: ['Drifter', 'Dragon', 'Threshold of Time', 'Torn Asunder', 'Promo'],
     phrases: {},
@@ -881,7 +831,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   transformers: {
-    placeholder: 'Search Transformers TCG: Optimus Prime, Megatron, Bumblebee…',
     tip: 'Search by Autobot, Decepticon, Battle Card, or Wave.',
     chips: ['Optimus Prime', 'Megatron', 'Bumblebee', 'Starscream', 'Grimlock'],
     phrases: {},
@@ -892,7 +841,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   munchkin: {
-    placeholder: 'Search Munchkin CCG: Hero, Monster, Loot…',
     tip: 'Search by Hero, Monster, Loot, or expansion.',
     chips: ['Dragon', 'Wizard', 'Warrior', 'Thief', 'Loot'],
     phrases: {},
@@ -901,7 +849,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   hellbreak: {
-    placeholder: 'Search Hellbreak: card names, factions, or rarities…',
     tip: 'Search by card name, type, or set.',
     chips: ['Demon', 'Angel', 'Promo', 'Dawn of Terror', 'Jason'],
     phrases: {},
@@ -910,7 +857,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   chrono_clash: {
-    placeholder: 'Search Chrono Clash System: Naruto, Eva, Godzilla, Battler…',
     tip: 'Search by franchise, Battler, Guardian, or set.',
     chips: ['Naruto', 'Godzilla', 'Evangelion', 'Sasuke', 'Team 7'],
     phrases: {},
@@ -921,7 +867,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
   },
 
   zombie_world_order: {
-    placeholder: 'Search Zombie World Order: Survivor, Zombie, Gear…',
     tip: 'Search by card name, type, or set.',
     chips: ['Zombie', 'Foxy Idol', 'Master Ninja', 'Immortal', 'Foil'],
     phrases: {},
@@ -931,7 +876,6 @@ export const TCG_SEARCH_PROFILES = Object.freeze({
 });
 
 const DEFAULT_PROFILE = Object.freeze({
-  placeholder: 'Search cards, sets, numbers…',
   tip: 'Search by card name, collector number, set, or rarity.',
   chips: [],
   phrases: {},
@@ -942,13 +886,6 @@ const DEFAULT_PROFILE = Object.freeze({
 /** Return the community profile for `gameId`, falling back cleanly for unknown ids. */
 export function tcgSearchProfile(gameId = 'pokemon') {
   return TCG_SEARCH_PROFILES[gameId] || DEFAULT_PROFILE;
-}
-
-/** Dynamic, game-authentic placeholder for the search input. */
-export function tcgSearchPlaceholder(gameId = 'pokemon', gameName = '') {
-  const profile = TCG_SEARCH_PROFILES[gameId];
-  if (profile?.placeholder) return profile.placeholder;
-  return gameName ? `Search ${gameName} cards, sets, numbers…` : DEFAULT_PROFILE.placeholder;
 }
 
 /** Curated popular community searches for the empty-focus panel (fallback when daily trending has fewer items). */
