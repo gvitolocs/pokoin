@@ -13,7 +13,7 @@ import {
 const games = Object.values(GAMES).map((game) => game.slug).filter(Boolean);
 
 const spa = [
-  'about', 'admin', 'ambassador', 'ambassadorprogram', 'artwork', 'associate', 'auth',
+  'about', 'admin', 'ambassador', 'ambassadorprogram', 'app/signin', 'artwork', 'associate', 'auth',
   'bought', 'buy', 'buysell', 'cardgts', 'cardscan', 'careers', 'cart', 'checkout', 'collection', 'competitive', 'connect/cardrails', 'contact',
   'dashboard', 'docs', 'earn', 'email-preferences', 'espurr', 'exchange', 'extension',
   'favorites', 'flex', 'forum', 'health', 'inventory', 'invite', 'join', 'jumbos',

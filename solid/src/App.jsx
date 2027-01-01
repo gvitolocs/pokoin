@@ -1,6 +1,7 @@
 import { createEffect, createSignal, Errored, getOwner, Loading, onCleanup, onSettled, runWithOwner, Show, untrack } from 'solid-js';
 import { useLocation } from '@solidjs/router';
 import { useGameNavigate } from './lib/game-navigate.js';
+import { isSignInStagePath } from '@market/auth-path.js';
 import { hasFullCookieConsent } from '@market/cookie-consent.js';
 import { framedByChromeExtension } from '@market/extension-auth-bridge.js';
 import { gameBasename, gameHref, gameIdFromPath, gameSwitchReloads, setGamePathSource, setGamePrefSource, setPreferredGame, subscribePreferredGame } from '@market/game.js';
@@ -242,6 +243,8 @@ export default function App(props) {
   // Test boards and the extension sign-in bridge are bare pages: no header, no origin-down page, and they stay on the legacy
   // dashboard host.
   const bare = () => isBarePath(location.pathname);
+  // The sign-in pages fill the window too, but they belong to pokoin.com alone.
+  const alone = () => bare() || isSignInStagePath(location.pathname);
   // Account and site pages live on the Pokemon apex: /one-piece/wallet reloads
   // as /wallet. The router keeps the game prefix in pathname.
   const gameBase = () => gameBasename(location.pathname);
@@ -275,7 +278,7 @@ export default function App(props) {
 
   return (
     <Show when={!gamePrivate()} fallback={<DashboardMarketHandoff target={`${routerPath()}${location.search || ''}`} />}>
-    <Show when={!bare()} fallback={route()}>
+    <Show when={!alone()} fallback={route()}>
       <Show when={!(originDown() && !framed)} fallback={<WorkingOnIt />}>
         <Chrome onMessagesUnread={setMessagesUnread}>{route()}</Chrome>
         <CookieBanner />
