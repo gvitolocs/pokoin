@@ -124,6 +124,21 @@ async function fillMissingRecents(payload, ids, extras = localExtras) {
   return next;
 }
 
+/** Runs `fn` once `node` is within a screen of the window. Returns the undo. */
+function whenNear(node, fn) {
+  if (!node || typeof IntersectionObserver !== 'function') {
+    fn();
+    return () => {};
+  }
+  const observer = new IntersectionObserver((entries) => {
+    if (!entries.some((entry) => entry.isIntersecting)) return;
+    observer.disconnect();
+    fn();
+  }, { rootMargin: '80% 0px' });
+  observer.observe(node);
+  return () => observer.disconnect();
+}
+
 /**
  * The landing as the visitor left it, kept for a short while: Back from a card
  * desk repaints the same rails and the same browse grid from memory instead of
@@ -178,12 +193,16 @@ export default function Home() {
   const [browseHasMore, setBrowseHasMore] = createSignal(initial.browseHasMore);
   const [browseLoading, setBrowseLoading] = createSignal(initial.browseLoading);
   const [browseMoreBusy, setBrowseMoreBusy] = createSignal(false);
+  // Until somebody scrolls near, its placeholders stand still: a shimmer nobody sees still redraws the page.
+  const [browseWaits, setBrowseWaits] = createSignal(!initial.browse);
   // Every rail keeps its skeleton until ALL rail requests settle: hiding an empty
   // rail as soon as another one lands, then showing it again, shifted the page
   // whenever rails arrived out of order (React Home has the same latent CLS).
   const [railsSettled, setRailsSettled] = createSignal(initial.railsSettled);
   let browseState = initial.browse?.state || null;
   let browseLoaded = Boolean(initial.browse);
+  let browseSection;
+  let stopWaiting = () => {};
   let generation = 0;
   const stale = (gen) => gen !== generation;
 
@@ -448,7 +467,13 @@ export default function Home() {
     if (seeded.restored) refreshRecents(gen);
     else loadHome(gen);
     syncAccountRecents(gen);
-    if (seeded.english && !seeded.browse) loadEnglishBrowse(gen);
+    // The grid at the bottom reads its sets when somebody scrolls towards it.
+    stopWaiting();
+    if (!seeded.english || seeded.browse) return;
+    stopWaiting = whenNear(browseSection, () => {
+      setBrowseWaits(false);
+      loadEnglishBrowse(gen);
+    });
   }
 
   onSettled(() => {
@@ -456,6 +481,7 @@ export default function Home() {
     startLoads(gen, initial);
     return () => {
       generation += 1;
+      stopWaiting();
       rememberKept(seenGame);
     };
   });
@@ -553,11 +579,11 @@ export default function Home() {
         <span>Get started →</span>
       </a>
 
-      <section>
+      <section ref={browseSection}>
         <div class="carousel-head">
           <h2>Marketplace</h2>
         </div>
-        <CardSelectGrid class="grid home-browse-grid" cards={gridLoading() ? [] : gridCards()}>
+        <CardSelectGrid class={browseWaits() ? 'grid home-browse-grid is-waiting' : 'grid home-browse-grid'} cards={gridLoading() ? [] : gridCards()}>
           <Show
             when={!gridLoading()}
             fallback={<Repeat count={englishBrowse() ? HOME_BROWSE_BLOCK : 12}>{() => <SkeletonTile />}</Repeat>}
