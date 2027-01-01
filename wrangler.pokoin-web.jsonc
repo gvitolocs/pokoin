@@ -20,6 +20,8 @@
       "/__/firebase/*",
       "/chain/*",
       "/cardscan/identify",
+      "/marketplace/competitive/*",
+      "/pokemon/competitive/*",
       "/marketplace/*/cards",
       "/marketplace/*/cards/*",
       "/marketplace/cards/*",

@@ -351,6 +351,7 @@ Only these paths run the Worker script:
 - `/__/firebase/*`
 - `/chain/*`
 - `/cardscan/identify`
+- `/marketplace/competitive/*` and `/pokemon/competitive/*` (301 to `/competitive/*`)
 
 Ordinary HTML, JS, and CSS **do not** run the Worker script.
 
