@@ -1,11 +1,6 @@
 /*
  * The sign-in pages (/auth and /app/signin) and the flight that ends a sign-in. Everything here starts with `as-`.
  */
-@property --as-turn {
-  syntax: "<angle>";
-  inherits: false;
-  initial-value: 0deg;
-}
 .as-page, .as-f-layer {
   --as-gold: #ffd33d;
   --as-amber: #ffb300;
@@ -25,7 +20,7 @@
   padding: 150px 16px 110px;
   overflow: hidden;
   overflow: clip;
-  background: #030614;
+  background: radial-gradient(60vmax 50vmax at 12% 18%, #6b4a00 0, transparent 70%), radial-gradient(60vmax 50vmax at 92% 20%, #0d2270 0, transparent 70%), radial-gradient(70vmax 50vmax at 30% 104%, #0a1c62 0, transparent 70%), radial-gradient(55vmax 46vmax at 88% 104%, #5c3f00 0, transparent 70%), #030614;
   color: #fff;
 }
 .as-page *, .as-page *::before, .as-page *::after {
@@ -69,47 +64,6 @@
   stroke-linecap: round;
   stroke-linejoin: round;
   display: block;
-}
-.as-sky {
-  position: absolute;
-  inset: -20%;
-  filter: blur(70px) saturate(1.25);
-  opacity: 0.62;
-}
-.as-sky b {
-  position: absolute;
-  width: 46vmax;
-  height: 46vmax;
-  border-radius: 50%;
-  animation: as-drift 22s ease-in-out infinite alternate;
-}
-.as-sky b:nth-child(1) {
-  left: 2%;
-  top: 0;
-  background: radial-gradient(closest-side, #c98a00, transparent);
-}
-.as-sky b:nth-child(2) {
-  right: 0;
-  top: 4%;
-  background: radial-gradient(closest-side, #12309a, transparent);
-  animation-delay: -7s;
-}
-.as-sky b:nth-child(3) {
-  left: 20%;
-  bottom: -6%;
-  background: radial-gradient(closest-side, #0c2480, transparent);
-  animation-delay: -13s;
-}
-.as-sky b:nth-child(4) {
-  right: 12%;
-  bottom: -8%;
-  background: radial-gradient(closest-side, #a87200, transparent);
-  animation-delay: -4s;
-}
-@keyframes as-drift {
-  to {
-    transform: translate3d(9vmax, -6vmax, 0) scale(1.22);
-  }
 }
 .as-logo {
   position: absolute;
@@ -169,9 +123,9 @@
   max-width: none;
   border-radius: 5.5%/4%;
   transform: rotateZ(var(--r)) rotateY(var(--ry));
-  animation: as-bob calc(6s + var(--n) * 0.7s) ease-in-out infinite alternate;
-  animation-delay: calc(var(--n)*-1.3s);
-  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--g) 75%, transparent), 0 0 46px -4px var(--g), 0 26px 60px -12px #000;
+  animation: as-bob 12s steps(18) infinite;
+  animation-delay: calc(var(--n) * -1.5s);
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--g) 75%, transparent), 0 0 30px -2px var(--g), 0 16px 30px -12px #000;
 }
 @keyframes as-fly {
   from {
@@ -179,9 +133,23 @@
     transform: translate3d(calc(var(--fx) * 1px), 160px, 0) scale(0.5) rotate(40deg);
   }
 }
+/* All cards move at the same instant, twelve times a second: at this pace the eye sees no step, and the screen is redrawn
+   a fifth as often. Eight equal parts of 1.5s, and every card starts a whole part later than the one before. */
 @keyframes as-bob {
-  to {
-    transform: translateY(-22px) rotateZ(calc(var(--r) * 0.45)) rotateY(calc(var(--ry)*-1));
+  0%, 100% {
+    transform: translateY(-0px) rotateZ(calc(var(--r) * 1)) rotateY(calc(var(--ry) * 1));
+  }
+  12.5%, 87.5% {
+    transform: translateY(-3.2px) rotateZ(calc(var(--r) * 0.92)) rotateY(calc(var(--ry) * 0.71));
+  }
+  25%, 75% {
+    transform: translateY(-11px) rotateZ(calc(var(--r) * 0.73)) rotateY(calc(var(--ry) * 0));
+  }
+  37.5%, 62.5% {
+    transform: translateY(-18.8px) rotateZ(calc(var(--r) * 0.53)) rotateY(calc(var(--ry) * -0.71));
+  }
+  50% {
+    transform: translateY(-22px) rotateZ(calc(var(--r) * 0.45)) rotateY(calc(var(--ry) * -1));
   }
 }
 .as-stage {
@@ -206,7 +174,7 @@
   margin-left: -52px;
   z-index: 0;
   transition: transform 0.5s var(--as-spring);
-  animation: as-hop 2.6s ease-in-out infinite;
+  animation: as-hop 5.2s ease-in-out infinite;
 }
 .as-poko img {
   display: block;
@@ -215,18 +183,18 @@
   filter: drop-shadow(0 8px 20px #ffb80055);
 }
 @keyframes as-hop {
-  0%, 55%, 100% {
+  0%, 74%, 100% {
     translate: 0 0;
     scale: 1 1;
   }
-  62% {
+  79% {
     scale: 1.1 0.86;
   }
-  76% {
+  87% {
     translate: 0 -24px;
     scale: 0.95 1.07;
   }
-  90% {
+  95% {
     translate: 0 0;
     scale: 1.08 0.9;
   }
@@ -293,8 +261,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1.22fr) minmax(0, 1fr);
   border-radius: 34px;
-  background: #070d26eb;
-  backdrop-filter: blur(26px);
+  background: #070d26;
   overflow: hidden;
   box-shadow: 0 50px 120px -30px #000;
 }
@@ -305,15 +272,9 @@
   border-radius: 36px;
   z-index: 1;
   padding: 2px;
-  background: conic-gradient(from var(--as-turn), var(--as-gold), #fff6cf, var(--as-gold), #8a5f00, #14298a, var(--as-sky), #14298a, #8a5f00, var(--as-gold));
-  animation: as-turn 7s linear infinite;
+  background: conic-gradient(from 20deg, var(--as-gold), #fff6cf, var(--as-gold), #8a5f00, #14298a, var(--as-sky), #14298a, #8a5f00, var(--as-gold));
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
   pointer-events: none;
-}
-@keyframes as-turn {
-  to {
-    --as-turn: 360deg;
-  }
 }
 .as-form {
   min-width: 0;
@@ -413,19 +374,29 @@
   color: #8d95bd;
 }
 .as-wave i {
+  position: relative;
   width: 22px;
   height: 22px;
-  animation: as-wv 2.4s ease-in-out infinite, as-lit 2.4s ease-in-out infinite;
+  animation: as-wv 2.4s ease-in-out 3;
   animation-delay: calc(var(--k) * 0.16s);
   background: currentColor;
   mask: var(--q) center/contain no-repeat;
 }
+.as-wave i::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--as-gold);
+  opacity: 0;
+  animation: as-lit 2.4s ease-in-out 3;
+  animation-delay: inherit;
+}
 @keyframes as-lit {
   25%, 75% {
-    background: #8d95bd;
+    opacity: 0;
   }
   50% {
-    background: var(--as-gold);
+    opacity: 1;
   }
 }
 @keyframes as-wv {
@@ -499,7 +470,7 @@
   transform: scale(0.97);
 }
 .as-go svg {
-  animation: as-nudge 1.8s ease-in-out infinite;
+  animation: as-nudge 1.8s ease-in-out 3;
   stroke-width: 2.6;
 }
 @keyframes as-nudge {
@@ -543,12 +514,6 @@
   position: absolute;
   inset: -40%;
   background: repeating-conic-gradient(#ffffff38 0 9deg, transparent 9deg 18deg);
-  animation: as-spin 46s linear infinite;
-}
-@keyframes as-spin {
-  to {
-    rotate: 360deg;
-  }
 }
 .as-qr {
   position: relative;
@@ -580,7 +545,7 @@
 .as-ring .as-left {
   stroke: var(--as-navy);
   stroke-dasharray: 100;
-  animation: as-left 90s linear forwards;
+  animation: as-left 90s steps(90) forwards;
 }
 @keyframes as-left {
   to {
@@ -593,18 +558,24 @@
   width: 206px;
   height: 206px;
 }
-.as-mods rect {
-  transform-box: fill-box;
+.as-mods path {
   transform-origin: center;
-  animation: as-pop 0.5s var(--as-spring) both;
-  animation-delay: calc(var(--k) * 22ms + 0.55s);
-  transition: transform 0.45s var(--as-out), opacity 0.3s;
-  transition-delay: calc(var(--k) * 9ms);
+  animation: as-show 0.35s var(--as-out) both;
+  animation-delay: calc(var(--k) * 45ms + 0.25s);
+}
+@keyframes as-show {
+  from {
+    opacity: 0;
+    transform: scale(0.82);
+  }
 }
 @keyframes as-pop {
   from {
     transform: scale(0);
   }
+}
+.as-mods {
+  transition: transform 0.35s var(--as-out), opacity 0.25s;
 }
 .as-beam {
   position: absolute;
@@ -615,11 +586,19 @@
   background: linear-gradient(90deg, #ffb00000, #ffb000 20% 80%, #ffb00000);
   box-shadow: 0 0 16px 3px #ffc83d88;
   border-radius: 3px;
-  animation: as-beam 2.9s ease-in-out infinite alternate;
+  animation: as-beam 6s ease-in-out infinite;
 }
 @keyframes as-beam {
-  to {
+  0%, 100% {
+    transform: none;
+    opacity: 0;
+  }
+  4%, 36% {
+    opacity: 1;
+  }
+  40%, 99% {
     transform: translateY(212px);
+    opacity: 0;
   }
 }
 .as-mid {
@@ -638,7 +617,6 @@
 .as-mid img {
   width: 44px;
   image-rendering: pixelated;
-  animation: as-nod 3s ease-in-out infinite;
 }
 @keyframes as-nod {
   50% {
@@ -666,8 +644,8 @@
   stroke-dasharray: 24;
   stroke-dashoffset: 24;
 }
-.as-phone[data-s="1"] .as-mods rect, .as-phone[data-s="2"] .as-mods rect {
-  transform: scale(0) rotate(90deg);
+.as-phone[data-s="1"] .as-mods, .as-phone[data-s="2"] .as-mods {
+  transform: scale(0.3) rotate(45deg);
   opacity: 0;
 }
 .as-phone[data-s="1"] .as-beam, .as-phone[data-s="2"] .as-beam, .as-phone[data-s="1"] .as-mid, .as-phone[data-s="2"] .as-mid {
@@ -1071,14 +1049,26 @@
   inset: 0;
   opacity: 0;
   background: radial-gradient(60vmax 50vmax at 12% 18%, #6b4a00 0, transparent 70%), radial-gradient(60vmax 50vmax at 92% 20%, #0d2270 0, transparent 70%), radial-gradient(70vmax 50vmax at 30% 104%, #0a1c62 0, transparent 70%), radial-gradient(55vmax 46vmax at 88% 104%, #5c3f00 0, transparent 70%), #030614;
-  mask: radial-gradient(circle at center, transparent var(--r, 0px), #000 calc(var(--r, 0px) + 1px));
+}
+/* The opening: a navy sheet with a small hole, and a gold ring on its edge. Both are drawn once and only scaled. */
+.as-f-hole, .as-f-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  visibility: hidden;
+  will-change: transform;
+}
+.as-f-hole {
+  width: 1600px;
+  height: 1600px;
+  margin: -800px;
+  background: radial-gradient(circle closest-side, transparent 39px, #030614 40px);
 }
 .as-f-ring {
-  position: absolute;
-  inset: 0;
-  background: conic-gradient(#ffd33d, #fff6cf, #ffab1a, #58c8f2, #ffd33d);
-  mask: radial-gradient(circle at center, transparent var(--r, 0px), #000 calc(var(--r, 0px) + 1px) calc(var(--r, 0px) + 18px), transparent calc(var(--r, 0px) + 20px));
-  opacity: 0;
+  width: 400px;
+  height: 400px;
+  margin: -200px;
+  background: radial-gradient(closest-side, transparent 86%, #ffd33d 88%, #fff6cf 93%, #ffab1a 98%, transparent);
 }
 .as-f-core {
   position: absolute;
@@ -1089,20 +1079,18 @@
 }
 .as-f-glow, .as-f-swirl {
   position: absolute;
-  width: min(92vw, 880px);
+  width: min(92vw, 760px);
   aspect-ratio: 1;
-  translate: -50% -50%;
   border-radius: 50%;
-  opacity: var(--o, 0);
-  scale: var(--z, 0.3);
+  opacity: 0;
+  will-change: transform, opacity;
+}
+.as-f-swirl {
+  background: radial-gradient(closest-side, transparent 66%, #ffd33dcc 78%, transparent 92%);
+  mask: conic-gradient(transparent, #000 9%, transparent 20% 25%, #000a 34%, transparent 45% 50%, #000 59%, transparent 70% 75%, #000a 84%, transparent 95%);
 }
 .as-f-glow {
   background: radial-gradient(closest-side, #fff6cfee, #ffd33daa 22%, #ffab1a55 46%, transparent);
-}
-.as-f-swirl {
-  background: conic-gradient(from var(--ph, 0rad), #ffd33d, transparent 16% 25%, #58c8f2, transparent 41% 50%, #ffb300, transparent 66% 75%, #4d6dff, transparent 91%, #ffd33d);
-  mask: radial-gradient(closest-side, transparent 62%, #000 70%, transparent 99%);
-  filter: blur(5px);
 }
 .as-f-core > .as-f-img {
   position: absolute;
@@ -1110,7 +1098,6 @@
   max-width: none;
   image-rendering: pixelated;
   transform: scale(0);
-  filter: drop-shadow(0 14px 26px #7a4b00aa);
 }
 .as-f-room {
   position: absolute;
@@ -1131,7 +1118,7 @@
   max-width: none;
   border-radius: 5.5%/4%;
   backface-visibility: hidden;
-  box-shadow: 0 0 0 2px var(--g), 0 0 34px -2px var(--g);
+  box-shadow: 0 0 0 2px var(--g), 0 0 18px -2px var(--g);
 }
 .as-f-front {
   transition: transform 0.45s ease-out;
@@ -1142,6 +1129,23 @@
   height: 100%;
   object-fit: cover;
   transform: rotateY(180deg);
+}
+/* A computer that cannot keep up gets the same picture standing still; an untouched page rests. */
+.as-page.is-calm *, .as-page.is-calm *::after {
+  animation: none;
+  transition-duration: 0.01s;
+}
+.as-page.is-calm .as-ring .as-left {
+  animation: as-left 90s steps(90) forwards;
+}
+.as-page.is-calm .as-state.as-done svg {
+  stroke-dashoffset: 0;
+}
+.as-page.is-resting *, .as-page.is-resting *::after {
+  animation-play-state: paused;
+}
+.as-page.is-resting .as-ring .as-left {
+  animation-play-state: running;
 }
 @media(max-width:760px) {
   .as-page {

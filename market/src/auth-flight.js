@@ -9,6 +9,11 @@ export const SPIN_MS = 2050;
 export const BURST_MS = 700;
 export const WAIT_MAX_MS = 5000;
 
+/** As drawn in auth-stage.css: the sheet's hole and half its width, and the ring's radius. */
+const HOLE_PX = 40;
+const SHEET_PX = 800;
+const RING_PX = 180;
+
 const TURN = Math.PI * 2;
 const clamp = (v) => Math.min(1, Math.max(0, v));
 const ease = (v) => (v < 0.5 ? 4 * v * v * v : 1 - ((-2 * v + 2) ** 3) / 2);
@@ -67,14 +72,15 @@ function node(parent, name, style) {
   return el;
 }
 
-function build(cards, poko) {
+function build(cards, poko, light) {
   const layer = node(document.body, 'layer');
   layer.setAttribute('aria-hidden', 'true');
+  const hole = node(layer, 'hole');
   const sky = node(layer, 'sky');
   const ring = node(layer, 'ring');
   const core = node(layer, 'core');
-  node(core, 'glow');
-  node(core, 'swirl');
+  const glow = light ? null : node(core, 'glow');
+  const swirl = light ? null : node(core, 'swirl');
   const mascot = node(core, 'img');
   mascot.src = poko;
   const room = node(layer, 'room');
@@ -97,7 +103,7 @@ function build(cards, poko) {
   });
   const places = ringPlaces(flying.map((f) => f.start));
   flying.forEach((f, i) => { f.place = places[i]; });
-  return { layer, sky, ring, core, mascot, flying };
+  return { layer, hole, sky, ring, glow, swirl, mascot, flying };
 }
 
 /**
@@ -137,11 +143,12 @@ export function flyInto({ cards, stage, poko, go, settled, opens = true }) {
       timers.forEach(clearTimeout);
       removeEventListener('keydown', swallow, true);
       parts?.layer.remove();
+      parts = null;
       try { leave(); } finally { resolve(); }
     }
     try {
-      parts = build(cards, poko);
-      const { layer, sky, ring, core, mascot, flying } = parts;
+      parts = build(cards, poko, stage?.classList.contains('is-calm'));
+      const { layer, hole, sky, ring, glow, swirl, mascot, flying } = parts;
       addEventListener('keydown', swallow, true);
       stage?.classList.add('is-leaving');
       void layer.offsetWidth;
@@ -172,17 +179,29 @@ export function flyInto({ cards, stage, poko, go, settled, opens = true }) {
           card.style.opacity = p.fade;
           card.style.transform = `translate(-50%,-50%) translate3d(${p.x}px,${p.y}px,${p.z}px) rotateY(${p.turn}rad) rotateZ(${p.tilt}deg)`;
         });
-        sky.style.opacity = clamp((t - 120) / 560);
-        core.style.setProperty('--ph', `${ringAngle(t) * 1.1}rad`);
-        core.style.setProperty('--o', clamp((t - 350) / 950) * (1 - clamp((o - 0.45) / 0.45)));
-        core.style.setProperty('--z', 0.35 + 0.75 * ease(clamp((t - 300) / (SPIN_MS - 300))) + o * o * 1.4);
+        const opening = openingRadius(clamp((t - burstAt - 80) / BURST_MS), far);
+        const open = opening > 0;
+        // While closed the coloured sky covers the page. The sheet with the hole takes over as the sky fades.
+        sky.style.opacity = open ? 1 - clamp((t - burstAt - 80) / 180) : clamp((t - 120) / 560);
+        if (open) {
+          hole.style.visibility = 'visible';
+          ring.style.visibility = 'visible';
+          // The sheet always reaches past the corners, so the smallest hole is about its own size.
+          const radius = Math.max(opening, (HOLE_PX * far) / SHEET_PX);
+          hole.style.transform = `scale(${radius / HOLE_PX})`;
+          ring.style.transform = `scale(${radius / RING_PX})`;
+        }
+        if (glow) {
+          const shine = clamp((t - 350) / 950) * (1 - clamp((o - 0.35) / 0.4));
+          const size = 0.35 + 0.75 * ease(clamp((t - 300) / (SPIN_MS - 300))) + o * o * 0.9;
+          glow.style.opacity = shine;
+          swirl.style.opacity = shine;
+          glow.style.transform = `translate(-50%,-50%) scale(${size})`;
+          swirl.style.transform = `translate(-50%,-50%) rotate(${ringAngle(t) * 1.1}rad) scale(${size})`;
+        }
         const grow = clamp((t - 260) / 500);
         mascot.style.transform = `translate(-50%,-50%) translateY(${-(lift + Math.abs(Math.sin(t / 190)) * 26) * (1 - o * o)}px) scale(${
           grow ? overshoot(grow) * (1 + o * o * 1.2) * (1 - clamp((o - 0.5) / 0.35)) : 0})`;
-        const r = `${openingRadius(clamp((t - burstAt - 80) / BURST_MS), far)}px`;
-        sky.style.setProperty('--r', r);
-        ring.style.setProperty('--r', r);
-        ring.style.opacity = t > burstAt + 80 ? 1 : 0;
         if (t > burstAt + BURST_MS + 120) end();
         else frame = requestAnimationFrame(draw);
       };
