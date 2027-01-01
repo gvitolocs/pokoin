@@ -81,6 +81,7 @@ databases. Pokemon stays on this Pi map. Plan: [MULTIGAME_REIMPORT.md](MULTIGAME
 | `POST /api/cardtrader-sync` | Full inventory reconcile (`GET /products/export`) |
 | `POST /api/cardtrader-webhook/:uid` | Order sale stock gate → linked Pokoin qty (idempotent) |
 | `GET\|POST /api/seller-api-grants` | Signed-in seller creates and revokes API tokens for inventory apps ([SELLER_API.md](SELLER_API.md)) |
+| `POST /api/device-sign-in/{start,poll,look,answer}` | Sign a computer in with a phone that is already signed in: code and number, poll, what the phone sees, its answer ([SIGN_IN_WITH_PHONE.md](SIGN_IN_WITH_PHONE.md)) |
 | `POST /api/cardrails/connector` / `POST /api/seller-api/v1` | An app with a seller's `pkn_` grant: connect, locations, listings, stock, list, sales, webhook URL. Pokoin posts signed stock and order webhooks back |
 | `GET /api/cardtrader-assets` | Signed-in seller's CardTrader 1-Day Ready inventory as dashboard assets |
 | `GET /api/cardtrader-zero` | CardTrader Zero picking list: weekly merged `paid` Zero order + `hub_pending` Zero sales, with MyPokoin locations ([CARDTRADER_ZERO.md](CARDTRADER_ZERO.md)) |

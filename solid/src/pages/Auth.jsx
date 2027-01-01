@@ -1,8 +1,10 @@
-import { createEffect, createSignal, Match, onSettled, Show, Switch, untrack } from 'solid-js';
+import { createEffect, createMemo, createSignal, For, Match, onSettled, Show, Switch, untrack } from 'solid-js';
 import { useLocation } from '@solidjs/router';
 import { useGameNavigate } from '../lib/game-navigate.js';
 import { getJson } from '@market/api.js';
+import { flyInto } from '@market/auth-flight.js';
 import { googleAuthPopupFailed, isAuthFramed, topLevelLoginUrl } from '@market/auth-google.js';
+import { safeAuthPath } from '@market/auth-path.js';
 import {
   authErrorMessage,
   classifyVerifyError,
@@ -29,7 +31,10 @@ import {
 } from '@market/firebase-signin.js';
 import { isStaticSitePath } from '@market/punchouts.js';
 import { trackJourney } from '@market/ux-journey.js';
-import { Alert, PageHead } from '../components/Desk.jsx';
+import AuthStage, { createMedia } from '../components/auth/AuthStage.jsx';
+import AuthIcon, { GoogleMark } from '../components/auth/icons.jsx';
+import { noindexPage } from '../components/auth/noindex.js';
+import PhoneSignIn from '../components/auth/PhoneSignIn.jsx';
 import { loadAuth } from '../stores/auth.js';
 
 /** The journey names the error code the message was already chosen from; the
@@ -66,10 +71,35 @@ const TITLES = {
   login: 'Sign in · Pokoin',
 };
 
+const GAME_MARKS = ['pokemon', 'one-piece', 'magic', 'yugioh', 'lorcana', 'digimon', 'star-wars', 'riftbound', 'dragon-ball-super'];
+
+/** How long the Google window may stay silent before the page offers to go on in this tab. */
+const GOOGLE_PATIENCE_MS = 6000;
+/** A sign-in this page started leaves by its own hand; after this it leaves anyway. */
+const FINISH_LATEST_MS = 4000;
+
+/** The fields an error is about, so that they can shake. */
+function errorFields(code) {
+  if (/invalid-(?:login-)?credentials?$/.test(code)) return ['email', 'password'];
+  if (/email|user-not-found/.test(code)) return ['email'];
+  return /password/.test(code) ? ['password'] : [];
+}
+
+/** Resolves when the page under the flight has something to show. */
+function pageSettled() {
+  return new Promise((resolve) => {
+    const look = () => {
+      const page = document.querySelector('.as-page') ? null : document.querySelector('.page');
+      if (page && page.getAttribute('aria-busy') !== 'true') setTimeout(resolve, 200);
+      else setTimeout(look, 60);
+    };
+    look();
+  });
+}
+
 /**
- * /auth: email sign-in, email sign-up with a
- * verification link, Google (popup, redirect, or a top-level tab when framed
- * by the extension side panel). This page loads firebase/auth itself.
+ * /auth: email sign-in, email sign-up with a verification link, a phone that is already signed in (QR), Google (popup,
+ * redirect, or a top-level tab when framed by the extension side panel) and wallet. This page loads firebase/auth itself.
  */
 export default function Auth() {
   const navigate = useGameNavigate();
@@ -77,8 +107,7 @@ export default function Auth() {
   // The query is read once, as React's first render did.
   const search = untrack(() => location.search);
   const params = new URLSearchParams(search);
-  const from = params.get('from') || '/profile';
-  const safeFrom = from.startsWith('/') ? from : '/profile';
+  const safeFrom = safeAuthPath(params.get('from'));
   // Pokoin News pages are static files outside the SPA: full page load there.
   const leave = (to) => {
     if (isStaticSitePath(to)) window.location.replace(to);
@@ -94,7 +123,13 @@ export default function Auth() {
   const [username, setUsername] = createSignal('');
   const [error, setError] = createSignal('');
   const [notice, setNotice] = createSignal(verifiedReturn ? 'Email verified. Sign in to continue.' : '');
-  const [busy, setBusy] = createSignal(false);
+  // '' | 'email' | 'google' | 'resend': only the control that works shows it.
+  const [busy, setBusy] = createSignal('');
+  const [googleSlow, setGoogleSlow] = createSignal(false);
+  const [shaking, setShaking] = createSignal([]);
+  const [showPassword, setShowPassword] = createSignal(false);
+  const [shy, setShy] = createSignal(false);
+  const [finished, setFinished] = createSignal(false);
   // PENDING_EMAIL_VERIFICATION screen state.
   const [pendingEmail, setPendingEmail] = createSignal('');
   const [resendReadyAt, setResendReadyAt] = createSignal(0);
@@ -114,6 +149,39 @@ export default function Auth() {
     }
   }
 
+  // A phone cannot scan itself; a narrow window with a mouse (the side panel) still gets the code.
+  const handheld = createMedia('(max-width: 760px) and (pointer: coarse)');
+  let stage = null;
+  let signingHere = false;
+  let googleTry = 0;
+  let left = false;
+
+  /** Leaves once, however many answers arrive. `flight` is for a sign-in that somebody just watched happen here. */
+  function finish(to, { flight = false } = {}) {
+    if (left) return;
+    left = true;
+    setFinished(true);
+    if (!flight || !stage) {
+      leave(to);
+      return;
+    }
+    flyInto({
+      cards: stage.cards(),
+      stage: stage.root,
+      poko: '/brand/pokoin-mascot.svg',
+      go: () => leave(to),
+      settled: pageSettled,
+      opens: !isStaticSitePath(to),
+    });
+  }
+
+  function fail(where, err, code, message) {
+    trackAuthError(where, err, code);
+    setError(message);
+    setShaking(errorFields(String(err?.code || '')));
+    setTimeout(() => setShaking([]), 600);
+  }
+
   // Keep the shared auth store in step (header avatar, session hint).
   loadAuth().catch(() => {});
 
@@ -122,13 +190,7 @@ export default function Auth() {
   });
 
   onSettled(() => {
-    const el = document.createElement('meta');
-    el.setAttribute('name', 'robots');
-    el.setAttribute('data-pokoin-auth', '1');
-    el.setAttribute('content', 'noindex, nofollow');
-    document.head.querySelector('meta[name="robots"][data-pokoin-auth="1"]')?.remove();
-    document.head.appendChild(el);
-
+    const indexAgain = noindexPage();
     let cancelled = false;
     let stop = () => {};
     // The pending/verification screens own this page; auto-redirecting an
@@ -138,17 +200,19 @@ export default function Auth() {
         .then((result) => {
           if (!cancelled && result?.user) {
             trackJourney('signin_completed', { type: 'google_redirect' });
-            leave(safeFrom);
+            finish(safeFrom);
           }
         })
         .catch((err) => {
           if (!cancelled) {
-            trackAuthError('google_redirect', err, 'auth_failed');
-            setError(authErrorMessage(err, 'Google sign-in failed.'));
+            fail('google_redirect', err, 'auth_failed', authErrorMessage(err, 'Google sign-in failed.'));
           }
         });
       stop = firebaseAuth.onAuthStateChanged((user) => {
-        if (!cancelled && user) leave(safeFrom);
+        if (cancelled || !user) return;
+        // A sign-in made here ends with `finish` below; this only covers one that never answers.
+        if (signingHere) setTimeout(() => finish(safeFrom), FINISH_LATEST_MS);
+        else finish(safeFrom);
       });
     }
     // One token verifies once.
@@ -156,7 +220,7 @@ export default function Auth() {
     return () => {
       cancelled = true;
       stop();
-      el.remove();
+      indexAgain();
     };
   });
 
@@ -190,7 +254,7 @@ export default function Auth() {
       // signup finishing, and the session arrives with it. One row per tab —
       // remounting /auth with the same ?token= must not create the account twice.
       trackJourney('signup_completed', { type: 'email_verify' }, { reportKey: 'signup' });
-      leave(result.redirectPath || safeFrom);
+      finish(safeAuthPath(result.redirectPath, safeFrom), { flight: true });
     } catch (err) {
       const classified = classifyVerifyError(err);
       trackAuthError('email_verify', err, 'verify_failed');
@@ -206,8 +270,11 @@ export default function Auth() {
     event.preventDefault();
     const signup = mode() === 'signup';
     const address = email().trim();
-    setBusy(true);
+    abandonGoogle();
+    setBusy('email');
     setError('');
+    setNotice('');
+    signingHere = true;
     try {
       if (signup) {
         trackJourney('signup_started', { type: 'email' });
@@ -252,19 +319,19 @@ export default function Auth() {
         throw err;
       }
       trackJourney('signin_completed', { type: 'password' });
-      leave(safeFrom);
+      finish(safeFrom, { flight: true });
     } catch (err) {
-      trackAuthError(signup ? 'signup' : 'signin', err, 'auth_failed');
-      setError(showsEmailUnavailable(err, mailUnavailable)
+      fail(signup ? 'signup' : 'signin', err, 'auth_failed', showsEmailUnavailable(err, mailUnavailable)
         ? EMAIL_UNAVAILABLE_MESSAGE
         : authErrorMessage(err, signup ? 'Registration failed.' : 'Sign in failed.'));
     } finally {
-      setBusy(false);
+      signingHere = false;
+      setBusy('');
     }
   }
 
   async function onResend() {
-    setBusy(true);
+    setBusy('resend');
     setError('');
     try {
       await askVerificationEmail({ resend: true, email: pendingEmail() });
@@ -281,7 +348,7 @@ export default function Auth() {
         ? EMAIL_UNAVAILABLE_MESSAGE
         : authErrorMessage(err, 'Could not resend the verification email.'));
     } finally {
-      setBusy(false);
+      setBusy('');
     }
   }
 
@@ -291,9 +358,19 @@ export default function Auth() {
     setNotice('');
   }
 
+  /** A Google window that is still open no longer decides anything on this page. */
+  function abandonGoogle() {
+    googleTry += 1;
+    signingHere = false;
+    setGoogleSlow(false);
+  }
+
   async function onGoogle() {
-    setBusy(true);
+    abandonGoogle();
+    const mine = googleTry;
+    setBusy('google');
     setError('');
+    const patience = setTimeout(() => { if (mine === googleTry) setGoogleSlow(true); }, GOOGLE_PATIENCE_MS);
     try {
       // Extension side panel is COEP/COOP isolated. A Firebase popup from that
       // iframe is blank or auth/popup-blocked. Finish Google on a real tab.
@@ -304,111 +381,146 @@ export default function Auth() {
         }
         return;
       }
+      signingHere = true;
       await signInWithPopup(firebaseAuth, new GoogleAuthProvider());
       trackJourney('signin_completed', { type: 'google' });
-      leave(safeFrom);
+      finish(safeFrom, { flight: true });
     } catch (err) {
+      if (mine !== googleTry) return;
       if (googleAuthPopupFailed(err)) {
         await signInWithRedirect(firebaseAuth, new GoogleAuthProvider());
         return;
       }
-      trackAuthError('google', err, 'auth_failed');
-      setError(authErrorMessage(err, 'Google sign-in failed.'));
+      fail('google', err, 'auth_failed', authErrorMessage(err, 'Google sign-in failed.'));
     } finally {
-      setBusy(false);
+      clearTimeout(patience);
+      if (mine === googleTry) {
+        signingHere = false;
+        setGoogleSlow(false);
+        setBusy('');
+      }
+    }
+  }
+
+  async function onGoogleHere() {
+    abandonGoogle();
+    try {
+      await signInWithRedirect(firebaseAuth, new GoogleAuthProvider());
+    } catch (err) {
+      setBusy('');
+      fail('google', err, 'auth_failed', authErrorMessage(err, 'Google sign-in failed.'));
+    }
+  }
+
+  /** A phone said yes: the same account, signed in here. Rejects when the token is not accepted, so a new code is fetched. */
+  async function onPhone(customToken) {
+    abandonGoogle();
+    signingHere = true;
+    try {
+      await signInWithCustomToken(firebaseAuth, customToken);
+      trackJourney('signin_completed', { type: 'phone' });
+      finish(safeFrom, { flight: true });
+    } catch (err) {
+      signingHere = false;
+      fail('phone', err, 'auth_failed', authErrorMessage(err, 'Sign in failed.'));
+      throw err;
     }
   }
 
   const blockedMs = () => resendCooldownRemainingMs(resendReadyAt(), now());
 
+  const signup = () => mode() === 'signup';
+  const say = () => (error() ? { text: error(), bad: true } : (notice() ? { text: notice() } : null));
+  const field = (name) => ['as-field', { 'is-bad': shaking().includes(name) }];
+
+  // What the gold half is. Changing between sign in and create account leaves it, and its code, alone.
+  const half = createMemo(() => ({ pending: 'mail', verifying: 'tick' }[mode()] || (handheld() ? '' : 'phone')));
+
+  function side() {
+    const kind = half();
+    if (!kind) return null;
+    return kind === 'phone'
+      ? <PhoneSignIn active={!finished()} onToken={onPhone} />
+      : <div class="as-phone as-letter"><span><AuthIcon name={kind} /></span></div>;
+  }
+
   return (
-    <Switch>
-      <Match when={mode() === 'pending'}>
-        <div class="page desk">
-          <div class="auth-shell">
-            <PageHead
-              kicker="Account"
-              title="Check your email"
-              lede="Your Pokoin account is one click away: open the verification link to finish signing up."
-            />
-            <div class="desk-panel">
-              <div class="desk-body">
-                <p class="page-lede">
-                  Verification link sent to <strong>{pendingEmail() || 'your email'}</strong>.
-                  {' '}The link is valid for one hour and only works on a Pokoin domain.
-                </p>
-                <Alert>{error()}</Alert>
-                <button class="btn" type="button" disabled={busy() || blockedMs() > 0} onClick={onResend}>
-                  {blockedMs() > 0
-                    ? `Resend available in ${Math.ceil(blockedMs() / 1000)}s`
-                    : (busy() ? 'Resending…' : 'Resend verification email')}
-                </button>
-                <button class="btn ghost" type="button" onClick={() => switchMode('signup')}>Use a different email</button>
-                <button class="btn ghost" type="button" onClick={() => switchMode('login')}>Back to sign in</button>
-              </div>
-            </div>
+    <AuthStage ref={(made) => { stage = made; }} say={say()} shy={shy()} side={side()}>
+      <Switch>
+        <Match when={mode() === 'pending'}>
+          <div class="as-form as-wait">
+            <h1>Check your email</h1>
+            <p>We sent a link to <strong>{pendingEmail() || 'your email'}</strong>. Open it to finish your account.</p>
+            <p class="as-small">The link is valid for one hour and only works on a Pokoin domain.</p>
+            <button class="as-go as-wide" type="button" disabled={Boolean(busy()) || blockedMs() > 0} onClick={onResend}>
+              {blockedMs() > 0
+                ? `Resend available in ${Math.ceil(blockedMs() / 1000)}s`
+                : (busy() ? 'Resending…' : 'Resend verification email')}
+            </button>
+            <button class="as-plain" type="button" onClick={() => switchMode('signup')}>Use a different email</button>
+            <button class="as-plain" type="button" onClick={() => switchMode('login')}>Back to sign in</button>
           </div>
-        </div>
-      </Match>
-      <Match when={mode() === 'verifying'}>
-        <div class="page desk">
-          <div class="auth-shell">
-            <PageHead kicker="Account" title="Verifying your email" lede="Finishing your Pokoin account…" />
-            <div class="desk-panel">
-              <div class="desk-body">
-                <Alert>{error()}</Alert>
-                <Show when={!error()}><p class="page-lede">One moment — activating your account.</p></Show>
-              </div>
-            </div>
+        </Match>
+        <Match when={mode() === 'verifying'}>
+          <div class="as-form as-wait" role="status">
+            <h1>Verifying your email</h1>
+            <p>One moment, your account is being activated.</p>
           </div>
-        </div>
-      </Match>
-      <Match when={true}>
-        <div class="page desk">
-          <div class="auth-shell">
-            <PageHead kicker="Account" title={mode() === 'signup' ? 'Create account' : 'Sign in'} />
-            <form class="desk-panel" onSubmit={onEmail}>
-              <div class="desk-body">
-                <Show when={mode() === 'signup'}>
-                  <p class="page-lede">
-                    We email you a verification link — the account activates once you open it.
-                  </p>
-                  <label class="sell-field">
-                    Username
-                    <input value={username()} onInput={(event) => setUsername(event.target.value)} autocomplete="nickname" />
-                  </label>
+        </Match>
+        <Match when={true}>
+          <form class="as-form" onSubmit={onEmail}>
+            <h1 class="sr-only">{signup() ? 'Create account' : 'Sign in'}</h1>
+            <div class={['as-seg', { 'is-up': signup() }]}>
+              <u />
+              <button type="button" aria-pressed={signup() ? 'false' : 'true'} aria-label="Sign in" title="Sign in" onClick={() => switchMode('login')}><AuthIcon name="enter" /></button>
+              <button type="button" aria-pressed={signup() ? 'true' : 'false'} aria-label="Create account" title="Create account" onClick={() => switchMode('signup')}><AuthIcon name="join" /></button>
+            </div>
+            <div class="as-pair">
+              <div class={['as-tile', { 'is-busy': busy() === 'google' }]}>
+                <button type="button" aria-label="Continue with Google" title="Continue with Google" onClick={onGoogle}><GoogleMark /></button>
+                <Show when={googleSlow()}>
+                  <button class="as-here" type="button" aria-label="Continue with Google in this tab" title="Continue with Google in this tab" onClick={onGoogleHere}><AuthIcon name="tab" /></button>
                 </Show>
-                <label class="sell-field">
-                  Email
-                  <input type="email" value={email()} onInput={(event) => setEmail(event.target.value)} autocomplete="email" required />
-                </label>
-                <label class="sell-field">
-                  Password
-                  <input
-                    type="password"
-                    value={password()}
-                    onInput={(event) => setPassword(event.target.value)}
-                    autocomplete={mode() === 'signup' ? 'new-password' : 'current-password'}
-                    required
-                  />
-                </label>
-                <Show when={notice()}><p class="page-lede">{notice()}</p></Show>
-                <Alert>{error()}</Alert>
-                <button class="btn" type="submit" disabled={busy()}>{busy() ? 'Working…' : (mode() === 'signup' ? 'Create account' : 'Sign in')}</button>
-                <button class="btn ghost" type="button" disabled={busy()} onClick={onGoogle}>Continue with Google</button>
-                <a class="btn ghost" href="/wallet">Continue with wallet</a>
-                <p class="page-lede">
-                  {mode() === 'signup' ? 'Already have an account?' : 'Need an account?'}
-                  {' '}
-                  <button class="linkish" type="button" onClick={() => switchMode(mode() === 'signup' ? 'login' : 'signup')}>
-                    {mode() === 'signup' ? 'Sign in' : 'Create one'}
-                  </button>
-                </p>
               </div>
-            </form>
-          </div>
-        </div>
-      </Match>
-    </Switch>
+              <a class="as-tile as-wallet" href="/wallet" aria-label="Continue with wallet" title="Continue with wallet"><AuthIcon name="wallet" /></a>
+            </div>
+            <div class="as-wave" aria-hidden="true">
+              <For each={GAME_MARKS}>{(mark, i) => <i style={{ '--k': i(), '--q': `url(/games/${mark}.svg)` }} />}</For>
+            </div>
+            <Show when={signup()}>
+              <label class={field('username')} style={{ '--k': 'var(--as-gold)' }}>
+                <span><AuthIcon name="person" /></span>
+                <input aria-label="Username" title="Username" value={username()} onInput={(event) => setUsername(event.target.value)} autocomplete="nickname" />
+              </label>
+            </Show>
+            <label class={field('email')} style={{ '--k': 'var(--as-sky)' }}>
+              <span><AuthIcon name="at" /></span>
+              <input type="email" aria-label="Email" title="Email" value={email()} onInput={(event) => setEmail(event.target.value)} autocomplete="email" required />
+            </label>
+            <label class={field('password')} style={{ '--k': 'var(--as-amber)' }}>
+              <span><AuthIcon name="lock" /></span>
+              <input
+                type={showPassword() ? 'text' : 'password'}
+                aria-label="Password"
+                title="Password"
+                value={password()}
+                onInput={(event) => setPassword(event.target.value)}
+                onFocus={() => setShy(true)}
+                onBlur={() => setShy(false)}
+                autocomplete={signup() ? 'new-password' : 'current-password'}
+                required
+              />
+              <button type="button" aria-label={showPassword() ? 'Hide password' : 'Show password'} title={showPassword() ? 'Hide password' : 'Show password'} onClick={() => setShowPassword((on) => !on)}>
+                <AuthIcon name={showPassword() ? 'eyeOff' : 'eye'} />
+              </button>
+            </label>
+            <button class={['as-go', { 'is-busy': busy() === 'email', 'is-done': finished() }]} type="submit" disabled={busy() === 'email' || finished()} aria-label={signup() ? 'Create account' : 'Sign in'} title={signup() ? 'Create account' : 'Sign in'}>
+              <AuthIcon name={finished() ? 'tick' : 'go'} />
+              <span class="as-dots"><i style={{ '--k': 0 }} /><i style={{ '--k': 1 }} /><i style={{ '--k': 2 }} /></span>
+            </button>
+          </form>
+        </Match>
+      </Switch>
+    </AuthStage>
   );
 }

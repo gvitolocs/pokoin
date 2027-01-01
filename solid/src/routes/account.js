@@ -14,6 +14,7 @@ const ExtensionAuthBridge = lazy(() => import('../pages/ExtensionAuthBridge.jsx'
 const ExtensionDownload = lazy(() => import('../pages/ExtensionDownload.jsx'));
 const ConnectCardRails = lazy(() => import('../pages/ConnectCardRails.jsx'));
 const Auth = lazy(() => import('../pages/Auth.jsx'));
+const AppSignIn = lazy(() => import('../pages/AppSignIn.jsx'));
 const CardTraderZero = lazy(async () => { await loadMypokoinPreview(); return import('../pages/CardTraderZero.jsx'); });
 const CardTraderOneDay = lazy(() => import('../pages/CardTraderOneDay.jsx'));
 const ZeroPicked = lazy(async () => { await loadMypokoinPreview(); return import('../pages/ZeroPicked.jsx'); });
@@ -45,6 +46,8 @@ export default [
   { path: '/extension.zip', component: ExtensionDownload },
   { path: '/connect/cardrails', component: ConnectCardRails },
   { path: '/auth', component: Auth },
+  // Where the QR of the sign-in page leads: the phone's yes or no.
+  { path: '/app/signin', component: AppSignIn },
   { path: '/mypokoin/zero', component: CardTraderZero },
   { path: '/mypokoin/picked', component: ZeroPicked },
   { path: '/mypokoin/1dr', component: CardTraderOneDay },
