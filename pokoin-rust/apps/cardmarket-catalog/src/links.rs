@@ -11,8 +11,7 @@
 //!    name a `-V<n>-<Rarity>` URL suffix (`With-Lots-of-Love-Matsuri-V2-Super-Rare`),
 //!    and that rarity picks the Pokoin printing; parallels Pokoin does not
 //!    list (most EN SR/SP/SSP/OFR/FR) stay unmatched.
-//! 3. URL: a harvested product page (`cardmarket-links.sqlite`, the candyext
-//!    dump) is exact. Otherwise the URL is generated from the expansion's
+//! 3. URL: a harvested product page (`cardmarket-links.sqlite`) is exact. Otherwise the URL is generated from the expansion's
 //!    harvested slug with the slug style that reproduces that expansion's
 //!    harvested URLs; generated links are kept apart (`generated: true`).
 

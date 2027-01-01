@@ -1,5 +1,4 @@
-//! Reversible Power Tools picking-sort probe (§9 of
-//! ~/Projects/candyext/dump/POKOIN_CT_INVESTIGATION.md, docs/CARDTRADER_ZERO.md).
+//! Reversible Power Tools picking-sort probe (see docs/CARDTRADER_ZERO.md).
 //!
 //! ```text
 //! PT_JWT=<jwt cookie> cargo run -p pokoin-external --example pt_sort_probe -- \

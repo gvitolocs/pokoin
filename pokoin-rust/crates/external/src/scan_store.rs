@@ -1029,7 +1029,7 @@ const MAX_OPEN_BATCHES: i64 = 20;
 const CREATE_BATCH_LOCK_SQL: &str =
     "select pg_advisory_xact_lock(hashtext('scan_batch_create:' || $1))";
 
-/// Create a fresh open scan batch (PowerTools-style "+ New tab").
+/// Create a fresh open scan batch ("+ New tab").
 pub async fn create_batch(
     db: &DbPools,
     seller_uid: &str,
