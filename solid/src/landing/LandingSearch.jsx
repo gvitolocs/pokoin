@@ -3,7 +3,6 @@ import { createRouter, useLocation } from '@solidjs/router';
 import '@market/art-cut.css';
 import '@market/search-box.css';
 import { game, isPokemonGame, setGamePathSource } from '@market/game.js';
-import { tcgSearchPlaceholder } from '@market/tcg-search-enhance.js';
 import SearchBox, { fillSuggest, loadSuggestEngine, suggestPage } from '../components/SearchBox.jsx';
 import { printLang, searchLang } from '../stores/locale.js';
 import { landingHistory } from './landing-history.js';
@@ -59,14 +58,11 @@ function HeroSearch() {
   // game() and every catalog request follow the picked game, as in App.jsx.
   setGamePathSource(() => location.pathname);
   onCleanup(() => setGamePathSource(null));
-  // A phone field is narrow beside the three pickers: name the game only.
-  const narrow = window.matchMedia('(max-width: 720px)').matches;
   return (
     <SearchBox
       hero
       inputId="hero-q"
       label={`Search ${game().name} cards`}
-      placeholder={narrow ? `Search ${game().name}…` : tcgSearchPlaceholder(game().id, game().name)}
     />
   );
 }
