@@ -81,3 +81,14 @@ export function isGamePrivatePath(pathname = '') {
   const segment = String(pathname || '').split(/[?#]/)[0].split('/').filter(Boolean)[0] || '';
   return CLIENT.has(segment);
 }
+
+const COMPETITIVE_MOVED = /^\/(?:pokemon\/marketplace|pokemon|marketplace)\/competitive(\/.*)?$/;
+
+/**
+ * The address of a Pokémon Competitive page that had an older one, else null. The website's Worker
+ * answers it: in `_redirects` the edge applies the broad /marketplace* and /pokemon* rules first.
+ */
+export function movedCompetitivePath(pathname) {
+  const found = COMPETITIVE_MOVED.exec(pathname);
+  return found && `/competitive${(found[1] || '').replace(/\/+$/, '')}`;
+}
