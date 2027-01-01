@@ -133,12 +133,17 @@ const homeCacheRules = [
   ...HOME_IMAGES.map((name) => homeCacheRule(name, 'public, max-age=604800, stale-while-revalidate=604800')),
 ].join('\n');
 
+const SCRIPTS = "script-src 'self' https://apis.google.com https://www.gstatic.com https://www.google.com https://accounts.google.com https://pokoin.firebaseapp.com";
+const policy = (ancestors) => `base-uri 'self'; object-src 'none'; frame-ancestors ${ancestors}; ${SCRIPTS}`;
+
+// `!` takes a header of `/*` away first: two values of one name would be joined. /app/signin is where a phone says yes to a
+// sign-in, so it is never shown inside another page and never names itself to one.
 export function headerLines() {
   return `/*
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   Strict-Transport-Security: max-age=31536000
-  Content-Security-Policy: base-uri 'self'; object-src 'none'; frame-ancestors 'self' chrome-extension:; script-src 'self' https://apis.google.com https://www.gstatic.com https://www.google.com https://accounts.google.com https://pokoin.firebaseapp.com
+  Content-Security-Policy: ${policy("'self' chrome-extension:")}
 
 /index.html
   Cache-Control: public, max-age=0, must-revalidate
@@ -164,6 +169,14 @@ ${homeCacheRules}
 
 /auth/*
   X-Robots-Tag: noindex, nofollow
+
+${['/app/signin', '/app/signin/'].map((path) => `${path}
+  ! Content-Security-Policy
+  ! Referrer-Policy
+  Content-Security-Policy: ${policy("'none'")}
+  Referrer-Policy: no-referrer
+  X-Frame-Options: DENY
+  X-Robots-Tag: noindex, nofollow`).join('\n\n')}
 `;
 }
 
