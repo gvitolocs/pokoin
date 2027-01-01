@@ -918,15 +918,11 @@ html.is-card-dragging .zoom::backdrop { display: none; }
   }
 }
 
-/* When the typing area is narrow (mobile or narrow browser window), hide the
-   clipped text placeholder and center the keyboard icon so the typing space
-   clearly invites a tap/click. */
-@container search-input (max-width: 180px) {
+/* On a phone or in a narrow window the keyboard icon stands in the middle of the
+   empty field and goes away while typing. */
+@container search-input (max-width: 320px) {
   .search-input-wrap input {
     padding: 0 0.35rem;
-  }
-  .search-input-wrap input:placeholder-shown:not(:focus)::placeholder {
-    color: transparent;
   }
   .search-input-wrap .search-kbd-hint {
     left: 50%;
