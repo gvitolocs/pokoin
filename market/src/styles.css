@@ -2449,11 +2449,12 @@ html:has(.mobile-panel.on) .cookie-banner { display: none; }
   gap: 0.48rem;
   margin-top: 0.1rem;
   box-sizing: border-box;
-  min-height: 44px;
+  min-height: 60px;
   min-width: 0;
   max-width: 100%;
   width: auto;
-  padding: 0.68rem 1.4rem;
+  padding: 0.8rem 2.5rem;
+  font-size: 1.5rem;
   font-weight: 800;
   letter-spacing: -0.012em;
   white-space: nowrap;
@@ -14808,7 +14809,6 @@ dialog.zoom:not([open]) {
     width: auto;
     max-width: 100%;
     min-width: 0;
-    min-height: 44px;
     margin-top: 0.35rem;
     margin-left: auto;
     margin-right: auto;
