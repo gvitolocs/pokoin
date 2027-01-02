@@ -1113,18 +1113,28 @@ async fn a_run_out_token_is_a_revoked_token(shelf: &Shelf) {
         "refused for running out, and never revoked"
     );
 
-    // It holds no place either: nine more fill the account and the tenth is refused, and three of them running out
-    // makes room again.
-    for _ in 1..api::MAX_GRANTS {
+    // It holds no place either: ten more fill the account beside it and an eleventh is refused, and
+    // three of them running out makes room again.
+    for _ in 0..api::MAX_GRANTS {
         assert!(
             shelf.tool_grant(uid, "read", 90).await.is_some(),
-            "a place of the ten"
+            "a place of the ten, the run-out token taking none"
         );
     }
     assert_eq!(
         shelf.tool_grant(uid, "read", 90).await,
         None,
         "ten live tokens and no more"
+    );
+    assert_eq!(
+        shelf
+            .count(&format!(
+                "select count(*) from public.seller_api_grants where seller_uid = '{uid}' \
+                 and revoked_at is null and expires_at > now()"
+            ))
+            .await,
+        api::MAX_GRANTS,
+        "and the refused one wrote no row"
     );
     shelf
         .run(&format!(
@@ -1282,6 +1292,47 @@ async fn the_day_of_writes_is_counted_once(shelf: &Shelf) {
         "and never a fourth"
     );
     assert_eq!(shelf.writes(&token).await, api::TOOL_WRITES_PER_DAY);
+
+    // A count the store cannot take is a limit that holds: the write is refused until it can be taken again, and a
+    // read of the same token is answered all the same. The column is dropped and 199 run again, so the statement
+    // itself is what fails here and not the write.
+    let blocked = "tool-count-blocked";
+    let (token, _) = shelf.connected(blocked, ask()).await;
+    shelf
+        .run("alter table public.seller_api_grants drop column writes_on")
+        .await;
+    let (status, answer, headers) = shelf
+        .calling(
+            &token,
+            json!({ "action": "unlist", "listingId": "no-such-listing" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{answer}");
+    assert_eq!(answer["code"], json!("seller_api/try-again"));
+    let wait: i64 = headers["retry-after"]
+        .to_str()
+        .unwrap_or_default()
+        .parse()
+        .expect("a number of seconds");
+    assert_eq!(wait, api::WRITE_COUNT_RETRY, "a moment, not a day");
+    assert_eq!(
+        shelf.call(&token, json!({ "action": "info" })).await.0,
+        StatusCode::OK,
+        "reading was never counted"
+    );
+    shelf.run(TOOL_SQL).await;
+    let (status, answer) = shelf
+        .call(
+            &token,
+            json!({ "action": "unlist", "listingId": "no-such-listing" }),
+        )
+        .await;
+    assert_ne!(
+        status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "and once the count can be taken the write goes on: {answer}"
+    );
+    assert_eq!(shelf.writes(&token).await, 1, "counted once");
 }
 
 /// The page a person revokes from says what a token is for and when it stops, and a grant made by hand is no tool's.
