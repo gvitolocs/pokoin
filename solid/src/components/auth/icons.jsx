@@ -20,7 +20,6 @@ const PATHS = {
   // A tool that asks is a terminal; what it may do is drawn with the marks of the shop it reads.
   terminal: () => <path d="M3 5h18v14H3zM6.5 10.5l2.5 2-2.5 2M12 15h5" />,
   search: () => <path d="M11 4.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.8 15.8L20.5 20.5" />,
-  tag: () => <path d="M4 3h8l8 8-8 8-8-8V3zM8 8h.01" />,
   cart: () => <path d="M3 4h2.2l2.3 10.4a2 2 0 0 0 2 1.6h8.1a2 2 0 0 0 2-1.5L21 8.5H6M9.5 20h.01M18 20h.01" />,
   sliders: () => <path d="M4 7h9M19 7h1M4 17h3M13 17h7M16 5.2a1.8 1.8 0 1 1 0 3.6 1.8 1.8 0 0 1 0-3.6M10 15.2a1.8 1.8 0 1 1 0 3.6 1.8 1.8 0 0 1 0-3.6" />,
 };
