@@ -1,0 +1,1338 @@
+{
+  "_gameDefaults": {
+    "pokemon": {
+      "lede": "Gotta catch 'em all — chase iconic holos, Trainer staples, and special illustrations.",
+      "highlights": ["Gotta catch 'em all", "special illustrations"]
+    },
+    "one_piece": {
+      "lede": "Set sail for the Grand Line — build around iconic Leaders, Crews, and DON!! combos.",
+      "highlights": ["Grand Line", "DON!! combos"]
+    },
+    "riftbound": {
+      "lede": "Bring Runeterra to the tabletop — rally Champions, spells, and iconic legends.",
+      "highlights": ["Runeterra", "Champions"]
+    },
+    "magic": {
+      "lede": "Tap into the Multiverse — master spells, planeswalkers, and timeless strategy.",
+      "highlights": ["Multiverse", "planeswalkers"]
+    },
+    "yugioh": {
+      "lede": "It's time to duel — unleash iconic monsters, spells, and game-turning traps.",
+      "highlights": ["time to duel", "iconic monsters"]
+    },
+    "lorcana": {
+      "lede": "Wield magical ink as an Illumineer and summon beloved Disney glimmers.",
+      "highlights": ["Illumineer", "Disney glimmers"]
+    },
+    "flesh_and_blood": {
+      "lede": "Step into the arena of Rathe — pitch, block, and outplay your opponent in close combat.",
+      "highlights": ["Rathe", "close combat"]
+    },
+    "digimon": {
+      "lede": "Digivolve past every limit — push the memory gauge and dominate the Digital World.",
+      "highlights": ["Digivolve", "Digital World"]
+    },
+    "dragon_ball_super": {
+      "lede": "Awaken your Leader and unleash energy-charged combos across every Dragon Ball saga.",
+      "highlights": ["Awaken your Leader", "Dragon Ball"]
+    },
+    "vanguard": {
+      "lede": "Stand up, Vanguard! Ride your ace unit and trigger decisive drives across Cray.",
+      "highlights": ["Stand up, Vanguard!", "Cray"]
+    },
+    "star_wars": {
+      "lede": "Unlimited possibilities across a galaxy far, far away — command iconic Leaders and fleets.",
+      "highlights": ["Unlimited possibilities", "galaxy far, far away"]
+    },
+    "union_arena": {
+      "lede": "Pit heroes across anime, manga, and games head-to-head in one shared card system.",
+      "highlights": ["anime, manga, and games", "shared card system"]
+    },
+    "gundam": {
+      "lede": "Launch iconic Mobile Suits and ace pilots onto a tactical interstellar battlefield.",
+      "highlights": ["Mobile Suits", "ace pilots"]
+    },
+    "sorcery": {
+      "lede": "Classic hand-painted fantasy comes alive across the four elements of the Contested Realm.",
+      "highlights": ["hand-painted fantasy", "Contested Realm"]
+    },
+    "palworld": {
+      "lede": "Capture, build, and battle with your favorite Pals across the Palpagos Islands.",
+      "highlights": ["Pals", "Palpagos Islands"]
+    },
+    "cyberpunk": {
+      "lede": "Chrome up, build your crew, and carve your legend into the streets of Night City.",
+      "highlights": ["build your crew", "Night City"]
+    },
+    "weiss_schwarz": {
+      "lede": "Relive your favorite anime and game moments on the Weiss Schwarz climax stage.",
+      "highlights": ["Weiss Schwarz", "climax stage"]
+    },
+    "force_of_will": {
+      "lede": "Command Rulers and J-Rulers in a clash of fairy tales, myth, and high-tempo magic.",
+      "highlights": ["Rulers", "J-Rulers"]
+    },
+    "world_of_warcraft": {
+      "lede": "Choose your Hero, recruit iconic allies, and raid across the classic realms of Azeroth.",
+      "highlights": ["Hero", "Azeroth"]
+    },
+    "battle_spirits_saga": {
+      "lede": "Where cards and cores forge countless strategies across mythic realms.",
+      "highlights": ["cards and cores", "countless strategies"]
+    },
+    "final_fantasy": {
+      "lede": "Unite heroes, villains, and classic Summons spanning decades of Final Fantasy history.",
+      "highlights": ["Summons", "Final Fantasy"]
+    },
+    "star_wars_destiny": {
+      "lede": "A collectible dice and card game of fast-paced, saga-spanning Star Wars duels.",
+      "highlights": ["dice and card", "Star Wars"]
+    },
+    "the_spoils": {
+      "lede": "Outwit, bluff, and bend the rules in a cutthroat fantasy card game with zero mana screw.",
+      "highlights": ["bluff", "zero mana screw"]
+    },
+    "my_little_pony": {
+      "lede": "Friendship is Magic — team up with Mane Characters to solve Problems across Equestria.",
+      "highlights": ["Friendship is Magic", "Equestria"]
+    },
+    "dragon_born": {
+      "lede": "Roll dice, defend your forts, and lead five warring nations across the lands of Tauris.",
+      "highlights": ["Roll dice", "Tauris"]
+    },
+    "shadowverse_evolve": {
+      "lede": "Evolve your followers at the decisive moment in crisp, high-tempo tabletop duels.",
+      "highlights": ["Evolve", "tabletop duels"]
+    },
+    "grand_archive": {
+      "lede": "Anime-inspired champions meet deep western strategy and a dynamic Material Deck.",
+      "highlights": ["Anime-inspired champions", "Material Deck"]
+    },
+    "universus": {
+      "lede": "Cross-universe fighting-game action where iconic characters chain relentless attacks.",
+      "highlights": ["Cross-universe", "relentless attacks"]
+    },
+    "buddyfight": {
+      "lede": "Raise the flag and fight side-by-side with your Buddy Monster across every World.",
+      "highlights": ["Raise the flag", "Buddy Monster"]
+    },
+    "wixoss": {
+      "lede": "Command your LRIG team and outplay rivals in high-stakes anime card battles.",
+      "highlights": ["LRIG team", "anime card battles"]
+    },
+    "hololive": {
+      "lede": "Experience holoLife on the tabletop — rally behind your favorite Oshi holomems.",
+      "highlights": ["holoLife", "Oshi holomems"]
+    },
+    "elestrals": {
+      "lede": "Channel elemental Spirits and Greek-inspired mythology to clash for glory in the Pantheon.",
+      "highlights": ["elemental Spirits", "Pantheon"]
+    },
+    "metazoo": {
+      "lede": "A modern fantasy universe where real-world surroundings empower legendary cryptids.",
+      "highlights": ["modern fantasy", "cryptids"]
+    },
+    "alpha_clash": {
+      "lede": "Step into the Clashgrounds as superpowered Contenders collide across fractured worlds.",
+      "highlights": ["Clashgrounds", "Contenders"]
+    },
+    "rush_of_ikorr": {
+      "lede": "Don't just collect cards, craft legends — ancient mythologies collide with Infusion combos.",
+      "highlights": ["craft legends", "Infusion combos"]
+    },
+    "cookierun": {
+      "lede": "Only the bravest shall open the door — join the Cookies in thrilling tabletop battles.",
+      "highlights": ["Only the bravest", "Cookies"]
+    },
+    "godzilla": {
+      "lede": "Control calamity or defend against destruction across 70 years of legendary kaiju battles.",
+      "highlights": ["Control calamity", "70 years"]
+    },
+    "dragon_ball_z": {
+      "lede": "Power up your Main Personality and unleash classic Saiyan-era combat styles.",
+      "highlights": ["Main Personality", "Saiyan-era"]
+    },
+    "naruto": {
+      "lede": "Assemble ninja squads, weave hand signs, and unleash iconic jutsu from the Hidden Leaf.",
+      "highlights": ["ninja squads", "Hidden Leaf"]
+    },
+    "kryptik": {
+      "lede": "Summon mythic creatures and harness Shard magic across dark folklore realms.",
+      "highlights": ["Shard magic", "dark folklore"]
+    },
+    "akora": {
+      "lede": "Command elemental Akora and master alchemical strategy across the realms of Ikithia.",
+      "highlights": ["elemental Akora", "Ikithia"]
+    },
+    "lightseekers": {
+      "lede": "Tap into the six Orders of Tantos with rotating buffs and explosive combo chains.",
+      "highlights": ["six Orders", "Tantos"]
+    },
+    "bakugan": {
+      "lede": "Bakugan, brawl! Roll onto BakuCores and power up hyper-evolved titans.",
+      "highlights": ["Bakugan, brawl!", "BakuCores"]
+    },
+    "age_of_sigmar_champions": {
+      "lede": "Wage tactical warfare across the Mortal Realms with rotating quests and Grand Alliances.",
+      "highlights": ["Mortal Realms", "Grand Alliances"]
+    },
+    "gate_ruler": {
+      "lede": "Defend Earth by uniting heroes, mechs, and legends across the multiverse.",
+      "highlights": ["Defend Earth", "multiverse"]
+    },
+    "argent_saga": {
+      "lede": "Lead your Champion and tap the Shard deck in crisp, anime-styled fantasy duels.",
+      "highlights": ["Champion", "Shard deck"]
+    },
+    "metax": {
+      "lede": "Pit iconic superheroes and anime legends against each other in fast-paced clashes.",
+      "highlights": ["superheroes", "anime legends"]
+    },
+    "caster_chronicles": {
+      "lede": "Command Servants and Orb magic in high-energy anime spellcasting battles.",
+      "highlights": ["Servants", "Orb magic"]
+    },
+    "exodus": {
+      "lede": "Travel the cosmos as a Drifter, harvesting Energy and summoning alien Creatures.",
+      "highlights": ["Drifter", "Creatures"]
+    },
+    "transformers": {
+      "lede": "More Than Meets the Eye — flip oversized Autobots and Decepticons between Alt and Bot Mode.",
+      "highlights": ["More Than Meets the Eye", "Autobots and Decepticons"]
+    },
+    "munchkin": {
+      "lede": "Kick down the door, bluff your rival, and grab all the loot in chaotic dungeon duels.",
+      "highlights": ["Kick down the door", "grab all the loot"]
+    },
+    "hellbreak": {
+      "lede": "Hell breaks loose — survive dark-fantasy horrors in brutal tabletop clashes.",
+      "highlights": ["Hell breaks loose", "dark-fantasy horrors"]
+    },
+    "chrono_clash": {
+      "lede": "Master the shared Chrono Gauge as iconic anime and kaiju franchises collide.",
+      "highlights": ["Chrono Gauge", "anime and kaiju"]
+    },
+    "zombie_world_order": {
+      "lede": "Outlast the horde or command the undead in relentless survival-horror card battles.",
+      "highlights": ["Outlast the horde", "survival-horror"]
+    }
+  },
+  "games": {
+    "pokemon": {
+      "delta-reign": {
+        "lede": "Mega Rayquaza ex is back for the first time since Ancient Origins.",
+        "highlights": ["Mega Rayquaza ex", "Ancient Origins"]
+      },
+      "30th-celebration": {
+        "lede": "Three decades and still evolving — celebrating 30 years of Pokémon TCG.",
+        "highlights": ["Three decades", "30 years"]
+      },
+      "pitch-black": {
+        "lede": "Delve into darkness beyond limits as Mega Darkrai ex arrives with mystery and malice.",
+        "highlights": ["Mega Darkrai ex", "darkness beyond limits"]
+      },
+      "chaos-rising": {
+        "lede": "Chaos sweeps the city as Mega Evolution pushes every battle past the brink.",
+        "highlights": ["Chaos", "Mega Evolution"]
+      },
+      "perfect-order": {
+        "lede": "Restore balance across the arena under the watchful might of Mega Zygarde ex.",
+        "highlights": ["Mega Zygarde ex", "balance"]
+      },
+      "mega-evolution": {
+        "lede": "Megas are back: Mega Gardevoir ex and Mega Lucario ex, worth three Prizes each.",
+        "highlights": ["Mega Gardevoir ex", "Mega Lucario ex", "three Prizes"]
+      },
+      "phantasmal-flames": {
+        "lede": "Mega Charizard X ex burns blue: 90\u00a0damage for every Fire Energy it throws.",
+        "highlights": ["Mega Charizard X ex", "90\u00a0damage"]
+      },
+      "black-bolt": {
+        "lede": "All of Unova, split in two. Zekrom ex is the only Black White Rare on this side.",
+        "highlights": ["Zekrom ex", "Black White Rare"]
+      },
+      "white-flare": {
+        "lede": "The white half of Unova, crowned by Reshiram ex and its Black White Rare.",
+        "highlights": ["Reshiram ex", "Black White Rare"]
+      }
+    },
+    "one_piece": {
+      "op-18-the-dominance-of-god": {
+        "lede": "Water Seven collides with the Holy Knights of God in a clash of three bold themes.",
+        "highlights": ["Water Seven", "Holy Knights of God"]
+      },
+      "op-17-the-world-s-strongest-warriors": {
+        "lede": "Elbaph and the Four Emperors unite for the 4th Anniversary clash of legends.",
+        "highlights": ["Elbaph", "Four Emperors", "4th Anniversary"]
+      },
+      "eb-05-heroines-edition-vol-2": {
+        "lede": "The Extra Booster spotlighting Nami, Nico Robin, Boa Hancock, and iconic heroines.",
+        "highlights": ["Nami", "Nico Robin", "Boa Hancock"]
+      },
+      "op-16-the-time-of-battle": {
+        "lede": "The iconic Paramount War returns — Pirates vs. Marines at Marineford and Impel Down.",
+        "highlights": ["Paramount War", "Marineford"]
+      },
+      "op-15-adventure-on-kami-s-island": {
+        "lede": "Ascend to Skypiea as Enel and the Sky Island arc take flight in new color combos.",
+        "highlights": ["Skypiea", "Enel"]
+      }
+    },
+    "riftbound": {
+      "radiance": {
+        "lede": "K/DA, HEARTSTEEL, and True Damage take center stage with Deploy, Disarm, and Show Off.",
+        "highlights": ["K/DA", "HEARTSTEEL", "True Damage"]
+      },
+      "vendetta": {
+        "lede": "Political intrigue and cutthroat rivalries ignite Runeterra with Mel, Ambessa, and Akali.",
+        "highlights": ["Runeterra", "Mel", "Ambessa"]
+      },
+      "unleashed": {
+        "lede": "Power strikes from the shadows — stealthy assassins and monster slayers hunt the jungle.",
+        "highlights": ["shadows", "assassins"]
+      },
+      "spiritforged": {
+        "lede": "Spirit Blossom blooms across the Rift, introducing Equipment and Gold tokens.",
+        "highlights": ["Spirit Blossom", "Equipment"]
+      },
+      "origins": {
+        "lede": "Where every Legend begins — the foundational Runeterra core set of Riftbound.",
+        "highlights": ["Runeterra", "Riftbound"]
+      }
+    },
+    "magic": {
+      "star-trek": {
+        "lede": "Uncharted powers emerge from the cosmos as Star Trek joins Magic: The Gathering.",
+        "highlights": ["Star Trek", "Magic: The Gathering"]
+      },
+      "reality-fracture": {
+        "lede": "Jace has reshaped the Multiverse — familiar heroes and spells return as distorted reflections.",
+        "highlights": ["Jace", "Multiverse"]
+      },
+      "the-hobbit": {
+        "lede": "There and back again — journey from Bag End to the Lonely Mountain in Tolkien's classic.",
+        "highlights": ["Bag End", "Lonely Mountain"]
+      },
+      "secrets-of-strixhaven": {
+        "lede": "Put down the books and prove your college is the best with every spell you cast.",
+        "highlights": ["college", "spell"]
+      },
+      "marvel-super-heroes": {
+        "lede": "Players, assemble — Earth's Mightiest Heroes bring superpowered combos to Magic.",
+        "highlights": ["Earth's Mightiest Heroes", "Magic"]
+      }
+    },
+    "yugioh": {
+      "glorious-victors": {
+        "lede": "Claim victory against the pull of destiny, and fling open the door to glory!",
+        "highlights": ["victory", "door to glory"]
+      },
+      "magnificent-maestros": {
+        "lede": "The masters of their craft — Kaiba, Jack Atlas, and iconic rivals command the duel.",
+        "highlights": ["Kaiba", "Jack Atlas"]
+      },
+      "beyond-the-brave": {
+        "lede": "Right here in Battle City — Red-Eyes and Joey Wheeler's boldest gambits return.",
+        "highlights": ["Battle City", "Red-Eyes", "Joey Wheeler"]
+      },
+      "magnificent-monsters": {
+        "lede": "Reimagined anime aces from Yugi to Playmaker, crowned with Grand Master Rares.",
+        "highlights": ["Yugi", "Grand Master Rares"]
+      },
+      "chaos-origins": {
+        "lede": "The hearts of light and darkness — together they open the door of destiny!",
+        "highlights": ["light and darkness", "door of destiny"]
+      }
+    },
+    "lorcana": {
+      "hyperia-city": {
+        "lede": "Drop in for a beat — metro meets fantasy as Coco brings music to Hyperia City.",
+        "highlights": ["Coco", "Hyperia City"]
+      },
+      "attack-of-the-vine": {
+        "lede": "It's growing. It's invasive. New Team cards unite to stop The Vine and its Vinelings.",
+        "highlights": ["Team cards", "The Vine"]
+      },
+      "wilds-unknown": {
+        "lede": "Stick together in untamed territory as Toy Story and The Incredibles debut in Lorcana.",
+        "highlights": ["Toy Story", "The Incredibles"]
+      },
+      "winterspell": {
+        "lede": "Flurries of fun — bundle up as Darkwing Duck and Pocahontas brave the winterstorm.",
+        "highlights": ["Darkwing Duck", "Pocahontas"]
+      },
+      "whispers-in-the-well": {
+        "lede": "Light your path into the Inkwell Caverns to uncover ethereal Whispers and hidden clues.",
+        "highlights": ["Inkwell Caverns", "Whispers"]
+      }
+    },
+    "flesh_and_blood": {
+      "mastery-pack-assassin": {
+        "lede": "Master your class with stealth, lethal contracts, and shadows built for Assassin.",
+        "highlights": ["stealth", "Assassin"]
+      },
+      "usurp-the-shadow-throne": {
+        "lede": "Become the Shadow Lord — take your seat in the penultimate chapter of War of the Monarch.",
+        "highlights": ["Shadow Lord", "War of the Monarch"]
+      },
+      "mastery-pack-warrior": {
+        "lede": "By the time dusk falls, you too shall Master the Blade!",
+        "highlights": ["Master the Blade"]
+      },
+      "omens-of-the-third-age": {
+        "lede": "Ride the lightning — ancient omens forebode a dark fate not seen since the Third Age.",
+        "highlights": ["Ride the lightning", "Third Age"]
+      },
+      "compendium-of-rathe": {
+        "lede": "Old legends, a new chapter — over 80 new pieces of equipment and Antiquity Packs across Rathe.",
+        "highlights": ["Antiquity Packs", "Rathe"]
+      }
+    },
+    "digimon": {
+      "bt-27-ignition-of-x": {
+        "lede": "The X-Antibody erupts back into the spotlight with Jesmon X and evolved Royal Knights.",
+        "highlights": ["X-Antibody", "Jesmon X", "Royal Knights"]
+      },
+      "ex-13-chivalrous-xiii": {
+        "lede": "All thirteen Royal Knights assemble in an Extra Booster built for unified holy power.",
+        "highlights": ["Royal Knights", "Extra Booster"]
+      },
+      "bt-26-timeless-bonds": {
+        "lede": "Inspired by Digimon Story: Time Stranger — Jupitermon and Plutomon forge timeless bonds.",
+        "highlights": ["Jupitermon", "Plutomon"]
+      },
+      "ex-12-digital-world-shambala": {
+        "lede": "Journey to mystical Shambala with legendary deities like Susanoomon.",
+        "highlights": ["Shambala", "Susanoomon"]
+      },
+      "bt-25-dual-revolution": {
+        "lede": "Dual Cards arrive — hybrid Digimon and Options that revolutionize every deck.",
+        "highlights": ["Dual Cards", "Digimon"]
+      }
+    },
+    "dragon_ball_super": {
+      "chromatic-ascension": {
+        "lede": "Multi-color Leaders return alongside the Son Gohan, Beast Beyond Ultimate God Rare.",
+        "highlights": ["Multi-color Leaders", "God Rare"]
+      },
+      "fusion-world-reach-the-god": {
+        "lede": "Reach the pinnacle of divine power with Beerus, Whis, Golden Frieza, and Goku.",
+        "highlights": ["Beerus", "Golden Frieza", "Goku"]
+      },
+      "fusion-world-brightness-of-hope": {
+        "lede": "Saiyan warriors shine across every color in a crossover with Dragon Ball Legends.",
+        "highlights": ["Saiyan warriors", "Dragon Ball Legends"]
+      },
+      "impact-beyond-dimensions": {
+        "lede": "Boundary-breaking clashes across timelines, headlined by SS Vegito and SS3 Gotenks.",
+        "highlights": ["SS Vegito", "SS3 Gotenks"]
+      },
+      "fusion-world-cross-force": {
+        "lede": "Fusion Evolve and Ki mechanics collide as Son Goku, Cell, and Trunks cross paths.",
+        "highlights": ["Fusion Evolve", "Son Goku"]
+      }
+    },
+    "vanguard": {
+      "future-card-buddyfight-disaster-force": {
+        "lede": "Raise the flag once more — the second dream collab of Buddyfight × Cardfight!! Vanguard!",
+        "highlights": ["Raise the flag", "Buddyfight"]
+      },
+      "parallactic-fate": {
+        "lede": "The grand finale arc of Divinez arrives with all six nations and new Fantôme units.",
+        "highlights": ["Divinez", "Fantôme units"]
+      },
+      "persona-30th-anniversary": {
+        "lede": "Celebrate 30 years of Persona — build decks from Persona 3, 4, and 5.",
+        "highlights": ["30 years", "Persona"]
+      },
+      "parallactic-dawn": {
+        "lede": "Divinez Parallactic Clash and Skyride unite all six nations in a fresh dawn.",
+        "highlights": ["Parallactic Clash", "Skyride"]
+      },
+      "bang-dream-girls-band-party": {
+        "lede": "Take the stage with BanG Dream! bands in a full-volume Vanguard title crossover.",
+        "highlights": ["BanG Dream!", "Vanguard"]
+      }
+    },
+    "star_wars": {
+      "icons-2027": {
+        "lede": "The first Icons set — fan-favorite heroes and villains with razor-sharp gameplay.",
+        "highlights": ["Icons", "heroes and villains"]
+      },
+      "homeworlds": {
+        "lede": "From Tatooine to Coruscant — rally iconic planetary factions across the galaxy.",
+        "highlights": ["Tatooine", "Coruscant"]
+      },
+      "ashes-of-the-empire": {
+        "lede": "Navigate the power vacuum and Imperial remnants in a galaxy reborn from the ashes.",
+        "highlights": ["Imperial remnants", "ashes"]
+      },
+      "a-lawless-time": {
+        "lede": "A time filled with bounty hunters, smugglers, and fearless outlaws — plus multi-aspect cards.",
+        "highlights": ["bounty hunters", "multi-aspect cards"]
+      },
+      "secrets-of-power": {
+        "lede": "From combat to conspiracy — wage a war of information with Plot and Disclose.",
+        "highlights": ["Plot", "Disclose"]
+      }
+    },
+    "union_arena": {
+      "my-hero-academia": {
+        "lede": "Go beyond, Plus Ultra — Class 1-A and Pro Heroes clash with the League of Villains.",
+        "highlights": ["Plus Ultra", "Class 1-A"]
+      },
+      "bleach-thousand-year-blood-war-vol-3": {
+        "lede": "Bankai unleashed — Soul Reapers face the Wandenreich in the climactic Blood War.",
+        "highlights": ["Bankai", "Soul Reapers"]
+      },
+      "attack-on-titan-vol-2": {
+        "lede": "Dedicate your heart — the Scout Regiment charges beyond the walls in Volume 2.",
+        "highlights": ["Scout Regiment", "Volume 2"]
+      },
+      "re-zero-starting-life-in-another-world": {
+        "lede": "Return by Death — Subaru, Emilia, and Rem rewrite fate in another world.",
+        "highlights": ["Return by Death", "Emilia", "Rem"]
+      },
+      "inuyasha": {
+        "lede": "Cross the Bone-Eater's Well to gather the Shikon Jewel shards with Inuyasha and Sesshomaru.",
+        "highlights": ["Shikon Jewel", "Inuyasha"]
+      }
+    },
+    "gundam": {
+      "gd-06-stardust-trails": {
+        "lede": "A warrior's conviction carves new trails among a battlefield of endless stardust.",
+        "highlights": ["warrior's conviction", "endless stardust"]
+      },
+      "gd-05-freedom-ascension": {
+        "lede": "The 1st-Anniversary set — Strike Freedom Gundam and G Gundam soar with Link Rares.",
+        "highlights": ["Strike Freedom Gundam", "Link Rares"]
+      },
+      "gd-04-phantom-aria": {
+        "lede": "The will that has been engraved turns into a melody, echoing across the battlefield.",
+        "highlights": ["melody", "battlefield"]
+      },
+      "gd-03-steel-requiem": {
+        "lede": "Powered-up classics and Urdr-Hunt mobile suits return with stunning new illustrations.",
+        "highlights": ["Urdr-Hunt", "mobile suits"]
+      },
+      "gd-02-dual-impact": {
+        "lede": "Gundam X, Gundam AGE, and Zeta Gundam join the battle in dual-color synergy.",
+        "highlights": ["Gundam X", "Zeta Gundam"]
+      }
+    },
+    "sorcery": {
+      "frost-mage-vs-lavamancer": {
+        "lede": "Fire meets ice in a hand-painted elemental duel across the Contested Realm.",
+        "highlights": ["Fire meets ice", "Contested Realm"]
+      },
+      "gothic": {
+        "lede": "Shadows lengthen over the realm — vampires, alchemy, and dark folklore awaken in oil paint.",
+        "highlights": ["vampires", "dark folklore"]
+      },
+      "arthurian-legends": {
+        "lede": "Quest for Excalibur with knights of the Round Table across hand-painted medieval realms.",
+        "highlights": ["Excalibur", "Round Table"]
+      },
+      "beta": {
+        "lede": "Old-school fantasy rekindled — explore the four elements in Sorcery's iconic Beta edition.",
+        "highlights": ["four elements", "Beta edition"]
+      },
+      "alpha": {
+        "lede": "Where the Contested Realm began — classic hand-painted fantasy from the inaugural Alpha printing.",
+        "highlights": ["Contested Realm", "Alpha"]
+      }
+    },
+    "palworld": {
+      "legends-awaken": {
+        "lede": "Ancient Alpha Pals awaken across Palpagos — forge unstoppable synergies on the tabletop.",
+        "highlights": ["Alpha Pals", "Palpagos"]
+      },
+      "dawn-of-palpagos": {
+        "lede": "Capture, build, and battle — step onto the Palpagos Islands in the premiere Palworld TCG set.",
+        "highlights": ["Palpagos Islands", "Palworld TCG"]
+      },
+      "dawn-of-palpagos-green-purple": {
+        "lede": "Command nature and shadow Pals in the ready-to-play Green & Purple starter deck.",
+        "highlights": ["Green & Purple", "starter deck"]
+      },
+      "dawn-of-palpagos-red-blue": {
+        "lede": "Blaze and tide collide in the ready-to-play Red & Blue starter deck from Dawn of Palpagos.",
+        "highlights": ["Red & Blue", "Dawn of Palpagos"]
+      }
+    },
+    "cyberpunk": {
+      "welcome-to-night-city": {
+        "lede": "Build your crew. Earn your legend — assemble Edgerunners and conquer Night City.",
+        "highlights": ["Build your crew", "Night City"]
+      },
+      "night-city-brawl-s1": {
+        "lede": "Chrome up and step into the ring — Season 1 tournament showdowns in Night City.",
+        "highlights": ["Season 1", "Night City"]
+      },
+      "alpha-edition": {
+        "lede": "First-wave chrome straight off the street — the inaugural Alpha Edition of Cyberpunk TCG.",
+        "highlights": ["Alpha Edition", "Cyberpunk TCG"]
+      },
+      "edgerunner-open-season-1": {
+        "lede": "High-stakes gigs and ruthless rivalries define the Edgerunner Open Season 1 circuit.",
+        "highlights": ["Edgerunner Open", "Season 1"]
+      },
+      "starter-deck-embracing-power-beta-edition": {
+        "lede": "Jack in fast and push your cyberware to the edge with the Embracing Power Beta deck.",
+        "highlights": ["cyberware", "Embracing Power"]
+      }
+    },
+    "weiss_schwarz": {
+      "azur-lane": {
+        "lede": "Set sail for glory — iconic shipgirls and fleet commanders converge on the Weiss Schwarz stage.",
+        "highlights": ["shipgirls", "Weiss Schwarz"]
+      },
+      "ga-bunko": {
+        "lede": "Beloved light-novel worlds collide in a star-studded GA Bunko crossover volume.",
+        "highlights": ["GA Bunko", "light-novel"]
+      },
+      "granblue-fantasy": {
+        "lede": "Embark across the skies of Phantagrande with Gran, Lyria, and the crew of the Grandcypher.",
+        "highlights": ["Phantagrande", "Grandcypher"]
+      },
+      "dengeki-bunko": {
+        "lede": "Three decades of iconic Dengeki Bunko heroes and heroines gathered in one massive set.",
+        "highlights": ["Dengeki Bunko", "Three decades"]
+      },
+      "toy-story-30th-anniversary": {
+        "lede": "To infinity and beyond — celebrating 30 years of Woody, Buzz, and Toy Story on the tabletop.",
+        "highlights": ["To infinity and beyond", "30 years"]
+      }
+    },
+    "force_of_will": {
+      "the-dawn-of-valhalla": {
+        "lede": "Enter a world where fairy tales and myth collide under the command of Rulers and J-Rulers.",
+        "highlights": ["Rulers", "J-Rulers"]
+      },
+      "ancient-nights": {
+        "lede": "Unravel the origins of the Seven Luminaries in the Reiya Cluster's opening chapter.",
+        "highlights": ["Seven Luminaries", "Reiya Cluster"]
+      },
+      "the-war-of-valhalla": {
+        "lede": "Gods and mortals clash for dominion as the great War of Valhalla engulfs the realm.",
+        "highlights": ["War of Valhalla", "Gods and mortals"]
+      },
+      "advent-of-the-demon-king": {
+        "lede": "Darkness descends as Welser awakens and the Demon King marches across the continent.",
+        "highlights": ["Demon King", "Welser"]
+      },
+      "the-time-spinning-witch": {
+        "lede": "Bend past and future to your will as Gill Lapis and the Time-Spinning Witch rewrite fate.",
+        "highlights": ["Time-Spinning Witch", "rewrite fate"]
+      }
+    },
+    "world_of_warcraft": {
+      "heroes-of-azeroth": {
+        "lede": "Choose your faction, summon iconic allies, and claim loot in the inaugural set of Azeroth.",
+        "highlights": ["faction", "Azeroth"]
+      },
+      "march-of-the-legion": {
+        "lede": "The Burning Legion invades — demonic warlords and fel magic test every hero of Outland.",
+        "highlights": ["Burning Legion", "Outland"]
+      },
+      "through-the-dark-portal": {
+        "lede": "Step into Outland as Blood Elves and Draenei join the fight beyond the Dark Portal.",
+        "highlights": ["Blood Elves", "Draenei", "Dark Portal"]
+      },
+      "scourgewar": {
+        "lede": "Answer the call of Northrend — Death Knights rise as the Lich King unleashes the Scourge.",
+        "highlights": ["Death Knights", "Lich King"]
+      },
+      "worldbreaker": {
+        "lede": "Azeroth shatters beneath Deathwing's shadow as the Cataclysm era reshapes every battlefield.",
+        "highlights": ["Deathwing", "Cataclysm"]
+      }
+    },
+    "battle_spirits_saga": {
+      "savior-of-chaos": {
+        "lede": "Harness the power of cores and awaken ancient spirits to turn the tide of chaos.",
+        "highlights": ["cores", "chaos"]
+      },
+      "strangers-in-the-sky": {
+        "lede": "Mysterious visitors descend from above — command new Nexus strategies and celestial spirits.",
+        "highlights": ["Nexus", "celestial spirits"]
+      },
+      "aquatic-invaders": {
+        "lede": "Tidal fleets surge ashore as deep-sea spirits unleash relentless wave tactics.",
+        "highlights": ["deep-sea spirits", "wave tactics"]
+      },
+      "false-gods": {
+        "lede": "Shatter false idols and command divine-tier Spirits in a clash of cores and destiny.",
+        "highlights": ["false idols", "Spirits"]
+      },
+      "dawn-of-history": {
+        "lede": "Where cards and cores create an exciting world of countless strategies — the opening set of BSS.",
+        "highlights": ["cards and cores", "BSS"]
+      }
+    },
+    "final_fantasy": {
+      "opus-i": {
+        "lede": "From Midgar to Zanarkand — iconic heroes and summons launch the Final Fantasy TCG.",
+        "highlights": ["Midgar", "Final Fantasy TCG"]
+      },
+      "legacy-collection": {
+        "lede": "200 of the most celebrated cards in FFTCG history, curated with stunning full-art foils.",
+        "highlights": ["200", "full-art foils"]
+      },
+      "opus-v": {
+        "lede": "New multi-title synergies, classic Job classes, and devastating Summons expand the saga.",
+        "highlights": ["Job classes", "Summons"]
+      },
+      "opus-iii": {
+        "lede": "Type-0, Final Fantasy IX, and XIV arrive with fresh combos and unforgettable Legendaries.",
+        "highlights": ["Final Fantasy IX", "Legendaries"]
+      },
+      "opus-ii": {
+        "lede": "Cloud, Squall, and Cecil lead the charge as Opus II deepens every elemental deck.",
+        "highlights": ["Cloud", "Squall", "Opus II"]
+      }
+    },
+    "star_wars_destiny": {
+      "echoes-of-destiny": {
+        "lede": "The grand finale of saga-spanning dice and card duels across every era of Star Wars.",
+        "highlights": ["dice and card", "Star Wars"]
+      },
+      "convergence": {
+        "lede": "The Force shifts — align subfactions and master new dice mechanics in Convergence.",
+        "highlights": ["The Force", "Convergence"]
+      },
+      "legacies": {
+        "lede": "Build your dream squad across the saga with Plot cards, Indirect Damage, and iconic dice.",
+        "highlights": ["Plot cards", "iconic dice"]
+      },
+      "awakenings": {
+        "lede": "Roll the dice and ignite your lightsaber in the inaugural Star Wars: Destiny base set.",
+        "highlights": ["lightsaber", "Star Wars: Destiny"]
+      },
+      "across-the-galaxy": {
+        "lede": "Fly with smugglers, scoundrels, and starships inspired by Solo: A Star Wars Story.",
+        "highlights": ["smugglers", "starships"]
+      }
+    },
+    "the_spoils": {
+      "seed-saga": {
+        "lede": "Outwit, bluff, and bend the rules in the chaotic world of The Spoils' Seed Saga.",
+        "highlights": ["bluff", "Seed Saga"]
+      },
+      "2nd-edition": {
+        "lede": "Sharper rules, wilder humor, and cutthroat resource control return in 2nd Edition.",
+        "highlights": ["resource control", "2nd Edition"]
+      },
+      "seed": {
+        "lede": "Five twisted trades collide — plant the seeds of victory with zero mana screw.",
+        "highlights": ["zero mana screw", "victory"]
+      },
+      "1st-edition": {
+        "lede": "Where competitive strategy met irreverent fantasy — the classic 1st Edition core set.",
+        "highlights": ["irreverent fantasy", "1st Edition"]
+      },
+      "open-beta": {
+        "lede": "Raw, unfiltered tournament history from the original Open Beta release of The Spoils.",
+        "highlights": ["Open Beta", "The Spoils"]
+      }
+    },
+    "my_little_pony": {
+      "premiere": {
+        "lede": "Friendship is Magic — race to solve Problems across Equestria in the Premiere core set.",
+        "highlights": ["Friendship is Magic", "Equestria"]
+      },
+      "canterlot-nights": {
+        "lede": "Princess Luna watches over the gala as royal intrigue and Troublemakers hit Canterlot.",
+        "highlights": ["Princess Luna", "Canterlot"]
+      },
+      "the-crystal-games": {
+        "lede": "Rally your Friends and compete for glory in the Crystal Empire's grand tournament.",
+        "highlights": ["Crystal Empire", "grand tournament"]
+      },
+      "equestrian-odysseys": {
+        "lede": "Venture beyond Ponyville into uncharted corners of Equestria with new Mane Characters.",
+        "highlights": ["Ponyville", "Mane Characters"]
+      },
+      "absolute-discord": {
+        "lede": "Chaos reigns — Discord bends every rule of the board with unpredictable wild abilities.",
+        "highlights": ["Chaos reigns", "Discord"]
+      }
+    },
+    "dragon_born": {
+      "rally-to-war": {
+        "lede": "Roll the dice and fortify your forts — five nations march to war across Tauris.",
+        "highlights": ["Roll the dice", "Tauris"]
+      },
+      "oath-of-blood": {
+        "lede": "Swear your allegiance as relentless warriors and dark pacts reshape every battlefield.",
+        "highlights": ["dark pacts", "battlefield"]
+      },
+      "gears-of-apocalypse": {
+        "lede": "Clockwork warmachines and ancient Dragons collide as the apocalypse draws near.",
+        "highlights": ["Clockwork warmachines", "Dragons"]
+      },
+      "surge-of-titans": {
+        "lede": "Colossal Titans shake the realms — unleash towering threats and dice-charged combos.",
+        "highlights": ["Colossal Titans", "dice-charged combos"]
+      },
+      "reckoning-of-vashr": {
+        "lede": "Face the dread shadow of Vashr in Dragoborne's high-stakes tactical showdown.",
+        "highlights": ["Vashr", "Dragoborne"]
+      }
+    },
+    "shadowverse_evolve": {
+      "cp04-princess-connect-re-dive": {
+        "lede": "Gourmet Guild joins the table — Pecorine, Kokkoro, and Karyl bring Princess Connect! to Evolve.",
+        "highlights": ["Gourmet Guild", "Princess Connect!"]
+      },
+      "gfb01-guide-to-glory": {
+        "lede": "Blaze a path to victory with iconic fan-favorite followers and high-impact Evolve plays.",
+        "highlights": ["followers", "Evolve"]
+      },
+      "bp22-dusk-of-calamity": {
+        "lede": "Shadows fall over the arena as calamitous legends push every class to its limit.",
+        "highlights": ["calamitous legends", "every class"]
+      },
+      "cp02-the-idolm-ster-cinderella-girls": {
+        "lede": "Light up the stage with over a hundred Cinderella Girls idols in a dazzling crossover set.",
+        "highlights": ["Cinderella Girls", "crossover set"]
+      },
+      "bp01-advent-of-genesis": {
+        "lede": "Evolve your followers in the physical tabletop debut of Shadowverse: Evolve.",
+        "highlights": ["Evolve", "Shadowverse: Evolve"]
+      }
+    },
+    "grand_archive": {
+      "radiant-origins": {
+        "lede": "Where anime aesthetics meet western tactics — trace the radiant dawn of Grand Archive.",
+        "highlights": ["anime aesthetics", "Grand Archive"]
+      },
+      "asphodel-paradise": {
+        "lede": "Descend into Dis, the city of sin — beneath neon lights, profit clashes with salvation.",
+        "highlights": ["city of sin", "neon lights"]
+      },
+      "phantom-monarchs": {
+        "lede": "To save the world, the Looking Glass must be shattered — where lies the Vorpal Sword?",
+        "highlights": ["Looking Glass", "Vorpal Sword"]
+      },
+      "radiant-origins-pantheon": {
+        "lede": "Ascend to the Pantheon as divine Champions and ancient relics reshape the Material Deck.",
+        "highlights": ["Pantheon", "Material Deck"]
+      },
+      "asphodel-cantabile": {
+        "lede": "A haunting melody echoes through Dis as new harmonies weave into the Asphodel arc.",
+        "highlights": ["haunting melody", "Asphodel"]
+      }
+    },
+    "universus": {
+      "universus-my-hero-academia-jet-burn": {
+        "lede": "Ignite the arena with Endeavor, Hawks, and explosive Quirks in Jet Burn.",
+        "highlights": ["Endeavor", "Hawks", "Jet Burn"]
+      },
+      "attack-on-titan-battle-for-humanity": {
+        "lede": "Stand against the Titans — Eren, Mikasa, and Levi fight for humanity's survival.",
+        "highlights": ["Titans", "Eren", "Levi"]
+      },
+      "universus-my-hero-academia": {
+        "lede": "Step into U.A. High — build your Hero deck and chain Quirk combos in the core MHA set.",
+        "highlights": ["U.A. High", "Quirk combos"]
+      },
+      "universus-my-hero-academia-undaunted-raid": {
+        "lede": "Storm the Shie Hassaikai stronghold alongside Mirio, Deku, and the Pro Hero raid team.",
+        "highlights": ["Shie Hassaikai", "Pro Hero"]
+      },
+      "universus-my-hero-academia-heroes-clash": {
+        "lede": "Rivals collide in Heroes Clash as Class 1-A and Class 1-B push their Quirks to the limit.",
+        "highlights": ["Heroes Clash", "Class 1-A"]
+      }
+    },
+    "buddyfight": {
+      "evolution-and-mutation": {
+        "lede": "Raise the flag — monsters evolve and mutate beyond limits in explosive Buddyfight duels.",
+        "highlights": ["Raise the flag", "Buddyfight"]
+      },
+      "buddy-ragnarok": {
+        "lede": "The twilight of the worlds arrives — ultimate Buddies clash in Buddy Ragnarok.",
+        "highlights": ["ultimate Buddies", "Buddy Ragnarok"]
+      },
+      "driven-to-disorder": {
+        "lede": "Chaos erupts across every World as relentless Impact plays turn duels upside down.",
+        "highlights": ["Impact plays", "Chaos"]
+      },
+      "the-idolm-ster-cinderella-girls-theater": {
+        "lede": "Buddy up with Cinderella Girls in a playful crossover packed with idol flair.",
+        "highlights": ["Cinderella Girls", "crossover"]
+      },
+      "lvl-up-heroes-and-adventurers": {
+        "lede": "Gear up, party up, and level up — Dungeon World heroes take center stage.",
+        "highlights": ["level up", "Dungeon World"]
+      }
+    },
+    "wixoss": {
+      "blue-archive-diva": {
+        "lede": "Schale's students arrive on the DIVA stage in a full Blue Archive × WIXOSS crossover.",
+        "highlights": ["Blue Archive", "WIXOSS"]
+      },
+      "divisions-diva": {
+        "lede": "Form your three-LRIG team and dominate the DIVA format with sharp team synergies.",
+        "highlights": ["three-LRIG team", "DIVA"]
+      },
+      "welcome-back-diva-selector": {
+        "lede": "Classic Selector LRIGs return to the spotlight, reimagined for modern DIVA battles.",
+        "highlights": ["Selector LRIGs", "DIVA"]
+      },
+      "interlude-diva": {
+        "lede": "Hit the encore with Piece cards and dynamic LRIG trios in Interlude Diva.",
+        "highlights": ["Piece cards", "LRIG trios"]
+      },
+      "welcome-back-diva-lostorage": {
+        "lede": "Lostorage fan-favorites make their comeback with fresh tactics and high-stakes Coin plays.",
+        "highlights": ["Lostorage", "Coin plays"]
+      }
+    },
+    "hololive": {
+      "ayakashi-vermilion": {
+        "lede": "Folklore meets idol energy — vermilion spirits and Oshi holomems light up the stage.",
+        "highlights": ["vermilion spirits", "Oshi holomems"]
+      },
+      "blooming-radiance": {
+        "lede": "Experience holoLife on the tabletop — rally behind your Oshi holomems from day one.",
+        "highlights": ["holoLife", "Oshi holomems"]
+      },
+      "diva-fever": {
+        "lede": "Turn up the volume with headline performances, dazzling foils, and Encore combos.",
+        "highlights": ["Encore combos", "dazzling foils"]
+      },
+      "curious-universe": {
+        "lede": "Explore uncharted holo-worlds with quirky abilities and fan-favorite talent lineups.",
+        "highlights": ["holo-worlds", "talent lineups"]
+      },
+      "elite-spark": {
+        "lede": "Sparks fly on stage as elite holomems unleash high-voltage Cheer synergies.",
+        "highlights": ["elite holomems", "Cheer synergies"]
+      }
+    },
+    "elestrals": {
+      "shattered-stars-chapter-2-ss2": {
+        "lede": "The cosmos fractures further — harness new Stellar Elestrals and mythic Spirits in Chapter 2.",
+        "highlights": ["Stellar Elestrals", "Chapter 2"]
+      },
+      "divine-champions-lifestream": {
+        "lede": "Channel Earth and Water Spirits alongside mythic Champions in Divine Champions: Lifestream.",
+        "highlights": ["Earth and Water", "Lifestream"]
+      },
+      "divine-champions-sunstrike": {
+        "lede": "Solar radiance and lightning strike the Pantheon in Divine Champions: Sunstrike.",
+        "highlights": ["Pantheon", "Sunstrike"]
+      },
+      "divine-champions-snowshade": {
+        "lede": "Frost and shadow converge as legendary Champions clash across frozen realms.",
+        "highlights": ["Frost and shadow", "Champions"]
+      },
+      "shattered-stars-chapter-1-ss1": {
+        "lede": "When stars fall over Elestria, new elemental prophecies ignite Shattered Stars Chapter 1.",
+        "highlights": ["Elestria", "Shattered Stars"]
+      }
+    },
+    "metazoo": {
+      "ufo-first-edition": {
+        "lede": "The truth is out there — extraterrestrials, saucers, and cosmic cryptids invade MetaZoo.",
+        "highlights": ["The truth is out there", "cosmic cryptids"]
+      },
+      "wilderness-first-edition": {
+        "lede": "Step into the untamed wilds where real-world surroundings empower legendary Beasties.",
+        "highlights": ["untamed wilds", "Beasties"]
+      },
+      "nightfall-first-edition": {
+        "lede": "When dusk falls, Mothman and nocturnal cryptids awaken under the Blood Moon.",
+        "highlights": ["Mothman", "Blood Moon"]
+      },
+      "ufo-first-edition-spoiler-pack": {
+        "lede": "Unsealed cosmic lore and chase holographic cryptids straight from the UFO Spoiler Pack.",
+        "highlights": ["cosmic lore", "UFO Spoiler Pack"]
+      },
+      "seance-first-edition": {
+        "lede": "Summon spirits from beyond the veil in a supernatural set where legends are real.",
+        "highlights": ["beyond the veil", "legends are real"]
+      }
+    },
+    "alpha_clash": {
+      "nexus-of-power": {
+        "lede": "Witness the convergence — the end isn't coming… it's already here.",
+        "highlights": ["convergence", "already here"]
+      },
+      "ancient-alphas": {
+        "lede": "Unearth forgotten Contenders and primordial powers from the dawn of the Clashgrounds.",
+        "highlights": ["Contenders", "Clashgrounds"]
+      },
+      "echoes-of-eternity": {
+        "lede": "Timelines collide as eternal rivalries echo across every Clashground battlefield.",
+        "highlights": ["Timelines collide", "Clashground"]
+      },
+      "year-of-the-dragon": {
+        "lede": "Feel the fire — mythic draconic forces and bold artwork soar in Year of the Dragon.",
+        "highlights": ["draconic forces", "Year of the Dragon"]
+      },
+      "genesis-returns": {
+        "lede": "Back to where the Clash began — iconic heroes return with recharged abilities.",
+        "highlights": ["Clash began", "recharged abilities"]
+      }
+    },
+    "rush_of_ikorr": {
+      "epic-journey-act-2-part-1": {
+        "lede": "Don't just collect cards, craft legends — ancient mythologies enter Act 2 with bold Infusions.",
+        "highlights": ["craft legends", "Infusions"]
+      },
+      "luminary-strike-act-1-part-3": {
+        "lede": "Radiant Avatars descend to decide Act 1's climax in dazzling 1v1 and 3v3 battles.",
+        "highlights": ["Radiant Avatars", "3v3 battles"]
+      },
+      "shattered-chaos-act-1-part-1": {
+        "lede": "Where ancient myths collide — customize Avatars with Infusions in Act 1's opening chapter.",
+        "highlights": ["ancient myths", "Infusions"]
+      },
+      "merciless-battlegrounds-act-1-part-2": {
+        "lede": "No quarter given — forged weapons and fierce mythic legions storm the battleground.",
+        "highlights": ["mythic legions", "battleground"]
+      },
+      "structure-deck-infinite-incantations": {
+        "lede": "Weave relentless spell chains right out of the box with Infinite Incantations.",
+        "highlights": ["spell chains", "Infinite Incantations"]
+      }
+    },
+    "cookierun": {
+      "arena-of-glory": {
+        "lede": "Only the bravest open the door — Cookies clash for the crown in the Arena of Glory.",
+        "highlights": ["Only the bravest", "Arena of Glory"]
+      },
+      "promotion-cards": {
+        "lede": "Sweet tournament exclusives and limited-run foil Cookies from the Braverse circuit.",
+        "highlights": ["tournament exclusives", "Braverse"]
+      },
+      "a-game-of-truth-and-deceit": {
+        "lede": "Shadows whisper in the Kingdom — unravel illusions in A Game of Truth and Deceit.",
+        "highlights": ["illusions", "Truth and Deceit"]
+      },
+      "age-of-heroes-and-kingdoms": {
+        "lede": "Ancient Heroes unite to defend Earthbread in the grand Age of Heroes and Kingdoms.",
+        "highlights": ["Ancient Heroes", "Earthbread"]
+      },
+      "the-dark-enchantress-war": {
+        "lede": "Rally every Cookie Kingdom as Dark Enchantress Cookie unleashes all-out war.",
+        "highlights": ["Dark Enchantress Cookie", "all-out war"]
+      }
+    },
+    "godzilla": {
+      "booster-set-2-g-monsters-raid-again": {
+        "lede": "Advance or repulse — legendary Toho kaiju storm back onto the city grid in Set 2.",
+        "highlights": ["Advance or repulse", "Toho kaiju"]
+      },
+      "booster-set-4-endless-wars": {
+        "lede": "Seventy years of monster mayhem collide as titans wage endless wars across the earth.",
+        "highlights": ["monster mayhem", "endless wars"]
+      },
+      "booster-set-5-overlord-zero": {
+        "lede": "Brace for King Ghidorah's reign — defy calamity or command destruction in Overlord Zero.",
+        "highlights": ["King Ghidorah", "Overlord Zero"]
+      },
+      "booster-set-3-resonance-of-rivals": {
+        "lede": "Mortal foes lock horns as rival kaiju unleash earth-shattering Invade and Counter plays.",
+        "highlights": ["rival kaiju", "Invade and Counter"]
+      },
+      "booster-set-1-godzilla-vs-godzilla": {
+        "lede": "Control calamity or defend against destruction — 70 years of Godzilla begin in Booster Set 1.",
+        "highlights": ["Control calamity", "70 years of Godzilla"]
+      }
+    },
+    "dragon_ball_z": {
+      "panini-awakening": {
+        "lede": "Unlock latent Saiyan power as Super Saiyan 2 Gohan and new Masteries shake the meta.",
+        "highlights": ["Super Saiyan 2 Gohan", "Masteries"]
+      },
+      "panini-evolution": {
+        "lede": "Push past every limit — Cell Games sagas and evolved styles transform every combat phase.",
+        "highlights": ["Cell Games", "evolved styles"]
+      },
+      "panini-set-1": {
+        "lede": "Power up from the Saiyan Saga — classic DBZ combat reborn in Panini's premiere set.",
+        "highlights": ["Saiyan Saga", "Panini"]
+      },
+      "panini-perfection": {
+        "lede": "Cell reaches his Perfect Form — precision control and devastating energy blasts rule the arena.",
+        "highlights": ["Perfect Form", "energy blasts"]
+      },
+      "panini-vengeance": {
+        "lede": "Cooler, Broly, and fierce rivals storm the battlefield seeking ultimate vengeance.",
+        "highlights": ["Cooler", "Broly", "vengeance"]
+      }
+    },
+    "naruto": {
+      "promotion-cards": {
+        "lede": "Rare ninja promos and limited-edition jutsu straight from the Hidden Leaf archives.",
+        "highlights": ["ninja promos", "Hidden Leaf"]
+      }
+    },
+    "kryptik": {
+      "wicked-prophecy-wave-1": {
+        "lede": "A dark prophecy unfolds — conjure mythical beasts and cursed spells in Wave 1.",
+        "highlights": ["dark prophecy", "Wave 1"]
+      },
+      "genesis-kickstarter": {
+        "lede": "Where the Kryptik realm began — first-print Kickstarter relics and mythic artwork.",
+        "highlights": ["Kryptik", "Kickstarter"]
+      },
+      "wicked-prophecy-wave-1-ebay-gen-con-exclusive": {
+        "lede": "Limited Gen Con collector exclusives drawn from the shadow of Wicked Prophecy.",
+        "highlights": ["Gen Con", "Wicked Prophecy"]
+      },
+      "genesis-wave-2": {
+        "lede": "Return to Genesis with expanded shard strategies and sought-after foil rares.",
+        "highlights": ["Genesis", "shard strategies"]
+      }
+    },
+    "akora": {
+      "trials-of-ikithia-ebay-1st-edition": {
+        "lede": "Collector-edition 1st prints forged in the elemental Trials of Ikithia.",
+        "highlights": ["1st prints", "Trials of Ikithia"]
+      },
+      "trials-of-ikithia-1st-edition": {
+        "lede": "Prove your mastery over elemental Akora as ancient trials awaken across Ikithia.",
+        "highlights": ["Akora", "Ikithia"]
+      },
+      "grordhelm-uprising-1st-edition": {
+        "lede": "Rebellion sparks in the fortress of Grordhelm — rally fierce alchemists and beasts.",
+        "highlights": ["Grordhelm", "alchemists"]
+      },
+      "afelium-unleashed-1st-edition": {
+        "lede": "Raw elemental energy breaks free as Afelium surges across the realm.",
+        "highlights": ["elemental energy", "Afelium"]
+      },
+      "spellbound-wings-1st-edition": {
+        "lede": "Take to the skies with enchanted winged Akora and soaring spellcraft.",
+        "highlights": ["winged Akora", "spellcraft"]
+      }
+    },
+    "lightseekers": {
+      "awakening": {
+        "lede": "Channel the six Orders of Tantos in the action-packed Awakening core set.",
+        "highlights": ["six Orders", "Tantos"]
+      },
+      "kindred": {
+        "lede": "Unite cross-Order alliances as Kindred champions forge bold new combo chains.",
+        "highlights": ["Kindred", "combo chains"]
+      },
+      "mythical": {
+        "lede": "Ancient legends step out of folklore to reshape every battle on Tantos.",
+        "highlights": ["Ancient legends", "Tantos"]
+      }
+    },
+    "bakugan": {
+      "battle-brawlers": {
+        "lede": "Bakugan, brawl! Roll onto BakuCores and unleash Drago in the Battle Brawlers core set.",
+        "highlights": ["Bakugan, brawl!", "Drago"]
+      },
+      "armored-elite": {
+        "lede": "Suit up with Baku-Gear — devastating armor upgrades power up every brawler.",
+        "highlights": ["Baku-Gear", "armor upgrades"]
+      },
+      "resurgence": {
+        "lede": "Classic factions surge back with hyper-evolutions and relentless Flip cards.",
+        "highlights": ["hyper-evolutions", "Flip cards"]
+      },
+      "age-of-aurelus": {
+        "lede": "Golden Aurelus power shines across the arena with towering stats and bold combos.",
+        "highlights": ["Golden Aurelus", "towering stats"]
+      },
+      "geogan-rising": {
+        "lede": "Mysterious Geogan emerge from the depths to turn the tide of any brawl.",
+        "highlights": ["Geogan", "turn the tide"]
+      }
+    },
+    "age_of_sigmar_champions": {
+      "wave-1": {
+        "lede": "Command the four Grand Alliances as rotating quests decide the fate of the Mortal Realms.",
+        "highlights": ["Grand Alliances", "Mortal Realms"]
+      },
+      "wave-3-savagery": {
+        "lede": "Unleash primal fury across Ghur — monstrous beasts and brutal champions tear through the ranks.",
+        "highlights": ["primal fury", "Ghur"]
+      },
+      "wave-2-onslaught": {
+        "lede": "Steel clashes with sorcery as relentless warbands launch an all-out Onslaught.",
+        "highlights": ["warbands", "Onslaught"]
+      }
+    },
+    "gate_ruler": {
+      "dawn-of-the-multiverse-alliance": {
+        "lede": "Defend Earth from alien invaders — rally legends from every universe in Gate Ruler.",
+        "highlights": ["Defend Earth", "Gate Ruler"]
+      },
+      "aces-of-the-cosmos-assemble": {
+        "lede": "Starbound heroes, mechs, and cosmic aces unite to hold the front line.",
+        "highlights": ["mechs", "cosmic aces"]
+      },
+      "onslaught-of-the-eldritch-gods": {
+        "lede": "Lovecraftian horrors breach the gates — stand firm against the Eldritch Gods.",
+        "highlights": ["Lovecraftian horrors", "Eldritch Gods"]
+      },
+      "become-the-hero": {
+        "lede": "Answer the call of your Ruler and forge your own legend in Become the Hero!",
+        "highlights": ["Ruler", "Become the Hero!"]
+      },
+      "shout-with-the-geas": {
+        "lede": "Unleash forbidden vows and high-impact Drive plays in Shout with the Geas.",
+        "highlights": ["Drive plays", "Geas"]
+      }
+    },
+    "argent_saga": {
+      "echoes-of-hokken": {
+        "lede": "Ancient traditions and spirit arts reverberate across the battlefield in Echoes of Hokken.",
+        "highlights": ["spirit arts", "Echoes of Hokken"]
+      },
+      "ascension": {
+        "lede": "Rise alongside your Champion and tap the Shard deck to claim ultimate Ascension.",
+        "highlights": ["Champion", "Ascension"]
+      },
+      "betrayal": {
+        "lede": "Trust no ally — shattered oaths and cunning ambushes redefine every duel in Betrayal.",
+        "highlights": ["shattered oaths", "Betrayal"]
+      },
+      "revelations": {
+        "lede": "Hidden truths come to light as powerful Spirits and Champions unlock new synergies.",
+        "highlights": ["Hidden truths", "Champions"]
+      },
+      "intro-decks-2019": {
+        "lede": "Pick up a Champion and dive straight into Argent Saga with the 2019 Intro Decks.",
+        "highlights": ["Argent Saga", "Intro Decks"]
+      }
+    },
+    "metax": {
+      "justice-league": {
+        "lede": "Unite Superman, Wonder Woman, and the Flash in high-speed MetaX superhero showdowns.",
+        "highlights": ["Superman", "Wonder Woman", "MetaX"]
+      },
+      "attack-on-titan": {
+        "lede": "Wield ODM gear and clash with Colossal Titans in MetaX's Attack on Titan expansion.",
+        "highlights": ["ODM gear", "Colossal Titans"]
+      },
+      "green-lantern": {
+        "lede": "In brightest day, in blackest night — harness the emotional spectrum with Green Lantern.",
+        "highlights": ["In brightest day", "Green Lantern"]
+      },
+      "batman": {
+        "lede": "Step into Gotham's shadows with the Dark Knight, the Bat-Family, and iconic rogues.",
+        "highlights": ["Gotham's shadows", "Dark Knight"]
+      }
+    },
+    "caster_chronicles": {
+      "the-magic-battle-begins": {
+        "lede": "Command Servants and Orb magic as the first Caster Chronicles battle ignites.",
+        "highlights": ["Servants", "Caster Chronicles"]
+      },
+      "pith-dimension-battle-royale": {
+        "lede": "Dimensions collide in a wild anime crossover where every Caster fights for supremacy.",
+        "highlights": ["Dimensions collide", "Caster"]
+      },
+      "caster-wars": {
+        "lede": "Rival academies unleash full-scale arcane warfare across every color of magic.",
+        "highlights": ["arcane warfare", "Rival academies"]
+      },
+      "the-earnest-workers-vs-the-supreme-talents": {
+        "lede": "Hard work clashes with natural genius in an unforgettable spellcasting rivalry.",
+        "highlights": ["Hard work", "natural genius"]
+      },
+      "the-new-world-order-admissions": {
+        "lede": "Fresh initiates enter the academy as a bold New World Order rewrites the rules.",
+        "highlights": ["academy", "New World Order"]
+      }
+    },
+    "exodus": {
+      "birth-of-creation": {
+        "lede": "Guide your Drifter across the cosmos — harvest Energy and summon Creatures in Birth of Creation.",
+        "highlights": ["Drifter", "Birth of Creation"]
+      },
+      "converging-chasms": {
+        "lede": "Rifts open between galaxies as rival Drifters race across Converging Chasms.",
+        "highlights": ["Rifts open", "Converging Chasms"]
+      },
+      "crystal-forge": {
+        "lede": "Temper radiant relics and luminous Creatures inside the fires of the Crystal Forge.",
+        "highlights": ["radiant relics", "Crystal Forge"]
+      },
+      "threshold-of-time": {
+        "lede": "Cross the Threshold of Time with temporal combos and legendary cosmic beings.",
+        "highlights": ["Threshold of Time", "temporal combos"]
+      },
+      "the-dimension-that-disappeared": {
+        "lede": "Uncover lost worlds and vanished relics from The Dimension that Disappeared.",
+        "highlights": ["lost worlds", "vanished relics"]
+      }
+    },
+    "transformers": {
+      "wave-1": {
+        "lede": "More Than Meets the Eye — flip oversized Autobots and Decepticons from Alt Mode to Bot Mode.",
+        "highlights": ["More Than Meets the Eye", "Autobots and Decepticons"]
+      },
+      "rise-of-the-combiners": {
+        "lede": "Merge into towering Combiners — Devastator, Menasor, and Superion storm the battlefield.",
+        "highlights": ["Combiners", "Devastator"]
+      },
+      "titan-masters-attack": {
+        "lede": "Swap heads, switch powers — Titan Masters bring modular mayhem to every skirmish.",
+        "highlights": ["Titan Masters", "modular mayhem"]
+      },
+      "war-for-cybertron-siege-i": {
+        "lede": "Cybertron burns — deploy Battle Masters and Micro Masters in the opening Siege.",
+        "highlights": ["Cybertron burns", "Battle Masters"]
+      },
+      "war-for-cybertron-siege-ii": {
+        "lede": "The battle for Cybertron escalates with triple-changing tactics and relentless firepower.",
+        "highlights": ["Cybertron", "triple-changing"]
+      }
+    },
+    "munchkin": {
+      "season-1": {
+        "lede": "Kick down the door, bluff your rival, and steal the treasure in Munchkin CCG.",
+        "highlights": ["Kick down the door", "steal the treasure"]
+      },
+      "fashion-furious": {
+        "lede": "Dress to excess and slay in style with outrageous gear in Fashion Furious.",
+        "highlights": ["slay in style", "Fashion Furious"]
+      },
+      "the-desolation-of-blarg": {
+        "lede": "More monsters, louder bluffs, and hilariously unfair loot await in Blarg.",
+        "highlights": ["louder bluffs", "Blarg"]
+      }
+    },
+    "hellbreak": {
+      "dawn-of-terror": {
+        "lede": "Hell breaks loose — summon nightmarish horrors and survive the Dawn of Terror.",
+        "highlights": ["Hell breaks loose", "Dawn of Terror"]
+      }
+    },
+    "chrono_clash": {
+      "nb-tournament-pack-cards": {
+        "lede": "Shared-timeline combat shines with exclusive Chrono Clash tournament promos.",
+        "highlights": ["Shared-timeline", "Chrono Clash"]
+      },
+      "naruto-boruto-card-game": {
+        "lede": "Master the Chrono Gauge as Naruto, Sasuke, and Boruto clash across generations.",
+        "highlights": ["Chrono Gauge", "Naruto", "Boruto"]
+      },
+      "evangelion-card-game": {
+        "lede": "Launch the Eva units and hold the line against the Angels on the Chrono Clash timeline.",
+        "highlights": ["Eva units", "Angels"]
+      },
+      "godzilla": {
+        "lede": "Unleash the King of the Monsters in fast-paced Chrono Clash timeline battles.",
+        "highlights": ["King of the Monsters", "Chrono Clash"]
+      }
+    },
+    "zombie_world_order": {
+      "zombie-world-order-tcg-set-1": {
+        "lede": "Outlast the horde or lead the undead — tactical survival horror in Zombie World Order.",
+        "highlights": ["Outlast the horde", "Zombie World Order"]
+      }
+    }
+  }
+}
