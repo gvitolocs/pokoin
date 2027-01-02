@@ -79,9 +79,9 @@
   align-items: center;
   gap: 4px;
 }
-.as-lmeta i + i::before {
+.as-lmeta i:not(:last-child)::after {
   content: '·';
-  margin: 0 6px;
+  margin: 0 6px 0 2px;
   color: #6f78a4;
 }
 .as-flag {
