@@ -407,7 +407,7 @@ export function isSetVariant(row = {}) {
  * Bust CDN `immutable` after upscaling expansion logos/wordmarks to Full HD
  * across both CDN origins (pi-home + nezopt mirror).
  */
-const LOGO_CACHE = 'hd2';
+const LOGO_CACHE = 'hd3';
 
 export function withLogoCache(url) {
   const src = String(url || '').trim();
