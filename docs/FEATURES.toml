@@ -670,3 +670,25 @@ money = false
 entry = []
 proof = ["pokoin-rust/crates/accounts/tests/decks_flow.rs::create_read_list_order_and_idempotent_key", "pokoin-rust/crates/accounts/tests/decks_flow.rs::rev_conflicts_and_concurrent_saves_cannot_both_win", "pokoin-rust/crates/accounts/tests/decks_flow.rs::ownership_delete_reuse_key_and_share_lifecycle", "pokoin-rust/crates/accounts/tests/decks_flow.rs::limits_field_types_and_http_contract"]
 status = "proved"
+
+[[flow]]
+id = "tool-access-ask"
+name = "Person answers a tool on their own computer that asks to reach their account"
+money = false
+entry = ["solid/src/pages/AppConnect.jsx", "solid/src/components/auth/ask.jsx", "market/src/tool-connect.js"]
+proof = ["market/src/tool-connect.test.js::an ask for selling offers both, an ask for reading offers one", "market/src/tool-connect.test.js::a person may lower what a tool may do, never raise it", "market/src/tool-connect.test.js::the lengths offered never pass what was asked", "market/src/tool-connect.test.js::a kept code is read once and then gone", "market/src/tool-connect.test.js::a code kept for more than five minutes is not a code", "market/src/tool-connect.test.js::the ask is named by the tool and its machine"]
+# /app/connect: the code arrives in the address fragment and is taken out of it, a trip through /auth keeps it for five
+# minutes under one key, selling is offered only when the tool asked for it, and the grant is never longer than asked.
+# It can never spend money or move PKN, so this flow carries no money of its own.
+status = "partial"
+
+[[flow]]
+id = "tool-basket-check"
+name = "Buyer checks a basket a tool prepared and puts it in the cart"
+money = true
+entry = ["solid/src/pages/AppBasket.jsx", "market/src/tool-basket.js"]
+proof = ["market/src/tool-basket.test.js::a basket fragment becomes lines in the order it was written", "market/src/tool-basket.test.js::wrong counts and shapes of ids are left out and counted", "market/src/tool-basket.test.js::a basket longer than fifty lines keeps its first fifty and says about the rest", "market/src/tool-basket.test.js::a line is gone, short or whole", "market/src/tool-basket.test.js::the cart takes at most what the seller has, and nothing of a gone line", "market/src/tool-basket.test.js::the total is what would really be bought"]
+# /app/basket: only UUID listing ids and 1..99 copies are read, the rest is counted as unread, every line is looked up with
+# the same read the cart uses, and nothing is added until the person presses it. The flow is marked money because its last
+# step fills the cart, which is priced in PKN and local money.
+status = "partial"
