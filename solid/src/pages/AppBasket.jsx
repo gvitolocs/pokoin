@@ -6,8 +6,8 @@ import { cartAddable } from '@market/cart-offer.js';
 import { cartImageFor } from '@market/cart-image.js';
 import { cartItemFromOffer } from '@market/cart-rows.js';
 import { runPool } from '@market/cart-rails-core.js';
-import { conditionShort, listingLanguageCode } from '@market/listing-meta.js';
-import { localAndPknFromPkn } from '@market/pkn.js';
+import { conditionShort, listingLanguageFlag } from '@market/listing-meta.js';
+import { formatFiatCentsFromPkn, formatPkn } from '@market/pkn.js';
 import { basketLines, basketTotalPkn, copiesBought, lineState } from '@market/tool-basket.js';
 import '@market/tool-basket.css';
 import AuthStage from '../components/auth/AuthStage.jsx';
@@ -37,9 +37,14 @@ function readRow(line, read) {
 
 function Line(props) {
   const row = createMemo(() => readRow(props.line, props.read()));
-  const unit = createMemo(() => localAndPknFromPkn(Number(row().offer?.pricePkn) || 0, props.currency));
-  const whole = createMemo(() => localAndPknFromPkn((Number(row().offer?.pricePkn) || 0) * row().bought, props.currency));
+  const price = createMemo(() => Number(row().offer?.pricePkn) || 0);
+  const unit = createMemo(() => formatFiatCentsFromPkn(price(), props.currency));
+  const asked = createMemo(() => (row().copies === 1 ? unit() : `${row().copies} × ${unit()}`));
+  const whole = createMemo(() => formatFiatCentsFromPkn(price() * row().bought, props.currency));
   const picture = createMemo(() => (row().offer ? cartImageFor(listingStub(row().offer), row().offer) : ''));
+  const grade = createMemo(() => conditionShort(row().offer?.condition));
+  const print = createMemo(() => listingLanguageFlag(row().offer?.language));
+  const seller = createMemo(() => basketSellerOf(row().offer));
   const words = () => {
     const say = row();
     if (say.state === 'few') return `Only ${say.offer.quantityAvailable} of ${say.copies} left`;
@@ -50,26 +55,40 @@ function Line(props) {
   return (
     <li class={['as-line', `is-${row().state}`]}>
       <Show when={picture()} fallback={<span class="as-nopic"><AuthIcon name="cart" /></span>}>
-        {(src) => <img class="as-lpic" src={src()} alt="" width={56} height={78} loading="lazy" decoding="async" />}
+        {(src) => <img class="as-lpic" src={src()} alt="" width={63} height={88} loading="lazy" decoding="async" />}
       </Show>
       <div class="as-lwhat">
         <b>{row().offer?.cardName || 'A card'}</b>
         <Show when={row().offer?.setName}><span>{row().offer.setName}</span></Show>
         <Show when={row().offer}>
-          <span>{[conditionShort(row().offer.condition), listingLanguageCode(row().offer.language), basketSellerOf(row().offer)].filter(Boolean).join(' · ')}</span>
+          <span class="as-lmeta">
+            <Show when={grade()}>{(made) => <i>{made()}</i>}</Show>
+            <Show when={print()}>
+              {(made) => (
+                <i>
+                  <img class="as-flag" src={made().src} alt="" title={made().label} width="16" height="16" />
+                  {made().label}
+                </i>
+              )}
+            </Show>
+            <Show when={seller()}>{(made) => <i>{made()}</i>}</Show>
+          </span>
         </Show>
         <Show when={row().state !== 'ok'}><em>{words()}</em></Show>
       </div>
       <div class="as-lmoney">
-        <Show when={row().offer} fallback={<span>{row().copies} {row().copies === 1 ? 'copy' : 'copies'}</span>}>
-          <span>{unit().local}<i>{row().copies === 1 ? 'each' : `× ${row().copies}`}</i></span>
-          <Show when={row().bought}>
-            <b>{whole().local}</b>
-            <Show when={row().bought < row().copies}><em class="as-lpart">{row().bought} of {row().copies}</em></Show>
-          </Show>
-        </Show>
-        <button type="button" class="as-lout" onClick={() => props.onOut(row().id)} aria-label={`Take out ${row().offer?.cardName || 'this card'}`}>Take out</button>
+        <Show when={row().offer}><span class="as-lunit">{asked()}</span></Show>
+        <b class="as-lsum">{whole() || '—'}</b>
+        <Show when={row().bought < row().copies && row().bought}><em class="as-lpart">{row().bought} of {row().copies}</em></Show>
       </div>
+      <button
+        type="button"
+        class="as-lout"
+        aria-label={`Take out ${row().offer?.cardName || 'this card'}`}
+        onClick={() => props.onOut(row().id)}
+      >
+        <AuthIcon name="cross" />
+      </button>
     </li>
   );
 }
@@ -110,7 +129,7 @@ export default function AppBasket() {
   const rows = createMemo(() => kept().map((line) => readRow(line, found()[line.id])));
   const going = createMemo(() => rows().filter((row) => row.bought > 0));
   const copies = createMemo(() => going().reduce((sum, row) => sum + row.bought, 0));
-  const total = createMemo(() => localAndPknFromPkn(basketTotalPkn(going().map((row) => ({ offer: row.offer, copies: row.bought }))), currency()));
+  const total = createMemo(() => basketTotalPkn(rows()));
 
   function addAll() {
     for (const row of going()) addCartItem({ ...cartItemFromOffer(listingStub(row.offer), row.offer), qty: row.bought });
@@ -137,7 +156,7 @@ export default function AppBasket() {
               </For>
             </ul>
             <div class="as-sum">
-              <p><span>Total</span><b>{total().local || '—'}</b><i>{total().pkn}</i></p>
+              <p><span>Total</span><b>{formatFiatCentsFromPkn(total(), currency()) || '—'}</b><i>{formatPkn(total())}</i></p>
               <Show when={reading() || going().length !== kept().length}>
                 <p class="as-small">
                   {reading() ? WAITING : `${copies()} ${copies() === 1 ? 'copy' : 'copies'} can go in your cart now.`}

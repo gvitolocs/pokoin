@@ -21,10 +21,13 @@
   overscroll-behavior: contain;
   margin: 0 -8px;
   padding: 0 8px;
+  /* The last line of a scrolled list fades out rather than being cut off. */
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 26px), #0000);
+  mask-image: linear-gradient(#000 calc(100% - 26px), #0000);
 }
 .as-line {
   display: grid;
-  grid-template-columns: 56px minmax(0, 1fr) auto;
+  grid-template-columns: 63px minmax(0, 1fr) auto auto;
   gap: 14px;
   align-items: center;
   padding: 13px 0;
@@ -34,8 +37,8 @@
   border-top: 0;
 }
 .as-lpic, .as-nopic {
-  width: 56px;
-  height: 78px;
+  width: 63px;
+  aspect-ratio: 63 / 88;
   border-radius: 10px;
   object-fit: cover;
   box-shadow: 0 0 0 1.5px #ffffff2e;
@@ -64,6 +67,29 @@
   color: #9aa2c4;
   overflow-wrap: anywhere;
 }
+/* condition · language · seller, with the print flag of the card page and its capitals */
+.as-lmeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.as-page .as-lmeta i {
+  font-style: normal;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.as-lmeta i + i::before {
+  content: '·';
+  margin: 0 6px;
+  color: #6f78a4;
+}
+.as-flag {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  object-fit: cover;
+}
 .as-page .as-lwhat em {
   font-style: normal;
   font-size: 13px;
@@ -73,36 +99,33 @@
 .as-line.is-gone .as-lwhat em {
   color: #ff9ab0;
 }
+/* A line nobody can buy is dimmed all over, and its sum is a dash. */
 .as-line.is-gone img {
   opacity: 0.4;
+}
+.as-line.is-gone .as-nopic, .as-line.is-gone .as-lwhat b {
+  opacity: 0.55;
 }
 .as-lmoney {
   display: grid;
   justify-items: end;
-  gap: 5px;
+  gap: 3px;
   text-align: right;
 }
-.as-lmoney > span {
-  display: grid;
-  justify-items: end;
-  gap: 1px;
-}
-.as-page .as-lmoney > span {
-  font-size: 15px;
-  font-weight: 700;
-  color: #dfe3f2;
-}
-.as-page .as-lmoney i {
-  font-style: normal;
-  font-size: 12px;
+.as-page .as-lunit {
+  font-size: 13px;
   font-weight: 600;
-  color: #8d95bd;
+  color: #9aa2c4;
+  font-variant-numeric: tabular-nums;
 }
-.as-page .as-lmoney b {
-  font-size: 19px;
+.as-page .as-lsum {
+  font-size: 17px;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
   color: var(--as-gold);
+}
+.as-line.is-gone .as-lsum {
+  color: #6f78a4;
 }
 .as-lpart {
   font-size: 12px;
@@ -111,13 +134,15 @@
   color: var(--as-sky);
 }
 .as-page .as-lout {
-  min-height: 36px;
-  padding: 0 11px;
-  border-radius: 12px;
+  width: 30px;
+  min-height: 30px;
+  padding: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
   box-shadow: inset 0 0 0 1.5px #ffffff2b;
   color: #a7adc8;
-  font-size: 13px;
-  font-weight: 700;
+  font-size: 14px;
 }
 .as-lout:hover {
   background: #ff54701f;
@@ -164,21 +189,21 @@
 .as-go.as-wide .as-dots i {
   background: #2b1900;
 }
+/* A phone gets the same row: the picture and the type shrink, the sum stays at the right edge. */
 @media (max-width: 560px) {
   .as-lines {
     max-height: none;
+    -webkit-mask-image: none;
+    mask-image: none;
   }
   .as-line {
-    grid-template-columns: 46px minmax(0, 1fr);
-    gap: 12px;
+    grid-template-columns: 52px minmax(0, 1fr) auto auto;
+    gap: 10px;
   }
   .as-lpic, .as-nopic {
-    width: 46px;
-    height: 64px;
+    width: 52px;
   }
-  .as-lmoney {
-    grid-column: 2;
-    justify-items: start;
-    text-align: left;
+  .as-page .as-lsum {
+    font-size: 15px;
   }
 }
