@@ -29,6 +29,7 @@ test('a reverse or first-edition copy reads its own comp', () => {
     '824942:NM:EN:R': { ctMatchedPkn: 590 },
   };
   assert.equal(priceCheckKey({ cardId: '824942', condition: 'nm', language: 'en', foilState: 'reverse' }), '824942:NM:EN:R');
+  assert.equal(priceCheckKey({ cardId: '837528', condition: 'NM', language: 'EN', foilState: 'reverse', game: 'magic' }), '837528:NM:EN:H');
   assert.equal(priceCheckKey({ card_id: '824942', condition: 'NM', language: 'EN', first_edition: true }), '824942:NM:EN:F');
   assert.equal(priceCheckKey({ cardId: '1', condition: 'LP', language: 'IT' }), '1:SP:IT:');
   assert.equal(priceCheckKey({ cardId: '1', condition: 'HP', language: 'IT' }), '1:PL:IT:');

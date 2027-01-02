@@ -963,6 +963,7 @@ export default function ListingForm(props) {
           cardImageUrl: row.heroImageUrl || row.imageUrl || '',
           setName: props.identity.set,
           collectorNumber: props.identity.number,
+          marketplaceGame: currentGame().id,
         }), token);
       track(Action.sell, row);
       if (!editing) {

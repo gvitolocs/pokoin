@@ -359,6 +359,7 @@ export function BulkEditBar(props) {
         </span>
         <ScanRarityPicker
           value={fieldText('foilState')}
+          game={props.game}
           keepLabel="Keep"
           disabled={disabled()}
           triggerClass="scan-bulk-picker-btn"

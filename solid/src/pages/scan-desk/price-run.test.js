@@ -149,6 +149,44 @@ test('startPriceRun prices from active daily-dump market first, then Pokoin tren
   assert.equal(saved.get('r4'), scanFallbackPricePkn(), 'no active offer and no trend: €10,000 fallback');
 });
 
+test('startPriceRun uses a listed cheapest before the €10,000 fallback', async () => {
+  const row = {
+    id: 'mtg1',
+    cardId: '837528',
+    condition: 'NM',
+    language: 'EN',
+    foilState: 'standard',
+    status: 'active',
+    pricePkn: null,
+    game: 'magic',
+  };
+  const byId = { mtg1: row };
+  const saved = new Map();
+  await startPriceRun([row], {
+    books: makeBooks(),
+    liveRow: (id) => byId[id],
+    gameOf: (entry) => entry.game,
+    compKeyOf: (entry) => `${entry.cardId}:${entry.condition}:${entry.language}:`,
+    loadMarket: async () => ({
+      ok: true,
+      prices: {
+        '837528:NM:EN:': { ctMatchedPkn: null, ctCheapestPkn: 64, pokoinCheapestPkn: null },
+      },
+    }),
+    loadSlices: async () => ({ ok: true, slices: [] }),
+    loadCheapest: async () => {
+      throw new Error('loadCheapest must not run when loadMarket already answered');
+    },
+    save: async (entry, patch) => {
+      saved.set(entry.id, patch.pricePkn);
+      return true;
+    },
+    retry: () => {},
+  });
+  assert.equal(saved.get('mtg1'), 64, 'blueprint cheapest 0.32 EUR / 64 PKN beats the €10,000 fallback');
+  assert.notEqual(saved.get('mtg1'), scanFallbackPricePkn());
+});
+
 test('startPriceRun retries instead of falling back to €10,000 when loadMarket fails transiently', async () => {
   const row = { id: 'r1', cardId: '255316', condition: 'NM', language: 'EN', foilState: 'standard', status: 'active', pricePkn: null, game: 'pokemon' };
   let retried = 0;

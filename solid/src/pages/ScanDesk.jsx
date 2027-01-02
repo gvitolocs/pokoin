@@ -42,6 +42,7 @@ import {
   candidateList,
   createPatchChain,
   cycleFinish,
+  scanFinishOptions,
   DEFAULTS,
   frameEvents,
   nextAttentionIndex,
@@ -968,12 +969,13 @@ function ScanDeskDesk(props) {
     numbers: rowNumbers(),
     slots: rowSlots(),
     isCollection: isPriceOptionalIntent(),
-    problemOf: (row) => problems()[row.id] || rowProblem(row, { intent: submitIntent(), priced: rowPriced }),
+    problemOf: (row) => problems()[row.id] || row.cardtraderError || rowProblem(row, { intent: submitIntent(), priced: rowPriced }),
     reasonOf: (row) => pricingReasons()[row.id] || '',
     pricingLabelOf: (row) => rowPricingChip(row, defaults(), pricingData(), pricingCtx()).label,
     marketPriceOf: (row) => lastSuggested.get(row.id)?.pkn ?? cheapestCache.get(String(row.cardId || '')) ?? null,
   }));
   const counts = createMemo(() => batchCounts(displayRows(), { intent: submitIntent(), priced: rowPriced }));
+  const shownCounts = createMemo(() => batchCounts(displayRows(), { intent: submitIntent(), priced: rowPriced, displayed: true }));
   /** The batch's worth, over the rows with pending patches: a typed price or
    * quantity shows at once. Never PKN — the seller reads their local currency. */
   const value = createMemo(() => batchValue(displayRows()));
@@ -2379,10 +2381,14 @@ function ScanDeskDesk(props) {
     if (cmd.target === 'defaults') {
       if (cmd.command === 'set') return setDefaults({ [cmd.field]: cmd.value });
       if (cmd.command === 'toggle') {
-        if (cmd.field === 'reverse') return setDefaults({ foilState: d.foilState === 'reverse' ? 'standard' : 'reverse' });
+        if (cmd.field === 'reverse') {
+          const finishes = scanFinishOptions(d.game || gameIdFromHost());
+          const foil = finishes.some((entry) => entry.value === 'foil') ? 'foil' : 'reverse';
+          return setDefaults({ foilState: d.foilState === foil ? 'standard' : foil });
+        }
         return setDefaults({ [cmd.field]: !d[cmd.field] });
       }
-      if (cmd.command === 'cycleFinish') return setDefaults({ foilState: cycleFinish(d.foilState) });
+      if (cmd.command === 'cycleFinish') return setDefaults({ foilState: cycleFinish(d.foilState, 1, scanFinishOptions(d.game || gameIdFromHost())) });
       return null;
     }
     if (cmd.target === 'draft') {
@@ -2397,14 +2403,16 @@ function ScanDeskDesk(props) {
       }
       if (cmd.command === 'toggle') {
         if (cmd.field === 'reverse') {
-          setDraft((prev) => (prev ? { ...prev, foilState: prev.foilState === 'reverse' ? 'standard' : 'reverse' } : null));
+          const finishes = scanFinishOptions(current.game || defaults().game || gameIdFromHost());
+          const foil = finishes.some((entry) => entry.value === 'foil') ? 'foil' : 'reverse';
+          setDraft((prev) => (prev ? { ...prev, foilState: prev.foilState === foil ? 'standard' : foil } : null));
           return null;
         }
         setDraft((prev) => (prev ? { ...prev, [cmd.field]: !prev[cmd.field] } : null));
         return null;
       }
       if (cmd.command === 'cycleFinish') {
-        setDraft((prev) => (prev ? { ...prev, foilState: cycleFinish(prev.foilState) } : null));
+        setDraft((prev) => (prev ? { ...prev, foilState: cycleFinish(prev.foilState, 1, scanFinishOptions(prev.game || defaults().game || gameIdFromHost())) } : null));
         return null;
       }
       return null;
@@ -2415,11 +2423,13 @@ function ScanDeskDesk(props) {
     if (cmd.command === 'set') return patchRows(ids, { [cmd.field]: cmd.value }, { label: cmd.value });
     if (cmd.command === 'toggle') {
       if (cmd.field === 'reverse') {
-        return patchRows(ids, { foilState: row.foilState === 'reverse' ? 'standard' : 'reverse' }, { label: 'Reverse' });
+        const finishes = scanFinishOptions(row.game || defaults().game || gameIdFromHost());
+        const foil = finishes.some((entry) => entry.value === 'foil') ? 'foil' : 'reverse';
+        return patchRows(ids, { foilState: row.foilState === foil ? 'standard' : foil }, { label: foil === 'foil' ? 'Foil' : 'Reverse' });
       }
       return patchRows(ids, { [cmd.field]: !row[cmd.field] }, { label: FIELD_LABEL[cmd.field] });
     }
-    if (cmd.command === 'cycleFinish') return patchRows(ids, { foilState: cycleFinish(row.foilState) }, { label: 'Rarity' });
+    if (cmd.command === 'cycleFinish') return patchRows(ids, { foilState: cycleFinish(row.foilState, 1, scanFinishOptions(row.game || defaults().game || gameIdFromHost())) }, { label: 'Rarity' });
     return null;
   }
 
@@ -3402,6 +3412,10 @@ function ScanDeskDesk(props) {
       }
       if (data.cardtrader && data.cardtrader.ok === false && !data.cardtrader.pending) {
         setError(cardtraderRefusalLine(data.cardtrader.errors, list()));
+        const refused = Array.isArray(data.cardtrader.errors) ? data.cardtrader.errors : [];
+        setProblems(Object.fromEntries(refused
+          .filter((entry) => entry?.itemId)
+          .map((entry) => [entry.itemId, entry.error || 'CardTrader refused this card.'])));
       }
       // Pricing runs once per group and once per strategy the rows named
       // (`rowPricing`); the submit stands whatever happens here.
@@ -3425,9 +3439,11 @@ function ScanDeskDesk(props) {
         setPricingNote({ text: lines.join('. '), failed: failed.length > 0 });
         setPricingReasons(pricingRowReasons(result, rowsNow, answers));
       }
-      rememberActiveSession('');
-      // The submitted tab is no longer open: the strip must stop offering it.
-      void loadOpenTabs();
+      if (data.batch?.status === 'submitted') {
+        rememberActiveSession('');
+        // The submitted tab is no longer open: the strip must stop offering it.
+        void loadOpenTabs();
+      }
       const snapshot = await scanApi.batch(t, b.id);
       if (!live()) return;
       dispatch({ type: 'items', items: snapshot.items });
@@ -3873,7 +3889,7 @@ function ScanDeskDesk(props) {
             when={queueFilterOn()}
             fallback={(
               <>
-                <strong>{counts().cards}</strong> {counts().cards === 1 ? 'card' : 'cards'} · {counts().rows} {counts().rows === 1 ? 'row' : 'rows'}
+                <strong>{shownCounts().cards}</strong> {shownCounts().cards === 1 ? 'card' : 'cards'} · {shownCounts().rows} {shownCounts().rows === 1 ? 'row' : 'rows'}
               </>
             )}
           >
@@ -4051,6 +4067,7 @@ function ScanDeskDesk(props) {
             currencyCtx={pricingCtx()}
             boxes={knownBoxes()}
             defaults={defaults()}
+            game={defaults().game}
             resolveBoxCursor={resolveBulkBoxCursor}
             onPopoversChange={setBulkPopoversOpen}
             api={(api) => { bulkBar = api; }}
@@ -4139,7 +4156,7 @@ function ScanDeskDesk(props) {
             remapTried={remapTried}
             batchKey={() => batch()?.id || ''}
             emptyText={queueEmptyText}
-            problemOf={(row) => problems()[row.id] || rowProblem(row, { intent: submitIntent(), priced: rowPriced })}
+            problemOf={(row) => problems()[row.id] || row.cardtraderError || rowProblem(row, { intent: submitIntent(), priced: rowPriced })}
             priceOnLoadOf={(row) => rowPriced(row)}
             chipOf={(row) => rowPricingChip(row, defaults(), pricingData(), pricingCtx())}
             marketOf={(row) => (accountSilver() ? marketRefForRow(row, defaults(), pricingData()) : null)}
@@ -4394,7 +4411,7 @@ function ScanDeskDesk(props) {
                 index={rowNumbers().get(row().id)}
                 focused={row().id === focusId()}
                 selected={selection().has(row().id)}
-                problem={problems()[row().id] || rowProblem(row(), { intent: submitIntent(), priced: rowPriced })}
+                problem={problems()[row().id] || row().cardtraderError || rowProblem(row(), { intent: submitIntent(), priced: rowPriced })}
                 priceOnLoad={rowPriced(row())}
                 picked={picked().has(row().id)}
                 onTogglePick={!closed() ? (opts) => togglePicked(row().id, opts) : undefined}

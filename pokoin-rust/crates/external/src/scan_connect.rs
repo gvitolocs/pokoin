@@ -1616,6 +1616,11 @@ pub fn item_view(row: &Value) -> Value {
     view["pricing"] = clean_row_pricing(row.get("pricing").unwrap_or(&Value::Null));
     view["game"] = json!(explicit_game);
     view["photoUrls"] = json!(row_photo_urls(row));
+    view["cardtraderError"] = json!(row
+        .get("recognition")
+        .and_then(|recognition| recognition.get("cardtraderError"))
+        .and_then(Value::as_str)
+        .unwrap_or(""));
     view
 }
 
