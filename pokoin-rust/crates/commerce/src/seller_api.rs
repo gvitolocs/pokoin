@@ -602,6 +602,7 @@ pub async fn issue_grant(
 /// approved, and the next poll gets the token as soon as one of them runs out or is revoked. A tool
 /// grant has no webhook, so it has no shared secret — the column holds JSON null, and `connect`
 /// answers without it.
+#[allow(clippy::result_large_err)]
 pub async fn issue_tool_grant(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     uid: &str,

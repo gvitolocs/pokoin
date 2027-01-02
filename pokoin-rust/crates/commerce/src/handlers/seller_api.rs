@@ -2762,9 +2762,10 @@ fn count_unchecked() -> Response {
         })),
     )
         .into_response();
-    response
-        .headers_mut()
-        .insert(header::RETRY_AFTER, HeaderValue::from(api::WRITE_COUNT_RETRY));
+    response.headers_mut().insert(
+        header::RETRY_AFTER,
+        HeaderValue::from(api::WRITE_COUNT_RETRY),
+    );
     response
 }
 
