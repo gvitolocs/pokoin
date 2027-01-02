@@ -48,6 +48,15 @@ export function takeCode(storage, at = Date.now()) {
   return code && age >= 0 && age <= CODE_KEEP_MS ? code : '';
 }
 
+/** Once the ask is answered the kept code is of no use to anybody. */
+export function dropCode(storage) {
+  try {
+    storage?.removeItem(CODE_KEY);
+  } catch (_) {
+    // private mode keeps nothing anyway
+  }
+}
+
 /** What the person may choose: selling is offered only when the tool asked for it. */
 export function accessChoices(asked) {
   return asked === 'sell' ? ['read', 'sell'] : ['read'];

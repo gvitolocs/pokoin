@@ -7,6 +7,7 @@ import {
   askedDays,
   askerName,
   dayChoices,
+  dropCode,
   grantNote,
   keepCode,
   lowerAccess,
@@ -41,6 +42,16 @@ test('a kept record that is not a code is read as none', () => {
   for (const raw of ['', 'not json', 'null', '{}', JSON.stringify({ code: 'short' }), JSON.stringify({ code: '../x' }), JSON.stringify({ code: CODE })]) {
     assert.equal(takeCode(store({ [CODE_KEY]: raw }), 10), '', raw);
   }
+});
+
+test('an answered ask leaves no code behind', () => {
+  const bag = store();
+  keepCode(bag, CODE);
+  dropCode(bag);
+  assert.deepEqual(bag.keys(), []);
+  dropCode(store({ [CODE_KEY]: CODE }));
+  dropCode(null);
+  dropCode({ removeItem: () => { throw new Error('private mode'); } });
 });
 
 test('a store that cannot be written is no problem', () => {
