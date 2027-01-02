@@ -177,6 +177,9 @@ async fn a_listing_is_stored_under_the_catalog_that_holds_its_card() {
     run_sql(&main, seller_schema::LISTING_REVISION_SQL).await;
     // 182's columns, and only they: see `tests/support/seller_schema.rs` for why not the whole file.
     run_sql(&main, &seller_schema::columns_of_182()).await;
+    // 199 after them: `authenticate` asks every grant for its own end date, so a schema without the
+    // column answers no token at all.
+    run_sql(&main, seller_schema::TOOL_SIGN_IN_SQL).await;
     for pool in [&main, &bss, &wow] {
         run_sql(pool, CATALOG_SQL).await;
     }

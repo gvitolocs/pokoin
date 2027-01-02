@@ -52,7 +52,7 @@ const OUTBOX_SQL: &str = include_str!("../../../../scripts/sql/096_marketplace_o
 const GRANTS_SQL: &str = include_str!("../../../../scripts/sql/115_seller_api_grants.sql");
 const KEY_BINDING_SQL: &str =
     include_str!("../../../../scripts/sql/166_seller_api_key_binding.sql");
-const TOOL_SQL: &str = include_str!("../../../../scripts/sql/199_tool_sign_ins.sql");
+const TOOL_SQL: &str = seller_schema::TOOL_SIGN_IN_SQL;
 const PHONE_SQL: &str = include_str!("../../../../scripts/sql/195_device_sign_ins.sql");
 
 const TERMINAL: &str = "pokoin-cli 1.4";

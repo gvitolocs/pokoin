@@ -232,6 +232,9 @@ async fn a_grant_connects_sets_stock_lists_and_hears_every_event() {
            where delivered_at is null;",
     )
     .await;
+    // 199, last of the ones that name the grants table: `authenticate` asks every grant for its own
+    // end date, so a schema without the column answers no token at all.
+    run_sql(&pool, seller_schema::TOOL_SIGN_IN_SQL).await;
     run_sql(&pool, "drop table if exists public.seller_pricing_group_members, public.seller_pricing_groups cascade;").await;
     run_sql(&pool, include_str!("../../../../scripts/sql/138_seller_pricing_groups.sql")).await;
     let mine: uuid::Uuid = sqlx::query_scalar(

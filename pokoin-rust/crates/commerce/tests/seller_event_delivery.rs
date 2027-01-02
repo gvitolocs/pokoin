@@ -53,10 +53,13 @@ const TRIGGER_SQL: &str = include_str!("../../../../scripts/sql/179_seller_event
 const BATCH_SQL: &str = include_str!("../../../../scripts/sql/182_seller_batch_delivery.sql");
 const REVERT_SQL: &str =
     include_str!("../../../../scripts/sql-reverts/182_seller_batch_delivery.revert.sql");
+/// 199, the newest file that names the grants table: what it adds is read of every grant, a
+/// hand-made one included, so a schema without it answers no token at all.
+const TOOL_SQL: &str = include_str!("../../../../scripts/sql/199_tool_sign_ins.sql");
 
 /// A schema the batched delivery runs against: the tables, the change numbers, the position, the
-/// trigger that writes an event for a listing, and the batching state.
-const SCHEMA: [&str; 7] = [
+/// trigger that writes an event for a listing, the batching state, and the grant columns of 199.
+const SCHEMA: [&str; 8] = [
     LISTINGS_SQL,
     OUTBOX_SQL,
     GRANTS_SQL,
@@ -64,6 +67,7 @@ const SCHEMA: [&str; 7] = [
     POSITION_SQL,
     TRIGGER_SQL,
     BATCH_SQL,
+    TOOL_SQL,
 ];
 
 /// The same schema without 182: the world the batch migration is written onto, and the one its revert
