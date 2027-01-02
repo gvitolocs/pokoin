@@ -206,7 +206,8 @@ impl PostgresDeviceSignInStore {
     }
 }
 
-const LEFT_MS: &str =
+/// How much of a code's life is left, in the words every statement that shows it to somebody uses.
+pub const LEFT_MS: &str =
     "greatest(0, floor(extract(epoch from expires_at - now()) * 1000))::bigint as left_ms";
 
 #[async_trait::async_trait]
