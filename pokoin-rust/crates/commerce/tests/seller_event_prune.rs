@@ -41,9 +41,12 @@ const REVISION_SQL: &str = include_str!("../../../../scripts/sql/171_listing_rev
 const POSITION_SQL: &str = include_str!("../../../../scripts/sql/178_seller_event_position.sql");
 const TRIGGER_SQL: &str = include_str!("../../../../scripts/sql/179_seller_event_trigger.sql");
 const BATCH_SQL: &str = include_str!("../../../../scripts/sql/182_seller_batch_delivery.sql");
+/// 199, the newest file that names the grants table: what it adds is read of every grant, a
+/// hand-made one included, so a schema without it answers no token at all.
+const TOOL_SQL: &str = include_str!("../../../../scripts/sql/199_tool_sign_ins.sql");
 
 /// A schema the retention job of the delivery worker runs against.
-const SCHEMA: [&str; 7] = [
+const SCHEMA: [&str; 8] = [
     LISTINGS_SQL,
     OUTBOX_SQL,
     GRANTS_SQL,
@@ -51,6 +54,7 @@ const SCHEMA: [&str; 7] = [
     POSITION_SQL,
     TRIGGER_SQL,
     BATCH_SQL,
+    TOOL_SQL,
 ];
 
 const SELLER: &str = "seller-1";

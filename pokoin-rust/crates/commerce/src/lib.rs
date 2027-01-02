@@ -50,6 +50,8 @@ pub mod seller_api;
 pub mod seller_cache;
 pub mod state;
 pub mod store;
+/// Connecting a command line tool to an account: the code, its rules and its storage.
+pub mod tool_sign_in;
 
 pub use auth::{Claims, FirebaseVerifier, TokenVerifier};
 pub use firestore::{FirestoreClient, FirestoreWrite, ServiceAccount, StructuredQuery};
@@ -168,6 +170,28 @@ pub fn router(state: DomainState) -> Router {
             post(handlers::seller_api::cardrails_connector),
         )
         .route("/api/seller-api/v1", post(handlers::seller_api::seller_api_v1))
+        // a command line tool asks to be connected, and the person answers in their browser:
+        // `docs/TOOL_SIGN_IN.md`. Small bodies, and nothing here may be cached.
+        .route(
+            "/api/tool-sign-in/start",
+            post(handlers::tool_sign_in::start).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/api/tool-sign-in/poll",
+            post(handlers::tool_sign_in::poll).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/api/tool-sign-in/look",
+            post(handlers::tool_sign_in::look).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/api/tool-sign-in/answer",
+            post(handlers::tool_sign_in::answer).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/api/tool-sign-in/end",
+            post(handlers::tool_sign_in::end).layer(DefaultBodyLimit::max(1024)),
+        )
         // pricer: a pricing group (or a strategy on chosen listings) applied
         .route("/api/marketplace-pricing-groups/apply", post(handlers::pricer::apply_post))
         .route(

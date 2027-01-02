@@ -53,6 +53,29 @@ pub fn is_secret(value: &str) -> bool {
     is_token(value, SECRET_LEN)
 }
 
+/// The two secrets of a request that is answered somewhere else: the code, which is shown around (a QR, a screen), and
+/// the secret, which only the caller keeps and which is what collects the answer. `tool_sign_ins` asks for the same
+/// pair, so the lengths of the two are one rule and not two.
+pub fn new_code_and_secret() -> (String, String) {
+    (random_text::<CODE_BYTES>(), random_text::<SECRET_BYTES>())
+}
+
+/// Three two-digit numbers, two of them nonsense, with the right one in a shuffled place: the person taps one out of
+/// three, so a screenshot or a shoulder-glance at the screen is not enough to answer for them.
+pub fn three_numbers() -> (i64, [i64; 3]) {
+    let mut rng = rand::thread_rng();
+    let mut numbers = [0i64; 3];
+    for (slot, pick) in numbers
+        .iter_mut()
+        .zip(rand::seq::index::sample(&mut rng, 90, 3))
+    {
+        *slot = 10 + pick as i64;
+    }
+    let number = numbers[0];
+    numbers.shuffle(&mut rng);
+    (number, numbers)
+}
+
 /// What `start` hands to the computer, and the row it leaves behind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewDeviceSignIn {
@@ -73,18 +96,8 @@ pub struct DeviceSignInRow {
 }
 
 pub fn new_device_sign_in(user_agent: &str, country: &str) -> NewDeviceSignIn {
-    let code = random_text::<CODE_BYTES>();
-    let secret = random_text::<SECRET_BYTES>();
-    let mut rng = rand::thread_rng();
-    let mut numbers = [0i64; 3];
-    for (slot, pick) in numbers
-        .iter_mut()
-        .zip(rand::seq::index::sample(&mut rng, 90, 3))
-    {
-        *slot = 10 + pick as i64;
-    }
-    let number = numbers[0];
-    numbers.shuffle(&mut rng);
+    let (code, secret) = new_code_and_secret();
+    let (number, numbers) = three_numbers();
     NewDeviceSignIn {
         row: DeviceSignInRow {
             code_hash: code_hash(&code),
@@ -193,7 +206,8 @@ impl PostgresDeviceSignInStore {
     }
 }
 
-const LEFT_MS: &str =
+/// How much of a code's life is left, in the words every statement that shows it to somebody uses.
+pub const LEFT_MS: &str =
     "greatest(0, floor(extract(epoch from expires_at - now()) * 1000))::bigint as left_ms";
 
 #[async_trait::async_trait]

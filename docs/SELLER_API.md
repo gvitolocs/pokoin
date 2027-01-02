@@ -14,7 +14,7 @@ delivery worker) and `handlers/seller_api.rs` (routes). Schema:
 | | Sign-in | Seller API grant |
 | --- | --- | --- |
 | What it is | Firebase ID token | `pkn_` + 43 characters, created in Profile → **Card Rails & API tokens** |
-| Lifetime | 1 hour, refreshed by the app | Until the seller revokes it |
+| Lifetime | 1 hour, refreshed by the app | Until the seller revokes it; a tool's own token also stops on its day |
 | Can do | Everything the seller can | Read and set stock, list cards, read sales, set its webhook |
 | Cannot do | — | Spend or move PKN, read buyers or addresses, change the account, create tokens |
 | Stored as | Not stored | sha256 only; shown once at creation |
@@ -24,7 +24,10 @@ unrelated to the seller's CardTrader API token, which Pokoin only ever sends
 to CardTrader.
 
 Scopes: a grant created for Card Rails has `cardrails:stock`; any other app
-gets `seller:stock`. A seller holds at most 10 live grants.
+gets `seller:stock`. A grant that a command line tool connected through
+[Connecting a command line tool](TOOL_SIGN_IN.md) has `tool:read` or
+`tool:sell`, and nothing else can be given that scope: a token created by hand
+is `seller:stock` however it is named. A seller holds at most 10 live grants.
 
 "Accedi con Pokoin" in Card Rails also issues one: the Card Rails API passes
 `"grant": true` to `POST /api/cardrails-token`, and the answer carries
@@ -38,7 +41,12 @@ needs that variable (it already has it for CardTrader).
 
 ## Managing grants (signed-in seller)
 
-`GET /api/seller-api-grants` → `{ grants: [{ id, client, label, scope, tokenPrefix, webhookUrl, createdAt, lastUsedAt, batchDelivery, createdListingCount }] }`
+`GET /api/seller-api-grants` → `{ grants: [{ id, client, label, scope, tokenPrefix, webhookUrl, createdAt, lastUsedAt, batchDelivery, createdListingCount, access, expiresAt }] }`
+
+`access` (`read`, `sell`) and `expiresAt` are set only on a token a command line
+tool connected, and are `null` on every other grant: they are what tells a person
+reading the page which tokens are limited ones. An expired token is listed until
+it is revoked, and answers nothing.
 
 `createdListingCount` is how many of the seller's live listings that token
 created (`binding = 'created'` key, `source = pokoin_user_listing`, never pushed
@@ -55,6 +63,46 @@ what **Remove its listings** would take down.
 | `test` | `id` | Queues a `webhook.test` event for that grant |
 | `unlist-created` | `id` | `{ ok: true, unlisted }` — takes off the shelf only the live listings that token created. Its CardTrader imports, Scan Desk batches, and any listing that carries a `ct:` id are never touched. The token may be live or already revoked; a repeat unlists 0. |
 
+## A token that a tool connected
+
+A `tool:read` or `tool:sell` grant is not created here: it is the answer of the
+last poll of [Connecting a command line tool](TOOL_SIGN_IN.md), and `create`
+makes neither of the two scopes. It differs from any other grant in three ways.
+
+**Its actions are a list, not a scope word.** Everything a tool may ask for is
+decided once, next to the dispatch, and an action that is not on the list is
+refused before it is run:
+
+| Scope | May ask for |
+| --- | --- |
+| `tool:read` | `connect`, `info`, `pricing-groups`, `price-quote`, `locations`, `listings`, `reconcile`, `sold-prices`, `sales`, `events` |
+| `tool:sell` | those, plus `stock`, `list`, `update`, `unlist` |
+| neither | `scan-settings`, `cm-undercut`, `pricing-strategy-save`, `pricing-strategy-delete`, `webhook` |
+
+Anything else — the actions above, and an action Pokoin does not have at all — is
+`403` with `code: "seller_api/wrong-scope"`, which is also the answer of the day a
+new action is added: a tool is given what it asked for and nothing by default. A
+tool token is refused by `POST /api/cardrails/connector`, which asks for a
+`cardrails:stock` grant, and it has no webhook and no signing secret: its `connect`
+answers `access` and `expiresAt` where another grant answers `webhookUrl` and
+`sharedSecret`, and the `webhook` action is not its to ask.
+
+**It stops on its own day.** Past `expiresAt`, the token is answered exactly as a
+revoked one — `401` with `code: "seller_api/invalid-token"` — so a tool is never
+told which of the two happened, and it holds no place of the seller's ten.
+
+**It has a day of writes.** A `tool:sell` token may change the shop 500 times per
+UTC day. The count is taken by one conditional update before the write runs, so two
+writes that arrive together cannot both pass the cap, and a read never counts. The
+501st change is refused with:
+
+```json
+{ "error": "This token made its writes for today.", "code": "seller_api/daily-limit", "retryAfterSeconds": 31276 }
+```
+
+and `Retry-After: 31276`, the seconds until midnight UTC, when the count starts
+again. A `tool:read` token can make no write to be counted.
+
 ## Connector (the app, with its grant)
 
 `POST /api/cardrails/connector` — `cardrails:stock` grants only. This is the
@@ -66,7 +114,7 @@ Header `Authorization: Bearer pkn_…`, JSON body `{ "action": … }`:
 
 | action | Body | Answer |
 | --- | --- | --- |
-| `connect` / `info` | — | `{ scope, client, accountRef, accountName, cardmarketLinked: false, webhookUrl, sharedSecret, locations }` |
+| `connect` / `info` | — | `{ scope, client, accountRef, accountName, cardmarketLinked: false, webhookUrl, sharedSecret, locations }`; a tool's own token answers `access` and `expiresAt` in place of the last two |
 | `scan-settings` | — | `{ batchId, scanSettings }` — latest open (otherwise latest submitted) scan batch defaults, normalized for Card Rails; read-only and seller-scoped. Includes game, language, finish, condition, flags, quantity, merge policy and the exact location/stack/start position. Also `pricingGroupId` and `pricingStrategyId` (string or null, at most one set): the batch's pricing. |
 | `pricing-groups` | — | `{ groups: [{ id, name, strategyId, strategyName, summary, autoDaily, listingCount }], strategies: [{ id, name, summary }] }` — the seller's pricing groups and named strategies, for a tool's pricing picker before a batch is loaded |
 | `price-quote` | `items` (≤ 500, as `list`), `pricingGroupId?` / `pricingStrategyId?` (also per item) | `{ quotes: [{ itemId, strategyId, pricingGroupId, status, compPkn, askPkn, pricePkn, priceEurCents }], pknPerEurCent }`: what the pricer would price each row at; read-only. [pricer-cardrails-contract.md](pricer-cardrails-contract.md) |

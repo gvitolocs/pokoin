@@ -49,6 +49,9 @@ pub struct Inner {
     /// otherwise they come from the environment, as the outbox paths read them
     /// today.
     pub cardtrader_access: Option<(Arc<dyn FirestoreStore>, CardTraderClient)>,
+    /// Where a tool's code lives (`tool_sign_ins`). Postgres in production; a test injects the
+    /// in-memory one so the exchange can be run without a database.
+    pub tool_sign_in_store: Option<Arc<dyn crate::tool_sign_in::ToolSignInStore>>,
 }
 
 /// A satellite game's read/write pools.
@@ -101,6 +104,7 @@ impl DomainState {
                 firestore,
                 cardtrader: Arc::new(crate::cardtrader::UnavailableCardTrader),
                 cardtrader_access: None,
+                tool_sign_in_store: None,
             }),
         }
     }
@@ -141,6 +145,7 @@ impl DomainState {
                 firestore,
                 cardtrader: Arc::new(crate::cardtrader::UnavailableCardTrader),
                 cardtrader_access: None,
+                tool_sign_in_store: None,
             }),
         }
     }
@@ -266,6 +271,27 @@ impl DomainState {
                 ApiError::internal("Firebase Admin credentials are not configured.")
             })?);
         Ok((firestore, CardTraderClient::new()))
+    }
+
+    /// Where a tool's code lives. Every write of the exchange goes through it, including the token
+    /// that a collected code writes, so both happen on the writer.
+    pub fn tool_sign_in_store(&self) -> Arc<dyn crate::tool_sign_in::ToolSignInStore> {
+        if let Some(store) = self.inner.tool_sign_in_store.as_ref() {
+            return store.clone();
+        }
+        Arc::new(crate::tool_sign_in::PostgresToolSignInStore::new(
+            self.inner.write_db.clone(),
+        ))
+    }
+
+    /// Replace where a tool's code lives (tests).
+    pub fn with_tool_sign_in_store(
+        mut self,
+        store: Arc<dyn crate::tool_sign_in::ToolSignInStore>,
+    ) -> Self {
+        let inner = Arc::get_mut(&mut self.inner).expect("unshared state");
+        inner.tool_sign_in_store = Some(store);
+        self
     }
 
     /// Backwards-compatible alias for [`DomainState::write_db`].

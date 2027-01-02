@@ -21,15 +21,23 @@
 pub const LISTING_REVISION_SQL: &str =
     include_str!("../../../../../scripts/sql/171_listing_revision.sql");
 
-/// 171, 178, 179 and 182, in the order they are applied, after 096, 115 and 166. The order is not a
+/// 199: the day a tool's token stops, and its day of writes. `authenticate` and the count of ten read
+/// `expires_at` of **every** grant, a hand-made one included, so a schema built from 115 alone cannot
+/// answer a token at all — not because a hand-made grant has an end, but because the column it says
+/// `null` in is not there.
+pub const TOOL_SIGN_IN_SQL: &str = include_str!("../../../../../scripts/sql/199_tool_sign_ins.sql");
+
+/// 171, 178, 179, 182 and 199, in the order they are applied, after 096, 115 and 166. The order is not a
 /// style: 179 keys an event by the change number 171 gives a listing and by the position 178 gives the
 /// log, and it refuses to run without either, and 182 replaces 179's function and refuses to run
-/// without that.
-pub const LATER: [&str; 4] = [
+/// without that. 199 stands last because it is the only one that touches `seller_api_grants` after 115
+/// and does not care what the event log looks like.
+pub const LATER: [&str; 5] = [
     LISTING_REVISION_SQL,
     include_str!("../../../../../scripts/sql/178_seller_event_position.sql"),
     include_str!("../../../../../scripts/sql/179_seller_event_trigger.sql"),
     BATCH_DELIVERY_SQL,
+    TOOL_SIGN_IN_SQL,
 ];
 
 const BATCH_DELIVERY_SQL: &str =

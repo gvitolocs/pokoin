@@ -321,7 +321,8 @@ impl CardRailsCodeStore for PostgresCardRailsCodeStore {
     }
 
     /// One statement: under the live-grant limit (hand-made grants only, the
-    /// one being replaced does not count), the old sign-in grant is revoked
+    /// one being replaced does not count, and a token whose own day has passed
+    /// holds no place either), the old sign-in grant is revoked
     /// (its undelivered webhooks dropped, as `revoke` does) and the new one
     /// inserted. At the limit nothing changes, so the old grant keeps working.
     ///
@@ -340,7 +341,8 @@ impl CardRailsCodeStore for PostgresCardRailsCodeStore {
             .query_json(
                 "with allowed as ( \
                    select count(*) < $8 as ok from public.seller_api_grants where seller_uid = $1 \
-                   and revoked_at is null and not (client = $2 and label = $3)), \
+                   and revoked_at is null and (expires_at is null or expires_at > now()) \
+                   and not (client = $2 and label = $3)), \
                  revoked as ( \
                    update public.seller_api_grants set revoked_at = now(), webhook_url = '' \
                    where seller_uid = $1 and client = $2 and label = $3 and revoked_at is null \

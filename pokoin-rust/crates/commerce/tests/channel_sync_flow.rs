@@ -199,6 +199,9 @@ async fn a_box_syncs_listings_and_a_channel_sale_is_not_a_pokoin_sale() {
     // function, which wants the product links this listings table does not have. See
     // `tests/support/seller_schema.rs`.
     run_sql(&pool, &seller_schema::columns_of_182()).await;
+    // 199 after them: `authenticate` asks every grant for its own end date, so a schema without the
+    // column answers no token at all.
+    run_sql(&pool, seller_schema::TOOL_SIGN_IN_SQL).await;
     run_sql(&pool, include_str!("../../../../scripts/sql/127_channel_sync.sql")).await;
     run_sql(&pool, include_str!("../../../../scripts/sql/128_channel_synced_audit.sql")).await;
     run_sql(&pool, TRIGGER_SQL).await;

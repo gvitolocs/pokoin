@@ -48,6 +48,9 @@ const FLOOR_REVERT: &str =
 const MIGRATION: &str = include_str!("../../../../scripts/sql/181_cardtrader_link_trigger.sql");
 const REVERT: &str =
     include_str!("../../../../scripts/sql-reverts/181_cardtrader_link_trigger.revert.sql");
+/// 199, the newest file that names the grants table: what it adds is read of every grant, a
+/// hand-made one included, so a schema without it answers no token at all.
+const TOOL_SQL: &str = include_str!("../../../../scripts/sql/199_tool_sign_ins.sql");
 
 const SELLER: &str = "seller-1";
 const OTHER: &str = "seller-2";
@@ -79,13 +82,14 @@ struct Db {
 }
 
 /// The files every case starts from, 181 included unless the case is about applying it.
-const SCHEMA: [&str; 6] = [
+const SCHEMA: [&str; 7] = [
     LISTINGS_SQL,
     OUTBOX_SQL,
     GRANTS_SQL,
     REVISION_SQL,
     POSITION_SQL,
     EVENT_SQL,
+    TOOL_SQL,
 ];
 
 /// A throwaway database with these files applied in order, as the operator runs them.

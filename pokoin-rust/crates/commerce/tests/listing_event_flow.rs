@@ -44,6 +44,7 @@ const OUTBOX_SQL: &str = include_str!("../../../../scripts/sql/096_marketplace_o
 const GRANTS_SQL: &str = include_str!("../../../../scripts/sql/115_seller_api_grants.sql");
 const REVISION_SQL: &str = include_str!("../../../../scripts/sql/171_listing_revision.sql");
 const POSITION_SQL: &str = include_str!("../../../../scripts/sql/178_seller_event_position.sql");
+const TOOL_SQL: &str = include_str!("../../../../scripts/sql/199_tool_sign_ins.sql");
 const POSITION_REVERT: &str =
     include_str!("../../../../scripts/sql-reverts/178_seller_event_position.revert.sql");
 const MIGRATION: &str = include_str!("../../../../scripts/sql/179_seller_event_trigger.sql");
@@ -134,13 +135,14 @@ struct Db {
 }
 
 /// The files every case starts from: the tables, the change numbers of 171, the event position
-/// of 178.
-const SCHEMA: [&str; 5] = [
+/// of 178, the grant columns of 199.
+const SCHEMA: [&str; 6] = [
     LISTINGS_SQL,
     OUTBOX_SQL,
     GRANTS_SQL,
     REVISION_SQL,
     POSITION_SQL,
+    TOOL_SQL,
 ];
 
 /// A throwaway database with the seller-API tables and the trigger of 179 on the listing table,
