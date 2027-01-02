@@ -90,7 +90,7 @@ test('a satellite wordmark stays API-stamped: never the Pokémon logo tree', () 
     assert.equal(expansionLogoSrc({ slug: 'base-set-2', name: 'Base Set 2' }), '');
     assert.equal(
       expansionLogoSrc({ slug: 'op01', logoImageUrl: 'https://cdn.pokoin.com/magic/logos/op01.png' }),
-      'https://cdn.pokoin.com/magic/logos/op01.png?v=hd2',
+      'https://cdn.pokoin.com/magic/logos/op01.png?v=hd3',
     );
     // A Pokémon-only wordmark slug must not leak onto a satellite set.
     assert.equal(expansionLogoSrc({ slug: 'scarlet-and-violet' }), '');
@@ -131,7 +131,7 @@ test('Pokémon wordmarks still come from the stamped slug tables', () => {
   onPath('/pokemon/marketplace/sets', () => {
     assert.equal(
       expansionLogoSrc({ slug: 'scarlet-and-violet' }),
-      '/card-images/expansions/wordmarks/scarlet-and-violet.png?v=hd2',
+      '/card-images/expansions/wordmarks/scarlet-and-violet.png?v=hd3',
     );
     assert.equal(expansionLogoSrc({ slug: 'no-such-set' }), '');
     assert.equal(expansionLogoSrc({}), '');
@@ -143,12 +143,12 @@ test('McDonald\'s Collection 2026 carries printed M26 set badge code', async () 
   assert.equal(codes['mcdonald-s-collection-2026'], 'M26');
 });
 
-test('expansionLogoSrc and promoLogoSrc apply hd2 cache buster once without double-versioning', async () => {
+test('expansionLogoSrc and promoLogoSrc apply hd3 cache buster once without double-versioning', async () => {
   const { promoLogoSrc } = await import('./promo-banners.js');
   onPath('/pokemon/marketplace/sets', () => {
     assert.equal(
       expansionLogoSrc({ slug: 'sv-black-star-promos' }),
-      '/card-images/expansions/logos/sv-black-star-promos.png?v=hd2',
+      '/card-images/expansions/logos/sv-black-star-promos.png?v=hd3',
     );
     assert.equal(
       expansionLogoSrc({ slug: 'sv-black-star-promos', logoImageUrl: 'https://cdn.pokoin.com/expansions/logos/151.png?v=custom' }),
@@ -156,11 +156,11 @@ test('expansionLogoSrc and promoLogoSrc apply hd2 cache buster once without doub
     );
     assert.equal(
       promoLogoSrc({ slug: 'paldea-evolved' }, { pokemon: true }),
-      '/card-images/expansions/logos/paldea-evolved.png?v=hd2',
+      '/card-images/expansions/logos/paldea-evolved.png?v=hd3',
     );
     assert.equal(
       promoLogoSrc({ slug: 'dawn-of-history', logoImageUrl: 'https://cdn.pokoin.com/battle-spirits-saga/expansions/logos/dawn-of-history.png' }),
-      'https://cdn.pokoin.com/battle-spirits-saga/expansions/logos/dawn-of-history.png?v=hd2',
+      'https://cdn.pokoin.com/battle-spirits-saga/expansions/logos/dawn-of-history.png?v=hd3',
     );
   });
 });
