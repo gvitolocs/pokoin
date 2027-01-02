@@ -13,8 +13,8 @@ use std::collections::HashMap;
 
 use axum::body::Bytes;
 use axum::extract::State;
-use axum::http::HeaderMap;
-use axum::response::Response;
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
 use serde_json::{json, Value};
 use sqlx::PgPool;
 use sqlx::Row;
@@ -28,8 +28,8 @@ use crate::state::{AuthedUser, DomainState};
 use pokoin_external::facet_store::{self, Basis, FacetPrice};
 use pokoin_external::price_check::{condition_key, Match, PriceItem};
 
-const GRANT_COLUMNS: &str =
-    "id, client, label, scope, token_prefix, webhook_url, created_at, last_used_at, batch_delivery";
+const GRANT_COLUMNS: &str = "id, client, label, scope, token_prefix, webhook_url, created_at, \
+    last_used_at, batch_delivery, expires_at";
 
 /// Listings this token created and that are still on the shelf: rows of the
 /// seller's own default source with no external listing id, bound to the grant
@@ -59,11 +59,12 @@ fn grant_json(row: &sqlx::postgres::PgRow) -> Result<Value, sqlx::Error> {
             .map(|at| json!(at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)))
             .unwrap_or(Value::Null)
     };
+    let scope = row.try_get::<String, _>("scope")?;
     Ok(json!({
         "id": row.try_get::<uuid::Uuid, _>("id")?.to_string(),
         "client": row.try_get::<String, _>("client")?,
         "label": row.try_get::<String, _>("label")?,
-        "scope": row.try_get::<String, _>("scope")?,
+        "scope": scope,
         "tokenPrefix": row.try_get::<String, _>("token_prefix")?,
         "webhookUrl": row.try_get::<String, _>("webhook_url")?,
         "createdAt": stamp("created_at"),
@@ -71,6 +72,13 @@ fn grant_json(row: &sqlx::postgres::PgRow) -> Result<Value, sqlx::Error> {
         "createdListingCount": row.try_get::<Option<i64>, _>("created_listings").ok().flatten().unwrap_or(0),
         // What the push worker sends to this grant: 100 events a batch when set (2.3).
         "batchDelivery": row.try_get::<bool, _>("batch_delivery").unwrap_or(false),
+        // A tool's own two words, and the day it stops: a person revokes it here, so they are the
+        // ones who have to be able to tell a token that ended from one that was never used.
+        "access": match api::tool_access(&scope) {
+            Some(access) => json!(access),
+            None => Value::Null,
+        },
+        "expiresAt": stamp("expires_at"),
     }))
 }
 
@@ -309,8 +317,8 @@ async fn locations(state: &DomainState, uid: &str) -> Result<Vec<Value>, ApiErro
 }
 
 /// The seller's public handle, their ship-from country, and the name their
-/// listings carry.
-async fn seller_profile(state: &DomainState, uid: &str) -> (String, String) {
+/// listings carry. Also what a tool is told whose code was answered for this account.
+pub async fn seller_profile(state: &DomainState, uid: &str) -> (String, String) {
     let mut name = String::new();
     let mut country = String::new();
     if let Ok(firestore) = state.firestore() {
@@ -343,7 +351,7 @@ async fn seller_profile(state: &DomainState, uid: &str) -> (String, String) {
 
 async fn connect(state: &DomainState, grant: &Grant) -> Result<Value, ApiError> {
     let (name, _) = seller_profile(state, &grant.seller_uid).await;
-    Ok(json!({
+    let mut out = json!({
         "ok": true,
         "scope": grant.scope,
         "client": grant.client,
@@ -351,10 +359,24 @@ async fn connect(state: &DomainState, grant: &Grant) -> Result<Value, ApiError> 
         "accountName": if name.is_empty() { "Pokoin seller".to_string() } else { name },
         // Pokoin has no Cardmarket account link; a tool must not write there.
         "cardmarketLinked": false,
-        "webhookUrl": grant.webhook_url,
-        "sharedSecret": grant.shared_secret()?,
         "locations": locations(state, &grant.seller_uid).await?,
-    }))
+    });
+    match api::tool_access(&grant.scope) {
+        // A tool registers no webhook and signs nothing, so it gets neither of those two, and gets
+        // instead the two things it cannot read anywhere else: what it may do, and its last day.
+        Some(access) => {
+            out["access"] = json!(access);
+            out["expiresAt"] = grant
+                .expires_at
+                .map(|at| json!(at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)))
+                .unwrap_or(Value::Null);
+        }
+        None => {
+            out["webhookUrl"] = json!(grant.webhook_url);
+            out["sharedSecret"] = json!(grant.shared_secret()?);
+        }
+    }
+    Ok(out)
 }
 
 /// Read-only defaults for this grant's seller, using the same normalization
@@ -2599,7 +2621,21 @@ async fn connector(state: &DomainState, headers: &HeaderMap, bytes: &Bytes, card
         return Err(ApiError::forbidden("This token is not a Card Rails grant.").with_code("seller_api/wrong-scope"));
     }
     let body = parse_json_body(bytes)?;
-    let out = match action_of(&body).as_str() {
+    let action = action_of(&body);
+    // A tool token is asked for one of two things, and gets exactly that: an action that is in no
+    // list below is not for tools at all, which is also the answer of one added later.
+    if let Some(access) = api::tool_access(&grant.scope) {
+        if !tool_allows(access, &action) {
+            return Err(ApiError::forbidden("This token was not given that right.")
+                .with_code("seller_api/wrong-scope"));
+        }
+        if TOOL_SELL_ACTIONS.contains(&action.as_str()) {
+            if let Err(wait) = api::take_write(state, grant.id).await {
+                return Ok(over_the_day(wait));
+            }
+        }
+    }
+    let out = match action.as_str() {
         "connect" | "info" => connect(state, &grant).await?,
         "scan-settings" => scan_settings(state, &grant).await?,
         "pricing-groups" => pricing_groups(state, &grant).await?,
@@ -2639,8 +2675,7 @@ async fn connector(state: &DomainState, headers: &HeaderMap, bytes: &Bytes, card
 }
 
 /// Every connector action (`connector` dispatches on these).
-#[cfg(test)]
-const ACTIONS: [&str; 19] = [
+pub const ACTIONS: [&str; 19] = [
     "connect",
     "info",
     "scan-settings",
@@ -2662,6 +2697,55 @@ const ACTIONS: [&str; 19] = [
     "events",
 ];
 
+/// What a tool that was connected for reading may ask for.
+pub const TOOL_READ_ACTIONS: [&str; 10] = [
+    "connect",
+    "info",
+    "pricing-groups",
+    "price-quote",
+    "locations",
+    "listings",
+    "reconcile",
+    "sold-prices",
+    "sales",
+    "events",
+];
+
+/// What only a tool that may sell gets, and each of which is counted against its day of writes.
+pub const TOOL_SELL_ACTIONS: [&str; 4] = ["stock", "list", "update", "unlist"];
+
+/// Connector actions that are never a tool's, whatever it asked for: these change Pokoin's own
+/// pricing, point a webhook at a host, or read another service's account.
+pub const TOOL_NONE_ACTIONS: [&str; 5] = [
+    "scan-settings",
+    "cm-undercut",
+    "pricing-strategy-save",
+    "pricing-strategy-delete",
+    "webhook",
+];
+
+fn tool_allows(access: &str, action: &str) -> bool {
+    TOOL_READ_ACTIONS.contains(&action) || (access == "sell" && TOOL_SELL_ACTIONS.contains(&action))
+}
+
+/// A tool that spent its day of writes: 429, and `Retry-After` until midnight UTC, when the count
+/// starts again. The body is the one every refusal here carries.
+fn over_the_day(wait_seconds: i64) -> Response {
+    let mut response = (
+        StatusCode::TOO_MANY_REQUESTS,
+        axum::Json(json!({
+            "error": "This token made its writes for today.",
+            "code": "seller_api/daily-limit",
+            "retryAfterSeconds": wait_seconds,
+        })),
+    )
+        .into_response();
+    response
+        .headers_mut()
+        .insert(header::RETRY_AFTER, HeaderValue::from(wait_seconds.max(1)));
+    response
+}
+
 /// The contract and the dispatch are one list: an action that works but is nowhere written is an
 /// action no tool finds. The pricing actions are written in the pricer contract, so both pages
 /// together are what an action has to be named in.
@@ -2679,6 +2763,60 @@ fn every_action_is_documented() {
             "`{action}` is dispatched but no contract page names it"
         );
     }
+}
+
+/// An action a tool can reach is decided in exactly one of the three lists, and every action the
+/// dispatch has is in one of them. A fourth list added beside these, or an action left unnamed, is a
+/// right nobody chose: `tool_allows` reads the same three, so this test is the gate on what a token
+/// that was asked for reading ends up able to do.
+#[test]
+fn every_action_is_named_for_tools_once() {
+    for action in ACTIONS {
+        let groups = [
+            TOOL_READ_ACTIONS.contains(&action),
+            TOOL_SELL_ACTIONS.contains(&action),
+            TOOL_NONE_ACTIONS.contains(&action),
+        ]
+        .iter()
+        .filter(|named| **named)
+        .count();
+        assert_eq!(
+            groups, 1,
+            "`{action}` is named by {groups} of the three tool lists"
+        );
+    }
+    for list in [
+        TOOL_READ_ACTIONS.as_slice(),
+        TOOL_SELL_ACTIONS.as_slice(),
+        TOOL_NONE_ACTIONS.as_slice(),
+    ] {
+        for action in list {
+            assert!(
+                ACTIONS.contains(action),
+                "`{action}` is listed for tools but never dispatched"
+            );
+        }
+    }
+}
+
+/// What each of the two access levels reaches, and no more: the sell list rides on top of the read
+/// one, and everything else is a `403 seller_api/wrong-scope`.
+#[test]
+fn a_tool_token_covers_its_access_and_nothing_more() {
+    for action in ACTIONS {
+        assert_eq!(
+            tool_allows("read", action),
+            TOOL_READ_ACTIONS.contains(&action),
+            "`{action}` for a token that may only read"
+        );
+        assert_eq!(
+            tool_allows("sell", action),
+            TOOL_READ_ACTIONS.contains(&action) || TOOL_SELL_ACTIONS.contains(&action),
+            "`{action}` for a token that may sell"
+        );
+    }
+    // A name that is not an action at all is not allowed either.
+    assert!(!tool_allows("sell", "everything"));
 }
 
 /// The action a connector call names. Long enough for every action: at 20

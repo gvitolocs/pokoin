@@ -34,9 +34,16 @@ pub const SCOPE_CARDRAILS: &str = "cardrails:stock";
 pub const SCOPE_STOCK: &str = "seller:stock";
 /// The TCGplayer sync box. Not a stock connector: it cannot call seller-api/v1.
 pub const SCOPE_CHANNEL_TCGPLAYER: &str = "channel:tcgplayer";
+/// What a command line tool got when its code was answered. Both stop working on their own day,
+/// neither has a webhook secret, and only the generic path accepts them (`connector_scope_ok`).
+pub const SCOPE_TOOL_READ: &str = "tool:read";
+pub const SCOPE_TOOL_SELL: &str = "tool:sell";
+pub const CLIENT_TOOL: &str = "pokoin-cli";
+/// Writes one `tool:sell` token may make in one UTC day. Reads are not counted.
+pub const TOOL_WRITES_PER_DAY: i64 = 500;
 pub const CLIENT_CARDRAILS: &str = "cardrails";
 pub const CLIENT_TCGPLAYER_BOX: &str = "tcgplayer-sync-box";
-/// Live grants one seller can hold.
+/// Live grants one seller can hold. A token whose day has passed is not one of them.
 pub const MAX_GRANTS: i64 = 10;
 /// CLAIM_SQL's `attempts < 8`.
 pub const MAX_ATTEMPTS: i32 = 8;
@@ -357,6 +364,9 @@ pub struct Grant {
     pub label: String,
     pub scope: String,
     pub webhook_url: String,
+    /// The day a token connected this way stops working. `None` is what every grant made by hand has
+    /// always had: no end, and its place among the ten.
+    pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
     shared_secret: Value,
 }
 
@@ -366,6 +376,20 @@ impl Grant {
         open_secret(&self.shared_secret)
     }
 }
+
+/// What a tool scope is worth, and `None` for every other grant: the words the CLI and the approve
+/// page use for the same pair the scope holds.
+pub fn tool_access(scope: &str) -> Option<&'static str> {
+    match scope {
+        SCOPE_TOOL_READ => Some("read"),
+        SCOPE_TOOL_SELL => Some("sell"),
+        _ => None,
+    }
+}
+
+/// A grant that still works, so the place an expired token holds is free at once:
+/// `seller_api_grants` has no worker that sweeps them.
+const LIVE_GRANTS: &str = "revoked_at is null and (expires_at is null or expires_at > now())";
 
 pub fn is_missing_table(error: &sqlx::Error) -> bool {
     error.as_database_error().and_then(|e| e.code()).as_deref() == Some("42P01")
@@ -530,15 +554,15 @@ pub async fn issue_grant(
     let token = new_token();
     let secret = new_shared_secret();
     let sealed = seal_secret(&secret)?;
-    let row = sqlx::query(
+    let row = sqlx::query(&format!(
         "insert into public.seller_api_grants (seller_uid, client, label, scope, token_hash, \
          token_prefix, shared_secret, batch_delivery) \
          select $1, $2, $3, $4, $5, $6, $7, $8 \
          where (select count(*) from public.seller_api_grants \
-         where seller_uid = $1 and revoked_at is null) < $9 \
+         where seller_uid = $1 and {LIVE_GRANTS}) < $9 \
          returning id, client, label, scope, token_prefix, webhook_url, created_at, last_used_at, \
-         batch_delivery",
-    )
+         batch_delivery, expires_at",
+    ))
     .bind(uid)
     .bind(client)
     .bind(label)
@@ -565,6 +589,93 @@ pub async fn issue_grant(
         token,
         shared_secret: secret,
     })
+}
+
+/// The token a tool gets when its code is answered, in the caller's transaction: marking the code
+/// used and writing the token are one move, so a tool that is refused halfway collects nothing and
+/// can ask again.
+///
+/// `Ok(None)` is the account being at [`MAX_GRANTS`] live tokens: the caller leaves the code
+/// approved, and the next poll gets the token as soon as one of them runs out or is revoked. A tool
+/// grant has no webhook, so it has no shared secret — the column holds JSON null, and `connect`
+/// answers without it.
+pub async fn issue_tool_grant(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    uid: &str,
+    label: &str,
+    access: &str,
+    days: i64,
+) -> Result<Option<(String, chrono::DateTime<chrono::Utc>)>, ApiError> {
+    let token = new_token();
+    let scope = if access == "sell" {
+        SCOPE_TOOL_SELL
+    } else {
+        SCOPE_TOOL_READ
+    };
+    let row = sqlx::query(&format!(
+        "insert into public.seller_api_grants (seller_uid, client, label, scope, token_hash, \
+         token_prefix, shared_secret, expires_at, writes) \
+         select $1, $2, $3, $4, $5, $6, 'null'::jsonb, \
+           now() + make_interval(days => $7::integer), 0 \
+         where (select count(*) from public.seller_api_grants \
+         where seller_uid = $1 and {LIVE_GRANTS}) < $8 \
+         returning expires_at",
+    ))
+    .bind(uid)
+    .bind(CLIENT_TOOL)
+    .bind(label)
+    .bind(scope)
+    .bind(token_hash(&token))
+    .bind(token_prefix(&token))
+    .bind(days as i32)
+    .bind(MAX_GRANTS)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(store_error)?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let expires_at = row
+        .try_get::<chrono::DateTime<chrono::Utc>, _>("expires_at")
+        .map_err(store_error)?;
+    Ok(Some((token, expires_at)))
+}
+
+/// The day's count of a tool that may sell, moved by one conditional statement: `writes_on` says
+/// which UTC day was counted, so the hundred-and-first write of a day is refused by the same
+/// statement that would have taken the hundredth, and two writes that arrive together cannot both
+/// pass the cap. Every other grant has `writes_on` null and is never asked.
+///
+/// `Err(secs)` is how long until midnight UTC, which is when the count starts again.
+pub async fn take_write(state: &DomainState, id: uuid::Uuid) -> Result<(), i64> {
+    let row = sqlx::query(
+        "with day as ( \
+           select (now() at time zone 'utc')::date as today, \
+             86400 - (floor(extract(epoch from now()))::bigint % 86400) as wait_seconds), \
+         took as ( \
+           update public.seller_api_grants as g \
+             set writes = case when g.writes_on = day.today then g.writes + 1 else 1 end, \
+                 writes_on = day.today \
+            from day \
+            where g.id = $1 and g.revoked_at is null \
+              and (g.writes_on is distinct from day.today or g.writes < $2) \
+            returning 1) \
+         select exists (select 1 from took) as took, (select wait_seconds from day) as wait_seconds",
+    )
+    .bind(id)
+    .bind(TOOL_WRITES_PER_DAY)
+    .fetch_one(state.write_db())
+    .await;
+    match row {
+        Ok(row) if row.try_get::<bool, _>("took").unwrap_or(false) => Ok(()),
+        Ok(row) => Err(row.try_get::<i64, _>("wait_seconds").unwrap_or(0)),
+        // A store that will not answer is no reason to refuse a write: the write itself reports
+        // what is wrong with it, and a count of the day is not the thing being asked for.
+        Err(error) => {
+            tracing::error!(%error, "seller_api: the daily write count failed");
+            Ok(())
+        }
+    }
 }
 
 /// An address Pokoin may post to: not this host, not a private network.
@@ -642,12 +753,14 @@ fn grant_from_row(row: &sqlx::postgres::PgRow) -> Result<Grant, sqlx::Error> {
         label: row.try_get("label")?,
         scope: row.try_get("scope")?,
         webhook_url: row.try_get("webhook_url")?,
+        expires_at: row.try_get("expires_at")?,
         shared_secret: row.try_get("shared_secret")?,
     })
 }
 
 /// The live grant behind a `Bearer pkn_…` header. Read on the writer so a
-/// revoked token stops working at once.
+/// revoked token stops working at once. A token whose day has passed is answered
+/// exactly as a revoked one is, so nobody can tell the two apart from outside.
 pub async fn authenticate(state: &DomainState, headers: &HeaderMap) -> Result<Grant, ApiError> {
     let header = headers.get("authorization").and_then(|h| h.to_str().ok());
     let token = crate::auth::bearer(header).map_err(|_| {
@@ -658,11 +771,11 @@ pub async fn authenticate(state: &DomainState, headers: &HeaderMap) -> Result<Gr
     if !token.starts_with(TOKEN_PREFIX) || token.len() > 200 {
         return Err(refused());
     }
-    let row = sqlx::query(
-        "select id, seller_uid, client, label, scope, webhook_url, shared_secret, \
+    let row = sqlx::query(&format!(
+        "select id, seller_uid, client, label, scope, webhook_url, shared_secret, expires_at, \
          (last_used_at is null or last_used_at < now() - interval '5 minutes') as stale \
-         from public.seller_api_grants where token_hash = $1 and revoked_at is null",
-    )
+         from public.seller_api_grants where token_hash = $1 and {LIVE_GRANTS}"
+    ))
     .bind(token_hash(token))
     .fetch_optional(state.write_db())
     .await
