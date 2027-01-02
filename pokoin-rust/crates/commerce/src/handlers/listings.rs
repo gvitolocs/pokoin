@@ -1699,8 +1699,17 @@ async fn update_listing_bulk_item(
     )
     .await?;
     let from_pricer = matches!(guard, super::pricer::GroupGuard::Run(_));
-    let committed =
-        write_committed(state, claims, body, &prepared, &before, outcome, from_pricer, &mut tx).await?;
+    let committed = write_committed(
+        state,
+        claims,
+        body,
+        &prepared,
+        &before,
+        outcome,
+        from_pricer,
+        &mut tx,
+    )
+    .await?;
     tx.commit().await?;
     if !committed.queued && committed.destroy {
         let _ = sync::destroy_product(
@@ -2033,7 +2042,11 @@ async fn write_committed(
     let destroy = prepared.inactive && !source.is_empty() && !leaving;
     let edit = leave.or_else(|| {
         let edit = sync::cardtrader_edit(before, &statement);
-        if from_pricer { sync::mark_pricer_edit(edit) } else { edit }
+        if from_pricer {
+            sync::mark_pricer_edit(edit)
+        } else {
+            edit
+        }
     });
     let moved = detach_product(
         tx,
@@ -2113,8 +2126,17 @@ pub(crate) async fn update_listing_written(
         guard,
     )
     .await?;
-    let committed =
-        write_committed(state, claims, body, &prepared, &before, outcome, matches!(guard, super::pricer::GroupGuard::Run(_)), &mut tx).await?;
+    let committed = write_committed(
+        state,
+        claims,
+        body,
+        &prepared,
+        &before,
+        outcome,
+        matches!(guard, super::pricer::GroupGuard::Run(_)),
+        &mut tx,
+    )
+    .await?;
     tx.commit().await?;
     let row = committed.row;
     let game = live::field(&row, "marketplace_game", 40);
@@ -2234,7 +2256,10 @@ async fn update_listing_run_price_inner(
         source,
         destroy,
         ..
-    } = write_committed(state, claims, body, &prepared, &before, outcome, true, &mut tx).await?;
+    } = write_committed(
+        state, claims, body, &prepared, &before, outcome, true, &mut tx,
+    )
+    .await?;
     tx.commit().await?;
     let game = live::field(&row, "marketplace_game", 40);
     let card_id = live::field(&row, "card_id", 80);

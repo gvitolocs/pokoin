@@ -1476,15 +1476,50 @@ mod tests {
         assert_eq!(edit_skip_reason(&doc(json!({"enabled": true, "inventorySync": {"direction": "both"}}))), None);
         // A 1-Day Ready account never gets a write, whatever the doc says.
         let one_day = json!({"enabled": true, "metadata": {"oneDayReady": true}, "inventorySync": {"direction": "both"}});
-        assert_eq!(edit_skip_reason(&doc(one_day.clone())), Some("one_day_ready"));
+        assert_eq!(
+            edit_skip_reason(&doc(one_day.clone())),
+            Some("one_day_ready")
+        );
 
-        assert_eq!(pricer_price_skip_reason(&FirestoreDoc { exists: false, data: json!({}) }), Some("not_connected"));
-        assert_eq!(pricer_price_skip_reason(&doc(json!({"enabled": false, "inventorySync": {"direction": "both"}}))), Some("not_connected"));
-        assert_eq!(pricer_price_skip_reason(&doc(json!({"enabled": true}))), None);
-        assert_eq!(pricer_price_skip_reason(&doc(json!({"enabled": true, "inventorySync": {"direction": "ct_to_pokoin"}}))), None);
-        assert_eq!(pricer_price_skip_reason(&doc(json!({"enabled": true, "inventorySync": {"direction": "pokoin_to_ct"}}))), None);
-        assert_eq!(pricer_price_skip_reason(&doc(json!({"enabled": true, "inventorySync": {"direction": "both"}}))), None);
-        assert_eq!(pricer_price_skip_reason(&doc(one_day)), Some("one_day_ready"));
+        assert_eq!(
+            pricer_price_skip_reason(&FirestoreDoc {
+                exists: false,
+                data: json!({})
+            }),
+            Some("not_connected")
+        );
+        assert_eq!(
+            pricer_price_skip_reason(&doc(
+                json!({"enabled": false, "inventorySync": {"direction": "both"}})
+            )),
+            Some("not_connected")
+        );
+        assert_eq!(
+            pricer_price_skip_reason(&doc(json!({"enabled": true}))),
+            None
+        );
+        assert_eq!(
+            pricer_price_skip_reason(&doc(
+                json!({"enabled": true, "inventorySync": {"direction": "ct_to_pokoin"}})
+            )),
+            None
+        );
+        assert_eq!(
+            pricer_price_skip_reason(&doc(
+                json!({"enabled": true, "inventorySync": {"direction": "pokoin_to_ct"}})
+            )),
+            None
+        );
+        assert_eq!(
+            pricer_price_skip_reason(&doc(
+                json!({"enabled": true, "inventorySync": {"direction": "both"}})
+            )),
+            None
+        );
+        assert_eq!(
+            pricer_price_skip_reason(&doc(one_day)),
+            Some("one_day_ready")
+        );
     }
 
     #[tokio::test]

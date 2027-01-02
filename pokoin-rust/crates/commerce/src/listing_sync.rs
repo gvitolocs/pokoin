@@ -730,12 +730,14 @@ pub const SENDING: &str = "sending";
 /// CardTrader product price even when `inventorySync.direction` is `ct_to_pokoin`.
 /// Quantity and group-leave edits are never tagged.
 pub fn mark_pricer_edit(edit: Option<Value>) -> Option<Value> {
-    let Some(mut value) = edit else {
-        return None;
-    };
+    let mut value = edit?;
     if let Some(obj) = value.as_object_mut() {
         let has_price = obj.get("pricePkn").is_some();
-        let has_qty = obj.get("quantityDelta").and_then(Value::as_i64).unwrap_or(0) != 0;
+        let has_qty = obj
+            .get("quantityDelta")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            != 0;
         let leaves = obj.get("leaveGroup") == Some(&Value::Bool(true));
         if has_price && !has_qty && !leaves {
             obj.insert("pricer".into(), json!(true));
@@ -748,7 +750,11 @@ pub fn mark_pricer_edit(edit: Option<Value>) -> Option<Value> {
 pub fn is_pricer_price_edit(edit: &Value) -> bool {
     edit.get("pricer") == Some(&Value::Bool(true))
         && edit.get("pricePkn").is_some()
-        && edit.get("quantityDelta").and_then(Value::as_i64).unwrap_or(0) == 0
+        && edit
+            .get("quantityDelta")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            == 0
         && edit.get("leaveGroup") != Some(&Value::Bool(true))
 }
 
@@ -1164,7 +1170,9 @@ pub fn start(state: &DomainState) {
 
 #[cfg(test)]
 mod off_sale_tests {
-    use super::{cardtrader_edit, facets_to_push, group_leave, is_pricer_price_edit, mark_pricer_edit};
+    use super::{
+        cardtrader_edit, facets_to_push, group_leave, is_pricer_price_edit, mark_pricer_edit,
+    };
     use serde_json::{json, Value};
 
     /// A linked listing, then the same listing paused: still linked to the
@@ -1219,16 +1227,20 @@ mod off_sale_tests {
         assert_eq!(tagged["pricer"], json!(true));
         assert!(is_pricer_price_edit(&tagged));
 
-        let with_qty = Some(json!({"productId": "481030375", "pricePkn": 9483, "quantityDelta": -1}));
+        let with_qty =
+            Some(json!({"productId": "481030375", "pricePkn": 9483, "quantityDelta": -1}));
         let untagged_qty = mark_pricer_edit(with_qty).expect("untagged qty");
         assert!(untagged_qty.get("pricer").is_none());
         assert!(!is_pricer_price_edit(&untagged_qty));
 
-        let leave = Some(json!({"productId": "481030375", "leaveGroup": true, "quantityDelta": -1}));
+        let leave =
+            Some(json!({"productId": "481030375", "leaveGroup": true, "quantityDelta": -1}));
         let untagged_leave = mark_pricer_edit(leave).expect("untagged leave");
         assert!(untagged_leave.get("pricer").is_none());
         assert!(!is_pricer_price_edit(&untagged_leave));
 
-        assert!(!is_pricer_price_edit(&json!({"productId": "481030375", "pricePkn": 9483})));
+        assert!(!is_pricer_price_edit(
+            &json!({"productId": "481030375", "pricePkn": 9483})
+        ));
     }
 }
