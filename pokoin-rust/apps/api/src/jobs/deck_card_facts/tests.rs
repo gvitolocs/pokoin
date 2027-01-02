@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use anyhow::Result;
 use serde_json::json;
 
-use super::csv::{parse_csv, Product};
+use super::csv::{load_categories, parse_csv, Product};
 use super::mapping::map_product;
 use super::matching::{
     normalize_name, normalize_number, CatalogCard, MatchedFact, Matcher, Source,
@@ -1463,4 +1463,28 @@ fn colours_come_in_one_spelling_and_only_colours() {
     assert_eq!(yugioh("EARTh"), ["Earth"]);
     assert_eq!(yugioh("DIVINE"), ["Divine"]);
     assert!(yugioh("SPELL").is_empty());
+}
+
+/// The container of the nightly run has no `gzip`, so a snapshot file is unpacked by the program.
+#[test]
+fn a_snapshot_file_is_unpacked_without_another_program() {
+    use std::io::Write;
+
+    let root = std::env::temp_dir().join(format!("deck-facts-gz-{}", std::process::id()));
+    let group = root.join("raw/68/1");
+    std::fs::create_dir_all(&group).expect("folder");
+    let file = std::fs::File::create(group.join("ProductsAndPrices.csv.gz")).expect("file");
+    let mut packed = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
+    packed
+        .write_all("productId,name,cleanName,extNumber\n7,Nami,Nami,OP01-016\n".as_bytes())
+        .expect("write");
+    packed.finish().expect("close");
+
+    let products = load_categories(&root, &[68]);
+    std::fs::write(group.join("ProductsAndPrices.csv.gz"), b"not packed").expect("broken file");
+    let broken = load_categories(&root, &[68]);
+    std::fs::remove_dir_all(&root).expect("clean up");
+
+    assert_eq!(products.expect("products")[&7].name, "Nami");
+    assert!(broken.is_err());
 }

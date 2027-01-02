@@ -2423,6 +2423,7 @@ dependencies = [
  "anyhow",
  "axum",
  "brotli",
+ "flate2",
  "hex",
  "percent-encoding",
  "pokoin-accounts",

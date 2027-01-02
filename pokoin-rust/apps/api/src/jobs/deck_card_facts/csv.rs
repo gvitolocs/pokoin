@@ -1,14 +1,12 @@
 //! Reads `ProductsAndPrices.csv.gz` files from a TCGCSV snapshot directory.
-//!
-//! Decompresses with the system `gzip` binary to avoid adding a new crate
-//! dependency to `pokoin-api`.
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use anyhow::{bail, Context, Result};
+use flate2::read::MultiGzDecoder;
 
 /// One product from a snapshot CSV, with duplicate finish rows merged.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -87,17 +85,14 @@ pub fn load_categories(snapshot_dir: &Path, categories: &[i32]) -> Result<BTreeM
     Ok(products)
 }
 
+/// In the program itself: the container the job runs in has no `gzip`.
 fn decompress_gz(path: &Path) -> Result<String> {
-    let output = Command::new("gzip")
-        .arg("-dc")
-        .arg(path)
-        .output()
-        .with_context(|| format!("spawn gzip for {}", path.display()))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        bail!("gzip -dc failed for {}: {}", path.display(), stderr.trim());
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    let file = fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
+    let mut bytes = Vec::new();
+    MultiGzDecoder::new(file)
+        .read_to_end(&mut bytes)
+        .with_context(|| format!("unpack {}", path.display()))?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Parse a TCGCSV `ProductsAndPrices.csv` document into deduplicated products.
