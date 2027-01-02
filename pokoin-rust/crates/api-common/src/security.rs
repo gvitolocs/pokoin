@@ -437,7 +437,7 @@ struct RouteLimit {
     class: LimitClass,
 }
 
-fn route_limits() -> [RouteLimit; 23] {
+fn route_limits() -> [RouteLimit; 28] {
     use LimitClass::{BestEffort, Global};
     [
         RouteLimit {
@@ -489,6 +489,48 @@ fn route_limits() -> [RouteLimit; 23] {
             limit: 240,
             window_seconds: 60,
             class: BestEffort,
+        },
+        // Connect a command line tool. The same exchange with a longer code, so the same limits; a
+        // terminal behind one office address can be several people's.
+        RouteLimit {
+            method: Method::POST,
+            path: "/api/tool-sign-in/start",
+            scope: "tool-sign-in-start-ip",
+            limit: 60,
+            window_seconds: 600,
+            class: Global,
+        },
+        RouteLimit {
+            method: Method::POST,
+            path: "/api/tool-sign-in/look",
+            scope: "tool-sign-in-look-ip",
+            limit: 30,
+            window_seconds: 600,
+            class: Global,
+        },
+        RouteLimit {
+            method: Method::POST,
+            path: "/api/tool-sign-in/answer",
+            scope: "tool-sign-in-answer-ip",
+            limit: 30,
+            window_seconds: 600,
+            class: Global,
+        },
+        RouteLimit {
+            method: Method::POST,
+            path: "/api/tool-sign-in/poll",
+            scope: "tool-sign-in-poll-ip",
+            limit: 240,
+            window_seconds: 60,
+            class: BestEffort,
+        },
+        RouteLimit {
+            method: Method::POST,
+            path: "/api/tool-sign-in/end",
+            scope: "tool-sign-in-end-ip",
+            limit: 30,
+            window_seconds: 600,
+            class: Global,
         },
         // Recognition proxies: each call is GPU/CPU work on a scan worker.
         RouteLimit {
@@ -831,6 +873,19 @@ mod tests {
         }
         // One open page polls 30 times a minute.
         let poll = route_limit(&Method::POST, "/api/device-sign-in/poll").expect("a route limit");
+        assert!(poll.limit >= 120 && poll.window_seconds == 60);
+    }
+
+    #[test]
+    fn connecting_a_tool_is_route_limited_too() {
+        for step in ["start", "look", "answer", "end"] {
+            let path = format!("/api/tool-sign-in/{step}");
+            let entry = route_limit(&Method::POST, &path).expect("a route limit");
+            assert_eq!(entry.class, LimitClass::Global, "{path}");
+            assert!(entry.limit <= 60 && entry.window_seconds == 600, "{path}");
+        }
+        // A terminal behind one office address asks every two seconds, for five minutes.
+        let poll = route_limit(&Method::POST, "/api/tool-sign-in/poll").expect("a route limit");
         assert!(poll.limit >= 120 && poll.window_seconds == 60);
     }
 
