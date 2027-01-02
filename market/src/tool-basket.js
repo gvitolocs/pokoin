@@ -10,19 +10,28 @@ export const BASKET_MAX = 50;
 /** The id `GET /api/marketplace-listings?id=` answers for. */
 const LISTING_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+/** A CardTrader offer the card page shows: sold there, so it is never a line of this basket. */
+const CARD_PAGE_ID = /^cardtrader:live:\d+$/i;
+
 /**
- * `{ lines: [{ id, copies }], unread }` in the order they came, repeats of one listing merged into the first of them.
- * `unread` counts what was dropped, so the page can say how much of the basket it could not read.
+ * `{ lines: [{ id, copies }], unread, onCardPage }` in the order they came, repeats of one listing merged into the first
+ * of them. `unread` counts what was dropped, so the page can say how much of the basket it could not read;
+ * `onCardPage` counts the cards that are sold on their card page instead, which is a different thing to say.
  */
 export function basketLines(hash) {
   const text = String(hash || '').replace(/^#/, '');
   const byId = new Map();
+  const cardPage = new Set();
   let unread = 0;
   for (const part of text.split(',')) {
     if (!part.trim()) continue;
     const at = part.lastIndexOf('x');
     const id = (at < 0 ? part : part.slice(0, at)).trim().toLowerCase();
     const copies = at < 0 ? NaN : Number(part.slice(at + 1));
+    if (CARD_PAGE_ID.test(id)) {
+      cardPage.add(id);
+      continue;
+    }
     if (!LISTING_ID.test(id) || !Number.isInteger(copies) || copies < 1 || copies > 99) {
       unread += 1;
       continue;
@@ -36,7 +45,7 @@ export function basketLines(hash) {
     unread += lines.length - BASKET_MAX;
     lines.length = BASKET_MAX;
   }
-  return { lines, unread };
+  return { lines, unread, onCardPage: cardPage.size };
 }
 
 /** `ok`, `few`, `gone`: what the live offer says about the copies this line asked for. */

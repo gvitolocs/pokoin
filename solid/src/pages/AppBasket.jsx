@@ -20,6 +20,10 @@ import { basketPreview } from './tool-preview.js';
 
 const NOT_SALE = 'No longer for sale';
 const WAITING = 'Checking…';
+const NOTHING = 'Nothing in this link could be read as a Pokoin listing.';
+
+const notRead = (count) => `${count} ${count === 1 ? 'line' : 'lines'} could not be read`;
+const cardPage = (count) => `${count} ${count === 1 ? 'card is sold on its card page' : 'cards are sold on their card page'}`;
 
 /** What the line holds today, and how much of it the cart could take. */
 function readRow(line, read) {
@@ -118,13 +122,14 @@ export default function AppBasket() {
       <div class="as-form as-basket">
         <Switch>
           <Match when={!basket.lines.length}>
-            <Said state="empty" icon="cart" title="A basket for you to check" text="Nothing in this link could be read as a Pokoin listing." />
+            <Said state="empty" icon="cart" title="A basket for you to check" text={basket.onCardPage ? cardPage(basket.onCardPage) : NOTHING} />
           </Match>
           <Match when={true}>
             <h1>A basket for you to check</h1>
             <p class="as-small">
               {kept().length} {kept().length === 1 ? 'line' : 'lines'}
-              <Show when={basket.unread}> · {basket.unread} {basket.unread === 1 ? 'line' : 'lines'} could not be read</Show>
+              <Show when={basket.unread}> · {notRead(basket.unread)}</Show>
+              <Show when={basket.onCardPage}> · {cardPage(basket.onCardPage)}</Show>
             </p>
             <ul class="as-lines">
               <For each={kept()}>

@@ -28,7 +28,21 @@ test('wrong counts and shapes of ids are left out and counted', () => {
     assert.ok(unread >= 1, hash);
   }
   // A bare id among good lines is dropped on its own.
-  assert.deepEqual(basketLines(`${A}x1,${B}`), { lines: [{ id: A, copies: 1 }], unread: 1 });
+  assert.deepEqual(basketLines(`${A}x1,${B}`), { lines: [{ id: A, copies: 1 }], unread: 1, onCardPage: 0 });
+});
+
+test('a card sold on its card page is counted apart, never read as a line', () => {
+  const live = 'cardtrader:live:481203';
+  const { lines, unread, onCardPage } = basketLines(`#${live}x2,${A}x1,${live}x3,CARDTRADER:LIVE:77`);
+  assert.deepEqual(lines, [{ id: A, copies: 1 }]);
+  assert.equal(onCardPage, 2);
+  assert.equal(unread, 0);
+});
+
+test('a card page id without digits, or with them in the wrong place, is not one', () => {
+  for (const hash of ['cardtrader:live:x2', 'cardtrader:live:', 'cardtrader:live:12ax2', 'cardtrader:123', 'live:123']) {
+    assert.deepEqual(basketLines(hash), { lines: [], unread: 1, onCardPage: 0 }, hash);
+  }
 });
 
 test('an id written in capitals is the same listing, and repeats are one line', () => {
@@ -52,7 +66,7 @@ test('a basket longer than fifty lines keeps its first fifty and says about the 
 });
 
 test('no fragment is no basket, not a line that could not be read', () => {
-  for (const hash of [undefined, '', '#', '#,', '#  ,  ']) assert.deepEqual(basketLines(hash), { lines: [], unread: 0 }, String(hash));
+  for (const hash of [undefined, '', '#', '#,', '#  ,  ']) assert.deepEqual(basketLines(hash), { lines: [], unread: 0, onCardPage: 0 }, String(hash));
 });
 
 test('a line is gone, short or whole', () => {

@@ -687,8 +687,9 @@ id = "tool-basket-check"
 name = "Buyer checks a basket a tool prepared and puts it in the cart"
 money = true
 entry = ["solid/src/pages/AppBasket.jsx", "market/src/tool-basket.js"]
-proof = ["market/src/tool-basket.test.js::a basket fragment becomes lines in the order it was written", "market/src/tool-basket.test.js::wrong counts and shapes of ids are left out and counted", "market/src/tool-basket.test.js::a basket longer than fifty lines keeps its first fifty and says about the rest", "market/src/tool-basket.test.js::a line is gone, short or whole", "market/src/tool-basket.test.js::the cart takes at most what the seller has, and nothing of a gone line", "market/src/tool-basket.test.js::the total is what would really be bought"]
-# /app/basket: only UUID listing ids and 1..99 copies are read, the rest is counted as unread, every line is looked up with
-# the same read the cart uses, and nothing is added until the person presses it. The flow is marked money because its last
-# step fills the cart, which is priced in PKN and local money.
+proof = ["market/src/tool-basket.test.js::a basket fragment becomes lines in the order it was written", "market/src/tool-basket.test.js::wrong counts and shapes of ids are left out and counted", "market/src/tool-basket.test.js::a card sold on its card page is counted apart, never read as a line", "market/src/tool-basket.test.js::a basket longer than fifty lines keeps its first fifty and says about the rest", "market/src/tool-basket.test.js::a line is gone, short or whole", "market/src/tool-basket.test.js::the cart takes at most what the seller has, and nothing of a gone line", "market/src/tool-basket.test.js::the total is what would really be bought"]
+# /app/basket: only UUID listing ids and 1..99 copies are read, the rest is counted as unread, a card sold on its card page
+# (a CardTrader live id) is counted apart and said as such, every line is looked up with the same read the cart uses, and
+# nothing is added until the person presses it. The flow is marked money because its last step fills the cart, which is
+# priced in PKN and local money.
 status = "partial"

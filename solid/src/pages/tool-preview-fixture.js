@@ -21,8 +21,8 @@ const CONNECT = {
   expired: { asked: null, end: 'expired' },
 };
 
-/** Three readable lines (whole, short, gone), one that could not be checked and two that could not be read. */
-const BASKET_FRAGMENT = `#${ID.charizard}x2,${ID.pikachu}x5,${ID.umbreon}x1,${ID.grey}x3,${ID.lost},oops`;
+/** Three readable lines (whole, short, gone), one that could not be checked, two that could not be read, one sold on its card page. */
+const BASKET_FRAGMENT = `#${ID.charizard}x2,${ID.pikachu}x5,${ID.umbreon}x1,${ID.grey}x3,${ID.lost},oops,cardtrader:live:481203x2`;
 const card = (id, name, set) => ({ cardId: id, cardName: name, setName: set });
 const BASKET_FOUND = {
   [ID.charizard]: {
