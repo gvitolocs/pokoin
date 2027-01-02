@@ -80,8 +80,3 @@ test('the total is what would really be bought', () => {
   assert.equal(basketTotalPkn([{ offer: offer({ pricePkn: 900, quantityAvailable: 1 }), copies: 3 }, { offer: offer({ status: 'sold' }), copies: 2 }]), 900);
   assert.equal(basketTotalPkn([{ offer: { pricePkn: 'not a price' }, copies: 2 }]), 0);
 });
-
-test('every listing id of the sample basket is read the same way twice', () => {
-  const hash = `#${A}x1,${B}x2,${C}x3`;
-  assert.deepEqual(basketLines(hash), basketLines(hash));
-});

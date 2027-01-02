@@ -1,0 +1,184 @@
+/*
+ * /app/basket: the lines an agent put in the address, read live. Same room and tokens as the sign-in pages
+ * (market/src/auth-stage.css); everything here starts with `as-` too.
+ */
+.as-basket {
+  gap: 14px;
+}
+.as-page .as-basket h1 {
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+}
+/* The lines scroll in their own box, so the window never gains a bar of its own. */
+.as-lines {
+  list-style: none;
+  display: grid;
+  gap: 2px;
+  max-height: min(46vh, 430px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0 -8px;
+  padding: 0 8px;
+}
+.as-line {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: center;
+  padding: 13px 0;
+  border-top: 1px solid #ffffff14;
+}
+.as-line:first-child {
+  border-top: 0;
+}
+.as-lpic, .as-nopic {
+  width: 56px;
+  height: 78px;
+  border-radius: 10px;
+  object-fit: cover;
+  box-shadow: 0 0 0 1.5px #ffffff2e;
+}
+.as-nopic {
+  display: grid;
+  place-items: center;
+  background: #ffffff0f;
+  color: #6f78a4;
+  font-size: 24px;
+}
+.as-lwhat {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  text-align: left;
+}
+.as-page .as-lwhat b {
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.as-page .as-lwhat span {
+  font-size: 13px;
+  color: #9aa2c4;
+  overflow-wrap: anywhere;
+}
+.as-page .as-lwhat em {
+  font-style: normal;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--as-sky);
+}
+.as-line.is-gone .as-lwhat em {
+  color: #ff9ab0;
+}
+.as-line.is-gone img {
+  opacity: 0.4;
+}
+.as-lmoney {
+  display: grid;
+  justify-items: end;
+  gap: 5px;
+  text-align: right;
+}
+.as-lmoney > span {
+  display: grid;
+  justify-items: end;
+  gap: 1px;
+}
+.as-page .as-lmoney > span {
+  font-size: 15px;
+  font-weight: 700;
+  color: #dfe3f2;
+}
+.as-page .as-lmoney i {
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 600;
+  color: #8d95bd;
+}
+.as-page .as-lmoney b {
+  font-size: 19px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--as-gold);
+}
+.as-lpart {
+  font-size: 12px;
+  font-weight: 700;
+  font-style: normal;
+  color: var(--as-sky);
+}
+.as-page .as-lout {
+  min-height: 36px;
+  padding: 0 11px;
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1.5px #ffffff2b;
+  color: #a7adc8;
+  font-size: 13px;
+  font-weight: 700;
+}
+.as-lout:hover {
+  background: #ff54701f;
+  box-shadow: inset 0 0 0 1.5px #ff5470;
+  color: #ffb3c0;
+}
+.as-sum {
+  display: grid;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid #ffffff24;
+}
+.as-sum > p {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.as-page .as-sum > p > span {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #8d95bd;
+}
+.as-page .as-sum b {
+  font-size: 30px;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.as-page .as-sum i {
+  font-style: normal;
+  font-size: 13px;
+  color: #8d95bd;
+}
+.as-go.as-wide .as-dots {
+  position: static;
+  display: flex;
+  gap: 9px;
+  opacity: 1;
+}
+.as-go.as-wide .as-dots i {
+  background: #2b1900;
+}
+@media (max-width: 560px) {
+  .as-lines {
+    max-height: none;
+  }
+  .as-line {
+    grid-template-columns: 46px minmax(0, 1fr);
+    gap: 12px;
+  }
+  .as-lpic, .as-nopic {
+    width: 46px;
+    height: 64px;
+  }
+  .as-lmoney {
+    grid-column: 2;
+    justify-items: start;
+    text-align: left;
+  }
+}

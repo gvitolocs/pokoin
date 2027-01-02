@@ -1,4 +1,5 @@
 import { loadMypokoinPreview } from '../pages/mypokoin-preview.js';
+import { loadToolPreview } from '../pages/tool-preview.js';
 import { lazy } from 'solid-js';
 import RedirectTo from '../pages/RedirectTo.jsx';
 
@@ -15,6 +16,8 @@ const ExtensionDownload = lazy(() => import('../pages/ExtensionDownload.jsx'));
 const ConnectCardRails = lazy(() => import('../pages/ConnectCardRails.jsx'));
 const Auth = lazy(() => import('../pages/Auth.jsx'));
 const AppSignIn = lazy(() => import('../pages/AppSignIn.jsx'));
+const AppConnect = lazy(async () => { await loadToolPreview(); return import('../pages/AppConnect.jsx'); });
+const AppBasket = lazy(async () => { await loadToolPreview(); return import('../pages/AppBasket.jsx'); });
 const CardTraderZero = lazy(async () => { await loadMypokoinPreview(); return import('../pages/CardTraderZero.jsx'); });
 const CardTraderOneDay = lazy(() => import('../pages/CardTraderOneDay.jsx'));
 const ZeroPicked = lazy(async () => { await loadMypokoinPreview(); return import('../pages/ZeroPicked.jsx'); });
@@ -50,6 +53,9 @@ export default [
   { path: '/auth', component: Auth },
   // Where the QR of the sign-in page leads: the phone's yes or no.
   { path: '/app/signin', component: AppSignIn },
+  // Where the link of a terminal tool leads: yes or no to that program, and the basket it prepared.
+  { path: '/app/connect', component: AppConnect },
+  { path: '/app/basket', component: AppBasket },
   { path: '/mypokoin/zero', component: CardTraderZero },
   { path: '/mypokoin/picked', component: ZeroPicked },
   { path: '/mypokoin/1dr', component: CardTraderOneDay },
