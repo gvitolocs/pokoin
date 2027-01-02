@@ -4416,6 +4416,16 @@
   gap: 2px;
   min-width: 0;
 }
+/* A token that came from saying yes in the terminal, marked like the tool that asked. */
+.seller-api-tool {
+  fill: none;
+  stroke: var(--yellow, #ffd33d);
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vertical-align: -2px;
+  margin-right: 4px;
+}
 .seller-api-created {
   display: grid;
   gap: 8px;

@@ -1,5 +1,6 @@
-import { createSignal, For, onSettled, Show } from 'solid-js';
+import { createMemo, createSignal, For, onSettled, Show } from 'solid-js';
 import { fetchSellerApiGrants, sellerApiGrantAction } from '@market/api.js';
+import { askerName, grantNote } from '@market/tool-connect.js';
 import CopyFeedback from '../CopyFeedback.jsx';
 import { getBearer } from '../../stores/auth.js';
 
@@ -14,7 +15,14 @@ export const SELLER_API_APPS = [
 
 export function grantAppName(grant) {
   if (grant?.client === 'cardrails') return 'Card Rails';
+  // A tool the person said yes to on their own computer is named the way that page named it.
+  if (grantNote(grant)) return askerName(grant);
   return grant?.label || grant?.client || 'App';
+}
+
+/** "looks only · until 2 Apr"; nothing for the tokens that came before a tool could be answered. */
+function grantWords(note) {
+  return [note?.access, note?.until && `until ${note.until}`].filter(Boolean).join(' · ');
 }
 
 function when(iso) {
@@ -169,47 +177,61 @@ export default function SellerApiPanel() {
       <Show when={grants()?.length}>
         <ul class="seller-api-list">
           <For each={grants()}>
-            {(grant) => (
-              <li class="seller-api-row">
-                <span class="seller-api-text">
-                  <strong>{grantAppName(grant)}</strong>
-                  <span class="setup-meta">
-                    <code>{grant.tokenPrefix}…</code>
-                    {' · '}
-                    {grant.lastUsedAt ? `last used ${when(grant.lastUsedAt)}` : 'never used'}
-                    {' · '}
-                    {grant.webhookUrl ? `webhook → ${webhookHost(grant.webhookUrl)}` : 'no webhook'}
-                    <Show when={createdCount(grant) > 0}>
+            {(grant) => {
+              const note = createMemo(() => grantNote(grant));
+              return (
+                <li class="seller-api-row">
+                  <span class="seller-api-text">
+                    <strong>
+                      <Show when={note()}>
+                        <svg class="seller-api-tool" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false">
+                          <path d="M3 5h18v14H3zM6.5 10.5l2.5 2-2.5 2M12 15h5" />
+                        </svg>
+                      </Show>
+                      {grantAppName(grant)}
+                    </strong>
+                    <span class="setup-meta">
+                      <code>{grant.tokenPrefix}…</code>
+                      <Show when={note()}>
+                        {' · '}
+                        {grantWords(note())}
+                      </Show>
                       {' · '}
-                      {plural(createdCount(grant), 'listing created', 'listings created')}
-                    </Show>
+                      {grant.lastUsedAt ? `last used ${when(grant.lastUsedAt)}` : 'never used'}
+                      {' · '}
+                      {grant.webhookUrl ? `webhook → ${webhookHost(grant.webhookUrl)}` : 'no webhook'}
+                      <Show when={createdCount(grant) > 0}>
+                        {' · '}
+                        {plural(createdCount(grant), 'listing created', 'listings created')}
+                      </Show>
+                    </span>
                   </span>
-                </span>
-                <span class="ct-connect-actions">
-                  <Show when={grant.webhookUrl}>
-                    <button
-                      type="button"
-                      class="btn ghost"
-                      disabled={busy()}
-                      onClick={() => run({ action: 'test', id: grant.id }, () => setNotice('Test webhook queued.'))}
-                    >
-                      Send test
-                    </button>
-                  </Show>
-                  <Show when={createdCount(grant) > 0}>
-                    <button
-                      type="button"
-                      class="btn ghost"
-                      disabled={busy()}
-                      onClick={() => unlistCreated(grant)}
-                    >
-                      Remove its listings
-                    </button>
-                  </Show>
-                  <button type="button" class="btn ghost" disabled={busy()} onClick={() => revoke(grant)}>Revoke</button>
-                </span>
-              </li>
-            )}
+                  <span class="ct-connect-actions">
+                    <Show when={grant.webhookUrl}>
+                      <button
+                        type="button"
+                        class="btn ghost"
+                        disabled={busy()}
+                        onClick={() => run({ action: 'test', id: grant.id }, () => setNotice('Test webhook queued.'))}
+                      >
+                        Send test
+                      </button>
+                    </Show>
+                    <Show when={createdCount(grant) > 0}>
+                      <button
+                        type="button"
+                        class="btn ghost"
+                        disabled={busy()}
+                        onClick={() => unlistCreated(grant)}
+                      >
+                        Remove its listings
+                      </button>
+                    </Show>
+                    <button type="button" class="btn ghost" disabled={busy()} onClick={() => revoke(grant)}>Revoke</button>
+                  </span>
+                </li>
+              );
+            }}
           </For>
         </ul>
       </Show>
