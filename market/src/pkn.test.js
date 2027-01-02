@@ -9,6 +9,7 @@ import {
   eurCentsFromPkn,
   fiatFromPkn,
   formatEurAndDkkFromPkn,
+  formatFiatCentsFromPkn,
   formatFiatFromPkn,
   formatLocalFromEurCents,
   formatLocalFromPkn,
@@ -50,6 +51,15 @@ test('buyer currency follows country; DK shows DKK converted from PKN', () => {
   assert.equal(formatLocalFromPkn(20, 'DKK'), '0.75 DKK (20 PKN)');
   assert.equal(formatLocalFromEurCents(650, 'DKK'), '48.75 DKK');
   assert.equal(formatEurAndDkkFromPkn(20), '0.75 DKK (20 PKN)');
+});
+
+test('a price that is about to be paid prints its cents', () => {
+  assert.equal(formatFiatCentsFromPkn(900, 'USD'), '$4.50');
+  assert.equal(formatFiatCentsFromPkn(900, 'EUR'), '€4.50');
+  assert.equal(formatFiatCentsFromPkn(40, 'DKK'), '1.50 DKK');
+  // A buyer with no currency of their own is priced in euros, like every other label here.
+  assert.equal(formatFiatCentsFromPkn(20, 'PKN'), '€0.10');
+  assert.equal(formatFiatCentsFromPkn(0, 'USD'), '');
 });
 
 test('EUR and USDT asks use 1 PKN = 0.005', () => {
