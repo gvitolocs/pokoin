@@ -9,8 +9,10 @@ const block = (path) => headerLines().split('\n\n').map((part) => part.trim().sp
 
 const page = (headers = {}) => new Response('<html></html>', { headers: { 'content-type': 'text/html', ...headers } });
 
-test('pokoin.com never shows the page where a phone says yes inside another page', () => {
-  for (const path of ['/app/signin', '/app/signin/']) {
+const TOOL_PATHS = ['/app/signin', '/app/signin/', '/app/connect', '/app/connect/', '/app/basket', '/app/basket/'];
+
+test('pokoin.com never shows the page where a phone or a tool is answered inside another page', () => {
+  for (const path of TOOL_PATHS) {
     const lines = block(path);
     assert.ok(lines.includes('X-Frame-Options: DENY'), path);
     assert.ok(lines.includes('Referrer-Policy: no-referrer'), path);
@@ -35,7 +37,7 @@ test('the rest of the site keeps one policy of its own', () => {
 });
 
 test('the origin worker follows the same rule', () => {
-  for (const path of ['/app/signin', '/app/signin/']) {
+  for (const path of TOOL_PATHS) {
     const { headers } = withAuthRobots(page({
       'content-security-policy': "base-uri 'self'; frame-ancestors 'self' chrome-extension:; script-src 'self'",
       'referrer-policy': 'strict-origin-when-cross-origin',
@@ -48,15 +50,17 @@ test('the origin worker follows the same rule', () => {
     assert.match(policy, /frame-ancestors 'none'$/);
     assert.match(policy, /script-src 'self'/);
   }
-  assert.equal(withAuthRobots(page(), '/app/signin').headers.get('content-security-policy'), "frame-ancestors 'none'");
-  assert.equal(isExtensionFramePath('/app/signin'), false);
+  for (const path of TOOL_PATHS) {
+    assert.equal(withAuthRobots(page(), path).headers.get('content-security-policy'), "frame-ancestors 'none'", path);
+    assert.equal(isExtensionFramePath(path), false, path);
+  }
 });
 
 test('/auth keeps its own rules, and other pages are left alone', () => {
   const auth = withAuthRobots(page(), '/auth').headers;
   assert.equal(auth.get('x-robots-tag'), 'noindex, nofollow');
   assert.equal(auth.get('x-frame-options'), null);
-  for (const path of ['/', '/app/return/buy', '/app/signin/x', '/marketplace']) {
+  for (const path of ['/', '/app/return/buy', '/app/signin/x', '/app/connect/x', '/app/basket/x', '/marketplace']) {
     assert.equal(withAuthRobots(page(), path).headers.get('x-robots-tag'), null, path);
   }
 });
