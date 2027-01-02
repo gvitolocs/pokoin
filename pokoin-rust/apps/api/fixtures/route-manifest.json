@@ -41,6 +41,46 @@
   "purpose": "Sign in with your phone: the signed-in phone taps the number (approve) or refuses. Firebase bearer, 20 per 10 min per uid."
  },
  {
+  "path": "/api/tool-sign-in/start",
+  "methods": [
+   "POST"
+  ],
+  "file": "new (native Rust: crates/commerce/src/handlers/tool_sign_in.rs; no Node origin)",
+  "purpose": "Connect a command line tool: pokoin-cli asks for a code, a secret and a two-digit number to show the person. No sign-in; hashes only are stored (tool_sign_ins, 5 min)."
+ },
+ {
+  "path": "/api/tool-sign-in/poll",
+  "methods": [
+   "POST"
+  ],
+  "file": "new (native Rust: crates/commerce/src/handlers/tool_sign_in.rs; no Node origin)",
+  "purpose": "Connect a command line tool: the terminal asks with code and secret whether the person has answered, and collects its seller API token once."
+ },
+ {
+  "path": "/api/tool-sign-in/look",
+  "methods": [
+   "POST"
+  ],
+  "file": "new (native Rust: crates/commerce/src/handlers/tool_sign_in.rs; no Node origin)",
+  "purpose": "Connect a command line tool: the signed-in person sees which tool, machine and country ask, what it wants to do and for how long, and three numbers. Firebase bearer, 20 per 10 min per uid."
+ },
+ {
+  "path": "/api/tool-sign-in/answer",
+  "methods": [
+   "POST"
+  ],
+  "file": "new (native Rust: crates/commerce/src/handlers/tool_sign_in.rs; no Node origin)",
+  "purpose": "Connect a command line tool: the signed-in person taps the number (approve, and only ever lower the right or the length) or refuses. Firebase bearer, 20 per 10 min per uid."
+ },
+ {
+  "path": "/api/tool-sign-in/end",
+  "methods": [
+   "POST"
+  ],
+  "file": "new (native Rust: crates/commerce/src/handlers/tool_sign_in.rs; no Node origin)",
+  "purpose": "Connect a command line tool: the token itself is the bearer and it stops working, so logging out of a machine that is being wiped still works. 200 when it was ended already."
+ },
+ {
   "path": "/api/cardrails-authorize",
   "methods": [
    "POST",

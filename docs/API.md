@@ -80,8 +80,9 @@ databases. Pokemon stays on this Pi map. Plan: [MULTIGAME_REIMPORT.md](MULTIGAME
 | `GET /api/cardtrader-status` / `GET /api/cardtrader-sync` | Connection + last sync summary |
 | `POST /api/cardtrader-sync` | Full inventory reconcile (`GET /products/export`) |
 | `POST /api/cardtrader-webhook/:uid` | Order sale stock gate → linked Pokoin qty (idempotent) |
-| `GET\|POST /api/seller-api-grants` | Signed-in seller creates and revokes API tokens for inventory apps ([SELLER_API.md](SELLER_API.md)) |
+| `GET\|POST /api/seller-api-grants` | Signed-in seller creates and revokes API tokens for inventory apps; a token's page says what it is for and when it stops ([SELLER_API.md](SELLER_API.md)) |
 | `POST /api/device-sign-in/{start,poll,look,answer}` | Sign a computer in with a phone that is already signed in: code and number, poll, what the phone sees, its answer ([SIGN_IN_WITH_PHONE.md](SIGN_IN_WITH_PHONE.md)) |
+| `POST /api/tool-sign-in/{start,poll,look,answer,end}` | Connect a command line tool to an account: the same code and number, answered into a seller API token that carries a right (read, sell) and an end date, and can be given back ([TOOL_SIGN_IN.md](TOOL_SIGN_IN.md)) |
 | `POST /api/cardrails/connector` / `POST /api/seller-api/v1` | An app with a seller's `pkn_` grant: connect, locations, listings, stock, list, sales, webhook URL. Pokoin posts signed stock and order webhooks back |
 | `GET /api/cardtrader-assets` | Signed-in seller's CardTrader 1-Day Ready inventory as dashboard assets |
 | `GET /api/cardtrader-zero` | CardTrader Zero picking list: weekly merged `paid` Zero order + `hub_pending` Zero sales, with MyPokoin locations ([CARDTRADER_ZERO.md](CARDTRADER_ZERO.md)) |
