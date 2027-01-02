@@ -403,16 +403,29 @@ export function isSetVariant(row = {}) {
     .test(`${row.slug || ''} ${row.name || ''}`);
 }
 
+/**
+ * Bust CDN `immutable` after upscaling expansion logos/wordmarks to Full HD
+ * across both CDN origins (pi-home + nezopt mirror).
+ */
+const LOGO_CACHE = 'hd1';
+
+export function withLogoCache(url) {
+  const src = String(url || '').trim();
+  if (!src) return '';
+  if (/[?&]v=/.test(src)) return src;
+  return `${src}${src.includes('?') ? '&' : '?'}v=${LOGO_CACHE}`;
+}
+
 export function expansionLogoSrc(row = {}, hostname) {
   const fromApi = String(row.logoImageUrl || '').trim();
-  if (fromApi) return fromApi;
+  if (fromApi) return withLogoCache(fromApi);
   const slug = String(row.slug || '').trim();
   if (!slug) return '';
   // Satellite TCGs never reuse Pokémon LOGO_SLUGS (Unleashed ≠ HS Unleashed).
   // Wordmarks stay API-stamped until each game’s logo tree is ingested.
   if (!isPokemonGame(hostname)) return '';
-  if (WORDMARK_SLUGS.has(slug)) return `/card-images/expansions/wordmarks/${slug}.png`;
-  if (LOGO_SLUGS.has(slug)) return `/card-images/expansions/logos/${slug}.png`;
+  if (WORDMARK_SLUGS.has(slug)) return withLogoCache(`/card-images/expansions/wordmarks/${slug}.png`);
+  if (LOGO_SLUGS.has(slug)) return withLogoCache(`/card-images/expansions/logos/${slug}.png`);
   return '';
 }
 
