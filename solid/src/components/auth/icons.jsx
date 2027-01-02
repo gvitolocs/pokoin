@@ -7,6 +7,15 @@ import { Show } from 'solid-js';
 const PATHS = {
   person: () => <path d="M12 12a4.2 4.2 0 1 0 0-8.4 4.2 4.2 0 0 0 0 8.4zM4.8 20.2a7.2 7.2 0 0 1 14.4 0" />,
   key: () => <path d="M12.5 15.5a4 4 0 1 0-4-4M8.5 11.5L19 22M16 19l2-2M13 16l2-2" />,
+  // The marks of the email form: what a field is for, and what the two buttons and the submit do.
+  lock: () => <path d="M6.5 10.5V8a5.5 5.5 0 0 1 11 0v2.5M5 10.5h14a1.5 1.5 0 0 1 1.5 1.5v7a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5v-7A1.5 1.5 0 0 1 5 10.5zM12 14.5v2.5" />,
+  at: () => <><circle cx="12" cy="12" r="4" /><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.9 7.9" /></>,
+  eye: () => <><path d="M2.5 12S6 6 12 6s9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z" /><circle cx="12" cy="12" r="3" /></>,
+  eyeOff: () => <path d="M4 4l16 16M12 6c6 0 9.5 6 9.5 6a17.4 17.4 0 0 1-2.6 3.2M6.6 8.4A16.4 16.4 0 0 0 2.5 12s3.5 6 9.5 6c1.2 0 2.3-.2 3.3-.6M9.6 10a3 3 0 0 0 4.3 4.2" />,
+  enter: () => <path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M9.5 15.5 14 12 9.5 8.5M14 12H3.5" />,
+  join: () => <path d="M10 11.5a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM3.5 20.5a6.7 6.7 0 0 1 11.2-5M17.5 14.5v7M14 18h7" />,
+  go: () => <path d="M4 12h14.5M13 7l5 5-5 5" />,
+  wallet: () => <path d="M3 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Zm13 4h4v4h-4a2 2 0 0 1 0-4Z" />,
   device: () => <path d="M7.5 4h9a1.5 1.5 0 0 1 1.5 1.5v13A1.5 1.5 0 0 1 16.5 20h-9A1.5 1.5 0 0 1 6 18.5v-13A1.5 1.5 0 0 1 7.5 4zM10.5 17.5h3" />,
   location: () => <path d="M12 21s7-5.5 7-11a7 7 0 1 0-14 0c0 5.5 7 11 7 11zM12 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z" />,
   tick: () => <path d="M4.5 12.5l5 5L20 7" />,
@@ -24,8 +33,9 @@ const PATHS = {
   sliders: () => <path d="M4 7h9M19 7h1M4 17h3M13 17h7M16 5.2a1.8 1.8 0 1 1 0 3.6 1.8 1.8 0 0 1 0-3.6M10 15.2a1.8 1.8 0 1 1 0 3.6 1.8 1.8 0 0 1 0-3.6" />,
 };
 
+/** A name that is not in the list draws nothing, so a missing mark can never stop a page. */
 export default function AuthIcon(props) {
-  return <svg class="as-i" viewBox="0 0 24 24" aria-hidden="true">{PATHS[props.name]()}</svg>;
+  return <svg class="as-i" viewBox="0 0 24 24" aria-hidden="true">{PATHS[props.name]?.() || null}</svg>;
 }
 
 /** Google's own mark, in its own colours. */
