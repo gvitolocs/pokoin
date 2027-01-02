@@ -119,15 +119,34 @@ export function currencyFromLocale(locale = '') {
   return currencyForCountry(countryFromLocale(locale));
 }
 
-/** Fiat label from the same minor units Stripe charges (EUR cents, DKK øre = cents × 7.5). */
-export function formatFiatFromPkn(pkn, currency = 'EUR') {
+/** The Stripe money of a PKN amount, or nothing when there is no rate to show. */
+function fiatMoneyFromPkn(pkn, currency) {
   const code = String(currency || 'EUR').trim().toUpperCase();
   const money = moneyFromPkn(pkn, code === 'PKN' ? 'EUR' : code);
-  if (!money?.amount) return '';
-  const shown = formatPknNumber(Number(money.amount), { maximumFractionDigits: 2 });
+  return money?.amount ? money : null;
+}
+
+/** An amount of money with the sign of the currency it is charged in. */
+function fiatLabel(money, shown) {
   if (money.currency === 'DKK') return `${shown} DKK`;
   if (money.currency === 'USD') return `$${shown}`;
   return `€${shown}`;
+}
+
+/** Fiat label from the same minor units Stripe charges (EUR cents, DKK øre = cents × 7.5). */
+export function formatFiatFromPkn(pkn, currency = 'EUR') {
+  const money = fiatMoneyFromPkn(pkn, currency);
+  if (!money) return '';
+  return fiatLabel(money, formatPknNumber(Number(money.amount), { maximumFractionDigits: 2 }));
+}
+
+/**
+ * The same label with the cents always printed: "€4.50", not "€4.5". A list of prices that are
+ * about to be added up reads as money only when every amount carries its two decimals.
+ */
+export function formatFiatCentsFromPkn(pkn, currency = 'EUR') {
+  const money = fiatMoneyFromPkn(pkn, currency);
+  return money ? fiatLabel(money, money.amount) : '';
 }
 
 /**
@@ -153,10 +172,7 @@ export function localAndPknFromPkn(pkn, currency = 'EUR') {
 export function formatLocalFromEurCents(cents, currency = 'EUR') {
   const money = moneyFromEurCents(cents, currency);
   if (!money?.amount) return '';
-  const shown = formatPknNumber(Number(money.amount), { maximumFractionDigits: 2 });
-  if (money.currency === 'DKK') return `${shown} DKK`;
-  if (money.currency === 'USD') return `$${shown}`;
-  return `€${shown}`;
+  return fiatLabel(money, formatPknNumber(Number(money.amount), { maximumFractionDigits: 2 }));
 }
 
 /** @deprecated prefer formatLocalFromPkn with currencyForCountry */

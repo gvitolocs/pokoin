@@ -11,8 +11,10 @@ export function safeAuthPath(from, fallback = AFTER_SIGN_IN) {
   return path;
 }
 
+const ANSWER_PAGES = ['/app/signin', '/app/connect', '/app/basket'];
+
 /** Pages that fill the window: no header, cookie notice or chat button. */
 export function isSignInStagePath(pathname) {
   const path = String(pathname || '').replace(/\/$/, '');
-  return path === '/auth' || path === '/app/signin';
+  return path === '/auth' || ANSWER_PAGES.includes(path);
 }

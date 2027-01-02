@@ -144,16 +144,18 @@ export function allowExtensionDeskFrame(response, env = {}) {
 }
 
 /**
- * /auth and /app/signin stay out of the index even when the SPA shell is served from assets. /app/signin, where a phone
- * says yes to a sign-in, is never shown inside another page and never names itself to one.
+ * /auth and the pages a terminal link opens stay out of the index even when the SPA shell is served from assets. None of
+ * /app/signin, /app/connect and /app/basket is ever shown inside another page or names itself to one.
  */
+const HARD_PAGES = new Set(['/app/signin', '/app/connect', '/app/basket']);
+
 export function withAuthRobots(response, pathname = '') {
   const path = String(pathname || '').split(/[?#]/)[0].replace(/\/$/, '') || '/';
-  if (path !== '/auth' && path !== '/app/signin') return response;
+  if (path !== '/auth' && !HARD_PAGES.has(path)) return response;
   if (!response) return response;
   const headers = new Headers(response.headers);
   headers.set('x-robots-tag', 'noindex, nofollow');
-  if (path === '/app/signin') {
+  if (HARD_PAGES.has(path)) {
     headers.set('x-frame-options', 'DENY');
     headers.set('content-security-policy', [
       String(headers.get('content-security-policy') || '').replace(/(?:^|;)\s*frame-ancestors[^;]*/gi, '').replace(/^[;\s]+|[;\s]+$/g, ''),

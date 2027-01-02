@@ -22,7 +22,14 @@ test('the sign-in pages never lead back to themselves', () => {
   assert.equal(safeAuthPath('/auth', '/profile'), '/profile');
 });
 
-test('only the two sign-in pages fill the window', () => {
-  assert.ok(isSignInStagePath('/auth') && isSignInStagePath('/auth/') && isSignInStagePath('/app/signin'));
+test('answering a tool is the one page sign-in may come back to', () => {
+  assert.equal(safeAuthPath('/app/connect#8f2a4c'), '/app/connect#8f2a4c');
+  assert.equal(safeAuthPath('/app/basket#abc'), '/app/basket#abc');
+});
+
+test('the pages that fill the window are the four of signing in and answering', () => {
+  for (const path of ['/auth', '/auth/', '/app/signin', '/app/connect', '/app/connect/', '/app/basket']) {
+    assert.ok(isSignInStagePath(path), path);
+  }
   assert.ok(!isSignInStagePath('/app/return/buy') && !isSignInStagePath('/authors') && !isSignInStagePath('/'));
 });

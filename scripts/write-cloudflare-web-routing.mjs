@@ -13,7 +13,7 @@ import {
 const games = Object.values(GAMES).map((game) => game.slug).filter(Boolean);
 
 const spa = [
-  'about', 'admin', 'ambassador', 'ambassadorprogram', 'app/signin', 'artwork', 'associate', 'auth',
+  'about', 'admin', 'ambassador', 'ambassadorprogram', 'app/basket', 'app/connect', 'app/signin', 'artwork', 'associate', 'auth',
   'bought', 'buy', 'buysell', 'cardgts', 'cardscan', 'careers', 'cart', 'checkout', 'collection', 'competitive', 'connect/cardrails', 'contact',
   'dashboard', 'docs', 'earn', 'email-preferences', 'espurr', 'exchange', 'extension',
   'favorites', 'flex', 'forum', 'health', 'inventory', 'invite', 'join', 'jumbos',
@@ -136,8 +136,10 @@ const homeCacheRules = [
 const SCRIPTS = "script-src 'self' https://apis.google.com https://www.gstatic.com https://www.google.com https://accounts.google.com https://pokoin.firebaseapp.com";
 const policy = (ancestors) => `base-uri 'self'; object-src 'none'; frame-ancestors ${ancestors}; ${SCRIPTS}`;
 
-// `!` takes a header of `/*` away first: two values of one name would be joined. /app/signin is where a phone says yes to a
-// sign-in, so it is never shown inside another page and never names itself to one.
+// `!` takes a header of `/*` away first: two values of one name would be joined. These pages are where somebody says yes
+// to a tool or opens a basket a tool made, so none of them is ever shown inside another page or names itself to one.
+const TOOL_PAGES = ['/app/signin', '/app/connect', '/app/basket'];
+
 export function headerLines() {
   return `/*
   X-Content-Type-Options: nosniff
@@ -170,7 +172,7 @@ ${homeCacheRules}
 /auth/*
   X-Robots-Tag: noindex, nofollow
 
-${['/app/signin', '/app/signin/'].map((path) => `${path}
+${TOOL_PAGES.flatMap((page) => [page, `${page}/`]).map((path) => `${path}
   ! Content-Security-Policy
   ! Referrer-Policy
   Content-Security-Policy: ${policy("'none'")}

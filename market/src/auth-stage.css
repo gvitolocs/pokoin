@@ -987,6 +987,109 @@
 .as-no:hover {
   background: #ff54701f;
 }
+/* /app/connect: what a tool may do, and for how long. */
+.as-seg.is-one {
+  grid-template-columns: minmax(0, 1fr);
+}
+.as-seg.is-one u {
+  inset: 5px;
+}
+.as-page .as-seg.as-may button {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.as-caps {
+  list-style: none;
+  display: grid;
+  gap: 7px;
+  text-align: left;
+}
+.as-caps li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #cfd4ea;
+}
+.as-caps svg {
+  flex: none;
+  font-size: 19px;
+  color: var(--as-gold);
+}
+.as-page .as-never {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 11px 13px;
+  border-radius: 14px;
+  background: #0f3d2c;
+  color: #8fe9c0;
+  font-size: 14px;
+  font-weight: 700;
+  text-align: left;
+}
+.as-never svg {
+  flex: none;
+  font-size: 17px;
+}
+.as-days {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.as-page .as-days button {
+  display: grid;
+  place-items: center;
+  min-height: 56px;
+  padding: 6px 2px;
+  border-radius: 16px;
+  background: #ffffff0e;
+  color: #a9a5ba;
+  transition: transform 0.3s var(--as-spring);
+}
+.as-days b {
+  font-size: 21px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.as-page .as-days span {
+  font-size: 12px;
+  font-weight: 700;
+}
+.as-days button[aria-pressed=true] {
+  background: linear-gradient(100deg, var(--as-gold), var(--as-orange));
+  color: #2b1900;
+}
+.as-days button:active {
+  transform: scale(0.94);
+}
+/* The yes of a tool: the terminal keeps its place, the tick comes over it. */
+.as-mark {
+  position: absolute;
+  right: -9px;
+  bottom: -9px;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #08b36b;
+  color: #fff;
+  font-size: 25px;
+  animation: as-pop 0.45s var(--as-spring) 0.2s both;
+  box-shadow: 0 6px 18px -6px #000;
+}
+.as-mark svg {
+  stroke-width: 3;
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+}
+.as-said.is-approved .as-mark svg {
+  animation: as-draw 0.5s 0.45s var(--as-out) forwards;
+}
 .as-said {
   display: grid;
   justify-items: center;
@@ -996,6 +1099,7 @@
 .as-said > span {
   display: grid;
   place-items: center;
+  position: relative;
   width: 120px;
   height: 120px;
   border-radius: 34px;
@@ -1147,6 +1251,9 @@
 .as-page.is-calm .as-state.as-done svg {
   stroke-dashoffset: 0;
 }
+.as-page.is-calm .as-mark svg {
+  stroke-dashoffset: 0;
+}
 .as-page.is-resting *, .as-page.is-resting *::after {
   animation-play-state: paused;
 }
@@ -1205,6 +1312,9 @@
   .as-form {
     padding: 24px 22px;
     gap: 14px;
+  }
+  .as-page .as-seg.as-may button {
+    font-size: 16px;
   }
   .as-poko {
     left: 50%;
