@@ -2630,8 +2630,11 @@ async fn connector(state: &DomainState, headers: &HeaderMap, bytes: &Bytes, card
                 .with_code("seller_api/wrong-scope"));
         }
         if TOOL_SELL_ACTIONS.contains(&action.as_str()) {
-            if let Err(wait) = api::take_write(state, grant.id).await {
-                return Ok(over_the_day(wait));
+            if let Err(refused) = api::take_write(state, grant.id).await {
+                return Ok(match refused {
+                    api::Writes::OverTheDay(wait) => over_the_day(wait),
+                    api::Writes::Unchecked => count_unchecked(),
+                });
             }
         }
     }
@@ -2743,6 +2746,25 @@ fn over_the_day(wait_seconds: i64) -> Response {
     response
         .headers_mut()
         .insert(header::RETRY_AFTER, HeaderValue::from(wait_seconds.max(1)));
+    response
+}
+
+/// A day's count the store could not take. The limit holds when it cannot be checked, so the write is
+/// refused for a moment rather than run uncounted, and the moment is short because a store is asked to
+/// answer again rather than a day to come round.
+fn count_unchecked() -> Response {
+    let mut response = (
+        StatusCode::SERVICE_UNAVAILABLE,
+        axum::Json(json!({
+            "error": "Pokoin could not check this token's writes for today.",
+            "code": "seller_api/try-again",
+            "retryAfterSeconds": api::WRITE_COUNT_RETRY,
+        })),
+    )
+        .into_response();
+    response
+        .headers_mut()
+        .insert(header::RETRY_AFTER, HeaderValue::from(api::WRITE_COUNT_RETRY));
     response
 }
 

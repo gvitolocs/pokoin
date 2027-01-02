@@ -41,6 +41,9 @@ pub const SCOPE_TOOL_SELL: &str = "tool:sell";
 pub const CLIENT_TOOL: &str = "pokoin-cli";
 /// Writes one `tool:sell` token may make in one UTC day. Reads are not counted.
 pub const TOOL_WRITES_PER_DAY: i64 = 500;
+/// How long a caller is asked to wait when the day's count could not be taken. Short because the
+/// store is the thing being waited for, not the day.
+pub const WRITE_COUNT_RETRY: i64 = 30;
 pub const CLIENT_CARDRAILS: &str = "cardrails";
 pub const CLIENT_TCGPLAYER_BOX: &str = "tcgplayer-sync-box";
 /// Live grants one seller can hold. A token whose day has passed is not one of them.
@@ -641,13 +644,18 @@ pub async fn issue_tool_grant(
     Ok(Some((token, expires_at)))
 }
 
+/// Why the day's count refused a write: its day of writes ran out, with the seconds until the count
+/// begins again, or the count itself could not be taken.
+pub enum Writes {
+    OverTheDay(i64),
+    Unchecked,
+}
+
 /// The day's count of a tool that may sell, moved by one conditional statement: `writes_on` says
 /// which UTC day was counted, so the hundred-and-first write of a day is refused by the same
 /// statement that would have taken the hundredth, and two writes that arrive together cannot both
 /// pass the cap. Every other grant has `writes_on` null and is never asked.
-///
-/// `Err(secs)` is how long until midnight UTC, which is when the count starts again.
-pub async fn take_write(state: &DomainState, id: uuid::Uuid) -> Result<(), i64> {
+pub async fn take_write(state: &DomainState, id: uuid::Uuid) -> Result<(), Writes> {
     let row = sqlx::query(
         "with day as ( \
            select (now() at time zone 'utc')::date as today, \
@@ -668,12 +676,14 @@ pub async fn take_write(state: &DomainState, id: uuid::Uuid) -> Result<(), i64> 
     .await;
     match row {
         Ok(row) if row.try_get::<bool, _>("took").unwrap_or(false) => Ok(()),
-        Ok(row) => Err(row.try_get::<i64, _>("wait_seconds").unwrap_or(0)),
-        // A store that will not answer is no reason to refuse a write: the write itself reports
-        // what is wrong with it, and a count of the day is not the thing being asked for.
+        Ok(row) => Err(Writes::OverTheDay(
+            row.try_get::<i64, _>("wait_seconds").unwrap_or(0),
+        )),
+        // A limit is worth nothing if a store that cannot answer lets the write through: the write
+        // is refused until the count can be taken again.
         Err(error) => {
             tracing::error!(%error, "seller_api: the daily write count failed");
-            Ok(())
+            Err(Writes::Unchecked)
         }
     }
 }
