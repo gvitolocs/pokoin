@@ -1,15 +1,14 @@
-/** Line icons of the sign-in pages: one stroke, drawn on 24 units, coloured by the text around them. */
+import { Show } from 'solid-js';
+
+/**
+ * The marks of the sign-in pages, in Pokoin's own look: a round navy frame, a 1.9 gold stroke, round caps. Kept in one
+ * place so the phone page and the plain page draw the same person, screen and tick.
+ */
 const PATHS = {
-  enter: () => <path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M4 12h11M11 8l4 4-4 4" />,
-  join: () => <><circle cx="10" cy="8" r="4" /><path d="M3 20c0-3.6 3-6 7-6 1.3 0 2.5.3 3.5.7M18 14v6M15 17h6" /></>,
-  person: () => <><circle cx="12" cy="8" r="4" /><path d="M4.5 20.5c0-3.8 3.3-6.5 7.5-6.5s7.5 2.7 7.5 6.5" /></>,
-  at: () => <><circle cx="12" cy="12" r="4" /><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8" /></>,
-  lock: () => <><rect x="5" y="11" width="14" height="10" rx="3" /><path d="M8 11V7.5a4 4 0 0 1 8 0V11M12 15v2" /></>,
-  eye: () => <><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></>,
-  eyeOff: () => <><path d="M4 5l16 15M9.5 5.3A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3 3.8M6 7.5A17 17 0 0 0 2 12s3.6 7 10 7a10 10 0 0 0 4-.8" /></>,
-  wallet: () => <><path d="M19 7V5.5A1.5 1.5 0 0 0 17.5 4H5.5a2.5 2.5 0 0 0 0 5H19a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5.5A2.5 2.5 0 0 1 3 17.5v-11" /><circle cx="16.5" cy="14.5" r="1.3" fill="currentColor" /></>,
-  go: () => <path d="M4 12h15M13 6l6 6-6 6" />,
-  back: () => <path d="M20 12H5M11 6l-6 6 6 6" />,
+  person: () => <path d="M12 12a4.2 4.2 0 1 0 0-8.4 4.2 4.2 0 0 0 0 8.4zM4.8 20.2a7.2 7.2 0 0 1 14.4 0" />,
+  key: () => <path d="M12.5 15.5a4 4 0 1 0-4-4M8.5 11.5L19 22M16 19l2-2M13 16l2-2" />,
+  device: () => <path d="M7.5 4h9a1.5 1.5 0 0 1 1.5 1.5v13A1.5 1.5 0 0 1 16.5 20h-9A1.5 1.5 0 0 1 6 18.5v-13A1.5 1.5 0 0 1 7.5 4zM10.5 17.5h3" />,
+  location: () => <path d="M12 21s7-5.5 7-11a7 7 0 1 0-14 0c0 5.5 7 11 7 11zM12 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z" />,
   tick: () => <path d="M4.5 12.5l5 5L20 7" />,
   cross: () => <path d="M6 6l12 12M18 6L6 18" />,
   phoneTick: () => <><rect x="6" y="2" width="12" height="20" rx="3" /><path d="M10.5 18.5h3M9.5 10.5l2 2 3.5-4" /></>,
@@ -18,6 +17,12 @@ const PATHS = {
   mail: () => <><rect x="2.5" y="5" width="19" height="14" rx="3" /><path d="M3.5 7.5l8.5 6 8.5-6" /></>,
   screen: () => <><rect x="2.5" y="4" width="19" height="12.5" rx="2.5" /><path d="M8.5 20.5h7M12 16.5v4" /></>,
   globe: () => <><circle cx="12" cy="12" r="9.5" /><path d="M2.5 12h19M12 2.5c3 3 3.8 6 3.8 9.5s-.8 6.5-3.8 9.5c-3-3-3.8-6-3.8-9.5s.8-6.5 3.8-9.5z" /></>,
+  // A tool that asks is a terminal; what it may do is drawn with the marks of the shop it reads.
+  terminal: () => <path d="M3 5h18v14H3zM6.5 10.5l2.5 2-2.5 2M12 15h5" />,
+  search: () => <path d="M11 4.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.8 15.8L20.5 20.5" />,
+  tag: () => <path d="M4 3h8l8 8-8 8-8-8V3zM8 8h.01" />,
+  cart: () => <path d="M3 4h2.2l2.3 10.4a2 2 0 0 0 2 1.6h8.1a2 2 0 0 0 2-1.5L21 8.5H6M9.5 20h.01M18 20h.01" />,
+  sliders: () => <path d="M4 7h9M19 7h1M4 17h3M13 17h7M16 5.2a1.8 1.8 0 1 1 0 3.6 1.8 1.8 0 0 1 0-3.6M10 15.2a1.8 1.8 0 1 1 0 3.6 1.8 1.8 0 0 1 0-3.6" />,
 };
 
 export default function AuthIcon(props) {
@@ -33,5 +38,14 @@ export function GoogleMark() {
       <path fill="#FBBC05" d="M11.6 28.4c-.5-1.4-.7-2.9-.7-4.4s.3-3 .7-4.4v-5.5H4.4C2.9 17 2 20.4 2 24s.9 7 2.4 9.9z" />
       <path fill="#EA4335" d="M24 10.5c4.1 0 6.9 1.8 8.4 3.3l6.2-6C34.9 4.3 29.9 2 24 2 15.4 2 8 7 4.4 14.1l7.2 5.5C13.3 14.3 18.2 10.5 24 10.5z" />
     </svg>
+  );
+}
+
+/** True while Google says its button is ready; the page works without it. */
+export function GoogleState(props) {
+  return (
+    <Show when={props.ready()}>
+      <div class="ag-gbtn" data-google-button />
+    </Show>
   );
 }

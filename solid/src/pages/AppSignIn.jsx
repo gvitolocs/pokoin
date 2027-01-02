@@ -1,12 +1,9 @@
-import { createEffect, createSignal, For, Match, onSettled, Show, Switch } from 'solid-js';
-import { getJson } from '@market/api.js';
+import { createEffect, createSignal, Match, onSettled, Show, Switch } from 'solid-js';
 import { isAuthFramed } from '@market/auth-google.js';
-import { countryFlag, countryName } from '@market/auth-greeting.js';
-import { codeFromHash } from '@market/device-sign-in.js';
+import { Dots, Facts, Framed, Numbers, Said, askFailure, askSend, takeHashCode } from '../components/auth/ask.jsx';
 import AuthStage from '../components/auth/AuthStage.jsx';
-import AuthIcon from '../components/auth/icons.jsx';
 import { noindexPage } from '../components/auth/noindex.js';
-import { authConfirmed, authUid, authUser, getBearer, loadAuth } from '../stores/auth.js';
+import { authConfirmed, authUid, authUser, loadAuth } from '../stores/auth.js';
 
 const SAID = {
   approved: { icon: 'tick', title: 'Done', text: 'Look at your other screen.' },
@@ -25,8 +22,7 @@ const SAID = {
  * purpose: they are what protects somebody who was sent this link.
  */
 export default function AppSignIn() {
-  const code = codeFromHash(window.location.hash);
-  if (window.location.hash) window.history.replaceState(window.history.state, '', window.location.pathname);
+  const code = takeHashCode();
   const framed = isAuthFramed();
   const [asked, setAsked] = createSignal(null);
   const [end, setEnd] = createSignal(code ? '' : 'empty');
@@ -38,17 +34,7 @@ export default function AppSignIn() {
     return noindexPage();
   });
 
-  async function send(step, body) {
-    const bearer = await getBearer();
-    if (!bearer) throw Object.assign(new Error('signed out'), { status: 401 });
-    return getJson(`/api/device-sign-in/${step}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bearer}` },
-      body: JSON.stringify({ code, ...body }),
-      cache: 'no-store',
-    });
-  }
-  const failure = (err) => ({ 401: 'out', 403: 'out', 410: 'expired', 400: 'expired', 429: 'busy' }[err?.status] || 'failed');
+  const send = (step, body) => askSend(`/api/device-sign-in/${step}`, code, body);
 
   createEffect(
     () => (framed || !code || !authConfirmed() ? '' : authUid() || 'out'),
@@ -58,7 +44,7 @@ export default function AppSignIn() {
         setEnd('out');
         return;
       }
-      send('look', {}).then(setAsked, (err) => setEnd(failure(err)));
+      send('look', {}).then(setAsked, (err) => setEnd(askFailure(err)));
     },
   );
 
@@ -69,7 +55,7 @@ export default function AppSignIn() {
       const { state } = await send('answer', body);
       setEnd(body.refuse ? 'blocked' : (state === 'approved' ? 'approved' : 'refused'));
     } catch (err) {
-      setEnd(failure(err));
+      setEnd(askFailure(err));
     } finally {
       setBusy(false);
     }
@@ -82,40 +68,25 @@ export default function AppSignIn() {
       <div class="as-form as-ask">
         <Switch>
           <Match when={framed}>
-            <a class="as-go as-wide" href="/app/signin" target="_blank" rel="noopener">Open this page on its own</a>
+            <Framed href="/app/signin" />
           </Match>
           <Match when={end()}>
-            <div class={['as-said', `is-${end()}`]} role="status">
-              <span><AuthIcon name={SAID[end()].icon} /></span>
-              <h1>{SAID[end()].title}</h1>
-              <p>{SAID[end()].text}</p>
-            </div>
+            <Said state={end()} icon={SAID[end()].icon} title={SAID[end()].title} text={SAID[end()].text} />
             <Show when={end() === 'out'}>
               <a class="as-go as-wide" href="/auth?from=%2Fmarketplace">Sign in</a>
             </Show>
           </Match>
           <Match when={!asked()}>
-            <div class="as-said" role="status" aria-label="Loading"><span class="as-dots"><i style={{ '--k': 0 }} /><i style={{ '--k': 1 }} /><i style={{ '--k': 2 }} /></span></div>
+            <Dots />
           </Match>
           <Match when={true}>
             <h1>Sign in on another device?</h1>
-            <ul class="as-facts">
-              <li><AuthIcon name="person" /><span>{me()}</span></li>
-              <li><AuthIcon name="screen" /><span>{asked().browser || 'Browser'}</span></li>
-              <li class={{ 'is-far': asked().sameCountry === false }}>
-                <Show when={countryFlag(asked().country)} fallback={<AuthIcon name="globe" />}>{(flag) => <img src={flag()} alt="" />}</Show>
-                <span>{countryName(asked().country) || 'Unknown country'}</span>
-              </li>
-            </ul>
+            <Facts me={me()} toolIcon="screen" tool={asked().browser || 'Browser'} country={asked().country} sameCountry={asked().sameCountry} />
             <Show when={asked().sameCountry === false}>
               <p class="as-warn" role="alert">This request comes from another country.</p>
             </Show>
             <p>Tap the number you see on the other screen.</p>
-            <div class="as-choices">
-              <For each={asked().numbers}>
-                {(number) => <button type="button" disabled={busy()} onClick={() => answer({ number })}>{number}</button>}
-              </For>
-            </div>
+            <Numbers numbers={asked().numbers} busy={busy()} onPick={(number) => answer({ number })} />
             <p class="as-small">Only continue if you are looking at that screen yourself.</p>
             <button class="as-no" type="button" disabled={busy()} onClick={() => answer({ refuse: true })}>It wasn’t me</button>
           </Match>
