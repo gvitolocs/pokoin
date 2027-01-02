@@ -122,8 +122,11 @@ async fn poll_inner(state: &DomainState, bytes: &Bytes) -> Result<JsonValue, Api
             token,
             access,
             expires_at,
+            label,
+            country,
         } => {
             let (name, _) = super::seller_api::seller_profile(state, &uid).await;
+            mail_connected(state, uid, label, country, access.clone(), expires_at);
             tracing::info!("tool sign-in collected");
             json!({
                 "state": "approved",
@@ -136,6 +139,55 @@ async fn poll_inner(state: &DomainState, bytes: &Bytes) -> Result<JsonValue, Api
             })
         }
     })
+}
+
+/// What the owner is told, after the answer. The address is the account's own (`users/{uid}.email`,
+/// as every other mail of this crate finds it), the sender the no-reply one. A mail that fails changes
+/// nothing for the terminal that already has its token, so this walks away from the request rather than
+/// holding the answer up for it, and nothing it logs names the address, the token or the mail's body.
+fn mail_connected(
+    state: &DomainState,
+    uid: String,
+    label: String,
+    country: String,
+    access: String,
+    expires_at: chrono::DateTime<chrono::Utc>,
+) {
+    let mailer = state.clone();
+    tokio::spawn(async move {
+        let Ok(firestore) = mailer.firestore() else {
+            return;
+        };
+        let Ok(profile) = crate::store::read_user(firestore, &uid).await else {
+            return;
+        };
+        let email = profile
+            .get("email")
+            .and_then(JsonValue::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase();
+        if !crate::email::can_email_user(&email) {
+            return;
+        }
+        let message = tool::connected_mail(&label, &country, &access, expires_at);
+        if let Err(error) = crate::email::send_email(
+            mailer.http(),
+            &crate::email::no_reply_email_from(),
+            &email,
+            &message.subject,
+            &message.text,
+            &message.html,
+        )
+        .await
+        {
+            tracing::warn!(
+                code = error.code.as_deref().unwrap_or("email_delivery_failed"),
+                status = error.status.as_u16(),
+                "tool connection mail not sent"
+            );
+        }
+    });
 }
 
 /// Who is answering, and the hash of the code they bring. Counted per account before the store is

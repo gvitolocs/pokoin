@@ -19,6 +19,7 @@ one is never accepted by the other.
 | Person | `POST /api/tool-sign-in/look` (signed in) | Ties the ask to this account, and shows the tool, the kind of machine, the country, what it wants to do and for how long, and three numbers. It does not say which number is right |
 | Person | `POST /api/tool-sign-in/answer` (signed in) | The right number approves. `access` and `days` in the same call lower what was asked for — reading instead of selling, a shorter length — and can never raise it. A wrong number, "It wasn't me" or silence ends the ask; there is no second try |
 | Terminal | the next poll | The token, once: `{ token, access, expiresAt, account }`, written in the same transaction that spends the code |
+| Pokoin | after that answer | The account's own address is mailed what was connected — which machine, from which country, "can look" or "can look and sell", until which day — with a link to the tokens page to end it. The token is never in the mail, and a mail that fails is only logged |
 | Terminal | `POST /api/tool-sign-in/end`, with the token as its own bearer | The token stops working. A machine that is being wiped asks twice and is answered 200 both times |
 
 Only `pokoin-cli` is answered for today: a tool Pokoin does not know gets no code, because the person would be shown a name

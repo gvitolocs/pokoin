@@ -26,6 +26,7 @@ use sqlx::{PgPool, Row};
 use pokoin_accounts::domain::cardrails::code_hash;
 use pokoin_accounts::domain::device_sign_in as phone;
 
+use crate::domain::notify;
 use crate::error::ApiError;
 use crate::seller_api as api;
 
@@ -36,6 +37,10 @@ pub const LIFE_SECONDS: i64 = 300;
 pub const POLL_MS: i64 = phone::POLL_MS;
 /// The only tool that can ask today. A second one is a longer list here and in `clean_client`.
 pub const CLIENT: &str = api::CLIENT_TOOL;
+/// The same tool as a person is told its name: in words someone wrote, not the word a program passes.
+pub const CLIENT_NAME: &str = "Pokoin CLI";
+/// The page where a person sees the tokens of their account and ends one.
+pub const TOKENS_PAGE: &str = "https://pokoin.com/profile";
 /// What a code may be asked for. `sell` rides on top of `read`, which is the word for everything else: a tool that
 /// asks for a right this list has not got is connected for reading.
 pub const READ: &str = "read";
@@ -81,6 +86,73 @@ pub fn clean_days(raw: Option<i64>) -> i64 {
 /// history entry of the site.
 pub fn verify_url(code: &str) -> String {
     format!("https://pokoin.com/app/connect#{code}")
+}
+
+/// The notice the owner gets once a tool has its token, in the words the approve page used: which
+/// machine, from which country, what it may do, until which day, and how to take it back. Never the
+/// token and never the address — the mail is a notice and not a credential, and it goes to the
+/// account's own address.
+pub fn connected_mail(
+    label: &str,
+    country: &str,
+    access: &str,
+    expires_at: DateTime<Utc>,
+) -> notify::EmailMessage {
+    let system = if label.is_empty() { OTHER_LABEL } else { label };
+    let allowed = if access == SELL {
+        "look and sell"
+    } else {
+        "look"
+    };
+    let day = expires_at.format("%Y-%m-%d").to_string();
+    let subject = format!("{} was connected to your account", CLIENT_NAME);
+    // A terminal behind a proxy the site could not place is not worth a line about an unknown.
+    let place = (!country.is_empty()).then_some(country);
+
+    let mut lines = vec![
+        format!("{subject}."),
+        String::new(),
+        format!("System: {system}"),
+    ];
+    if let Some(place) = place {
+        lines.push(format!("Country: {place}"));
+    }
+    lines.extend([
+        format!("It can {allowed}."),
+        format!("Until {day}."),
+        String::new(),
+        format!("Not you? Remove it: {page}", page = TOKENS_PAGE),
+    ]);
+
+    let rows = place
+        .map(|place| {
+            format!(
+                "<li><strong>Country:</strong> {}</li>",
+                notify::escape_html(place)
+            )
+        })
+        .unwrap_or_default();
+    let html = format!(
+        r#"<div style="font-family:Inter,Arial,sans-serif;line-height:1.6;color:#0f172a">
+      <h1 style="margin:0 0 16px">{heading}</h1>
+      <p>A command line tool took a token from your account. This is what it was given.</p>
+      <ul>
+        <li><strong>System:</strong> {system}</li>
+        {rows}
+        <li><strong>It can</strong> {allowed}</li>
+        <li><strong>Until</strong> {day}</li>
+      </ul>
+      <p style="margin-top:20px">Not you? <a href="{page}">Remove it</a> — every token of your account is listed on that page.</p>
+    </div>"#,
+        heading = notify::escape_html(&subject),
+        system = notify::escape_html(system),
+        page = TOKENS_PAGE,
+    );
+    notify::EmailMessage {
+        subject,
+        text: lines.join("\n"),
+        html,
+    }
 }
 
 /// What `start` writes: the same fields a phone sign-in keeps, and the three it was asked for.
@@ -156,9 +228,13 @@ pub enum ToolPoll {
     Refused,
     /// The token of this account, written in the same transaction that used the code. Shown once, and
     /// never stored.
+    /// The token, once. `label` and `country` say what was connected and from where, which is what the
+    /// owner is then told: the token itself goes nowhere else.
     Approved {
         uid: String,
         token: String,
+        label: String,
+        country: String,
         access: String,
         expires_at: DateTime<Utc>,
     },
@@ -301,7 +377,7 @@ impl ToolSignInStore for PostgresToolSignInStore {
         let collected = sqlx::query(
             "update public.tool_sign_ins set state = 'used' \
              where code_hash = $1 and secret_hash = $2 and state = 'approved' and expires_at > now() \
-             returning firebase_uid as uid, label, access, days",
+             returning firebase_uid as uid, label, country, access, days",
         )
         .bind(code)
         .bind(secret)
@@ -314,6 +390,7 @@ impl ToolSignInStore for PostgresToolSignInStore {
         };
         let uid: String = row.try_get("uid").map_err(api::store_error)?;
         let label: String = row.try_get("label").map_err(api::store_error)?;
+        let country: String = row.try_get("country").map_err(api::store_error)?;
         let access: String = row.try_get("access").map_err(api::store_error)?;
         let days: i64 = row.try_get::<i32, _>("days").map_err(api::store_error)? as i64;
         let Some((token, expires_at)) =
@@ -327,6 +404,8 @@ impl ToolSignInStore for PostgresToolSignInStore {
         Ok(ToolPoll::Approved {
             uid,
             token,
+            label,
+            country,
             access,
             expires_at,
         })
@@ -537,6 +616,8 @@ impl ToolSignInStore for MemoryToolSignInStore {
             "refused" => Ok(ToolPoll::Refused),
             "approved" => {
                 let uid = entry.uid.clone();
+                let label = entry.row.label.clone();
+                let country = entry.row.country.clone();
                 let access = entry.row.access.clone();
                 let expires_ms = now + entry.row.days * 86_400_000;
                 let live = tokens
@@ -557,6 +638,8 @@ impl ToolSignInStore for MemoryToolSignInStore {
                 Ok(ToolPoll::Approved {
                     uid,
                     token,
+                    label,
+                    country,
                     access,
                     expires_at: millis_of(expires_ms),
                 })
@@ -616,6 +699,59 @@ mod tests {
         assert_eq!(
             verify_url("abcdefghij0123456789AB"),
             "https://pokoin.com/app/connect#abcdefghij0123456789AB"
+        );
+    }
+
+    /// The notice, read as the person reads it: what was connected, what it may do, until when, and how
+    /// to take it back. No token, and no address — the builder is handed neither.
+    #[test]
+    fn the_connection_notice_names_the_tool_and_the_way_to_end_it() {
+        use chrono::TimeZone;
+        let until = Utc.with_ymd_and_hms(2027, 4, 2, 9, 0, 0).unwrap();
+        let sold = connected_mail("Linux", "PT", SELL, until);
+        assert_eq!(sold.subject, "Pokoin CLI was connected to your account");
+        for said in [
+            "Pokoin CLI was connected to your account.",
+            "System: Linux",
+            "Country: PT",
+            "It can look and sell.",
+            "Until 2027-04-02.",
+            "Not you? Remove it: https://pokoin.com/profile",
+        ] {
+            assert!(
+                sold.text.contains(said),
+                "the notice says {said}:\n{}",
+                sold.text
+            );
+        }
+        assert!(
+            sold.html
+                .contains("<a href=\"https://pokoin.com/profile\">Remove it</a>"),
+            "and links the page: {}",
+            sold.html
+        );
+
+        // Reading is the smaller answer, and a terminal the site could not place is not worth a line.
+        let read = connected_mail("macOS", "", READ, until);
+        assert!(read.text.contains("It can look."), "{}", read.text);
+        assert!(
+            !read.text.contains("sell"),
+            "a reader is never told it may sell"
+        );
+        assert!(
+            !read.text.contains("Country:"),
+            "nothing known, nothing claimed"
+        );
+
+        // What a notice is not: a credential, and not a place for a name to write markup.
+        for body in [&sold.text, &sold.html] {
+            assert!(!body.contains("pkn_"), "no token in a notice: {body}");
+        }
+        let hostile = connected_mail("<b>Linux</b>", "PT", READ, until);
+        assert!(
+            hostile.html.contains("&lt;b&gt;Linux&lt;/b&gt;"),
+            "a name is data: {}",
+            hostile.html
         );
     }
 
