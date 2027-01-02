@@ -4,6 +4,7 @@
  */
 
 import { foldText } from './deck-index.js';
+import { printingIdsOf } from './deck-pack.js';
 import { getFormatRules, sectionFor } from './deck-rules.js';
 
 const SECTION_HEADING_MAP = new Map([
@@ -193,13 +194,8 @@ function buildLookup(index) {
       if (base && !byNamePitch.has(`${base}::${pName}`)) byNamePitch.set(`${base}::${pName}`, card);
     }
 
-    if (Array.isArray(card.printings)) {
-      for (const p of card.printings) {
-        const pid = Array.isArray(p) ? p[0] : p?.cardId;
-        if (pid != null && pid !== '' && !byCardId.has(String(pid))) {
-          byCardId.set(String(pid), card);
-        }
-      }
+    for (const pid of printingIdsOf(card)) {
+      if (pid && !byCardId.has(pid)) byCardId.set(pid, card);
     }
 
     searchRows.push({

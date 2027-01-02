@@ -206,6 +206,21 @@ pub fn json_ok(body: Value, cache_control: &str) -> Response {
     json_with(StatusCode::OK, body, &headers)
 }
 
+/// Whether `Accept-Encoding` names `wanted` and does not refuse it (`q=0`).
+pub fn accepts_coding(headers: &HeaderMap, wanted: &str) -> bool {
+    headers
+        .get_all(header::ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|entry| {
+            let mut parts = entry.split(';');
+            let coding = parts.next().unwrap_or("").trim();
+            coding.eq_ignore_ascii_case(wanted)
+                && !parts.any(|param| param.trim().replace(' ', "") == "q=0")
+        })
+}
+
 /// 204 preflight with the read CORS headers.
 pub fn read_preflight() -> Response {
     raw(StatusCode::NO_CONTENT, "text/plain; charset=utf-8", Body::empty(), &READ_CORS)

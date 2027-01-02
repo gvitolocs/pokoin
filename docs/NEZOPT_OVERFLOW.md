@@ -74,6 +74,7 @@ namespace `pokoin-overflow`. No Node runs here.
 | `fx-rates-daily` | CronJob `30 16 * * *`: `pokoin-api job fx-rates-daily`, the ECB pull into `fx_rates_daily` (`pokoin-rust/apps/api/src/jobs/fx_rates.rs`). |
 | `competitive-import` | CronJob `40 5 * * *` (`infra/k3s/pokoin-competitive-import.yaml`, applied by hand): `pokoin-api job competitive-import --apply --max=600`, events and decklists of the eight games beside Pokémon (docs/COMPETITIVE.md). |
 | `competitive-link-cards` | CronJob `15 8 * * *` (`infra/k3s/pokoin-competitive-links.yaml`, applied by hand): `pokoin-api job competitive-link-cards --apply --game=all`, the catalog links of the tournament deck cards (docs/COMPETITIVE.md). |
+| `deck-card-facts` | CronJob `45 6 * * *` (`infra/k3s/pokoin-deck-cards.yaml`, applied by hand): `pokoin-api job deck-card-facts --apply --game=all`, the deck builder's card list of every game (docs/DECKS.md). |
 | `redis` | Redis 8 with Search: the overflow's own search index and cache. |
 | `meili` | Rollback-only Meilisearch copy. Search runs on Redis (`MARKETPLACE_SEARCH_ENGINE=redis`); nothing syncs Meili any more. |
 

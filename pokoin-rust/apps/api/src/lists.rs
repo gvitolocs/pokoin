@@ -135,13 +135,13 @@ pub async fn list(State(state): State<AppState>, headers: HeaderMap, uri: Uri) -
         return catalog_api::response(StatusCode::SERVICE_UNAVAILABLE, json!({"error": "Marketplace database unavailable."}), "no-store");
     };
     let wanted = catalog_api::wanted(&headers, &uri);
-    let brotli = accepts_coding(&headers, "br");
+    let brotli = pokoin_api_common::http::accepts_coding(&headers, "br");
     // `dcb` only when `?dict=` is the current id. The plain URL never emits it:
     // Cloudflare keys on the URL, not on `Available-Dictionary`.
     let dictionary = &*DICTIONARY;
     let dictionary_id = dictionary.id();
     let dict_query = q.first("dict").map(str::trim);
-    let dcb_ready = accepts_coding(&headers, "dcb")
+    let dcb_ready = pokoin_api_common::http::accepts_coding(&headers, "dcb")
         && headers
             .get("available-dictionary")
             .and_then(|value| value.to_str().ok())
@@ -275,7 +275,9 @@ async fn seller_list(state: &AppState, headers: &HeaderMap, uri: &Uri, key: &str
         Ok(Some((body, br, version))) => {
             stages::source("snapshot");
             let (bytes, coding) = match br {
-                Some(br) if accepts_coding(headers, "br") => (br, Some("br")),
+                Some(br) if pokoin_api_common::http::accepts_coding(headers, "br") => {
+                    (br, Some("br"))
+                }
                 _ => (body, None),
             };
             let mut response = crate::suggest::cors(StatusCode::OK, Some(SELLER_CACHE.to_owned()), Some("application/json; charset=utf-8"), bytes).into_response();
@@ -300,20 +302,6 @@ async fn seller_list(state: &AppState, headers: &HeaderMap, uri: &Uri, key: &str
         Err(error) if error.as_database_error().and_then(|e| e.code()).is_some_and(|c| c == "42P01" || c == "42703") => missing(),
         Err(error) => catalog_api::failure(&error),
     }
-}
-
-fn accepts_coding(headers: &HeaderMap, wanted: &str) -> bool {
-    headers
-        .get_all(axum::http::header::ACCEPT_ENCODING)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(','))
-        .any(|entry| {
-            let mut parts = entry.split(';');
-            let coding = parts.next().unwrap_or("").trim();
-            coding.eq_ignore_ascii_case(wanted)
-                && !parts.any(|param| param.trim().replace(' ', "") == "q=0")
-        })
 }
 
 /// `GET /api/c1-dictionary`: the raw RFC 9842 dictionary for c1v2
@@ -341,7 +329,7 @@ pub async fn dictionary() -> Response {
 
 /// Brotli quality 11, 4 MiB window: the snapshot is built once and served
 /// many times, so the slowest, smallest setting pays off.
-fn brotli11(bytes: &[u8]) -> Vec<u8> {
+pub(crate) fn brotli11(bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(bytes.len() / 4 + 64);
     let params = brotli::enc::BrotliEncoderParams { quality: 11, lgwin: 22, ..Default::default() };
     if brotli::BrotliCompress(&mut &bytes[..], &mut out, &params).is_err() {

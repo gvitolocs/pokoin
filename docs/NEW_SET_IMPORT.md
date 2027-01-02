@@ -54,6 +54,9 @@ found (section 9, "Reading the nightly import check"). It is in the repository
 since change SP-C020, and it runs only once the nightly's own checkout
 (`~/pokoin-deploy/cardtrader-daily`) has been moved to a commit that contains it.
 
+The deck builder learns what a new card is by itself the next morning, once the card
+has its TCGplayer link ([DECKS.md](DECKS.md)).
+
 Nothing of the search stage is left: it fed Meilisearch, retired 2026-10-03
 (`run-all-cardtrader-daily.sh` comment). Production Pokémon search is Redis
 Search (`job search-delta`, every 2 min, `deploy/systemd/pokoin-rust-job-search-delta.timer`).

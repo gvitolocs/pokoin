@@ -348,30 +348,13 @@ pub fn cache_key(
     ))
 }
 
-fn accepts_coding(headers: &HeaderMap, wanted: &str) -> bool {
-    headers
-        .get_all(header::ACCEPT_ENCODING)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(','))
-        .any(|entry| {
-            let mut parts = entry.split(';');
-            parts
-                .next()
-                .unwrap_or("")
-                .trim()
-                .eq_ignore_ascii_case(wanted)
-                && !parts.any(|param| param.trim().replace(' ', "") == "q=0")
-        })
-}
-
 /// The coding a cached response may use for this request: `dcb` against the
 /// dictionary the client named, else `br`, else none.
 fn encoding_variant(headers: &HeaderMap) -> String {
     let dictionary = header_str(headers, "available-dictionary").trim();
-    if !dictionary.is_empty() && accepts_coding(headers, "dcb") {
+    if !dictionary.is_empty() && pokoin_api_common::http::accepts_coding(headers, "dcb") {
         format!("dcb {dictionary}")
-    } else if accepts_coding(headers, "br") {
+    } else if pokoin_api_common::http::accepts_coding(headers, "br") {
         "br".to_owned()
     } else {
         String::new()

@@ -2555,6 +2555,7 @@ dependencies = [
  "async-stream",
  "axum",
  "base64 0.22.1",
+ "brotli",
  "bytes",
  "chrono",
  "fancy-regex",

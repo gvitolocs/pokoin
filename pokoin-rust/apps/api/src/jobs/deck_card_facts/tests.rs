@@ -8,6 +8,7 @@ use super::mapping::map_product;
 use super::matching::{
     normalize_name, normalize_number, CatalogCard, MatchedFact, Matcher, Source,
 };
+use super::pack::{self, name_key, CardList};
 use super::{passes_safety_floor, process_game, scope, Store};
 
 fn prod(id: i64, name: &str, ext: &[(&str, &str)]) -> Product {
@@ -37,7 +38,7 @@ impl Store for BlindStore {
         anyhow::bail!("no answer")
     }
 
-    async fn apply(&self, _game: &str, _facts: &[MatchedFact]) -> Result<(u64, u64)> {
+    async fn apply(&self, _game: &str, _list: &CardList) -> Result<bool> {
         panic!("wrote without knowing the stored count")
     }
 }
@@ -56,9 +57,9 @@ impl Store for FakeStore {
         Ok(self.stored)
     }
 
-    async fn apply(&self, _game: &str, facts: &[MatchedFact]) -> Result<(u64, u64)> {
+    async fn apply(&self, _game: &str, _list: &CardList) -> Result<bool> {
         self.calls.set(self.calls.get() + 1);
-        Ok((facts.len() as u64, 0))
+        Ok(true)
     }
 }
 
@@ -115,6 +116,7 @@ fn cleans_trailing_card_numbers_from_names_without_hurting_titles() {
                 name: "Trafalgar Law".into(),
                 card_number: "OP14-001".into(),
                 set_name: "Test".into(),
+                ..Default::default()
             },
             &HashMap::new(),
         )
@@ -660,6 +662,7 @@ fn matches_by_link_then_number_and_name_then_unambiguous_name() {
                 name: "Wrong Name".into(),
                 card_number: "ZZZ".into(),
                 set_name: "Test".into(),
+                ..Default::default()
             },
             &links,
         )
@@ -673,6 +676,7 @@ fn matches_by_link_then_number_and_name_then_unambiguous_name() {
                 name: "Nami [Promo]".into(),
                 card_number: "Rare | OP01-16/121".into(),
                 set_name: "Test".into(),
+                ..Default::default()
             },
             &links,
         )
@@ -686,6 +690,7 @@ fn matches_by_link_then_number_and_name_then_unambiguous_name() {
                 name: "Gum-Gum Jet Pistol".into(),
                 card_number: "".into(),
                 set_name: "Test".into(),
+                ..Default::default()
             },
             &links,
         )
@@ -698,6 +703,7 @@ fn matches_by_link_then_number_and_name_then_unambiguous_name() {
             name: "Luffy".into(),
             card_number: "".into(),
             set_name: "Test".into(),
+            ..Default::default()
         },
         &links,
     );
@@ -745,6 +751,7 @@ async fn safety_floor_refuses_drops_under_eighty_percent() {
         name: "Nami".into(),
         card_number: "OP01-016".into(),
         set_name: "Test".into(),
+        ..Default::default()
     }];
     let store = FakeStore {
         stored: 10,
@@ -857,12 +864,14 @@ async fn filters_non_deck_cards_magic_typos_and_marks_unknown_kinds() {
             name: "Nami".into(),
             card_number: "OP01-016".into(),
             set_name: "Test".into(),
+            ..Default::default()
         },
         CatalogCard {
             card_id: 2,
             name: "DON!!".into(),
             card_number: "DON-01".into(),
             set_name: "Test".into(),
+            ..Default::default()
         },
     ];
     let store = FakeStore {
@@ -1229,14 +1238,18 @@ fn separates_dbs_lines_adds_power_stats_and_folds_catalog_suffixes() {
     );
 }
 
-#[test]
-fn batches_upserts_in_chunks_of_one_thousand() {
-    use super::upsert_batches;
-
-    let sample_fact = map_product(
+/// A printing of `rule_key` with a picture under `folder`.
+fn printing(
+    card_id: i64,
+    number: &str,
+    set: &str,
+    variant: &str,
+    image: &str,
+) -> (MatchedFact, CatalogCard) {
+    let fact = map_product(
         "one_piece",
         &prod(
-            1,
+            card_id,
             "Nami",
             &[
                 ("extNumber", "OP01-016"),
@@ -1245,24 +1258,197 @@ fn batches_upserts_in_chunks_of_one_thousand() {
                 ("extCost", "1"),
             ],
         ),
-        "OP01-016",
+        number,
     );
-    let rows: Vec<MatchedFact> = (1..=2500)
-        .map(|i| MatchedFact {
-            card_id: i,
-            source: Source::Link,
-            fact: sample_fact.clone(),
+    let card = CatalogCard {
+        card_id,
+        name: "Nami".into(),
+        card_number: number.into(),
+        set_name: set.into(),
+        product_variant: variant.into(),
+        image_url: image.into(),
+    };
+    let source = Source::Link;
+    (
+        MatchedFact {
+            card_id,
+            source,
+            fact,
+        },
+        card,
+    )
+}
+
+#[test]
+fn a_list_says_each_thing_once_and_the_plain_newest_printing_leads() {
+    let cdn = "https://cdn.pokoin.com/one-piece/";
+    let (matched, catalog): (Vec<_>, Vec<_>) = [
+        printing(
+            10,
+            "OP01-016",
+            "Romance Dawn",
+            "",
+            &format!("{cdn}5_nami_homepage.webp"),
+        ),
+        printing(
+            20,
+            "OP01-016",
+            "Romance Dawn",
+            "",
+            &format!("{cdn}10_nami-foil_homepage.webp"),
+        ),
+        printing(
+            30,
+            "OP01-016",
+            "Promos",
+            "Alternate Art",
+            &format!("{cdn}15_cat-burglar_homepage.webp"),
+        ),
+        printing(
+            40,
+            "Holo | OP01-016",
+            "Romance Dawn",
+            "",
+            "https://elsewhere.test/a.png",
+        ),
+        printing(50, "OP01-016", "Romance Dawn", "", ""),
+    ]
+    .into_iter()
+    .unzip();
+
+    let list = pack::document("one_piece", &matched, &catalog);
+    assert_eq!(list["count"], json!(1));
+    assert_eq!(list["images"], json!("one-piece/"));
+    assert_eq!(
+        list["cards"],
+        json!([{"name": "Nami", "key": "OP01-016", "kind": "character", "cost": 1, "colors": ["Red"], "n": 5}])
+    );
+    assert_eq!(
+        list["printings"],
+        json!({
+            "id": [20, 10, 50, 40, 30],
+            "number": ["OP01-016", null, null, "Holo | OP01-016", "OP01-016"],
+            "set": ["Romance Dawn", "Romance Dawn", "Romance Dawn", "Romance Dawn", "Promos"],
+            "image": ["~-foil", "~", "", "=https://elsewhere.test/a.png", "-cat-burglar"],
         })
-        .collect();
-    let batches = upsert_batches(&rows);
-    let sizes: Vec<usize> = batches
-        .iter()
-        .map(|b| b.as_array().expect("json array").len())
-        .collect();
-    assert_eq!(sizes, vec![1000, 1000, 500]);
-    assert_eq!(batches[0][0]["card_id"], json!(1));
-    assert_eq!(batches[0][0]["cost"], json!(1));
-    assert_eq!(batches[0][0]["source"], json!("link"));
+    );
+
+    let again = pack::document("one_piece", &matched, &catalog);
+    assert_eq!(again["version"], list["version"]);
+    let fewer = pack::document("one_piece", &matched[1..], &catalog);
+    assert_ne!(fewer["version"], list["version"]);
+}
+
+#[test]
+fn a_cost_is_the_smallest_number_that_says_it() {
+    for (stored, sent) in [
+        (Some("3"), json!(3)),
+        (Some("2.0"), json!(2)),
+        (Some("1.5"), json!(1.5)),
+        (Some(""), json!(null)),
+        (Some("X"), json!(null)),
+        (None, json!(null)),
+    ] {
+        let (mut row, card) = printing(10, "OP01-016", "Romance Dawn", "", "");
+        row.fact.cost = stored.map(str::to_owned);
+        let list = pack::document("one_piece", &[row], &[card]);
+        assert_eq!(list["cards"][0]["cost"], sent, "{stored:?}");
+    }
+}
+
+/// The same sample is read by `market/src/decks/deck-pack.test.js`, so the writer and the reader cannot part.
+#[test]
+fn the_readers_sample_is_what_the_packer_writes() {
+    let cdn = "https://cdn.pokoin.com/one-piece/";
+    let mut rows = vec![
+        printing(
+            10,
+            "OP01-016",
+            "Romance Dawn",
+            "",
+            &format!("{cdn}5_nami_homepage.webp"),
+        ),
+        printing(
+            20,
+            "OP01-016",
+            "Romance Dawn",
+            "",
+            &format!("{cdn}10_nami-foil_homepage.webp"),
+        ),
+        printing(
+            30,
+            "",
+            "Promos",
+            "Alternate Art",
+            &format!("{cdn}15_cat-burglar_homepage.webp"),
+        ),
+        printing(
+            12,
+            "ST01-001",
+            "Starter",
+            "",
+            "https://elsewhere.test/a.png",
+        ),
+    ];
+    rows[3].0.fact = super::mapping::Fact {
+        rule_key: "monkeydluffy".into(),
+        rule_name: "Monkey.D.Luffy".into(),
+        kind: "leader".into(),
+        stats: json!({"power": 5000, "empty": ""}),
+        ..Default::default()
+    };
+    // Enough rows for the coder to make columns of them.
+    for i in 1..=12 {
+        let number = format!("OP02-{i:03}");
+        let image = format!("{cdn}{}_crew-{i}_homepage.webp", 50 + i);
+        let mut row = printing(100 + i * 2, &number, "Paramount War", "", &image);
+        row.0.fact.rule_key = format!("crew{i}");
+        row.0.fact.rule_name = format!("Crew {i}");
+        rows.push(row);
+    }
+    let (matched, catalog): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
+    let list = pack::pack("one_piece", &matched, &catalog).expect("pack");
+    let mut plain = Vec::new();
+    brotli::BrotliDecompress(&mut list.body.as_slice(), &mut plain).expect("brotli");
+    let sample = include_str!("../../../../../../market/src/decks/deck-pack.sample.json");
+    assert_eq!(String::from_utf8_lossy(&plain), sample.trim());
+}
+
+#[test]
+fn a_packed_list_reads_back_and_stays_small() {
+    let (matched, catalog): (Vec<_>, Vec<_>) = (1..=30)
+        .map(|i| {
+            let image = format!("one-piece/{i}_nami_homepage.webp");
+            printing(i * 2, "OP01-016", "Romance Dawn", "", &image)
+        })
+        .unzip();
+    let list = pack::pack("one_piece", &matched, &catalog).expect("pack");
+    assert_eq!((list.printings, list.cards), (30, 1));
+
+    let mut plain = Vec::new();
+    brotli::BrotliDecompress(&mut list.body.as_slice(), &mut plain).expect("brotli");
+    let coded = serde_json::from_slice(&plain).expect("json");
+    let back = pokoin_api_common::compact::decode::decode(&coded).expect("c1");
+    assert_eq!(back, pack::document("one_piece", &matched, &catalog));
+    assert_eq!(back["version"], json!(list.version));
+    assert_eq!(
+        back["cards"][0]["n"],
+        json!(24),
+        "a card shows 24 printings"
+    );
+    assert!(list.body.len() < 400, "{} bytes", list.body.len());
+}
+
+#[test]
+fn a_key_is_left_out_only_where_the_name_gives_it() {
+    assert_eq!(name_key("Lightning Bolt"), "lightningbolt");
+    assert_eq!(name_key("Jace, the Mind Sculptor"), "jacethemindsculptor");
+    // The reader drops the accent too, so the key of such a card is sent.
+    assert_eq!(name_key("Pok\u{e9}mon Catcher"), "pokmoncatcher");
+    assert_ne!(
+        name_key("Pok\u{e9}mon Catcher"),
+        normalize_name("Pok\u{e9}mon Catcher")
+    );
 }
 
 #[test]

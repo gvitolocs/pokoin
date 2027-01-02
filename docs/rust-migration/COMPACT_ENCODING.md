@@ -371,6 +371,7 @@ cargo run --quiet --example c1_dictionary > ../market/src/compact-dictionary.jso
 | `GET /api/marketplace-list?kind=set\|artist\|name` | `apps/api` `lists` (stored `c1`) |
 | `GET /api/marketplace-version-set` | `catalog-api` `pages::version_set` |
 | `GET /api/marketplace-related` | `apps/api` `related` (stored `c1`) |
+| `GET /api/deck-cards` | `catalog-api` `reads::deck_cards` (always `c1v2`, stored as brotli, [DECKS.md](../DECKS.md)) |
 
 Not wired: `GET /api/marketplace-card-page` (its Redis read cache checks the
 card identity in the JSON body; the related tiles inside it are available as

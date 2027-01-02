@@ -102,17 +102,14 @@ const POKEMON_ROWS = [
 ];
 
 function buildPayload(game, rows, palette) {
-  const fields = ['key', 'name', 'kind', 'cost', 'colors', 'stats', 'cardId', 'number', 'set', 'image', 'printings'];
   const cards = rows.map(([key, name, kind, cost, colors, stats, cardId, number, set, badge]) => {
     const [a, b] = palette[colors[0]] || ['#2c2c38', '#14141b'];
     const img = cardSvgDataUri(name, `${number} · ${set}`, a, b, badge);
     const altImg = cardSvgDataUri(name, `${number} · Alt Foil`, b, a, `${badge}★`);
-    return [
-      key, name, kind, cost, colors, stats, cardId, number, set, img,
-      [[cardId, number, set, img], [`${cardId}9`, `${number}-ALT`, `${set} Foil`, altImg]],
-    ];
+    const printings = [[cardId, number, set, img], [`${cardId}9`, `${number}-ALT`, `${set} Foil`, altImg]];
+    return { key, name, kind, cost, colors, stats, cardId, number, set, image: img, printings };
   });
-  return { game, version: 'preview-v1', count: cards.length, fields, cards };
+  return { game, version: 'preview-v1', count: cards.length, cards };
 }
 
 export function previewDeckCardsPayload(game) {

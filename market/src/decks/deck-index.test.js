@@ -8,13 +8,24 @@ import {
   prepareOwned,
 } from './deck-index.js';
 
-function makePayload(cards, version = 'v1', game = 'one_piece') {
+/** A test row as a card. */
+function toCard([key, name, kind, cost, colors, stats, cardId, number, set, image, printings]) {
+  return { key, name, kind, cost, colors, stats, cardId, number, set, image, printings };
+}
+
+function makePayload(rows, version = 'v1', game = 'one_piece') {
+  return { game, version, count: rows.length, cards: rows.map(toCard) };
+}
+
+/** A one-card list as the server sends it. */
+function served(name, version) {
   return {
-    game,
+    game: 'one_piece',
     version,
-    count: cards.length,
-    fields: ['key', 'name', 'kind', 'cost', 'colors', 'stats', 'cardId', 'number', 'set', 'image', 'printings'],
-    cards,
+    count: 1,
+    images: 'one-piece/',
+    cards: [{ name, key: 'K1', kind: 'character', cost: 1, colors: ['Red'], n: 1 }],
+    printings: { id: [2], number: ['OP01-016'], set: ['RD'], image: ['~'] },
   };
 }
 
@@ -107,7 +118,7 @@ test('loadDeckCards uses memory, then Cache Storage by version, then network', a
     return {
       ok: true,
       async json() {
-        return makePayload([['K1', 'Nami', 'character', 1, ['Red'], {}, '1', 'OP01-016', 'RD', '', []]], version);
+        return served('Nami', version);
       },
     };
   };
@@ -172,7 +183,7 @@ test('loadDeckCards returns stored list immediately, revalidates in background, 
     return {
       ok: true,
       async json() {
-        return makePayload([['K1', cardName, 'character', 1, ['Red'], {}, '1', 'OP01-016', 'RD', '', []]], v);
+        return served(cardName, v);
       },
     };
   };

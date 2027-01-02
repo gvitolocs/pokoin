@@ -1,4 +1,4 @@
-//! Per-game mapping from TCGCSV `ext*` columns to `deck_card_facts` rows.
+//! Per-game mapping from TCGCSV `ext*` columns to playable card facts.
 
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -8,13 +8,13 @@ use super::matching::{
     base_number, catalog_base_number, clean_card_name, normalize_name, product_display_name,
 };
 
-/// Normalized playable card facts for one row of `deck_card_facts`.
+/// Normalized playable card facts of one printing.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Fact {
     pub rule_key: String,
     pub rule_name: String,
     pub kind: String,
-    /// Decimal text stored into PostgreSQL `numeric`, `None` when absent.
+    /// Decimal text, `None` when absent.
     pub cost: Option<String>,
     pub colors: Vec<String>,
     pub stats: Value,
@@ -253,7 +253,7 @@ fn pokemon_rule_key(rule_name: &str, kind: &str, product: &Product) -> String {
         }
     }
     let digest = hasher.finalize();
-    format!("pkm:{}", hex::encode(&digest[..8]))
+    format!("pkm:{}", hex::encode(&digest[..6]))
 }
 
 fn collapse_ws(input: &str) -> String {
