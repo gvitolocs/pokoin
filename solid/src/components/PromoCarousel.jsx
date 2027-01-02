@@ -195,7 +195,7 @@ export default function PromoCarousel() {
     getJson('/api/marketplace-expansion-page?hero=1&limit=5')
       .then((data) => {
         if (cancel) return;
-        const next = heroPromoBanners(data?.expansions, initialName, { pokemon: initialPokemon });
+        const next = heroPromoBanners(data?.expansions, initialName, { gameId: initialId, pokemon: initialPokemon });
         if (next.length) showSlides(initialId, next);
       })
       .catch(() => {})
@@ -228,7 +228,7 @@ export default function PromoCarousel() {
     getJson('/api/marketplace-expansion-page?hero=1&limit=5')
       .then((data) => {
         if (cancel || game().id !== id) return;
-        const next = heroPromoBanners(data?.expansions, game().name, { pokemon: isPokemon });
+        const next = heroPromoBanners(data?.expansions, game().name, { gameId: id, pokemon: isPokemon });
         if (next.length) showSlides(id, next);
       })
       .catch(() => {})

@@ -1,4 +1,6 @@
 import featuredSet from './data/featured-set.json' with { type: 'json' };
+import heroQuotes from './data/hero-expansion-quotes.json' with { type: 'json' };
+import { GAMES } from './game.js';
 
 /** How many set slides a homepage hero rotates through. */
 export const SATELLITE_PROMO_LIMIT = 5;
@@ -102,6 +104,50 @@ export function selectLatestMajorExpansions(rows, { pokemon = false, limit = SAT
   return picked;
 }
 
+
+const GAME_ID_BY_LOOKUP = (() => {
+  const map = new Map();
+  for (const entry of Object.values(GAMES)) {
+    const id = String(entry?.id || '').trim().toLowerCase();
+    if (!id) continue;
+    map.set(id, id);
+    if (entry.apiGame) map.set(String(entry.apiGame).trim().toLowerCase(), id);
+    if (entry.slug) map.set(String(entry.slug).trim().toLowerCase(), id);
+    if (entry.name) map.set(String(entry.name).trim().toLowerCase(), id);
+  }
+  map.set('pokemon', 'pokemon');
+  return map;
+})();
+
+function resolveGameId(gameId, gameName, pokemon) {
+  const rawId = String(gameId || '').trim().toLowerCase();
+  if (rawId) {
+    return GAME_ID_BY_LOOKUP.get(rawId) || GAME_ID_BY_LOOKUP.get(rawId.replace(/-/g, '_')) || rawId;
+  }
+  if (pokemon) return 'pokemon';
+  const rawName = String(gameName || '').trim().toLowerCase();
+  if (rawName) {
+    return GAME_ID_BY_LOOKUP.get(rawName) || GAME_ID_BY_LOOKUP.get(rawName.replace(/-/g, '_')) || '';
+  }
+  return '';
+}
+
+/**
+ * Look up an editorial quote + highlight phrases for an expansion slide,
+ * scoped by TCG so shared slugs (e.g. wave-1, promotion-cards) never collide.
+ */
+export function resolveHeroQuote({ gameId = '', gameName = '', pokemon = false, slug = '' } = {}) {
+  const resolvedId = resolveGameId(gameId, gameName, pokemon);
+  if (!resolvedId) return null;
+  const slugKey = String(slug || '').trim().toLowerCase();
+  const bySlug = slugKey ? heroQuotes?.games?.[resolvedId]?.[slugKey] : null;
+  if (bySlug?.lede) return bySlug;
+  const fallback = heroQuotes?._gameDefaults?.[resolvedId];
+  return fallback?.lede ? fallback : null;
+}
+
+export const HERO_EXPANSION_QUOTES = heroQuotes;
+
 /**
  * Homepage super-tile slides for any TCG built from the expansions API,
  * selecting the latest major expansions and enriching known curated slides.
@@ -109,7 +155,7 @@ export function selectLatestMajorExpansions(rows, { pokemon = false, limit = SAT
 export function heroPromoBanners(
   rows,
   gameName,
-  { pokemon = false, limit = SATELLITE_PROMO_LIMIT, curated = pokemon ? PROMO_BANNERS : [] } = {},
+  { gameId = '', pokemon = false, limit = SATELLITE_PROMO_LIMIT, curated = pokemon ? PROMO_BANNERS : [] } = {},
 ) {
   const series = String(gameName || '').trim();
   const curatedBySlug = new Map(
@@ -131,15 +177,16 @@ export function heroPromoBanners(
     const title = rowTitle(row);
     const count = rowCardCount(row);
     const match = curatedBySlug.get(slug.toLowerCase());
+    const quote = match?.lede ? null : resolveHeroQuote({ gameId, gameName, pokemon, slug });
     const nationality = String(row?.nationality || '').trim().toLowerCase();
     return {
       slug,
       series: match?.series || series,
       title,
-      lede: match?.lede || (count > 0
+      lede: match?.lede || quote?.lede || (count > 0
         ? `${count.toLocaleString('en-US')}\u00a0cards in the catalog.`
         : 'Browse every printing in this expansion.'),
-      highlights: match?.highlights,
+      highlights: match?.highlights || quote?.highlights,
       cta: match?.cta || 'Explore',
       logoImageUrl: String(row?.logoImageUrl || row?.logo_image_url || '').trim(),
       nationality,
@@ -151,11 +198,11 @@ export function heroPromoBanners(
 /**
  * Homepage super-tile slides for a satellite TCG (latest major expansions first).
  */
-export function satellitePromoBanners(rows, gameName, limit = SATELLITE_PROMO_LIMIT) {
-  return heroPromoBanners(rows, gameName, { pokemon: false, limit, curated: [] });
+export function satellitePromoBanners(rows, gameName, limit = SATELLITE_PROMO_LIMIT, gameId = '') {
+  return heroPromoBanners(rows, gameName, { gameId, pokemon: false, limit, curated: [] });
 }
 
-const STORED_BANNERS_PREFIX = 'pokoin.promoBanners.v3';
+const STORED_BANNERS_PREFIX = 'pokoin.promoBanners.v4';
 
 function localStore() {
   try {
