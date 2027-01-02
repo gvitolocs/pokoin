@@ -86,7 +86,7 @@ export default function AppSignIn() {
               <p class="as-warn" role="alert">This request comes from another country.</p>
             </Show>
             <p>Tap the number you see on the other screen.</p>
-            <Numbers numbers={asked().numbers} busy={busy()} onPick={(number) => answer({ number })} />
+            <Numbers numbers={asked().numbers} busy={busy()} label="The number on the other screen" onPick={(number) => answer({ number })} />
             <p class="as-small">Only continue if you are looking at that screen yourself.</p>
             <button class="as-no" type="button" disabled={busy()} onClick={() => answer({ refuse: true })}>It wasn’t me</button>
           </Match>

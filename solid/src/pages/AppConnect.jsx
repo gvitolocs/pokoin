@@ -152,7 +152,7 @@ export default function AppConnect() {
               </For>
             </div>
             <p>Tap the number your terminal shows.</p>
-            <Numbers numbers={asked().numbers || []} busy={busy()} onPick={(number) => answer({ number })} />
+            <Numbers numbers={asked().numbers || []} busy={busy()} label="The number your terminal shows" onPick={(number) => answer({ number })} />
             <p class="as-small">Only say yes if you started this in your own terminal.</p>
             <button class="as-no" type="button" disabled={busy()} onClick={() => answer({ refuse: true })}>It wasn’t me</button>
           </Match>

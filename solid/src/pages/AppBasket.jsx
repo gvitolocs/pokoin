@@ -138,7 +138,7 @@ export default function AppBasket() {
                   {reading() ? WAITING : `${copies()} ${copies() === 1 ? 'copy' : 'copies'} can go in your cart now.`}
                 </p>
               </Show>
-              <button class="as-go as-wide" type="button" disabled={!going().length || reading()} onClick={addAll}>
+              <button class="as-go as-wide" type="button" aria-label="Add to cart" disabled={!going().length || reading()} onClick={addAll}>
                 <Show when={reading()} fallback={<span>Add to cart</span>}>
                   <span class="as-dots"><i style={{ '--k': 0 }} /><i style={{ '--k': 1 }} /><i style={{ '--k': 2 }} /></span>
                 </Show>

@@ -79,7 +79,7 @@ export function Facts(props) {
 /** The number to tap, as large as the page can make it. */
 export function Numbers(props) {
   return (
-    <div class="as-choices">
+    <div class="as-choices" role="group" aria-label={props.label}>
       <For each={props.numbers}>
         {(number) => <button type="button" disabled={props.busy} onClick={() => props.onPick(number)}>{number}</button>}
       </For>
