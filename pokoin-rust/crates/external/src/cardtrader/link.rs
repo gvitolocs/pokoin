@@ -99,6 +99,22 @@ pub fn edit_skip_reason(doc: &FirestoreDoc) -> Option<&'static str> {
     None
 }
 
+/// Why a Pokoin Pricer price update on an already-linked CardTrader product is
+/// not sent to CardTrader: only when disconnected or 1-Day Ready (CardTrader
+/// stocks and prices 1-DR products). A seller who puts a linked listing into a
+/// Pokoin Pricing Group or runs Pricer Apply expects that linked product's
+/// price to stay in sync on CardTrader even while `inventorySync.direction` is
+/// `ct_to_pokoin` (which governs new-stock import/push direction).
+pub fn pricer_price_skip_reason(doc: &FirestoreDoc) -> Option<&'static str> {
+    if !doc.exists || doc.data.get("enabled") != Some(&Value::Bool(true)) {
+        return Some("not_connected");
+    }
+    if crate::cardtrader::integration::is_one_day_ready_integration(doc) {
+        return Some("one_day_ready");
+    }
+    None
+}
+
 /// The stored direction; an unreadable doc is the default (import only), which
 /// never writes to CardTrader.
 pub async fn read_direction(firestore: &dyn FirestoreStore, uid: &str) -> Direction {
@@ -1460,7 +1476,50 @@ mod tests {
         assert_eq!(edit_skip_reason(&doc(json!({"enabled": true, "inventorySync": {"direction": "both"}}))), None);
         // A 1-Day Ready account never gets a write, whatever the doc says.
         let one_day = json!({"enabled": true, "metadata": {"oneDayReady": true}, "inventorySync": {"direction": "both"}});
-        assert_eq!(edit_skip_reason(&doc(one_day)), Some("one_day_ready"));
+        assert_eq!(
+            edit_skip_reason(&doc(one_day.clone())),
+            Some("one_day_ready")
+        );
+
+        assert_eq!(
+            pricer_price_skip_reason(&FirestoreDoc {
+                exists: false,
+                data: json!({})
+            }),
+            Some("not_connected")
+        );
+        assert_eq!(
+            pricer_price_skip_reason(&doc(
+                json!({"enabled": false, "inventorySync": {"direction": "both"}})
+            )),
+            Some("not_connected")
+        );
+        assert_eq!(
+            pricer_price_skip_reason(&doc(json!({"enabled": true}))),
+            None
+        );
+        assert_eq!(
+            pricer_price_skip_reason(&doc(
+                json!({"enabled": true, "inventorySync": {"direction": "ct_to_pokoin"}})
+            )),
+            None
+        );
+        assert_eq!(
+            pricer_price_skip_reason(&doc(
+                json!({"enabled": true, "inventorySync": {"direction": "pokoin_to_ct"}})
+            )),
+            None
+        );
+        assert_eq!(
+            pricer_price_skip_reason(&doc(
+                json!({"enabled": true, "inventorySync": {"direction": "both"}})
+            )),
+            None
+        );
+        assert_eq!(
+            pricer_price_skip_reason(&doc(one_day)),
+            Some("one_day_ready")
+        );
     }
 
     #[tokio::test]
