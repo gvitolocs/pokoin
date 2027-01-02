@@ -310,7 +310,7 @@ impl ToolSignInStore for PostgresToolSignInStore {
         .map_err(api::store_error)?;
         let Some(row) = collected else {
             tx.rollback().await.map_err(api::store_error)?;
-            return Ok(self.told(code, secret).await?);
+            return self.told(code, secret).await;
         };
         let uid: String = row.try_get("uid").map_err(api::store_error)?;
         let label: String = row.try_get("label").map_err(api::store_error)?;
@@ -468,7 +468,8 @@ impl ToolSignInStore for MemoryToolSignInStore {
     async fn look(&self, code: &str, uid: &str) -> Result<Option<ToolLook>, ApiError> {
         let now = self.now();
         let mut held = self.held.lock().expect("rows");
-        let Some(entry) = held.rows.get_mut(code).filter(|entry| entry.expires_ms > now) else {
+        let live = held.rows.get_mut(code);
+        let Some(entry) = live.filter(|entry| entry.expires_ms > now) else {
             return Ok(None);
         };
         match entry.state {
@@ -499,7 +500,8 @@ impl ToolSignInStore for MemoryToolSignInStore {
     ) -> Result<Option<bool>, ApiError> {
         let now = self.now();
         let mut held = self.held.lock().expect("rows");
-        let Some(entry) = held.rows.get_mut(code).filter(|entry| entry.expires_ms > now) else {
+        let live = held.rows.get_mut(code);
+        let Some(entry) = live.filter(|entry| entry.expires_ms > now) else {
             return Ok(None);
         };
         if entry.state != "seen" || entry.uid != uid {
