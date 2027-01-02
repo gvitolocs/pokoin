@@ -1345,9 +1345,9 @@ fn a_cost_is_the_smallest_number_that_says_it() {
         (Some("3"), json!(3)),
         (Some("2.0"), json!(2)),
         (Some("1.5"), json!(1.5)),
-        (Some(""), Value::Null),
-        (Some("X"), Value::Null),
-        (None, Value::Null),
+        (Some(""), json!(null)),
+        (Some("X"), json!(null)),
+        (None, json!(null)),
     ] {
         let (mut row, card) = printing(10, "OP01-016", "Romance Dawn", "", "");
         row.fact.cost = stored.map(str::to_owned);
