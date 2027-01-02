@@ -1,3 +1,4 @@
+import { withLogoCache } from './set-logos.js';
 import featuredSet from './data/featured-set.json' with { type: 'json' };
 import heroQuotes from './data/hero-expansion-quotes.json' with { type: 'json' };
 import { GAMES } from './game.js';
@@ -258,11 +259,11 @@ export function promoLogoIsName(banner) {
 export function promoLogoSrc(banner, { pokemon = false } = {}) {
   const fromApi = String(banner?.logoImageUrl || '').trim();
   if (fromApi) {
-    return fromApi;
+    return withLogoCache(fromApi);
   }
   const slug = String(banner?.slug || '').trim();
   if (pokemon && slug) {
-    return `/card-images/expansions/logos/${slug}.png`;
+    return withLogoCache(`/card-images/expansions/logos/${slug}.png`);
   }
   return '';
 }
