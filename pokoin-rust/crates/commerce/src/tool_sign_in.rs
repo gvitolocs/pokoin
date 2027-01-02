@@ -173,8 +173,8 @@ pub enum ToolPoll {
 #[async_trait]
 pub trait ToolSignInStore: Send + Sync + 'static {
     async fn start(&self, row: ToolRow) -> Result<(), ApiError>;
-    /// Shows a waiting request to `uid` and ties it to that account. `None` when there is nothing for
-    /// this account, which is the answer a code that is not theirs gets too.
+    /// Shows a waiting request to `uid` and ties it to that account, by the hash of its code. `None`
+    /// when there is nothing for this account, which is the answer a code that is not theirs gets too.
     async fn look(&self, code: &str, uid: &str) -> Result<Option<ToolLook>, ApiError>;
     /// The person's answer. `access` and `days` are what they chose, and can only lower what the tool
     /// asked for. `Some(true)` approved, `Some(false)` refused, `None` when it was not for `uid` to
@@ -187,6 +187,7 @@ pub trait ToolSignInStore: Send + Sync + 'static {
         access: Option<&str>,
         days: Option<i64>,
     ) -> Result<Option<bool>, ApiError>;
+    /// Both halves of what `start` answered, as hashes: a code without its secret collects nothing.
     async fn poll(&self, code: &str, secret: &str) -> Result<ToolPoll, ApiError>;
     /// The token stops working. Not knowing it, and having ended it already, are both success: only the
     /// holder of a token can ask, and they get the answer they asked for either way.
@@ -467,11 +468,7 @@ impl ToolSignInStore for MemoryToolSignInStore {
     async fn look(&self, code: &str, uid: &str) -> Result<Option<ToolLook>, ApiError> {
         let now = self.now();
         let mut held = self.held.lock().expect("rows");
-        let Some(entry) = held
-            .rows
-            .get_mut(&code_hash(code))
-            .filter(|entry| entry.expires_ms > now)
-        else {
+        let Some(entry) = held.rows.get_mut(code).filter(|entry| entry.expires_ms > now) else {
             return Ok(None);
         };
         match entry.state {
@@ -502,11 +499,7 @@ impl ToolSignInStore for MemoryToolSignInStore {
     ) -> Result<Option<bool>, ApiError> {
         let now = self.now();
         let mut held = self.held.lock().expect("rows");
-        let Some(entry) = held
-            .rows
-            .get_mut(&code_hash(code))
-            .filter(|entry| entry.expires_ms > now)
-        else {
+        let Some(entry) = held.rows.get_mut(code).filter(|entry| entry.expires_ms > now) else {
             return Ok(None);
         };
         if entry.state != "seen" || entry.uid != uid {
@@ -526,17 +519,13 @@ impl ToolSignInStore for MemoryToolSignInStore {
 
     async fn poll(&self, code: &str, secret: &str) -> Result<ToolPoll, ApiError> {
         let now = self.now();
-        let hashes = (code_hash(code), code_hash(secret));
         let mut held = self.held.lock().expect("rows");
         // Held as two fields: the row is followed while the account's live tokens are counted.
         let Memory { rows, tokens } = &mut *held;
-        let Some(entry) = rows
-            .get_mut(&hashes.0)
-            .filter(|entry| entry.expires_ms > now)
-        else {
+        let Some(entry) = rows.get_mut(code).filter(|entry| entry.expires_ms > now) else {
             return Ok(ToolPoll::Expired);
         };
-        if entry.row.secret_hash != hashes.1 {
+        if entry.row.secret_hash != secret {
             return Ok(ToolPoll::Expired);
         }
         let expires_in_ms = entry.expires_ms - now;
