@@ -1698,8 +1698,9 @@ async fn update_listing_bulk_item(
         guard,
     )
     .await?;
+    let from_pricer = matches!(guard, super::pricer::GroupGuard::Run(_));
     let committed =
-        write_committed(state, claims, body, &prepared, &before, outcome, &mut tx).await?;
+        write_committed(state, claims, body, &prepared, &before, outcome, from_pricer, &mut tx).await?;
     tx.commit().await?;
     if !committed.queued && committed.destroy {
         let _ = sync::destroy_product(
@@ -2011,6 +2012,7 @@ struct Committed {
 /// the transaction and commits it; what the write did about the pricing group is its decision, carried
 /// in as `outcome`.
 #[allow(clippy::result_large_err)]
+#[allow(clippy::too_many_arguments)]
 async fn write_committed(
     state: &DomainState,
     claims: &crate::Claims,
@@ -2018,6 +2020,7 @@ async fn write_committed(
     prepared: &WriteBody,
     before: &Value,
     outcome: super::pricer::GroupOutcome,
+    from_pricer: bool,
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
 ) -> Result<Committed, ApiError> {
     let source = live::field(before, "source_listing_id", 160);
@@ -2028,7 +2031,10 @@ async fn write_committed(
     let leave = sync::group_leave(before, &statement, siblings);
     let leaving = leave.is_some();
     let destroy = prepared.inactive && !source.is_empty() && !leaving;
-    let edit = leave.or_else(|| sync::cardtrader_edit(before, &statement));
+    let edit = leave.or_else(|| {
+        let edit = sync::cardtrader_edit(before, &statement);
+        if from_pricer { sync::mark_pricer_edit(edit) } else { edit }
+    });
     let moved = detach_product(
         tx,
         prepared.uuid,
@@ -2108,7 +2114,7 @@ pub(crate) async fn update_listing_written(
     )
     .await?;
     let committed =
-        write_committed(state, claims, body, &prepared, &before, outcome, &mut tx).await?;
+        write_committed(state, claims, body, &prepared, &before, outcome, matches!(guard, super::pricer::GroupGuard::Run(_)), &mut tx).await?;
     tx.commit().await?;
     let row = committed.row;
     let game = live::field(&row, "marketplace_game", 40);
@@ -2228,7 +2234,7 @@ async fn update_listing_run_price_inner(
         source,
         destroy,
         ..
-    } = write_committed(state, claims, body, &prepared, &before, outcome, &mut tx).await?;
+    } = write_committed(state, claims, body, &prepared, &before, outcome, true, &mut tx).await?;
     tx.commit().await?;
     let game = live::field(&row, "marketplace_game", 40);
     let card_id = live::field(&row, "card_id", 80);

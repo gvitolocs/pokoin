@@ -482,7 +482,7 @@ async fn push_cardtrader(state: &DomainState, event_id: i64, seller: &str, paylo
                     let reprice = event(
                         row,
                         &json!({"game": field(payload, "game", 40), "sellerUid": seller, "mutation": "LISTING_PRICE_CHANGED",
-                                "sourceListingId": source, "cardtraderEdit": {"productId": product_id, "pricePkn": json_number(now)}}),
+                                "sourceListingId": source, "cardtraderEdit": {"productId": product_id, "pricePkn": json_number(now), "pricer": true}}),
                         state.now_ms(),
                     );
                     enqueue(&mut tx, reprice).await?;
@@ -725,6 +725,33 @@ pub const SENDING: &str = "sending";
 ///
 /// A 404 (`gone`) or another refusal (`refused`) is final: retrying cannot
 /// change CardTrader's answer, and the reconcile settles the listing.
+/// Tag a price-only CardTrader edit that came from Pokoin Pricer (Pricing Group
+/// Apply or `pricing-groups-daily`) so `edit_cardtrader` updates the linked
+/// CardTrader product price even when `inventorySync.direction` is `ct_to_pokoin`.
+/// Quantity and group-leave edits are never tagged.
+pub fn mark_pricer_edit(edit: Option<Value>) -> Option<Value> {
+    let Some(mut value) = edit else {
+        return None;
+    };
+    if let Some(obj) = value.as_object_mut() {
+        let has_price = obj.get("pricePkn").is_some();
+        let has_qty = obj.get("quantityDelta").and_then(Value::as_i64).unwrap_or(0) != 0;
+        let leaves = obj.get("leaveGroup") == Some(&Value::Bool(true));
+        if has_price && !has_qty && !leaves {
+            obj.insert("pricer".into(), json!(true));
+        }
+    }
+    Some(value)
+}
+
+/// True when `cardtraderEdit` is a price-only edit originated by Pokoin Pricer.
+pub fn is_pricer_price_edit(edit: &Value) -> bool {
+    edit.get("pricer") == Some(&Value::Bool(true))
+        && edit.get("pricePkn").is_some()
+        && edit.get("quantityDelta").and_then(Value::as_i64).unwrap_or(0) == 0
+        && edit.get("leaveGroup") != Some(&Value::Bool(true))
+}
+
 pub async fn edit_cardtrader(
     fs: &dyn FirestoreStore,
     ct: &CardTraderClient,
@@ -737,7 +764,12 @@ pub async fn edit_cardtrader(
     let doc = integration::read_pricing_doc(fs, seller)
         .await
         .map_err(external_error)?;
-    if let Some(reason) = link::edit_skip_reason(&doc) {
+    let skip = if is_pricer_price_edit(&edit) {
+        link::pricer_price_skip_reason(&doc)
+    } else {
+        link::edit_skip_reason(&doc)
+    };
+    if let Some(reason) = skip {
         payload["steps"]["cardtraderEdit"] = json!(reason);
         return Ok(());
     }
@@ -1132,7 +1164,7 @@ pub fn start(state: &DomainState) {
 
 #[cfg(test)]
 mod off_sale_tests {
-    use super::{cardtrader_edit, facets_to_push, group_leave};
+    use super::{cardtrader_edit, facets_to_push, group_leave, is_pricer_price_edit, mark_pricer_edit};
     use serde_json::{json, Value};
 
     /// A linked listing, then the same listing paused: still linked to the
@@ -1178,5 +1210,25 @@ mod off_sale_tests {
     fn pausing_a_standalone_listing_does_not_leave_a_group() {
         let (before, after) = linked_pair("paused");
         assert_eq!(group_leave(&before, &after, 0), None);
+    }
+
+    #[test]
+    fn mark_pricer_edit_tags_only_price_only_edits() {
+        let price_only = Some(json!({"productId": "481030375", "pricePkn": 9483}));
+        let tagged = mark_pricer_edit(price_only).expect("tagged");
+        assert_eq!(tagged["pricer"], json!(true));
+        assert!(is_pricer_price_edit(&tagged));
+
+        let with_qty = Some(json!({"productId": "481030375", "pricePkn": 9483, "quantityDelta": -1}));
+        let untagged_qty = mark_pricer_edit(with_qty).expect("untagged qty");
+        assert!(untagged_qty.get("pricer").is_none());
+        assert!(!is_pricer_price_edit(&untagged_qty));
+
+        let leave = Some(json!({"productId": "481030375", "leaveGroup": true, "quantityDelta": -1}));
+        let untagged_leave = mark_pricer_edit(leave).expect("untagged leave");
+        assert!(untagged_leave.get("pricer").is_none());
+        assert!(!is_pricer_price_edit(&untagged_leave));
+
+        assert!(!is_pricer_price_edit(&json!({"productId": "481030375", "pricePkn": 9483})));
     }
 }
