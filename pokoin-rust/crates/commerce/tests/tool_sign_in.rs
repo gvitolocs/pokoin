@@ -1388,7 +1388,7 @@ async fn the_grant_page_names_a_tool(shelf: &Shelf) {
             &json!(api::SCOPE_STOCK),
             &Value::Null,
             &Value::Null,
-            &json!(api::TOKEN_PREFIX)
+            &json!(by_hand.token_prefix)
         ),
         "no tool scope is a caller's to ask for: {hand}"
     );
