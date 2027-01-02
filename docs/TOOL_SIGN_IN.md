@@ -61,3 +61,12 @@ routes), `crates/commerce/src/seller_api.rs` (the token, its two scopes, its exp
 `scripts/sql/199_tool_sign_ins.sql`, `crates/commerce/tests/tool_sign_in.rs`, and the routes as documented in `docs/API.md`
 and `docs/SELLER_API.md`. The code, the secret, the three numbers and the country are shared with
 `crates/accounts/src/domain/device_sign_in.rs`, so one drawing is kept in one place and two tables use it.
+
+## Order and way back
+
+`scripts/sql/199_tool_sign_ins.sql` runs before the release that reads it: the application names the columns it adds, so a
+release deployed onto a database without them answers no tool token and no hand-made one either.
+
+Before going back to an older release, end the tool tokens —
+`update seller_api_grants set revoked_at = now() where scope like 'tool:%' and revoked_at is null` — because the older one
+knows neither their end date nor their day of writes and would keep serving them as if they were ordinary tokens.
