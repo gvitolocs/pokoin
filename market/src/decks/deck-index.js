@@ -4,9 +4,10 @@
  * version -> network) and searches 30,000+ cards well under a 16 ms frame.
  */
 
+import { printingIdsOf, unpackDeckCards } from './deck-pack.js';
 import { sectionFor } from './deck-rules.js';
 
-const CACHE_NAME = 'pokoin-deck-cards-v1';
+const CACHE_NAME = 'pokoin-deck-cards-v2';
 const memoryCache = new Map();
 const inFlight = new Map();
 
@@ -131,65 +132,32 @@ function normalizeOwnedMatcher(owned, ownedIds, ownedKeys) {
   return prepareOwned(ownedIds || source, ownedKeys);
 }
 
-function rowToCard(row, fieldIndex) {
-  if (!Array.isArray(row)) return row;
-  const key = row[fieldIndex.key] ?? '';
-  const name = row[fieldIndex.name] ?? '';
-  const kind = row[fieldIndex.kind] ?? '';
-  const cost = row[fieldIndex.cost] ?? null;
-  const colors = Array.isArray(row[fieldIndex.colors]) ? row[fieldIndex.colors] : [];
-  const stats = (row[fieldIndex.stats] && typeof row[fieldIndex.stats] === 'object') ? row[fieldIndex.stats] : {};
-  const cardId = row[fieldIndex.cardId] != null ? String(row[fieldIndex.cardId]) : '';
-  const number = row[fieldIndex.number] ?? '';
-  const set = row[fieldIndex.set] ?? '';
-  const image = row[fieldIndex.image] ?? '';
-  const printings = Array.isArray(row[fieldIndex.printings]) ? row[fieldIndex.printings] : [];
-  return { key, name, kind, cost, colors, stats, cardId, number, set, image, printings };
-}
-
-function defaultFieldIndex(fields) {
-  const names = Array.isArray(fields) && fields.length
-    ? fields
-    : ['key', 'name', 'kind', 'cost', 'colors', 'stats', 'cardId', 'number', 'set', 'image', 'printings'];
-  const idx = {};
-  for (let i = 0; i < names.length; i += 1) idx[names[i]] = i;
-  return idx;
-}
-
 /**
- * Build a searchable index from a `/api/deck-cards` payload.
+ * Build a searchable index from `{ game, version, cards }` (see deck-pack.js).
  */
 export function buildDeckIndex(payload) {
   const game = String(payload?.game || '');
   const version = String(payload?.version || '');
-  const rawCards = Array.isArray(payload?.cards) ? payload.cards : [];
-  const fieldIndex = defaultFieldIndex(payload?.fields);
+  const cards = Array.isArray(payload?.cards) ? payload.cards : [];
 
-  const cards = new Array(rawCards.length);
-  const entries = new Array(rawCards.length);
+  const entries = new Array(cards.length);
   const byKey = new Map();
   const byCardId = new Map();
   const kindSet = new Set();
   const colourSet = new Set();
   const sectionCache = new Map();
+  // A game has few sets and many cards.
+  const foldedSets = new Map();
 
-  for (let i = 0; i < rawCards.length; i += 1) {
-    const card = rowToCard(rawCards[i], fieldIndex);
-    cards[i] = card;
+  for (let i = 0; i < cards.length; i += 1) {
+    const card = cards[i];
     if (card.key) byKey.set(card.key, card);
     const cardIdStr = card.cardId != null ? String(card.cardId) : '';
     if (cardIdStr) byCardId.set(cardIdStr, card);
 
-    const printingIds = [];
-    if (Array.isArray(card.printings)) {
-      for (let p = 0; p < card.printings.length; p += 1) {
-        const pr = card.printings[p];
-        const pid = Array.isArray(pr) ? (pr[0] != null ? String(pr[0]) : '') : (pr?.cardId != null ? String(pr.cardId) : '');
-        if (pid) {
-          printingIds.push(pid);
-          if (!byCardId.has(pid)) byCardId.set(pid, card);
-        }
-      }
+    const printingIds = printingIdsOf(card);
+    for (const pid of printingIds) {
+      if (pid && !byCardId.has(pid)) byCardId.set(pid, card);
     }
 
     const kindLower = String(card.kind || '').trim().toLowerCase();
@@ -210,7 +178,11 @@ export function buildDeckIndex(payload) {
     const foldedName = foldText(card.name);
     const foldedNumber = foldText(card.number);
     const compactNumber = compactText(foldedNumber);
-    const foldedSet = foldText(card.set);
+    let foldedSet = foldedSets.get(card.set);
+    if (foldedSet === undefined) {
+      foldedSet = foldText(card.set);
+      foldedSets.set(card.set, foldedSet);
+    }
     // Leading space before every field lets word-start matching use indexOf(' ' + token).
     const haystack = ` ${foldedName} ${foldedNumber} ${compactNumber} ${foldedSet}`;
 
@@ -421,15 +393,13 @@ async function readFromCacheStorage(cachesApi, baseUrl, game, expectedVersion) {
     const cache = await cachesApi.open(CACHE_NAME);
     const latest = await cache.match(cacheUrlFor(baseUrl, game, ''));
     if (latest) {
-      const payload = await latest.json();
-      if (!expectedVersion || !payload?.version || payload.version === expectedVersion) {
-        return payload;
-      }
-      return null;
+      const document = await latest.json();
+      const payload = unpackDeckCards(document);
+      return !expectedVersion || !payload.version || payload.version === expectedVersion ? payload : null;
     }
     if (expectedVersion) {
       const hit = await cache.match(cacheUrlFor(baseUrl, game, expectedVersion));
-      if (hit) return hit.json();
+      if (hit) return unpackDeckCards(await hit.json());
     }
     return null;
   } catch {
@@ -437,7 +407,8 @@ async function readFromCacheStorage(cachesApi, baseUrl, game, expectedVersion) {
   }
 }
 
-async function writeToCacheStorage(cachesApi, baseUrl, game, payload) {
+/** Stores the document as it was served: a third of the size of the cards it unpacks to. */
+async function writeToCacheStorage(cachesApi, baseUrl, game, document) {
   if (!cachesApi || typeof cachesApi.open !== 'function' || typeof Response === 'undefined') return;
   try {
     const cache = await cachesApi.open(CACHE_NAME);
@@ -451,7 +422,7 @@ async function writeToCacheStorage(cachesApi, baseUrl, game, payload) {
         if (url && url.startsWith(prefix)) await cache.delete(req);
       }
     }
-    const body = JSON.stringify(payload);
+    const body = JSON.stringify(document);
     const headers = { 'content-type': 'application/json' };
     await cache.put(canonical, new Response(body, { headers }));
   } catch {
@@ -466,13 +437,13 @@ function revalidateInBackground({ fetchFn, cachesApi, baseUrl, gameId, storedVer
     .then(() => fetchFn(url, { headers: { accept: 'application/json' } }))
     .then(async (res) => {
       if (!res || !res.ok) return;
-      const payload = await res.json();
-      if (!payload || !Array.isArray(payload.cards)) return;
+      const document = await res.json();
+      const payload = unpackDeckCards(document);
       const nextVersion = String(payload.version || '');
       if (nextVersion && nextVersion === storedVersion) return;
       const idx = buildDeckIndex(payload);
       if (useMemory) memoryCache.set(gameId, idx);
-      await writeToCacheStorage(cachesApi, baseUrl, gameId, payload);
+      await writeToCacheStorage(cachesApi, baseUrl, gameId, document);
       if (typeof onUpdate === 'function') onUpdate(idx);
     })
     .catch(() => {
@@ -510,7 +481,7 @@ export async function loadDeckCards(game, opts = {}) {
 
   const task = (async () => {
     const stored = await readFromCacheStorage(cachesApi, baseUrl, gameId, expectedVersion);
-    if (stored && Array.isArray(stored.cards)) {
+    if (stored) {
       const idx = buildDeckIndex(stored);
       if (useMemory) memoryCache.set(gameId, idx);
       if (revalidate && !expectedVersion) {
@@ -533,10 +504,10 @@ export async function loadDeckCards(game, opts = {}) {
     if (!res || !res.ok) {
       throw new Error(`Failed to load deck cards for ${gameId} (${res?.status ?? 'network'})`);
     }
-    const payload = await res.json();
-    const idx = buildDeckIndex(payload);
+    const document = await res.json();
+    const idx = buildDeckIndex(unpackDeckCards(document));
     if (useMemory) memoryCache.set(gameId, idx);
-    await writeToCacheStorage(cachesApi, baseUrl, gameId, payload);
+    await writeToCacheStorage(cachesApi, baseUrl, gameId, document);
     return idx;
   })();
 

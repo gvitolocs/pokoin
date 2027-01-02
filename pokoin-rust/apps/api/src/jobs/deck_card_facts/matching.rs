@@ -6,12 +6,14 @@ use super::csv::Product;
 use super::mapping::{map_product, Fact};
 
 /// One single card from a game's `marketplace_search_candidates`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CatalogCard {
     pub card_id: i64,
     pub name: String,
     pub card_number: String,
     pub set_name: String,
+    pub product_variant: String,
+    pub image_url: String,
 }
 
 /// How a card matched a snapshot product.
@@ -32,7 +34,7 @@ impl Source {
     }
 }
 
-/// One matched row ready to upsert into `deck_card_facts`.
+/// One catalog single and the facts it matched.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MatchedFact {
     pub card_id: i64,

@@ -1,0 +1,11 @@
+[Unit]
+Description=Newest TCGCSV snapshot for the deck card lists
+# After the day's card file (about 21:30 UTC) and before the CronJob deck-card-facts (06:45 UTC).
+
+[Timer]
+OnCalendar=*-*-* 06:15:00 UTC
+Persistent=true
+Unit=pokoin-deck-snapshot.service
+
+[Install]
+WantedBy=timers.target

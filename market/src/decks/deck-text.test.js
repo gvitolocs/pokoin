@@ -7,20 +7,19 @@ function indexFromCards(game, cards) {
   return buildDeckIndex({
     game,
     version: 't',
-    fields: ['key', 'name', 'kind', 'cost', 'colors', 'stats', 'cardId', 'number', 'set', 'image', 'printings'],
-    cards: cards.map((c) => [
-      c.key,
-      c.name,
-      c.kind || 'unit',
-      c.cost ?? 1,
-      c.colors || [],
-      c.stats || {},
-      c.cardId || c.key,
-      c.number || c.key,
-      c.set || '',
-      '',
-      [],
-    ]),
+    cards: cards.map((c) => ({
+      key: c.key,
+      name: c.name,
+      kind: c.kind || 'unit',
+      cost: c.cost ?? 1,
+      colors: c.colors || [],
+      stats: c.stats || {},
+      cardId: c.cardId || c.key,
+      number: c.number || c.key,
+      set: c.set || '',
+      image: '',
+      printings: [],
+    })),
   });
 }
 

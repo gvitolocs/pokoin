@@ -1,0 +1,16 @@
+# ~/.config/systemd/user/pokoin-deck-snapshot.service on nespc (docs/DECKS.md, step 4)
+[Unit]
+Description=Hand the newest TCGCSV snapshot to the cluster for the deck card lists
+OnFailure=pokoin-notify@%n.service
+
+[Service]
+Type=oneshot
+UMask=0077
+# The pods see ~/pokoin-overflow/data as /srv/pokoin-overflow. Hard links into one folder: no second copy on disk, and
+# the job keeps its files when the snapshot itself is pruned. A group that left the card file stays here, which is right:
+# its cards still exist.
+ExecStart=/usr/bin/test -d %h/data/tcgprices/tcgcsv/latest/raw/3
+ExecStart=/usr/bin/mkdir -p %h/pokoin-overflow/data/tcgcsv
+ExecStart=/usr/bin/cp --archive --link --force %h/data/tcgprices/tcgcsv/latest/raw %h/pokoin-overflow/data/tcgcsv/
+TimeoutStartSec=5min
+Nice=10
